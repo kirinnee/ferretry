@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { type FleetClient, FleetNames, fleetReferenceFields, parseFleet } from '../../../contract/fleet-references.ts';
+import {
+  FLEET_AGAIN_MS,
+  type FleetClient,
+  FleetNames,
+  fleetReferenceFields,
+  forgetFleetAgain,
+  parseFleet,
+} from '../../../contract/fleet-references.ts';
 
 const LIST = [
   { id: 'zoe', name: 'zoe', state: 'working', folder: '/work/zoe' },
@@ -95,5 +102,74 @@ describe('the fleet a text is proved against', () => {
     expect(told).toBe(1);
     expect([...store.getSnapshot().keys()]).toEqual(['zoe', 'kai']);
     expect(parseFleet({ ferrets: LIST }).get('kai')?.cwd).toBe('/work/kai');
+  });
+});
+
+describe('a ferret started after the list was read', () => {
+  const NEW = { id: 'nia', name: 'nia', state: 'working', folder: '/work/nia' };
+
+  it('becomes a link without a reload, asked for again once the minute is over', async () => {
+    forgetFleetAgain();
+    let answers: unknown[] = LIST;
+    const { client, calls } = clientOf(() => answers);
+    let now = 1_000_000;
+    const store = new FleetNames(client, () => now);
+    await store.ensure();
+    let told = 0;
+    store.subscribe(() => {
+      told += 1;
+    });
+    answers = [...LIST, NEW];
+    // Inside the first minute nothing is asked.
+    fieldsFor(store, 'zoe', client).agentReferenceResolver({ name: 'nia' });
+    expect(calls.filter(call => call === 'GET /v1/ferrets')).toHaveLength(1);
+    now += FLEET_AGAIN_MS;
+    fieldsFor(store, 'zoe', client).agentReferenceResolver({ name: 'nia' });
+    await Promise.resolve();
+    await new Promise(done => setTimeout(done, 0));
+    expect(calls.filter(call => call === 'GET /v1/ferrets')).toHaveLength(2);
+    expect(told).toBe(1);
+    expect(fieldsFor(store, 'zoe', client).agentReferenceResolver({ name: 'nia' })).toEqual({
+      daemonId: 'ws',
+      sessionId: 'nia',
+      name: 'nia',
+    });
+  });
+
+  it('asks once for ten unknown names inside a minute, and not at all when every name is known', async () => {
+    forgetFleetAgain();
+    const { client, calls } = clientOf();
+    let now = 5_000_000;
+    const store = new FleetNames(client, () => now);
+    await store.ensure();
+    now += FLEET_AGAIN_MS;
+    for (let name = 0; name < 10; name += 1)
+      fieldsFor(store, 'zoe', client).agentReferenceResolver({ name: `ghost${name}` });
+    await new Promise(done => setTimeout(done, 0));
+    expect(calls.filter(call => call === 'GET /v1/ferrets')).toHaveLength(2);
+    const quiet = clientOf();
+    const calm = new FleetNames(quiet.client, () => now + 10 * FLEET_AGAIN_MS);
+    await calm.ensure();
+    fieldsFor(calm, 'zoe', quiet.client).agentReferenceResolver({ name: 'kai' });
+    await new Promise(done => setTimeout(done, 0));
+    expect(quiet.calls.filter(call => call === 'GET /v1/ferrets')).toHaveLength(1);
+  });
+
+  it('keeps the names it has when the read again fails', async () => {
+    forgetFleetAgain();
+    let fail = false;
+    const { client } = clientOf(() => {
+      if (fail) throw new Error('down');
+      return LIST;
+    });
+    let now = 9_000_000;
+    const store = new FleetNames(client, () => now);
+    await store.ensure();
+    fail = true;
+    now += FLEET_AGAIN_MS;
+    fieldsFor(store, 'zoe', client).agentReferenceResolver({ name: 'ghost' });
+    await new Promise(done => setTimeout(done, 0));
+    expect(store.state()).toBe('read');
+    expect([...store.getSnapshot().keys()]).toEqual(['zoe', 'kai']);
   });
 });

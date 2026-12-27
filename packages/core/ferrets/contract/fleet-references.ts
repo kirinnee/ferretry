@@ -67,16 +67,31 @@ export type FleetClient = Parameters<typeof heldRead>[0] & FileProofClient;
 
 const NONE: ReadonlyMap<string, FleetMember> = new Map();
 
+/** The least time (ms) between two asks of the list again for a name it does not know, for the whole app. */
+export const FLEET_AGAIN_MS = 60_000;
+
+/** When the list was last asked for again, by any store of this app: one budget, so ten pages cost one read a minute. */
+let lastAgainAt = Number.NEGATIVE_INFINITY;
+
+/** For tests: forgets the app-wide budget. */
+export const forgetFleetAgain = (): void => {
+  lastAgainAt = Number.NEGATIVE_INFINITY;
+};
+
 /** One client's fleet: read once on demand, kept, told to every subscriber when it arrives. A failed read may be asked for again. */
 export class FleetNames {
   #fleet: ReadonlyMap<string, FleetMember> = NONE;
   #reading: Promise<void> | undefined;
   #state: 'unread' | 'read' | 'failed' = 'unread';
   readonly #listeners = new Set<() => void>();
+  #readAt = Number.NEGATIVE_INFINITY;
+  #again: Promise<void> | undefined;
   readonly #client: FleetClient;
+  readonly #now: () => number;
 
-  constructor(client: FleetClient) {
+  constructor(client: FleetClient, now: () => number = Date.now) {
     this.#client = client;
+    this.#now = now;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -88,12 +103,38 @@ export class FleetNames {
 
   state = (): 'unread' | 'read' | 'failed' => this.#state;
 
+  /**
+   * A text on screen holds a `:name` the list does not know: a ferret started after the list was read. Asks the list again with its etag (a `304`
+   * when nothing moved), at most once in {@link FLEET_AGAIN_MS} for the whole app and never on a timer; nothing while a read is on its way or
+   * before the first one. A failed read changes nothing, and the subscribers hear of it only when the list really changed.
+   */
+  noteUnknown(): void {
+    if (this.#state !== 'read' || this.#again !== undefined) return;
+    const now = this.#now();
+    if (now - Math.max(lastAgainAt, this.#readAt) < FLEET_AGAIN_MS) return;
+    lastAgainAt = now;
+    this.#again = heldRead(this.#client, FERRETS_LIST_ROUTE, { quiet: true })
+      .then(
+        answer => {
+          this.#readAt = this.#now();
+          if (answer.unchanged) return;
+          this.#fleet = parseFleet(answer.body);
+          for (const listener of this.#listeners) listener();
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        this.#again = undefined;
+      });
+  }
+
   /** Asks for the list when nobody has (once; a failure lets the next ask try again). Resolves when the answer is in or failed. */
   ensure(): Promise<void> {
     this.#reading ??= heldRead(this.#client, FERRETS_LIST_ROUTE, { quiet: true }).then(
       answer => {
         this.#fleet = parseFleet(answer.body);
         this.#state = 'read';
+        this.#readAt = this.#now();
         for (const listener of this.#listeners) listener();
       },
       () => {
@@ -145,6 +186,8 @@ export const fleetReferenceFields = (input: FleetReferenceInput) => {
         lookup,
         [...fleet].map(([id, member]) => ({ id, name: member.handle, status: member.status ?? 'idle' })),
       );
+      // A name the list does not know may be a ferret started since: ask again (rarely), and the link comes when the list does.
+      if (proved === null) store.noteUnknown();
       return proved === null ? null : { daemonId, sessionId: proved.id, name: proved.name };
     },
     ...(ferret === undefined || fileOpen === undefined
