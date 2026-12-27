@@ -18,6 +18,8 @@ import type {
 import { callFailure, type FerretsClient } from '../../lib/client.ts';
 import { FsFileSchema, type FsFile } from './wire.ts';
 import { Failed, FileBody, Loading, Note } from './files-views.tsx';
+// The line numbers' column, the code's font and the sideways scroll live in this file; a page where no ferret file was ever opened has not loaded it.
+import './files.css';
 
 const CONTENT = 'GET /v1/projects/:id/files/content';
 
