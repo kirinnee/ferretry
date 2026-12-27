@@ -27,7 +27,9 @@ describe('the Logins settings tab (phone)', () => {
       await page.locator('[data-change-submit]').click();
       await page.locator('[data-change-refusal]').waitFor({ state: 'visible' });
       // The key is in its own field only (or already in the Vault); the slot holds the reference, and no copy is in the page.
-      expect(await slot.getAttribute('type'), 'the slot is a plain reference field').toBe('text');
+      expect(await slot.evaluate(node => (node as HTMLInputElement).type), 'the slot is a plain reference field').toBe(
+        'text',
+      );
       expect(await html(), 'after a refused add the page’s own HTML holds no copy of the key').not.toContain(
         FAKE_PASTED_KEY,
       );

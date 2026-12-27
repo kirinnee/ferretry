@@ -330,7 +330,8 @@ describe('an endpoint of their own: an Address and a Key, and nothing else', () 
     await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
     await until(() => added.length > 0, 'the login to be added');
     expect(calls.filter(call => call.route === FILE)).toHaveLength(1);
-    expect(stagedEnv(calls).ANTHROPIC_BASE_URL).toBe('https://gw.example.test');
+    const last = must(calls.filter(call => call.route === STAGE).at(-1), 'the last staged login');
+    expect((last.body as { env: Record<string, string> }).env.ANTHROPIC_BASE_URL).toBe('https://gw.example.test');
     await view.unmount();
   });
 

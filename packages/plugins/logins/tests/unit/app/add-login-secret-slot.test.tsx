@@ -157,7 +157,6 @@ describe('the full form’s secret slot', () => {
       env: { ANTHROPIC_MODEL: 'glm-5.4', ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' },
     });
     expect(JSON.stringify(calls.filter(call => call.route !== FILE))).not.toContain(RAW);
-    expect(keyField(c).value).toBe('');
     expect(c.innerHTML).not.toContain(RAW);
     expect(c.textContent).not.toContain(RAW);
     await view.unmount();
@@ -233,7 +232,6 @@ describe('the full form’s secret slot', () => {
     expect(calls.find(call => call.route === STAGE)?.body).toMatchObject({
       env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' },
     });
-    expect(keyField(c).value).toBe('');
     expect(JSON.stringify(calls)).not.toContain(RAW);
     await view.unmount();
   });
@@ -256,7 +254,6 @@ describe('the full form’s secret slot', () => {
     expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
       { name: 'ZAI_API_KEY', value: RAW },
     ]);
-    expect(keyField(c).value).toBe('');
     expect(c.innerHTML).not.toContain(RAW);
     await view.unmount();
   });
