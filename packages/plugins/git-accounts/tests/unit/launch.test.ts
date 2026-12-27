@@ -3,7 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { decideFolder, type ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { forgeFor } from '../../daemon/forges/index.ts';
-import { type CommonDirectory, accountForFolder as resolveAccount } from '../../daemon/lib/account-for-folder.ts';
+import type { CommonDirectory } from '../../daemon/lib/account-for-folder.ts';
+import { accountForFolder as resolveAccount } from '../support/account-for-folder.ts';
 import { type AccountKit, gitEnvironment, sshCommand } from '../../daemon/features/launch/environment.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import type { GpgKit } from '../../daemon/features/gpg-keys/signer.ts';
@@ -48,7 +49,8 @@ describe('which account a folder pushes as (one resolver)', () => {
     expect((await accountForFolder('/work/app/api/src', projects, everyone))?.account).toBe('github-2');
     expect((await accountForFolder('/work/app/api/vendor/lib/x', projects, everyone))?.account).toBe('github-3');
     expect((await accountForFolder('/work/app/web', projects, everyone))?.account).toBe('github-1');
-    expect((await accountForFolder('/work/app', projects, everyone))?.account).toBe('github-1');
+    // The folder above them is in no repository, and they do not agree.
+    expect(await accountForFolder('/work/app', projects, everyone)).toBeUndefined();
   });
   test('every clone a grouped repository holds gets the repository’s account, not only the first', async () => {
     const projects = [
@@ -465,8 +467,13 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
     expect(JSON.stringify(env)).toContain('IdentityAgent=none');
   });
 
-  test('a folder there that is no repository, or one outside every project, launches as it always did', async () => {
-    expect(await launch('/work/big/docs', undefined)).toEqual([]);
+  test('a folder there that is no repository gets no identity either; one outside every project launches as it always did', async () => {
+    const parts = await launch('/work/big/docs', undefined);
+    expect(parts.map(part => (part.kind === 'instruction' ? part.id : part.kind))).toEqual([
+      'git-accounts-folder-unlisted',
+      'pane-env',
+    ]);
+    expect(JSON.stringify(parts)).toContain('IdentityAgent=none');
     expect(await launch('/elsewhere', '/elsewhere/.git')).toEqual([]);
   });
 });
