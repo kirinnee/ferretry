@@ -271,7 +271,7 @@ export async function bootRealDaemon(
     await stop(child);
     ({ child, url, admin } = await start());
   }
-  return {
+  const daemon: RealDaemon = {
     home,
     dispose,
     warnings: async () =>
@@ -297,7 +297,7 @@ export async function bootRealDaemon(
     },
     tokenOf: ferret => tokens[ferret] ?? '',
     async fy(actor, args, folder = ROOT) {
-      return await this.run(actor, [...FY_COMMAND, ...args], folder);
+      return await daemon.run(actor, [...FY_COMMAND, ...args], folder);
     },
     async run(actor, cmd, folder, env = {}) {
       const proc = Bun.spawn({
@@ -329,6 +329,7 @@ export async function bootRealDaemon(
       return { code, out, err, json };
     },
   };
+  return daemon;
 }
 
 /**

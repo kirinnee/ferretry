@@ -43,6 +43,18 @@ export class StandInGithub {
     return `http://127.0.0.1:${String(this.#server.port)}`;
   }
 
+  /** The stand-in `gh` as a program: what it is started with goes to this server, whose answer is what it prints. The token is not looked at. */
+  get gh(): string {
+    const code = `
+      const argv = process.argv.slice(process.argv.indexOf("@@") + 1);
+      const answer = await fetch("${this.url}/stand-in/gh", { method: "POST", body: JSON.stringify({ argv }) });
+      const { code, out, err } = await answer.json();
+      process.stdout.write(out);
+      process.stderr.write(err);
+      process.exitCode = code;`;
+    return `#!/bin/sh\nexec '${process.execPath}' -e '${code}' -- @@ "$@"\n`;
+  }
+
   async stop(): Promise<void> {
     await this.#server.stop(true);
   }

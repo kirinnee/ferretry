@@ -35,7 +35,7 @@ beforeAll(async () => {
       programs: {
         // What a real ssh does for GitHub: runs the last word, git's own command, where the repositories are.
         ssh: `#!/bin/sh\nfor last in "$@"; do :; done\ncd ${quoted(hub)} && exec sh -c "$last"\n`,
-        gh: `#!/bin/sh\nexec ${[process.execPath, join(import.meta.dir, 'support/stand-in-gh.ts'), github.url].map(quoted).join(' ')} "$@"\n`,
+        gh: github.gh,
       },
     },
   );
