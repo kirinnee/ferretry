@@ -92,6 +92,19 @@ describe('Status: what is left, over all logins', () => {
     expect(text).toContain('Not counted: 1 do not tell us');
   });
 
+  it('says how a Claude number is made: weighed by plan size behind a (i), or counted as equal naming the login whose plan is not known', async () => {
+    const planned = (id: string, used: number, planType: string | undefined): LoginView => {
+      const base = claude(id, used);
+      return { ...base, status: { ...base.status, ...(planType === undefined ? {} : { planType }) } };
+    };
+    const weighed = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, 'pro')));
+    expect(weighed).toContain('Weighed by plan size: Ultra 10, Pro 1.');
+    expect(weighed).not.toContain('Counted as equal');
+    const equal = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, undefined)));
+    expect(equal).toContain('Counted as equal: the plan of small is not known.');
+    expect(equal).not.toContain('Weighed by plan size');
+  });
+
   it('names a login by its short name where the daemon sent no email', async () => {
     const text = await mount(async () => list(claude('ada', 60)));
     expect(text).toContain('Claude · ada');
