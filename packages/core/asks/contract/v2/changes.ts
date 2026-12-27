@@ -11,6 +11,7 @@
  * Fields and ordered lists (a link's words, a tab's type and place) are compared as structure before they are drawn.
  */
 import { canonicalJson } from '@ferretry/std';
+import { changedTabName, groupOf } from './topic-groups.ts';
 import type { AgendaAction, AgendaBody, AgendaRound, TopicBody } from './topics.ts';
 
 /** Which part of a document a change is of; `id` names the tab, or the round number, within it. */
@@ -118,8 +119,10 @@ export const topicChanges = (before: TopicBody, after: TopicBody): readonly Chan
   const was = placedTabs(before);
   const now = placedTabs(after);
   const tabs = [
-    ...after.tabs.map(tab => tabChange(was.get(tab.id), now.get(tab.id))),
-    ...before.tabs.filter(tab => !now.has(tab.id)).map(tab => tabChange(was.get(tab.id), undefined)),
+    ...after.tabs.map(tab => tabChange(was.get(tab.id), now.get(tab.id), before.tabs, after.tabs)),
+    ...before.tabs
+      .filter(tab => !now.has(tab.id))
+      .map(tab => tabChange(was.get(tab.id), undefined, before.tabs, after.tabs)),
   ].flat();
   return [
     ...textChange('title', 'title', 'Title', before.title, after.title),
@@ -144,7 +147,12 @@ const placedTabs = (topic: TopicBody): ReadonlyMap<string, PlacedTab> =>
  * One tab, its fields compared before anything is drawn. A new title and a new place are said in the label (the body may be the
  * same); a new type is a block of its own on each side, so both values are read. At least one side is given.
  */
-const tabChange = (before: PlacedTab | undefined, after: PlacedTab | undefined): Change[] => {
+const tabChange = (
+  before: PlacedTab | undefined,
+  after: PlacedTab | undefined,
+  tabsBefore: readonly Tab[],
+  tabsAfter: readonly Tab[],
+): Change[] => {
   const shown = (after ?? (before as PlacedTab)).tab;
   const key = `tab:${shown.id}`;
   if (before === undefined || after === undefined)
@@ -152,7 +160,7 @@ const tabChange = (before: PlacedTab | undefined, after: PlacedTab | undefined):
       {
         part: 'tab',
         key,
-        label: `Tab: ${shown.title}`,
+        label: `Tab: ${changedTabName(after === undefined ? tabsBefore : tabsAfter, shown)}`,
         ...opt('before', before?.tab.body),
         ...opt('after', after?.tab.body),
       },
@@ -161,7 +169,18 @@ const tabChange = (before: PlacedTab | undefined, after: PlacedTab | undefined):
   const retyped = before.tab.type !== after.tab.type;
   const moved = before.place !== after.place;
   if (!retitled && !retyped && !moved && before.tab.body === after.tab.body) return [];
-  const name = retitled ? `Tab: ${before.tab.title} → ${after.tab.title}` : `Tab: ${shown.title}`;
+  // Named as the tab is drawn (a page below a group reads "Tab: Plan, Costs"); one that only moved into or out of a group says so.
+  const was = changedTabName(tabsBefore, before.tab);
+  const now = changedTabName(tabsAfter, after.tab);
+  const homeBefore = groupOf(tabsBefore, before.tab.id)?.name;
+  const homeAfter = groupOf(tabsAfter, after.tab.id)?.name;
+  const homing =
+    homeBefore === homeAfter
+      ? ''
+      : homeAfter === undefined
+        ? ` (moved out of ${homeBefore})`
+        : ` (moved into ${homeAfter})`;
+  const name = `Tab: ${was === now ? now : `${was} → ${now}`}${homing}`;
   const words = (tab: Tab): string => (retyped ? `Type: ${JSON.stringify(tab.type)}\n\n${tab.body}` : tab.body);
   return [
     {

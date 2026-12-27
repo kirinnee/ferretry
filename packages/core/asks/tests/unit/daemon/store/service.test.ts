@@ -516,3 +516,11 @@ describe('closeIfRevision', () => {
     expect((await api.show(ref))?.state).toBe('open');
   });
 });
+
+describe('openTaskLinks', () => {
+  test('is one read of the open questions that name a task: none on a new store, and a page that asks for nothing is still one pair wide', async () => {
+    const rig = await fresh();
+    expect(await rig.service().openTaskLinks(undefined, 5)).toEqual({ rows: [], next: null });
+    expect(await rig.service().openTaskLinks({ id: 7, task: 'F1' }, 0)).toEqual({ rows: [], next: null });
+  });
+});
