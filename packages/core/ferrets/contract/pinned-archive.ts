@@ -59,7 +59,11 @@ async function get(
   pin: PinnedArchive,
   signal: AbortSignal,
 ): Promise<Response> {
-  const first = await kernel.fetch.request(pin.url, { signal });
+  const first = await kernel.fetch.request(pin.url, { signal }).catch(() => {
+    throw new Error(
+      `${label} could not be downloaded: its server was not reached. Check the connection and try again.`,
+    );
+  });
   if (!isRedirect(first)) return first;
   const next = landing(pin, first);
   await first.body?.cancel().catch(() => undefined);
@@ -72,6 +76,15 @@ async function get(
   if (second !== undefined && !isRedirect(second)) return second;
   await second?.body?.cancel().catch(() => undefined);
   throw new Error(`The ${label} download was redirected away from its pinned address, so it was stopped.`);
+}
+
+/** The body as it comes. A line that breaks in the middle is said in our words: the runtime's own are for a programmer. */
+async function* arriving(label: string, body: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try {
+    yield* body;
+  } catch {
+    throw new Error(`${label} could not be installed: the connection broke off during the download. Try again.`);
+  }
 }
 
 /** Web Crypto, not a Node module: this file sits in a contract the browser bundle also reads. */
@@ -108,7 +121,7 @@ async function downloadVerified(
     const refused = `The ${label} download is not the release this version expects, so it was thrown away.`;
     const bytes = new Uint8Array(pin.bytes);
     let received = 0;
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    for await (const chunk of arriving(label, response.body as unknown as AsyncIterable<Uint8Array>)) {
       watch();
       if (received + chunk.byteLength > pin.bytes) throw new Error(refused);
       bytes.set(chunk, received);

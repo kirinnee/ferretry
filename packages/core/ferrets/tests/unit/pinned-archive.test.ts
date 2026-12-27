@@ -111,6 +111,30 @@ describe('the pinned-archive install any plugin can use', () => {
     ]);
     expect(text(w.files.get(DESTINATION))).toBe('new program');
   });
+  test('a line that breaks, before or in the middle, is said in our own words, never the runtime’s, and nothing is written', async () => {
+    const raw = 'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true`';
+    const broken = await world(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: controller => controller.enqueue(body.slice(0, 7)),
+            pull: controller => controller.error(new Error(raw)),
+          }),
+        ),
+    );
+    expect(await installPinnedArchive(broken.kernel, options(broken))).toEqual({
+      installed: false,
+      sentence: 'Tool could not be installed: the connection broke off during the download. Try again.',
+    });
+    const away = await world(() => {
+      throw new Error(raw);
+    });
+    expect(await installPinnedArchive(away.kernel, options(away))).toEqual({
+      installed: false,
+      sentence: 'Tool could not be downloaded: its server was not reached. Check the connection and try again.',
+    });
+    for (const w of [broken, away]) expect(text(w.files.get(DESTINATION))).toBe('existing');
+  });
   test('tells how far the download is after every chunk (received, then the total the pin names), and a throwing listener never stops the install', async () => {
     const parts = [body.slice(0, 7), body.slice(7, 15), body.slice(15)];
     const stream = () =>
