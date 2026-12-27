@@ -213,6 +213,8 @@ async function main(): Promise<void> {
       page.waitForSelector('[data-pairing-stage]', { state: 'detached', timeout: 45_000 }),
     ]);
     log('paired');
+    await page.goto(`${appOrigin}/d/${fingerprint}`, { waitUntil: 'networkidle', timeout: 45_000 });
+    await Bun.sleep(3_000);
     const snap = async (label: string, width: number): Promise<void> => {
       await Bun.sleep(1_500);
       await page.screenshot({ path: join(OUT, `${label}-${String(width)}.png`) });
