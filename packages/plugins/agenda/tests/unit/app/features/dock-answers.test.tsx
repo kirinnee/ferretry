@@ -15,7 +15,10 @@ const withWidths = async (room: () => number, run: () => Promise<void>): Promise
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
     configurable: true,
     get(this: HTMLElement) {
-      return isLabel(this) ? Math.min(words(this), room() * 3) : 0;
+      // Text wraps at spaces: the label is as wide as its box, unless its longest word is wider.
+      return isLabel(this)
+        ? Math.max(room(), Math.max(...(this.textContent ?? '').split(' ').map(word => word.length * 8)))
+        : 0;
     },
   });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
