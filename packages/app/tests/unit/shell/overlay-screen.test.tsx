@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { PageStripPlace, usePageCovered, usePageStripPlace } from '../../../src/index.ts';
@@ -333,7 +334,7 @@ describe('an overlay screen', () => {
     chat: { left: 0, top: 0, width: 0, height: 0 },
     row: { left: 0, top: 0, width: 0, height: 0 },
   };
-  const realRect = HTMLElement.prototype.getBoundingClientRect;
+  const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const realMatchMedia = window.matchMedia;
   const realElementsFromPoint = document.elementsFromPoint;
   const fakeLayout = (chat: Box, row: Box = { left: 280, top: 0, width: 1000, height: 800 }, phone = false) => {
@@ -356,7 +357,7 @@ describe('an overlay screen', () => {
     })) as unknown as typeof window.matchMedia;
   };
   const unfake = () => {
-    HTMLElement.prototype.getBoundingClientRect = realRect;
+    putRectBack();
     window.matchMedia = realMatchMedia;
     document.elementsFromPoint = realElementsFromPoint;
     sideExpand.set(false);
