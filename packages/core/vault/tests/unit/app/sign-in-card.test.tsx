@@ -287,6 +287,14 @@ describe('the sign-in card: what stands where', () => {
     expect(has(q(root, '[data-sign-in-row="done"]'), '[data-sign-in-address-text]')).toBe(false);
   });
 
+  it('should show the shared spinner on the step that runs, and draw no turning ring of its own', async () => {
+    const { root } = await card(
+      signIn({ phase: 'typing', steps: [{ origin: START, kind: 'password', state: 'now' }] }, []),
+    );
+    expect(has(q(root, '[data-sign-in-row="now"]'), '[data-spinner]')).toBe(true);
+    expect(root.innerHTML).not.toContain('animate-spin');
+  });
+
   it('should keep the lock in the first part of the address, in front of the first letter', async () => {
     const { root } = await card(asked());
     const first = q(root, '[data-sign-in-address-text]').firstElementChild;

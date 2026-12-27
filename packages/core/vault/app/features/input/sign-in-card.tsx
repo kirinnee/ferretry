@@ -10,7 +10,7 @@
  *   field. They are emptied on Send and when the page is hidden; a Send that failed puts them back, because nothing was taken.
  * - SEND is the ordinary deliver, tied to the card the owner saw (`observedDigest`). STOP asks nothing. SAVE is its own route.
  */
-import { Button } from '@ferretry/app/ui';
+import { Button, Spinner } from '@ferretry/app/ui';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { padInputValue } from '../../../contract/index.ts';
 import type { CodeSource, SignInCard as SignInCardData } from '../../../contract/sign-in-run.ts';
@@ -143,14 +143,6 @@ const Tick = () => (
   </span>
 );
 
-const Ring = () => (
-  <span
-    aria-hidden="true"
-    className="inline-block size-4 shrink-0 animate-spin rounded-full border-2 border-border-strong border-t-accent"
-    data-sign-in-ring=""
-  />
-);
-
 /** A line above the field: a step that was sent, or one that runs. */
 function RowLine({ row, running }: { readonly row: Step; readonly running: boolean }) {
   return (
@@ -160,7 +152,7 @@ function RowLine({ row, running }: { readonly row: Step; readonly running: boole
       data-sign-in-row={row.state}
       data-sign-in-row-kind={row.kind}
     >
-      {running ? <Ring /> : <Tick />}
+      {running ? <Spinner size={16} /> : <Tick />}
       <span className="font-semibold">{ROW_NAME[row.kind]}</span>
       <span className="text-meta text-muted" data-sign-in-row-state="">
         {running ? TYPED_WAITING_WORDS : DONE_WORDS}
