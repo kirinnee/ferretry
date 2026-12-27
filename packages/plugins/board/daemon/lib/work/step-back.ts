@@ -22,6 +22,8 @@ export const isCut = (task: Story): boolean => task.history[0]?.seq !== 1;
 
 /** The last step back from built or done. */
 export interface StepBack {
+  /** Its number in the story: two steps back in one instant are still two. */
+  readonly seq: number;
   readonly at: string;
   readonly by: TaskEvent['actor'];
   readonly to: CardPhase;
@@ -42,7 +44,7 @@ const walk = (task: Story): Walk => {
     const to = event.type === 'staged' ? event.to : 'spec';
     const before = event.from !== null && isPhase(event.from) ? event.from : stands;
     if (isPhase(to) && isFinished(before) && !isFinished(to))
-      back = { at: event.at, by: event.actor, to, reason: event.type === 'staged' ? event.reason : null };
+      back = { seq: event.seq, at: event.at, by: event.actor, to, reason: event.type === 'staged' ? event.reason : null };
     stands = isPhase(to) ? to : before;
   }
   return { stands, back };

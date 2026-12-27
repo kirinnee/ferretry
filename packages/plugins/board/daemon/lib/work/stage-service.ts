@@ -735,11 +735,7 @@ export class WorkService {
     if (ferret && request.stage === 'work' && standing.work.triage === undefined)
       await this.requireNotHisUntriaged(standing);
     if (ferret && request.stage === 'work' && onHisWord === undefined) await this.requireStillTiny(standing);
-    // Back before its plan, the owner is not asked about that plan any more.
-    const askAgain =
-      ferret && standing.work.stage === 'spec' && isPhase(request.stage) && rank(request.stage) < rank('spec')
-        ? await this.plans?.leaving(standing, caller)
-        : undefined;
+    const askAgain = ferret ? await this.planLeft(standing, request, caller) : undefined;
     let queued = false;
     let undone: Task | undefined;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
@@ -815,6 +811,22 @@ export class WorkService {
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
     if (asked === undefined) return next.response;
     return { ...next.response, next: [next.response.next, asked].filter(Boolean).join(' ') };
+  }
+
+  /**
+   * Back before its plan, or a find-out that is done without one: the owner is not asked about that plan any more. Only for a move that
+   * is taken: one that is refused anyway takes no question away. The answer puts it back.
+   */
+  private async planLeft(
+    task: Task,
+    request: WorkStageRequest,
+    caller: BoardCaller,
+  ): Promise<(() => Promise<void>) | undefined> {
+    const { stage } = request;
+    const left = isPhase(stage) && (rank(stage) < rank('spec') || (stage === 'done' && task.work.kind === 'find-out'));
+    if (this.plans === undefined || !left || standsAt(task) !== 'spec' || task.dropped !== null) return undefined;
+    await this.correction(task, request, this.ports.clock.now(), false);
+    return await this.plans.leaving(task, caller);
   }
 
   /** A task that was built or done went back: one line in the story of each open task that waited on it. The move stands whatever fails here. */

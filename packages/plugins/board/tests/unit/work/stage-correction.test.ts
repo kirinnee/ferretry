@@ -442,6 +442,29 @@ describe('what a step back leaves behind', () => {
     expect(w.raised.approvals.map(each => each.after)).toEqual([undefined, 'A1']);
   });
 
+  test('also from parked, and for a find-out that is done; a move that is refused takes no question away', async () => {
+    const asked = async (work: Partial<WorkBlock>) => {
+      const w = world({ stage: 'spec', spec: PLAN(), ...work }, HIS);
+      await w.spec.arrived(ID, LEAD);
+      return { ...w, open: async () => await w.spec.waitingFor(ID, 1), items: () => w.raised.approvals.length };
+    };
+    const parked = await asked({});
+    await parked.say('parked');
+    await parked.say('triage');
+    await parked.say('spec');
+    expect(parked.items()).toBe(2);
+
+    const answer = await asked({ kind: 'find-out', triage: triage({ kind: 'find-out' }) });
+    await answer.say('done');
+    expect(answer.raised.withdrawn).toEqual(['spec:F1:v1']);
+
+    const refused = await asked({});
+    expect(await refused.no('triage', '')).toContain('--reason');
+    expect(await refused.no('work')).toContain('no approved spec');
+    expect(refused.items()).toBe(1);
+    expect(await refused.open()).toBe(true);
+  });
+
   test('a version the owner did not say yes to is not asked about again', async () => {
     for (const reason of ['changes-asked', 'not-now']) {
       const w = world({ stage: 'spec', spec: PLAN() }, HIS);
