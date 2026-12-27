@@ -31,6 +31,7 @@ describe('projects manifest', () => {
       'PUT /v1/projects/:id/settings-proposal',
       'DELETE /v1/projects/:id/settings-proposal',
       'GET /v1/projects/:id/files',
+      'GET /v1/projects/:id/files/content',
       'GET /v1/projects/:id/files/status',
       'POST /v1/projects/:id/files/rescan',
     ]);

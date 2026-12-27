@@ -15,6 +15,7 @@ describe('project routes: reads ask no passkey, writes keep it', () => {
     'GET /v1/projects/:id/repos',
     'GET /v1/projects/:id/removal',
     'GET /v1/projects/:id/files',
+    'GET /v1/projects/:id/files/content',
     'GET /v1/projects/:id/files/status',
     'POST /v1/projects/:id/files/rescan',
   ])('%s is filesystem.use', key => {
