@@ -59,6 +59,9 @@ type Asking =
 /** A fitting sign for an entry of the menu (natalie's drawing: topic, clock, link, crossed circle) or none, never a ">". */
 const sign = (Icon: typeof Clock) => <Icon aria-hidden="true" size={17} />;
 
+/** The place of a sign, empty: an entry without one keeps its words where the others have theirs (natalie, 2026-12-27). */
+const blank = <span aria-hidden="true" style={{ display: 'inline-block', width: 17, height: 17 }} />;
+
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
@@ -163,7 +166,10 @@ export function useRowMenu({
       return undefined;
     });
 
-  const itemsFor = (row: AskRow): readonly ContextMenuItem[] => {
+  const itemsFor = (row: AskRow): readonly ContextMenuItem[] => signed(menuItemsFor(row));
+  const signed = (items: readonly ContextMenuItem[]): readonly ContextMenuItem[] =>
+    items.map(item => (item.icon === undefined ? { ...item, icon: blank } : item));
+  const menuItemsFor = (row: AskRow): readonly ContextMenuItem[] => {
     const acts = rowActs(row);
     const answer = answerOf?.(row);
     const topic = topicOf?.(row);
