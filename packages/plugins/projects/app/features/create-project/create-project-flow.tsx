@@ -129,14 +129,6 @@ export function CreateProjectFlow({
     setStep('repos');
   }, [registering, status, making, makeAccount, link]);
 
-  // The daemon refused the folder (the whole home, a deleted project, a folder inside another): the Name page carries those warnings and offers.
-  useEffect(() => {
-    if (!making || registering === null || status?.phase !== 'refused' || status.request !== registering) return;
-    setRegistering(null);
-    setMaking(false);
-    setStep('name');
-  }, [making, registering, status]);
-
   const read = useCallback(
     (onProgress: (progress: ScanProgress) => void) =>
       readRepos(client, project?.id ?? '', onProgress).then(answer => {
@@ -173,7 +165,13 @@ export function CreateProjectFlow({
     const request: RegisterProjectRequest = restore === undefined ? confirmed : { ...confirmed, restore };
     setRegistering(request);
     void onRegister(request).then(accepted => {
-      if (!accepted) setRegistering(null);
+      if (accepted) return;
+      setRegistering(null);
+      // Refused from the make page (the whole home, a deleted project, a folder inside another): the Name page carries those warnings and offers.
+      if (making) {
+        setMaking(false);
+        setStep('name');
+      }
     });
   };
 

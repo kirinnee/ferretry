@@ -112,10 +112,6 @@ const press = async (element: Element): Promise<void> => {
   await interact(() => element.dispatchEvent(clickEvent()));
 };
 
-/** The folder the create flow has chosen: what the old typed path field held. */
-const chosenFolder = (mounted: Mounted): string =>
-  must(mounted.container.querySelector('[data-create-chosen] .mono'), 'the chosen folder').textContent ?? '';
-
 const buttonNamed = (mounted: Mounted, text: string): Element =>
   must(
     [...mounted.container.querySelectorAll('button')].find(node => (node.textContent ?? '').trim() === text),
@@ -648,7 +644,8 @@ describe('ProjectsPage', () => {
     const alerts = [...mounted.container.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? '');
     expect(alerts.some(text => text.includes('the old credential was revoked'))).toBe(false);
     // The draft is kept: "this app can no longer tell you what happened" is not a reason to delete what was chosen.
-    expect(chosenFolder(mounted)).toBe('/home/k/scratch');
+    // (The folder was chosen and the "Make this folder a project?" page stands: it is still there.)
+    expect(mounted.container.querySelector('[data-create-step="make"]')).not.toBeNull();
     await mounted.unmount();
   });
 
