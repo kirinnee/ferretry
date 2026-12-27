@@ -147,14 +147,17 @@ const sentSecretNames = (login: OpencodeLoginShape): ReadonlySet<string> =>
   );
 
 /**
- * Whether an `opencode:` half is the person's own choice at another address: it names a secret that is NOT one the login sends to its
- * other tools. A half a preset wrote carries the SAME secret, so it is not a choice; the same key stored under two names looks like one.
+ * Whether an `opencode:` half is the person's own choice at another address: EVERY reference of it names a secret that is NOT one the login
+ * sends to its other tools (a half that mixes in the shared key is not). A half a preset wrote carries the SAME secret, so it is not a choice; the same key stored under two names looks like one.
  */
 const halfIsAChoice = (login: OpencodeLoginShape): boolean => {
   const sent = sentSecretNames(login);
-  return Object.values(login.opencode?.env ?? {}).some(value =>
-    (secretReferencesIn(value) as readonly string[]).some(name => !sent.has(name)),
+  const named = Object.values(login.opencode?.env ?? {}).flatMap(
+    value => secretReferencesIn(value) as readonly string[],
   );
+  // EVERY reference of the half is a secret of its own, and there is at least one: a half that mixes in the shared key would hand it on
+  // with the rest.
+  return named.length > 0 && named.every(name => !sent.has(name));
 };
 
 /**

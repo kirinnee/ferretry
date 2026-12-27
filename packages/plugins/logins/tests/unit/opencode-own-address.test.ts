@@ -191,6 +191,24 @@ for (const maker of MAKERS) {
       expect(opencodeAddressChanged({ ...moved, opencode: chosen } as never)).toBe(false);
     });
 
+    test('a half of several keys: EVERY key must be of its own choice; a mixed half at another address = other address, the same half at the own address = key', () => {
+      const mixed = {
+        env: { [maker.variable]: maker.key, OPENROUTER_API_KEY: secretReference('MY_OWN_OPENCODE_KEY') },
+      };
+      const bothOwn = {
+        env: {
+          [maker.variable]: secretReference('MY_OTHER_KEY'),
+          OPENROUTER_API_KEY: secretReference('MY_OWN_OPENCODE_KEY'),
+        },
+      };
+      const moved = oldLogin(maker, maker.other) as Record<string, any>;
+      const own = oldLogin(maker, maker.own) as Record<string, any>;
+      expect(opencodeKeyAnswer({ ...moved, opencode: mixed } as never)).toEqual({ kind: 'other-address' });
+      expect(opencodeKeyAnswer({ ...moved, opencode: bothOwn } as never)).toEqual({ kind: 'key', env: bothOwn.env });
+      expect(opencodeKeyAnswer({ ...own, opencode: mixed } as never)).toEqual({ kind: 'key', env: mixed.env });
+      expect(opencodeKeyAnswer({ ...moved, opencode: { env: {} } } as never)).toEqual({ kind: 'other-address' });
+    });
+
     test('made at the own address by the preset, THEN its address changed in the file = other address', () => {
       const preset = presetOf(maker.preset);
       const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset) }) as unknown as Record<string, any>;
