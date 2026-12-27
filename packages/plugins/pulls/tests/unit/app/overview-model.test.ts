@@ -8,6 +8,7 @@ import {
   pullWord,
   pullWordTone,
   repoShape,
+  titleOnARow,
   totalWord,
   WATCH_PULL_CAP,
 } from '../../../app/features/overview/overview-model.ts';
@@ -113,5 +114,17 @@ describe('the latest of the Overview', () => {
     expect(items.map(item => item.text)).toEqual(['v2', 'Newest commit', 'Older commit']);
     expect(items.map(item => item.kind)).toEqual(['release', 'commit', 'commit']);
     expect(latestOf([])).toEqual([]);
+  });
+});
+
+describe('a PR named on a row', () => {
+  it('keeps a short title whole, cuts a long one at a word with an ellipsis, and tidies spaces', () => {
+    expect(titleOnARow('Add the export button')).toBe('Add the export button');
+    expect(titleOnARow('  Add   the\nexport button ')).toBe('Add the export button');
+    const long = 'Add the export button to the quay list and the harbour bell timetable page';
+    const cut = titleOnARow(long);
+    expect(cut).toBe('Add the export button to the quay list and the…');
+    expect(cut.length).toBeLessThanOrEqual(49);
+    expect(titleOnARow('x'.repeat(80))).toBe(`${'x'.repeat(48)}…`);
   });
 });
