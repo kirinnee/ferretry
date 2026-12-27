@@ -148,7 +148,7 @@ describe('what changed on an item names the first part as the page does, and mis
     expect(all).toContain('I install it later.');
     expect(all).toContain('S (tiny)');
     expect(all).toContain('My pick: M');
-    expect(all).toContain('A page was renamed');
+    expect(all).toContain('Tab: Notes, was: Plan');
     expect(all).toContain('A page of the topic is shown here: status');
   });
 

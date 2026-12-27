@@ -152,7 +152,7 @@ const part = (key: string, label: string, before: string | undefined, after: str
 
 const linksText = (links: ItemDoc['agenda']['links']): string | undefined => {
   const lines = [
-    ...(links.tasks.length === 0 ? [] : [`Tasks on this: ${links.tasks.join(', ')}`]),
+    ...(links.tasks.length === 0 ? [] : [`Linked tasks: ${links.tasks.join(', ')}`]),
     ...links.artifacts.map(artifact => `${artifact.title} — ${artifact.ref}`),
   ];
   return lines.length === 0 ? undefined : lines.join('\n\n');
@@ -189,10 +189,7 @@ const pageText = (doc: ItemDoc) => {
       page.steps.length === 0
         ? undefined
         : page.steps.map(step => `- ${step.text}${step.detail === undefined ? '' : ` — ${step.detail}`}`).join('\n'),
-    sections:
-      page.sections.length === 0
-        ? undefined
-        : page.sections.map(section => `**${section.title}**\n\n${section.body}`).join('\n\n'),
+    sections: page.sections,
     tabs: tabsOf(page),
   };
 };
@@ -244,18 +241,21 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
           ...part('where-we-are', name('where'), was.where, now.where),
           ...part('need', 'What I need', was.need, now.need),
           ...part('steps', 'Steps', was.steps, now.steps),
-          ...part('sections', 'The parts', was.sections, now.sections),
+          ...[...new Set([...now.sections, ...was.sections].map(section => section.id))].flatMap(id => {
+            const old = was.sections.find(section => section.id === id);
+            const next = now.sections.find(section => section.id === id);
+            return part(`section:${id}`, (next ?? old)?.title ?? id, old?.body, next?.body);
+          }),
           ...[...new Set([...now.tabs, ...was.tabs].map(tab => tab.id))].flatMap(id => {
             const old = was.tabs.find(tab => tab.id === id);
             const next = now.tabs.find(tab => tab.id === id);
             const shown = next ?? old;
             const title = shown?.title ?? id;
-            return [
-              ...(old !== undefined && next !== undefined && old.title !== next.title
-                ? part(`tab-title:${id}`, 'A page was renamed', old.title, next.title)
-                : []),
-              ...part(`tab:${id}`, `Tab: ${title}`, old?.text, next?.text),
-            ];
+            const renamed = old !== undefined && next !== undefined && old.title !== next.title;
+            const label = renamed ? `Tab: ${title}, was: ${old.title ?? id}` : `Tab: ${title}`;
+            return renamed && old.text === next.text
+              ? [{ key: `tab:${id}`, label, ...(next.text === undefined ? {} : { after: next.text }) }]
+              : part(`tab:${id}`, label, old?.text, next?.text);
           }),
           ...tail,
         ];
