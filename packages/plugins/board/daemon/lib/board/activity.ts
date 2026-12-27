@@ -275,7 +275,7 @@ const stateOf = (
   // Someone else's clock is never stale: a task blocked, or waiting on another task. It is idle, never `waiting`: a task does
   // not wait on the owner itself.
   if (waitsOnWorld(task) || blockedBy(task, inputs.index).length > 0) return 'idle';
-  // A question about it is open (waiting for the owner, put off by him, or resting with a lead): the task waits on an answer, not on its ferret, so it is never stale
+  // A question about it is open (waiting for the owner, put off by the owner, or resting with a lead): the task waits on an answer, not on its ferret, so it is never stale
   // (and no "no activity" reminder goes out). When the question is answered the entry is gone and the clock reads as before.
   if (inputs.asks.get(task.id) !== undefined) return 'idle';
   const staleAfter = taskStaleAfterMs(task);

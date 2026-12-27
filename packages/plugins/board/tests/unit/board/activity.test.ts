@@ -280,7 +280,7 @@ describe('the activity state', () => {
     should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'idle']);
   });
 
-  it('should never call a task stale while a question about it is open: waiting for the owner, put off by him, or resting with a lead; once answered it can go stale again', () => {
+  it('should never call a task stale while a question about it is open: waiting for the owner, put off by them, or resting with a lead; once answered it can go stale again', () => {
     const ask = { ferret: 'lead', id: 'A9' };
     const tasks = ['F1', 'F2', 'F3', 'F4'].map(id => aged(5 * DAY, { id }));
     const asks = new Map([
