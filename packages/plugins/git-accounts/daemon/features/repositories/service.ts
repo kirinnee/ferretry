@@ -58,6 +58,7 @@ const ApiRepositorySchema = z.object({
   pushed_at: z.string().nullable().optional(),
   default_branch: z.string().optional(),
   size: z.number().optional(),
+  permissions: z.object({ push: z.boolean().optional() }).optional(),
 });
 const OrganisationSchema = z.object({ login: z.string() });
 
@@ -106,7 +107,7 @@ export class RepositoryService {
       // A refresh that fails WHOLLY never replaces a whole list that is still within its ten minutes: the list comes back with the sentence beside it.
       const older = this.#heldFor(id);
       if (older === undefined || !(error instanceof ApiError) || error.status === 404) throw error;
-      const until = (error as { details?: { until?: unknown } }).details?.until;
+      const until = error.extra?.until;
       return {
         ...older.list,
         problem: {
@@ -350,7 +351,7 @@ export class RepositoryService {
     if (
       list.incompleteBecause === 'failure' &&
       older !== undefined &&
-      older.list.repositories.length > list.repositories.length
+      (older.list.complete || older.list.repositories.length > list.repositories.length)
     ) {
       const problem = list.problem ?? { kind: 'partial' as const, words: 'GitHub did not answer in full.' };
       return {
@@ -419,6 +420,7 @@ export class RepositoryService {
           api.data.default_branch !== undefined && api.data.default_branch !== '' ? api.data.default_branch : 'main',
         address: `https://github.com/${owner}/${api.data.name}`,
         affiliation,
+        ...(api.data.permissions?.push === undefined ? {} : { canPush: api.data.permissions.push }),
         ...(api.data.size === undefined || !Number.isFinite(api.data.size) || api.data.size < 0
           ? {}
           : { sizeKb: Math.floor(api.data.size) }),

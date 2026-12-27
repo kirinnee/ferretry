@@ -218,9 +218,7 @@ describe('a failure is a failure, never an empty list', () => {
     expect(failed.status).toBe(429);
     expect(failed.message).not.toMatch(/[0-9]T[0-9]/u);
     expect(failed.message).toContain('used up');
-    expect((failed as unknown as { details?: { until?: string } }).details?.until).toBe(
-      new Date(START + 30 * 60_000).toISOString(),
-    );
+    expect(failed.extra?.until).toBe(new Date(START + 30 * 60_000).toISOString());
   });
 
   test('GitHub does not answer (a 502, or a thrown error): says so', async () => {
@@ -292,6 +290,37 @@ describe('a failure and a broken refresh', () => {
     expect(after.problem?.words).toContain('earlier read');
     const held = await w.service.read(ANNA);
     expect(held.repositories).toHaveLength(900);
+  });
+});
+
+describe('canPush and the older list', () => {
+  test("canPush is GitHub's own permissions.push, left out when GitHub does not say", async () => {
+    const w = world({
+      repos: [row(1, { permissions: { push: true } }), row(2, { permissions: { push: false } }), row(3)],
+    });
+    const list = await w.service.read(ANNA);
+    expect(list.repositories.map(r => r.canPush)).toEqual([true, false, undefined]);
+    expect('canPush' in (list.repositories[2] ?? {})).toBe(false);
+  });
+
+  test('an older COMPLETE list of 100 is kept when a refresh breaks after exactly 100 rows', async () => {
+    let broken = false;
+    const w = world({
+      repos: many(100),
+      override: call =>
+        broken && /page=1/u.test(call.path)
+          ? { status: 200, body: many(100), headers: { link: '<x>; rel="next"' } }
+          : broken && /page=2/u.test(call.path)
+            ? { status: 502, body: {}, headers: {} }
+            : undefined,
+    });
+    const whole = await w.service.read(ANNA);
+    expect(whole.complete).toBe(true);
+    broken = true;
+    w.advance(REPOSITORY_REFRESH_MIN_MS + 1);
+    const after = await w.service.refresh(ANNA);
+    expect(after.complete).toBe(true);
+    expect(after.problem?.words).toContain('earlier read');
   });
 });
 
