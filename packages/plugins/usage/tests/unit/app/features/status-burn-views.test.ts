@@ -1,73 +1,87 @@
-/** What Status draws from the climbs the daemon sends: the viewer's hours and days, the line, the mark. Invented numbers only. */
+/** What Status draws from the climbs the daemon sends: the viewer's hours and days, the line, the bars not read. Invented numbers only. */
 import { describe, expect, it } from 'bun:test';
 import { burnViews } from '../../../../app/features/status/status-section.tsx';
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const ZONE = 'America/Los_Angeles';
 const NOW = Date.parse('2026-12-27T20:30:00Z');
-const maker = (
-  over: Partial<{
-    kind: 'claude' | 'codex';
-    rises: { at: number; points: number }[];
-    unknownSize: string[];
-    held: number;
-  }> = {},
-) => ({
-  kind: 'claude' as const,
-  rises: [] as { at: number; points: number }[],
-  unknownSize: [] as string[],
+type Maker = {
+  kind: string;
+  rises: { at: number; points: number }[];
+  unknownSize: string[];
+  held: number;
+  since?: number;
+};
+const maker = (over: Partial<Maker> = {}): Maker => ({
+  kind: 'claude',
+  rises: [],
+  unknownSize: [],
   held: 2,
+  since: NOW - 20 * DAY,
   ...over,
 });
+const views = (makers: Maker[], now = NOW) => burnViews({ format: 1, makers }, now, ZONE);
 
 describe('burnViews', () => {
-  it('puts each climb in the viewer’s hour and day, and says the speed in Ultras', () => {
-    const rises = [
-      { at: NOW - HOUR, points: 14 },
-      { at: NOW - 2 * 24 * HOUR, points: 56 },
-    ];
-    const view = burnViews({ format: 1, makers: [maker({ rises })] }, NOW, ZONE).get('claude');
+  it('puts each climb in the viewer’s hour and day', () => {
+    const view = views([
+      maker({
+        rises: [
+          { at: NOW - HOUR, points: 14 },
+          { at: NOW - 2 * DAY, points: 56 },
+        ],
+      }),
+    ]).get('claude');
     expect(view?.hours[22]).toBe(14);
     expect(view?.days[11]).toBe(56);
     expect(view?.unit).toBe('one Ultra week');
-    // 70 points over the last 7 days = 0.7 Ultras.
-    expect(view?.line).toBe('At this speed the week needs 0.7 Ultras; you have 2.');
+    expect(view?.hourFrom).toBe(0);
+    expect(view?.dayFrom).toBe(0);
+  });
+  it('says the speed from the last 7 FINISHED days only: today so far is left out', () => {
+    // 3 finished days of 20 each and 90 today: 60 points = 0.6 Ultras (today's 90 would make it 1.5).
+    const rises = [
+      { at: NOW - 1 * DAY, points: 20 },
+      { at: NOW - 2 * DAY, points: 20 },
+      { at: NOW - 3 * DAY, points: 20 },
+      { at: NOW - HOUR, points: 90 },
+    ];
+    expect(views([maker({ rises })]).get('claude')?.line).toBe('At this speed the week needs 0.6 Ultras; you have 2.');
+  });
+  it('before 7 whole days were read there is no speed, and the line says since when: one day of readings', () => {
+    const view = views([maker({ since: NOW - HOUR, rises: [{ at: NOW - HOUR / 2, points: 30 }] })]).get('claude');
+    expect(view?.line).toBe('Counted since Dec 27. The speed comes after 7 days.');
+    expect(view?.dayFrom).toBe(13);
+    expect(view?.hourFrom).toBe(22);
+  });
+  it('8 days of readings is enough for the line; 7 days is not', () => {
+    const rises = [{ at: NOW - 2 * DAY, points: 70 }];
+    expect(views([maker({ since: NOW - 8 * DAY, rises })]).get('claude')?.line).toBe(
+      'At this speed the week needs 0.7 Ultras; you have 2.',
+    );
+    expect(views([maker({ since: NOW - 6 * DAY, rises })]).get('claude')?.line).toContain('Counted since Dec 21.');
+  });
+  it('a maker with no reading yet says counting starts with the next one, and draws every bar as not read', () => {
+    const view = views([maker({ since: undefined })]).get('claude');
+    expect(view?.line).toBe('Counting starts with the next reading.');
+    expect(view?.dayFrom).toBe(14);
+    expect(view?.hourFrom).toBe(24);
   });
   it('says no line when nothing was spent or no week is held, and keeps the names of unknown plans', () => {
-    const views = burnViews(
-      {
-        format: 1,
-        makers: [
-          maker({ unknownSize: ['x'] }),
-          maker({ kind: 'codex', held: 0, rises: [{ at: NOW - HOUR, points: 5 }] }),
-        ],
-      },
-      NOW,
-      ZONE,
-    );
-    expect(views.get('claude')?.line).toBeUndefined();
-    expect(views.get('claude')?.unknown).toEqual(['x']);
-    expect(views.get('chatgpt')?.line).toBeUndefined();
+    expect(views([maker({ unknownSize: ['x'] })]).get('claude')?.line).toBeUndefined();
+    expect(views([maker({ unknownSize: ['x'] })]).get('claude')?.unknown).toEqual(['x']);
+    expect(views([maker({ held: 0, rises: [{ at: NOW - 2 * DAY, points: 5 }] })]).get('claude')?.line).toBeUndefined();
   });
-  it('Codex is one week of its own, with no Ultra word', () => {
-    const view = burnViews(
-      { format: 1, makers: [maker({ kind: 'codex', held: 1, rises: [{ at: NOW - HOUR, points: 50 }] })] },
-      NOW,
-      ZONE,
-    ).get('chatgpt');
+  it('ChatGPT is one week of its own, with no Ultra word, under its own block id', () => {
+    const view = views([maker({ kind: 'chatgpt', held: 1, rises: [{ at: NOW - 2 * DAY, points: 50 }] })]).get(
+      'chatgpt',
+    );
     expect(view?.unit).toBe('one week');
     expect(view?.line).toBe('At this speed the week needs 0.5 weeks; you have 1.');
     expect(JSON.stringify(view)).not.toContain('Ultra');
   });
-  it('the mark is drawn only on Claude, and only once the end of the double quota is inside the bars', () => {
-    const before = burnViews({ format: 1, makers: [maker(), maker({ kind: 'codex' })] }, NOW, ZONE);
-    expect(before.get('claude')?.dayMark).toBeUndefined();
-    const after = Date.parse('2027-01-05T20:30:00Z');
-    const views = burnViews({ format: 1, makers: [maker(), maker({ kind: 'codex' })] }, after, ZONE);
-    expect(views.get('claude')?.dayMark).toBe(11);
-    expect(views.get('claude')?.hourMark).toBeUndefined();
-    expect(views.get('chatgpt')?.dayMark).toBeUndefined();
-    const sameDay = Date.parse('2027-01-04T01:30:00Z');
-    expect(burnViews({ format: 1, makers: [maker()] }, sameDay, ZONE).get('claude')?.hourMark).toBe(22);
+  it('no mark is drawn for anybody', () => {
+    expect(JSON.stringify(views([maker()]).get('claude'))).not.toContain('Mark');
   });
 });

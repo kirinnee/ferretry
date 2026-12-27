@@ -2,6 +2,7 @@ import { milliseconds } from '@ferretry/std';
 import { jsonResponse } from '@ferretry/kernel/contract';
 import { LoginBurnSchema } from '../../contract/index.ts';
 import { StateQuotaHistory } from '../adapters/credentials/state-quota-history.ts';
+import { burnRowsOf } from '../../contract/quota-together.ts';
 import { burnOf, recordWeeks, type WeekRow } from '../lib/credentials/quota-history.ts';
 import { type LoginsFeature, built } from './types.ts';
 
@@ -24,8 +25,6 @@ export default {
     const weeks = async (): Promise<readonly WeekRow[]> =>
       (await credentials.list({ settled: true })).logins.map(login => ({
         id: login.id,
-        harness: login.harness,
-        ...(login.status.planType === undefined ? {} : { planType: login.status.planType }),
         ...(login.usage.weekly.usedPercent === undefined ? {} : { usedPercent: login.usage.weekly.usedPercent }),
         ...(login.usage.weekly.resetsAt === undefined ? {} : { resetsAt: login.usage.weekly.resetsAt }),
         ...(login.usage.at === undefined ? {} : { at: login.usage.at }),
@@ -42,7 +41,15 @@ export default {
     return {
       routes: {
         'GET /v1/logins/burn': async () =>
-          jsonResponse(LoginBurnSchema.parse(burnOf(await history.read(), await weeks(), clock.nowMs()))),
+          jsonResponse(
+            LoginBurnSchema.parse(
+              burnOf(
+                await history.read(),
+                burnRowsOf((await credentials.list({ settled: true })).logins, clock.nowMs()),
+                clock.nowMs(),
+              ),
+            ),
+          ),
       },
     };
   },

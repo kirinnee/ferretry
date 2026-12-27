@@ -4,7 +4,7 @@
  * Every login name and every number here is invented; each expected sum is worked out by hand in the comment above its rows.
  */
 import { describe, expect, it } from 'bun:test';
-import { barsOf, markIndexes, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
+import { barsOf, firstRead, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
 
 const HOUR = 3_600_000;
 /** An invented Pacific midnight (the viewer's zone below), 2026-12-10 00:00 PST. */
@@ -34,16 +34,29 @@ describe('risesOf', () => {
     // 90, 20, 20, 26: the fall is no use; 20 to 26 is 6.
     expect(risesOf(hourly(DAY_ONE, 90, [-70, 0, 6])).map(rise => rise.points)).toEqual([6]);
   });
+  it('a fall to a second low reading that is higher still counts the climb between them: 90, 20, 26 is 6 points', () => {
+    expect(risesOf(hourly(DAY_ONE, 90, [-70, 6])).map(rise => rise.points)).toEqual([6]);
+    expect(risesOf(hourly(DAY_ONE, 90, [-70, -5]))).toEqual([]);
+  });
   it('a reset time that moves on is a refresh at once, even when the reading after it is not lower', () => {
     const week = 7 * 24 * HOUR;
     const reset = DAY_ONE + 10 * HOUR;
     const rows = [
       { at: DAY_ONE, used: 40, resetsAt: reset },
       { at: DAY_ONE + HOUR, used: 41, resetsAt: reset },
-      { at: DAY_ONE + 2 * HOUR, used: 41, resetsAt: reset + week },
-      { at: DAY_ONE + 3 * HOUR, used: 44, resetsAt: reset + week },
+      { at: DAY_ONE + 2 * HOUR, used: 5, resetsAt: reset + week },
+      { at: DAY_ONE + 3 * HOUR, used: 8, resetsAt: reset + week },
     ];
-    expect(risesOf(rows).map(rise => rise.points)).toEqual([1, 3]);
+    // 40 to 41 is 1; the first look at the new week says 5 were used since the refresh; then 3 more.
+    expect(risesOf(rows).map(rise => rise.points)).toEqual([1, 5, 3]);
+  });
+  it('a reset time that moves on, with nothing used yet, adds nothing', () => {
+    const week = 7 * 24 * HOUR;
+    const rows = [
+      { at: DAY_ONE, used: 40, resetsAt: DAY_ONE + HOUR },
+      { at: DAY_ONE + 2 * HOUR, used: 0, resetsAt: DAY_ONE + HOUR + week },
+    ];
+    expect(risesOf(rows)).toEqual([]);
   });
   it('readings out of order are read in time order, and a reading that is not a number is ignored', () => {
     const rows = [
@@ -145,24 +158,32 @@ describe('weightedRises and barsOf', () => {
   });
 });
 
-describe('ultrasNeeded', () => {
-  it('says how many Ultra weeks the last seven days spend, against how many are held', () => {
-    expect(ultrasNeeded({ days: [0, 0, 0, 0, 0, 0, 0, 20, 20, 20, 20, 20, 20, 20] }, 3)).toEqual({
-      needed: 1.4,
-      have: 3,
-    });
-    expect(ultrasNeeded({ days: [] }, 2)).toBeUndefined();
+describe('firstRead', () => {
+  const now = Date.parse('2026-12-11T12:30:00-08:00');
+  it('finds the hour bar and the day bar that hold the first reading, the last bar being now', () => {
+    expect(firstRead(now - 2 * HOUR, now, ZONE)).toEqual({ hour: 21, day: 13 });
+    expect(firstRead(now - 3 * 24 * HOUR, now, ZONE)).toEqual({ hour: 0, day: 10 });
+  });
+  it('a first reading older than the bars means all of them are read', () => {
+    expect(firstRead(now - 20 * 24 * HOUR, now, ZONE)).toEqual({ hour: 0, day: 0 });
+  });
+  it('no reading, or one from the future, means none of them are', () => {
+    expect(firstRead(undefined, now, ZONE)).toEqual({ hour: 24, day: 14 });
+    expect(firstRead(now + HOUR, now, ZONE)).toEqual({ hour: 24, day: 14 });
   });
 });
 
-describe('markIndexes', () => {
-  const now = Date.parse('2026-12-11T12:30:00-08:00');
-  it('finds the hour bar and the day bar that hold an instant, the last bar being now', () => {
-    expect(markIndexes(now - 2 * HOUR, now, ZONE)).toEqual({ hour: 21, day: 13 });
-    expect(markIndexes(now - 3 * 24 * HOUR, now, ZONE)).toEqual({ day: 10 });
+describe('ultrasNeeded', () => {
+  const days = (finished: number) => [0, 0, 0, 0, 0, 0, ...new Array<number>(7).fill(finished), 999];
+  it('says how many Ultra weeks the last 7 FINISHED days spend (today so far is left out), against how many are held', () => {
+    expect(ultrasNeeded(days(20), 3, 5)).toEqual({ needed: 1.4, have: 3 });
   });
-  it('says nothing for an instant outside the bars, ahead or behind', () => {
-    expect(markIndexes(now + 24 * HOUR, now, ZONE)).toEqual({});
-    expect(markIndexes(now - 20 * 24 * HOUR, now, ZONE)).toEqual({});
+  it('says nothing until the 7 finished days were read whole: one day of readings has no speed, 8 days has', () => {
+    expect(ultrasNeeded(days(20), 3, 13)).toBeUndefined();
+    expect(ultrasNeeded(days(20), 3, 6)).toBeUndefined();
+    expect(ultrasNeeded(days(20), 3, 5)).toBeDefined();
+  });
+  it('says nothing for bars that are not 14 days', () => {
+    expect(ultrasNeeded([], 2, 0)).toBeUndefined();
   });
 });

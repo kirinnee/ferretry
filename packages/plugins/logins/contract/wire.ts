@@ -1653,7 +1653,7 @@ export type PassiveAssignmentsState = z.infer<typeof PassiveAssignmentsStateSche
 /**
  * What the daemon keeps of each login's WEEK so the Status page can say how fast it is spent: one row per change,
  * `[when it was read, percent of the week used, when the week renews (0 = not said)]`, newest last. Login ids, instants and
- * percentages only; bounded per login in time and in count (`quota-history.ts`).
+ * percentages only; bounded per login in time, in count and in spacing (`quota-history.ts`).
  */
 export const QuotaHistoryStateSchema = z.strictObject({
   format: z.literal(1),
@@ -1661,7 +1661,7 @@ export const QuotaHistoryStateSchema = z.strictObject({
     NonEmpty,
     z
       .array(z.tuple([z.number().int().nonnegative(), z.number().min(0).max(100), z.number().int().nonnegative()]))
-      .max(6000),
+      .max(2000),
   ),
 });
 export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
@@ -1676,13 +1676,15 @@ export const LoginBurnSchema = z.strictObject({
   makers: z
     .array(
       z.strictObject({
-        /** The maker's word (the harness kind Logins serves), the page's key for its block. */
+        /** The page's own kind of block (claude, chatgpt), from the same rule the page counts by. */
         kind: NonEmpty,
         rises: z
           .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
           .max(20_000)
           .readonly(),
         unknownSize: z.array(NonEmpty).readonly(),
+        /** When this maker's logins were all being read: the latest of their first kept readings. Before it, nothing was read. */
+        since: z.number().int().nonnegative().optional(),
         /** The weeks this maker's counted logins hold, as the unit of its bars (Claude: Ultra weeks; Codex: one each). */
         held: z.number().nonnegative(),
       }),

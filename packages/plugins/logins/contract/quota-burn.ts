@@ -39,34 +39,52 @@ export interface Rise {
   readonly points: number;
 }
 
-/** The climbs of one login: only what goes above the highest reading since the last refresh. */
+/**
+ * The climbs of one login: only what goes above the highest reading since the last refresh. The readings are the ones that CHANGED
+ * (an unchanged reading is not kept), so "a fall two readings agree on" is two low readings in a row, whatever their values.
+ */
 export function risesOf(samples: readonly BurnSample[]): readonly Rise[] {
   const ordered = [...samples].filter(sample => Number.isFinite(sample.used)).sort((a, b) => a.at - b.at);
   const rises: Rise[] = [];
   let mark: number | undefined;
   let resets: number | undefined;
+  /** The first of the low readings in a row, and how many there are. */
+  let lowFrom: number | undefined;
   let low = 0;
   for (const sample of ordered) {
     const moved = sample.resetsAt !== undefined && resets !== undefined && sample.resetsAt > resets + RESET_MOVED_MS;
     if (sample.resetsAt !== undefined) resets = sample.resetsAt;
-    if (mark === undefined || moved) {
+    if (mark === undefined) {
+      mark = sample.used;
+      continue;
+    }
+    if (moved) {
+      // A new week: the first reading of it is everything used since the refresh.
+      if (sample.used > 0) rises.push({ at: sample.at, points: sample.used });
       mark = sample.used;
       low = 0;
+      lowFrom = undefined;
       continue;
     }
     if (sample.used > mark) {
       rises.push({ at: sample.at, points: sample.used - mark });
       mark = sample.used;
       low = 0;
+      lowFrom = undefined;
     } else if (sample.used < mark) {
-      // One low reading is an odd one and changes nothing; a second low reading in a row says the week really fell: a refresh.
+      // One low reading is an odd one and changes nothing; a second low reading in a row says the week really fell: a refresh,
+      // and what it climbed since the first low one was used.
       low += 1;
+      lowFrom ??= sample.used;
       if (low >= 2) {
+        if (sample.used > lowFrom) rises.push({ at: sample.at, points: sample.used - lowFrom });
         mark = sample.used;
         low = 0;
+        lowFrom = undefined;
       }
     } else {
       low = 0;
+      lowFrom = undefined;
     }
   }
   return rises;
@@ -114,9 +132,6 @@ const hourStart = (at: number, zone: string | undefined): number => {
 /** How far back the daemon keeps climbs for the bars: the 14 days, with a day's margin for the viewer's zone. */
 const BURN_KEEP_MS = 15 * DAY_MS;
 
-/** The end of the double quota (3 Jan 2027, 4 PM Pacific): the bars draw one thin mark there. */
-export const DOUBLE_QUOTA_ENDS = Date.parse('2027-01-03T16:00:00-08:00');
-
 /** Every login's climbs, weighed to one Ultra week and kept for the last {@link BURN_KEEP_MS}; a login of unknown size is named, not counted. */
 export function weightedRises(
   logins: readonly BurnLogin[],
@@ -155,20 +170,35 @@ export function barsOf(rises: readonly Rise[], now: number, zone?: string): Pick
 }
 
 /** Which hour bar and which day bar hold `at` (the last bar is now's hour / today); absent where it is outside the bars. */
-export function markIndexes(at: number, now: number, zone?: string): { readonly hour?: number; readonly day?: number } {
+function markIndexes(at: number, now: number, zone?: string): { readonly hour?: number; readonly day?: number } {
   const { hours, days } = barsOf([{ at, points: 1 }], now, zone);
   const hour = hours.indexOf(1);
   const day = days.indexOf(1);
   return { ...(hour < 0 ? {} : { hour }), ...(day < 0 ? {} : { day }) };
 }
 
-/** "At this speed the week needs N Ultras, you have M": the days' mean times 7 over one Ultra week, against the Ultra weeks you hold. */
+/** The first hour bar and the first day bar that are read (the bar that holds `since` counts as read); 24 and 14 where nothing is. */
+export function firstRead(
+  since: number | undefined,
+  now: number,
+  zone?: string,
+): { readonly hour: number; readonly day: number } {
+  if (since === undefined || since > now) return { hour: 24, day: 14 };
+  const marks = markIndexes(since, now, zone);
+  return { hour: marks.hour ?? 0, day: marks.day ?? 0 };
+}
+
+/**
+ * "At this speed the week needs N Ultras, you have M": the last 7 FINISHED days (today so far would make every morning's speed too
+ * small), as Ultra weeks. Said only where all 7 were read whole: `firstDay` is the first day bar that is read, and that day itself
+ * is partial, so the 7 finished days (bars 6 to 12) are whole from a first day of 5 or earlier.
+ */
 export function ultrasNeeded(
-  bars: Pick<BurnBars, 'days'>,
+  days: readonly number[],
   held: number,
+  firstDay: number,
 ): { readonly needed: number; readonly have: number } | undefined {
-  const spent = bars.days.slice(-7);
-  if (spent.length === 0) return undefined;
-  const perWeek = spent.reduce((sum, day) => sum + day, 0);
+  if (days.length !== 14 || firstDay > 5) return undefined;
+  const perWeek = days.slice(6, 13).reduce((sum, day) => sum + day, 0);
   return { needed: perWeek / 100, have: held };
 }
