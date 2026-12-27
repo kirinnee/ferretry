@@ -178,7 +178,7 @@ describe('one to three answers stand on the message box', () => {
     ]);
     expect(inItem(root)).toBe(0);
     const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickit is free.']);
+    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickBecause it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -273,6 +273,7 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
       'need',
+      'choices',
       'about',
       'background',
       'where',

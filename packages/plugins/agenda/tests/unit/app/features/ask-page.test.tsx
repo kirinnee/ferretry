@@ -450,7 +450,7 @@ describe('answering an ask', () => {
       }),
     );
     expect(list.querySelector('.fy-ask-page__answers button[data-recommended] [data-ask-recommend]')?.textContent).toBe(
-      'it reads best.',
+      'Because it reads best.',
     );
   });
 
@@ -867,7 +867,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const root = await open(setup(), 'A9');
 
     expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.Approve starts the work when you say yes.',
+      'ApproveMy pickThe spec is right: start the work.Because approve starts the work when you say yes.',
       'ChangeIt needs changes.',
       'Not now',
     ]);
@@ -1134,7 +1134,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
 
     expect(labels(root)).toEqual([
       'Keep going on its own',
-      'Ask me every timeMy pickAsking costs a tap; running on cannot be called back.',
+      'Ask me every timeMy pickBecause asking costs a tap; running on cannot be called back.',
     ]);
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
