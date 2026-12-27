@@ -150,8 +150,8 @@ describe('the project page', () => {
         expect(m.scrollWidth).toBeLessThanOrEqual(PHONE.width);
         expect(m.smallTargets).toEqual([]);
         process.stdout.write(`J1 ${name}: head ${m.headHeight} px, tabs at ${m.tabsTop} px\n`);
-        // J1: the head is ONE line (the first thing under it, the tabs, starts within 90 px of the top) and the extras wait behind the dots.
-        expect(m.headHeight, `${name}: the head is one line`).toBeLessThanOrEqual(72);
+        // The head is TWO lines on a phone (natalie, 26 Dec: line one the way back, the whole name, the gear, Start and the dots; line two the tabs alone), 92 px measured; the extras still wait behind the dots.
+        expect(m.headHeight, `${name}: the head is two lines`).toBeLessThanOrEqual(100);
         expect(m.dotsHidden, `${name}: the extras are behind the three dots`).toBe(true);
         expect(m.dotsDrawn, `${name}: the closed panel is not drawn at all`).toBe(false);
         process.stdout.write(`J1 ${name}: name ${JSON.stringify(m.nameBox)} start ${JSON.stringify(m.startText)}\n`);

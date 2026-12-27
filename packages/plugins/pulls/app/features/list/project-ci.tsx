@@ -124,7 +124,8 @@ export function ProjectChecksSource({
         : needsOf(view.repos, {
             ci: `${projectPagePath(daemon, project)}?tab=ci`,
             pull: (repo, number) =>
-              hrefOf(daemon, 'pulls', 'pull', { project, repo: repoSegment(repo), number: String(number) }),
+              hrefOf(daemon, 'pulls', 'pull', { project, repo: repoSegment(repo), number: String(number) }) ??
+              `${projectPagePath(daemon, project)}?tab=prs`,
           }),
     [view, daemon, project, hrefOf],
   );
