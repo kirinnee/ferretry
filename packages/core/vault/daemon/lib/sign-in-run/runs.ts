@@ -61,7 +61,7 @@ export const OPEN_REFUSALS = {
 } as const;
 
 /** What the Save answer says: fixed sentences and the account's own name; never a value. */
-export const SAVE_SENTENCES = {
+const SAVE_SENTENCES = {
   nothing: 'Nothing was saved.',
   saved: 'Saved. Ferretry will ask you before it signs in with it.',
   failed: 'Ferretry could not save it, so nothing was saved.',
@@ -337,7 +337,7 @@ export class SignInRuns {
     const taken = active.run.answer(typed);
     if (taken === 'not_asked') throw new InputRequestError('conflict', NOT_ASKING);
     if (taken === 'wrong_boxes')
-      throw new InputRequestError('bad_request', 'send exactly the values the card asks for');
+      throw new InputRequestError('bad_request', 'send exactly the values the request asks for');
     if (taken === 'wrong_length')
       throw new InputRequestError('bad_request', `The site asks for ${String(active.run.codeLength)} digits.`);
     active.by = by;

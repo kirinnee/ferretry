@@ -98,6 +98,8 @@ export function build(
   const closed: string[] = [];
   /** What the saved logins were asked to keep: the id, label, host, the fields and the mode. Test-only: a real store is never this open. */
   const keptWays: unknown[] = [];
+  /** Every card the agenda was asked to raise, as the Vault said it. */
+  const cards: unknown[] = [];
   const saves: { id: string; label: string; match: string | undefined; fields: unknown; mode: unknown }[] = [];
   let card = 1;
   let id = 1;
@@ -118,7 +120,10 @@ export function build(
       clear: options.clear ?? (async () => 'moved'),
     },
     agenda: {
-      raise: async () => ({ ok: true, id: `A${card++}` as never }),
+      raise: async (_session, raised) => {
+        cards.push(raised);
+        return { ok: true, id: `A${card++}` as never };
+      },
       close: async (_session, agenda) => void closed.push(agenda),
       promptOf: async () => 'a prompt',
     },
@@ -192,7 +197,7 @@ export function build(
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
-  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, keptWays };
+  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, keptWays, cards };
 }
 
 export type Built = ReturnType<typeof build>;

@@ -123,7 +123,7 @@ function build() {
       },
       clear: async (_job: ClearJob) => {
         cleared.count += 1;
-        cleared.heldAtClear = holder.has('password');
+        cleared.heldAtClear = holder.canKeep();
         order.push('clear');
         if (world.clearThrows) throw new Error('the page did not answer');
         return world.clearResult;

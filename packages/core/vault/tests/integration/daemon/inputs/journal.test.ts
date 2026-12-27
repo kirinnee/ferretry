@@ -379,7 +379,7 @@ describe('a sign-in is kept in a folder of its own', () => {
     const make = () =>
       new InputStateJournal(
         folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
-        async () => undefined,
+        async () => 'A1' as never,
         () => new Date(0).toISOString(),
       );
     const w = signInWorld({ journal: make() });

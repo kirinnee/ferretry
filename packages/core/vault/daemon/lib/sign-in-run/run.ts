@@ -67,7 +67,7 @@ export type RunSettle =
   | { readonly how: 'vault'; readonly why: 'owner' | 'ferret' | 'time' | 'shutdown' };
 
 /** The owner's request: redrawn, and ended. */
-export interface RunBoard {
+interface RunBoard {
   show(view: RunView): Promise<void>;
   /** The ferret reads the end now (the Save question may still be open for the owner); the request ends when `final`. */
   settle(end: RunSettle, final: boolean): Promise<void>;
@@ -76,7 +76,7 @@ export interface RunBoard {
 }
 
 /** The ferret's tab: closed to every actor but the owner's own from the first typed value, open the moment the run ends. */
-export interface RunTab {
+interface RunTab {
   /** Closed to every act but the owner's own: a typed secret may stand in the tab. */
   close(): void;
   /** Before the first typed value: reads stay open and writes are refused, as under any card. */
@@ -85,7 +85,7 @@ export interface RunTab {
 }
 
 /** What Accounts keeps of a site: the steps as names only (`input.saved` way members). */
-export interface RunWays {
+interface RunWays {
   get(start: string): Promise<SignInWay | undefined>;
   keep(way: SignInWay): Promise<void>;
 }
