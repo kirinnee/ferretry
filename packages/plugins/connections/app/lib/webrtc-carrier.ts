@@ -59,6 +59,11 @@ export const WEBRTC_CHANNEL_OPEN_DEADLINE_MS = 4_000;
 /** The least time a question the daemon answers at once is open before the connection counts as silent: just under the shortest wait for a pong (4 s). */
 export const WEBRTC_SILENT_AFTER_MS = 3_500;
 
+/** This much of the page's own traffic, waiting to leave or just arrived, explains a slow answer: the line is full, not slow. */
+export const OWN_TRAFFIC_BYTES = 64 * 1024;
+/** What was on the line this long before a ping went out may still have been in its way. */
+const OWN_TRAFFIC_BEFORE_MS = 5_000;
+
 /** The code a channel that closed without its session's `closed` is reported with: it ended abnormally. */
 const ABNORMAL_CLOSURE = 1006;
 
@@ -66,6 +71,8 @@ const ABNORMAL_CLOSURE = 1006;
 export interface WebRtcDataChannelLike {
   readonly readyState: string;
   binaryType: string;
+  /** Bytes handed to `send` that have not left yet. */
+  readonly bufferedAmount?: number;
   send(data: ArrayBuffer | string): void;
   close(): void;
   onopen: (() => void) | null;
@@ -136,7 +143,7 @@ function holdMessages(channel: WebRtcDataChannelLike, path: Path): unknown[] {
   const held: unknown[] = [];
   channel.binaryType = 'arraybuffer';
   channel.onmessage = event => {
-    path.heard();
+    path.heard(event.data);
     held.push(event.data);
   };
   return held;
@@ -154,6 +161,11 @@ class Path {
   readonly #ends = new Set<() => void>();
   /** The last round trips the pongs on this connection took. */
   #rtts: readonly number[] = [];
+  readonly #channels = new Set<WebRtcDataChannelLike>();
+  /** When the page's own bytes were last seen waiting to leave. */
+  #queuedAt = Number.NEGATIVE_INFINITY;
+  /** What arrived lately, second by second. */
+  #arrived: { readonly at: number; bytes: number }[] = [];
 
   constructor(
     private readonly timers: WebRtcTimers,
@@ -162,9 +174,38 @@ class Path {
   ) {}
 
   /** Something arrived on a channel. */
-  heard(): void {
+  heard(data: unknown): void {
     this.heardCount += 1;
     this.#settled();
+    const bytes = data instanceof ArrayBuffer ? data.byteLength : 0;
+    const now = this.timers.now();
+    const last = this.#arrived.at(-1);
+    if (last !== undefined && now - last.at < 1_000) last.bytes += bytes;
+    else
+      this.#arrived = [
+        ...this.#arrived.filter(one => now - one.at < 2 * KEEPALIVE_DEADLINE_CAP_MS),
+        { at: now, bytes },
+      ];
+  }
+
+  /** A session's channel is open: what waits on it is the page's own traffic. */
+  carries(channel: WebRtcDataChannelLike): void {
+    this.#channels.add(channel);
+  }
+
+  /** Looks at what waits to leave: asked as a ping goes out and as its answer comes. */
+  #look(): void {
+    let waiting = 0;
+    for (const channel of this.#channels) waiting += channel.bufferedAmount ?? 0;
+    if (waiting >= OWN_TRAFFIC_BYTES) this.#queuedAt = this.timers.now();
+  }
+
+  /** Whether the page's own traffic was in the way of an answer that took `ms` and has just come. */
+  busy(ms: number): boolean {
+    this.#look();
+    const from = this.timers.now() - ms - OWN_TRAFFIC_BEFORE_MS;
+    if (this.#queuedAt >= from) return true;
+    return this.#arrived.reduce((sum, one) => (one.at >= from ? sum + one.bytes : sum), 0) >= OWN_TRAFFIC_BYTES;
   }
 
   /** A pong came: how long it took. One that took longer than any ping may wait measured a page that slept, not the line. */
@@ -180,6 +221,7 @@ class Path {
 
   /** Something the daemon answers at once went out. */
   asked(): void {
+    this.#look();
     if (this.#question !== undefined) return;
     const question = {
       old: false,
@@ -199,7 +241,8 @@ class Path {
   }
 
   /** A session is over; `waited`: because its own deadline passed, not because somebody left it. */
-  left(end?: () => void, waited = false): void {
+  left(end?: () => void, waited = false, channel?: WebRtcDataChannelLike): void {
+    if (channel !== undefined) this.#channels.delete(channel);
     if (end !== undefined) this.#ends.delete(end);
     if ((waited || this.#ends.size === 0) && this.isSilent) this.silent();
   }
@@ -253,16 +296,17 @@ function channelSocket(
       if (ended) return;
       ended = true;
       channel.close();
-      path.left(gone, reason === NO_HEARTBEAT || reason === NO_SESSION);
+      path.left(gone, reason === NO_HEARTBEAT || reason === NO_SESSION, channel);
     },
   };
   const gone = (): void => {
     if (ended) return;
     ended = true;
-    path.left(gone);
+    path.left(gone, false, channel);
     socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel closed');
   };
   path.holds(gone);
+  path.carries(channel);
   const deliver = (data: unknown): void => {
     if (typeof data === 'string') socket.onText?.(data);
     else if (data instanceof ArrayBuffer) socket.onBinary?.(new Uint8Array(data));
@@ -271,12 +315,12 @@ function channelSocket(
       // listening to.
       ended = true;
       channel.close();
-      path.left(gone);
+      path.left(gone, false, channel);
       socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel delivered a message of an unknown type');
     }
   };
   channel.onmessage = event => {
-    path.heard();
+    path.heard(event.data);
     const pinged = event.data === HEARTBEAT_RESPONSE ? pings.shift() : undefined;
     if (pinged !== undefined) path.measured(timers.now() - pinged);
     if (announced) deliver(event.data);
@@ -455,6 +499,11 @@ export class WebRtcCarrier {
     return this.#peer?.connectionState === 'connected';
   }
 
+  /** Whether the page's own traffic explains an answer that took `ms` and has just come. */
+  busy(ms: number): boolean {
+    return this.#peer !== undefined && this.#path(this.#peer).busy(ms);
+  }
+
   readonly #claimed = new WeakSet<WebRtcDataChannelLike>();
 
   #drop(peer: WebRtcPeerLike): void {
@@ -607,6 +656,11 @@ export class WebRtcDialer {
   /** Whether this daemon's connection is up: a session over it costs no offer and no wait. */
   standing(daemonId: string): boolean {
     return this.#carriers.get(daemonId)?.standing() === true;
+  }
+
+  /** Whether the page's own traffic explains an answer over this daemon's connection that took `ms` and has just come. */
+  busy(daemonId: string, ms: number): boolean {
+    return this.#carriers.get(daemonId)?.busy(ms) === true;
   }
 
   /** The round trip of this daemon's peer-to-peer path, or `undefined` when it has none. */
