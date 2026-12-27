@@ -44,11 +44,14 @@ export const DEFAULT_SETTING_LABEL = 'Default (tunnel, then relay)';
 /** A machine's setting: what was chosen, or the default when nothing was. */
 export const settingOf = (chosen: CarrierPreference | undefined): CarrierSetting => chosen ?? 'default';
 
-/** Auto's walk (§15): direct has the fewest parties, WebRTC is the first remote carrier, the relay is last. */
-const AUTO_ORDER: readonly CarrierKind[] = ['direct', 'webrtc', 'tunnel', 'relay'];
+/**
+ * Auto's walk (§15): direct has the fewest parties, then the tunnel raced against the relay. WebRTC is no step of it, because
+ * nobody should wait for WebRTC: a page that opened on a relay moves to it once it stands (`carriers/ascent.ts`).
+ */
+const AUTO_ORDER: readonly CarrierKind[] = ['direct', 'tunnel', 'relay'];
 
 /**
- * The carrier kinds a preference walks, in order: Auto walks all four, and "X only" walks X.
+ * The carrier kinds a preference walks, in order: Auto walks {@link AUTO_ORDER}, and "X only" walks X.
  *
  * WebRTC only still USES another carrier to introduce the two ends — that is signalling, owned by the
  * WebRTC dialer, and never the session's bytes, so it is not a kind this walk tries.
