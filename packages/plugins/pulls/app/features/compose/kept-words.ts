@@ -195,6 +195,15 @@ export function markUnknown(key: string, part: Part): void {
   }));
 }
 
+/** The person looked and it is not there: the doubt and the old reason of this part are put away, the words stay. */
+export function clearDoubt(key: string, part: Part): void {
+  update(key, words => ({
+    ...words,
+    unknown: words.unknown.filter(p => p !== part),
+    failure: words.failure?.part === part ? undefined : words.failure,
+  }));
+}
+
 /** Takes one key's words away (a page that kept none of its own, or a PR that is closed for good). */
 export function dropKept(key: string): void {
   if (kept.delete(key)) changed();

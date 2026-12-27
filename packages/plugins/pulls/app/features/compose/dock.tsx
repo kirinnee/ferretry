@@ -15,6 +15,7 @@ import { type DiffRange, quoteOf, whereText, withQuote } from './quote.ts';
 import {
   clearSent,
   type Draft,
+  clearDoubt,
   dropKept,
   keptWordsOf,
   markFailed,
@@ -120,6 +121,12 @@ export function ComposeDock({
       ? 'Sending… it is on its way to GitHub, so it cannot be sent again yet.'
       : undefined;
   const notSure = (part: Part): boolean => store?.unknown.includes(part) === true;
+  /** What an open box or sheet says INSIDE itself of an earlier send of its words (the page's line is not drawn then). */
+  const keptOf = (part: Part) => ({
+    unsure: notSure(part),
+    failure: store?.failure?.part === part ? store.failure.message : undefined,
+    onClear: () => clearDoubt(key, part),
+  });
   // Opened again with an answer not known: the thread is read again, so the person can see whether it is there.
   const unsure = store?.unknown.length ?? 0;
   const firstLook = useRef(true);
@@ -351,17 +358,29 @@ export function ComposeDock({
         </p>
       )}
       {chatNoteNode !== null && (foot === undefined || foot === null ? chatNoteNode : createPortal(chatNoteNode, foot))}
-      {notSure('comment') || notSure('review') ? (
-        <p className="m-0 text-meta text-warn" data-send-unsure="" role="status">
-          Not sure the last send reached GitHub. Look at the thread; if it is not there, post again. Your words are
-          still here.
-        </p>
-      ) : null}
-      {store?.failure === undefined ? null : (
-        <p className="m-0 text-meta text-warn" data-send-failed={store.failure.part} role="status">
-          The last send did not go, and your words are still here: {store.failure.message}
-        </p>
-      )}
+      {/* ONE VOICE: a line on the page only for a part whose box or sheet is closed (an open one says it inside itself). */}
+      {(['comment', 'review'] as const).map(part => {
+        const boxOpen = part === 'comment' ? draft !== undefined : reviewOpen;
+        const doubt = notSure(part);
+        const reason = store?.failure?.part === part ? store.failure.message : undefined;
+        if (boxOpen || (!doubt && reason === undefined)) return null;
+        const what = part === 'comment' ? 'comment' : 'review';
+        return (
+          <p
+            className="m-0 flex flex-wrap items-center gap-xs text-meta text-warn"
+            data-send-line={part}
+            key={part}
+            role="status"
+          >
+            {doubt
+              ? `Not sure your ${what} ${part === 'comment' ? 'was posted' : 'was sent'}.`
+              : `Your ${what} was not sent: ${reason ?? ''}`}
+            <button className="kt-btn kt-btn--sm" onClick={part === 'comment' ? openComment : openReview} type="button">
+              Look
+            </button>
+          </p>
+        );
+      })}
       {notice !== undefined && (
         <p className="m-0 text-meta text-warn" data-compose-notice="" role="status">
           {notice}
@@ -369,6 +388,7 @@ export function ComposeDock({
       )}
       <ReviewSheet
         held={sentHeld('review')}
+        kept={keptOf('review')}
         {...sendHooks('review')}
         words={{
           body: store?.review.body ?? '',
@@ -399,6 +419,7 @@ export function ComposeDock({
           <Composer
             {...sendHooks('comment')}
             clearsItself
+            kept={keptOf('comment')}
             onPosted={() => clearSent(key, 'comment', mounted.current)}
             onAddToReview={
               draft.kind === 'line' && !stale

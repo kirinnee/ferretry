@@ -248,13 +248,16 @@ describe('a send outlives its page: the end of the send x where the page is', ()
           expect(words?.draft?.text).toBe('my comment');
           expect(words?.sending).toEqual([]);
           expect(boxValue(view)).toBe('my comment');
-          expect(view.container.querySelector('[data-send-failed]')?.textContent).toContain('the commit is gone');
+          expect(view.container.querySelector('[data-compose-failed]')?.textContent).toContain('the commit is gone');
+          // ONE VOICE: the box says it inside itself, the page draws no line.
+          expect(view.container.querySelector('[data-send-line]')).toBeNull();
         } else {
           expect(words?.draft?.text).toBe('my comment');
           expect(words?.sending).toEqual([]);
           expect(words?.unknown).toEqual(['comment']);
           expect(boxValue(view)).toBe('my comment');
-          expect(view.container.querySelector('[data-send-unsure]')).not.toBeNull();
+          expect(view.container.querySelector('[data-compose-unknown]')).not.toBeNull();
+          expect(view.container.querySelector('[data-send-line]')).toBeNull();
           // The words can be posted again (not locked for good).
           if (where !== 'stays open') expect(postButton(view)?.disabled).toBe(false);
         }
@@ -262,6 +265,22 @@ describe('a send outlives its page: the end of the send x where the page is', ()
       });
     }
   }
+});
+
+describe('the doubt with the box closed is a line with a Look', () => {
+  it('the page says it shortly, and Look opens the box with its own block', async () => {
+    const key = keptKey('studio', ADDRESS);
+    setDraftWords(key, () => ({ kind: 'comment', text: 'words' }));
+    markSending(key, 'comment');
+    markUnknown(key, 'comment');
+    setDraftWords(key, () => undefined);
+    setDraftWords(key, () => ({ kind: 'comment', text: 'words' }));
+    const view = await mount(dock(key));
+    expect(view.container.querySelector('[data-send-line]')).toBeNull();
+    expect(view.container.querySelector('[data-compose-unknown="kept"]')?.textContent).toContain('post again');
+    await view.unmount();
+    dropKept(key);
+  });
 });
 
 describe('a doubt goes with the words it was about', () => {

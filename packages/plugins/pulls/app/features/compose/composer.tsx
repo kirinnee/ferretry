@@ -27,6 +27,7 @@ export function Composer({
   onFailed,
   onUnknown,
   clearsItself,
+  kept,
   onClose,
   closeLabel = 'Close',
   blocked,
@@ -45,6 +46,13 @@ export function Composer({
   readonly onUnknown?: (() => void) | undefined;
   /** The owner of the words empties them itself when GitHub says yes (it knows what was sent): the box does not. */
   readonly clearsItself?: boolean | undefined;
+  /**
+   * What the store remembers of an earlier send of these words (the page was away): the doubt or GitHub's reason is said HERE, inside
+   * the open box over its button, never only on the page behind it (a phone's box covers the page).
+   */
+  readonly kept?:
+    | { readonly unsure: boolean; readonly failure: string | undefined; readonly onClear: () => void }
+    | undefined;
   readonly onClose?: () => void;
   readonly closeLabel?: string;
   /** Why this cannot be posted as it stands (the lines were picked on an older commit): said, and the button is off. */
@@ -201,6 +209,25 @@ export function Composer({
           </span>
         </div>
       )}
+      {kept?.unsure === true && phase.status !== 'unknown' && phase.status !== 'posting' && (
+        <div
+          className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
+          data-compose-unknown="kept"
+          role="status"
+        >
+          <p className="m-0 flex items-start gap-xs font-semibold">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
+            <span>
+              Not sure this was posted: GitHub did not answer. If your comment is not on the thread, post it again.
+            </span>
+          </p>
+          <span className="flex flex-wrap gap-xs">
+            <Button onClick={kept.onClear} size="sm" type="button">
+              It is not there: post again
+            </Button>
+          </span>
+        </div>
+      )}
       {blocked !== undefined && (
         <p className="m-0 text-meta text-warn" data-compose-stale="" role="status">
           {blocked}
@@ -211,6 +238,11 @@ export function Composer({
         {phase.status === 'failed' && (
           <p className="m-0 text-err" data-compose-failed="" role="alert">
             {phase.message}
+          </p>
+        )}
+        {kept?.failure !== undefined && phase.status === 'idle' && (
+          <p className="m-0 text-err" data-compose-failed="kept" role="alert">
+            {kept.failure}
           </p>
         )}
         {phase.status === 'posted' && (
