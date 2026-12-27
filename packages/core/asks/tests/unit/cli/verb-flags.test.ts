@@ -23,6 +23,32 @@ const typed = (...raw: string[]): VerbInvocation => {
 
 const read = (verb: GrammarName, ...raw: string[]) => readVerb(verb, typed(...raw));
 
+describe('--kind and --field are gone: one sentence that shows the item form', () => {
+  test.each([
+    ['--kind', 'choice'],
+    ['-k', 'permission'],
+    ['--kind', 'form'],
+    ['--kind', 'todo'],
+  ])('%s %s is refused with the item-form sentence', (flag, kind) => {
+    const read1 = read('add', '--title', 'X', flag as string, kind as string);
+    expect(read1.ok).toBe(false);
+    expect((read1 as { message: string }).message).toContain('fy agenda add --file');
+    expect((read1 as { message: string }).message).toContain('Approve and Deny');
+    expect((read1 as { message: string }).message).toContain('terminal_request_input');
+  });
+
+  test('--field is refused the same way', () => {
+    const refused = read('add', '--title', 'X', '--field', '1|text|Anything?');
+    expect(refused.ok).toBe(false);
+    expect((refused as { message: string }).message).toContain('fy agenda add --file');
+  });
+
+  test('--kind info (a notice) and a flag-only add without a kind still read', () => {
+    expect(read('add', '--title', 'X', '--kind', 'info').ok).toBe(true);
+    expect(read('add', '--title', 'X', '--option', 'A', '--option', 'B').ok).toBe(true);
+  });
+});
+
 describe('an item verb reads the words as they were typed', () => {
   test('keeps the order of the words around several switches', () => {
     expect(read('add', '--todo', 'First', '--json', 'Second')).toMatchObject({

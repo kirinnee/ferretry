@@ -1,4 +1,4 @@
-import { type AgendaFormField, AgendaFormFieldSchema, KIND_GONE } from '@ferretry/core-asks/contract';
+import { type AgendaFormField, AgendaFormFieldSchema } from '@ferretry/core-asks/contract';
 
 /**
  * The words `--field` is written in: `id|type|Question|option|option…`, one flag per field, in order.
@@ -108,8 +108,7 @@ export function fieldsFrom(
   flags: readonly string[] | undefined,
   file: readonly FieldInput[] | undefined,
 ): AgendaFormField[] | undefined {
-  if (flags !== undefined && flags.length > 0) throw new Error(KIND_GONE);
-  const inputs = file;
+  const inputs = flags !== undefined && flags.length > 0 ? flags.map(fieldFromFlag) : file;
   if (inputs === undefined || inputs.length === 0) return undefined;
   return inputs.map((input, index) => {
     const type = typeOf(input.type, `field ${index + 1}`);

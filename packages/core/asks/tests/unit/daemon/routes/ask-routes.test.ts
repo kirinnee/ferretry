@@ -199,6 +199,31 @@ describe('verbs 5.0 removed are refused as an invalid request (no special 410), 
   }
 });
 
+describe('--kind and --field are gone for a ferret: one sentence that shows the item form', () => {
+  test.each([
+    ['--kind choice', { kind: 'choice' }],
+    ['--kind permission', { kind: 'permission' }],
+    ['--kind form', { kind: 'form' }],
+    ['a form body with fields', { fields: [{ id: '1', type: 'text', label: 'Anything?' }] }],
+  ])('%s is refused 400 and nothing is raised', async (_name, extra) => {
+    const answer = await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Refused by kind', ...extra });
+    expect(answer.status).toBe(400);
+    expect(answer.body).toContain('fy agenda add --file');
+    expect(answer.body).toContain('Approve and Deny');
+    expect(answer.body).toContain('terminal_request_input');
+  });
+
+  test('--kind info (a notice) is never refused', async () => {
+    const answer = await send(FERRET, agentIn(FERRET), {
+      ...ADD,
+      subject: 'A notice by kind info',
+      kind: 'info',
+      ask: undefined,
+    });
+    expect(answer.status).toBe(200);
+  });
+});
+
 describe('a removed verb never wakes an item that is put off', () => {
   test.each(REMOVED_ACTIONS)('%s, with a whole body, is refused and the item stays put off', async action => {
     const added = AgendaSnapshotSchema.parse(
@@ -777,7 +802,8 @@ describe('every kind of ask is raised and answered in the words the app sends', 
     test(name, async () => {
       const subject = `Kind ${name}`;
       const { ask: _drop, ...plain } = ADD;
-      const made = await send(FERRET, agentIn(FERRET), {
+      // A ferret no longer raises a form by flags (`--field` is gone); the form stays readable and answerable, so it is raised by the owner's door here.
+      const made = await send(FERRET, name === 'form' ? human : agentIn(FERRET), {
         ...plain,
         ...shape,
         subject,
@@ -825,7 +851,7 @@ describe('an older form answered as words (what the page sends)', () => {
     ];
     const subject = 'Older form as words';
     const { ask: _drop, ...plain } = ADD;
-    const made = await send(FERRET, agentIn(FERRET), {
+    const made = await send(FERRET, human, {
       ...plain,
       ask: { kind: 'open-question' },
       fields,

@@ -8,7 +8,6 @@ import {
   MAX_AGENDA_TASK_ANSWERS,
 } from '@ferretry/core-asks/contract';
 import { MAX_OPTION } from '@ferretry/core-asks/contract/v2';
-import { KIND_GONE } from '@ferretry/core-asks/contract';
 
 /**
  * The kinds a task is raised as, keyed by the names `--kind` accepts. A to-do is
@@ -50,9 +49,9 @@ export interface TaskAsk {
 export function parseKind(raw: string | undefined): AgendaKind | undefined {
   const named = raw?.trim() ?? '';
   if (named === '') return undefined;
-  // `--kind info` (a notice) stays; every other kind is written as an item file now.
-  if (KINDS.get(named) !== 'info') throw new Error(KIND_GONE);
-  return 'info';
+  const kind = KINDS.get(named);
+  if (kind === undefined) throw new Error(`unknown --kind "${named}" — use ${ASK_KIND_NAMES.join(', ')}`);
+  return kind;
 }
 
 /**

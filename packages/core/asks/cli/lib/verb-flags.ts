@@ -1,3 +1,4 @@
+import { KIND_GONE } from '@ferretry/core-asks/contract';
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import type { AgendaAddOptions, AgendaPutOptions, AgendaResolveOptions, AgendaSnoozeOptions } from './options.ts';
 
@@ -310,6 +311,14 @@ export function readVerb(verb: GrammarName, invocation: VerbInvocation): Read {
   if (args.length < grammar.min) return refuse(`it needs ${describeWords(grammar.min)}, not ${args.length}`);
   if (grammar.max !== undefined && args.length > grammar.max)
     return refuse(`it takes ${describeWords(grammar.max)}, not ${args.length} (${args.join(' ')})`);
+  // `--kind` (but `info`, a notice) and `--field` are gone: the sentence shows the item form and the line to type.
+  const kindGiven = given.get('kind');
+  const fieldsGiven = given.get('field');
+  if (
+    (typeof kindGiven === 'string' && kindGiven.trim() !== '' && kindGiven.trim() !== 'info') ||
+    (Array.isArray(fieldsGiven) && fieldsGiven.length > 0)
+  )
+    return { ok: false, message: KIND_GONE };
   const flags: Record<string, string | boolean | readonly string[]> = Object.fromEntries(given);
   // `--session`, `-s` and `--ferret` all name the board to act on; `mode` alone reads `--ferret` as the ferret to switch.
   const board = [given.get('session'), verb === 'mode' ? undefined : given.get('ferret')].find(
