@@ -1466,6 +1466,10 @@ describe('materialiseFleet', () => {
       ['GLM', 'zai-glm'],
       ['OpenRouter', 'openrouter'],
     ] as const)('the script and the launch agree on fable: %s', (_label, preset) => {
+      const wrapperExports = (wrapper: string): Record<string, string> =>
+        Object.fromEntries(
+          [...wrapper.matchAll(/^export ([A-Z0-9_]+)='([^']*)'$/gm)].map(match => [match[1], match[2]] as const),
+        );
       const run = (opus: string) => {
         const result = plan(
           modelOf({
