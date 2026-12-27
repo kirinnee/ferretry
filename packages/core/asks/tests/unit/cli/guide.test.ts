@@ -13,8 +13,8 @@ describe('the guide to writing for the owner', () => {
     expect(WRITING_GUIDE).toContain(`at most ${String(MAX_ITEM_CONTEXT)} characters`);
   });
 
-  test('names the card each part of an item lands on, as the owner sees it', () => {
-    for (const [part, card] of [
+  test('names each field of an item as the owner sees it', () => {
+    for (const [field, name] of [
       ['need', 'What I need from you'],
       ['about', 'What this is about'],
       ['basis', 'Based on'],
@@ -22,7 +22,7 @@ describe('the guide to writing for the owner', () => {
       ['where', 'Where we are'],
       ['after', 'What happens after your answer'],
     ])
-      expect(WRITING_GUIDE).toContain(`- \`${part}\`, "${card}": `);
+      expect(WRITING_GUIDE).toContain(`- \`${field}\`, "${name}": `);
   });
 
   test('says how a page is laid out and what goes where', () => {

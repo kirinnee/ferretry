@@ -30,7 +30,7 @@ describe('the Topics instructions', () => {
       '`fy topic put T12 --file t.yaml`',
       // The owner, 26 Dec 2026: "topics should be read in full and re-written, like a contiunously updated report".
       'a report that is true today, never a list of additions',
-      'read it WHOLE, every tab, and write it anew',
+      'read it WHOLE, every page, and write it anew',
       '`type: status`; its first sentence (at most 90 characters) says where it stands',
       'What the owner decided, and their own words, may move but never go.',
       'In a text `#T12`, in a command `T12`: a shell, and YAML without quotes, drops `#T12`',

@@ -6,9 +6,9 @@ export const WRITING_GUIDE = `# Writing for the owner
 
 They read it cold, often on a phone, days later, with other work in their head. Nothing you know from this chat is known to them.
 
-## The cards of an item
+## The fields of an item
 
-Each part lands on its own card, in this order, with this name:
+Each field stands by itself, in its own colour, in this order and with this name:
 
 - \`need\`, "What I need from you": the one thing they do now. It is always there.
 - \`about\`, "What this is about": their wish, in one short line.
@@ -17,7 +17,7 @@ Each part lands on its own card, in this order, with this name:
 - \`where\`, "Where we are": the answer, or how far it is.
 - \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
 
-The first tab stands open under these cards, without a press: put the one they need most there. No tab says again what a card says.
+The first tab stands open under these fields, without a press: put the one they need most there. No tab says again what a field says.
 
 ## The context of an item
 
