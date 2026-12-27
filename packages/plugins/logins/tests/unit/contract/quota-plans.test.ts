@@ -1,0 +1,83 @@
+/**
+ * The number of a kind when plans differ in size (`contract/quota-together.ts`): Claude is weighed by plan size (Pro 1, Max 5,
+ * Ultra 10) only when EVERY counted login names its plan; one unknown plan counts them all equal and names it; ChatGPT plans are
+ * counted equal with OpenAI's reason. Every name and number here is invented.
+ */
+import { describe, expect, it } from 'bun:test';
+import type { LoginView } from '../../../contract/index.ts';
+import { quotaTogether } from '../../../contract/quota-together.ts';
+import { sampleLogin } from '../../../contract/testing/index.ts';
+
+const NOW = Date.parse('2026-11-01T18:00:00.000Z');
+const ZONE = 'America/Los_Angeles';
+const week = (used: number) => ({
+  fiveHour: {},
+  weekly: { usedPercent: used, resetsAt: new Date(NOW + 3 * 24 * 3_600_000).toISOString() },
+});
+
+const login = (
+  id: string,
+  label: string,
+  used: number,
+  plan: string | undefined,
+  harness: 'claude-code' | 'codex' = 'claude-code',
+): LoginView => {
+  const base = sampleLogin(id, {
+    store: 'ferretry',
+    label,
+    usage: week(used) as LoginView['usage'],
+    ...(harness === 'codex' ? { harness: 'codex', harnesses: ['codex'] } : {}),
+  });
+  return { ...base, status: { ...base.status, ...(plan === undefined ? {} : { planType: plan }) } };
+};
+const kindOf = (logins: readonly LoginView[], id: string) => {
+  const kind = quotaTogether(logins, NOW, ZONE).kinds.find(candidate => candidate.id === id);
+  if (kind === undefined) throw new Error(`no ${id}`);
+  return kind;
+};
+
+describe('Claude, weighed by plan size', () => {
+  it('Ultra 20% left and Pro 80% left is 25%, not 50% (10 times Pro, not 20)', () => {
+    const kind = kindOf([login('a', 'big', 80, 'ultra'), login('b', 'small', 20, 'pro')], 'claude');
+    expect(kind.weighed).toBe(true);
+    expect(kind.percent).toBe(25);
+    expect(kind.how).toEqual({ words: 'Weighed by plan size: Ultra 10, Pro 1.', onPage: false });
+  });
+  it('says the sizes of the plans that are there, the biggest first', () => {
+    const kind = kindOf(
+      [login('a', 'a', 50, 'pro'), login('b', 'b', 50, 'max'), login('c', 'c', 50, 'ultra')],
+      'claude',
+    );
+    expect(kind.how?.words).toBe('Weighed by plan size: Ultra 10, Max 5, Pro 1.');
+    expect(kind.percent).toBe(50);
+  });
+  it('one plan unknown counts everybody equal and names that login, on the page itself', () => {
+    const kind = kindOf([login('a', 'big', 80, 'ultra'), login('b', 'small', 20, undefined)], 'claude');
+    expect(kind.weighed).toBe(false);
+    expect(kind.percent).toBe(50);
+    expect(kind.how).toEqual({ words: 'Counted as equal: the plan of small is not known.', onPage: true });
+  });
+  it('a word that is not one of ours (even one every object has) is an unknown plan, never a size', () => {
+    const kind = kindOf([login('a', 'a', 80, 'toString'), login('b', 'b', 20, 'pro')], 'claude');
+    expect(kind.weighed).toBe(false);
+    expect(kind.how?.onPage).toBe(true);
+  });
+  it('the same plan twice, or one login, has nothing to explain', () => {
+    expect(kindOf([login('a', 'a', 80, 'max'), login('b', 'b', 20, 'max')], 'claude').how).toBeUndefined();
+    expect(kindOf([login('a', 'a', 80, 'ultra')], 'claude').how).toBeUndefined();
+  });
+});
+
+describe('Codex, counted equal', () => {
+  it('different plans are counted equal and OpenAI’s reason is said, behind the (i)', () => {
+    const kind = kindOf([login('a', 'a', 80, 'pro', 'codex'), login('b', 'b', 20, 'plus', 'codex')], 'chatgpt');
+    expect(kind.weighed).toBe(false);
+    expect(kind.percent).toBe(50);
+    expect(kind.how).toEqual({ words: 'Counted as equal: OpenAI does not say how big each plan is.', onPage: false });
+  });
+  it('the same plan on every login needs no sentence', () => {
+    expect(
+      kindOf([login('a', 'a', 80, 'pro', 'codex'), login('b', 'b', 20, 'pro', 'codex')], 'chatgpt').how,
+    ).toBeUndefined();
+  });
+});
