@@ -1,0 +1,99 @@
+# DeepInfra's models for Claude Code and Codex. Prices are its own list prices, read on its pages.
+label: DeepInfra
+docs: https://docs.deepinfra.com/integrations/anthropic
+verified: '2026-12-26'
+unverified:
+  - "This maker's pages read list no cache-write price: a written token is charged as input."
+  - 'No page read states a price step for a very long prompt or an end day for a price.'
+  - "DeepInfra's own Claude Code page says to add [1m] to the 1M models so Claude Code does not compact at 200K; the suffix is set on the Claude Code side only."
+claude:
+  tiers:
+    opus: zai-org/GLM-5.4[1m]
+    sonnet: deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]
+    haiku: zai-org/GLM-5.3-Flash[1m]
+    subagent: deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]
+  models:
+    - id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+      noPrice: Makers sell this model under the same name at different prices, so no one price is taken for it.
+      suffix: '[1m]'
+      label: DeepSeek V4.1 Flash 1214
+      tier: balanced
+      context: 1048576
+      reasoning: true
+      default: true
+    - id: zai-org/GLM-5.4
+      noPrice: Makers sell this model under the same name at different prices, so no one price is taken for it.
+      suffix: '[1m]'
+      label: GLM-5.4
+      tier: best
+      context: 1000000
+      reasoning: true
+    - id: moonshotai/Kimi-K3
+      price:
+        provider: moonshot
+        input: 2.85
+        output: 14.25
+        cacheRead: 0.285
+        cacheWrite: 2.85
+        source: https://api.deepinfra.com/v1/openai/models
+        verified: '2026-12-26'
+      suffix: '[1m]'
+      label: Kimi K3
+      tier: best
+      context: 1048576
+      reasoning: true
+    - id: zai-org/GLM-5.3-Flash
+      price:
+        provider: zai
+        input: 0.15
+        output: 0.5
+        cacheRead: 0.03
+        cacheWrite: 0.15
+        source: https://api.deepinfra.com/v1/openai/models
+        verified: '2026-12-26'
+      suffix: '[1m]'
+      label: GLM-5.3-Flash
+      tier: fast
+      context: 1048576
+      reasoning: true
+codex:
+  models:
+    - id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+      noPrice: Makers sell this model under the same name at different prices, so no one price is taken for it.
+      label: DeepSeek V4.1 Flash 1214
+      tier: balanced
+      context: 1048576
+      reasoning: true
+      default: true
+    - id: zai-org/GLM-5.4
+      noPrice: Makers sell this model under the same name at different prices, so no one price is taken for it.
+      label: GLM-5.4
+      tier: best
+      context: 1000000
+      reasoning: true
+    - id: moonshotai/Kimi-K3
+      price:
+        provider: moonshot
+        input: 2.85
+        output: 14.25
+        cacheRead: 0.285
+        cacheWrite: 2.85
+        source: https://api.deepinfra.com/v1/openai/models
+        verified: '2026-12-26'
+      label: Kimi K3
+      tier: best
+      context: 1048576
+      reasoning: true
+    - id: zai-org/GLM-5.3-Flash
+      price:
+        provider: zai
+        input: 0.15
+        output: 0.5
+        cacheRead: 0.03
+        cacheWrite: 0.15
+        source: https://api.deepinfra.com/v1/openai/models
+        verified: '2026-12-26'
+      label: GLM-5.3-Flash
+      tier: fast
+      context: 1048576
+      reasoning: true

@@ -1,0 +1,42 @@
+# DeepInfra for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint): one key, both CLIs.
+label: DeepInfra
+summary: Claude Code and Codex on open models with one DeepInfra key.
+group: makers
+docs: https://docs.deepinfra.com/integrations/anthropic
+verified: '2026-12-26'
+catalog: deepinfra
+unverified:
+  - 'DeepInfra also resells Claude models at /anthropic: a Claude Code slot left empty would run one. Every slot (opus, sonnet, haiku, the small model, the helpers) is set to a DeepInfra open model here.'
+  - "DeepInfra's Responses side takes function tools only and is stateless. No real Claude Code or Codex run was made against DeepInfra."
+  - 'DeepInfra keys have scopes: make this one an inference-only key.'
+  - "OpenCode is not offered: models.dev gives DeepInfra's entry no address to compare."
+claude:
+  env:
+    ANTHROPIC_BASE_URL:
+      value: https://api.deepinfra.com/anthropic
+    ANTHROPIC_AUTH_TOKEN:
+      secretName: DEEPINFRA_API_KEY
+    ANTHROPIC_SMALL_FAST_MODEL:
+      value: zai-org/GLM-5.3-Flash
+      required: false
+      description: the small model, set so no request falls back to a resold Claude
+codex:
+  docs: https://docs.deepinfra.com/apis/responses
+  env:
+    DEEPINFRA_API_KEY:
+      secretName: DEEPINFRA_API_KEY
+  codexProvider:
+    id: deepinfra
+    name: DeepInfra
+    baseUrl: https://api.deepinfra.com/v1/openai
+    keyVariable: DEEPINFRA_API_KEY
+    model: deepseek-ai/DeepSeek-V4.1-Flash-1214
+test:
+  kind: none
+  reason: DeepInfra's model lists answer without a key, so they cannot show that a key works, and no read that asks for the key and spends nothing is documented. Add the login, then try a message.
+quota:
+  source: transcript-pricing
+  note: DeepInfra shows its balance in its dashboard only; cost is counted from the transcript where the model has a price.
+detect:
+  hosts: [api.deepinfra.com]
+  variables: [DEEPINFRA_*]

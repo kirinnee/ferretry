@@ -1,0 +1,44 @@
+# Together AI for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint): one key, both CLIs.
+label: Together AI
+summary: Claude Code and Codex on open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.
+group: makers
+docs: https://docs.together.ai/docs/inference/messages-api
+verified: '2026-12-26'
+catalog: together
+unverified:
+  - 'Together gives out no key until a first credit purchase of at least $15 (free promo credit does not count).'
+  - "Together supports Messages and Responses for five named models only (GLM-5.2, GLM-5.3, GLM-5.3 Flash, DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro); this login offers four of them. Other models 'may return malformed output'."
+  - "Together's Responses side is stateless (no stored responses). No real Claude Code or Codex run was made against Together."
+  - "OpenCode is not offered: models.dev gives Together's entry no address to compare."
+claude:
+  env:
+    ANTHROPIC_BASE_URL:
+      value: https://api.together.ai
+    ANTHROPIC_AUTH_TOKEN:
+      secretName: TOGETHER_API_KEY
+    ANTHROPIC_SMALL_FAST_MODEL:
+      value: zai-org/GLM-5.3-Flash
+      required: false
+      description: the small model, set so no request falls back to a model of another maker
+codex:
+  docs: https://docs.together.ai/docs/inference/responses-api
+  env:
+    TOGETHER_API_KEY:
+      secretName: TOGETHER_API_KEY
+  codexProvider:
+    id: together
+    name: Together AI
+    baseUrl: https://api.together.ai/v1
+    keyVariable: TOGETHER_API_KEY
+    model: zai-org/GLM-5.3
+test:
+  kind: request
+  url: https://api.together.ai/v1/models
+  keyVariable: ANTHROPIC_AUTH_TOKEN
+  note: Lists the models the key can use. Spends nothing.
+quota:
+  source: transcript-pricing
+  note: Together shows credits in its console only; cost is counted from the transcript where the model has a price.
+detect:
+  hosts: [api.together.ai, api.together.xyz]
+  variables: [TOGETHER_*]
