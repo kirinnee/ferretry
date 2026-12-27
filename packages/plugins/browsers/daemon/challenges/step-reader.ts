@@ -110,9 +110,47 @@ function asksOf(page: BrowserStepEvidence & { readonly consent: readonly string[
   return asks.length > CONSENT_LINES_MAX ? undefined : asks;
 }
 
+/** A split code is 4 to 8 boxes (the contract's most for one code). */
+const SPLIT_MIN = 4;
+const SPLIT_MAX = 8;
+const DIGIT_TYPES = new Set(['tel', 'number']);
+
+/**
+ * A CODE SPLIT OVER SMALL BOXES (one digit each, the first marked as the code and the rest only "Digit 2"): most sites draw a code
+ * this way, and the box-by-box reading calls every unmarked one unclear. This reads the SAME page as ONE code step when ALL hold:
+ * these boxes are the only boxes of the page, 4 to 8 of them; each takes one character (the first may take a paste, up to 8);
+ * each is numeric (a numeric keyboard, type tel or number, or a digit pattern); none is masked (a masked box is a PIN or a
+ * password); and one of them, or a heading or label over them, says code. Anything else is read as before.
+ */
+function splitCode(page: BrowserStepEvidence): BrowserStepReading | undefined {
+  if (page.consent !== undefined) return undefined;
+  const boxes = page.inputs.filter(each => !NOT_A_BOX.has((each.type ?? 'text').toLowerCase()));
+  if (boxes.length < SPLIT_MIN || boxes.length > SPLIT_MAX) return undefined;
+  const small = boxes.every((each, at) => {
+    const length = Number(each.maxlength);
+    return Number.isInteger(length) && (at === 0 ? length >= 1 && length <= SPLIT_MAX : length === 1);
+  });
+  if (!small) return undefined;
+  const numeric = boxes.every(each => {
+    const type = (each.type ?? 'text').toLowerCase();
+    return NUMERIC_MODES.has((each.inputmode ?? '').toLowerCase()) || DIGIT_TYPES.has(type) || each.digits === true;
+  });
+  if (!numeric || boxes.some(each => (each.type ?? 'text').toLowerCase() === 'password')) return undefined;
+  const says =
+    page.codeHeading === true ||
+    boxes.some(
+      each =>
+        (each.autocomplete ?? '').toLowerCase().split(/\s+/u).includes('one-time-code') || saysCode(attributesOf(each)),
+    );
+  if (!says) return undefined;
+  return { kind: 'code', fields: boxes.map(each => ({ selector: each.selector, role: 'code' as const })) };
+}
+
 /** What step this page is at. Anything it cannot read as exactly one step is `unknown`, with a fixed reason. */
 export function readStep(page: BrowserStepEvidence): BrowserStepReading {
   if (page.verify) return { kind: 'unknown', why: 'verify' };
+  const split = splitCode(page);
+  if (split !== undefined) return split;
   const found = page.inputs.map(boxed).filter((each): each is Boxed => each !== undefined);
   if (found.includes('signup')) return { kind: 'unknown', why: 'signup' };
   if (found.includes('unclear')) return { kind: 'unknown', why: 'unclear-box' };

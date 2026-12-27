@@ -28,7 +28,7 @@ const page = (extra: Record<string, unknown>, calls: Call[], registry: () => Pro
 
 const open = async (client: ReturnType<typeof scripted>): Promise<Mounted> => {
   const mounted = await mount(
-    <AtTab project={PROJECT.id} tab="more">
+    <AtTab project={PROJECT.id} tab="settings&card=repositories">
       <RouterProvider>
         <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
       </RouterProvider>

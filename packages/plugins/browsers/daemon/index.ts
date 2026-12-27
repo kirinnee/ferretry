@@ -51,9 +51,13 @@ import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
 import { LoginRecovery } from './tools/recovery.ts';
+import { RecoveryPage } from './tools/recovery-page.ts';
 import { changePageOf } from './tools/change-page.ts';
 import { machineChange, type MachineChangePorts, machineVerify } from './tools/machine-change.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
+import { SignInDoors, TabActs } from './tools/sign-in-doors.ts';
+import { machineActOf, withCountedActs } from './tools/counted-act.ts';
+import { signInReader } from './tools/sign-in-reader.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
@@ -133,7 +137,9 @@ export function buildBrowsers(
   // ONE address rule at the kernel seam (./address-rule.ts): every piece below reads and writes under this kernel, so
   // no address, title, snapshot, error message, log line or event it returns can carry a pairing-shaped fragment.
   // A delegating view, not a copy: every other port stays the kernel's own, read live.
-  const kernel = withAddressRuleKernel(ctx.kernel);
+  // What was done to each tab, and the ONE gate that counts every write that passes the act runner (tools/counted-act.ts).
+  const tabActs = new TabActs();
+  const kernel = withCountedActs(withAddressRuleKernel(ctx.kernel), tabActs);
   const vault = ctx.needs.vault;
   const host = processHost();
   const config = (): BrowsersConfig | undefined =>
@@ -424,7 +430,12 @@ export function buildBrowsers(
           timeoutMs: BROWSER_IDLE_TIMEOUT_MS,
           after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }),
         },
-        identities,
+        // Who a page signs in, and a person's own input in the live picture (one act of the owner, on the list a sign-in run is judged on).
+        {
+          cleared: (sessionId, pageId) => identities.cleared(sessionId, pageId),
+          forget: sessionId => identities.forget(sessionId),
+          ownerActed: (_sessionId, pageId) => tabActs.record(pageId, { by: 'owner' }),
+        },
         // A page closed, however it closed (a tool, the viewer, the toolbar, the session's end, the browser stopping): what a
         // person held on it ends, and the workspace is woken.
         closedPages,
@@ -531,7 +542,7 @@ export function buildBrowsers(
     guide: () => identityGuide,
     secure: async sessionId => (await ctx.uses.ferrets.current()?.get(sessionId as FerretId))?.secureBrowser === true,
     browser: pages,
-    act: kernel.act,
+    act: machineActOf(kernel.act),
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
     nowMs: () => kernel.clock.nowMs(),
     profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
@@ -572,6 +583,50 @@ export function buildBrowsers(
     control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
     recovery,
   };
+  // ONE SIGN-IN AS ONE REQUEST: the two doors into the Vault's run (a ferret's `browser_request_input` on a page the reader proves is a
+  // sign-in step, and `sign_in` with no saved account), the drive behind both, and what is done to a tab meanwhile.
+  const signInDoors = new SignInDoors({
+    vault: () => vault,
+    guide: () => identityGuide,
+    profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
+    secure: async ferret => {
+      const found = await ctx.uses.ferrets.current()?.get(ferret as FerretId);
+      return found === undefined || found.secureBrowser === true;
+    },
+    acts: tabActs,
+    tabOf: ({ ferret, page, identity }) =>
+      new RecoveryPage(
+        pages,
+        signInReader,
+        { sessionId: ferret, page, identity, from: '', origin: '' },
+        tools.machineControl(ferret, page, pages.pageLifetime(page)),
+      ),
+    phone: async (ferret, page) => {
+      // A provider's "approve on your phone" view is a phone page with or without the number it shows (1 to 3 digits).
+      const read = (await target.adapter.pushNumber(ferret as FerretId, page))?.read;
+      if (read?.provider === undefined) return undefined;
+      const number = read.number?.value;
+      return number !== undefined && /^\d{1,3}$/u.test(number) ? { number } : {};
+    },
+    // Both looks go through the page input target, the one that types: the same frame and node id is the same box.
+    boxes: async (ferret, page, named) => {
+      const seen = await target.adapter.observe(
+        ferret as FerretId,
+        { kind: 'page', key: page },
+        named.map((element, at) => ({ id: `f${at}`, element })),
+      );
+      if (!seen.ok || seen.facts.kind !== 'page') return undefined;
+      return {
+        lifetime: seen.facts.pageLifetime,
+        navigationId: seen.facts.navigationId,
+        boxes: seen.facts.fields.map(field => ({ frameId: field.frameId, backendNodeId: field.backendNodeId })),
+      };
+    },
+    why: word => kernel.log.info(`sign-in: no run opened: ${word}`, {}),
+    sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    nowMs: () => kernel.clock.nowMs(),
+    window: machineWindow,
+  });
   // The change-password window (W4-1b) is the machine's own page too: opened `local`, read through the guarded recovery reader and
   // written only through the page input target. A second window (incognito) proves the new password with a fresh sign-in.
   const machineChangeWindow: MachineChangePorts = {
@@ -588,7 +643,8 @@ export function buildBrowsers(
     },
     close: machineWindow.close,
     control: machineWindow.control,
-    pageOf: (ask, control) => changePageOf({ browser: pages, act: kernel.act, adapter: target.adapter })(ask, control),
+    pageOf: (ask, control) =>
+      changePageOf({ browser: pages, act: machineActOf(kernel.act), adapter: target.adapter })(ask, control),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   };
   // The owner's question when a ferret finds no Chrome: the SAME look a launch makes, read when asked and never kept.
@@ -629,6 +685,8 @@ export function buildBrowsers(
     sealed: gate,
     // A takeover ends a secure paste still waiting for that page (the Vault refuses it now, P2-5).
     takeovers: { landed: async (sessionId, keys) => await vault.pageTakenOver?.(sessionId as FerretId, keys) },
+    tabActs,
+    signInHolds: signInDoors.tabs,
   });
   // A ferret on its whole-browser routes and the viewer socket passes the one rule its page tools pass (a refusal keeps its
   // code), and is shown only its own pages.
@@ -655,6 +713,7 @@ export function buildBrowsers(
     // Approve on your phone: the raise is the Vault's, answered by Accounts (docs/input-requests.md).
     approvals: new VaultPageApprovals(() => vault),
     acts: { acted: (ferret, script) => vault.pageActed?.(ferret, script) },
+    signIn: signInDoors,
   });
 
   // ── handing a link to this computer's own browser (G27) ──────────────────────────────────────────────────────
@@ -751,6 +810,7 @@ export function buildBrowsers(
                 profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
                 signIn: {
                   run: async ask => await machineSignIn(machineWindow, ask),
+                  fresh: async ask => await signInDoors.fresh(ask),
                   change: async ask => await machineChange(machineChangeWindow, ask),
                   verify: async ask => await machineVerify(machineChangeWindow, ask),
                 },

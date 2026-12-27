@@ -5,7 +5,8 @@ import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { taskPlaces } from '../../../app/lib/board-view.ts';
-import { TableView } from '../../../app/views/board-table.tsx';
+import { BoardList } from '../../../app/views/board-list.tsx';
+import { BoardListFolds } from '../../../app/lib/board-list-folds.ts';
 import { type BoardTaskEnv, DependenciesView, KanbanView, TreeView } from '../../../app/views/board-views.tsx';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { boardModelOf, boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
@@ -66,11 +67,13 @@ describe('a card shows no owner buttons', () => {
     expect(ownerButtons(view.container)).toEqual([]);
   });
 
-  it('the summary list draws none, including the To test and Merged sections', async () => {
+  it('the List draws none, the group that waits for the owner included (a group head that folds is no owner answer)', async () => {
     const model = await boardModelOf(cards);
-    view = await mount(<TableView env={envOf(model)} model={model} onWindow={() => undefined} window="7d" />);
-    expect(view.container.textContent).toContain('To test');
-    expect(ownerButtons(view.container)).toEqual([]);
+    const folds = new BoardListFolds({ getItem: () => null, setItem: () => undefined });
+    view = await mount(<BoardList boardKey="all" env={envOf(model)} folds={folds} model={model} />);
+    expect(view.container.textContent).toContain('Waits for you');
+    const answers = ownerButtons(view.container).filter(name => !/^[A-Za-z ]+\d+$/u.test(name.trim()));
+    expect(answers).toEqual([]);
   });
 
   it('the tree and dependency views draw none', async () => {

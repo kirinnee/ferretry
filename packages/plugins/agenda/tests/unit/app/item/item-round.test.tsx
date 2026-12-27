@@ -165,15 +165,16 @@ describe('an item on the ask page', () => {
 
   it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
     const { root } = await open(saying(choicePage(), {}));
+    // The cards stand in one order in every item: what I need first, then what it is about, then where we are.
     expect(order(root).slice(0, 5)).toEqual([
-      'What you wanted',
       'What I need from you',
       'answers',
+      'What happens after your answer',
+      'What you wanted',
       'Where we are',
-      'Links',
     ]);
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    for (const below of ['[data-agenda-tasks]', '[role="tablist"]'])
+    for (const below of ['[data-agenda-tasks]', '[data-item-looked-up]'])
       expect(
         answers.compareDocumentPosition(root.querySelector(below) as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
@@ -183,7 +184,7 @@ describe('an item on the ask page', () => {
     const old = await open(saying(undefined, {}));
     const parts = order(old.root);
     expect(parts.indexOf('answers')).toBeLessThan(parts.indexOf('Where we are'));
-    expect(parts.indexOf('Where we are')).toBeLessThan(parts.indexOf('Background'));
+    expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
   });
 
   it('says nothing twice: a part that only repeats the title or a part over it is not drawn, and the title is then shown whole', async () => {
@@ -197,14 +198,15 @@ describe('an item on the ask page', () => {
     );
     expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
     expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
-    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
+    // The title and the need card (words that say what the title says: the card is there and says them): twice, never a third time.
+    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(3);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
     // The box of the answers keeps its heading, and the answers are there.
     expect(order(root).slice(0, 2)).toEqual(['What I need from you', 'answers']);
   });
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
-    const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(12)}The last word.`;
+    const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(16)}The last word.`;
     const { root } = await open(saying(choicePage({ need: 'Moss or plum?' }), { premise: more }), {
       title: 'Pick the gate colour',
     });
@@ -226,7 +228,7 @@ describe('an item on the ask page', () => {
   });
 
   it('never folds what a press allows: a yes with a word to type, a Request with a yes', async () => {
-    const list = `He may do this. ${'He may open the shed. '.repeat(20)}He may sell the bench.`;
+    const list = `He may do this. ${'He may open the shed. '.repeat(40)}He may sell the bench.`;
     const page = () => saying(choicePage({ need: 'May he?' }), { premise: list });
     expect((await open(page())).root.querySelector('[data-brief]')).not.toBeNull();
     for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
@@ -234,6 +236,22 @@ describe('an item on the ask page', () => {
       const { root } = await open({ ...page(), request });
       expect(root.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
       expect(root.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+    }
+  });
+
+  it('"Based on" stands ABOVE the buttons where a press allows something or a yes needs its word, and below them for plain choices', async () => {
+    const page = () => saying(choicePage({ need: 'May he?', basis: 'The shed was built in May.' }), {});
+    const before = (root: HTMLElement): boolean => {
+      const basis = root.querySelector('[data-ask-part="basis"]') as HTMLElement;
+      const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+      return Boolean(answers.compareDocumentPosition(basis) & Node.DOCUMENT_POSITION_PRECEDING);
+    };
+    expect(before((await open(page())).root), 'plain choices: below the buttons').toBe(false);
+    for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
+      await mounted?.unmount();
+      const { root } = await open({ ...page(), request });
+      expect(root.querySelectorAll('[data-ask-part="basis"]')).toHaveLength(1);
+      expect(before(root), 'a press that allows something: above the buttons').toBe(true);
     }
   });
 
@@ -278,13 +296,12 @@ describe('an item on the ask page', () => {
     expect(headings(root, 'What I need from you')).toBe(1);
   });
 
-  it('has no "What I need from you" at all when need is left out', async () => {
+  it('never stands without "What I need from you" while open: with the need left out the title is the need', async () => {
     const todo = await open(agendaOf(todoPage({ leftOut: ['need'], need: undefined })));
-    expect(headings(todo.root, 'What I need from you')).toBe(0);
-    expect(todo.root.textContent).not.toContain('What I need from you');
+    expect(headings(todo.root, 'What I need from you')).toBe(1);
     await mounted?.unmount();
     const long = await open(agendaOf(longPage({ leftOut: ['need'], need: undefined }), LONG_FORM));
-    expect(headings(long.root, 'What I need from you')).toBe(0);
+    expect(headings(long.root, 'What I need from you')).toBe(1);
   });
 
   it('draws no about and no where for the parts the item leaves out', async () => {
@@ -391,7 +408,6 @@ describe('a page of the topic inside an item', () => {
         <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </ItemTopicPageShell>,
     );
-    await click(mounted.container, '[data-item-tab="garden"]');
     expect(mounted.container.textContent).toContain('Building.');
     world.topic = { status: 500 };
     world.changed();
@@ -409,7 +425,6 @@ describe('a page of the topic inside an item', () => {
         <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </SlotShell>,
     );
-    await click(mounted.container, '[data-item-tab="garden"]');
     const said = mounted.container.textContent ?? '';
     expect(said).not.toContain('switched off');
     expect(said).not.toContain('not in the topic any more');
@@ -423,7 +438,6 @@ describe('a page of the topic inside an item', () => {
         <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </ItemTopicPageShell>,
     );
-    await click(mounted.container, '[data-item-tab="garden"]');
     expect(mounted.container.querySelector('[data-item-topic-failed]')?.textContent).toContain(
       'Couldn’t read this page.',
     );
@@ -467,9 +481,9 @@ describe('the pages of its topic beside an item, by themselves', () => {
     [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
   const topic = topicRead({ topic: { ...topicRead().topic, tabs: pages } });
 
-  it('stand after Now though the ferret named none, and are drawn as the topic draws them', async () => {
+  it('stand in the row though the ferret named none, and are drawn as the topic draws them', async () => {
     const { root } = await draw(agendaOf(todoPage()), topic);
-    expect(names(root)).toEqual(['Now', 'Status', 'Costs']);
+    expect(names(root)).toEqual(['Status', 'Costs']);
     await click(root, '[data-item-tab="topic:costs"]');
     expect(root.textContent).toContain('Forty a night.');
     expect(root.querySelector('[data-step]')).toBeNull();
@@ -477,12 +491,12 @@ describe('the pages of its topic beside an item, by themselves', () => {
 
   it('are not there twice: one the ferret named stands where it put it', async () => {
     const { root } = await draw(agendaOf(todoPage({ tabs: [{ id: 'garden', fromTopic: 'costs' }] })), topic);
-    expect(names(root)).toEqual(['Now', 'Costs', 'Status']);
+    expect(names(root)).toEqual(['Costs', 'Status']);
   });
 
   it('stand on an old item too, one with no page of its own', async () => {
     const { root } = await draw(agendaOf(undefined), topic);
-    expect(names(root)).toEqual(['Now', 'Status', 'Costs']);
+    expect(names(root)).toEqual(['Status', 'Costs']);
   });
 
   it('leave no trace where there is no page, no topic, or the topic cannot be read', async () => {
@@ -514,7 +528,7 @@ describe('the pages of its topic beside an item, by themselves', () => {
       else await mounted?.unmount();
       await spin();
     }
-    expect(names(mounted?.container as HTMLElement)).toEqual(['Now', 'Status', 'Costs']);
+    expect(names(mounted?.container as HTMLElement)).toEqual(['Status', 'Costs']);
     expect(mounted?.container.querySelector('[data-item-tabs-room]')).toBeNull();
   });
 

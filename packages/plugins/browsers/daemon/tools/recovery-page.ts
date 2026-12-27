@@ -75,7 +75,12 @@ export class RecoveryPage {
         };
       });
       if (facts !== undefined && document !== undefined)
-        snapshot = { facts, document, names, ...(top === undefined ? {} : { top }) };
+        snapshot = {
+          facts,
+          document,
+          names,
+          ...(top === undefined ? {} : { top }),
+        };
       return { kind: 'content' };
     });
     acted(answer);

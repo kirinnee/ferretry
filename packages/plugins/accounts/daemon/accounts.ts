@@ -30,6 +30,8 @@ import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
+import { StateSignInWaysStore } from './lib/ways/store.ts';
+import { SignInWays } from './lib/ways/service.ts';
 import {
   boardProjectOf,
   ferretNameOf,
@@ -87,6 +89,8 @@ export interface AccountsCore {
   readonly relink: IdentityRelink;
   /** Notices which browser identity a sign-in lives in, from fills and what Browsers reports of a page (W-124 U6). */
   readonly identities: IdentityObserver;
+  /** The way of each site, kept as addresses and kinds only (`input.saved`: `way`, `keepWay`, `forgetWay`). */
+  readonly ways: SignInWays;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
@@ -217,6 +221,10 @@ export function buildAccounts(
     accounts: { listing: async () => await logins.accounts.list() },
     clock: { now: () => kernel.clock.now() as string },
     redact: async text => await maskedText(kernel.redaction, text),
+  });
+  const ways = new SignInWays({
+    store: new StateSignInWaysStore(kernel.state, stateFile(ctx, 'sign-in-ways')),
+    clock: { now: () => kernel.clock.now() as string },
   });
 
   kernel.jobs.add({
@@ -443,6 +451,7 @@ export function buildAccounts(
     links,
     relink,
     identities,
+    ways,
     signInApproval: () => signInApprovalStrength(inEffect()),
     dockerSignIn: dockerSignInNow,
     switchOf: async account => await defaults.switchOf(account),

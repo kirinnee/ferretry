@@ -106,6 +106,8 @@ export interface SettingRowProps {
   readonly dataAttributes?: Readonly<Record<`data-${string}`, string>>;
   /** A `SettingPreview`: the last column of the row on a desktop (the same place down a card), its own line under the row on a phone. */
   readonly preview?: ReactNode;
+  /** A small sign at the start of the row (a plugin’s tile); it is decoration, the name stays the label. */
+  readonly leading?: ReactNode;
 }
 
 export function SettingRow({
@@ -118,6 +120,7 @@ export function SettingRow({
   children,
   dataAttributes,
   preview,
+  leading,
 }: SettingRowProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -150,6 +153,11 @@ export function SettingRow({
       className="fy-setting-row min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <div className="flex min-h-[52px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 pl-panel pr-1">
+        {leading === undefined || leading === null ? null : (
+          <span className="flex shrink-0 items-center" data-setting-leading="">
+            {leading}
+          </span>
+        )}
         {/* The label column, laid out by the row's own width (`design-system.css`, `.fy-setting-row`): 40 % of a wide row (never under 220 px), so the control sits beside it, not at the far edge. */}
         <span className="flex flex-col" data-setting-label="" data-wide={wide || undefined}>
           <span id={labelId} className="text-ui font-semibold text-fg">

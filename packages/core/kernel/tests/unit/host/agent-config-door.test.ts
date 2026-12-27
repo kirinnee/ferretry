@@ -4,7 +4,7 @@
  * switch; the kernel's own config writer holds a loosening for the owner.
  */
 import { afterAll, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import {
@@ -127,6 +127,12 @@ async function boot(options: { readonly switches?: Switches } = {}) {
   const root = await mkdtemp(`${tmpdir()}/agent-config-`);
   roots.push(root);
   const home = `${root}/home`;
+  // A home that EXISTS: a home this start makes is new and is given `config/plugins.yaml` (work: on); these rows mean the files of an existing one.
+  await mkdir(home, { recursive: true });
+  await writeFile(
+    `${home}/home.json`,
+    JSON.stringify({ format: 1, createdBy: 'test', createdAt: '2026-12-01T00:00:00.000Z' }),
+  );
   const control = options.switches;
   const outcome = await bootHost({
     home,

@@ -36,3 +36,81 @@
   color: var(--muted);
   font-size: var(--text-xs);
 }
+
+/* THE CARDS: one per topic, the whole card is the press (44px and more), no left edge, no box in a box. Two columns where it is wide. */
+.fy-topic-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (min-width: 900px) {
+  .fy-topic[data-topics] .fy-topic-cards {
+    grid-template-columns: repeat(2, minmax(0, 28.75rem));
+    gap: 14px;
+  }
+}
+.fy-topic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 14px;
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--border);
+  border-radius: 14px;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-topic-card[data-waiting] {
+  border-color: var(--warn-border);
+}
+.fy-topic-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-xs);
+}
+.fy-topic-card__title {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fy-topic-card__ref {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.fy-topic-card__line {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--text-sm);
+}
+.fy-topic-card__line[data-line='premise'] {
+  color: var(--muted);
+}
+.fy-topic-card__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-topic-card__waits {
+  padding: 2px var(--gap-sm);
+  background: var(--warn-bg);
+  border: var(--stroke) solid var(--warn-border);
+  border-radius: var(--radius-pill);
+  color: var(--warn);
+  font-weight: var(--weight-medium);
+}

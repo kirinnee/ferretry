@@ -1,3 +1,4 @@
+import { BoardViewMemory } from '../../../app/lib/board-view-memory.ts';
 import { type BoardResponse, type TaskView, CardViewSchema } from '../../../contract/index.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { isPrivateTask } from '../../../app/lib/board-human.ts';
@@ -403,3 +404,7 @@ export const fakeDaemon = (initial: readonly TaskView[] = [], options: { readonl
   };
   return { port, on, calls };
 };
+
+/** A device that chose the Board on this page: a phone then draws lanes, not the List it would start on when it never chose. */
+export const kanbanMemory = (): BoardViewMemory =>
+  new BoardViewMemory({ getItem: () => 'kanban', setItem: () => undefined });

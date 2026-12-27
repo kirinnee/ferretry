@@ -1,5 +1,6 @@
 import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import type { SignInWay } from './sign-in-run.ts';
 
 /**
  * SAVED LOGINS, as the Vault sees them (docs/input-requests.md). The Vault owns how an input card is drawn and delivered
@@ -73,6 +74,15 @@ export interface SavedLoginsProvider {
   noticed?(report: unknown): Promise<void>;
   /** What a one-time code the daemon made from this 2FA key came to. A key that is gone is ignored. */
   checkedByUse(account: string, factor: string, worked: boolean): Promise<void>;
+  /**
+   * THE WAY OF A SITE (`sign-in-run.ts`): its steps as addresses and kinds, kept once a sign-in there WORKED as the daemon saw
+   * it. `way` answers the one kept for this exact start (parsed by the Vault, `unknown` here), `keepWay` replaces it, and
+   * `forgetWay` drops it when the site no longer follows it. Never a value, a username, a path or page text. Optional and
+   * additive: absent, every sign-in is asked step by step and nothing is kept.
+   */
+  way?(start: string): Promise<unknown>;
+  keepWay?(way: SignInWay): Promise<void>;
+  forgetWay?(start: string): Promise<void>;
   /**
    * A saved password was typed for this account at a place none of its sign-ins covers (the owner picked it by hand): one
    * use, by whom and where. Names and times only. Optional and additive: absent, nothing is kept.

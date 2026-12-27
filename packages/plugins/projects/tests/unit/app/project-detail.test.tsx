@@ -34,8 +34,13 @@ function At({ url, children }: { readonly url: string; readonly children: ReactN
   return children;
 }
 
-/** The page at one tab: the address names it (`?tab=`), as it does in the app. Most suites here are about More's sections. */
-const detail = (client: ProjectsClient, projectId: string = PROJECT.id, daemon = 'workstation', tab = 'more') => (
+/** The page at one tab: the address names it (`?tab=`), as it does in the app. Most suites here are about Settings' cards. */
+const detail = (
+  client: ProjectsClient,
+  projectId: string = PROJECT.id,
+  daemon = 'workstation',
+  tab = 'settings&card=account',
+) => (
   <At url={`/d/${daemon}/projects/${projectId}?tab=${tab}`}>
     <RouterProvider>
       <ProjectDetailPage client={client} daemon={daemon} projectId={projectId} />
@@ -98,7 +103,7 @@ describe('ProjectDetailPage', () => {
     await shown(mounted);
     expect(mounted.container.querySelector('[data-project-tab="prs"]')).toBeNull();
     // An address naming a tab this daemon does not draw falls to the first one it does.
-    expect(mounted.container.querySelector('[data-project-tabpanel="ferrets"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-tabpanel="overview"]')).not.toBeNull();
     await mounted.unmount();
   });
 
@@ -167,9 +172,9 @@ describe('ProjectDetailPage', () => {
     await without.unmount();
   });
 
-  it('draws the header facts, then the tabs; the sections of the old column live in the tab that owns each', async () => {
+  it('draws the header facts, then the tabs; Settings is six cards and the other tabs hold their own sections', async () => {
     const mounted = await mount(
-      detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'more'),
+      detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'settings'),
     );
     await shown(mounted);
     await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the board switch');
@@ -179,12 +184,12 @@ describe('ProjectDetailPage', () => {
     expect(must(mounted.container.querySelector('h1'), 'the title').textContent).toBe('ferretry');
     // Without the other plugins' hooks the tabs this daemon can serve are Projects' own.
     expect([...mounted.container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
-      'Ferrets',
+      'Overview',
       'Files',
-      'More',
+      'Ferrets',
     ]);
-    expect(sections()).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Elsewhere', 'Board']);
-    expect(mounted.container.querySelector('[data-project-provenance="/work/ferretry"]')).not.toBeNull();
+    expect(sections().slice(0, 4)).toEqual(['Folder', 'Repositories', 'GitHub account', 'Merging']);
+    expect(sections()).not.toContain('Provenance');
 
     await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
     expect(window.location.search).toBe('?tab=ferrets');

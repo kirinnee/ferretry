@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { settleUntil } from '@ferretry/app/testing';
 import { FERRETS_FILE_READER_HOOK, isFerretsFileReader } from '../../../../contract/index.ts';
 import {
@@ -35,6 +36,13 @@ const draw = (client: FerretsClient, props: Record<string, unknown> = {}) => {
 };
 
 describe('ferrets.file-reader (a project file, drawn with the ferret file viewer)', () => {
+  it('loads the Files styles itself: the line numbers’ column and the code font live there, and a page where no ferret file was opened has not loaded them', () => {
+    const source = readFileSync(
+      new URL('../../../../app/features/files/project-file-reader.tsx', import.meta.url),
+      'utf8',
+    );
+    expect(source).toContain("import './files.css';");
+  });
   it('is a provided hook with the shape a caller checks', () => {
     expect(FERRETS_FILE_READER_HOOK).toBe('ferrets.file-reader');
     expect(isFerretsFileReader(createFileReader(clientWith(() => ({}))))).toBe(true);

@@ -12,8 +12,9 @@ import {
   rootIsDenied,
 } from './path-policy.ts';
 import { SAVE_MAX_BYTES } from '../../../../contract/file-save.ts';
-import { isMarkdownName, ownNameIsTheIgnoredOne, withoutMarkdownEnding } from './ignored-markdown.ts';
+import { isMarkdownName, ownNameIsTheIgnoredOne, parentPaths, withoutMarkdownEnding } from './ignored-markdown.ts';
 import { bytesToSave, type SaveLocks, SaveRefusal, versionOf } from './save.ts';
+import { InsideSubmodule } from './ports.ts';
 import type {
   AfterValidationHook,
   ComponentIdentity,
@@ -913,7 +914,10 @@ export class SessionFilesystem {
     // One batched ignore check for the whole directory rather than one spawn per entry. Never fatal
     // here: a repository that cannot be interrogated simply has no ignore data for the BADGES, and the
     // gates that decide whether bytes are served run again on the read itself.
-    const ignored = await this.git.ignoredPaths(pinned.policyCwd, ignoreCandidates).catch(() => new Set<string>());
+    const ignored = await this.ignoredHits(pinned, ignoreCandidates).then(
+      hits => hits.all,
+      () => new Set<string>(),
+    );
     const flagged = entries.map(entry => {
       const candidates = candidatesByName.get(entry.name) ?? [];
       return candidates.some(candidate => ignored.has(candidate)) ? { ...entry, ignored: true } : entry;
@@ -978,6 +982,7 @@ export class SessionFilesystem {
     if (
       !ignoredMarkdown ||
       verdict.failed === true ||
+      verdict.below === true ||
       candidates.length !== 1 ||
       !isMarkdownName(rel) ||
       // A key file in Markdown's coat (`server.key.md`) stays closed: the denylist is asked about the name without the ending.
@@ -999,11 +1004,14 @@ export class SessionFilesystem {
   private async ignoreVerdict(
     pinned: PinnedRoot,
     candidates: readonly string[],
-  ): Promise<{ readonly ignored: false } | { readonly ignored: true; readonly rule: string; readonly failed?: true }> {
+  ): Promise<
+    | { readonly ignored: false }
+    | { readonly ignored: true; readonly rule: string; readonly failed?: true; readonly below?: true }
+  > {
     if (candidates.length === 0) return { ignored: false };
-    let hits: ReadonlySet<string>;
+    let hits: IgnoredHits;
     try {
-      hits = await this.git.ignoredPaths(pinned.policyCwd, candidates);
+      hits = await this.ignoredHits(pinned, candidates);
     } catch (error) {
       const why = error instanceof Error ? (error.message.split('\n')[0] ?? '') : '';
       return {
@@ -1012,10 +1020,81 @@ export class SessionFilesystem {
         failed: true,
       };
     }
-    const matched = candidates.filter(candidate => hits.has(candidate));
+    const matched = candidates.filter(candidate => hits.all.has(candidate));
     if (matched.length === 0) return { ignored: false };
+    // The rule of a repository below is not looked up, and its files are never the ones the Markdown opening shows.
+    if (matched.some(candidate => hits.below.has(candidate)))
+      return { ignored: true, rule: 'Git ignores it', below: true };
     const rule = await this.git.ignoreRule(pinned.policyCwd, matched).catch(() => undefined);
     return { ignored: true, rule: rule === undefined ? 'Git ignores it' : `Git ignores it (${rule})` };
+  }
+
+  /**
+   * What Git ignores of these root-relative names: asked of the repository the held folder is in, AND of every repository whose top
+   * lies below the held folder on the way to a name (a folder above its repositories, a repository inside a repository). The nearest one
+   * is asked about the name, one further out about the top of the next (what it ignores of another repository is the whole of it). The
+   * held folder's own is asked about the whole name, and about the top only where that is its submodule ({@link heldHits}).
+   *
+   * A top is a folder that holds a `.git`, looked for through the pin. A folder that cannot be looked at throws, and so does a top Git
+   * cannot judge: every caller that decides about bytes reads a throw as "closed".
+   */
+  private async ignoredHits(pinned: PinnedRoot, candidates: readonly string[]): Promise<IgnoredHits> {
+    const below = new Set<string>();
+    /** Every name, with the first repository top on the way to it. */
+    const firstTop = new Map<string, string | undefined>();
+    const looked = new Map<string, boolean>();
+    /** Per top: what it is asked, and the names each question decides. */
+    const questions = new Map<string, Map<string, string[]>>();
+    for (const candidate of new Set(candidates)) {
+      const tops: string[] = [];
+      for (const folder of parentPaths(candidate)) {
+        const known = looked.get(folder) ?? (await holdsRepository(pinned, folder));
+        looked.set(folder, known);
+        if (known) tops.push(folder);
+      }
+      firstTop.set(candidate, tops[0]);
+      for (const [at, top] of tops.entries()) {
+        const asked = (tops[at + 1] ?? candidate).slice(top.length + 1);
+        const ofTop = questions.get(top) ?? new Map<string, string[]>();
+        ofTop.set(asked, [...(ofTop.get(asked) ?? []), candidate]);
+        questions.set(top, ofTop);
+      }
+    }
+    const all = await this.heldHits(pinned, firstTop);
+    for (const [top, asked] of questions) {
+      const hits = await this.git.ignoredPaths(pinned.policyCwd, [...asked.keys()], { below: top });
+      for (const [name, decided] of asked) {
+        if (!hits.has(name)) continue;
+        for (const candidate of decided) {
+          all.add(candidate);
+          below.add(candidate);
+        }
+      }
+    }
+    return { all, below };
+  }
+
+  /**
+   * What the held folder's own repository ignores of these names. Git refuses the whole question when one of them is inside a submodule;
+   * then every name below THAT top is asked about as the top, and the question is put again. Each round names a new top, so it ends.
+   */
+  private async heldHits(pinned: PinnedRoot, firstTop: ReadonlyMap<string, string | undefined>): Promise<Set<string>> {
+    const names = [...firstTop.keys()];
+    const submodules = new Set<string>();
+    const askedAs = (name: string): string => {
+      const top = firstTop.get(name);
+      return top !== undefined && submodules.has(top) ? top : name;
+    };
+    for (;;) {
+      try {
+        const hits = await this.git.ignoredPaths(pinned.policyCwd, [...new Set(names.map(askedAs))]);
+        return new Set(names.filter(name => hits.has(askedAs(name))));
+      } catch (error) {
+        const top = error instanceof InsideSubmodule ? firstTop.get(error.rel) : undefined;
+        if (top === undefined || submodules.has(top)) throw error;
+        submodules.add(top);
+      }
+    }
   }
 
   /**
@@ -1028,8 +1107,8 @@ export class SessionFilesystem {
   private async isIgnored(pinned: PinnedRoot, candidates: readonly string[]): Promise<boolean> {
     if (candidates.length === 0) return false;
     try {
-      const ignored = await this.git.ignoredPaths(pinned.policyCwd, candidates);
-      return candidates.some(candidate => ignored.has(candidate));
+      const ignored = await this.ignoredHits(pinned, candidates);
+      return candidates.some(candidate => ignored.all.has(candidate));
     } catch {
       return true;
     }
@@ -1091,6 +1170,23 @@ export class SessionFilesystem {
     } finally {
       await reopened?.close();
     }
+  }
+}
+
+/** What Git ignores of the names asked about, and which of those a repository BELOW the held folder ignores. */
+interface IgnoredHits {
+  readonly all: ReadonlySet<string>;
+  readonly below: ReadonlySet<string>;
+}
+
+/** Whether this folder holds a `.git` of any kind. Only "nothing there" is a no; a folder that cannot be looked at throws, and no Git starts. */
+async function holdsRepository(pinned: PinnedRoot, folder: string): Promise<boolean> {
+  try {
+    await (await pinned.open(`${folder}/.git`)).close();
+    return true;
+  } catch (error) {
+    if (error instanceof FsError && error.code === 'not_found') return false;
+    throw error;
   }
 }
 
