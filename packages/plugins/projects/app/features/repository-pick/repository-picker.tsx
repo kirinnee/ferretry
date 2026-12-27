@@ -84,6 +84,8 @@ export interface RepositoryPickerProps {
 
 /** How long the person stops typing before one word is sent to GitHub. */
 const SEARCH_PAUSE_MS = 300;
+/** Rows drawn at first and each time the end of the list comes near: a long list draws only what is seen (1,000 rows made one tick take a second on a slowed phone). */
+const DRAW_STEP = 60;
 /** A finger needs 44 px. */
 const TEXT_BUTTON = 'm-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline';
 
@@ -255,6 +257,20 @@ export function RepositoryPicker({
   const [read, setRead] = useState<Read>({ phase: 'reading' });
   const [text, setText] = useState('');
   const [hits, setHits] = useState<RepositoryList | undefined>(undefined);
+  const [drawn, setDrawn] = useState(DRAW_STEP);
+  const [endMark, setEndMark] = useState<HTMLElement | null>(null);
+  // The end of what is drawn comes into view: draw the next rows (no observer, e.g. a test window: all rows are drawn).
+  useEffect(() => {
+    if (endMark === null || typeof IntersectionObserver === 'undefined') return undefined;
+    const watch = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) setDrawn(count => count + DRAW_STEP);
+      },
+      { root: endMark.parentElement, rootMargin: '200px' },
+    );
+    watch.observe(endMark);
+    return () => watch.disconnect();
+  }, [endMark]);
   const [searchFailed, setSearchFailed] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [ticks, setTicks] = useState<Ticks>(() => readMemory(memoryKey));
@@ -348,6 +364,8 @@ export function RepositoryPicker({
 
   const list = read.phase === 'ready' ? read.list : undefined;
   const plan = useMemo(() => searchPlan(text), [text]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new search or account draws from the top again.
+  useEffect(() => setDrawn(DRAW_STEP), [text, account?.id]);
   // GitHub is asked one word only when the list here is not whole; what is here is filtered at once, whatever GitHub says.
   const askGithub = plan.kind === 'word' && list !== undefined && !list.complete;
   const planWord = plan.kind === 'word' ? plan.word : undefined;
@@ -422,6 +440,7 @@ export function RepositoryPicker({
   // The filter is at once; GitHub's hits come after it, never in place of it.
   const shownRows = [...here, ...(hits?.repositories ?? []).filter(row => !known.has(row.id))];
   const shownIds = new Set(shownRows.map(row => row.id));
+  const drawnRows = typeof IntersectionObserver === 'undefined' ? shownRows : shownRows.slice(0, drawn);
   const hiddenTicks = [...ticks.keys()].filter(id => !shownIds.has(id)).length;
   const problem = list?.problem;
   const partial = problem !== undefined && problem.kind === 'partial' ? problem : undefined;
@@ -510,7 +529,7 @@ export function RepositoryPicker({
           </p>
         ) : (
           <div className="max-h-[22rem] overflow-y-auto border-t border-border-soft" data-repo-rows="">
-            {shownRows.map(row => (
+            {drawnRows.map(row => (
               <RepositoryRow
                 key={row.id}
                 row={row}
@@ -527,6 +546,9 @@ export function RepositoryPicker({
                 }
               />
             ))}
+            {drawnRows.length < shownRows.length ? (
+              <div key={drawn} ref={setEndMark} className="h-px" aria-hidden="true" data-repo-more="" />
+            ) : null}
           </div>
         )}
         {list === undefined ? null : (

@@ -116,8 +116,9 @@ export const smallWord = (
   if (context.onComputer?.has(row.id) === true) return 'on this computer';
   // A folder of that name lies there and is another thing: the word says what comes out, from the start.
   if (context.takenFolders.has(row.name)) return `will be ${row.owner}-${row.name}`;
-  const twin = all.find(other => other.id !== row.id && other.name === row.name && ticked.has(other.id));
-  if (twin !== undefined && ticked.has(row.id)) return `will be ${row.owner}-${row.name}`;
+  const twin =
+    ticked.has(row.id) && all.some(other => other.id !== row.id && other.name === row.name && ticked.has(other.id));
+  if (twin) return `will be ${row.owner}-${row.name}`;
   if (row.archived) return 'archived';
   if (row.canPush === false) return 'read only';
   if (row.sizeKb !== undefined && row.sizeKb * 1 >= BIG_KB) return sizeWords(row.sizeKb);
