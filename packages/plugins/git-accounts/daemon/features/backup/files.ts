@@ -9,6 +9,8 @@
 import { posix } from 'node:path';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
 import {
+  MAX_EXTRA_REPOS,
+  MAX_PROJECT_REPOS,
   ProjectIdSchema,
   ProjectRepoSchema,
   ProjectSettingsSchema,
@@ -47,11 +49,11 @@ const BackupDocumentSchema = z.strictObject({
     /** `~/…` when the folder is under the home, else the folder as it is. */
     folder: z.string().min(1).max(4096),
     accounts: z.array(z.string().min(1).max(128)).max(32).optional(),
-    repos: z.array(BackupRepoSchema).max(50).optional(),
+    repos: z.array(BackupRepoSchema).max(MAX_PROJECT_REPOS).optional(),
     /** Repositories from elsewhere, by folder (`~/…` or absolute). */
     extraRepos: z
       .array(z.strictObject({ folder: z.string().min(1).max(4096) }))
-      .max(50)
+      .max(MAX_EXTRA_REPOS)
       .optional(),
   }),
   settings: ProjectSettingsSchema.optional(),
@@ -146,11 +148,15 @@ export const looksSecret = (text: string): boolean => SECRET_SHAPES.some(shape =
 /** A file of the backup: its path in the repository and its text. */
 type BackupFileSet = ReadonlyMap<string, string>;
 
-export type BackupBuild =
-  | { readonly ok: true; readonly files: BackupFileSet }
-  | { readonly ok: false; readonly secretIn: string };
+export type BackupBuild = { readonly ok: true; readonly files: BackupFileSet; readonly left: BackupLeftOut };
 
-/** The whole file set for one target: the marker, the README and one document per project. Refuses a secret-shaped file. */
+/** The projects one build could not write: each one only stops itself, never the others. */
+export interface BackupLeftOut {
+  readonly large: readonly string[];
+  readonly secret: readonly string[];
+}
+
+/** The whole file set for one target: the marker, the README and one document per project. A project whose file looks like a secret or is too large is left out and named (never the match); the others are still built. */
 export function buildBackup(
   projects: readonly { readonly project: ProjectInfo; readonly settings: ProjectSettings | undefined }[],
   home: string,
@@ -159,13 +165,16 @@ export function buildBackup(
     [BACKUP_MARKER_PATH, BACKUP_MARKER_TEXT],
     [BACKUP_README_PATH, BACKUP_README_TEXT],
   ]);
+  const large: string[] = [];
+  const secret: string[] = [];
   for (const { project, settings } of projects) {
     const path = backupFileName(project);
     const text = backupYaml(backupDocument(project, settings, home));
-    if (looksSecret(text) || Buffer.byteLength(text) > BACKUP_FILE_MAX_BYTES) return { ok: false, secretIn: path };
-    files.set(path, text);
+    if (looksSecret(text)) secret.push(path);
+    else if (Buffer.byteLength(text) > BACKUP_FILE_MAX_BYTES) large.push(path);
+    else files.set(path, text);
   }
-  return { ok: true, files };
+  return { ok: true, files, left: { large, secret } };
 }
 
 /** One backup file read back. `undefined` for a file that is not a document of ours (it is skipped, never trusted). */

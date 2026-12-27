@@ -25,8 +25,9 @@ const trimmed = (repo: WatchedRepo, pulls: number, runs: boolean): WatchedRepo =
   return {
     ...rest,
     pulls: cut ? [...repo.pulls].sort(newestFirst).slice(0, pulls) : repo.pulls,
-    // A repository that lost PRs here says so with the same flag a GitHub page limit uses: the screen then reads "N or more".
+    // A repository that lost PRs here says so with a mark of its own (GitHub's own page limit, `morePulls`, is not this).
     ...(cut || repo.morePulls === true ? { morePulls: true } : {}),
+    ...(cut || repo.bytesCut === true ? { bytesCut: true } : {}),
     ...(runs && heldRuns !== undefined ? { runs: heldRuns } : {}),
   };
 };
@@ -47,12 +48,12 @@ export function fitSnapshot(snapshot: WatchSnapshot, budget = SNAPSHOT_BUDGET_BY
 }
 
 /**
- * The PRs of a fresh look that may be told about against `earlier`. A repository that only kept its newest PRs (it says
- * `morePulls`) has no record of the others, so one of them showing up again is not "new": it counts only when it was opened
- * after that look. A repository that kept everything tells every PR.
+ * The PRs of a fresh look that may be told about against `earlier`. A repository cut by bytes here (it says `bytesCut`) has no
+ * record of the others, so one of them showing up again is not "new": it counts only when it was opened after that look. Every
+ * other repository tells every PR, as it always did (GitHub's own page limit is not this).
  */
 export function tellablePulls(earlier: WatchedRepo, fresh: readonly WatchedPull[]): readonly WatchedPull[] {
-  if (earlier.morePulls !== true) return fresh;
+  if (earlier.bytesCut !== true) return fresh;
   const known = new Set(earlier.pulls.map(pull => pull.number));
   return fresh.filter(pull => known.has(pull.number) || pull.createdAt > earlier.checkedAt);
 }

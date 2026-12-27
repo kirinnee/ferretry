@@ -14,6 +14,7 @@ import {
   tildePath,
   backupYaml,
 } from '../../daemon/features/backup/files.ts';
+import { BACKUP_FILE_MAX_BYTES } from '../../contract/index.ts';
 import { HOME, project } from '../support/backup-world.ts';
 
 const keysOf = (value: unknown, path: string[] = []): string[] => {
@@ -121,13 +122,55 @@ describe('the secret-shape scan', () => {
     expect(looksSecret('name: Hello\nfolder: ~/work/hello\n')).toBe(false);
   });
 
-  test('refuses to build a set when a project name looks like a token, and says which file (never the match)', () => {
-    const built = buildBackup([{ project: project({ name: 'ghp_SECRETSECRETSECRET' }), settings: undefined }], HOME);
-    expect(built.ok).toBe(false);
-    if (!built.ok) {
-      expect(built.secretIn).toStartWith('projects/');
-      expect(built.secretIn).not.toContain('SECRET');
-    }
+  test('a project whose name looks like a token is left out and named (never the match); the other projects are still built', () => {
+    const built = buildBackup(
+      [
+        { project: project({ name: 'ghp_SECRETSECRETSECRET' }), settings: undefined },
+        { project: project(), settings: undefined },
+      ],
+      HOME,
+    );
+    expect(built.ok).toBe(true);
+    expect(built.left.secret).toHaveLength(1);
+    expect(built.left.secret[0]).toStartWith('projects/');
+    expect(built.left.secret[0]).not.toContain('SECRET');
+    expect(built.left.large).toEqual([]);
+    expect([...built.files.keys()]).toContain('projects/hello-world-11111111.yaml');
+  });
+
+  test('a project of 500 repositories and 500 from elsewhere is one file under the size line; one over it is left out as too large, the others are built', () => {
+    const many = (count: number, tail: string) =>
+      Array.from({ length: count }, (_, n) => ({
+        path: `g${String(n % 25)}/r${String(n)}`,
+        remote: `https://github.com/octo/r${String(n)}${tail}`,
+        provider: 'github' as const,
+      }));
+    const big = project({
+      repos: many(500, ''),
+      extraRepos: Array.from({ length: 500 }, (_, n) => ({ path: `/elsewhere/x${String(n)}` })),
+    });
+    const built = buildBackup(
+      [
+        { project: big, settings: undefined },
+        { project: project({ name: 'other' }), settings: undefined },
+      ],
+      HOME,
+    );
+    expect(built.left).toEqual({ large: [], secret: [] });
+    const file = [...built.files].find(([path]) => path.includes('hello-world'));
+    expect(Buffer.byteLength(file?.[1] ?? '')).toBeGreaterThan(64 * 1024);
+    expect(Buffer.byteLength(file?.[1] ?? '')).toBeLessThan(BACKUP_FILE_MAX_BYTES);
+    // A document the size line refuses: left out and named, the other one still built.
+    const huge = project({ repos: many(500, 'x'.repeat(2000)) });
+    const mixed = buildBackup(
+      [
+        { project: huge, settings: undefined },
+        { project: project({ id: '22222222-2222-4222-8222-222222222222', name: 'small' }), settings: undefined },
+      ],
+      HOME,
+    );
+    expect(mixed.left.large).toHaveLength(1);
+    expect([...mixed.files.keys()].some(path => path.includes('small'))).toBe(true);
   });
 
   test('a normal set holds the marker, the README and one file per project, nothing else', () => {

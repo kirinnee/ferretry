@@ -113,6 +113,8 @@ type Shared = Map<string, Promise<Result<Observation, ReadFailure>>>;
 
 /** At most this many of a pass's looks may be edge looks, so the level timer always has its share. */
 const POKED_PER_PASS = MAX_LOOKS_PER_PASS / 2;
+/** The most places of a pass the project a screen shows may take while another project is also due. */
+const SHOWN_PER_PASS = 5;
 
 const sameRepo = (
   a: { readonly owner: string; readonly name: string },
@@ -248,7 +250,22 @@ export class WatchService {
       const pokedFirst = all.filter(look => look.poked).slice(0, POKED_PER_PASS);
       const chosenKeys = new Set(pokedFirst.map(look => look.key));
       // The level timer's looks come next, then any poked ones left over: a burst of pokes never starves the timer.
-      for (const look of [...all.filter(each => !each.poked), ...all.filter(each => each.poked)]) {
+      // The shown project takes at most SHOWN_PER_PASS of the places, so a big project left open never starves the others (they go by
+      // the longest wait, as before); places the others do not need are given back to it.
+      const ordered = [...all.filter(each => !each.poked), ...all.filter(each => each.poked)];
+      let shownTaken = [...chosenKeys].filter(key => all.some(look => look.key === key && shown(look))).length;
+      const passedOver: DueLook[] = [];
+      for (const look of ordered) {
+        if (chosenKeys.size >= MAX_LOOKS_PER_PASS) break;
+        if (chosenKeys.has(look.key)) continue;
+        if (shown(look) && shownTaken >= SHOWN_PER_PASS) {
+          passedOver.push(look);
+          continue;
+        }
+        if (shown(look)) shownTaken += 1;
+        chosenKeys.add(look.key);
+      }
+      for (const look of passedOver) {
         if (chosenKeys.size >= MAX_LOOKS_PER_PASS) break;
         chosenKeys.add(look.key);
       }

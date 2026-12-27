@@ -41,21 +41,21 @@ const serve = (github: FakeGithub, owner: string, n: number): void => {
   github.set(`${b}/issues/1/comments?per_page=100`, []);
 };
 
-const projectOf = (id: string, owner: string) => ({
+const projectOf = (id: string, owner: string, count = 12) => ({
   id,
   name: owner,
   path: `/work/${owner}`,
   source: 'existing-folder',
   createdAt: '2026-01-01T00:00:00.000Z',
   accounts: ['github-4242'],
-  repos: Array.from({ length: 12 }, (_, n) => ({
+  repos: Array.from({ length: count }, (_, n) => ({
     path: `r${n}`,
     provider: 'github',
     remote: `https://github.com/${owner}/r${n}`,
   })),
 });
 
-const boot = async (github: FakeGithub) =>
+const boot = async (github: FakeGithub, alphaRepos = 12) =>
   await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => ownerStanding()),
@@ -66,7 +66,10 @@ const boot = async (github: FakeGithub) =>
         run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
         recordKeys: async () => undefined,
       },
-      projects: { list: async () => [projectOf(A, 'alpha'), projectOf(B, 'bravo')], find: async () => undefined },
+      projects: {
+        list: async () => [projectOf(A, 'alpha', alphaRepos), projectOf(B, 'bravo')],
+        find: async () => undefined,
+      },
     },
     uses: { access: { buzz: async () => 1 } },
     config: { 'pulls.yaml': { projects: { [A]: { watch: true }, [B]: { watch: true } } } },
@@ -76,7 +79,7 @@ const ownersLooked = (github: FakeGithub): string[] =>
   github.seen.filter(seen => seen.path.includes('/pulls?state=open')).map(seen => seen.path.split('/')[2] as string);
 
 describe('the project on a screen is looked at first', () => {
-  test('with none named, the first pass goes in the order it always did; naming a project moves its repositories to the front', async () => {
+  test('with none named, the first pass goes in the order it always did; naming a project moves its repositories to the front, five of the eight places', async () => {
     const plain = new FakeGithub();
     for (let n = 0; n < 12; n += 1) {
       serve(plain, 'alpha', n);
@@ -97,7 +100,26 @@ describe('the project on a screen is looked at first', () => {
     await host.runJob('pulls-watch');
     const looked = ownersLooked(named);
     expect(looked).toHaveLength(8);
-    expect(new Set(looked)).toEqual(new Set(['bravo']));
+    // The shown project takes five of the eight places; the other project is still looked at (never starved by a big one left open).
+    expect(looked.filter(owner => owner === 'bravo')).toHaveLength(5);
+    expect(looked.filter(owner => owner === 'alpha')).toHaveLength(3);
+  });
+
+  test('a big project left open (100 hot repositories) never keeps the other project from being looked at', async () => {
+    const github = new FakeGithub();
+    for (let n = 0; n < 100; n += 1) serve(github, 'alpha', n);
+    for (let n = 0; n < 12; n += 1) serve(github, 'bravo', n);
+    const host = await boot(github, 100);
+    await host.request('GET', '/v1/pulls/watch', { query: { passive: '1', project: A } });
+    for (let pass = 0; pass < 4; pass += 1) {
+      const before = ownersLooked(github).length;
+      await host.runJob('pulls-watch');
+      const now = ownersLooked(github).slice(before);
+      expect(now.filter(owner => owner === 'bravo').length, `pass ${String(pass)}`).toBeGreaterThanOrEqual(3);
+      await host.clock.advance(5_000);
+    }
+    expect(new Set(ownersLooked(github).filter(owner => owner === 'bravo')).size).toBe(1);
+    expect(ownersLooked(github).filter(owner => owner === 'bravo')).toHaveLength(12);
   });
 
   test('the project parameter names a project id and nothing else, once; a passive read that names one stays passive', async () => {

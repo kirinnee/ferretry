@@ -31,8 +31,10 @@ Ferretry writes to this repository by itself. Edits made here by hand may be ove
 export const BACKUP_PROJECTS_FOLDER = 'projects';
 /** The most project files a restore offers (a bound on what one repository can make a machine read). */
 export const BACKUP_MAX_PROJECTS = 200;
-/** One backup file is small; a bigger one is not ours. */
-export const BACKUP_FILE_MAX_BYTES = 64 * 1024;
+/** One backup file is small (a project of 500 repositories and 500 more from elsewhere is a few hundred KB); a bigger one is not ours. */
+export const BACKUP_FILE_MAX_BYTES = 1024 * 1024;
+/** The remotes a restore names for one project: every repository it can hold. */
+export const BACKUP_MAX_REMOTES = 1000;
 /** A change is written this long after the last one, so a burst of edits is one commit. */
 export const BACKUP_DEBOUNCE_MS = 60_000;
 /** After GitHub asks to wait (a limit), the next try. */
@@ -118,7 +120,7 @@ export const BackupOfferedProjectSchema = z.strictObject({
   /** `here`: already on this machine. `ready`: the folder exists, so it can be registered. `folder-missing`: clone it first. */
   state: z.enum(['here', 'ready', 'folder-missing']),
   /** The repositories' remotes, so a missing folder can be cloned. */
-  remotes: z.array(z.string().min(1).max(2048)).max(50),
+  remotes: z.array(z.string().min(1).max(2048)).max(BACKUP_MAX_REMOTES),
 });
 export type BackupOfferedProject = z.infer<typeof BackupOfferedProjectSchema>;
 
@@ -152,7 +154,7 @@ export const BackupRestoreAnswerSchema = z.strictObject({
         id: z.uuid(),
         name: z.string().min(1).max(200),
         reason: z.string().min(1).max(300),
-        remotes: z.array(z.string().min(1).max(2048)).max(50),
+        remotes: z.array(z.string().min(1).max(2048)).max(BACKUP_MAX_REMOTES),
       }),
     )
     .max(BACKUP_MAX_PROJECTS),
@@ -167,5 +169,15 @@ export const BACKUP_WORDS = {
     `GitHub would not let this account make a private repository under ${owner}, so backup stays off for it.`,
   keptOnTurnOff: 'Backup is off. The repository on GitHub is left as it is.',
   secretShaped: 'A file looked like it held a token or a key, so nothing was written.',
+  /** Some projects could not be written; the others were. `large` / `secret` are the counts of each. */
+  leftOut: (large: number, secret: number): string =>
+    [
+      large > 0 ? `${String(large)} ${large === 1 ? 'project is' : 'projects are'} too large to back up` : undefined,
+      secret > 0
+        ? `${String(secret)} ${secret === 1 ? 'file looked' : 'files looked'} like ${secret === 1 ? 'it holds' : 'they hold'} a token or a key`
+        : undefined,
+    ]
+      .filter(part => part !== undefined)
+      .join(', ') + '. The other projects were backed up.',
   wait: 'GitHub asked Ferretry to wait. It will try again later.',
 } as const;

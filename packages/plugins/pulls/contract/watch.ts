@@ -219,6 +219,8 @@ export const WatchedRepoSchema = z.strictObject({
   runsFull: z.boolean().optional(),
   /** More open PRs than the `pulls` held (a look reads the newest 30): the Link header said there is a next page. */
   morePulls: z.boolean().optional(),
+  /** The daemon kept only this repository's newest PRs (or fewer) to fit a big project's snapshot in its byte budget; the screen says so. */
+  bytesCut: z.boolean().optional(),
   main: WatchedMainSchema.optional(),
   release: WatchedReleaseSchema.optional(),
 });
