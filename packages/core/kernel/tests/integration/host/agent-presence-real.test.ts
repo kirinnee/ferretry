@@ -28,3 +28,48 @@ test('on this machine, with its own systemd and (sd-pam), no agy of a made-up ho
   const found = await agentMayRun({ table: procTable, uid, home: '/made/up/agent-homes/none', programs: ['agy'] });
   expect(found).toEqual({ kind: 'clear' });
 });
+
+test('a real process named agy with HOME inside the asked home is found, by program and number; one with another name is not', async () => {
+  const { copyFile, chmod, mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'agy-presence-'));
+  const children: { kill(signal?: string): void }[] = [];
+  try {
+    const run = async (program: string, home: string) => {
+      await copyFile(Bun.which('sleep') as string, join(dir, program));
+      await chmod(join(dir, program), 0o755);
+      const child = Bun.spawn([join(dir, program), '300'], {
+        env: { HOME: home, PATH: '/nonexistent' },
+        stdio: ['ignore', 'ignore', 'ignore'],
+      });
+      children.push(child);
+      for (let waited = 0; waited < 5_000; waited += 25) {
+        const look = await procTable.look(child.pid, home);
+        if (look?.programs.includes(program)) break;
+        await Bun.sleep(25);
+      }
+      return child;
+    };
+    const mine = '/made/up/agent-homes/real-a';
+    const agy = await run('agy', `${mine}/home`);
+    const seen = await procTable.look(agy.pid, mine);
+    console.log(`TABLE|look|${JSON.stringify(seen)} wanted uid ${uid}`);
+    expect(await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] })).toEqual({
+      kind: 'running',
+      program: 'agy',
+      pid: agy.pid,
+    });
+    expect(
+      await agentMayRun({ table: procTable, uid, home: '/made/up/agent-homes/real-b', programs: ['agy'] }),
+    ).toEqual({ kind: 'clear' });
+    agy.kill('SIGKILL');
+    await agy.exited;
+    const server = await run('devserver', `${mine}/home`);
+    expect(await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] })).toEqual({ kind: 'clear' });
+    server.kill('SIGKILL');
+  } finally {
+    for (const child of children) child.kill('SIGKILL');
+    await rm(dir, { recursive: true, force: true });
+  }
+});
