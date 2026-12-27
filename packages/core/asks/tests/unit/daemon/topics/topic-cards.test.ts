@@ -172,9 +172,8 @@ describe('what waits for the owner, and the decisions', () => {
   test("a helper's question to its lead is not counted as waiting for the owner", async () => {
     tick += 1;
     const made = await topic('Helper asks', []);
-    await topics.raiseAgenda('board', agenda(made.id, 'Which way?'), {
-      ...meta(),
-      by: 'helper-ferret',
+    await topics.raiseAgenda('helper-ferret', agenda(made.id, 'Which way?'), {
+      requestId: crypto.randomUUID(),
       raiseKey: 'k:helper',
     });
     const card = (await cards()).cards.find(each => each.id === made.id);
