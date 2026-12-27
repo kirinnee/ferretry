@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ANSWER_IN_APP,
   AnswerIdSchema,
   AnswerInputSchema,
   AskForbiddenError,
@@ -9,6 +10,7 @@ import {
   RequestMetaSchema,
   TopicBodySchema,
   digestOf,
+  isDevice,
   isOwner,
   type AskRef,
   type RequestMeta,
@@ -93,6 +95,8 @@ export class TopicFieldsService {
       const picked = AnswerInputSchema.parse(JSON.parse(answer.answer_json));
       if (picked.effect !== 'choose' || !(await this.#offered(answer, picked.choice, grant.autonomy)))
         throw new AskForbiddenError('the owner’s chosen option does not grant that topic autonomy');
+      // Said once more where the answer is READ: one that was recorded before the rule, or by another way, still lets no topic go on by itself.
+      if (grant.autonomy === 'own' && !isDevice(answer.by)) throw new AskForbiddenError(ANSWER_IN_APP);
       const row = await store.ask(idNumber(grant.topic));
       if (row === undefined || row.kind !== 'topic' || row.state !== 'open') throw new AskNotFoundError(topic);
       const object = await store.one<ObjectDb>(planObject(row.id));

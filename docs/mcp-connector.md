@@ -530,6 +530,9 @@ Hides one open agenda item until a time and lists it again afterwards — the da
   someone decides a voice may answer it; `list_attention` still lists such an item and says only the app can
   answer it. This is the second defence: the daemon's boundary refuses these acts first, because tool requests
   arrive governed.
+- **A voice never says a yes that gives a right.** May this ferret merge, may it push to the default branch: `answer_attention` takes a no
+  and refuses a yes with "Answer this one in the Ferretry app.", and `list_attention` says so before. The daemon refuses it first: such a yes
+  is a paired device's alone ([agenda.md](agenda.md#topic-autonomy-and-pinned-suggestions)).
 - **An answer is for the question that was read out.** `list_attention` and `get_attention` mark a question a ferret has
   revised ("revised: say version N"), and `answer_attention` takes that `version`: an answer that names none, or an older one,
   for a revised question is refused with the question as it is now, and nothing is sent. A spoken choice never matches a

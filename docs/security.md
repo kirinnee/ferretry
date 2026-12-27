@@ -329,6 +329,12 @@ Said plainly, because "zero trust" sounds like more than it is:
   not the `curl` program it runs, which is only ever the system's own, never one a ferret could put in its way ([details](harness-dialogs.md#why-codex-asked-hooks-need-review)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
+- **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Three questions take a yes
+  only from a paired device, which is the app, on this computer too: may this ferret merge, may it push to the default branch, and
+  should a topic keep going on its own (its lead then merges without asking). `fy`, the Claude connector, the Warden and a ferret are
+  refused, and the question stays open; a no is taken from anywhere it was before. **GAP:** a ferret runs as your user, so it can use the
+  machine's own token file. With it, `fy topic autonomy <topic> own` and turning Topics on for a ferret still work as they do for you at
+  a terminal, and it could pair itself as a device. The three questions do not close that.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped
   using.
 - **Relay metadata.** The relay sees your machine's fingerprint, IP addresses, timing and sizes.
