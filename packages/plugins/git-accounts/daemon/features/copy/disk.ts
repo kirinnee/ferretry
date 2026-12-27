@@ -258,9 +258,10 @@ export class CopyDisk {
       );
       if (run.signal.aborted) return await this.ended(base, held, run, part, 'cancelled');
       if (cloned.code !== 0) return await this.ended(base, held, run, part, 'failed', cloned);
+      const hereWords = `${GIT_COPY_WORDS.here}${await this.lfsNote(held.root, run)}`;
       if (!run.moveT) {
         await held.root.close();
-        return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
+        return { kind: 'here', path: place, words: hereWords };
       }
       // The ONE move: the final name must be missing right now, our part must still be ours, and afterwards the final name must hold it.
       if ((await this.lookup(run, run.name)) !== 'missing' || (await this.identity(base, part)) !== held.id)
@@ -277,7 +278,7 @@ export class CopyDisk {
       const there = await this.identity(base, run.name);
       if (there === held.id && (await this.identity(base, part)) === undefined) {
         await held.root.close();
-        return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
+        return { kind: 'here', path: place, words: hereWords };
       }
       return await this.ended(base, held, run, part, 'failed', undefined, 'The copy could not be moved into place.');
     } catch {
@@ -407,6 +408,8 @@ export class CopyDisk {
           run.signal.aborted ? undefined : 'git could not look at the repository.',
         );
       const read = await this.git(base, ['read-tree', 'HEAD'], run);
+      // Our own write of the index is taken as it is BEFORE the look at Cancel, else a Cancel at this moment reads as a write by somebody else.
+      if (read.code === 0) left = await this.marks(base);
       if (run.signal.aborted || read.code !== 0)
         return await this.backOut(
           base,
@@ -528,6 +531,14 @@ export class CopyDisk {
     }
   }
 
+  /** The repository keeps large files with git-lfs (its committed top-level .gitattributes says so): said after a good end. Never an error. */
+  private async lfsNote(root: HeldRoot, run: CopyRun): Promise<string> {
+    const found = await this.git(root, ['grep', '-q', '-e', 'filter=lfs', 'HEAD', '--', '.gitattributes'], run).catch(
+      () => undefined,
+    );
+    return found?.code === 0 ? ` ${GIT_COPY_WORDS.lfs}` : '';
+  }
+
   /** After the write: `git status` is the verdict, never the exit code alone. Nothing is deleted whatever it says. */
   private async settle(base: HeldRoot, run: CopyRun, place: string, cancelled: boolean): Promise<CopyEnd> {
     const after = await this.status(base, run);
@@ -537,7 +548,8 @@ export class CopyDisk {
         path: place,
         words: `${GIT_COPY_WORDS.incomplete} git could not look at the folder.`,
       };
-    if (after.missing === 0 && after.other === 0) return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
+    if (after.missing === 0 && after.other === 0)
+      return { kind: 'here', path: place, words: `${GIT_COPY_WORDS.here}${await this.lfsNote(base, run)}` };
     const parts: string[] = [GIT_COPY_WORDS.incomplete];
     if (after.missing > 0) parts.push(`Missing: ${first(after.missingNames, after.missing)}.`);
     if (after.other > 0) parts.push(`Not as in the repository: ${first(after.otherNames, after.other)}.`);

@@ -28,12 +28,19 @@ export const GIT_COPY_WORDS = {
   /** A refused key or a removed account stops every copy still waiting. */
   restStopped: (login: string): string =>
     `@${login} can no longer be used, so the copies still waiting were not started.`,
+  /** After a good end, when the repository keeps large files with git-lfs: they lie as small pointer files. */
+  lfs: 'Its large files (git-lfs) are pointers so far: run git lfs pull in that folder.',
   /** A used-up GitHub limit stops the rest too, with its own true reason (the instant is the job's `until`, never a clock in words). */
   restLimit: (login: string): string =>
     `GitHub's limit for @${login} is used up, so the copies still waiting were not started.`,
   /** An empty part folder beside a `.git`: the copy was cut short after the move. */
-  cutShort: (hasIndex: boolean): string =>
-    `The repository is in the folder, but the copy was cut short, so files may be missing. Nothing was deleted. In that folder, ${hasIndex ? 'git checkout-index -a' : 'git read-tree HEAD and then git checkout-index -a'} writes what is missing and replaces nothing.`,
+  /** `hasIndex` undefined = .git could not be looked into: the sentence then names no command at all. */
+  cutShort: (hasIndex: boolean | undefined): string =>
+    `The repository is in the folder, but the copy was cut short, so files may be missing. Nothing was deleted.${
+      hasIndex === undefined
+        ? ''
+        : ` In that folder, ${hasIndex ? 'git checkout-index -a' : 'git read-tree HEAD and then git checkout-index -a'} writes what is missing and replaces nothing.`
+    }`,
 } as const;
 
 /** The 409 of a copy press whose placement changed since it was shown: `extra.placement` carries the new `GitPlacement`. */

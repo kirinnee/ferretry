@@ -295,7 +295,7 @@ describe('FolderExplorer', () => {
     const mounted = await open();
     expect(mounted.container.querySelector('[data-explorer-up]')).toBeNull();
     expect(must(mounted.container.querySelector('[data-explorer-fence]'), 'the fence line').textContent).toBe(
-      'Ferretry can only open folders inside /home/k.',
+      'Outside /home/k a device needs the right to change files here.',
     );
 
     await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
@@ -347,7 +347,7 @@ describe('FolderExplorer bar', () => {
   const toText = async (mounted: Mounted) => {
     await press(pencil(mounted));
   };
-  const sentence = 'that folder is not there, or cannot be listed';
+  const sentence = 'that folder is not there, or cannot be read';
   const refusing = {
     [LIST]: (call: Call) => {
       if (call.query?.path === '/etc') throw refusal(403, sentence, 'folder_refused');
@@ -424,7 +424,7 @@ describe('FolderExplorer bar', () => {
     await key(pathInput(mounted), 'Enter');
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
     expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toBe(
-      'That folder is not there, or cannot be listed',
+      'That folder is not there, or cannot be read',
     );
     expect(names(mounted)).toEqual(['work']);
     expect(crumbs(mounted)).toEqual([]);
@@ -643,6 +643,28 @@ describe('FolderExplorer bar', () => {
     await settle();
     expect(plain).toEqual(['/home/k']);
     await again.unmount();
+    await mounted.unmount();
+  });
+
+  it('the foot has the sheet ground over the whole width, so no row shows beside or under the button', async () => {
+    const mounted = await open([], {}, () => {});
+    await toText(mounted);
+    const foot = must(mounted.container.querySelector('[data-explorer-foot]'), 'the foot');
+    expect(foot.className).toContain('bg-surface');
+    expect(foot.className).toContain('sticky');
+    await mounted.unmount();
+  });
+
+  it('the tapped folder keeps its pressed ground while its list is read', async () => {
+    const slow = slowFor(new Set(['/home/k/work']));
+    const mounted = await open([], slow.extra);
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settle();
+    expect(
+      mounted.container.querySelector('[data-explorer-entry="work"]')?.getAttribute('data-explorer-highlighted'),
+    ).toBe('true');
+    await interact(async () => slow.release());
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'the folder');
     await mounted.unmount();
   });
 
