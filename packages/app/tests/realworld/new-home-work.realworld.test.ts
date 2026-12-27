@@ -2,7 +2,7 @@
  * A NEW HOME SHOWS AGENDA, BOARD AND TOPICS (owner, 26 Dec 2026: "All three on"), proved in a real Chromium over a real daemon, at 390 and 1280.
  *
  * The daemon is started on a home it MAKES (the rig's `workOn: false`: nothing turns Work on afterwards), one browser pairs with it, and the
- * app is opened on it. The page must offer Agenda, Board and Topics, and must not offer Loops (it stays off). The Plugins switches are not touched.
+ * app is opened on it. Settings, General, Plugins must show Agenda, Board and Topics switched on and Loops off, with no review of plugins.yaml and no Allow / Refuse. Nothing is switched.
  * Off unless `FY_NEW_HOME=1` (it pairs a browser per case). Loopback only; the computer's name is invented.
  *
  *   FY_NEW_HOME=1 [FY_NEW_HOME_OUT=<folder>] bun test --config=bunfig.realworld.toml --timeout 3000000 packages/app/tests/realworld/new-home-work.realworld.test.ts
@@ -43,34 +43,47 @@ describe.skipIf(!on)('a new home shows Agenda, Board and Topics', () => {
           .getByRole('button', { name: 'Skip for now' })
           .click({ timeout: 60_000 })
           .catch(() => undefined);
+        // The Plugins page of this machine (Settings, General): each switch with the words of its row and whether it is on.
+        await page.goto(`${siteOrigin}/d/${computer.id}/settings/kernel/plugins`);
+        await page.getByRole('switch').first().waitFor({ timeout: 60_000 });
+        const readSwitches = async (): Promise<{ readonly words: string; readonly on: boolean }[]> =>
+          page.$$eval('[role="switch"]', nodes =>
+            nodes.map(node => {
+              let row: Element | null = node;
+              for (let up = 0; up < 4 && row !== null; up += 1) row = row.parentElement;
+              return {
+                words: `${node.getAttribute('aria-label') ?? ''} ${row?.textContent ?? ''}`
+                  .replace(/\s+/gu, ' ')
+                  .trim()
+                  .slice(0, 120),
+                on: node.getAttribute('aria-checked') === 'true',
+              };
+            }),
+          );
+        const switchOf = (all: readonly { words: string; on: boolean }[], word: string) =>
+          all.find(entry => new RegExp(`\\b${word}\\b`, 'u').test(entry.words));
+        await sleep(1500);
+        const seen = await readSwitches();
+        await page.screenshot({ path: join(out, `new-home-${vp}.png`) });
+        process.stdout.write(`NEWHOME ${vp} ${JSON.stringify(seen)}\n`);
+        expect(switchOf(seen, 'Agenda')?.on, `Agenda is on; the switches: ${JSON.stringify(seen)}`).toBe(true);
+        expect(switchOf(seen, 'Board')?.on, 'Board is on').toBe(true);
+        expect(switchOf(seen, 'Topics')?.on, 'Topics is on').toBe(true);
+        expect(switchOf(seen, 'Loops')?.on, 'Loops stays off').toBe(false);
         const names = async (): Promise<string[]> =>
           page.$$eval('a, button, [role="tab"], [role="link"]', nodes =>
             nodes.map(node =>
               `${node.getAttribute('aria-label') ?? ''} ${node.textContent ?? ''}`.replace(/\s+/gu, ' ').trim(),
             ),
           );
-        const has = (all: readonly string[], word: string) =>
-          all.some(entry => new RegExp(`\\b${word}\\b`, 'u').test(entry));
-        const deadline = Date.now() + 60_000;
-        let seen: string[] = [];
-        while (Date.now() < deadline) {
-          seen = await names();
-          if (has(seen, 'Agenda') && has(seen, 'Board') && has(seen, 'Topics')) break;
-          await sleep(500);
-        }
-        await page.screenshot({ path: join(out, `new-home-${vp}.png`) });
-        process.stdout.write(`NEWHOME ${vp} ${JSON.stringify(seen.filter(entry => entry !== '').slice(0, 40))}\n`);
-        expect(has(seen, 'Agenda'), `Agenda offered; the page offered: ${seen.slice(0, 30).join(' | ')}`).toBe(true);
-        expect(has(seen, 'Board'), 'Board offered').toBe(true);
-        expect(has(seen, 'Topics'), 'Topics offered').toBe(true);
-        expect(has(seen, 'Loops'), 'Loops stays off').toBe(false);
+        const offered = await names();
         // Nothing waits for a yes: no "Review plugins.yaml", no Allow / Refuse, and the daemon's own record of the file is there.
         expect(
-          seen.some(entry => /Review plugins\.yaml/u.test(entry)),
+          offered.some(entry => /Review plugins\.yaml/u.test(entry)),
           'no review of plugins.yaml is offered',
         ).toBe(false);
         expect(
-          seen.filter(entry => entry === 'Allow' || entry === 'Refuse'),
+          offered.filter(entry => entry === 'Allow' || entry === 'Refuse'),
           'no Allow / Refuse',
         ).toEqual([]);
         const accepted = readdirSync(join(computer.daemon.home, 'state', 'kernel', 'accepted-config'));
