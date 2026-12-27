@@ -854,7 +854,7 @@ describe('the rows of a saved fill and of a save', () => {
     should(view).match({ state: 'delivered', submitted: true, source: 'saved' });
     const said = JSON.stringify([view, w.told, w.notes]);
     for (const secret of [PASSWORD, USERNAME, 'GITHUB']) should(said).not.containEql(secret);
-    should(Object.keys(view).sort()).eql(['id', 'source', 'state', 'submitted']);
+    should(Object.keys(view).sort()).eql(['id', 'kind', 'source', 'state', 'submitted']);
   });
 });
 

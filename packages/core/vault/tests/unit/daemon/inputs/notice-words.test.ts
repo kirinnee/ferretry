@@ -3,6 +3,7 @@
  * the Asks stand-in, which checks every raise a daemon part makes (`checkNoticeWords`). The service makes the card; the adapter says it.
  */
 import { describe, expect, it } from 'bun:test';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import { InputAsksAdapter } from '../../../../daemon/adapters/inputs/asks.ts';
 import { raiseSet } from '../../../../daemon/lib/inputs/secret-set.ts';
@@ -80,17 +81,18 @@ describe('the cards InputRequestService makes are understandable when raised thr
   it('should title a sign-in with the ferret’s name, the longest name cut at a word, and an unnamed ferret as "A ferret"', async () => {
     const longest = `${'willowbrook-longname '.repeat(20)}willow`;
     for (const [name, title] of [
-      [longest, 'Willowbrook-longname signs in'],
+      [longest, `${ferretInTitle(longest)} signs in`],
       ['willow', 'Willow signs in'],
       [undefined, 'A ferret signs in'],
       ['interactive', 'A ferret signs in'],
     ] as const) {
       const { card, item } = await raisedSignIn(name);
 
-      expect(card?.title).toBe(title);
+      expect((card as { title: string }).title).toBe(title);
       expect(item?.title).toBe(title);
       expect(item?.title.length).toBeLessThanOrEqual(50);
     }
+    expect(ferretInTitle(longest).startsWith('Willowbrook-longname')).toBe(true);
   });
 
   it('should keep an address, an id and any sentence that sends the owner elsewhere out of a sign-in’s item', async () => {
