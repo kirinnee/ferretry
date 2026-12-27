@@ -3,7 +3,7 @@
  * must, then the search icon, "…" and the X of the sheet it stands in. The page draws no title of its own and the sheet no bar over it.
  */
 
-import { Search, X } from 'lucide-react';
+import { Search, X, Zap } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { countLabel, INBOX_FILTER_LABELS, INBOX_FILTERS, type InboxFilter } from '../../lib/places.ts';
 import { Button, useCloseOverlay, useOwnOverlayHead } from '../../shell.ts';
@@ -84,14 +84,16 @@ export function InboxHead({
       </button>
       {answerQuickly === undefined || answerQuickly.rows === 0 ? null : (
         <Button
-          className="fy-inbox-head__quick"
+          aria-label="Answer quickly"
+          className="fy-inbox-head__tool"
           data-answer-quickly=""
           onClick={answerQuickly.onPress}
-          size="sm"
+          title="Answer quickly"
           type="button"
           variant="primary"
         >
-          Answer quickly
+          {/* An icon of the same size as the other tools: on a phone four tabs and four tools must still fit (natalie draws the final form). */}
+          <Zap aria-hidden="true" size={20} />
         </Button>
       )}
       {close === undefined ? null : (
