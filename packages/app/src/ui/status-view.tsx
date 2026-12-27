@@ -172,34 +172,44 @@ export function StatusTotal({
   );
 }
 
-/** The one grey line on how a maker's number is made: on the page where a plan is NOT known, else behind a small (i). */
-function PlanHow({ kind }: { readonly kind: StatusKindView }) {
+/** One bar for each type of plan: the (i) sits beside the name, the grey line on how the number is made is the LAST thing in the row. */
+function PlanItem({ kind }: { readonly kind: StatusKindView }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  if (kind.how === undefined) return null;
-  if (kind.how.onPage)
-    return (
-      <p className="fy-status__plan-how" data-status-how="page">
-        {kind.how.words}
-      </p>
-    );
+  const how = kind.how;
+  const behind = how !== undefined && !how.onPage;
   return (
-    <>
-      <button
-        aria-controls={id}
-        aria-expanded={open}
-        aria-label={`How the ${kind.label} number is made`}
-        className="fy-status__info"
-        data-status-info=""
-        onClick={() => setOpen(value => !value)}
-        type="button"
-      >
-        i
-      </button>
-      <p className="fy-status__plan-how" data-status-how="info" hidden={!open} id={id}>
-        {kind.how.words}
-      </p>
-    </>
+    <li className="fy-status__plan" data-status-plan={kind.id}>
+      <span className="fy-status__plan-name">
+        {kind.label}
+        {behind ? (
+          <button
+            aria-controls={id}
+            aria-expanded={open}
+            aria-label={`How the ${kind.label} number is made`}
+            className="fy-status__info"
+            data-status-info=""
+            onClick={() => setOpen(value => !value)}
+            type="button"
+          >
+            i
+          </button>
+        ) : null}
+      </span>
+      {kind.percent === undefined ? (
+        <span className="fy-status__plan-none">{kind.leftOut[0]?.words ?? 'not known yet'}</span>
+      ) : (
+        <>
+          <Meter label={kind.label} left={kind.percent} />
+          <b className="fy-status__plan-num">{`${String(wholeLeft(kind.percent))}%`}</b>
+        </>
+      )}
+      {how === undefined ? null : (
+        <p className="fy-status__plan-how" data-status-how={behind ? 'info' : 'page'} hidden={behind && !open} id={id}>
+          {how.words}
+        </p>
+      )}
+    </li>
   );
 }
 
@@ -211,18 +221,7 @@ export function StatusPlans({ kinds }: { readonly kinds: readonly StatusKindView
       <h2 className="fy-status__h">By plan</h2>
       <ul className="fy-status__plans">
         {kinds.map(kind => (
-          <li className="fy-status__plan" key={kind.id}>
-            <span className="fy-status__plan-name">{kind.label}</span>
-            <PlanHow kind={kind} />
-            {kind.percent === undefined ? (
-              <span className="fy-status__plan-none">{kind.leftOut[0]?.words ?? 'not known yet'}</span>
-            ) : (
-              <>
-                <Meter label={kind.label} left={kind.percent} />
-                <b className="fy-status__plan-num">{`${String(wholeLeft(kind.percent))}%`}</b>
-              </>
-            )}
-          </li>
+          <PlanItem key={kind.id} kind={kind} />
         ))}
       </ul>
     </section>

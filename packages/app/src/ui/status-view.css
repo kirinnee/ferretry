@@ -276,7 +276,8 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  margin: -12px 0;
+  margin: -12px 0 -12px 4px;
+  vertical-align: middle;
   border: 0;
   background: transparent;
   color: var(--muted);
