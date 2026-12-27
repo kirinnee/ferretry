@@ -47,19 +47,19 @@ describe('the plan in a Claude file’s facts', () => {
     should(JSON.stringify(healthy)).not.containEql('20x');
   });
   it('a file with no plan adds nothing to the kept facts; one with a plan keeps it', () => {
-    should(localCredentialFacts('claude-code', file({}), 'fp').claude).equal(undefined);
-    should(localCredentialFacts('claude-code', file({ subscriptionType: 'pro' }), 'fp').claude).eql({
+    should(localCredentialFacts('claude', file({}), 'fp').claude).equal(undefined);
+    should(localCredentialFacts('claude', file({ subscriptionType: 'pro' }), 'fp').claude).eql({
       state: 'none',
       planType: 'pro',
     });
   });
   it('a host login says its plan in its status', () => {
     const facts = localCredentialFacts(
-      'claude-code',
+      'claude',
       file({ subscriptionType: 'max', rateLimitTier: 'default_claude_max_5x' }),
       'fp',
     );
     should(decideHostClaudeStatus(facts, NOW).planType).equal('max');
-    should(decideHostClaudeStatus(localCredentialFacts('claude-code', file({}), 'fp'), NOW).planType).equal(undefined);
+    should(decideHostClaudeStatus(localCredentialFacts('claude', file({}), 'fp'), NOW).planType).equal(undefined);
   });
 });
