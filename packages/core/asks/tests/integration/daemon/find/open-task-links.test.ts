@@ -124,6 +124,9 @@ test('the program’s plan to approve is an agenda about the machine that names 
       .filter(pair => pair.id === id)
       .map(pair => `${pair.task}:${String(pair.from)}:${pair.waiting}:${String(pair.told)}`),
   ).toEqual(['F5902:null:owner:false']);
+  // The program in a helper's name is still the program's: it is no ferret's question, so it can never be a helper's to its lead.
+  await change("UPDATE asks SET from_ferret = 'helper-b' WHERE id = ?", id);
+  expect((await pairs()).find(pair => pair.id === id)).toMatchObject({ from: 'helper-b', byAgent: false });
   await change("UPDATE asks SET state = 'answered' WHERE id = ?", id);
   expect((await pairs()).filter(pair => pair.id === id)).toEqual([]);
 });
