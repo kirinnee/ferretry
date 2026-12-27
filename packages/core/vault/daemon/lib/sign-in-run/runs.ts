@@ -1,0 +1,372 @@
+import type { FerretId } from '@ferretry/kernel/contract';
+import { err, ok, type Result } from '@ferretry/std';
+import {
+  INPUT_MAX_EXPIRY_SECONDS,
+  SIGN_IN_HOLD_SECONDS,
+  isSignInOrigin,
+  type InputRequestField,
+  type InputTarget,
+  type SignInRun,
+  type SignInRunAsk,
+} from '../../../contract/index.ts';
+import { matchedSignIns, type PlaceKey } from '../inputs/borrowed.ts';
+import { scriptedSince } from '../inputs/borrowed-grants.ts';
+import { InputRequestError } from '../inputs/errors.ts';
+import type { SetHost } from '../inputs/secret-set.ts';
+import type { Held } from '../inputs/service.ts';
+import {
+  INPUT_ERROR_CODES,
+  inputValueProblem,
+  unpadInputValue,
+  type InputActor,
+  type InputAgentView,
+  type InputDeliverBody,
+  type InputDeliverResult,
+  type InputRequest,
+} from '../inputs/wire.ts';
+import { SignInHolder } from './holder.ts';
+import { RUN_SENTENCES, VaultSignInRun, type RunSettle } from './run.ts';
+
+/**
+ * THE SIGN-IN RUNS OF ONE INPUT SERVICE (docs/input-requests.md, "A sign-in is one request"): it opens a run when Browsers
+ * asks (`VaultApi.openSignIn`), draws the owner's ONE request, takes the owner's press, holds the tab and ends the request.
+ * What decides a step (looking, fitting, typing once, refusing) is {@link VaultSignInRun}; this is the service's side of it.
+ *
+ * It lives in its own file so the 3,700-line input service gains only the few lines that route a `sign-in` target here
+ * (the pattern of `secret-set.ts`). The request, its journal and its finish are still the service's own ({@link SetHost}).
+ */
+
+const TITLE = 'Sign in';
+const ASK = 'Type what the sign-in asks for; each value goes straight into the page and the ferret is not shown it.';
+const PROMPT = 'A sign-in on a ferret page';
+/** The request outlives the run's own 15 minutes, so the Save question's time is the holder's end and never the sweep's. */
+const REQUEST_SECONDS = 2 * SIGN_IN_HOLD_SECONDS;
+
+/** The sentences a refused open says. Nothing was raised: the caller (Browsers) then raises today's request. */
+export const OPEN_REFUSALS = {
+  accountsOff: 'Saved sign-ins are off on this machine, so the sign-in was not started as one request.',
+  runOpen: 'This ferret already has a sign-in open.',
+  badAddress: 'The page is not at an address a sign-in can be typed into.',
+  scripted: 'A page script ran on this site, so the sign-in was not started as one request.',
+  noSharedProfile: 'This page is not on the machine’s shared browser profile, so the sign-in was not started.',
+  savedHere: 'A saved account signs in here, so the sign-in was not started as one request.',
+  cannotLook: 'Ferretry could not look at the page, so the sign-in was not started.',
+  cannotRecord: 'Ferretry could not record the request, so it did not ask the owner.',
+} as const;
+
+const NOT_ASKING = 'The sign-in is not asking for anything now. Look at the request again.';
+
+interface Active {
+  run: VaultSignInRun;
+  readonly holder: SignInHolder;
+  readonly held: Held;
+  readonly page: string;
+  readonly sessionId: string;
+  /** `frozen`: nothing typed yet, writes refused as under any card. `closed`: from the first typed value, every act refused. `open`: given back. */
+  tab: 'frozen' | 'closed' | 'open';
+  /** Who pressed Send last, for the outcome the ferret reads. */
+  by: InputActor | undefined;
+  /** The ferret was already told it worked (the Save question is still open), so the end does not tell it again. */
+  told: boolean;
+  scheduled: boolean;
+}
+
+export class SignInRuns {
+  readonly #active = new Map<string, Active>();
+
+  constructor(private readonly host: SetHost) {}
+
+  /** What the tab of `target` is held to now: `closed` (every act refused), `frozen` (writes refused, as under any card) or nothing. */
+  hold(target: { readonly kind: string; readonly key: string }): 'closed' | 'frozen' | undefined {
+    if (target.kind !== 'page') return undefined;
+    for (const active of this.#active.values()) {
+      if (active.page !== target.key || active.tab === 'open') continue;
+      return active.tab === 'closed' ? 'closed' : 'frozen';
+    }
+    return undefined;
+  }
+
+  /** Whether `requestId` is a run's request. */
+  has(requestId: string): boolean {
+    return this.#active.has(requestId);
+  }
+
+  /** What the ferret reads of a run's request: the state and one fixed sentence, never a value, an account or a question. */
+  view(held: Held): InputAgentView | undefined {
+    if (held.request.target.kind !== 'sign-in') return undefined;
+    const request = held.agentSees ?? held.request;
+    const base = { id: request.agendaItemId, state: request.state } as const;
+    if (request.state === 'pending')
+      return { ...base, note: `The owner is signing in on this tab (${request.agendaItemId}).` };
+    const sentence = this.#sentences.get(request.id);
+    return sentence === undefined ? base : { ...base, note: sentence };
+  }
+
+  readonly #sentences = new Map<string, string>();
+
+  // ─── opening ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async open(ferret: FerretId, ask: SignInRunAsk): Promise<Result<SignInRun, string>> {
+    const { host } = this;
+    const sessionId = ferret as string;
+    const { deps } = host;
+    if (deps.logins === undefined) return err(OPEN_REFUSALS.accountsOff);
+    if ([...this.#active.values()].some(each => each.sessionId === sessionId)) return err(OPEN_REFUSALS.runOpen);
+    if (!isSignInOrigin(ask.start)) return err(OPEN_REFUSALS.badAddress);
+    const hostKey = new URL(ask.start).host.toLowerCase();
+    const scripts = deps.scripts?.scriptedOrigins();
+    if (scripts !== undefined && (scripts.running === true || scriptedSince(scripts, [hostKey as PlaceKey], undefined)))
+      return err(OPEN_REFUSALS.scripted);
+    await host.sweep();
+    const now = deps.clock.now();
+    const target: InputTarget = { kind: 'sign-in', key: 'run' };
+    try {
+      host.guardRate(sessionId, target, now);
+    } catch (error) {
+      if (error instanceof InputRequestError) return err(error.message);
+      throw error;
+    }
+    const page: InputTarget = { kind: 'page', key: ask.page };
+    const seen = await deps.target.observe(sessionId, page, []).catch(() => undefined);
+    if (seen === undefined || !seen.ok || seen.facts.kind !== 'page') return err(OPEN_REFUSALS.cannotLook);
+    if (seen.noSavedSignIns === true) return err(OPEN_REFUSALS.noSharedProfile);
+    if (seen.facts.origin !== ask.start || seen.facts.pageId !== ask.page) return err(OPEN_REFUSALS.cannotLook);
+    const listing = await deps.logins.listing().catch(() => undefined);
+    // Fails closed: a store that cannot tell is a store that may hold an account for this place.
+    if (listing === undefined || matchedSignIns(hostKey as PlaceKey, listing.signIns).length > 0)
+      return err(OPEN_REFUSALS.savedHere);
+    return ok(await this.#raise(sessionId, ask, seen.facts.pageLifetime ?? '', now));
+  }
+
+  async #raise(sessionId: string, ask: SignInRunAsk, lifetime: string, now: number): Promise<SignInRun> {
+    const { host } = this;
+    const { deps } = host;
+    const requestId = deps.ids.requestId();
+    const expiresAt = new Date(now + Math.min(REQUEST_SECONDS, INPUT_MAX_EXPIRY_SECONDS) * 1000).toISOString();
+    host.raising.set(requestId, { sessionId, subject: 'other' });
+    const card = await deps.agenda
+      .raise(sessionId, { requestId, title: TITLE, ask: ASK, prompt: PROMPT, blocking: true, expiresAt })
+      .finally(() => host.raising.delete(requestId));
+    if (!card.ok) throw new InputRequestError('unavailable', card.message);
+    const holder = new SignInHolder(
+      { values: deps.values, clock: deps.clock, timers: deps.timers },
+      { ferret: sessionId, page: ask.page, lifetime },
+    );
+    const first: InputRequestField = { id: 'username', label: 'Username', sensitivity: 'plain' };
+    const request: InputRequest = {
+      id: requestId,
+      sessionId,
+      agendaItemId: card.id,
+      target: { kind: 'sign-in', key: 'run' },
+      prompt: PROMPT,
+      sensitivity: 'secret',
+      fields: [first],
+      submit: 'owner-default',
+      raisedAt: new Date(now).toISOString(),
+      expiresAt,
+      state: 'pending',
+    };
+    const held: Held = {
+      request,
+      names: [ask.page],
+      checkFailures: 0,
+      rebinds: 0,
+      deliveries: new Map(),
+      waiters: new Set(),
+      upgraded: new Set(),
+    };
+    try {
+      await host.journal(request, 'requested');
+    } catch {
+      await deps.agenda.close(sessionId, card.id, 'Input request could not be recorded.');
+      throw new InputRequestError('unavailable', OPEN_REFUSALS.cannotRecord);
+    }
+    const pageTarget: InputTarget = { kind: 'page', key: ask.page };
+    // The run is set right below: the board and the tab it is built with only act once it exists.
+    const active = {
+      holder,
+      held,
+      page: ask.page,
+      sessionId,
+      tab: 'frozen',
+      by: undefined,
+      told: false,
+      scheduled: false,
+    } as Active;
+    const run = new VaultSignInRun({
+      request: requestId as never,
+      page: ask.page,
+      lifetime,
+      start: ask.start,
+      holder,
+      surface: {
+        look: async fields => {
+          const looked = await deps.target.observe(
+            sessionId,
+            pageTarget,
+            fields.map(field => ({ id: field.id, element: field.element })),
+          );
+          return looked.ok && looked.facts.kind === 'page' ? { ok: true, facts: looked.facts } : { ok: false };
+        },
+        type: async (values, expected, proceed) =>
+          await deps.target.type(sessionId, pageTarget, values, true, expected, { proceed, armClear: 'try' }),
+        clear: async job => (await deps.target.clear?.(sessionId, pageTarget, job)) ?? 'unknown',
+      },
+      board: {
+        show: async view => {
+          held.request = { ...held.request, signIn: view.card, fields: [...view.fields], observedDigest: view.digest };
+          await host.journal(held.request, 'requested').catch(() => undefined);
+        },
+        settle: async (end, final) => await this.#settle(active, end, final),
+      },
+      tab: {
+        close: () => {
+          active.tab = 'closed';
+        },
+        open: () => {
+          active.tab = 'open';
+        },
+      },
+    });
+    active.run = run;
+    this.#active.set(requestId, active);
+    host.held.set(requestId, held);
+    host.noteRaise(sessionId, now);
+    await host.record(request, 'input.requested', { kind: 'agent' }, host.auditOf(request));
+    // Nobody types for 15 minutes: the run ends. (Once a value is held, its own end is the holder's, scheduled at the first press.)
+    void deps.timers
+      .after(SIGN_IN_HOLD_SECONDS * 1000)
+      .then(async () => {
+        if (holder.deadline() === undefined) await run.abort('time');
+      })
+      .catch(() => undefined);
+    return run;
+  }
+
+  // ─── the owner's press ───────────────────────────────────────────────────────────────────────────────────────────
+
+  async deliver(held: Held, body: InputDeliverBody, by: InputActor): Promise<InputDeliverResult> {
+    const active = this.#active.get(held.request.id);
+    if (active === undefined) throw new InputRequestError('gone', 'the sign-in has ended', INPUT_ERROR_CODES.gone);
+    if (body.padded !== undefined || body.entry !== undefined || body.sealed === true || body.save !== undefined)
+      throw new InputRequestError('bad_request', 'this request takes only the values it asks for');
+    if (body.observedDigest !== held.request.observedDigest)
+      throw new InputRequestError(
+        'conflict',
+        'the sign-in moved on; look at the request again and press Send',
+        INPUT_ERROR_CODES.targetRebound,
+      );
+    const typed = new Map<string, string>();
+    for (const each of body.fields ?? []) {
+      const field = held.request.fields.find(candidate => candidate.id === each.field);
+      const value = unpadInputValue(each.padded);
+      if (field === undefined || value === undefined)
+        throw new InputRequestError('bad_request', 'the value was not sent in the expected form');
+      const problem = inputValueProblem(value, field.sensitivity);
+      if (problem !== undefined) throw new InputRequestError('bad_request', problem);
+      typed.set(field.id, value);
+    }
+    const taken = active.run.answer(typed);
+    if (taken === 'not_asked') throw new InputRequestError('conflict', NOT_ASKING);
+    if (taken === 'wrong_boxes')
+      throw new InputRequestError('bad_request', 'send exactly the values the card asks for');
+    active.by = by;
+    this.#scheduleEnd(active);
+    return { id: held.request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false };
+  }
+
+  /** The holder ends 15 minutes after the first value: the run ends with it, whatever the owner is doing. */
+  #scheduleEnd(active: Active): void {
+    const deadline = active.holder.deadline();
+    if (active.scheduled || deadline === undefined) return;
+    active.scheduled = true;
+    void this.host.deps.timers
+      .after(Math.max(0, deadline - this.host.deps.clock.now()))
+      .then(async () => await active.run.abort('time'))
+      .catch(() => undefined);
+  }
+
+  // ─── the Vault ends it ───────────────────────────────────────────────────────────────────────────────────────────
+
+  /** The owner's Stop, the time, the ferret's end or a shutdown. `false`: this request is not a run's, the caller ends it. */
+  async abort(requestId: string, why: 'owner' | 'ferret' | 'time' | 'shutdown', by?: InputActor): Promise<boolean> {
+    const active = this.#active.get(requestId);
+    if (active === undefined) return false;
+    if (by !== undefined) active.by = by;
+    await active.run.abort(why);
+    return true;
+  }
+
+  /** A ferret's session ended: every run of it ends and everything it held is gone. */
+  async sessionEnded(sessionId: string): Promise<void> {
+    for (const [id, active] of [...this.#active]) if (active.sessionId === sessionId) await this.abort(id, 'ferret');
+  }
+
+  /** What ends every run when the daemon stops. */
+  async shutdown(): Promise<void> {
+    for (const id of [...this.#active.keys()]) await this.abort(id, 'shutdown');
+  }
+
+  // ─── how the request ends ────────────────────────────────────────────────────────────────────────────────────────
+
+  async #settle(active: Active, end: RunSettle, final: boolean): Promise<void> {
+    const { host } = this;
+    const { held } = active;
+    const request = held.request;
+    const id = request.agendaItemId;
+    const page = `%browser:${active.page}`;
+    const tell = async (sentence: string): Promise<void> => {
+      await host.deps.notifier.tell(request.sessionId, id, sentence);
+    };
+    const finish = async (
+      state: 'delivered' | 'cancelled' | 'expired',
+      reason: Parameters<typeof host.finish>[2],
+      by: InputActor | undefined,
+      sentence: string | undefined,
+      told: boolean,
+    ): Promise<void> => {
+      if (sentence !== undefined) this.#sentences.set(request.id, sentence);
+      this.#active.delete(request.id);
+      active.tab = 'open';
+      const { signIn: _card, ...plain } = held.request;
+      held.request = plain;
+      await host.finish(held, state, reason, by, {
+        closeCard: true,
+        tellAgent: false,
+        submitted: state === 'delivered',
+      });
+      if (!told && sentence !== undefined) await tell(`${id}: ${sentence}`);
+    };
+    if (end.how === 'worked') {
+      const now = new Date(host.deps.clock.now()).toISOString();
+      if (!final) {
+        // The ferret reads `delivered` and is told once; the Save question is the owner's alone.
+        const outcome =
+          active.by === undefined
+            ? {}
+            : { outcome: { at: now, by: active.by, submitted: true, source: 'typed' as const } };
+        const { signIn: _card, ...seen } = request;
+        held.agentSees = { ...seen, state: 'delivered', ...outcome } as InputRequest;
+        active.told = true;
+        for (const wake of held.waiters) wake();
+        held.waiters.clear();
+        await tell(`${id} was answered and the sign-in on ${page} worked. Read the page to continue.`);
+        return;
+      }
+      await finish('delivered', undefined, active.by, undefined, active.told);
+      if (!active.told) await tell(`${id} was answered and the sign-in on ${page} worked. Read the page to continue.`);
+      return;
+    }
+    if (end.how === 'unclear')
+      return await finish('cancelled', 'outcome_unknown', undefined, RUN_SENTENCES.notWorked, false);
+    if (end.how === 'stopped') return await finish('cancelled', 'interrupted', undefined, end.why, false);
+    // The Vault's own end. A run that ended while the Save question was open says nothing new to the ferret.
+    const told = active.told;
+    if (end.why === 'owner')
+      return await finish('cancelled', 'owner_declined', active.by, RUN_SENTENCES.stoppedByOwner, told);
+    if (end.why === 'time') return await finish('expired', 'expired', undefined, RUN_SENTENCES.time, told);
+    if (end.why === 'shutdown')
+      return await finish('cancelled', 'interrupted', undefined, RUN_SENTENCES.shutdown, told);
+    return await finish('cancelled', 'interrupted', undefined, RUN_SENTENCES.ferretEnded, true);
+  }
+}

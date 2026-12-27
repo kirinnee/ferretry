@@ -55,7 +55,7 @@ export {
 /** An ISO-8601 instant with an explicit timezone (today's `common.ts`, kept as written: an input card's times). */
 const InstantSchema = z.iso.datetime({ offset: true });
 
-const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret', 'secrets']);
+const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret', 'secrets', 'sign-in']);
 
 /**
  * THE INPUT REQUEST WIRE (today's `protocol/src/lib/input-request.ts`, copied): what the contract does not already

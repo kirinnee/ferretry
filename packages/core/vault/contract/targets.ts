@@ -89,6 +89,9 @@ const SecretsTargetSchema = z.strictObject({
   rows: z.array(SecretRowSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
 });
 
+/** One sign-in on a ferret's tab as ONE request (`sign-in-run.ts`): the page is the run's own, never named by the ferret here. */
+const SignInRunTargetSchema = z.strictObject({ kind: z.literal('sign-in'), key: z.literal('run') });
+
 /**
  * The targets an ORDINARY request names, exactly as the release before many secrets knew them. The stored ordinary record
  * (`input-requests/`) is judged by THIS union alone, so its stored shape never moved and a step back to that release reads it.
@@ -109,7 +112,11 @@ export const OrdinaryTargetSchema = z.discriminatedUnion('kind', [
 ]);
 
 /** Every target a request can name: the ordinary ones and the card of many secrets (kept in its own folder). */
-export const InputTargetSchema = z.discriminatedUnion('kind', [SecretsTargetSchema, ...OrdinaryTargetSchema.options]);
+export const InputTargetSchema = z.discriminatedUnion('kind', [
+  SecretsTargetSchema,
+  SignInRunTargetSchema,
+  ...OrdinaryTargetSchema.options,
+]);
 export type InputTarget = z.infer<typeof InputTargetSchema>;
 
 // ─── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────

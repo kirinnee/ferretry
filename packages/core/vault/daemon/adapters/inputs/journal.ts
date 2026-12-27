@@ -220,7 +220,7 @@ export class InputStateJournal implements InputJournal {
 
   /** A card of rows is kept in its own folder: a build that does not know the kind never reads it. */
   private async put(record: InputRequestRecord): Promise<void> {
-    if (record.raise.target.kind === 'secrets')
+    if (record.raise.target.kind === 'secrets' || record.raise.target.kind === 'sign-in')
       await this.state.write(InputSetFiles, InputSetRecordSchema.parse(record), record.id);
     else await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), record.id);
   }

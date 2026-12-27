@@ -68,6 +68,8 @@ import type { ClearJob, ClearOutcome } from '../../../contract/index.ts';
 import { clearJobOf } from './borrowed-grants.ts';
 import type { GrantReservation } from './borrowed-grants.ts';
 import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant } from './borrowed-grants.ts';
+import { GrantMissed, GrantUnchecked, type GrantMiss, type GrantWrite } from './grant-write.ts';
+import { SignInRuns } from '../sign-in-run/runs.ts';
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
@@ -334,6 +336,8 @@ export class InputRequestService {
   /** Requests being filled under a grant or a rule right now: their cards do not buzz (`quietCard`). */
   private readonly quiet = new Set<string>();
   private readonly lock = new SessionLock();
+  /** One sign-in as one request (`sign-in-run/`): Browsers opens it, the owner answers it, this routes it. */
+  readonly signIns = new SignInRuns(this);
 
   constructor(readonly deps: InputRequestServiceDependencies) {}
 
@@ -1061,7 +1065,7 @@ export class InputRequestService {
     await this.sweep();
     const held = this.byCard(sessionId, id);
     if (held === undefined) throw new InputRequestError('not_found', `no input request ${id} in this session`);
-    if (waitMs > 0 && !isFinal(held.request)) {
+    if (waitMs > 0 && !isFinal(held.agentSees ?? held.request)) {
       await Promise.race([
         new Promise<void>(resolve => held.waiters.add(resolve)),
         this.deps.timers.after(Math.min(waitMs, WAIT_CEILING_MS)),
@@ -1370,6 +1374,7 @@ export class InputRequestService {
         throw error;
       }
       if (held.request.target.kind === 'secrets') return await rows.deliverSet(this, held, body, owner);
+      if (held.request.target.kind === 'sign-in') return await this.signIns.deliver(held, body, owner);
       // The owner is told in the owner's words when Browsers' page target refused the Send (ruling #42 SF1).
       return await this.attempt(held, body, owner).catch((error: unknown) => {
         throw inOwnerWords(error, held.request.target.kind);
@@ -1593,7 +1598,8 @@ export class InputRequestService {
     if (isFinal(held.request)) throw new InputRequestError('gone', `the request is already ${held.request.state}`);
     if (held.request.state === 'delivering')
       throw new InputRequestError('conflict', 'the value is being typed now', INPUT_ERROR_CODES.alreadyDelivered);
-    await this.finish(held, 'cancelled', 'owner_declined', owner, { closeCard: true, tellAgent: true });
+    if (!(await this.signIns.abort(requestId, 'owner', owner)))
+      await this.finish(held, 'cancelled', 'owner_declined', owner, { closeCard: true, tellAgent: true });
     return await this.exposed(held);
   }
 
@@ -1602,6 +1608,7 @@ export class InputRequestService {
     const held = this.byCard(sessionId, id);
     // Only the card the request is on now: a card it was on before is closed already, and says nothing of this one.
     if (held === undefined || held.request.state !== 'pending' || held.request.agendaItemId !== id) return;
+    if (await this.signIns.abort(held.request.id, 'owner')) return;
     await this.finish(held, 'cancelled', 'owner_declined', undefined, { closeCard: false, tellAgent: true });
   }
 
@@ -1636,6 +1643,7 @@ export class InputRequestService {
    * owner ends as interrupted, because the agent that asked is gone.
    */
   async sessionEnded(sessionId: string): Promise<void> {
+    await this.signIns.sessionEnded(sessionId);
     this.deps.values.drop(sessionId);
     for (const held of [...this.held.values()]) {
       if (held.request.sessionId === sessionId && held.request.state === 'pending')
@@ -1651,7 +1659,11 @@ export class InputRequestService {
     }
     const now = this.deps.clock.now();
     for (const held of [...this.held.values()]) {
-      if (held.request.state === 'pending' && Date.parse(held.request.expiresAt) <= now)
+      if (
+        held.request.state === 'pending' &&
+        Date.parse(held.request.expiresAt) <= now &&
+        !(await this.signIns.abort(held.request.id, 'time'))
+      )
         await this.finish(held, 'expired', 'expired', undefined, { closeCard: true, tellAgent: true });
     }
   }
@@ -1725,7 +1737,7 @@ export class InputRequestService {
     }
     // A page's fields are named by elements the journal does not keep (they are the agent's words), and a page
     // rarely outlives the daemon: its card ends, and the agent raises it again if it still needs the values.
-    if (target.kind === 'page') {
+    if (target.kind === 'page' || target.kind === 'sign-in') {
       await this.finish(held, 'cancelled', 'interrupted', undefined, { closeCard: true, tellAgent: true });
       return;
     }
@@ -1865,7 +1877,7 @@ export class InputRequestService {
         INPUT_ERROR_CODES.alreadyDelivered,
       );
     if (state !== 'pending') throw new InputRequestError('gone', `the request is ${state}`, INPUT_ERROR_CODES.gone);
-    if (held.request.observed === undefined)
+    if (held.request.observed === undefined && held.request.target.kind !== 'sign-in')
       throw new InputRequestError('unavailable', 'Ferretry is looking at the target again; try Send in a moment');
   }
 
@@ -2895,6 +2907,8 @@ export class InputRequestService {
   }
 
   view(held: Held): InputAgentView {
+    const own = this.signIns.view(held);
+    if (own !== undefined) return own;
     const request = held.agentSees ?? held.request;
     const facts = request.observed;
     const terminal = facts?.kind === 'terminal' ? facts : undefined;
@@ -3659,43 +3673,6 @@ function actorOf(grant: SignInGrant): InputActor | undefined {
   return grant.rule === undefined
     ? undefined
     : { kind: 'sign-in-rule', rule: grant.rule.id, revision: grant.rule.revision };
-}
-
-/** One grant that was tried on a card and did not fill it, and why. */
-interface GrantMiss {
-  readonly grant: SignInGrant;
-  readonly reason: GrantMissReason;
-}
-
-/** A grant's second match, at the write, failed: nothing is typed, and the card stays for the owner. */
-class GrantMissed extends Error {
-  constructor(readonly reason: GrantMissReason) {
-    super('a pre-approval did not cover this input; nothing was typed');
-    this.name = 'GrantMissed';
-  }
-}
-
-/** A grant could not be checked again before the write (its registry or the accounts unreadable): nothing is typed. */
-class GrantUnchecked extends Error {
-  constructor() {
-    super('a pre-approval could not be checked again; nothing was typed');
-    this.name = 'GrantUnchecked';
-  }
-}
-
-/** What a write under a grant does beyond a tap's: matches again on what was looked at, and clears a password later. */
-interface GrantWrite {
-  /** Throws (nothing typed) when the grant, read again, no longer covers the facts just seen. */
-  recheck(seen: Extract<ObserveResult, { readonly ok: true }>): Promise<void>;
-  /** Whether the grant is still held, asked synchronously as the last thing before the write. */
-  held(): boolean;
-  /** A page password was typed, or may have been: what to check and empty before the hold (`holdMs`, on `names`) ends. */
-  typed(job: ClearJob, holdMs: number, names: readonly string[]): void;
-  /**
-   * The write may have typed something and could not say (`did-not-move-on`), or a standing rule's terminal reader
-   * changed before Enter (`program-changed`): the grant stops.
-   */
-  uncertain(because: 'did-not-move-on' | 'program-changed'): Promise<void>;
 }
 
 /** The word a ferret's tools and references use for a target kind: a page is the browser's (`%browser:`, §4.7). */
