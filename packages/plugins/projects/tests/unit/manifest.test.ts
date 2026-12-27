@@ -63,13 +63,14 @@ describe('projects manifest', () => {
 });
 
 describe('projects first-run steps', () => {
-  test('the first ferret is followed by Connect GitHub: two device pages in one "Projects" segment', () => {
+  test('Connect GitHub comes BEFORE the first ferret: two device pages in one "Projects" segment', () => {
     expect(manifest.onboarding.map(step => [step.id, step.order, step.side, step.group, step.stepHost])).toEqual([
       ['first-ferret', 90, 'client', 'Projects', true],
-      ['github', 91, 'client', 'Projects', true],
+      ['github', 89, 'client', 'Projects', true],
     ]);
     const slots = manifest.ui.panels.filter(panel => panel.slot === 'onboarding.step').map(panel => panel.id);
     expect(slots).toEqual(['onboarding-step', 'github-step']);
+    expect(manifest.ui.panels.find(panel => panel.id === 'github-step')?.order).toBe(89);
   });
 });
 
