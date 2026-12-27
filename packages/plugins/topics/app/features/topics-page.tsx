@@ -1,10 +1,12 @@
 /** THE TOPICS OF A MACHINE (`/topics`): a card for each open topic (where it stands, what waits for you), the ones that wait first. A card opens the topic's page. */
 import { useLiveRead } from '@ferretry/app';
+import { useCallback, useState } from 'react';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { readOverview } from '../lib/topic-cards.ts';
 import { useLeadNames } from '../lib/topic-lead-names.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button } from '../shell.ts';
+import { ClosedFoot, ClosingStatus, useTopicClosing } from './topic-closing.tsx';
 import { TopicCardList } from './topic-cards.tsx';
 import { TopicRows } from './topic-rows.tsx';
 
@@ -17,6 +19,13 @@ export interface TopicsPageProps {
 
 export function TopicsPage({ runtime, onOpen, now }: TopicsPageProps) {
   const { state, reload } = useLiveRead(runtime.client, '', readOverview, AsksChangedV2);
+  // What this page closed or opened again: the list and the foot read anew.
+  const [turn, setTurn] = useState(0);
+  const changed = useCallback(() => {
+    reload();
+    setTurn(each => each + 1);
+  }, [reload]);
+  const closing = useTopicClosing(runtime, changed);
   const cards = state.kind === 'ready' && state.value.kind === 'cards' ? state.value.cards : undefined;
   const rows = state.kind === 'ready' && state.value.kind === 'rows' ? state.value.list : undefined;
   const leadName = useLeadNames(
@@ -50,9 +59,13 @@ export function TopicsPage({ runtime, onOpen, now }: TopicsPageProps) {
         </p>
       ) : null}
       {cards !== undefined && !none ? (
-        <TopicCardList cards={cards.cards} leadName={leadName} now={now} onOpen={onOpen} />
+        <TopicCardList cards={cards.cards} leadName={leadName} now={now} onClose={closing.close} onOpen={onOpen} />
       ) : null}
       {rows !== undefined && !none ? <TopicRows now={now} onOpen={onOpen} rows={rows.rows} /> : null}
+      <ClosingStatus line={closing.line} />
+      {cards === undefined ? null : (
+        <ClosedFoot now={now} onOpen={onOpen} onReopen={closing.reopen} runtime={runtime} version={turn} />
+      )}
       {(cards?.more ?? rows?.cut) === true ? (
         <p className="fy-topic__muted">More topics are open than are shown here.</p>
       ) : null}

@@ -22,6 +22,7 @@ import {
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
+  TopicCloseSchema,
   TOPIC_OWNER_WRITE_HEADER,
   TOPIC_ROUTE_KEYS,
   type TopicRouteKey,
@@ -162,6 +163,14 @@ export function topicRoutes(
       const read = await service.previousTopic(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    // The owner closes a topic (it is archived, a ferret's new work on it is refused) and opens it again; nobody else may.
+    'POST /v1/topics/:id/close': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.closeTopic(actorId(call), pathId(call) as never, body.why));
+    }),
+    'POST /v1/topics/:id/open': guarded(async call =>
+      jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
+    ),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });

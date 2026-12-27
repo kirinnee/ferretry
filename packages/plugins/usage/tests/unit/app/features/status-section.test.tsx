@@ -85,11 +85,12 @@ describe('Status: what is left, over all logins', () => {
       ),
     );
     expect(text).toContain('40%');
-    expect(text).toContain('By plan');
+    expect(text).toContain('left this week');
     expect(text).toContain('ada@studio.example');
     expect(text).toContain('Antigravity');
-    expect(text).toContain('does not tell us');
-    expect(text).toContain('Not counted: 1 do not tell us');
+    // No total over makers, and the one that cannot tell is a quiet block of its own.
+    expect(text).not.toContain('over all logins');
+    expect(text).toContain('No numbers from these');
   });
 
   it('says how a Claude number is made: weighed by plan size behind a (i), or counted as equal naming the login whose plan is not known', async () => {
@@ -113,9 +114,7 @@ describe('Status: what is left, over all logins', () => {
 
   it('says what refills next over every login, and the number after it', async () => {
     const text = await mount(async () => list(claude('ada', 60)));
-    expect(text).toContain('Next refresh:');
-    expect(text).toContain('then 40% becomes 100%');
-    expect(text).toContain('Average of 1 login. Plans differ in size, so it is a guide.');
+    expect(text).toContain('40% becomes 100%');
   });
 
   it('says "not known yet" when no login has a refresh time, never nothing', async () => {
@@ -149,16 +148,15 @@ describe('Status: what is left, over all logins', () => {
 });
 
 describe('the card keeps its order', () => {
-  it('number, bar, next refresh, average, then the read time and "Check now" in the last row', async () => {
+  it('the read time and "Check now" on top, then the week, then what the next refresh gives', async () => {
     const text = await mount(async () =>
       list(claude('ada', 60, {}, NOW - 2 * 60_000), sampleLogin('main', { store: 'ferretry', label: 'main' })),
     );
     const at = (word: string) => text.indexOf(word);
-    expect(at('40%')).toBeGreaterThan(-1);
-    expect(at('40%')).toBeLessThan(at('Next refresh'));
-    expect(at('Next refresh')).toBeLessThan(at('Average of'));
-    expect(at('Average of')).toBeLessThan(at('Read 2 min ago'));
+    expect(at('Read 2 min ago')).toBeGreaterThan(-1);
     expect(at('Read 2 min ago')).toBeLessThan(at('Check now'));
+    expect(at('Check now')).toBeLessThan(at('40%'));
+    expect(at('40%')).toBeLessThan(at('40% becomes'));
   });
 });
 

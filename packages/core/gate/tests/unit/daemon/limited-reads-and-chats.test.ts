@@ -20,6 +20,9 @@ const ANSWER_DOORS = [
   'POST /v1/machine/agenda',
   'POST /v1/topics',
   'PUT /v1/topics/:id',
+  // Closing a topic and opening it again: the owner's word, so a limited device may not give it.
+  'POST /v1/topics/:id/close',
+  'POST /v1/topics/:id/open',
   // Writing, ticking and ending: a word given in the owner's name, too.
   'POST /v1/agendas',
   'PUT /v1/agendas/:id',
@@ -54,7 +57,7 @@ const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 /** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
 const UPDATE_PRESS = 'POST /v1/update-door';
 
-test('exactly the nineteen answer doors and "Update now" say grantOnly, and no other route does', async () => {
+test('exactly the twenty-one answer doors and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)

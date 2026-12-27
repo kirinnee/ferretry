@@ -17,6 +17,7 @@
  */
 import { type MemberCarriers, type MemberSocket, RELAY_CLOSE_CODES, type RelayClientSession } from '@ferretry/app';
 import { type BrowserSocket, createBrowserRelayDial } from '../adapters/browser-relay-dial.ts';
+import { NO_HEARTBEAT, NO_SESSION } from '../lib/keepalive-timing.ts';
 import {
   HEARTBEAT_LATE_TOLERANCE_MS,
   KEEPALIVE_DEADLINE_MS,
@@ -106,7 +107,7 @@ export function memberCarriers(deps: MemberCarrierDependencies): MemberCarriers 
             RELAY_CLOSE_CODES.heartbeatTimeout,
             `the carrier showed no sign of life for ${String(withinMs / 1_000)} s after a heartbeat`,
           );
-          socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no heartbeat');
+          socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, NO_HEARTBEAT);
         });
         cancels.add(cancel);
         pong = { within: withinMs, cancel };
@@ -135,7 +136,7 @@ export function memberCarriers(deps: MemberCarrierDependencies): MemberCarriers 
       const deadline = once(deps.after, deadlineMs, () => {
         stop();
         session.carrierClosed(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time');
-        socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
+        socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, NO_SESSION);
       });
       cancels.add(deadline);
       socket.onOpen = () => {
