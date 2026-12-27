@@ -1176,6 +1176,14 @@
 @media (max-width: 760px) {
   .names {
     scroll-padding-inline: 16px;
+  }
+  /* the end of the row has its own 16 px, so the last name is not under the fade */
+  .names::after {
+    content: '';
+    flex: none;
+    width: 12px;
+  }
+  .names {
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
     mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
   }

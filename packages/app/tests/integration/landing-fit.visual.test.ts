@@ -420,13 +420,16 @@ describe('the chosen feature name', () => {
               return {
                 left: Math.round(item.left - s.left),
                 right: Math.round(s.right - item.right),
+                width: Math.round(item.width),
                 scrolls: strip.scrollWidth > strip.clientWidth,
                 scrollLeft: Math.round(strip.scrollLeft),
               };
             },
             [id, i] as const,
           );
-          if (read.scrolls && (read.left < 15 || read.right < 15))
+          // a name longer than the row (two of them) cannot be whole: it only has to START in view
+          const room = 390 - 32;
+          if (read.scrolls && (read.left < 15 || (read.width <= room && read.right < 15)))
             cut.push(
               `${id} tab ${i + 1}: ${read.left} px from the left edge, ${read.right} from the right (scrolled ${read.scrollLeft})`,
             );
