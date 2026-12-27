@@ -8,7 +8,7 @@ import { readReplyVoice } from '../settings/voice-engine-api.ts';
 import { readSpeedFile, saveSpeedFile, VOICE_FILE } from '../../lib/reply-speed-file.ts';
 import { changeRefusalSentence } from '../../shell-voice.ts';
 
-export interface ReplySpeedState {
+interface ReplySpeedState {
   /** What the machine's file says; `null` until it was read, or when its voice has no speed (ElevenLabs). */
   readonly speed: number | null;
   /** One plain sentence when something is to be said: the computer cannot keep up, or the change was not saved. */
