@@ -565,14 +565,24 @@ for (const width of [390, 1280])
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
-        expect(seen.names).toEqual(['wanted', 'based', 'around', 'where']);
-        expect(seen.gapsAreEight).toBe(true);
-        expect(seen.nameFirst).toBe(true);
-        expect(seen.cut).toBe(true);
-        expect(seen.firstScreen).toBe(true);
-        expect(seen.sideways).toBe(false);
-        if (width === 390) expect(seen.secondLineUnder).toBe(true);
-        else expect(seen.column).toBe(156);
+        // One object, so a red row shows every number at once.
+        expect({
+          names: seen.names,
+          gapsAreEight: seen.gapsAreEight,
+          nameFirst: seen.nameFirst,
+          cut: seen.cut,
+          firstScreen: seen.firstScreen,
+          sideways: seen.sideways,
+          ...(width === 390 ? { secondLineUnder: seen.secondLineUnder } : { column: seen.column }),
+        }).toEqual({
+          names: ['wanted', 'based', 'around', 'where'],
+          gapsAreEight: true,
+          nameFirst: true,
+          cut: true,
+          firstScreen: true,
+          sideways: false,
+          ...(width === 390 ? { secondLineUnder: true } : { column: 156 }),
+        });
         expect(run.errors).toEqual([]);
       }),
   );
