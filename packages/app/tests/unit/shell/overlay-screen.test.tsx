@@ -283,7 +283,7 @@ describe('an overlay screen', () => {
     expect(must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body again').scrollTop).toBe(120);
   });
 
-  test("an item of the chat's OWN ferret covers only that chat's messages (version 4's look); another ferret's item, and any other page, keep the whole sheet", async () => {
+  test("an item over a chat, its own ferret's or another's, covers only that chat's column (the owner, 26 Dec 2026: \"the overlay should only overlay the chat segment, not the side panel too\"); a page with no chat under it keeps the whole sheet", async () => {
     await boot('/d/d1/ferrets/f1/chat');
     await interact(() => must(q('open-own-item'), 'the link').click());
     await settle();
@@ -298,6 +298,18 @@ describe('an overlay screen', () => {
     await settle();
     expect(overlay()).toBeNull();
     await interact(() => must(q('open-other-ferret-item'), 'the other ferret link').click());
+    await settle();
+    expect(overlay()?.className, "another ferret's item opened over this chat is the chat column's too").toContain(
+      'fy-overlay--over-chat',
+    );
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the sheet'), 'Escape'));
+    await settle();
+    expect(overlay()).toBeNull();
+  });
+
+  test('an item opened over a page with no chat under it keeps the whole sheet', async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
     await settle();
     expect(overlay()?.className).not.toContain('fy-overlay--over-chat');
   });

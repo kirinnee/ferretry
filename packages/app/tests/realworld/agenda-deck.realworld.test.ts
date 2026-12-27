@@ -1060,3 +1060,115 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   const after = await stateOf(key as string);
   expect(after.applied, 'the answer reached the machine').toBe(1);
 });
+
+// THE OWNER'S CASE (26 Dec 2026, 5:32 PM: "the overlay should only overlay the chat segment, not the side panel too"): a ferret's own ITEM over its
+// chat, the side panel open beside it, at 1280. Unsent words in the item's box stay through "expand" (the item goes out of sight with the chat) and
+// "back to size"; the item's sheet stands over the chat column only, and a press in the panel leaves it open.
+test('An item over the chat stands over the chat column only; its unsent words survive expand and back to size', async () => {
+  await raiseOlder('ov', 'Overlay over the chat');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('[aria-controls^="fy-ferret-side"]').first().click();
+  await page.locator('.fy-ferret-side').first().waitFor({ timeout: 30_000 });
+  await sleep(800);
+  // The agenda number lives in the chat's row: it opens the list (or the item) over this chat; the item is this ferret's own.
+  await page.locator('.fy-agenda-number').first().click();
+  const row = page.locator('[data-ask]', { hasText: 'Overlay over the chat' }).first();
+  if (await row.isVisible().catch(() => false)) await row.click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_000);
+  const rects = () =>
+    page.evaluate(() => {
+      const r = (el: Element | null) => {
+        const b = el?.getBoundingClientRect();
+        return b === undefined ? null : { x: Math.round(b.x), w: Math.round(b.width), r: Math.round(b.right) };
+      };
+      const sheet = document.querySelector('[data-overlay-screen]');
+      const side = document.querySelector('.fy-ferret-side');
+      const sb = side?.getBoundingClientRect();
+      const hit =
+        sb === undefined || sb.width === 0
+          ? null
+          : document.elementFromPoint(sb.x + sb.width / 2, sb.y + sb.height / 2);
+      return {
+        chat: r(document.querySelector('[data-chat-of]')),
+        side: r(side),
+        panel: r(document.querySelector('.fy-overlay__panel')),
+        sheet: sheet === null ? 'unmounted' : getComputedStyle(sheet).visibility,
+        modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+        sideReachable: hit !== null && side?.contains(hit) === true,
+        url: location.pathname,
+      };
+    });
+  const before = await rects();
+  console.log('OVL item before:', JSON.stringify(before));
+  expect(before.sheet, 'the item is open').toBe('visible');
+  expect(
+    Math.abs((before.panel?.r ?? 0) - (before.chat?.r ?? 1)),
+    "its right edge is the chat column's",
+  ).toBeLessThanOrEqual(1);
+  expect(before.sideReachable, "the middle of the side panel is the panel's own").toBe(true);
+  expect(before.modal, 'not modal beside a side panel').toBeNull();
+  // Unsent words in the item's own box.
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
+  await words.click();
+  await page.keyboard.type(OWN_WORDS);
+  const typed = async () =>
+    (await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '')).trim();
+  expect(await typed(), 'the words are in the box').toContain(OWN_WORDS);
+  // A press inside the side panel does not close the item.
+  const side = before.side;
+  if (side !== null) await page.mouse.click(side.x + side.w / 2, 400);
+  await sleep(500);
+  expect((await rects()).sheet, 'a press in the panel leaves the item open').toBe('visible');
+  console.log('OVL item address after the panel press:', (await rects()).url);
+  // Expand: the item goes out of sight with the chat, still mounted.
+  await page.locator('.fy-ferret-side [data-side-expand]').first().click();
+  await sleep(800);
+  const expanded = await rects();
+  console.log('OVL item expanded:', JSON.stringify(expanded));
+  expect(expanded.sheet, 'hidden with the chat, still mounted').toBe('hidden');
+  expect(expanded.modal, 'nothing modal').toBeNull();
+  await page.locator('.fy-ferret-side [data-side-expand]').first().click();
+  await sleep(800);
+  const back = await rects();
+  console.log('OVL item back to size:', JSON.stringify(back));
+  expect(back.sheet, 'back to size shows it again').toBe('visible');
+  expect(Math.abs((back.panel?.r ?? 0) - (back.chat?.r ?? 1)), 'in the chat column again').toBeLessThanOrEqual(1);
+  expect(await typed(), 'the unsent words are still in the item box').toContain(OWN_WORDS);
+});
+
+// PHONE: an item opened over a ferret's chat covers the whole page and is modal, as before (no side panel on a phone, so no chat column to stand over).
+// The way a finger goes: the agenda number under the box opens the LIST that grows out of the box's foot; a press on an item opens the sheet.
+test('On a phone an item opened over the chat covers the whole page and is modal, as before', async () => {
+  await raiseOlder('ph', 'Phone item over the chat');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('.fy-agenda-number').first().click();
+  const row = page.locator('[data-ask]', { hasText: 'Phone item over the chat' }).first();
+  await row.waitFor({ timeout: 30_000 });
+  await row.click();
+  await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
+  await sleep(800);
+  const o = await page.evaluate(() => {
+    const b = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
+    return {
+      w: Math.round(b?.width ?? 0),
+      modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+      vw: window.innerWidth,
+    };
+  });
+  console.log('OVL phone item:', JSON.stringify(o));
+  expect(o.modal, 'modal on a phone').toBe('true');
+  expect(o.w, 'the sheet takes the whole width').toBeGreaterThanOrEqual(o.vw - 1);
+});
