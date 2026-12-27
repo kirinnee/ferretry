@@ -493,6 +493,16 @@ describe('SignInRuns: the way reaches Accounts through the real hook', () => {
     ]);
   });
 
+  it('should read a way the provider answers for another start as no way', async () => {
+    const t = build({ hook: { way: 'other' } });
+    const run = await codeStepAfterLogin(t);
+    await run.end('worked');
+    const [request] = await t.service.list(HOST, FERRET);
+
+    // The other site's way says where its code comes from; it is not this site's, so this site's code is still asked about.
+    should(request?.signIn?.save?.askCodeFrom).equal(true);
+  });
+
   it('should end a sign-in that worked without a way when the provider has none or answers something unreadable', async () => {
     for (const hook of [{ way: 'broken' as const }, { way: 'none' as const, keepWay: false }]) {
       const t = build({ hook });

@@ -73,7 +73,7 @@ export function build(
      * Put the REAL hook adapter in front of a provider that answers the way members (kept ways are recorded in `kept`), so a row
      * proves the way reaches Accounts' provider and not a stand-in. `way`: what the provider answers when asked for a way.
      */
-    hook?: { way?: 'kept' | 'broken' | 'none'; keepWay?: boolean };
+    hook?: { way?: 'kept' | 'broken' | 'none' | 'other'; keepWay?: boolean };
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
     failSecondSave?: boolean;
     /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
@@ -159,7 +159,12 @@ export function build(
                       way: async (start: string) =>
                         options.hook?.way === 'broken'
                           ? { start, steps: 'nope' }
-                          : [...keptWays].reverse().find(way => (way as { start: string }).start === start),
+                          : options.hook?.way === 'other'
+                            ? {
+                                start: 'https://other.example.com',
+                                steps: [{ origin: 'https://other.example.com', kind: 'code', codeFrom: 'app' }],
+                              }
+                            : [...keptWays].reverse().find(way => (way as { start: string }).start === start),
                     }),
                 ...(options.hook?.keepWay === false
                   ? {}
