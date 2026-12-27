@@ -21,6 +21,7 @@ const OWNS_EVERY_PAGE: FerretBrowserGuard = {
   check: async () => undefined,
   owned: async (_ferret, _target, pages) => new Set(pages.map(each => each.id)),
 };
+const RESIZE = { action: 'resize', width: 390, height: 700 };
 const NOW = Date.parse('2026-12-27T10:00:00.000Z');
 
 function rig(actor: 'owner-viewer' | 'ferret') {
@@ -63,17 +64,17 @@ function rig(actor: 'owner-viewer' | 'ferret') {
 describe("a person's look at the tab, through the real route", () => {
   it('should leave the list empty for the owner-viewer resize and activate-page', async () => {
     const world = rig('owner-viewer');
-    await world.act({ action: 'resize', pageId: 'p1', width: 390, height: 700 }, 'host');
+    await world.act(RESIZE, 'host');
     await world.act({ action: 'activate-page', pageId: 'p1' }, 'host');
     should(world.list()).eql([]);
   });
 
   it('should list every other thing the same person does as one act of the owner', async () => {
     for (const body of [
-      { action: 'reload', pageId: 'p1' },
-      { action: 'back', pageId: 'p1' },
-      { action: 'forward', pageId: 'p1' },
-      { action: 'navigate', pageId: 'p1', url: 'https://login.example.com/other' },
+      { action: 'reload' },
+      { action: 'back' },
+      { action: 'forward' },
+      { action: 'navigate', url: 'https://login.example.com/other' },
     ]) {
       const world = rig('owner-viewer');
       await world.act(body, 'host');
@@ -83,7 +84,7 @@ describe("a person's look at the tab, through the real route", () => {
 
   it("should list a ferret's own resize as a ferret act of no known kind", async () => {
     const world = rig('ferret');
-    await world.act({ action: 'resize', pageId: 'p1', width: 390, height: 700 }, 'agent');
+    await world.act(RESIZE, 'agent');
     should(world.list()).eql([{ by: 'ferret', what: 'other' }]);
   });
 
@@ -97,7 +98,7 @@ describe("a person's look at the tab, through the real route", () => {
     world.run.step = async at => {
       const said = await typed(at);
       // The value is in; the owner opens the tab in the app, which sizes its picture and follows the page.
-      await owner.act({ action: 'resize', pageId: 'p1', width: 390, height: 700 }, 'host');
+      await owner.act(RESIZE, 'host');
       await owner.act({ action: 'activate-page', pageId: 'p1' }, 'host');
       return said;
     };
