@@ -72,7 +72,7 @@ const open = async (routes: Record<string, unknown>, extra?: Record<string, unkn
       daemon="workstation"
       project={PROJECT}
       onCloned={() => undefined}
-      wait={async () => undefined}
+      wait={bounded()}
       {...(extra ?? {})}
     />,
   );
@@ -89,6 +89,15 @@ const open = async (routes: Record<string, unknown>, extra?: Record<string, unkn
   );
   await press(must(mounted.container.querySelector('[data-repo-add]'), 'the press'));
   return { mounted, calls, press };
+};
+
+/**
+ * A pause that ends at once for its first rounds and then never: a follow that only ever gets the same answer must not go round for ever in
+ * microtasks alone (the event loop would never take a turn, and every round adds a call and a state update).
+ */
+const bounded = (rounds = 40): ((ms: number) => Promise<void>) => {
+  let used = 0;
+  return () => (++used <= rounds ? Promise.resolve() : new Promise<void>(() => undefined));
 };
 
 describe('Choose from GitHub', () => {
@@ -178,7 +187,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
         onWorking={on => working.push(on)}
       />,
@@ -218,7 +227,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -257,7 +266,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -302,7 +311,7 @@ describe('Choose from GitHub', () => {
           daemon="workstation"
           project={PROJECT}
           onCloned={() => undefined}
-          wait={async () => undefined}
+          wait={bounded()}
           resume={resume as never}
         />,
       );
@@ -378,7 +387,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -460,7 +469,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
       />,
     );
     const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
@@ -556,7 +565,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -638,7 +647,7 @@ describe('Choose from GitHub', () => {
         project={PROJECT}
         onCloned={() => undefined}
         initiallyOpen
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -668,7 +677,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -703,7 +712,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -742,7 +751,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
@@ -768,7 +777,7 @@ describe('Choose from GitHub', () => {
         daemon="workstation"
         project={PROJECT}
         onCloned={() => undefined}
-        wait={async () => undefined}
+        wait={bounded()}
         resume={resume as never}
       />,
     );
