@@ -1,0 +1,35 @@
+name: Nix without its cache, one try
+on:
+  push:
+    branches: [nixreal/cut-cache]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm, ubuntu-24.04]
+    name: Cache on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set +e
+          case "$(uname -m)" in aarch64) f=nix-installer-aarch64-linux ;; *) f=nix-installer-x86_64-linux ;; esac
+          curl -fsSL -o /tmp/i "https://releases.nixos.org/nix/nix-2.36.1/$f"; chmod +x /tmp/i; sudo /tmp/i install linux --no-confirm >/dev/null 2>&1
+          export PATH=/nix/var/nix/profiles/default/bin:$PATH; nix --version
+          A='github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5?narHash=sha256-dN6Ou5x%2F%2B23FZLEpYP3IffO%2BNyJFzUlGumt1uu3MMaY%3D'
+          t() { n=$1; shift; B0=$(date +%s); timeout 150 nix --extra-experimental-features 'nix-command flakes' profile install --profile /tmp/p-$n/profile "$@" >/tmp/o-$n 2>&1; r=$?; echo "WALK $n: exit $r after $(( $(date +%s) - B0 )) s, tmux $(/tmp/p-$n/profile/bin/tmux -V 2>/dev/null || echo none), jq $(/tmp/p-$n/profile/bin/jq --version 2>/dev/null || echo none), builds started: $(grep -c "^building '" /tmp/o-$n)"; grep -v '^ *$' /tmp/o-$n | tail -4 | cut -c1-220 | sed "s/^/WALK $n says: /"; }
+          mkdir -p /tmp/p-cut /tmp/p-cut0 /tmp/p-ok0 /tmp/p-okx /tmp/p-again
+          echo '127.0.0.1 cache.nixos.org' | sudo tee -a /etc/hosts >/dev/null
+          t cut "$A#tmux"
+          t cut0 --max-jobs 0 "$A#tmux"
+          sudo sed -i '/cache.nixos.org/d' /etc/hosts
+          t again --max-jobs 0 "$A#tmux"
+          sleep 65
+          t ok0 --max-jobs 0 "$A#tmux"
+          t ok0 --max-jobs 0 "$A#jq"
+          t okx --max-jobs 0 "$A#xvfb" "$A#x11vnc" "$A#liberation_ttf" "$A#gitMinimal" "$A#gh"
+          ls /tmp/p-okx/profile/bin | tr '\n' ' ' | cut -c1-300 | sed 's/^/WALK okx: /'
+          sudo pkill -f 'nix.*build' ; true
