@@ -64,9 +64,9 @@ export const GitRepositorySchema = z.strictObject({
   /** The plain address `https://github.com/<owner>/<name>`, built here from owner and name; the clone derives its own. */
   address: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/u),
   affiliation: GitRepositoryAffiliationSchema,
-  /** GitHub's own number for the size, in kilobytes (ABOUT: it is not the size of the copy); the page shows it from about 500 MB. */
   /** GitHub's own `permissions.push` for this sign-in: true = may push, false = read only, ABSENT when GitHub does not say. A fact for the page's small word only; the daemon decides nothing from it. */
   canPush: z.boolean().optional(),
+  /** GitHub's own number for the size, in kilobytes (ABOUT: it is not the size of the copy); the page shows it from about 500 MB. */
   sizeKb: z.number().int().nonnegative().optional(),
 });
 export type GitRepository = z.infer<typeof GitRepositorySchema>;

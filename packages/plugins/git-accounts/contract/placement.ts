@@ -2,6 +2,11 @@
  * "Where will it lie": the ONE question before the press of "copy these repositories" (A2). Shapes only; the route is added with
  * the copy (`POST /v1/git-accounts/:id/repositories/placement`, a PERSON's read: no token, nothing written, nothing audited).
  *
+ * ROUTE RULES (A2, both MUST, dominik): "taken" tells the NAMES inside a folder, so the route carries the FOLDER EXPLORER'S gate and not only the
+ * account list's right: filesystem use, outside the home the filesystem configure right, private folders refused, links resolved. For `project` it
+ * is the same gate as that project's files (admit). A `folder` the page sends is checked against the folder the daemon itself holds for new
+ * projects, and any other path goes through the same gate: it is never read just because the page sent it.
+ *
  * The page works out NO name or path itself. It sends the same ids the press will send; the press works it out AGAIN and, when it
  * has changed, refuses with 409 and the new answer in `extra.placement`.
  */
@@ -11,14 +16,18 @@ import { GitHubNameSchema } from './repositories.ts';
 /** Ticks are a set of GitHub ids; at most this many are asked or copied at once per project (a fixed top, said out loud). */
 export const GIT_COPY_MAX_QUEUED = 100;
 
-export const GitPlacementRequestSchema = z.strictObject({
-  /** The project the repositories go into. Absent in the setup: then `folder` is where new projects go. */
-  project: z.string().min(1).max(200).optional(),
-  /** The setup's folder for new projects (a path the daemon already knows, shown back to the person), only without `project`. */
-  folder: z.string().min(1).max(4096).optional(),
-  /** The GitHub ids the person ticked (the list's `id`); empty = only the facts for the whole list. */
-  ids: z.array(z.number().int().positive()).max(GIT_COPY_MAX_QUEUED),
-});
+export const GitPlacementRequestSchema = z
+  .strictObject({
+    /** The project the repositories go into. Absent in the setup: then `folder` is where new projects go. */
+    project: z.string().min(1).max(200).optional(),
+    /** The setup's folder for new projects (a path the daemon already knows, shown back to the person), only without `project`. */
+    folder: z.string().min(1).max(4096).optional(),
+    /** The GitHub ids the person ticked (the list's `id`); empty = only the facts for the whole list. */
+    ids: z.array(z.number().int().positive()).max(GIT_COPY_MAX_QUEUED),
+  })
+  .refine(request => (request.project === undefined) !== (request.folder === undefined), {
+    message: 'name the project OR the folder, never both and never none',
+  });
 export type GitPlacementRequest = z.infer<typeof GitPlacementRequestSchema>;
 
 /** Why a ticked repository is not copied; `words` is the sentence. */
@@ -49,7 +58,8 @@ export const GitPlacementSchema = z.strictObject({
   /** The folder the repositories go into: the project's folder, or the setup's folder. */
   base: z.string().max(4096),
   /**
-   * `straight-in`: the project's folder is EMPTY (nothing in it, no hidden entry) and exactly one repository of the project's own name
+   * `straight-in`: the project's folder is EMPTY (nothing in it but our own part folder; a lone .DS_Store counts as empty, a .git never) and exactly
+   * one ticked repository whose name equals the name of the project's FOLDER (not its title), compared as the disk does (capitals too),
    * is ticked, so it lies straight in the folder; `own-folder`: each lies in its own folder inside `base`. Decided here, once more at the move.
    */
   mode: z.enum(['straight-in', 'own-folder']),
@@ -57,10 +67,14 @@ export const GitPlacementSchema = z.strictObject({
   facts: z.strictObject({
     /** Folder names in `base` (compared as the disk does), at most 2,000. */
     taken: z.array(z.string().max(200)).max(2000),
+    /** True when `taken` stopped at 2,000 names: the page then never says "will be <name>" of a name it could not check (the press checks again). */
+    takenMore: z.boolean().optional(),
     /** Ids that belong to the project already. */
     inProject: z.array(z.number().int().positive()).max(2000),
+    inProjectMore: z.boolean().optional(),
     /** owner/name pairs found on this computer (registered projects' repositories). */
     onComputer: z.array(z.strictObject({ owner: GitHubNameSchema, name: GitHubNameSchema })).max(2000),
+    onComputerMore: z.boolean().optional(),
   }),
   /** One row per ticked id, in the order sent. */
   rows: z.array(GitPlacementRowSchema).max(GIT_COPY_MAX_QUEUED),

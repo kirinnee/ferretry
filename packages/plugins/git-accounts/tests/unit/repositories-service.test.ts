@@ -69,7 +69,7 @@ function world(script: Script = {}) {
       if (call.path.startsWith('/search/repositories')) {
         return script.search !== undefined ? script.search(call.path) : answer(200, { total_count: 0, items: [] });
       }
-      const page = Number(/page=([0-9]+)/u.exec(call.path)?.[1] ?? '1');
+      const page = Number(/[&?]page=([0-9]+)/u.exec(call.path)?.[1] ?? '1');
       const all = script.repos ?? [];
       const slice = all.slice((page - 1) * 100, page * 100);
       const more = all.length > page * 100;
@@ -293,6 +293,20 @@ describe('a failure and a broken refresh', () => {
   });
 });
 
+describe('peek', () => {
+  test('answers only what is held: nothing before a read, the list after, nothing after ten minutes; GitHub never asked', async () => {
+    const w = world({ repos: many(2) });
+    expect(w.service.peek(ANNA)).toBeUndefined();
+    expect(w.calls).toEqual([]);
+    await w.service.read(ANNA);
+    const asked = w.calls.length;
+    expect(w.service.peek(ANNA)?.repositories).toHaveLength(2);
+    w.advance(GIT_REPOSITORY_KEEP_MS + 1);
+    expect(w.service.peek(ANNA)).toBeUndefined();
+    expect(w.calls.length).toBe(asked);
+  });
+});
+
 describe('canPush and the older list', () => {
   test("canPush is GitHub's own permissions.push, left out when GitHub does not say", async () => {
     const w = world({
@@ -308,9 +322,9 @@ describe('canPush and the older list', () => {
     const w = world({
       repos: many(100),
       override: call =>
-        broken && /page=1/u.test(call.path)
+        broken && /[&?]page=1$/u.test(call.path)
           ? { status: 200, body: many(100), headers: { link: '<x>; rel="next"' } }
-          : broken && /page=2/u.test(call.path)
+          : broken && /[&?]page=2$/u.test(call.path)
             ? { status: 502, body: {}, headers: {} }
             : undefined,
     });
@@ -511,7 +525,7 @@ describe('rows that two reviewers asked for', () => {
     const all = many(150);
     const w = world({
       override: call => {
-        const page = Number(/page=([0-9]+)/u.exec(call.path)?.[1] ?? '0');
+        const page = Number(/[&?]page=([0-9]+)/u.exec(call.path)?.[1] ?? '0');
         if (page === 1) return { status: 200, body: all.slice(0, 100), headers: { link: '<x>; rel="next"' } };
         if (page === 2) return { status: 200, body: all.slice(99), headers: {} };
         return undefined;

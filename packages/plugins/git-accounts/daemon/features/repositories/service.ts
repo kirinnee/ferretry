@@ -88,6 +88,14 @@ export class RepositoryService {
 
   constructor(private readonly deps: RepositoryDeps) {}
 
+  /**
+   * What is held for the account RIGHT NOW (within its ten minutes, under its current sign-in), or nothing: GitHub is never asked and
+   * nothing is read. For a caller that must not cost a read ("reach" of a folder's repositories uses it first).
+   */
+  peek(id: GitAccountId): GitRepositoryList | undefined {
+    return this.#heldFor(id)?.list;
+  }
+
   /** The held list, or one read from GitHub. */
   async read(id: GitAccountId): Promise<GitRepositoryList> {
     const account = await this.#account(id);

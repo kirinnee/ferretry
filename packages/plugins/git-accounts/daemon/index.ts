@@ -1,4 +1,4 @@
-import { epochMs, milliseconds } from '@ferretry/std';
+import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
   GIT_ACCOUNT_KEYS,
@@ -34,7 +34,7 @@ import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
 import { repositoryRoutes } from './features/repositories/routes.ts';
-import { RepositoryService } from './features/repositories/service.ts';
+import { repositoryService } from './features/repositories/wire.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
@@ -292,15 +292,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         folderExists: async path => (await kernel.paths.checkDirectory(path)).ok,
         log: kernel.log,
       });
-      // The repositories an account may see, held in memory only (a person's routes; never a port, a file or a log).
-      const repositories = new RepositoryService({
-        accounts: {
-          find: async id => await service.find(id),
-          api: async (id, call) => await service.api(id, call),
-          signInEpoch: id => service.signInEpoch(id),
-        },
-        now: () => epochMs(kernel.clock.now()),
-      });
+      const repositories = repositoryService(service, kernel.clock); // the repositories an account may see; memory only
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
