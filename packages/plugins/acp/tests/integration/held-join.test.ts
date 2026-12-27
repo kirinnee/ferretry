@@ -435,3 +435,24 @@ describe('the moment of letting go', () => {
     await stopping;
   });
 });
+
+describe('an answer that was not written is not given', () => {
+  test('the writer refuses an allow: the agent is ended, said in the chat, never left waiting', async () => {
+    const { w, pipes, journals } = await open();
+    pipes.failWriteMatching = /optionId/;
+    const result = await w.runner.start(
+      await w.spec(
+        { prompts: [[{ permission: asking('t1'), proceed: false }, { wait: 5_000 }, { end: 'end_turn' }]] },
+        { permissions: 'allow-once' },
+      ),
+    );
+    if (!result.ok) throw new Error(w.logLines());
+    await w.runner.deliver(result.value.handle, { text: 'go' });
+    await until(async () => !(await pipes.alive(FERRET)));
+    await until(() =>
+      (journals.chat.get(FERRET) ?? []).some(record => record.kind === 'turn' && record.state === 'aborted'),
+    );
+    // The place never moved behind the question that was not answered.
+    expect(journals.steps.every(step => step.run.place >= 0)).toBe(true);
+  });
+});
