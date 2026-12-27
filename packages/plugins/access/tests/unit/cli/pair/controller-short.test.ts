@@ -169,7 +169,7 @@ describe('the short screen prints only the chosen thing and one line about the k
     await h.run();
     expect(h.progress.ending).toBe('fail:The link ran out, nobody used it. For a new one: fy pair --link');
     expect(h.exit.code).toBe(1);
-    const qr = harness(['2'], new ScriptedPairGateway([expired]));
+    const qr = harness(['2'], new ScriptedPairGateway([expired], LIMITED_MINT));
     await qr.run({ limited: true });
     expect(qr.progress.ending).toBe('fail:The QR ran out, nobody used it. For a new one: fy pair --limited --qr');
   });

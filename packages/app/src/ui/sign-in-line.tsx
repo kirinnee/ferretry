@@ -29,7 +29,7 @@ export interface OpenedWindow {
 /** Takes a window now (a press), sent to `url` at once when given. `null`: the browser refused. */
 export type WindowOpener = (url?: string) => OpenedWindow | null;
 
-export const browserWindowOpener: WindowOpener = url => {
+const browserWindowOpener: WindowOpener = url => {
   const taken = globalThis.window?.open(url ?? 'about:blank', '_blank') ?? null;
   if (taken === null) return null;
   // The page the link leads to must not reach back into this one.

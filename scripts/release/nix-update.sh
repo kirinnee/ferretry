@@ -236,10 +236,124 @@ still_stopped() {
   fi
 }
 
+# Large files a person sent and unfinished uploads never go into a copy, so an update needs no room and no time for them:
+# state/ferrets/sessions/*/attachments/large and state/ferrets/sessions/*/uploads. The helpers below, up to `need_space`, are the
+# same word for word in nix-update.sh and update.sh (each file is fetched alone, so they cannot share one).
+plain_dir() {
+  [ -d "$1" ] && [ ! -L "$1" ]
+}
+
+# The folders of folder $1 that stay out, one per line: "large" or "uploads". A link in the place of one, or of a folder above it, is
+# none: it is not followed and not counted.
+apart_folders() {
+  local session
+  plain_dir "$1/state" && plain_dir "$1/state/ferrets" && plain_dir "$1/state/ferrets/sessions" || return 0
+  for session in "$1"/state/ferrets/sessions/*; do
+    plain_dir "${session}" || continue
+    if [ "$2" = large ]; then
+      if plain_dir "${session}/attachments" && plain_dir "${session}/attachments/large"; then printf '%s\n' "${session}/attachments/large"; fi
+    elif plain_dir "${session}/uploads"; then
+      printf '%s\n' "${session}/uploads"
+    fi
+  done
+  return 0
+}
+
+# The kB of folder $1 without them: all of it, less each of them by name (du's own --exclude would match across a slash).
+size_without() {
+  local total="" kind path
+  total="$({ du -sk "$1" 2>/dev/null || true; } | awk 'END { print $1 + 0 }')"
+  total="${total:-0}"
+  for kind in large uploads; do
+    while IFS= read -r path; do
+      [ -n "${path}" ] || continue
+      total=$((total - $({ du -sk "${path}" 2>/dev/null || true; } | awk 'END { print $1 + 0 }')))
+    done < <(apart_folders "$1" "${kind}")
+  done
+  [ "${total}" -ge 0 ] || total=0
+  printf '%s\n' "${total}"
+}
+
+# Said before the copy, and only when there are large files: how many and how big (a file that is not a regular one is not counted).
+say_large() {
+  local count=0 bytes=0 path size
+  read -r count bytes <<<"$({
+    while IFS= read -r path; do
+      [ -n "${path}" ] || continue
+      find "${path}" -type f -printf '%s\n' 2>/dev/null || true
+    done < <(apart_folders "$1" large)
+  } | awk '{ n++; b += $1 } END { print n + 0, b + 0 }')"
+  [ "${count}" -gt 0 ] || return 0
+  size="$(awk -v b="${bytes}" 'BEGIN { if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }')"
+  if [ "${count}" = 1 ]; then
+    echo "📝 1 large file (${size}) is not in the copy. It stays in your Ferretry folder."
+  else
+    echo "📝 ${count} large files (${size}) are not in the copy. They stay in your Ferretry folder."
+  fi
+}
+
+# How many files lie in folder $1, at least one: a folder nobody may read still holds something. A find that fails ends nothing.
+count_files() {
+  local n
+  n="$({ find "$1" -type f 2>/dev/null || true; } | awk 'END { print NR }')"
+  [ "${n}" -ge 1 ] || n=1
+  printf '%s\n' "${n}"
+}
+
+# After the older data stands in place, and before anything starts: the large files go over to it by rename, also from the folder of an
+# earlier way back that was cut off (every folder beside the home that is called -newer- and a date, the newest first). Only for a ferret the older data knows, never through
+# a link, never over a name that is there (that one stays). A move that fails ends nothing: `large_note` then says where files still lie.
+take_large_over() {
+  local folders=() from session there one left
+  large_note=""
+  mapfile -t folders < <(find "$(dirname "${home}")" -maxdepth 1 -type d -name "$(basename "${home}")-newer-*" 2>/dev/null | sort -r || true)
+  plain_dir "${home}/state" && plain_dir "${home}/state/ferrets" && plain_dir "${home}/state/ferrets/sessions" || return 0
+  for from in "${folders[@]}"; do
+    left=0
+    if ! { plain_dir "${from}/state" && plain_dir "${from}/state/ferrets" && plain_dir "${from}/state/ferrets/sessions"; }; then continue; fi
+    for session in "${from}"/state/ferrets/sessions/*; do
+      there="${home}/state/ferrets/sessions/${session##*/}"
+      if ! { plain_dir "${session}" && plain_dir "${session}/attachments" && plain_dir "${session}/attachments/large"; }; then continue; fi
+      plain_dir "${there}" || continue
+      if [ -L "${there}/attachments" ]; then continue; fi
+      if [ ! -e "${there}/attachments" ]; then
+        if ! mkdir -m 700 "${there}/attachments" 2>/dev/null; then
+          left=$((left + $(count_files "${session}/attachments/large")))
+          continue
+        fi
+      fi
+      plain_dir "${there}/attachments" || continue
+      if [ -L "${there}/attachments/large" ]; then continue; fi
+      if [ ! -e "${there}/attachments/large" ]; then
+        # Not there yet: the whole folder in one rename.
+        mv -T "${session}/attachments/large" "${there}/attachments/large" 2>/dev/null ||
+          left=$((left + $(count_files "${session}/attachments/large")))
+        continue
+      fi
+      plain_dir "${there}/attachments/large" || continue
+      for one in "${session}/attachments/large"/*; do
+        plain_dir "${one}" || continue
+        if [ -e "${there}/attachments/large/${one##*/}" ] || [ -L "${there}/attachments/large/${one##*/}" ]; then continue; fi
+        mv -T "${one}" "${there}/attachments/large/${one##*/}" 2>/dev/null ||
+          left=$((left + $(count_files "${one}")))
+      done
+    done
+    if [ "${left}" -gt 0 ]; then
+      if [ "${left}" = 1 ]; then
+        large_note="${large_note}. 1 large file still lies in ${from}"
+      else
+        large_note="${large_note}. ${left} large files still lie in ${from}"
+      fi
+    fi
+  done
+  return 0
+}
+
 # Room for one more copy of $1 beside the folder, and as much again left over: a full disk would stop Ferretry itself.
+# Without the large files and unfinished uploads when the home is copied for an update; the whole of a copy (`whole`) when it is copied back.
 # A file a ferret removes while it is counted makes du complain, and changes nothing.
 need_space() {
-  needed="$({ du -sk "$1" 2>/dev/null || true; } | awk '{ print $1 * 2 }')"
+  needed="$(if [ "${2:-}" = whole ]; then { du -sk "$1" 2>/dev/null || true; } | awk 'END { print $1 + 0 }'; else size_without "$1"; fi | awk '{ print $1 * 2 }')"
   free="$(df -Pk "$(dirname "${home}")" | awk 'NR == 2 { print $4 }')"
   [ "${free}" -gt "${needed}" ] || fail "not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free"
 }
@@ -247,9 +361,11 @@ need_space() {
 # Copy folder $1 to $2, complete and on the disk. tar and not cp: ferrets go on writing, and a file that changes or
 # disappears under tar is its exit 1, while everything that makes a bad copy (a full disk above all) is 2.
 copy_folder() {
+  local omit=()
+  [ "${3:-}" != leave-out ] || omit=(--anchored --no-wildcards-match-slash '--exclude=./state/ferrets/sessions/*/attachments/large' '--exclude=./state/ferrets/sessions/*/uploads')
   mkdir -m 700 "$2"
   set +e
-  tar -C "$1" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
+  tar -C "$1" "${omit[@]}" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
   parts=("${PIPESTATUS[@]}")
   set -e
   if [ "${parts[0]}" -gt 1 ] || [ "${parts[1]}" != 0 ]; then fail "the copy failed"; fi
@@ -265,6 +381,7 @@ update() {
   echo "📝 2. It stops Ferretry for a moment and copies ${home} to ${copy}."
   echo "📝 3. It starts Ferretry again on the new version. Your ferrets go on running."
   echo "📝 4. It deletes nothing. To go back later, run this line again with back at its end instead of update."
+  say_large "${home}"
 
   start_if_off
   # Built BEFORE anything stops: a failing build costs nothing, and the pause is short.
@@ -296,7 +413,7 @@ update() {
   stop_ferretry
   echo "📦 Copying your data"
   said="Your data was not changed. An unfinished copy is at ${copy}.part: you may delete it"
-  copy_folder "${home}" "${copy}.part"
+  copy_folder "${home}" "${copy}.part" leave-out
   still_stopped
   printf '%s\n%s\n' "${generation}" "${held}" >"${copy}.nix-generation"
   mv -T "${copy}.part" "${copy}"
@@ -368,7 +485,7 @@ back() {
   echo "📝 6. It deletes nothing."
   echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
   read -r _ || fail "nobody answered: run it in a terminal"
-  need_space "${copy}"
+  need_space "${copy}" whole
 
   # A whole second copy first, so the folder is missing only between two renames and the copy itself stays.
   said="Nothing was changed. An unused second copy is at ${second}: you may delete it"
@@ -386,13 +503,14 @@ back() {
   mv -T "${home}" "${aside}"
   said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
   mv -T "${second}" "${home}"
+  take_large_over
   sync -f "${home}" || true
   # One that began before the renames may show only now, and it can be the newer version on the older data. The folders stay as
   # they are, it runs in one of them. The copy was not touched, so the next run starts from clean older data.
-  said="The older version and the older data are in place, but another Ferretry was already using them. The copy ${copy} is untouched, and what you did since it is kept in ${aside}"
+  said="The older version and the older data are in place, but another Ferretry was already using them. The copy ${copy} is untouched, and what you did since it is kept in ${aside}${large_note}"
   sleep 3
   if is_running || is_starting; then fail "${meanwhile}"; fi
-  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
+  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one${large_note}"
 }
 
 main "$@"

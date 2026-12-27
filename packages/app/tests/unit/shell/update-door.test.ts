@@ -68,14 +68,36 @@ describe('one press on a machine that is behind', () => {
     world.answer = GONE;
     await look();
     expect(store.view()).toMatchObject({ phase: 'updating', down: true });
-    // The new daemon answers before the script has ended: still updating.
+    // The new daemon answers before the script has ended: still updating, and the words do not go back to "Downloading".
     world.answer = door({ running: true, behind: false, last: null });
     await look();
-    expect(store.view()).toMatchObject({ phase: 'updating', down: false });
+    expect(store.view()).toMatchObject({ phase: 'updating', down: true });
     world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
     await look();
     expect(store.view().phase).toBe('done');
     expect(waiting()).toBe(false);
+  });
+
+  test('a page drawn anew finds the update running: words true at every step, and they never go back to "Downloading"', async () => {
+    const { store, world, look } = page(door({ running: true, behind: true }));
+    await settle();
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: false, down: false });
+    expect(updateNowWords(store.view())).toStartWith('An update is running.');
+    expect(updateNowWords(store.view())).not.toContain('Downloading');
+    world.answer = GONE;
+    await look();
+    expect(updateNowWords(store.view())).toStartWith('Putting the new version in.');
+    world.answer = door({ running: true, behind: false });
+    await look();
+    expect(updateNowWords(store.view())).toStartWith('Putting the new version in.');
+  });
+
+  test('the store that pressed says "Downloading" until the computer goes away', async () => {
+    const { store } = page(door());
+    await settle();
+    await store.press();
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: true });
+    expect(updateNowWords(store.view())).toStartWith('Downloading the new version.');
   });
 
   test('an old report is never taken for the end of this press', async () => {
@@ -201,7 +223,7 @@ describe('one press on a machine that is behind', () => {
   test('the new version is not there yet: no button is active, and the page looks again by itself', async () => {
     const { store, world, look } = page(door({ behind: false }));
     await settle();
-    expect(updateNowWords(store.view())).toStartWith('There is no newer version to take yet.');
+    expect(updateNowWords(store.view())).toStartWith('This computer has the newest version.');
     world.answer = door();
     await look(30_000);
     expect(store.view().door?.behind).toBe(true);

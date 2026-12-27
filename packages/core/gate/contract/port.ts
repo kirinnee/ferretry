@@ -63,7 +63,7 @@ export function describeGrantRefusal(
     return `this daemon cannot say what it is allowed to do with ${noun}, so it is doing nothing with it. Its grant document could not be read as a complete decision — run \`${clientName} config read gate.yaml\` on the host to see and repair it.`;
   // A door that only a device which may do more than read and chat gets through: say so in the words the person reads. (A machine-wide
   // "no" is the operator's, not the device's: it keeps its own words below.)
-  if (demand.grantOnly === true && refusal === 'device-not-granted') return LIMITED_DEVICE_WORDS;
+  if (demand.grantOnly === true && refusal === 'device-not-granted') return demand.limitedWords ?? LIMITED_DEVICE_WORDS;
   if (refusal === 'not-granted')
     return demand.axis === 'use'
       ? `the operator of this machine has not granted the UI the use of ${noun}. Grant it on the host with \`${clientName} daemon config set ${name} --use\`.`

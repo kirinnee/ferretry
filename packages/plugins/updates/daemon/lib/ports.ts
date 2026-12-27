@@ -38,6 +38,8 @@ export interface UpdatePresses {
   read(): Promise<readonly number[] | undefined>;
   /** On the disk when it answers. */
   write(starts: readonly number[]): Promise<void>;
+  /** Takes the place of a file that cannot be read: it is removed, then `starts` are written. Never used for a file that reads. */
+  replaceDamaged(starts: readonly number[]): Promise<void>;
 }
 
 /** Whether installing unasked is on: `config/updates.yaml`, live. */

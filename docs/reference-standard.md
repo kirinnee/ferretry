@@ -77,7 +77,7 @@ rule exists so a model cannot fabricate a destination by writing one.
 | `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
 | `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
 | `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
-| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; not proved yet                                                                                   |
+| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; proved by this chat's own list of stored files                                                   |
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
@@ -101,11 +101,15 @@ The key grammar below is unchanged — a name is already a valid key.
 
 **An attachment is named by the folder and file name the agent was handed it under.** A file sent with a
 message is copied into the ferret's own `attachments/<attachment id>/<name>` folder, and the message lists that
-path, so `%attachment:<attachment id>/<name>` is the last two parts of that path and points at exactly that copy:
-two delivered files both called `report.pdf` are two tokens (`%attachment:att_aa…/report.pdf`,
-`%attachment:att_bb…/report.pdf`), the composer never calls the second "already there", and the agent resolves
-the token by joining it onto the attachments folder. The id is the attachment's own (`att_` and 64 hex digits; the
-grammar takes any run of up to 80 letters, digits, `_` and `-` that starts on a letter or digit). The name is
+path, so `%attachment:<digits>/<name>` names that copy: two delivered files both called `report.pdf` are two tokens
+(`%attachment:aaaaaaaaaa/report.pdf`, `%attachment:bbbbbbbbbb/report.pdf`), the composer never calls the second "already there".
+**The app writes the FIRST 10 DIGITS of the attachment's id** (the id is `att_` and 64 hex digits), because a whole id takes five
+lines in a phone's message box. **One rule reads a token, in the app and in the send (`fileOfToken` in
+`@ferretry/core-mailbox/contract`):** `att_` may stand or not, at least 8 hex digits, and the digits must be the start of the id of
+EXACTLY ONE of this ferret's files whose delivered name is the token's name. None, or two, prove nothing: the token stays as
+written and no path is added. A ferret that writes the whole folder name `att_<64 digits>/<name>` fits the same rule (a whole id
+the complete list lacks is the one case proved gone). The answer keeps the key as asked. The grammar takes any run of up to 80
+letters, digits, `_` and `-` that starts on a letter or digit. The name is
 `deliveredFilename` (`@ferretry/core-mailbox/contract`, one owner for the daemon that writes the copy and the app that
 writes the token): the base name with every character outside letters, digits, `_`, `.` and `-` turned into `-`.
 Unlike a terminal key it may contain dots, because file names do; it starts and ends on a letter, digit or `_` (a
@@ -113,10 +117,19 @@ closing full stop or dash is the sentence's), is at most 128 characters and is c
 name cannot be written that way cannot be pointed at, and the plus on its tile says so instead of inserting it.
 
 The plus on a stored attachment's tile in the chat inserts this token through the shared
-`conversation.add-to-chat` action (`app/composer/attachment-plus.tsx`). **GAP: nothing proves an attachment yet.**
-No resolver reads a session's stored files, so the token stays plain text in a message — the honest intermediate
-state §8 names — and the agent reads it as the name of the file it was handed. Proof, a link and a scroll to the
-tile are the next step and need a stored-files listing the daemon does not serve today.
+`conversation.add-to-chat` action (`app/composer/attachment-plus.tsx`), and so does a row of **Files in this chat**
+(the + menu's list: newest first, find by part of a name; `app/files/chat-files-menu.tsx`). **An attachment is proved by
+the daemon's list of the ferret's stored files** (`GET /v1/ferrets/:ferretId/attachments`, every file the person sent, of any
+size or kind): Conversation gives the `attachment` proof itself (`conversation.reference-proof.attachment`,
+`app/files/attachment-proof.ts`). A proved token draws as a chip with **the file's own name** (the name the person
+gave it, never the delivered one; in the chat a long id never shows: a struck-through token shows the name part of the token), and a press opens the file beside the chat (`app/files/file-viewer-host.tsx`: a
+picture, a clip, a song, a PDF or a text file is loaded first, with its progress, and then shown; every other kind,
+an HTML page included, is offered for Download and never drawn or run). A token whose file the list lacks, or lists as
+not on this computer (a file above 32 MiB the ferret was moved away from, or one that was deleted), is a struck-through
+chip that says "This file is not on this computer"; it is a tombstone only from a read that started after the token was
+named (`listed-proof.ts`). **GAPs:** a file another device sent is listed after the next read (a reload, or the feed coming
+back), not at once; the list has icons and no thumbnails; `@` does not yet complete a file by part of its name (the +
+menu's list does).
 
 ### The attention sigil is `^`, and `!A3` is only an alias
 
@@ -333,7 +346,7 @@ What "proved" means per kind:
 | `project`    | The handle (or an old one) is in **this machine's** project list, read once per machine and shared by every surface; archived links and says so; a deleted or unknown handle stays text; a device that may not read projects learns nothing and sees text |
 | `skill`      | The name is in THIS ferret's own skills catalog (never another ferret's)                                                                                                                                                                                  |
 | `surface`    | THIS ferret's terminal listing (Terminals) or browser status (Browsers) holds that shell or page right now; a settled list that lacks it proves it gone                                                                                                   |
-| `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                                                                                                                                                             |
+| `attachment` | THIS ferret's list of stored files holds that `<id>/<name>`; a settled list that lacks it, or lists it as not on this computer, proves it gone; the chip shows the file's own name (see §2)                                                               |
 
 **A `&task` click opens the task, not a sheet.** The task detail is the Board's own route, so the link
 survives a reload, Back leaves it, and the id is no longer dropped on the way (the Tasks sheet opened

@@ -234,6 +234,37 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     );
   });
 
+  it('says who shares the account when the machine sign-in already has a runtime, with a free name, and sends the second one', async () => {
+    const held: MachineData = {
+      ...NO_LOGINS,
+      runtimes: {
+        ...NO_LOGINS.runtimes,
+        runtimes: [
+          runtime({
+            name: 'antigravity-plain',
+            harness: 'antigravity',
+            credential: { id: 'antigravity', store: 'host', label: "this computer's sign-in", status: 'checking' },
+            profile: 'plain',
+          }),
+        ],
+      },
+    };
+    const { view, calls } = await mountMachine(machine({ tools: tools(true) }), held, { tool: 'antigravity' });
+    const line = view.container.querySelector('[data-add-runtime-shared-account]')?.textContent ?? '';
+    expect(line).toMatch(/^antigravity-plain and .+ will both use this account and share its limits\.$/u);
+    const name = view.container.querySelector<HTMLInputElement>('[data-add-runtime-name]')?.value ?? '';
+    expect(name).toBe('antigravity-2');
+    expect(line).toBe('antigravity-plain and antigravity-2 will both use this account and share its limits.');
+    // It is two rows on one sign-in: nothing to ask, and the change names the same login, not a copy.
+    const sent = await addIt(view, calls);
+    expect(sent).toMatchObject([{ credential: 'antigravity', harness: 'antigravity', create: true }]);
+  });
+
+  it('says nothing of a shared account when the sign-in has no runtime yet, or the login is a key', async () => {
+    const first = await mountMachine(machine({ tools: tools(true) }), NO_LOGINS, { tool: 'antigravity' });
+    expect(first.view.container.querySelector('[data-add-runtime-shared-account]')).toBeNull();
+  });
+
   const OTHER_LOGIN: MachineData = {
     ...NO_LOGINS,
     credentials: credentialsOf(credential({ id: 'deepseek-key', harnesses: ['opencode'], store: 'environment' })),

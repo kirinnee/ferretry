@@ -1493,7 +1493,7 @@ test('a harness that declares a machine sign-in runs a runtime with no login rec
   expect(row?.credential).toEqual({
     id: 'fourth',
     store: 'host',
-    label: 'Signed in on this machine through fourth',
+    label: "this computer's sign-in",
     status: 'checking',
   });
   expect(await machine.start()).toEqual({ allow: true });
@@ -1564,29 +1564,51 @@ test('a machine whose only runtime is on a registered harness is set up, and one
   expect(await setUp({})).toEqual([false, 0]);
 });
 
-test('a machine sign-in harness allows ONE runtime: a second is refused by name, and the first can be changed', async () => {
+test('a machine sign-in harness allows a second and a third runtime on the one sign-in: same login id, nothing copied, the first untouched', async () => {
   const f = await fixture({
     configured: false,
     files: { first: { harness: 'fourth', login: 'fourth', profile: 'plain' } },
     signIn: 'machine',
   });
-  const change = (name: string, create: boolean) => ({
+  const change = (name: string) => ({
     kind: 'runtime.put',
     name,
     credential: 'whatever',
     profile: 'plain',
     harness: 'fourth',
-    create,
+    create: true,
   });
-  const second = await f.proposal(change('second', true));
-  expect(second.status).toBe(409);
-  expect(JSON.stringify(second.body)).toContain('signs in once for the whole machine');
-  expect(JSON.stringify(second.body)).toContain('use runtime first instead');
-  const same = await f.proposal(change('first', false));
-  expect(same.status, JSON.stringify(same.body)).toBe(200);
+  const firstBefore = JSON.stringify(f.kernel.config.collection(RUNTIME_ITEMS as never).get('first'));
+  let asked = 0;
+  f.logins.launchRefusal = async () => {
+    asked += 1;
+    return undefined;
+  };
+  for (const name of ['second', 'third']) {
+    const staged = await f.proposal(change(name));
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+  }
+  const files = f.kernel.config.collection(RUNTIME_ITEMS as never);
+  // Every runtime names the harness's own key as its login: the one sign-in of this computer, counted once, whatever the number of runtimes.
+  for (const name of ['first', 'second', 'third'])
+    expect(files.get(name)).toMatchObject({ harness: 'fourth', login: 'fourth' });
+  expect(JSON.stringify(files.get('first'))).toBe(firstBefore);
+  for (const name of ['first', 'second', 'third']) expect(await f.source?.resolve(name)).toMatchObject({ ok: true });
+  // No login was read or spent for any of them: the sign-in is the computer's own, so nothing of it was copied or asked for.
+  expect(asked).toBe(0);
+  const rows = (await f.host.request('GET', '/v1/runtimes')).json<{
+    runtimes: { name: string; credential: { id: string; store: string; label?: string } }[];
+  }>().runtimes;
+  for (const name of ['first', 'second', 'third'])
+    expect(rows.find(row => row.name === name)?.credential).toMatchObject({
+      id: 'fourth',
+      store: 'host',
+      label: "this computer's sign-in",
+    });
 });
 
-test('two staged creates of a machine sign-in harness cannot both apply: the second is refused when it is applied', async () => {
+test('two staged creates of a machine sign-in harness both apply', async () => {
   const f = await fixture({ configured: false, signIn: 'machine' });
   const stage = async (name: string) => {
     const staged = await f.proposal({
@@ -1603,13 +1625,11 @@ test('two staged creates of a machine sign-in harness cannot both apply: the sec
   const first = await stage('first');
   const second = await stage('second');
   expect((await f.apply(first)).status).toBe(200);
-  const late = await f.apply(second);
-  expect(late.status).toBe(409);
-  expect(JSON.stringify(late.body)).toContain('use runtime first instead');
-  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('second')).toBe(false);
+  expect((await f.apply(second)).status).toBe(200);
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('second')).toBe(true);
 });
 
-test('a hand-written second runtime of a machine sign-in harness is refused where it is read and cannot start', async () => {
+test('a hand-written second runtime of a machine sign-in harness is read and starts, as the first does', async () => {
   const f = await fixture({
     configured: false,
     signIn: 'machine',
@@ -1619,10 +1639,7 @@ test('a hand-written second runtime of a machine sign-in harness is refused wher
     },
   });
   expect(await f.source?.resolve('alpha')).toMatchObject({ ok: true });
-  expect(await f.source?.resolve('beta')).toMatchObject({
-    ok: false,
-    sentence: expect.stringContaining('use runtime alpha instead'),
-  });
+  expect(await f.source?.resolve('beta')).toMatchObject({ ok: true });
 });
 
 test('a runtime added on a login only one registered tool can spend runs that tool, with no harness named', async () => {
