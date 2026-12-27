@@ -157,7 +157,7 @@ describe('the owner closes a topic', () => {
     });
     const [stored] = await rig.store().rows<{ topic_id: number; ask_id: number }>({
       sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ?',
-      params: [Number(item.id.slice(1))],
+      params: [Number(item.slice(1))],
     });
     expect(stored?.topic_id).toBe(stored?.ask_id);
     expect(await stateOf(topic.id)).toBe('archived');
@@ -166,7 +166,7 @@ describe('the owner closes a topic', () => {
       ...meta('board'),
       raiseKey: `k:${crypto.randomUUID()}`,
     });
-    expect(again.id).not.toBe(item.id);
+    expect(again).not.toBe(item);
   });
   test("a part's next word on its own item, and the owner's own write on it, leave the topic shut and are never refused with the sentence", async () => {
     const topic = await made();
@@ -176,10 +176,10 @@ describe('the owner closes a topic', () => {
     });
     tick += 1;
     await topics.closeTopic('host', topic.id, 'done');
-    const read = await topics.readAgenda(item.id as AskId, { existing: false });
+    const read = await topics.readAgenda(item as AskId, { existing: false });
     if (read === undefined) throw new Error('no agenda');
     const next = { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Moved on.' } };
-    const done = await topics.replaceAgenda('board', item.id as AskId, next as never, meta('board'));
+    const done = await topics.replaceAgenda('board', item as AskId, next as never, meta('board'));
     expect(done.changed).toBe(true);
     expect(await stateOf(topic.id)).toBe('archived');
   });
@@ -254,21 +254,21 @@ describe('the five wakers leave a closed topic shut', () => {
       } as never,
       meta('ferret-a'),
     );
-    const asked = await topics.readAgenda(item.id as AskId, { existing: false });
+    const asked = await topics.readAgenda(item as AskId, { existing: false });
     if (asked === undefined) throw new Error('no agenda');
     await topics.answerAgenda(
       'asks',
-      item.id as AskId,
+      item as AskId,
       { etag: asked.etag, reply: { type: 'choice', choice: 'a' } } as never,
       meta('device:phone'),
     );
     await topics.closeTopic('host', topic.id, 'closed it');
-    const read = await topics.readAgenda(item.id as AskId, { existing: false });
+    const read = await topics.readAgenda(item as AskId, { existing: false });
     if (read === undefined) throw new Error('no agenda');
     const words = await refusal(
       topics.replaceAgenda(
         'asks',
-        item.id as AskId,
+        item as AskId,
         {
           etag: read.etag,
           agenda: {
