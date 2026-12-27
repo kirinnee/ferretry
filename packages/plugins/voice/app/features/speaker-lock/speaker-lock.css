@@ -68,7 +68,7 @@
   transform: translateY(calc(var(--gap-sm) - 100%));
 }
 /* The open question moves up by one chip while there is one, so neither covers the other. */
-:has(> .fy-voice-chips .fy-voice-chip) .fy-speaker__over {
+.zz-off {
   bottom: calc(var(--gap-sm) * 2 + 1.5rem);
 }
 .fy-voice-chip {
