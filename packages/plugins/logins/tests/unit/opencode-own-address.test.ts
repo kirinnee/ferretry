@@ -83,7 +83,7 @@ const codexAlone = (baseUrl?: string) => {
 const madeAt = (address?: string) => {
   const preset = presetOf('zai-glm');
   const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset) }) as unknown as Record<string, any>;
-  const file = { ...made, harness: 'claude-code' };
+  const file: Record<string, any> = { ...made, harness: 'claude-code' };
   return address === undefined
     ? file
     : { ...file, claude: { ...file.claude, env: { ...file.claude.env, ANTHROPIC_BASE_URL: address } } };
