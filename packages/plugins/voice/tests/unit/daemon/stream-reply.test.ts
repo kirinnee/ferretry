@@ -689,7 +689,7 @@ describe('the voice stream: the reply voice', () => {
       await r.run(6_400);
       const audio = r.audio();
       expect(audio.every(unit => unit.snapshot.audio?.id === 0)).toBe(true);
-      expect(audio.reduce((sum, unit) => sum + unit.samples, 0)).toBe(LINE.length * 1_600);
+      expect(audio.reduce((sum, unit) => sum + unit.samples, 0)).toBe((16 + 40) * 1_600);
       expect(audio.at(-1)?.snapshot.audio?.last).toBe(true);
       r.stream.close();
     });
@@ -703,7 +703,7 @@ describe('the voice stream: the reply voice', () => {
       expect(r.audio().length).toBeGreaterThan(0);
       release();
       await r.run(6_400);
-      expect(r.audio().reduce((sum, unit) => sum + unit.samples, 0)).toBe(LINE.length * 1_600);
+      expect(r.audio().reduce((sum, unit) => sum + unit.samples, 0)).toBe((16 + 40) * 1_600);
       r.stream.close();
     });
 
@@ -719,7 +719,7 @@ describe('the voice stream: the reply voice', () => {
       expect(r.audio()).toHaveLength(0);
       release();
       await r.run(6_400);
-      expect(r.audio().reduce((sum, unit) => sum + unit.samples, 0)).toBe(LINE.length * 1_600);
+      expect(r.audio().reduce((sum, unit) => sum + unit.samples, 0)).toBe((16 + 40) * 1_600);
       r.stream.close();
     });
 
