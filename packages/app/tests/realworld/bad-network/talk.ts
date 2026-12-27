@@ -86,7 +86,8 @@ export const plantTalk = async (home: string): Promise<void> => {
     'config/logins/talk.yaml',
     `harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: \${secret:${TALK_SECRET}}\n`,
   );
-  await put('config/profiles/plain.yaml', 'contents: []\n');
+  await put('config/instructions/plain.yaml', 'text: Work in the garden folder only.\n');
+  await put('config/profiles/plain.yaml', 'contents:\n  - instructions/plain\n');
   await put('config/runtimes/claude-default.yaml', 'login: talk\nprofile: plain\n');
 };
 
