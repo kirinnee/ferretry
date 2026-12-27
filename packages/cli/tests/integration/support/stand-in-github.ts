@@ -216,7 +216,10 @@ export class StandInGithub {
       return Response.json({ total_count: runs.length, workflow_runs: runs });
     }
     if (rest === '/commits') {
-      const sha = this.sha(url.searchParams.get('sha') ?? 'main') ?? '';
+      const sha = this.sha(url.searchParams.get('sha') ?? 'main');
+      // As GitHub answers before the first push, and for a branch nobody pushed.
+      if (this.#branches().length === 0) return Response.json({ message: 'Git Repository is empty.' }, { status: 409 });
+      if (sha === undefined) return Response.json({ message: 'Not Found' }, { status: 404 });
       return Response.json([{ sha, commit: { message: 'x', committer: { date: this.#at(sha) } } }]);
     }
     const commit = /^\/commits\/([0-9a-f]{40})\/(check-runs|status|statuses)$/u.exec(rest);
