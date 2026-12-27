@@ -70,6 +70,8 @@ interface Options {
   /** Another registered project (the home project, say) holding repository rows. */
   others?: { id: string; name: string; path: string; repos: { path: string; remote: string }[] }[];
   folder?: string;
+  /** Runs inside the account's repository read: after the press first looked at the project, before it links the account. */
+  onRead?: { run?: () => void };
 }
 
 function world(options: Options = {}) {
@@ -136,16 +138,19 @@ function world(options: Options = {}) {
       },
     },
     repositories: {
-      read: async id => ({
-        account: id,
-        login: 'anna',
-        repositories: list,
-        complete: true,
-        limit: 1000,
-        search: false,
-        readAt: '2026-12-27T08:00:00.000Z',
-        organisations: [],
-      }),
+      read: async id => {
+        options.onRead?.run?.();
+        return {
+          account: id,
+          login: 'anna',
+          repositories: list,
+          complete: true,
+          limit: 1000,
+          search: false,
+          readAt: '2026-12-27T08:00:00.000Z',
+          organisations: [],
+        };
+      },
     },
     projects: {
       find: async id => (id === PROJECT ? (project as never) : undefined),
@@ -220,6 +225,12 @@ describe('the placement', () => {
     expect((await world({ folder: '/home/anna/timetable', platform: 'darwin' }).placement([1])).mode).toBe(
       'own-folder',
     );
+  });
+  test('a repository called like a hidden folder or node_modules never gets that name: owner-name, said', async () => {
+    const w = world({ repos: [repo(1, '.github'), repo(2, 'node_modules'), repo(3, '.ssh', 'anna')] });
+    const rows = (await w.placement([1, 2, 3])).rows;
+    expect(rows.map(row => row.folderName)).toEqual(['octo-fake-.github', 'octo-fake-node_modules', 'anna-.ssh']);
+    expect(rows.every(row => row.renamed === true)).toBe(true);
   });
   test('a repository the account cannot see is gone, one with no room is no-room', async () => {
     const w = world({ free: 5 });
@@ -599,6 +610,17 @@ describe('a press', () => {
     expect(done.jobs[0]?.until).toBeDefined();
     expect(done.jobs[0]?.words).not.toContain('organisation');
     expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
+  });
+  test('an account taken off the project while the press waited does not come back: the list is read again before it is written', async () => {
+    const hook: { run?: () => void } = {};
+    const w = world({ accounts: [BEN], onRead: hook });
+    const shown = await w.placement([1]);
+    hook.run = () => {
+      w.project.accounts = [];
+    };
+    await w.service.copy(ANNA, { project: PROJECT, ids: [1], placement: shown }, w.outside);
+    await w.settled();
+    expect(w.linked).toEqual([[ANNA]]);
   });
   test('"still linked" is not said once the project no longer lists the account', async () => {
     const w = world({ githubStatus: { 1: { status: 404 } } });

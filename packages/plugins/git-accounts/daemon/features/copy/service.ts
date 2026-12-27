@@ -309,7 +309,9 @@ export class CopyService {
 
   /** Appends the account to the project's accounts (the first stays first; a project with none gets it as its first). */
   async #link(account: GitAccount, project: ProjectInfo): Promise<boolean> {
-    const have = project.accounts ?? [];
+    // The list is read AGAIN right before it is written: the project read at the start of the press is minutes old, and an account taken off meanwhile must not come back.
+    const current = (await this.deps.projects.find(project.id).catch(() => undefined)) ?? project;
+    const have = current.accounts ?? [];
     if (have.includes(account.id)) return false;
     const set = await this.deps.projects.setAccounts(project.id, [...have, account.id]);
     if (!set.ok)
