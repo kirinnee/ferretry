@@ -31,7 +31,10 @@ function ProjectDetailView({
   projects,
   onNavigate,
   onBack,
+  wait,
 }: {
+  /** The pauses of the copy follow and the list's search (a test hands its own; the program's is a real timer). */
+  readonly wait?: (ms: number) => Promise<void>;
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
@@ -123,6 +126,7 @@ function ProjectDetailView({
           client={client}
           daemon={daemon}
           project={project}
+          wait={wait}
           onChanged={onAccountsSaved}
           onWorking={working => {
             setCopying(working);
@@ -180,10 +184,13 @@ export function ProjectDetailPage({
   client,
   daemon,
   projectId,
+  wait,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly projectId: string;
+  /** Only a test hands one: the pauses of the repository copy (the program's is a real timer). */
+  readonly wait?: (ms: number) => Promise<void>;
 }) {
   const store = projectsStoreFor(client);
   const { navigate, back } = useRouter();
@@ -215,6 +222,7 @@ export function ProjectDetailPage({
       projects={projects.projects}
       onNavigate={navigate}
       onBack={back}
+      wait={wait}
     />
   );
 }

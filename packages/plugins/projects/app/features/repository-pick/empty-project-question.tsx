@@ -23,7 +23,9 @@ export function EmptyProjectQuestion({
   onWorking,
   onPasteLink,
   resume,
+  wait,
 }: {
+  readonly wait?: (ms: number) => Promise<void>;
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
@@ -87,6 +89,7 @@ export function EmptyProjectQuestion({
         initiallyOpen={!hasRepository}
         resume={resume}
         onWorking={track}
+        wait={wait}
         onPasteLink={onPasteLink}
       />
     </section>
