@@ -45,6 +45,9 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
     skip: 'the route records git-account.added itself, once, with the account id after the token is stored; a refusal files nothing',
   },
   backupRead: { skip: 'a read of owner names, switches and project names; no token, no file content' },
+  repositories: {
+    skip: "a read of the repositories an account may see: names, owners and flags in the answer only, no token; a private repository's name is never written to a record",
+  },
   ghRun: {
     skip: 'the service records git-account.gh.run itself, once per run, with the exit code the route cannot know first',
   },
@@ -53,6 +56,11 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
 /** A key route answers a public key and its fingerprint; the private half is never in a body, a header or a log. */
 export const GIT_ACCOUNT_KEY_GUARD = {
   none: 'a public key line, its fingerprint and which registrations exist; never the private half of a key',
+} as const satisfies GuardDeclaration;
+
+/** The repository list answers names, owners, flags, sizes and sentences; never a token, and nothing is kept past ten minutes of memory. */
+export const GIT_ACCOUNT_REPOSITORY_GUARD = {
+  none: 'repository names, owners, flags and sizes of one account for a person; never a token, a key or a file; held in memory only',
 } as const satisfies GuardDeclaration;
 
 export const GIT_ACCOUNT_GUARD = {
