@@ -137,8 +137,18 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
 - **Words that quote a part are a question** (that is what "Ask about this" writes): Send sends them as a message and the item stays open, also where Send is
   otherwise the answer. "It is my answer" beside the box says otherwise.
-- An answer is words only: with a file or a place in the box the page says so and sends nothing. An agenda round's pick carries no
-  words either: with words in the box the page says so and offers "pick without them".
+- **One send takes everything** (the owner, 2026-12-26: "we can always answer the form AND type in the composer. when sending, it should include the forms answer + the composer
+  answer. the ferret will decide what to do"). Whatever is pressed on what a ferret asked, the answer carries the pick or the fields, the words in the message box and what is attached.
+  A file goes as its `%attachment:` token and the send hands the file itself over with it, in the same message (`composer/answer-extras.ts` of Conversation, `withNamedFiles` of Mailbox); one that is
+  still uploading holds the press and says so. Words alone stay words: never a pick, never an answered form.
+- **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
+  field is filled, with an empty box too, and asleep with nothing at all. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
+  while there is nothing to send with it. Where no message box can take the answer (a stopped ferret, an item of the machine) the form draws its own Send.
+- What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
+- **What was typed and never sent comes back in the next round** (the owner: "why do we need to quote that? the ferret should always rewrite the whole agenda"; `lib/carry-words.ts`). A field with the
+  same id and kind holds it again, else the one field with the very same label and kind, with a quiet "from before"; a text also when the question's words changed, a pick only under the same question
+  and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out. Never beside a choice: its yes
+  may allow something, and words beside such a yes make it none; there they wait for the next round that is no choice. The device forgets them only once the box holds them.
 - With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
   secret has no message box beside it**: a password typed there would go to the ferret as a message.
 

@@ -805,10 +805,11 @@ export function AskPage({
     void give('form', made.body, said, { sent: 'form' });
     return undefined;
   };
-  // What he typed for an earlier round and never sent stands in the open one again, before its form is first drawn.
+  // What he typed for an earlier round and never sent stands in this one again, before its form is first drawn; on a closed item it is among the
+  // words that were not sent (`UnsentWords`).
   const readyNow = round.kind === 'ready' && agenda ? round.round : undefined;
   const roundKey = readyNow === undefined ? undefined : `${readyNow.id}#${currentRound(readyNow)}`;
-  if (readyNow !== undefined && roundIsOpen(readyNow) && subject?.state === 'open' && brought.current !== roundKey) {
+  if (readyNow !== undefined && brought.current !== roundKey) {
     brought.current = roundKey;
     bringForward({ owner: runtime.store, daemon, read: readyNow, page: itemPageOf(readyNow), wordsOf: sectionWords });
   }

@@ -33,7 +33,7 @@ const takenIn = (read: AgendaRound, round: number): Readonly<Record<string, unkn
 };
 
 /**
- * Brings what the earlier rounds of an OPEN item still hold into the open round, once, before its form is first drawn. Safe to call again: the
+ * Brings what the earlier rounds of an item still hold into its last one, once, before its form is first drawn. Safe to call again: the
  * earlier entries are gone then.
  */
 export const bringForward = (input: {
