@@ -20,6 +20,7 @@ import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { MergeHold, PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
+  ghRows,
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
   type GhRunAnswer,
@@ -30,13 +31,16 @@ import {
   type MergeConsentSource,
   type GitRunResult,
 } from '../../../contract/index.ts';
-import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
 import { remoteRepository } from '../../../contract/repository.ts';
 import { ghWriteRefusal } from '../push-check/gh-write.ts';
 import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
-import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import { branchPull, type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import { projectWriteRefusal } from '../push-check/policy.ts';
+import { updateBranch } from './branch-update.ts';
 
 const PLAIN_RUN_MS = 120_000;
 /** The seam clamps a run to 5 minutes; a followed workflow gets all of it. */
@@ -47,8 +51,17 @@ const MAX_REFUSAL_LENGTH = 1_000;
 
 const NO_PROJECT =
   "This folder is in no project linked to a GitHub account, so Ferretry's gh has no account here. Link one on the project page.";
+/** The folder is in no repository and its project has several: they are named, so the next command is right. */
+const whichRepository = (repositories: string): string =>
+  `This folder is in no repository, and its project has more than one: ${repositories}. Go into one (\`cd\`), or name it with -R OWNER/NAME.`;
+/** And they do not all have the same account: only the repository itself says which. */
+const whichAccount = (repositories: string): string =>
+  `This folder is in no repository, and its project's do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
+
+const HOLDS_SECRET =
+  'Refused: this text holds a value your Vault keeps secret. Take it out: GitHub shows a text to everybody who can read it.';
 
 /** Who is calling: a ferret (with the one folder it may work in) or a person. */
 export interface GhCaller {
@@ -72,6 +85,8 @@ export interface GhRunnerDeps {
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** Whether a text holds a value the Vault keeps: a ferret never sends one to GitHub. */
+  readonly holdsSecret?: (text: string) => Promise<boolean>;
   /**
    * `PullsPort.mergeOrder` (#3576): what the board's merge gate holds this pull request for (task waits and the project's repo
    * order), typed so no hold, a hold and an unreadable gate are three answers. Rejects when Board cannot be read, which is an
@@ -148,12 +163,23 @@ export class GhRunner {
     const projects = await this.deps.projects();
     const exists = (id: string) => accounts.some(account => account.id === id);
     const home = await this.deps.home?.();
-    const found = await accountForFolder(cwd, projects, exists, this.deps.commonDirectory, home);
-    if (own !== undefined) {
-      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another.
-      const mine = await accountForFolder(plain(own), projects, exists, this.deps.commonDirectory, home);
-      if (mine?.project !== found?.project || mine?.account !== found?.account)
-        return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+    const at = (folder: string) => decideAccountForFolder(folder, projects, exists, this.deps.commonDirectory, home);
+    const here = await at(cwd);
+    if (here !== undefined && 'several' in here)
+      return refused(whichAccount(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
+    const found = here !== undefined && 'account' in here ? here : undefined;
+    if (own !== undefined && plain(own) !== cwd) {
+      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another. In no
+      // repository, and with several accounts, it was handed none: there the repository it is run in says which,
+      // inside its own project.
+      const mine = await at(plain(own));
+      const unsaid = mine !== undefined && 'several' in mine ? mine.several : undefined;
+      const same =
+        unsaid !== undefined
+          ? unsaid.id === found?.project
+          : (mine !== undefined && 'account' in mine ? mine.project : undefined) === found?.project &&
+            (mine !== undefined && 'account' in mine ? mine.account : undefined) === found?.account;
+      if (!same) return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
     }
     const chosen = request.account === undefined ? undefined : pick(accounts, request.account);
     if (request.account !== undefined && chosen === undefined)
@@ -170,20 +196,30 @@ export class GhRunner {
     let argv = verdict.argv;
     if (repo !== undefined && argv[0] === 'api') argv = fillPlaceholders(argv, repo);
     if (verdict.repoCommand && !namesRepository(argv)) {
-      if (repo === undefined) return refused(NO_REPOSITORY, { account: account.id });
+      if (repo === undefined)
+        return refused(
+          found?.below === undefined
+            ? NO_REPOSITORY
+            : whichRepository(repositoriesBelow(found.below, accounts)).slice(0, MAX_REFUSAL_LENGTH),
+          { account: account.id },
+        );
       argv = withRepository(argv, repo);
     }
-    const writeRefused =
-      caller.ferret === undefined
-        ? undefined
-        : ghWriteRefusal(
-            argv,
-            repo,
-            projects.find(each => each.id === found?.project),
-            account,
-            accounts,
-          );
-    if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
+    const project = projects.find(each => each.id === found?.project);
+    if (caller.ferret !== undefined) {
+      const writeRefused = ghWriteRefusal(argv, repo, project, account, accounts);
+      if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
+      if ((await this.deps.holdsSecret?.(argv.join('\n'))) === true)
+        return refused(HOLDS_SECRET, { account: account.id });
+      if (project !== undefined && ghRows(argv)?.includes('branch') === true) {
+        const update = await updateBranch(argv, repo, {
+          read: path => this.deps.accounts.api(account.id, { method: 'GET', path }),
+          refusal: target => projectWriteRefusal(target, project, account, accounts),
+        });
+        if ('refused' in update) return refused(update.refused, { account: account.id });
+        argv = update.argv;
+      }
+    }
 
     // A ferret's merge needs consent, found in one place and named in the record (owner, Q4).
     let consent: MergeConsentSource | undefined;
@@ -555,10 +591,3 @@ const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
 const BY_NUMBER =
   'Name the pull request by its number or its address so Ferretry knows exactly which one: `gh pr merge 12`.';
-
-/** The pull request of a branch, when exactly one is open. */
-const branchPull = (body: unknown): number | undefined => {
-  const rows = Array.isArray(body) ? (body as { number?: unknown }[]) : [];
-  const only = rows.length === 1 ? rows[0]?.number : undefined;
-  return typeof only === 'number' && Number.isSafeInteger(only) && only > 0 ? only : undefined;
-};
