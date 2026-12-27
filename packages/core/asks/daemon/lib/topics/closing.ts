@@ -32,23 +32,26 @@ export interface ClosedFact {
   readonly at: string;
 }
 
-/** The fact in a stored `content_json` text, or `undefined` (a row without one, a broken text, a wrong shape). */
+/**
+ * The fact in the text the query above returns (`{"closed": …}`, always valid JSON because SQLite made it), or `undefined`: a row with no
+ * fact (`closed` is null) or one of a wrong shape counts as no fact at all.
+ */
 function closedFactOf(contentJson: string | null | undefined): ClosedFact | undefined {
-  if (contentJson === null || contentJson === undefined) return undefined;
-  try {
-    const found = (JSON.parse(contentJson) as { closed?: Partial<ClosedFact> }).closed;
-    if (found === undefined || typeof found.v !== 'number' || typeof found.at !== 'string') return undefined;
-    if (found.by !== 'owner' && found.by !== 'ferret') return undefined;
-    return {
-      v: found.v,
-      by: found.by,
-      name: typeof found.name === 'string' ? found.name : found.by === 'owner' ? 'the owner' : 'its ferret',
-      at: found.at,
-      ...(typeof found.why === 'string' && found.why !== '' ? { why: found.why } : {}),
-    };
-  } catch {
-    return undefined;
-  }
+  const found = (JSON.parse(contentJson ?? '{}') as { closed?: Partial<ClosedFact> | null }).closed;
+  const shaped =
+    found !== undefined &&
+    found !== null &&
+    typeof found.v === 'number' &&
+    typeof found.at === 'string' &&
+    (found.by === 'owner' || found.by === 'ferret');
+  if (!shaped) return undefined;
+  return {
+    v: found.v as number,
+    by: found.by as 'owner' | 'ferret',
+    name: typeof found.name === 'string' ? found.name : found.by === 'owner' ? 'the owner' : 'its ferret',
+    at: found.at as string,
+    ...(typeof found.why === 'string' && found.why !== '' ? { why: found.why } : {}),
+  };
 }
 
 /** The newest version row's content: where the fact lives. */

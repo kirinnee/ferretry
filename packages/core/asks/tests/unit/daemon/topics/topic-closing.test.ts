@@ -107,6 +107,24 @@ describe('the owner closes a topic', () => {
     expect(await stateOf(topic.id)).toBe('archived');
     expect(await topics.closeTopic('host', topic.id, 'again')).toEqual({ closed: false });
   });
+  test('a fact of a wrong shape is no fact: the topic is not shut by it', async () => {
+    const topic = await made();
+    const id = Number(topic.id.slice(1));
+    await topics.closeTopic('host', topic.id, 'why');
+    // The fact as a hand or another build may have left it: no `by`, then a name only, then a plain null.
+    for (const wrong of ['{"v":1}', '{"v":1,"at":"x","by":"nobody"}', 'null']) {
+      await raw(
+        "UPDATE ask_versions SET content_json = json_set(content_json, '$.closed', json(?)) WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+        [wrong, id, id],
+      );
+      const words = await topics.createAgenda('asks', agenda(topic.id), meta('ferret-a')).then(
+        () => 'written',
+        failure => (failure as Error).message,
+      );
+      expect(words, `${wrong} is no fact`).not.toContain('closed #T');
+      await raw("UPDATE asks SET state = 'archived' WHERE id = ?", [id]);
+    }
+  });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
