@@ -196,6 +196,23 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
     });
   });
 
+  test('a listing that left something out says so: a pipe is not named, and a folder of files alone says nothing', async () => {
+    const { root } = await tree('list-omitted');
+    await withPin(pinner(), root, async pinned => {
+      const listed = async (rel: string) => {
+        const directory = await pinned.open(rel, { wantDirectory: true });
+        const listing = await directory.list(50);
+        await directory.close();
+        return listing;
+      };
+      const src = await listed('src');
+      expect(src.entries.map(entry => entry.name)).not.toContain('pipe');
+      expect(src.omitted).toBe(true);
+      expect(src.truncated).toBe(false);
+      expect(await listed('src/nested')).not.toHaveProperty('omitted');
+    });
+  });
+
   test('a folder of nothing but fifos still stops when the budget runs out, instead of being walked to its end', async () => {
     const { root } = await tree('list-fifos');
     await mkdir(path.join(root, 'pipes'));
