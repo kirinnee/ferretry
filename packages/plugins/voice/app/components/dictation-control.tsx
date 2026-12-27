@@ -94,6 +94,8 @@ export interface DictationControlProps {
   readonly api?: Pick<IFyApiClient, 'history'>;
   /** The conversation this page already shows, oldest first; read instead of fetching history when given. */
   readonly readConversation?: () => readonly string[];
+  /** The host's own way to keep words for the box that began a take when that box goes away mid-take (`ComposerDraftBinding.keepWords`). */
+  readonly keepWords?: (words: string) => void;
   /**
    * The live draft. Passed straight to the hook, which reads it at INSERT time
    * so text typed during the flow is preserved and the transcript lands at the
@@ -252,6 +254,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     ...(props.sessionId === undefined ? {} : { sessionId: props.sessionId }),
     ...(props.api === undefined ? {} : { api: props.api }),
     ...(props.readConversation === undefined ? {} : { readConversation: props.readConversation }),
+    ...(props.keepWords === undefined ? {} : { keepWords: props.keepWords }),
     draft,
     ...(props.selectionRef === undefined ? {} : { selectionRef: props.selectionRef }),
     settings,

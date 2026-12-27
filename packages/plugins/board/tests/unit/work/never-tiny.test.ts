@@ -409,6 +409,43 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     );
   });
 
+  test('what he wrote beside "Build it" is read too: at the triage, for no loop, and on a topic that goes on by itself', async () => {
+    const typo = wish({ title: 'Say tomatoes', ask: { text: 'It says tomatos. Please fix it.', source: 'owner' } });
+    const says = (text: string | Error) => async () => {
+      if (text instanceof Error) throw text;
+      return text;
+    };
+    const tiny = { triage: triage({ size: 'tiny', risk: low }), loop: no };
+    const on = (beside: () => Promise<string>, task = typo, loops = new MemoryLoopDecisions('on')) =>
+      workWorld([task], { beside, loops, topics: { A7: { autonomy: 'own', pinned: [] } } });
+
+    const world = on(says('and delete the old accounts'));
+    await expect(world.work.triage(F8, tiny, LEAD)).rejects.toThrow(
+      '&F8 is about deleting something ("delete the old accounts"), which always gets a plan first and a second look',
+    );
+    expect(world.store.cards.get(F8)?.work.triage).toBeUndefined();
+    const careful = { triage: triage({ size: 'small', risk: medium }) };
+    await expect(world.work.triage(F8, { ...careful, loop: no }, LEAD)).rejects.toThrow('always gets a second look');
+
+    // Harmless words, or none that can be read: as small as its ferret says.
+    for (const beside of [says('and bold, please'), says(new Error('Asks is down'))]) {
+      const small = on(beside);
+      await small.work.triage(F8, tiny, LEAD);
+      expect(small.store.cards.get(F8)?.work.stage).toBe('work');
+    }
+
+    // A ferret's idea goes on without him on such a topic, but not with this beside his press.
+    const topic = { ferret: 'lead', id: 'A7' };
+    const work = { kind: 'make', stage: 'spec', topic, triage: triage({ risk: medium }) } as const;
+    const markdown = PLAN_SECTIONS.map(
+      name => `## ${name}\n${name === 'Decisions' ? '- It says tomatoes (owner)' : 'It says tomatoes.'}\n`,
+    ).join('\n');
+    const asked = on(says('and delete the old accounts'), wish({ ...typo, askedBy: 'agent', work }));
+    expect((await asked.spec.write(F8, { markdown }, LEAD)).approval).toMatchObject({ approver: 'owner' });
+    const alone = on(says('and bold, please'), wish({ ...typo, askedBy: 'agent', work }));
+    expect((await alone.spec.write(F8, { markdown }, LEAD)).approval.approver).toBe('none');
+  });
+
   test('a harmless wish stays tiny, and so does a question', async () => {
     const typo = wish({ title: 'Say tomatoes', ask: { text: 'It says tomatos. Please fix it.', source: 'owner' } });
     expect((await triaged({ size: 'tiny', risk: low }, no, typo)).stored?.work.stage).toBe('work');
