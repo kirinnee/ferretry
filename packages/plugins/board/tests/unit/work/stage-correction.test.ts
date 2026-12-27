@@ -454,7 +454,10 @@ describe('what a step back leaves behind', () => {
     await parked.say('spec');
     expect(parked.items()).toBe(2);
 
-    const answer = await asked({ kind: 'find-out', triage: triage({ kind: 'find-out' }) });
+    // One whose plan is the owner's to say yes to.
+    const risk = { level: 'medium' as const, tags: ['hard-to-undo' as const] };
+    const answer = await asked({ kind: 'find-out', triage: triage({ kind: 'find-out', risk }) });
+    expect(answer.items()).toBe(1);
     await answer.say('done');
     await answer.say('spec');
     expect(answer.items()).toBe(2);
