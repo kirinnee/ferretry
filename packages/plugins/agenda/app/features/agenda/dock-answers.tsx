@@ -12,9 +12,6 @@ import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../../shell.ts';
 import type { AskChoice } from './ask-need.tsx';
 
-/** How many answers still stand side by side over the box. */
-export const MOST_IN_DOCK = 3;
-
 export interface DockAnswersProps {
   readonly choices: readonly AskChoice[];
   readonly pressed: string | null;
