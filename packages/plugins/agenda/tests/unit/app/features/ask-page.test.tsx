@@ -875,7 +875,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       'approve',
     );
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
-      'Approve starts the work when you say yes.',
+      'Because approve starts the work when you say yes.',
     );
     const then = root.querySelector('[data-agenda-after]') as HTMLElement;
     expect(then.textContent).toContain('Not now parks it');
