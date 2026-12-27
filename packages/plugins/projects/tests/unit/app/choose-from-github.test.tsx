@@ -776,4 +776,35 @@ describe('Choose from GitHub', () => {
     expect(lost.container.textContent).not.toContain('not running any more');
     await lost.unmount();
   });
+
+  it('a project whose folder is itself a repository shows one line in the place of the list and the button', async () => {
+    const itselfProject = ProjectInfoSchema.parse({ ...PROJECT, repos: [{ path: '.' }] });
+    const own = ProjectInfoSchema.parse({ ...PROJECT, repos: [{ path: 'harbour' }] });
+    const one = await mount(
+      <ChooseFromGithub
+        client={scripted({ [ACCOUNTS]: [] })}
+        daemon="workstation"
+        project={itselfProject}
+        onCloned={() => undefined}
+        initiallyOpen
+      />,
+    );
+    expect(one.container.querySelector('[data-project-is-repository]')?.textContent).toContain(
+      'This project is itself a repository.',
+    );
+    expect(one.container.querySelector('[data-project-choose-github]')).toBeNull();
+    expect(one.container.querySelector('[data-project-choose-open]')).toBeNull();
+    await one.unmount();
+    const two = await mount(
+      <ChooseFromGithub
+        client={scripted({ [ACCOUNTS]: [] })}
+        daemon="workstation"
+        project={own}
+        onCloned={() => undefined}
+      />,
+    );
+    expect(two.container.querySelector('[data-project-choose-github]')).not.toBeNull();
+    expect(two.container.querySelector('[data-project-is-repository]')).toBeNull();
+    await two.unmount();
+  });
 });

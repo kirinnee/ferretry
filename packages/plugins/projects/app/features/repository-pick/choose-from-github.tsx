@@ -429,6 +429,21 @@ export function ChooseFromGithub({
       </div>
     );
 
+  // A project whose folder is itself a repository takes no further one into it: the line stands where the list or the button would.
+  const isRepository = (project.repos ?? []).some(repo => repo.path === '.');
+  const itself = (
+    <p className="m-0 text-ui text-muted" data-project-is-repository="">
+      This project is itself a repository. For another one, make a project of its own, or add its folder under Repos in
+      this project's settings.
+    </p>
+  );
+  if (isRepository)
+    return (
+      <div className="grid gap-sm">
+        {copiesView}
+        {itself}
+      </div>
+    );
   if (!open)
     return (
       <div className="grid gap-sm">
