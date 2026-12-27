@@ -48,7 +48,11 @@ const draw = async (world: ReturnType<typeof topicWorld>, props: Partial<Paramet
 
 const buttons = (root: HTMLElement, id: string): string[] =>
   [...(root.querySelector(`[data-agenda="${id}"]`) as HTMLElement).querySelectorAll('button')].map(
-    each => each.textContent ?? '',
+    each =>
+      each.getAttribute('aria-label') ??
+      each.querySelector('.fy-topic__answer-label')?.textContent ??
+      each.textContent ??
+      '',
   );
 
 const moved = async (world: ReturnType<typeof topicWorld>): Promise<void> => {
@@ -62,11 +66,11 @@ describe('the controls are the agenda’s CURRENT round', () => {
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2) };
     const root = await draw(world, { tab: 'decisions' });
-    expect(buttons(root, 'A2')).toEqual(['Yes', 'No', 'Later']);
+    expect(buttons(root, 'A2')).toEqual(['Later', 'Yes', 'No']);
     world.topic = topicRead({ agendas: [summary(2, { action: 'got-it' })], updatedAt: LATER });
     world.agendas = { A2: openAgenda(2, { etag: 'etag-2b', action: { type: 'got-it' } }) };
     await moved(world);
-    expect(buttons(root, 'A2')).toEqual(['Got it', 'Later']);
+    expect(buttons(root, 'A2')).toEqual(['Later', 'Got it']);
     await click(root, { text: 'Got it' });
     expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.init).toMatchObject({
       body: { etag: 'etag-2b', reply: { type: 'got-it' } },
@@ -104,7 +108,7 @@ describe('the controls are the agenda’s CURRENT round', () => {
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2) };
     const root = await draw(world, { tab: 'decisions' });
-    await click(root, { text: 'Yes' });
+    await click(root, '.fy-topic__answers [data-recommended]');
     expect(root.querySelector('[data-agenda="A2"] [role="status"]')?.textContent).toBe('Sent.');
     expect([...root.querySelectorAll<HTMLButtonElement>('[data-agenda="A2"] button')].every(b => b.disabled)).toBe(
       true,
@@ -139,8 +143,8 @@ describe('an old ask is answered where it always was', () => {
       '/agenda/ferret-7/A1',
     );
     expect(root.querySelector('[data-agenda="A1"] [data-why]')).toBeNull();
-    expect(buttons(root, 'A2')).toEqual(['Yes', 'No', 'Later']);
-    await click(root, { text: 'Yes' });
+    expect(buttons(root, 'A2')).toEqual(['Later', 'Yes', 'No']);
+    await click(root, '.fy-topic__answers [data-recommended]');
     expect(world.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer').map(each => each.init)).toEqual([
       expect.objectContaining({ params: { id: 'A2' } }),
     ]);
