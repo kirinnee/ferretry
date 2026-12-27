@@ -9,6 +9,8 @@
  * - A look that finds nothing is repeated after {@link LOOK_AGAIN_MS}: 30 s, 2 min, then every 10 min.
  * - A better way that FELL is not tried again before {@link FELL_AGAIN_MS}: 30 s the first time, then half an hour, so a
  *   line that lets WebRTC die every two minutes does not swing the page.
+ * - A better way whose answers BECOME slow is left while it still carries ({@link SLOW_ANSWER_MS}), and counts as one that fell:
+ *   a browser ends WebRTC on a line that needs seconds, and a new relay connection then takes minutes to stand.
  * - Both counts start over once the better way carried for {@link CARRIED_MS}, and on another network, but for a network
  *   that wobbles at most once a minute ({@link ANEW_EVERY_MS}).
  */
@@ -19,6 +21,10 @@ export const LOOK_AGAIN_MS: readonly [number, ...number[]] = [30_000, 120_000, 6
 export const FELL_AGAIN_MS: readonly [number, ...number[]] = [30_000, 1_800_000];
 /** A better way that carried this long was a good one: its end is counted as the first again. */
 export const CARRIED_MS = 600_000;
+/** An answer that takes longer than this is a slow one. Twice the most a way may need to be moved to, so nothing swings between the two. */
+export const SLOW_ANSWER_MS = 2_000;
+/** Slow answers this far apart, with no quick one between them, are the line and not one late packet: a ping goes out every 5 s. */
+export const SLOW_AGAIN_MS = 4_000;
 /** Another network starts the counts over at most this often. */
 export const ANEW_EVERY_MS = 60_000;
 /**
@@ -45,6 +51,8 @@ export interface AscentDependencies {
   readonly look: (daemonId: string, signal: AbortSignal) => Promise<LookOutcome>;
   /** A better way answered: the page's sessions go there now. */
   readonly move: (daemonId: string, to: 'webrtc' | 'tunnel') => void;
+  /** WebRTC still carries and has become too slow to stay on: the page's sessions go back to where they came from. */
+  readonly leave: (daemonId: string) => void;
 }
 
 interface Climb {
@@ -52,6 +60,8 @@ interface Climb {
   /** When it moved up, while it is on what it moved to as far as anybody knows. */
   movedAt?: number | undefined;
   onWebRtc: boolean;
+  /** When the first of the slow answers since the last quick one came. */
+  slowSince?: number | undefined;
   empty: number;
   falls: number;
   notBefore: number;
@@ -147,8 +157,22 @@ export class Ascent {
     if (now - (climb.movedAt ?? now) >= CARRIED_MS) climb.falls = 0;
     climb.movedAt = undefined;
     climb.onWebRtc = false;
+    climb.slowSince = undefined;
     climb.notBefore = now + step(FELL_AGAIN_MS, climb.falls);
     climb.falls += 1;
+  }
+
+  /** A ping over WebRTC was answered after `ms`: a line that stays slow is left before the browser ends it. */
+  answered(daemonId: string, ms: number): void {
+    const climb = this.#climbs.get(daemonId);
+    if (climb?.onWebRtc !== true) return;
+    const now = this.deps.now();
+    if (ms <= SLOW_ANSWER_MS) climb.slowSince = undefined;
+    else if (climb.slowSince === undefined) climb.slowSince = now;
+    else if (now - climb.slowSince >= SLOW_AGAIN_MS) {
+      this.#ended(climb);
+      this.deps.leave(daemonId);
+    }
   }
 
   /** WebRTC does not carry any more. */

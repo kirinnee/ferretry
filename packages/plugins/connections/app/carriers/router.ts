@@ -676,6 +676,7 @@ export class CarrierRouter {
       wanted: daemonId => this.#wantsBetter(daemonId),
       look: (daemonId, signal) => this.#lookForBetter(daemonId, signal),
       move: (daemonId, to) => this.#moveUp(daemonId, to),
+      leave: daemonId => this.#moveBack(daemonId),
     });
     this.#labelled = deps.hostedRelay().then(
       url => {
@@ -880,7 +881,8 @@ export class CarrierRouter {
       throw new Error(overWebRtc === undefined ? WEBRTC_SILENT : WEBRTC_SLOWER);
     } catch (error) {
       if (signal.aborted) return 'nothing';
-      dialer.release(daemonId);
+      // A terminal or a call may still be on the connection this page left for being slow: it ends with the last of them.
+      if (!this.#carriedByWebRtc(daemonId)) dialer.release(daemonId);
       this.#sayWhyNot(daemonId, error instanceof Error ? error.message : String(error));
       return 'nothing';
     }
@@ -956,6 +958,26 @@ export class CarrierRouter {
     }
     this.#tellRelayed(daemonId, entry);
     this.deps.after(STRAGGLERS_MS, () => this.#tellRelayed(daemonId, entry));
+  }
+
+  /**
+   * THE WAY BACK, while WebRTC still carries: new sessions are dialled over the relay again, and the ones on WebRTC are told, so
+   * each opens its next one there before it ends. Waiting for WebRTC to die would leave the page with nothing while a slow line
+   * opens a new connection.
+   */
+  #moveBack(daemonId: string): void {
+    const entry = this.#entries.get(daemonId);
+    if (entry === undefined || this.#preference(daemonId) !== 'auto') return;
+    const tell = (): void => {
+      if (this.#holding(daemonId, entry.generation) === undefined || this.#ascent.onWebRtc(daemonId)) return;
+      for (const session of [...entry.live]) if (session.method.kind === 'webrtc') session.move();
+    };
+    tell();
+    this.deps.after(STRAGGLERS_MS, tell);
+  }
+
+  #carriedByWebRtc(daemonId: string): boolean {
+    return [...(this.#entries.get(daemonId)?.live ?? [])].some(session => session.method.kind === 'webrtc');
   }
 
   #tellRelayed(daemonId: string, entry: CarrierEntry): void {
@@ -1928,6 +1950,7 @@ export class CarrierRouter {
         if (decides)
           this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
         this.deps.machineRtt?.record(daemonId, ms);
+        if (method.kind === 'webrtc') this.#ascent.answered(daemonId, ms);
       },
       pinged: (method: ConnectionMethod) => {
         if (decides)

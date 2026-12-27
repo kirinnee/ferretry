@@ -9,6 +9,8 @@ import {
   type LookOutcome,
   NOBODY_YET_MS,
   SETTLE_MS,
+  SLOW_AGAIN_MS,
+  SLOW_ANSWER_MS,
 } from '../../../app/carriers/ascent.ts';
 
 const M = 'machine';
@@ -35,6 +37,10 @@ function page(finds: LookOutcome | (() => Promise<LookOutcome>)) {
     move: (_id, to) => {
       moves.push(to);
       state.relayed = false;
+    },
+    leave: () => {
+      moves.push('back');
+      state.relayed = true;
     },
   });
   const until = async (at: number): Promise<void> => {
@@ -97,6 +103,43 @@ describe('looking for a better way', () => {
     await p.until(HOUR);
     expect([p.looks, p.moves]).toEqual([[0], ['webrtc']]);
     expect(p.ascent.onWebRtc(M)).toBe(true);
+  });
+
+  test('answers that stay slow end it like a fall: tried again after 30 s, and after the second time half an hour', async () => {
+    const p = page('webrtc');
+    const slow = SLOW_ANSWER_MS + 1;
+    p.ascent.answered(M, slow);
+    p.ascent.consider(M);
+    await p.until(10_000);
+    // Together, or with a quick one between them, slow answers are no slow line.
+    p.ascent.answered(M, slow);
+    await p.until(10_000 + SLOW_AGAIN_MS - 1);
+    p.ascent.answered(M, slow);
+    await p.until(15_000);
+    p.ascent.answered(M, SLOW_ANSWER_MS);
+    await p.until(20_000);
+    p.ascent.answered(M, slow);
+    expect(p.moves).toEqual(['webrtc']);
+
+    await p.until(20_000 + SLOW_AGAIN_MS);
+    p.ascent.answered(M, slow);
+    expect(p.moves).toEqual(['webrtc', 'back']);
+    expect(p.ascent.onWebRtc(M)).toBe(false);
+    // What is still answered over the connection it left says nothing more.
+    p.ascent.answered(M, slow);
+    p.ascent.consider(M);
+    await p.until(24_000 + FELL_AGAIN_MS[0]);
+    expect(p.moves).toEqual(['webrtc', 'back', 'webrtc']);
+
+    p.ascent.answered(M, slow);
+    await p.until(p.now() + SLOW_AGAIN_MS);
+    p.ascent.answered(M, slow);
+    p.ascent.consider(M);
+    const left = p.now();
+    await p.until(left + (FELL_AGAIN_MS[1] ?? 0) - 1);
+    expect(p.moves).toEqual(['webrtc', 'back', 'webrtc', 'back']);
+    await p.until(left + (FELL_AGAIN_MS[1] ?? 0));
+    expect(p.moves.at(-1)).toBe('webrtc');
   });
 
   test('WebRTC that falls every two minutes moves the page at most twice an hour', async () => {
