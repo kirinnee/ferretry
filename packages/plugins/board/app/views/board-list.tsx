@@ -35,7 +35,7 @@ import { ageLabel, peopleLabel, taskSegments } from '../lib/board-present.ts';
 import type { BoardListRow } from '../lib/board-view.ts';
 import { type BoardTaskEnv, ShowMore } from './board-views.tsx';
 
-/** The one small word a row may carry: blocked, or how many helper tasks are done, or the PR. */
+/** The one small word a row may carry, in this order: blocked, moved back (a ferret put the task back a stage; the reason is on the task), how many helper tasks are done, the PR. */
 const wordOf = (row: BoardListRow, env: BoardTaskEnv): string | null => {
   const segments = taskSegments(row.card.task, {
     names: env.names,
@@ -45,6 +45,7 @@ const wordOf = (row: BoardListRow, env: BoardTaskEnv): string | null => {
   });
   const blocked = segments.find(entry => entry.key === 'blocked');
   if (blocked !== undefined) return 'blocked';
+  if (row.card.task.wentBack !== undefined) return 'moved back';
   const subs = segments.find(entry => entry.key === 'subs');
   if (subs !== undefined) return subs.text.replace('/', ' of ');
   const pr = segments.find(entry => entry.key === 'pr');
@@ -67,7 +68,7 @@ function ListLine({
   const spoken = [
     task.title,
     waits ? row.laneName : null,
-    word === 'blocked' ? 'blocked' : null,
+    word === 'blocked' || word === 'moved back' ? word : null,
     who === '' ? null : who,
     age === '' ? null : age,
   ]

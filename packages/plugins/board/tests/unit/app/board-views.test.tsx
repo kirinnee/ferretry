@@ -171,6 +171,21 @@ describe('the List: one line a task, grouped by stage, folds', () => {
         `${node.querySelector('.fy-board-list__group-name')?.textContent}:${node.querySelector('.fy-board-list__count')?.firstChild?.textContent}`,
     );
 
+  it('says "moved back" as the one small word of a task a ferret put back a stage, after blocked, in the spoken name too', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'spec', lane: 'spec', wentBack: 'the wrong folder' }),
+      boardTask('F2', { laneId: 'spec', lane: 'spec', wentBack: 'the wrong folder', blockedBy: [{ id: 'F9' }] }),
+      boardTask('F3', { laneId: 'spec', lane: 'spec' }),
+    ]);
+    view = await mount(list(model));
+    const word = (id: string) =>
+      view?.container.querySelector(`[data-task="${id}"] .fy-board-list__word`)?.textContent ?? null;
+    expect(word('F1')).toBe('moved back');
+    expect(word('F2')).toBe('blocked');
+    expect(word('F3')).toBeNull();
+    expect(view.container.querySelector('[data-task="F1"] a')?.getAttribute('aria-label')).toContain('moved back');
+  });
+
   it('draws a stage whose count the app does not know as N+, never as a true number', async () => {
     const base = await boardModelOf([boardTask('F1', { laneId: 'spec', lane: 'spec' })]);
     const withSpec = (extra: Record<string, unknown>) =>
