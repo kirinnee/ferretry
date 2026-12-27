@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { loginBilling, PLAN_QUOTA_SOURCES } from '../../../contract/index.ts';
 
 describe('loginBilling: what a login IS to the money', () => {
-  test.each([
+  const cases: [string, Parameters<typeof loginBilling>[0], string][] = [
     ['a sign-in on the host', { store: 'host' as const }, 'plan'],
     ['a sign-in Ferretry holds', { store: 'ferretry' as const }, 'plan'],
     [
@@ -30,9 +30,11 @@ describe('loginBilling: what a login IS to the money', () => {
       { store: 'environment' as const, environment: { quotaSource: 'transcript-pricing' as const } },
       'key',
     ],
-  ] as [string, Parameters<typeof loginBilling>[0], string][])('%s', (_name, login, expected) => {
-    expect(loginBilling(login)).toBe(expected);
-  });
+  ];
+  for (const [name, login, expected] of cases)
+    test(name, () => {
+      expect(loginBilling(login)).toBe(expected);
+    });
 
   test('the plan sources are exactly the two plans', () => {
     expect([...PLAN_QUOTA_SOURCES]).toEqual(['zai-coding-plan', 'minimax-token-plan']);
