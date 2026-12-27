@@ -51,9 +51,11 @@ describe("Asks' link to cards", () => {
         { ferret: 'lead', id: 'A1' },
         { ferret: 'child', id: 'A1' },
       ],
+      ownerWaits: true,
     });
     should(found.get('F1')).deepEqual({
       open: [{ ferret: 'child', id: 'A2' }],
+      ownerWaits: true,
     });
     should(found.has('F9')).be.false();
   });
@@ -99,6 +101,7 @@ describe("Asks' link to cards", () => {
         { ferret: 'lead', id: 'A1' },
         { ferret: 'lead', id: 'A3' },
       ],
+      ownerWaits: true,
     });
     should(found.has('F2')).be.false();
   });
@@ -109,7 +112,7 @@ describe("Asks' link to cards", () => {
     const found = await links(asks).asksFor([boardTask({ id: 'F1' }), boardTask({ id: 'F2' })]);
 
     should(found.get('F1')?.open).eql([{ ferret: 'lead', id: 'A1' }]);
-    should(found.get('F2')).deepEqual({ open: [{ ferret: 'child', id: 'A2' }] });
+    should(found.get('F2')).deepEqual({ open: [{ ferret: 'child', id: 'A2' }], ownerWaits: true });
   });
 
   it('should cost the cards their asks, not the read, when Asks cannot be read', async () => {
