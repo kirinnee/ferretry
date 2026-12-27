@@ -125,6 +125,30 @@ describe('the owner closes a topic', () => {
       await raw("UPDATE asks SET state = 'archived' WHERE id = ?", [id]);
     }
   });
+  test('a close or an open that finds the topic changed under it is refused, never applied to a version it did not read', async () => {
+    const store = rig.store();
+    const real = store.commit.bind(store);
+    const moveFirst = (prefix: string, id: number) => {
+      let once = true;
+      store.commit = (async (mutation: Parameters<typeof real>[0]) => {
+        if (once && mutation.request.requestId.startsWith(prefix)) {
+          once = false;
+          await raw('UPDATE asks SET version = version + 1 WHERE id = ?', [id]);
+        }
+        return await real(mutation);
+      }) as never;
+    };
+    try {
+      const open = await made();
+      moveFirst('close-topic', Number(open.id.slice(1)));
+      expect(await refusal(topics.closeTopic('host', open.id, 'x'))).toContain('changed while it was closed');
+      const shut = await closed();
+      moveFirst('open-topic', Number(shut.id.slice(1)));
+      expect(await refusal(topics.openTopic('host', shut.id))).toContain('changed while it was opened');
+    } finally {
+      store.commit = real as never;
+    }
+  });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
