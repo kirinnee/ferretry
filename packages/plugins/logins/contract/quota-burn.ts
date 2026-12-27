@@ -112,7 +112,7 @@ const hourStart = (at: number, zone: string | undefined): number => {
 };
 
 /** How far back the daemon keeps climbs for the bars: the 14 days, with a day's margin for the viewer's zone. */
-export const BURN_KEEP_MS = 15 * DAY_MS;
+const BURN_KEEP_MS = 15 * DAY_MS;
 
 /** The end of the double quota (3 Jan 2027, 4 PM Pacific): the bars draw one thin mark there. */
 export const DOUBLE_QUOTA_ENDS = Date.parse('2027-01-03T16:00:00-08:00');
