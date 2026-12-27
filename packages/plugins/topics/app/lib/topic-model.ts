@@ -43,7 +43,7 @@ export const heldTabs = ({
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-export const ago = (age: number): string => {
+const ago = (age: number): string => {
   if (age < HOUR) return `${Math.max(1, Math.floor(age / 60_000))} min ago`;
   return age < DAY ? `${Math.floor(age / HOUR)} h ago` : `${Math.floor(age / DAY)} d ago`;
 };
