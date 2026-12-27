@@ -18,9 +18,10 @@ const hex = (bytes: ArrayBuffer): string =>
 export const answerSendId = async (
   agenda: string,
   rounds: number,
-  subtle: Digester | undefined = globalThis.crypto?.subtle,
+  /** `null`: no SHA-256 here (a missing default is the page's own). */
+  subtle: Digester | null = globalThis.crypto?.subtle ?? null,
 ): Promise<string | undefined> => {
-  if (subtle === undefined || !Number.isInteger(rounds) || rounds < 1) return undefined;
+  if (subtle === null || !Number.isInteger(rounds) || rounds < 1) return undefined;
   try {
     const digest = await subtle.digest('SHA-256', new TextEncoder().encode(agendaAnswerPreimage(agenda, rounds - 1)));
     return deliverySendId(answerIdFromDigest(hex(digest)));

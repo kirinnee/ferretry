@@ -7,7 +7,7 @@ test('the page works out the written-down id: A12, round 2 (three rounds are hel
 });
 
 test('no SHA-256 on this page (plain http), none that works, or no round: no id, so the card comes as it always did', async () => {
-  expect(await answerSendId('A12', 3, undefined)).toBeUndefined();
+  expect(await answerSendId('A12', 3, null)).toBeUndefined();
   expect(
     await answerSendId('A12', 3, {
       digest: async () => {
