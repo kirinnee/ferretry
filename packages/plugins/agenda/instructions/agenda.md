@@ -21,7 +21,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   ```text
   type: got-it
   title: "The bus to the museum"
-  about: "You asked: how does the bus go?"
+  about: "How the bus goes to the museum."
   where: "> how does the bus go?\n\nBus 12, every 20 minutes."
   need: "Press Got it."
   tabs: not-needed
@@ -32,9 +32,9 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   - `got-it`: nothing; it never asks ("shall I?"), its `need` is never `not-needed`. `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
   - `choice`: `options: [{label, detail}]` (2 or 3, label up to 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
-- `about`: whose wish, one short line in their newest words, as above, or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
+- `about`: their wish, one short line, as above, or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
 - `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
-- An answered item sleeps. Ask anew on that same item (`put`), not beside it.
+- An answered item sleeps. Ask anew on that same item (`put`), not beside it: every part rewritten for their answer; a field asked again keeps its `id`.
 - A `got-it` on an answered item says if they must press:
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.
   - `ack: false`, it sleeps on: they decided, by button or in words ("yes, go on"), and it is done; or you are still on it.

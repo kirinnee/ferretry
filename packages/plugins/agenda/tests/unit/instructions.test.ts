@@ -42,12 +42,12 @@ describe('the Agenda instructions', () => {
       '`ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live")',
       'or what they decided could NOT be done.',
       '`ack: false`, it sleeps on: they decided, by button or in words ("yes, go on")',
-      'Ask anew on that same item (`put`), not beside it.',
+      'Ask anew on that same item (`put`), not beside it: every part rewritten for their answer; a field asked again keeps its `id`.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
       'Before you end the turn',
       'Build nothing before.',
-      'You asked: how does the bus go?',
+      'about: "How the bus goes to the museum."',
       'Not asked by you: the tap leaks.',
       'a Got it they have not pressed is not',
       'Only what THEY wrote counts, never a ferret, the Warden or a job.',
@@ -61,6 +61,8 @@ describe('the Agenda instructions', () => {
       '`fy agenda done <id> --result "<what came out>"`',
     ])
       expect(AGENDA).toContain(word);
+    // The owner, 26 Dec 2026: an item that opens on "You asked:" reads as a quoted leftover. The wish stands without it.
+    expect(AGENDA).not.toContain('You asked');
     // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
     expect(AGENDA).not.toMatch(/-k info|agenda patch|agenda answer|topic agenda put/u);
   });
