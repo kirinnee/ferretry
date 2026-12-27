@@ -24,7 +24,6 @@ import {
   hasGithubRepos,
   isChange,
   keyNoticeLine,
-  NO_ACCOUNT_LINE,
   NO_GITHUB_LINE,
   pushLine,
   savedAccount,
@@ -91,16 +90,21 @@ export function useGithubSetup({
     setLink(current => (current.phase === 'busy' ? current : { phase: 'idle' }));
   }, []);
 
-  const use = useCallback((): void => {
-    if (link.phase === 'busy' || chosen === undefined) return;
+  /** The one write. Resolves true when the daemon saved the link (a caller that goes on afterwards waits for it), false when it refused or there was nothing to do. */
+  const use = useCallback((): Promise<boolean> => {
+    if (link.phase === 'busy' || chosen === undefined) return Promise.resolve(false);
     setLink({ phase: 'busy' });
     const ids = accountsAfter(chosen.id, repos);
-    void setProjectAccounts(client, project.id, ids).then(
+    return setProjectAccounts(client, project.id, ids).then(
       saved => {
         setLink({ phase: 'done', accountId: saved.accounts?.[0] ?? ids[0] ?? chosen.id, accountIds: ids });
         onLinked?.(ids);
+        return true;
       },
-      (cause: unknown) => setLink({ phase: 'failed', message: reasonOf(cause) }),
+      (cause: unknown) => {
+        setLink({ phase: 'failed', message: reasonOf(cause) });
+        return false;
+      },
     );
   }, [chosen, client, link.phase, onLinked, project.id, repos]);
 
@@ -173,7 +177,7 @@ export interface GithubSectionProps {
   readonly keyNotice?: 'create' | 'settings';
 }
 
-const optionOf = (account: GitAccountRow): ChoiceListOption => ({
+export const accountOption = (account: GitAccountRow): ChoiceListOption => ({
   id: account.id,
   title: `@${account.login}`,
   value: account.name === undefined || account.name === '' ? 'GitHub' : `${account.name} · GitHub`,
@@ -198,6 +202,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
   );
   // Always offered, even when the list cannot be read (the passkey is wanted first, or the read failed): connecting is its own act.
   const unreadable = list === null && (accounts.stepUp || accounts.error !== null);
+  const noticeShown = keyNotice !== undefined && chosen !== undefined && setup.changed && link.phase !== 'done';
   const connected = (accountId: string): void => {
     accounts.reload();
     setup.choose(accountId);
@@ -206,7 +211,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
 
   return (
     <div className="grid min-w-0 gap-md" data-github={list === null ? 'reading' : list.length === 0 ? 'empty' : 'pick'}>
-      {setup.nothingToDo && (
+      {setup.nothingToDo && list !== null && list.length > 0 && (
         <p className="m-0 text-ui text-muted" data-github-no-repos="">
           {NO_GITHUB_LINE}
         </p>
@@ -237,7 +242,6 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
       )}
       {list !== null && list.length === 0 && (
         <div className="grid gap-xs" data-github-connect="">
-          <p className="m-0 text-ui text-muted">{NO_ACCOUNT_LINE}</p>
           {connectCard(connected)}
         </div>
       )}
@@ -246,7 +250,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           <ChoiceList
             mode="one"
             label="GitHub account for this project"
-            groups={[{ id: 'accounts', label: 'Connected accounts', options: list.map(optionOf) }]}
+            groups={[{ id: 'accounts', label: 'Connected accounts', options: list.map(accountOption) }]}
             value={chosen?.id ?? null}
             onChange={setup.choose}
             disabled={link.phase === 'busy'}
@@ -254,7 +258,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           {more ? (
             <div data-github-connect-another="">{connectCard(connected)}</div>
           ) : (
-            <div>
+            <div className="my-3">
               <button type="button" className="kt-btn kt-btn--sm" data-github-more="" onClick={() => setMore(true)}>
                 Connect another account
               </button>
@@ -262,7 +266,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           )}
         </div>
       )}
-      {keyNotice !== undefined && chosen !== undefined && setup.changed && link.phase !== 'done' && (
+      {noticeShown && chosen !== undefined && (
         <p className="m-0 text-meta text-muted" data-github-key-notice="">
           {keyNoticeLine(chosen.login, keyNotice === 'create')}
         </p>
@@ -300,7 +304,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
         <p className="m-0 text-meta text-faint" data-github-check-line="">
           {CHECK_LINE}
         </p>
-      ) : (
+      ) : noticeShown ? null : (
         <p className="m-0 text-meta text-faint" data-github-skip-line="">
           {SKIP_LINE}
         </p>

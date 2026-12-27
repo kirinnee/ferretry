@@ -437,6 +437,8 @@ function setup(options: {
     /** Whether the runtime can start (default true). */
     readonly available?: boolean;
   }[];
+  /** What `GET /v1/git-accounts` answers: the connected accounts, or `passkey` (the step-up refusal a machine gives a read it did not ask for). Default: nothing answers. */
+  readonly gitAccounts?: readonly { readonly id: string; readonly login: string }[] | 'passkey';
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
   readonly configFiles?: Record<string, string | null>;
   /** What the machine says about its tools (`GET /v1/onboarding/host-tools`): rows, or `fails` when the read is refused. */
@@ -506,6 +508,11 @@ function setup(options: {
           return options.installProgress?.() ?? { running: false, items: [] };
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
+        if (route === 'GET /v1/git-accounts' && options.gitAccounts !== undefined) {
+          if (options.gitAccounts === 'passkey')
+            throw Object.assign(new Error('passkey first'), { status: 403, code: 'grant_step_up_required' });
+          return options.gitAccounts;
+        }
         if (route === 'GET /v1/runtimes')
           return {
             runtimes: (options.runtimes ?? []).map(({ available, ...runtime }) => ({
@@ -3308,15 +3315,15 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     stepHost: true as const,
     state: 'pending' as const,
   });
-  /** A machine whose own setup is finished, upgraded to carry Projects' two device pages (the second is new). */
+  /** A machine whose own setup is finished, upgraded to carry Projects' two device pages, in the order the manifest gives them: Connect GitHub (89) BEFORE Your first ferret (90). */
   const upgraded = (): Machine => {
     const machine = fakeDaemon(A, 'Studio', { withFake: false });
     return {
       ...machine,
       steps: [
         ...machine.steps.map(step => ({ ...step, state: 'done' as const })),
+        clientStep('github', 'Connect GitHub', 89),
         clientStep('first-ferret', 'Your first ferret', 90),
-        clientStep('github', 'Connect GitHub', 91),
       ],
     };
   };
@@ -3621,7 +3628,7 @@ describe('steps the setup never asks (asked: false)', () => {
       { ...must(welcome, 'a welcome step'), state },
       { ...unasked('voice', 'speedups', 'Speed-ups', 6), state },
       { ...unasked('warden', 'warden', 'Let the Warden watch your ferrets?', 60), state },
-      unasked('projects', 'github', 'Connect GitHub', 91, 'client'),
+      unasked('projects', 'github', 'Connect GitHub', 89, 'client'),
     ],
   });
   const settleAll = async (): Promise<void> => {
@@ -3721,6 +3728,24 @@ describe('steps the setup never asks (asked: false)', () => {
     );
     expect(rowKeys()).not.toContain('projects.github');
     expect(run.store.get(CLIENT_LEDGER_KEY) ?? '').not.toContain('projects.github');
+  });
+
+  it('the small card goes when a GitHub account is already there, and stays when none is or the list wants the passkey', async () => {
+    for (const [accounts, shown] of [
+      [[{ id: 'github-1', login: 'anna' }], false],
+      [[], true],
+      ['passkey', true],
+    ] as const) {
+      reset();
+      const run = setup({ machines: [machine()], gitAccounts: accounts });
+      await reachEnd(run);
+      await settleAll();
+      expect(view?.container.querySelector('[data-flow-end-offer="github"]') !== null, JSON.stringify(accounts)).toBe(
+        shown,
+      );
+      await view?.unmount();
+      view = undefined;
+    }
   });
 
   it('a page that is never drawn and remembers "unfinished" (Lessons headless) is set, not left: the heading reads "You\'re set."', async () => {

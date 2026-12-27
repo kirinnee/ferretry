@@ -121,7 +121,7 @@ describe('the GitHub step body', () => {
     expect(titles).toEqual(['@octocat', '@hubot']);
     expect(radio(mounted, 'acc_1').checked).toBe(false);
     expect(radio(mounted, 'acc_2').checked).toBe(false);
-    expect(button(mounted, 'Use this account').disabled).toBe(true);
+    expect(button(mounted, 'Next').disabled).toBe(true);
     // No nickname proposal, no config file read or written.
     expect(calls.map(call => call.route)).toEqual([ACCOUNTS]);
     await mounted.unmount();
@@ -132,8 +132,8 @@ describe('the GitHub step body', () => {
     const { mounted, calls } = await open({ [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['acc_2'] } }, { linked });
     await listed(mounted);
     await pick(mounted, 'acc_2');
-    expect(button(mounted, 'Use this account').disabled).toBe(false);
-    await press(button(mounted, 'Use this account'));
+    expect(button(mounted, 'Next').disabled).toBe(false);
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
     const puts = calls.filter(call => call.route === SET_ACCOUNTS);
     expect(puts).toHaveLength(1);
@@ -166,7 +166,7 @@ describe('the GitHub step body', () => {
     await listed(mounted);
     await pick(mounted, 'acc_1');
     await press(must(mounted.container.querySelector('[data-github-more]'), 'the button'));
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.textContent?.includes('Linking account…') === true, 'the save in flight');
     // The connection for another account finishes while the save is still out.
     connected = true;
@@ -201,9 +201,9 @@ describe('the GitHub step body', () => {
     await listed(mounted);
     await pick(mounted, 'acc_1');
     expect(mounted.container.textContent).not.toContain('push key');
-    expect(button(mounted, 'Use this account').disabled).toBe(false);
+    expect(button(mounted, 'Next').disabled).toBe(false);
     expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.querySelector('[data-github-key-sentence]') !== null, 'the key sentence');
     const sentence = must(mounted.container.querySelector('[data-github-key-sentence]'), 'it').textContent ?? '';
     expect(sentence).toContain('Ferretry made a key for this project on @octocat.');
@@ -227,7 +227,7 @@ describe('the GitHub step body', () => {
     );
     await listed(mounted);
     await pick(mounted, 'acc_1');
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(
       mounted,
       c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('GitHub refused'),
@@ -260,7 +260,7 @@ describe('the GitHub step body', () => {
     );
     await listed(mounted);
     await pick(mounted, 'acc_1');
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.querySelector('[data-github-key-status]') !== null, 'the pending key');
     expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain('being made');
     held = false;
@@ -294,7 +294,7 @@ describe('the GitHub step body', () => {
     );
     await listed(mounted);
     await pick(mounted, 'acc_1');
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.querySelector('[data-github-key-sentence]') !== null, 'the key sentence');
     expect(reads).toBe(41);
     expect(mounted.container.querySelector('[data-github-key-status]')).toBeNull();
@@ -317,7 +317,7 @@ describe('the GitHub step body', () => {
     );
     await listed(mounted);
     await pick(mounted, 'acc_1');
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(
       mounted,
       c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('GitHub refused'),
@@ -344,7 +344,7 @@ describe('the GitHub step body', () => {
     const { mounted } = await open({});
     await listed(mounted);
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await mounted.unmount();
   });
@@ -362,7 +362,7 @@ describe('the GitHub step body', () => {
     await listed(mounted);
     expect(radio(mounted, 'acc_2').checked).toBe(true);
     await pick(mounted, 'acc_1');
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
     expect(calls.find(call => call.route === SET_ACCOUNTS)?.body).toEqual({ accounts: ['acc_1', 'acc_2'] });
     await mounted.unmount();
@@ -386,7 +386,7 @@ describe('the GitHub step body', () => {
     await press(must(mounted.container.querySelector('[data-fake-connect]'), 'the card'));
     await listed(mounted);
     expect(radio(mounted, 'acc_3').checked).toBe(true);
-    expect(button(mounted, 'Use this account').disabled).toBe(false);
+    expect(button(mounted, 'Next').disabled).toBe(false);
     await mounted.unmount();
   });
 
@@ -418,13 +418,13 @@ describe('the GitHub step body', () => {
     const { mounted } = await open({ [SET_ACCOUNTS]: refusal(403, 'this needs a passkey first') }, { linked });
     await listed(mounted);
     await pick(mounted, 'acc_1');
-    await press(button(mounted, 'Use this account'));
+    await press(button(mounted, 'Next'));
     await settled(mounted, c => c.querySelector('[data-github-refused]') !== null, 'the refusal');
     expect(must(mounted.container.querySelector('[data-github-refused]'), 'it').textContent).toContain(
       'this needs a passkey first',
     );
     expect(linked).toEqual([]);
-    expect(button(mounted, 'Use this account').disabled).toBe(false);
+    expect(button(mounted, 'Next').disabled).toBe(false);
     await mounted.unmount();
   });
 

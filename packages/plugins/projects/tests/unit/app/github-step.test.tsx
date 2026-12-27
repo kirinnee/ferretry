@@ -61,7 +61,9 @@ const open = async (
 describe('the Connect GitHub step', () => {
   it('on a machine with no account says so, offers the connect card, and Next only moves on', async () => {
     const { recorder, mounted } = await open({ [ACCOUNTS]: [] });
-    expect(mounted.container.querySelector('[data-github-empty]')).not.toBeNull();
+    // One strong button and no grey sentence about there being none.
+    expect(mounted.container.querySelector('[data-github-empty]')).toBeNull();
+    expect(mounted.container.querySelector('[data-github-accounts]')).toBeNull();
     expect(mounted.container.querySelector('[data-fake-connect]')).not.toBeNull();
     expect(recorder.committed).toBeNull();
     expect(recorder.calls).not.toContain('notNeeded');
@@ -73,7 +75,13 @@ describe('the Connect GitHub step', () => {
     const text = mounted.container.textContent ?? '';
     expect(text).toContain('@octocat');
     expect(text).not.toContain('ghp_');
+    // The same row New project picks from: a letter, the login, a tick.
+    const row = must(mounted.container.querySelector('[data-choice="github-1"]'), 'the account row');
+    expect(row.textContent).toContain('@octocat');
+    expect(row.textContent).toContain('o');
     expect(mounted.container.querySelector('[data-github-empty]')).toBeNull();
+    const grey = mounted.container.querySelectorAll('p.text-muted, p.text-faint');
+    expect(grey.length).toBeLessThanOrEqual(2);
     await mounted.unmount();
   });
 
