@@ -62,6 +62,41 @@ describe('typed words in the next round', () => {
     expect(boxWords(now.left)).toBe('Which seeds?\nPeas\n\nWhich seeds?\nBeans');
   });
 
+  it('a blank text brings nothing, and the same words left by two rounds are left once', () => {
+    expect(carry([], [[[text('a', 'Which seeds?')], { a: '   ' }]]).left).toEqual([]);
+    const was = [[text('a', 'Which seeds?')], { a: 'Beans' }] as const;
+    expect(boxWords(carry([], [was, was]).left)).toBe('Which seeds?\nBeans');
+  });
+
+  it('what the machine took is not brought back: the same text, the same picks in any order; other picks are', () => {
+    const many: FormField = {
+      id: 'm',
+      type: 'many',
+      label: 'Which?',
+      options: [{ label: 'Peas' }, { label: 'Leeks' }],
+    };
+    const back = (kept: Record<string, string | readonly string[]>, taken: Record<string, unknown>) =>
+      readKept(
+        carryWords({
+          fields: [many, text('a', 'Note')],
+          current: '',
+          earlier: [{ raw: keepForm([many, text('a', 'Note')], kept), taken }],
+        }) ?? '',
+      )?.draft;
+    expect(back({ m: ['Peas', 'Leeks'], a: 'Oil it ' }, { m: ['Leeks', 'Peas'], a: 'Oil it' })).toEqual({});
+    expect(back({ m: ['Peas'], a: 'Oil it' }, { m: ['Leeks'], a: ['Oil it'] })).toEqual({ m: ['Peas'], a: 'Oil it' });
+  });
+
+  it('a kept question that cannot be read any more brings nothing, and the ones beside it still do', () => {
+    const good = JSON.parse(keepForm([text('a', 'Which seeds?')], { a: 'Beans' })) as {
+      shapes: string[];
+      draft: unknown;
+    };
+    const raw = JSON.stringify({ ...good, shapes: ['not json', '[1,2,3]', ...good.shapes] });
+    const next = carryWords({ fields: [text('a', 'Which seeds?')], current: '', earlier: [{ raw, taken: {} }] });
+    expect(readKept(next ?? '')?.draft).toEqual({ a: 'Beans' });
+  });
+
   it('nothing kept: nothing to write', () => {
     expect(carryWords({ fields: [], current: '', earlier: [{ raw: 'not json', taken: {} }] })).toBeUndefined();
   });
@@ -83,6 +118,24 @@ describe('a long form', () => {
     expect(readKept(longEntryOf(into('cut')).form)?.draft).toEqual({ a: 'Yes', b: 'Gravel' });
     expect(readKept(longEntryOf(into('keep')).form)?.draft).toEqual({ b: 'Gravel' });
     expect(boxWords(leftTyped(into('cut')))).toBe('The gate\nPaint it');
+  });
+
+  it('an entry with parts of another shape is read for what is right in it', () => {
+    const odd = JSON.stringify({
+      form: '',
+      sig: 'x',
+      titles: [1],
+      wrote: { a: { title: 1 }, b: { title: 'The gate', text: 'Oil' } },
+    });
+    expect(longEntryOf(odd)).toEqual({
+      form: '',
+      sig: {},
+      titles: {},
+      wrote: { b: { title: 'The gate', text: 'Oil' } },
+    });
+    expect(withoutLeft('not json')).toBe('not json');
+    // Only a long text that lost its question: nothing is left of the entry once the box holds it.
+    expect(withoutLeft(odd)).toBe('');
   });
 
   it('once the box holds what was left, the entry keeps only the fields; an entry with none is gone', () => {
