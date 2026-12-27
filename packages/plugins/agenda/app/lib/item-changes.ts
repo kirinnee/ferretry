@@ -34,6 +34,7 @@ export interface ItemChange {
   readonly label: string;
   readonly before?: string | undefined;
   readonly after?: string | undefined;
+  readonly plain?: true;
 }
 
 /** "You asked:" and "Not asked by you:" begin what an older item wrote into `about`: the name says it, so those words are not shown. */
@@ -81,6 +82,10 @@ interface Line {
   readonly text: string;
 }
 
+/** The ferret's picks in a form are a list of words (a single word is read as one). */
+const picksOf = (value: unknown): readonly string[] =>
+  (Array.isArray(value) ? value : [value]).filter((each): each is string => typeof each === 'string' && each !== '');
+
 const bold = (label: string, detail: string | undefined): string =>
   `**${label}**${detail === undefined || detail === '' ? '' : ` — ${detail}`}`;
 
@@ -116,9 +121,7 @@ const answerLines = (action: Action | undefined): readonly Line[] => {
                   )
                   .join(', '),
           ),
-          ...(typeof field.recommended === 'string' && field.recommended !== ''
-            ? [`My pick: ${field.recommended}`]
-            : []),
+          ...(picksOf(field.recommended).length === 0 ? [] : [`My pick: ${picksOf(field.recommended).join(', ')}`]),
         ].join('\n\n'),
       }));
     default:
@@ -197,7 +200,9 @@ const pageText = (doc: ItemDoc) => {
 /** The two versions without what is not a change of words: his ticks (they make no version) and the stamp of a reply. */
 const sameWords = (before: ItemDoc, after: ItemDoc): boolean => {
   const bare = (doc: ItemDoc): string =>
-    JSON.stringify(doc, (key, value: unknown) => (key === 'ticks' || key === 'reply' ? undefined : value));
+    JSON.stringify(doc, (key, value: unknown) =>
+      key === 'ticks' || key === 'reply' || key === 'request' ? undefined : value,
+    );
   return bare(before) === bare(after);
 };
 
@@ -214,7 +219,7 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
   const now = pageText(after);
   const head = [
     ...part('title', 'Title', before.agenda.title, after.agenda.title),
-    ...(wantedName(before) === wantedName(after)
+    ...(was === undefined || now === undefined || wantedName(before) === wantedName(after)
       ? []
       : part('whose', 'Whose idea', wantedName(before), wantedName(after))),
   ];
@@ -261,5 +266,7 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
           }),
           ...tail,
         ];
-  return listed.length === 0 && !sameWords(before, after) ? [{ key: 'small', label: 'Other', after: SMALL }] : listed;
+  return listed.length === 0 && !sameWords(before, after)
+    ? [{ key: 'small', label: 'Other', after: SMALL, plain: true }]
+    : listed;
 };

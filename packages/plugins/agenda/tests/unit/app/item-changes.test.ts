@@ -156,7 +156,7 @@ describe('what changed on an item names the first part as the page does, and mis
     const a = plain({}, { page: page({ idea: undefined, extraUnknown: 1 }) });
     const b = plain({ links: { tasks: [], artifacts: [] } }, { page: page({ extraUnknown: 2 }) });
     expect(itemChanges(a, b)).toEqual([
-      { key: 'small', label: 'Other', after: 'Something small changed that this list does not name.' },
+      { key: 'small', label: 'Other', after: 'Something small changed that this list does not name.', plain: true },
     ]);
   });
 
@@ -164,5 +164,30 @@ describe('what changed on an item names the first part as the page does, and mis
     const a = plain({}, { page: page({ ticks: { round: 1, done: {} } }) });
     const b = plain({}, { page: page({ ticks: { round: 1, done: { s1: '2026-12-27T00:00:00.000Z' } } }) });
     expect(itemChanges(a, b)).toEqual([]);
+  });
+});
+
+describe('what changed on an item: the corners', () => {
+  const pg = { type: 'got-it', leftOut: [], tabs: [], ticks: { round: 1, done: {} } };
+  it('says no "Whose idea" when only one version has a page', () => {
+    const none = doc({ type: 'got-it' }, { context: 'Old context' });
+    const paged = doc({ type: 'got-it' }, { context: 'New context' }, pg);
+    expect(itemChanges(none, paged).map(change => change.label)).toEqual(['Context']);
+  });
+
+  it('shows the ferret’s picks in a form, a list of words', () => {
+    const form = (recommended: string[]) =>
+      doc({
+        type: 'form',
+        fields: [{ id: 'size', label: 'Which size?', recommended, options: [{ label: 'S' }, { label: 'M' }] }],
+      });
+    expect(JSON.stringify(itemChanges(form(['S']), form(['S', 'M'])))).toContain('My pick: S, M');
+  });
+
+  it('gives a request to both sides, so it is no change of idea and no small change', () => {
+    const asked = { ...doc({ type: 'got-it' }, {}, { ...pg, idea: true }), request: {} };
+    expect(itemChanges(asked, asked)).toEqual([]);
+    const before = doc({ type: 'got-it' }, {}, { ...pg });
+    expect(itemChanges({ ...before, request: {} }, { ...before, request: {} })).toEqual([]);
   });
 });

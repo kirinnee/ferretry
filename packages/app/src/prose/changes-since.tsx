@@ -97,6 +97,12 @@ function Part({
   readonly of: string;
   readonly compare: Compare;
 }) {
+  if (change.plain === true)
+    return (
+      <p className="fy-changes__empty" data-change={change.key}>
+        {change.after}
+      </p>
+    );
   const note = change.before === undefined ? 'new' : change.after === undefined ? 'removed' : undefined;
   return (
     <section className="fy-changes__part" data-change={change.key}>

@@ -59,18 +59,21 @@ const topicVersions = (client: AgendaCall, id: string) => {
 
 const agendaVersions = (client: AgendaCall, id: string) => {
   const params = { id };
+  /** The request stands only on the current read; both sides are named by it, so a permission is never a "change of idea". */
+  let request: unknown;
   return {
     current: async () => {
       const read = AgendaReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params }));
+      request = read.request;
       return {
         etag: read.etag,
         previous: read.previous,
-        document: { agenda: read.agenda, page: read.page, request: read.request },
+        document: { agenda: read.agenda, page: read.page, request },
       };
     },
     previous: async () => {
       const read = AgendaPreviousSchema.parse(await agendaCall(client, AGENDA_PREVIOUS, { params }));
-      return { of: read.of, at: read.at, document: { agenda: read.agenda, page: read.page, request: read.request } };
+      return { of: read.of, at: read.at, document: { agenda: read.agenda, page: read.page, request } };
     },
     changes: itemChanges,
   };
