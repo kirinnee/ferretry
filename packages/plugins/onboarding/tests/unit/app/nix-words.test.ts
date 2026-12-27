@@ -17,6 +17,8 @@ const look = (more: Partial<NixLook> = {}): NixLook => ({
   there: false,
   ours: false,
   fits: true,
+  prelude: [],
+  end: [],
   install: { version: '2.36.1', sizeMb: 400 },
   way: 'nix',
   ...more,
