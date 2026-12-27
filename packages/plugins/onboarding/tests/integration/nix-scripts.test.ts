@@ -3,10 +3,13 @@ import { describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,

@@ -165,9 +165,9 @@ export const NIX_LEFT_OUT_WORDS = ['there', 'nixos', 'systemd', 'sha', 'installe
  */
 export const GUARDED_MKDIR =
   // The place ABOVE the first folder may be a link (settings kept in one folder), but where it REALLY leads (after every link) must be the
-  // person's own and not writable by others. Looked at every time the text runs, so right before the press as well.
+  // person's own and not writable by others (the world; a user-private group, as Ubuntu makes, is fine). Looked at every time the text runs, so right before the press as well.
   'mk() { p=$(dirname "$1"); mkdir -p "$p" 2>/dev/null; r=$(cd -P "$p" 2>/dev/null && pwd -P) || return 4; [ -O "$r" ] || return 4; ' +
-  '[ -z "$(find "$r" -maxdepth 0 -perm /022 2>/dev/null)" ] || return 4; ' +
+  '[ -z "$(find "$r" -maxdepth 0 -perm /002 2>/dev/null)" ] || return 4; ' +
   'for d in "$@"; do if [ -L "$d" ] || { [ -e "$d" ] && { [ ! -d "$d" ] || [ ! -O "$d" ]; }; }; then return 4; fi; [ -d "$d" ] || mkdir -m 700 "$d" || return 4; done; }';
 
 export type NixLeftOutWord = (typeof NIX_LEFT_OUT_WORDS)[number];
