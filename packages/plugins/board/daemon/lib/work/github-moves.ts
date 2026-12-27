@@ -17,6 +17,7 @@ import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { isQuick, quickDoneOwed, quickFinish } from './quick-path.ts';
 import { stagedWork } from './stage-rules.ts';
+import { sinceStepBack } from './step-back.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
 const MERGED_GREEN = /^merged green\.?$/i;
@@ -171,9 +172,12 @@ const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean =>
 const notClosed = (task: Pick<Task, 'links' | 'work'>) => livePrs(task).filter(pr => pr.state !== 'closed');
 
 /** At least one PR is merged and none is open (closed unmerged ones are let go): the rule `mergedGreen` and the review gate share. */
-export const mergedAll = (task: Pick<Task, 'links' | 'work'>): boolean => {
+export const mergedAll = (task: Pick<Task, 'links' | 'work' | 'history'>): boolean => {
   const live = notClosed(task);
-  return live.length > 0 && live.every(pr => pr.state === 'merged');
+  // After a step back from built or done, the merge of before says nothing of the work since: one of them has to be younger.
+  return (
+    live.length > 0 && live.every(pr => pr.state === 'merged') && live.some(pr => sinceStepBack(task, pr.mergedAt))
+  );
 };
 
 /**

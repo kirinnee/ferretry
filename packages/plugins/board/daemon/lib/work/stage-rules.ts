@@ -13,9 +13,7 @@ import {
   type BoardResult,
   boardErr,
   boardOk,
-  type CardPhase,
   type CardStage,
-  CARD_PHASES,
   discoveryDone,
   formatTaskRef,
   isDone,
@@ -34,11 +32,12 @@ import {
   type WorkDiscoveryRecord,
   type WorkKind,
   type WorkOrigin,
+  WORK_SIZES,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
-import { type ReviewStanding, reviewRefusal } from './review-gate.ts';
 import { hasProvenCheck } from './spec-facts.ts';
+import { isCut, isPhase, rank } from './step-back.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
 export interface WorkRefusal {
@@ -59,7 +58,34 @@ export interface TriagedWork {
 export interface TriageFacts {
   /** The task has live children: triage already made one, or somebody put work under it. */
   readonly hasChildren: boolean;
+  /** The owner writes it himself: only he may make a task smaller than it was once it had a plan or was at work. */
+  readonly byOwner?: boolean;
 }
+
+const LEVELS: readonly TriageRecord['risk']['level'][] = ['low', 'medium', 'high'];
+
+/**
+ * Why `record` may not take the place of the one the task has: a task that had a plan or was at work and went back to triage would need
+ * neither plan nor yes nor review once somebody called it tiny, or an answer to find. So a ferret's new triage makes it bigger, never smaller.
+ */
+const smaller = (task: Task, record: TriageRecord): string | undefined => {
+  const had = task.work.triage;
+  if (had === undefined) return undefined;
+  const began = isCut(task) || task.history.some(
+    event => event.type === 'staged' && isPhase(event.to) && rank(event.to) >= rank('work'),
+  );
+  if (task.work.spec === undefined && !began) return undefined;
+  const less = [
+    ...((had.kind === 'make' || had.kind === 'act') && record.kind !== had.kind ? [`kind ${had.kind}`] : []),
+    ...(WORK_SIZES.indexOf(record.size) < WORK_SIZES.indexOf(had.size) ? [`size ${had.size}`] : []),
+    ...(LEVELS.indexOf(record.risk.level) < LEVELS.indexOf(had.risk.level) ? [`risk ${had.risk.level}`] : []),
+    ...had.risk.tags.filter(tag => !record.risk.tags.includes(tag)).map(tag => `risk tag ${tag}`),
+    ...(record.emergency && !had.emergency ? ['no emergency'] : []),
+  ];
+  return less.length === 0
+    ? undefined
+    : `&${task.id} had a plan or was at work already, so a new triage may make it bigger, never smaller: keep ${less.join(', ')}. Only the owner makes it smaller`;
+};
 
 /** The kind of task each route makes. */
 const ORIGIN_KIND: Readonly<Record<WorkOrigin['kind'], WorkKind>> = { mitigation: 'act', scoping: 'find-out' };
@@ -81,7 +107,9 @@ export const triagedWork = (
 ): BoardResult<TriagedWork, WorkRefusal> => {
   if (task.dropped !== null)
     return refuse(`&${task.id} is dropped: a finished task is not triaged (a new task is a new task)`);
-  if (task.work.stage !== 'triage')
+  // A ferret may put a task nobody triaged where it stands; its first record is still written there.
+  const late = task.work.triage === undefined && (task.work.stage === 'discovery' || task.work.stage === 'spec');
+  if (task.work.stage !== 'triage' && !late)
     return refuse(
       `&${task.id} is at ${task.work.stage}: triage is written while a task stands at triage; a change of mind is a new spec version`,
     );
@@ -89,6 +117,8 @@ export const triagedWork = (
     return refuse(
       `&${task.id} was triaged and work was made under it, so it is not triaged again: change the plan with the lead of that work`,
     );
+  const less = facts.byOwner === true ? undefined : smaller(task, record);
+  if (less !== undefined) return refuse(less);
   // One text is one assumption: discovery settles an assumption by its text, so two with the same text would be one settlement
   // reading two entries (and one could say it blocks while the other says it does not).
   const repeated = record.assumptions.find((a, at) => record.assumptions.findIndex(b => b.text === a.text) !== at);
@@ -105,12 +135,17 @@ export const triagedWork = (
   // is a `find-out` (the holds on its parent read it as done only by that kind's own finish).
   const origin = task.work.origin;
   const kind = origin === undefined ? record.kind : ORIGIN_KIND[origin.kind];
+  // A plan nobody had to say yes to was let through for what the task was then: what it is now is judged on its next version.
+  const { spec } = task.work;
+  const plan =
+    spec?.approved !== undefined && spec.approved.via !== 'owner' ? (({ approved: _old, ...rest }) => rest)(spec) : spec;
   const work: WorkBlock = {
     ...withoutTriageFacts(task.work),
     // A task made for an agenda of a topic is put on that topic when it is triaged (a child reads its top task's).
     ...(task.work.topic === undefined && task.topic !== undefined && task.parent === null ? { topic: task.topic } : {}),
     kind,
-    stage: 'triage',
+    stage: task.work.stage,
+    ...(plan === undefined ? {} : { spec: plan }),
     triage: { ...withoutQuick(record), kind },
     discovery: { outcome: null, assumptions: [...tracked.value] },
     ...(record.emergency || mitigation ? { emergency: true } : {}),
@@ -128,14 +163,12 @@ export const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readon
 });
 
 /** The stages a caller may never name: each has its own verb or owner. */
-const NOT_BY_STAGE: Readonly<Partial<Record<CardStage, string>>> = {
+export const NOT_BY_STAGE: Readonly<Partial<Record<CardStage, string>>> = {
   failed:
     'failed is written only by the scheduler when a deadline passes; to give a task up, drop it with `fy task drop`',
   superseded: 'superseded is written by a new spec version that replaces an approved one, never by a stage move',
   dropped: 'a task is dropped with `fy task drop <id> --reason`, which keeps the reason',
 };
-
-const isPhase = (stage: CardStage): stage is CardPhase => (CARD_PHASES as readonly string[]).includes(stage);
 
 /** The discovery facts after a record: assumptions settled and found, and how it ended. */
 export const recordedDiscovery = (
@@ -234,8 +267,6 @@ export const stagedWork = (
   holds: Holds = NO_HOLDS,
   /** The owner's disposition is in (the owner moves it): a held task may go back to a phase. */
   lifted = false,
-  /** What the mark file says of the task, handed in for a FERRET's move only (the owner, the rounds, a merge and a quick task hand none). */
-  review?: ReviewStanding,
 ): BoardResult<StageChange, WorkRefusal> => {
   const work = task.work;
   if (work === undefined) return refuse(`&${task.id} has not been triaged: write its triage first (fy task triage)`);
@@ -288,8 +319,6 @@ export const stagedWork = (
   const planned = from === 'work' && to === 'spec';
   if (planned && (reason ?? '').trim() === '')
     return refuse(`say why &${task.id} needs a plan after all: fy task stage ${task.id} spec --reason "…"`);
-  const unreviewed = review === undefined ? null : reviewRefusal(task, to, review);
-  if (unreviewed !== null) return refuse(unreviewed, 'blocked-by');
   // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
   if (from === 'spec' && (to === 'plans' || to === 'work') && work.spec?.approved === undefined)
     return refuse(
@@ -415,7 +444,7 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
 };
 
 /** A person's or ferret's triage never sets the Board's own `quick` mark: only a quick start does. */
-const withoutQuick = (record: TriageRecord): TriageRecord => {
+export const withoutQuick = (record: TriageRecord): TriageRecord => {
   const { quick: _quick, ...rest } = record;
   return rest;
 };
