@@ -7,7 +7,7 @@ const scene = visualScene({ entry: 'fixtures/logins-settings-scene.tsx', from: i
 const FAKE_PASTED_KEY = 'sk-or-v1-FAKE0000000000000000000000000000';
 
 describe('the Logins settings tab (phone)', () => {
-  it('masks a pasted key in the full form, refuses it, and clears the slot', () =>
+  it('masks a pasted key in the full form and keeps it hidden for a retry after a refused add', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=studio-light&view=list');
       await page.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
@@ -22,7 +22,9 @@ describe('the Logins settings tab (phone)', () => {
       expect(await slot.getAttribute('type'), 'the key is typed into a password field').toBe('password');
       await page.locator('[data-change-submit]').click();
       await page.locator('[data-change-refusal]').waitFor({ state: 'visible' });
-      expect(await slot.inputValue(), 'a refused key leaves its slot empty').toBe('');
+      // The full form takes a pasted key (it is filed in the Vault under the shown name): a refused add keeps it in its hidden slot, so a retry needs no typing again.
+      expect(await slot.inputValue(), 'a refused add keeps the key in its hidden slot').toBe(FAKE_PASTED_KEY);
+      expect(await slot.getAttribute('type'), 'and the slot stays a password field').toBe('password');
       expect(await page.evaluate(() => document.body.innerText), 'the key is never drawn as text').not.toContain(
         FAKE_PASTED_KEY,
       );
