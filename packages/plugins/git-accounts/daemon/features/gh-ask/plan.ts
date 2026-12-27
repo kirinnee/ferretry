@@ -1,0 +1,365 @@
+/**
+ * WHAT A YES WOULD LET THROUGH, made before anybody is asked: the FINAL command (repository, branch and commit filled in) and what GitHub
+ * has there right now. That one list is shown, bound to the yes and sent; it is made again right before the send, and a difference is
+ * another question. A command that is not here cannot be asked for, and says so.
+ */
+import { commandFlags, positionals } from '../../lib/gh-flags.ts';
+import { code, short } from './text.ts';
+
+export interface Plan {
+  readonly argv: readonly string[];
+  /** After "Willow wants to": `make release v2`. */
+  readonly deed: string;
+  /** What decides, one line each, in Markdown. */
+  readonly facts: readonly string[];
+  /** What GitHub had when this was read: part of what a yes is bound to. */
+  readonly seen: unknown;
+}
+export type Planned = Plan | { readonly refused: string };
+
+/** One GET as the account, under `/repos/OWNER/REPO`. */
+export type ReadRepository = (path: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+
+const UNREADABLE =
+  'Ferretry could not read on GitHub what this command would change, so the person was not asked. Try again in a moment.';
+const GONE = 'This cannot be undone.';
+
+/** A plan that ends with a sentence for the ferret. */
+class Refused extends Error {}
+const refuse = (sentence: string): never => {
+  throw new Refused(sentence);
+};
+
+type Json = Readonly<Record<string, unknown>>;
+const json = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const many = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+const SHA = /^[0-9a-f]{40,64}$/u;
+const enc = (name: string): string => name.split('/').map(encodeURIComponent).join('/');
+
+class Reader {
+  constructor(private readonly get: ReadRepository) {}
+
+  /** The body, or `undefined` when GitHub has no such thing. Anything else is "not read", which is never "not there". */
+  async find(path: string): Promise<Json | undefined> {
+    const answer = await this.get(path);
+    if (answer.status === 200) return json(answer.body);
+    // GitHub says 422 for a commit it cannot name.
+    if (answer.status === 404 || (answer.status === 422 && path.startsWith('/commits/'))) return undefined;
+    return refuse(UNREADABLE);
+  }
+
+  async commit(ref: string): Promise<string | undefined> {
+    const found = await this.find(`/commits/${enc(ref)}`);
+    if (found === undefined) return undefined;
+    const sha = text(found['sha']);
+    return SHA.test(sha) ? sha : refuse(UNREADABLE);
+  }
+
+  async repository(): Promise<{ readonly branch: string; readonly seenBy: string }> {
+    const found = (await this.find('')) ?? refuse(UNREADABLE);
+    const branch = text(found['default_branch']) || refuse(UNREADABLE);
+    const visibility = text(found['visibility']) || (found['private'] === false ? 'public' : 'private');
+    return { branch, seenBy: visibility === 'public' ? 'everybody' : `who may see this ${visibility} repository` };
+  }
+
+  /** The commit a `--target` or `--ref` names. */
+  async named(name: string): Promise<string> {
+    const plain = name.replace(/^refs\//u, '');
+    if (SHA.test(plain))
+      return (await this.commit(plain)) ?? refuse(`GitHub has no commit ${plain} in this repository.`);
+    if (/^(?:heads|tags)\//u.test(plain))
+      return (await this.commit(plain)) ?? refuse(`GitHub has no ${name} in this repository.`);
+    const branch = await this.commit(`heads/${plain}`);
+    const tag = await this.commit(`tags/${plain}`);
+    if (branch !== undefined && tag !== undefined)
+      return refuse(`"${plain}" is a branch and a tag here. Write refs/heads/${plain} or refs/tags/${plain}.`);
+    return branch ?? tag ?? refuse(`GitHub has no branch or tag "${plain}" in this repository.`);
+  }
+}
+
+/** The command taken apart: its words, and the one value of each flag. */
+interface Taken {
+  readonly argv: readonly string[];
+  readonly words: readonly string[];
+  readonly value: (flag: string) => string | undefined;
+  readonly has: (flag: string) => boolean;
+}
+
+/** The short flags of the commands below, by the long one they are. */
+const LONG: Readonly<Record<string, string>> = {
+  '-R': '--repo',
+  '-b': '--body',
+  '-d': '--draft',
+  '-n': '--notes',
+  '-p': '--prerelease',
+  '-r': '--ref',
+  '-y': '--yes',
+};
+const longOf = (flag: string): string => LONG[flag] ?? flag;
+
+/** A flag twice is a question with two answers: refused, save the inputs of a workflow. */
+function take(argv: readonly string[]): Taken {
+  const known = commandFlags(`${argv[0]} ${argv[1]}`);
+  const values = new Map<string, string>();
+  for (let at = 2; at < argv.length; at++) {
+    const arg = argv[at] as string;
+    if (!arg.startsWith('-')) continue;
+    const [name, inline] = arg.split(/=(.*)/su, 2) as [string, string?];
+    const value = known?.value.has(name) === true ? (inline ?? argv[++at] ?? '') : (inline ?? 'true');
+    if (name === '-f' || name === '--raw-field') continue;
+    const flag = longOf(name);
+    if (values.has(flag)) return refuse(`${flag} stands twice in this command. Name it once.`);
+    values.set(flag, value);
+  }
+  return {
+    argv,
+    words: positionals(argv) ?? [],
+    value: flag => values.get(flag),
+    has: flag => values.has(flag) && values.get(flag) !== 'false',
+  };
+}
+
+/** The same command with this flag at this value. */
+function withFlag(argv: readonly string[], flag: string, value: string): readonly string[] {
+  const at = argv.findIndex(arg => longOf(arg.split('=', 1)[0] as string) === flag);
+  if (at < 0) return [...argv, flag, value];
+  return (argv[at] as string).includes('=')
+    ? [...argv.slice(0, at), `${flag}=${value}`, ...argv.slice(at + 1)]
+    : [...argv.slice(0, at), argv[at] as string, value, ...argv.slice(at + 2)];
+}
+
+/** Where a tag stands, or would be made. GitHub ignores the target of a tag that exists, so then the tag's own commit is what counts. */
+async function tagPlan(tag: string, target: string, github: Reader) {
+  const there = await github.commit(`tags/${tag}`);
+  if (there !== undefined)
+    return { sha: there, there: true, line: `- Tag: ${code(tag)}, which stands at commit ${code(there)}` };
+  const sha = await github.named(target);
+  const from = SHA.test(target) ? '' : ` (${code(target)})`;
+  return { sha, there: false, line: `- New tag: ${code(tag)} at commit ${code(sha)}${from}` };
+}
+
+/** A published release as GitHub has it. A draft is not found by its tag. */
+async function release(tag: string, github: Reader) {
+  const found =
+    (await github.find(`/releases/tags/${enc(tag)}`)) ??
+    refuse(
+      `GitHub has no published release with the tag "${tag}" here (a draft is not found by its tag), so nobody was asked.`,
+    );
+  const assets = many(found['assets']).map(json);
+  return {
+    target: text(found['target_commitish']),
+    assets,
+    line: `- Release now: ${short(text(found['name']) || tag)}, published ${code(text(found['published_at']) || 'never')}, ${assets.length === 1 ? '1 file' : `${assets.length} files`}`,
+    seen: [
+      ...['id', 'tag_name', 'name', 'body', 'draft', 'prerelease', 'target_commitish'].map(key => found[key] ?? null),
+      assets.map(asset => [asset['id'], asset['name'], asset['size'], asset['updated_at']]),
+    ],
+  };
+}
+
+async function workflow(name: string, github: Reader) {
+  if (!/^(?:[0-9]{1,20}|[A-Za-z0-9._-]+\.ya?ml)$/u.test(name))
+    return refuse(
+      'Name the workflow by its file, for example release.yml, so the person can be shown which one it is.',
+    );
+  const found =
+    (await github.find(`/actions/workflows/${enc(name)}`)) ??
+    refuse(`GitHub has no workflow "${name}" in this repository.`);
+  const path = text(found['path']);
+  return {
+    path,
+    line: `- Workflow: ${short(text(found['name']))}, ${code(path)}`,
+    state: text(found['state']),
+    seen: [found['id'], found['name'], path, found['state']],
+  };
+}
+
+const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/u;
+const variableName = (name: string): string =>
+  VARIABLE.test(name) ? name : refuse(`"${name.slice(0, 40)}" is no name GitHub takes for this.`);
+
+type Make = (command: Taken, github: Reader) => Promise<Omit<Plan, 'argv'> & { readonly argv?: readonly string[] }>;
+
+const PLANS: Readonly<Record<string, Make>> = {
+  'workflow run': async (command, github) => {
+    const [name = ''] = command.words;
+    const { branch } = await github.repository();
+    const ref = command.value('--ref') ?? branch;
+    const flow = await workflow(name, github);
+    const sha = await github.named(ref);
+    if (SHA.test(ref.replace(/^refs\//u, '')))
+      return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
+    const versions = await Promise.all(
+      [sha, branch].map(async at =>
+        text((await github.find(`/contents/${enc(flow.path)}?ref=${encodeURIComponent(at)}`))?.['sha']),
+      ),
+    );
+    return {
+      argv: withFlag(command.argv, '--ref', ref),
+      deed: `start workflow ${name}`,
+      facts: [
+        flow.line,
+        `- Runs on ${code(ref)}, now at commit ${code(sha)}`,
+        ...(versions[0] === versions[1]
+          ? []
+          : [`- **This branch has another version of the workflow than ${code(branch)}.**`]),
+      ],
+      seen: [flow.seen, sha, versions],
+    };
+  },
+  'workflow enable': async (command, github) => {
+    const flow = await workflow(command.words[0] ?? '', github);
+    return {
+      deed: `turn on workflow ${command.words[0]}`,
+      facts: [flow.line, `- Now: ${code(flow.state)}`],
+      seen: flow.seen,
+    };
+  },
+  'workflow disable': async (command, github) => {
+    const flow = await workflow(command.words[0] ?? '', github);
+    return {
+      deed: `turn off workflow ${command.words[0]}`,
+      facts: [flow.line, `- Now: ${code(flow.state)}`],
+      seen: flow.seen,
+    };
+  },
+  'release create': async (command, github) => {
+    const [tag = ''] = command.words;
+    const { branch, seenBy } = await github.repository();
+    const at = await tagPlan(tag, command.value('--target') ?? branch, github);
+    return {
+      argv: at.there ? command.argv : withFlag(command.argv, '--target', at.sha),
+      deed: `make release ${tag}`,
+      facts: [
+        at.line,
+        command.has('--draft') ? '- A draft: only who may write here sees it' : `- Seen by ${seenBy}, at once`,
+        ...(command.has('--generate-notes') ? ['- GitHub writes the notes itself, from the merged pull requests'] : []),
+      ],
+      seen: [at.sha, at.there, seenBy],
+    };
+  },
+  'release edit': async (command, github) => {
+    const [tag = ''] = command.words;
+    const { seenBy } = await github.repository();
+    const now = await release(tag, github);
+    const target = command.value('--target');
+    const next = command.value('--tag');
+    const moved = next === undefined || next === tag ? undefined : await tagPlan(next, target ?? now.target, github);
+    const sha = target === undefined ? undefined : await github.named(target);
+    const pinned = moved === undefined ? sha : moved.there ? undefined : moved.sha;
+    return {
+      argv: pinned === undefined ? command.argv : withFlag(command.argv, '--target', pinned),
+      deed: `change release ${tag}`,
+      facts: [now.line, ...(moved === undefined ? [] : [moved.line]), `- Seen by ${seenBy}`],
+      seen: [now.seen, moved?.sha ?? null, sha ?? null, seenBy],
+    };
+  },
+  'release delete': async (command, github) => {
+    const [tag = ''] = command.words;
+    const now = await release(tag, github);
+    const sha = command.has('--cleanup-tag') ? await github.commit(`tags/${tag}`) : undefined;
+    return {
+      deed: `delete release ${tag}`,
+      facts: [
+        now.line,
+        ...(sha === undefined ? [] : [`- Deletes the tag too, which stands at commit ${code(sha)}`]),
+        `- ${GONE}`,
+      ],
+      seen: [now.seen, sha ?? null],
+    };
+  },
+  'release delete-asset': async (command, github) => {
+    const [tag = '', name = ''] = command.words;
+    const now = await release(tag, github);
+    const asset = now.assets.find(each => each['name'] === name) ?? refuse(`Release "${tag}" has no file "${name}".`);
+    return {
+      deed: `delete a file of release ${tag}`,
+      facts: [now.line, `- File: ${code(name)}, ${code(String(asset['size']))} bytes`, `- ${GONE}`],
+      seen: now.seen,
+    };
+  },
+  'variable set': async (command, github) => {
+    const name = variableName(command.words[0] ?? '');
+    const value = command.value('--body') ?? refuse('Give the value with --body, so the person can be shown it.');
+    const now = await github.find(`/actions/variables/${name}`);
+    return {
+      deed: `set variable ${name}`,
+      facts: [
+        now === undefined
+          ? `- New variable: ${code(name)}`
+          : `- Variable ${code(name)} is now ${short(text(now['value']))}`,
+        ...(value === '' ? ['- It becomes empty'] : []),
+      ],
+      seen: now === undefined ? null : [now['value'], now['updated_at']],
+    };
+  },
+  'variable delete': async (command, github) => {
+    const name = variableName(command.words[0] ?? '');
+    const now = (await github.find(`/actions/variables/${name}`)) ?? refuse(`There is no variable "${name}" here.`);
+    return {
+      deed: `delete variable ${name}`,
+      facts: [`- Variable ${code(name)} is now ${short(text(now['value']))}`, `- ${GONE}`],
+      seen: [now['value'], now['updated_at']],
+    };
+  },
+  'secret delete': async (command, github) => {
+    const name = variableName(command.words[0] ?? '');
+    const now = (await github.find(`/actions/secrets/${name}`)) ?? refuse(`There is no secret "${name}" here.`);
+    return {
+      deed: `delete secret ${name}`,
+      facts: [
+        `- Secret ${code(name)}, last changed ${code(text(now['updated_at']))}. Its value is not known here`,
+        `- ${GONE}`,
+      ],
+      seen: [now['created_at'], now['updated_at']],
+    };
+  },
+  'label delete': async (command, github) => {
+    const [name = ''] = command.words;
+    const now =
+      (await github.find(`/labels/${encodeURIComponent(name)}`)) ?? refuse(`There is no label "${name}" here.`);
+    return {
+      deed: `delete label ${name}`,
+      facts: [
+        `- Label ${short(name)}, ${text(now['description']) === '' ? 'without a description' : short(text(now['description']))}`,
+        '- It goes from every issue and pull request that has it',
+        `- ${GONE}`,
+      ],
+      seen: [now['id'], now['name'], now['description'], now['color']],
+    };
+  },
+  'issue delete': async (command, github) => {
+    const number = /^(?:#|https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/)?([1-9][0-9]{0,9})\/?$/u.exec(
+      command.words[0] ?? '',
+    )?.[1];
+    if (number === undefined || command.words.length !== 1) return refuse('Name one issue by its number.');
+    const now = (await github.find(`/issues/${number}`)) ?? refuse(`There is no issue ${number} here.`);
+    return {
+      deed: `delete issue ${number}`,
+      facts: [
+        `- Issue ${number}: ${short(text(now['title']))}, ${code(text(now['state']))}, ${String(now['comments'])} comments`,
+        `- ${GONE}`,
+      ],
+      seen: [now['id'], now['title'], now['updated_at'], now['comments']],
+    };
+  },
+};
+
+/** The sentence for a command of an asking row that has no plan: nobody can be shown what it would do. */
+export const notAskable = (argv: readonly string[]): string | undefined =>
+  Object.hasOwn(PLANS, `${argv[0]} ${argv[1]}`)
+    ? undefined
+    : `Refused: "gh ${argv[0]} ${argv[1]}" stands at Ask me, and Ferretry cannot ask for it yet. Ask the person to do it on GitHub.`;
+
+/** The plan of one command, or why nobody is asked. `argv` already names its repository. */
+export async function planOf(argv: readonly string[], get: ReadRepository): Promise<Planned> {
+  const unasked = notAskable(argv);
+  if (unasked !== undefined) return { refused: unasked };
+  try {
+    const plan = await (PLANS[`${argv[0]} ${argv[1]}`] as Make)(take(argv), new Reader(get));
+    return { ...plan, argv: plan.argv ?? argv };
+  } catch (error) {
+    return { refused: error instanceof Refused ? error.message : UNREADABLE };
+  }
+}

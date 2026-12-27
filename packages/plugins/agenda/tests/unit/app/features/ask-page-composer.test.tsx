@@ -277,6 +277,20 @@ describe('the composer under an open ask', () => {
     expect(await closed({ ...CHOICE, state: 'answered' })).toBe(true);
   });
 
+  it('marks a further tab of a program’s question, whose long lines then break instead of running out of sight; a ferret’s own tab is not marked', async () => {
+    const marked = async (over: Parameters<typeof full>[1]): Promise<boolean | undefined> => {
+      const { root } = await open(over, [{ name: 'Exact command', body: 'gh release create v2' }]);
+      const tab = root.querySelector<HTMLElement>('[data-ask-part="tab"]');
+      const said = tab === null ? undefined : tab.dataset.program !== undefined;
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return said;
+    };
+    expect(await marked({ ...CHOICE, raisedBy: 'daemon', raiser: 'git-accounts' })).toBe(true);
+    expect(await marked(CHOICE)).toBe(false);
+  });
+
   it('puts the cards in one order: what I need, about, context, where we are, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },

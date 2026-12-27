@@ -20,10 +20,13 @@ import {
 } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding, PathsPort, SpawnOptions, SpawnResult } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS, START_RULES } from '../../contract/index.ts';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { unusedAsking } from '../support/unused-asking.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import { GhRunner } from '../../daemon/features/gh-run/gh-runner.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
@@ -68,6 +71,8 @@ async function boot(
     trees?: Record<string, string>;
     standing?: () => CallStanding;
     secrets?: readonly string[];
+    /** The agenda, for a command that asks. */
+    asks?: AsksApiV2;
     spawn?: (call: Call) => SpawnResult | Promise<SpawnResult>;
     bindProgram?: PathsPort['bindProgram'];
     /** The daemon's PATH, the executables the kernel finds, and what it says is in the state home (default: a plain /usr/bin/gh). */
@@ -80,8 +85,22 @@ async function boot(
   const sealed = new FakeSealedDocuments();
   const gate = new FakeGate();
   const calls: Call[] = [];
+  const plugin = gitAccountsDaemon({
+    commonDirectory: fakeCheckouts((options.projects ?? []) as never, options.trees),
+  });
+  /** What the daemon does when Ferrets says a ferret changed. */
+  let changed: ((payload: object) => void) | undefined;
   const host = await testHost({
-    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never, options.trees) })],
+    plugins: [
+      {
+        ...plugin,
+        build: ((context: never) => {
+          const half = plugin.build?.(context) as { hooks?: Record<string, unknown> };
+          changed = half.hooks?.['ferret.changed'] as typeof changed;
+          return half;
+        }) as never,
+      },
+    ],
     ...ghHost(
       options.where?.path,
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
@@ -93,7 +112,11 @@ async function boot(
     fakes: { sealed, gate },
     uses: {
       projects: { list: async () => options.projects ?? [] },
-      ferrets: { workFolder: async (ferret: string) => ({ folder: options.ferretFolders?.[ferret] as string }) },
+      ferrets: {
+        workFolder: async (ferret: string) => ({ folder: options.ferretFolders?.[ferret] as string }),
+        get: async (ferret: string) => ({ name: ferret }),
+      },
+      ...(options.asks === undefined ? {} : { asks: options.asks }),
     },
     fetch: github.fetch,
     spawn: (program: string, args: readonly string[], opts?: SpawnOptions) => {
@@ -118,7 +141,7 @@ async function boot(
   gate.audits.length = 0;
   const gh = async (argv: string[], cwd: string, extra: Record<string, unknown> = {}) =>
     await request('POST', '/v1/git-accounts/gh/run', { argv, cwd, ...extra });
-  return { host, gate, calls, responses, request, gh };
+  return { host, github, gate, calls, responses, request, gh, changed: (payload: object) => changed?.(payload) };
 }
 
 const linked = (path: string, extra: object = {}) => ({
@@ -217,6 +240,80 @@ describe('project write checks on the mounted routes', () => {
       standing = ferretStanding('neighbour' as never);
       expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/app'"] })).json()).toHaveProperty('refused');
       expect(world.calls).toHaveLength(0);
+    } finally {
+      await world.host.stop();
+    }
+  });
+});
+
+describe('a row at Ask me on the mounted route', () => {
+  const COMMIT = 'a'.repeat(40);
+  const RELEASE = ['release', 'create', 'v2', '--notes', 'New things'];
+
+  test('the ferret’s command becomes a question, a yes in the app sends it once with the token, and its end closes what is open', async () => {
+    const store = new StubAsksV2Store();
+    const world = await boot({
+      projects: [linked('/w')],
+      ferretFolders: { mine: '/w' },
+      standing: () => ferretStanding('mine' as never),
+      asks: store.view('git-accounts'),
+    });
+    world.github.things.set('/repos/acme/app', { default_branch: 'main', private: false });
+    world.github.things.set('/repos/acme/app/commits/heads/main', { sha: COMMIT });
+    world.github.things.set('/repos/acme/app/commits/tags/v2', null);
+    world.github.things.set('/repos/acme/app/commits/tags/main', null);
+    world.github.things.set('/repos/acme/app/labels/bug', { id: 5, name: 'bug' });
+    // The agenda and the machine tell the same time.
+    store.clock = Math.floor((world.host.clock.nowMs() - Date.parse('2026-12-08T12:00:00.000Z')) / 1_000);
+    /** The answer, letting the time pass that the command waits. */
+    const run = async (argv: string[]) => {
+      let answer: Awaited<ReturnType<typeof world.gh>> | undefined;
+      void world.gh(argv, '/w').then(done => {
+        answer = done;
+      });
+      while (answer === undefined) {
+        for (let turn = 0; turn < 50 && answer === undefined; turn += 1) await new Promise(next => setImmediate(next));
+        if (answer === undefined) await world.host.clock.advance(1_000);
+      }
+      return answer.json();
+    };
+    try {
+      expect(await run(RELEASE)).toEqual({ refused: expect.stringContaining('Still waiting') });
+      expect(world.calls).toEqual([]);
+      const [ask] = [...store.asks.keys()];
+      await store.view('agenda').answer(
+        ask as never,
+        { effect: 'choose', choice: 'Allow once' },
+        {
+          requestId: 'y1',
+          by: 'device:phone',
+        },
+      );
+      expect(await run(RELEASE)).toMatchObject({ exitCode: 0 });
+      expect(world.calls.map(call => call.args)).toEqual([
+        ['release', 'create', '-R', 'acme/app', 'v2', '--notes', 'New things', '--target', COMMIT],
+      ]);
+      expect(world.calls[0]?.options?.env).toMatchObject({ GH_TOKEN: FAKE_TOKEN });
+      expect(everything(world)).not.toContain(FAKE_TOKEN);
+      expect(ghAudits(world.gate.audits).at(-1)).toMatchObject({
+        outcome: 'succeeded',
+        detail: { command: 'release create', consent: 'owner-yes', consentRef: ask },
+      });
+      // A pass in the request is not a field of it.
+      expect((await world.gh(['label', 'delete', 'bug'], '/w', { pass: {} })).status).toBe(400);
+      expect(await run(['label', 'delete', 'bug'])).toHaveProperty('refused');
+      const open = () => [...store.asks.values()].filter(each => each.full.state === 'open').length;
+      expect(open()).toBe(1);
+      for (const [change, left] of [
+        [{ change: 'state' }, 1],
+        [{ change: 'stopped', replacing: true }, 1],
+        [{ change: 'stopped' }, 0],
+      ] as const) {
+        world.changed({ ferret: 'mine', state: 'stopped', ...change });
+        for (let turn = 0; turn < 50; turn += 1) await new Promise(next => setImmediate(next));
+        expect(open(), JSON.stringify(change)).toBe(left);
+      }
+      expect(world.calls).toHaveLength(1);
     } finally {
       await world.host.stop();
     }
@@ -1022,6 +1119,7 @@ describe('bounds', () => {
   test('at most 4 runs at once for one caller; the 5th is refused until one finishes', async () => {
     const release: (() => void)[] = [];
     const runner = new GhRunner({
+      asking: unusedAsking,
       rules: () => START_RULES,
       commonDirectory: fakeCheckouts([{ path: '/w' }]),
       help: async () => OK,

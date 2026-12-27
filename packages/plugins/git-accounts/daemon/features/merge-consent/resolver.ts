@@ -146,8 +146,7 @@ export const MERGE_QUESTION: QuestionKind = {
   key: MERGE_QUESTION_KEY,
   name: 'merge',
   /** The title every merge question has. */
-  search: 'wants to merge',
-  title: / wants to merge /u,
+  title: { search: 'wants to merge', pattern: / wants to merge /u },
   yes: ['Yes', 'yes'],
   no: ['No', 'no'],
   openMs: MERGE_ASK_MINUTES * 60_000,

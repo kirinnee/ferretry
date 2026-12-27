@@ -1813,6 +1813,7 @@ export function AskPage({
                 key={tab.name}
                 label={tab.name}
                 part="tab"
+                program={program}
                 shut
                 text={tab.body}
               />

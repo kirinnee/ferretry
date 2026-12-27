@@ -2,7 +2,7 @@ import { AskForbiddenError } from './api.ts';
 import type { AnswerInput } from './input.ts';
 
 /**
- * QUESTIONS WHOSE YES GIVES A RIGHT that cannot be taken back: a merge, a push to the default branch, and a topic's "Keep going on its own" (its
+ * QUESTIONS WHOSE YES GIVES A RIGHT that cannot be taken back: a merge, a push to the default branch, a GitHub command that stands at Ask me, and a topic's "Keep going on its own" (its
  * lead then merges without asking). Such a yes is taken from a PAIRED DEVICE alone, which is the Ferretry app, on this computer too. `host` is not
  * enough: `fy` with the machine's own access, an approved Claude connector and a ferret that dropped its session key are all `host`. A question is
  * known by its stored raiser and raise key, never by its words. THE ONE LIST: a new question of this kind is one line here.
@@ -19,8 +19,12 @@ interface RightQuestion {
 /** What the key of a merge question and of a push question starts with. */
 export const MERGE_QUESTION_KEY = 'merge-press:';
 
+/** What the key of a question about a ferret's GitHub command (a row at Ask me) starts with. */
+export const GH_QUESTION_KEY = 'gh-ask:';
+
 const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
+  { raiser: 'git-accounts', key: GH_QUESTION_KEY, no: ['No'] },
   { raiser: 'board', key: 'board.autonomy:', no: ['ask'] },
 ];
 
