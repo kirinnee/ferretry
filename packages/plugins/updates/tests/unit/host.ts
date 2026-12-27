@@ -46,6 +46,8 @@ export function fakeHost(
       return { kind: 'started' };
     },
     previewRun: overrides.previewRun ?? (async () => undefined),
+    homeCopies: async () => ({ copies: [], unfinishedKilobytes: 0, deleting: false }),
+    deleteOlderCopies: async () => ({ kind: 'started' }),
     launchRestart:
       overrides.restart ??
       (async () => {

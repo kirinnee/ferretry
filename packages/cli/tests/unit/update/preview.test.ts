@@ -70,7 +70,7 @@ describe('fy update on a preview build', () => {
     expect(it.report()).toMatchObject({
       outcome: 'succeeded',
       message:
-        'Ferretry is updated. The copy from before is at /home/anna/.ferretry-before-20261226-080000. There are 2 copies of your data now, 3.0 GB together. Nothing deletes them.',
+        'Ferretry is updated. The copy from before is at /home/anna/.ferretry-before-20261226-080000. There are 2 copies of your data now, 3.0 GB together. Nothing deletes them by itself.',
     });
   });
 
@@ -179,7 +179,10 @@ describe('fy update on a preview build', () => {
 
   test('the copies are counted in words', () => {
     expect(copiesSentence({ count: 1, kilobytes: 5 * 1024 })).toBe(
-      'There is 1 copy of your data now, 5 MB. Nothing deletes it.',
+      'There is 1 copy of your data now, 5 MB. Nothing deletes it by itself.',
+    );
+    expect(copiesSentence({ count: 4, kilobytes: 5 * 1024 })).toBe(
+      'There are 4 copies of your data now, 5 MB together. Nothing deletes them by itself: Settings, Updates in the app deletes the older ones.',
     );
     expect(copiesSentence({ count: 0, kilobytes: 0 })).toBeUndefined();
   });

@@ -16,6 +16,7 @@ import {
 } from '../../contract/ports.ts';
 import { launchedFolder } from '../launched-folder.ts';
 import { pluginStateRoot } from '../state/state-port.ts';
+import { HomeCopiesOnDisk } from './home-copies.ts';
 
 /**
  * The client verb the launch runs: `<fy> update --run --yes --to <target> --report <file>`. `update` is the fy shell's own
@@ -123,6 +124,7 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
   const spawn = options.spawn ?? spawnDetached;
   const resolveLink = options.resolveLink ?? (async (path: string) => await realpath(path));
   const environment = options.environment ?? process.env;
+  const copies = new HomeCopiesOnDisk(options.home);
   return (plugin, files) => {
     if (unsafeDeclaredPath(files.report) || unsafeDeclaredPath(files.log))
       return undeclaredUpdateHost(
@@ -186,6 +188,8 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
         const run = PreviewRunSchema.safeParse(parsed(text)).data;
         return run === undefined ? undefined : { at: run.at, alive: (await startTimeOf(run.pid)) === run.start };
       },
+      homeCopies: async () => await copies.read(),
+      deleteOlderCopies: async stamps => await copies.deleteOlder(stamps),
       launchRestart: async () => plain(await launch(RESTART_LAUNCH_VERB)),
     };
     return Object.freeze(port);
@@ -222,6 +226,12 @@ export function undeclaredUpdateHost(
     launchUpdate: async () => ({ kind: 'failed' as const, reason: why }),
     launchPreview: async () => ({ kind: 'failed' as const, reason: why }),
     previewRun: async () => undefined,
+    homeCopies: async () => {
+      throw new Error(why);
+    },
+    deleteOlderCopies: async () => {
+      throw new Error(why);
+    },
     launchRestart: async () => ({ kind: 'failed' as const, reason: why }),
   });
 }

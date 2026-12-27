@@ -308,6 +308,8 @@ describe('the install facts, from real links and real programs', () => {
       launchUpdate: async () => ({ kind: 'started' }),
       launchPreview: async () => ({ kind: 'started' }),
       previewRun: async () => undefined,
+      homeCopies: async () => ({ copies: [], unfinishedKilobytes: 0, deleting: false }),
+      deleteOlderCopies: async () => ({ kind: 'started' as const }),
       launchRestart: async () => ({ kind: 'started' }),
     };
     return { port, product: 'ferretry', homeDirectory: options.home, which: options.which ?? (() => undefined) };
