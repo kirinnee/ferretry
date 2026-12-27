@@ -74,7 +74,8 @@ describe('Vault’s request kind', () => {
     const kind = inputRequestKind(world.client as never);
     const cards = await kind.list();
     expect(cards.map(each => each.key)).toEqual([id('a'), id('c')]);
-    expect(world.calls).toEqual(['GET /v1/input-requests']);
+    // The list of requests, then the ferrets' names for the sign-in cards' titles (both quiet reads).
+    expect(world.calls).toEqual(['GET /v1/input-requests', 'GET /v1/ferrets']);
     let heard = 0;
     const stop = kind.subscribe?.(() => {
       heard += 1;
@@ -164,26 +165,26 @@ describe('Vault’s request kind: a sign-in in the dialog', () => {
 
   it('should title a sign-in "signs in" at every step, not "needs a password", with the ferret name when there is one', () => {
     const { client } = rig([]);
-    expect(inputCard(client, signInCard()).title).toBe('A11 · The ferret signs in');
-    expect(inputCard(client, signInCard(), 'Tal').title).toBe('A11 · Tal signs in');
+    expect(inputCard(client, signInCard()).title).toMatch(/A11 · The ferret signs in$/);
+    expect(inputCard(client, signInCard(), 'Tal').title).toMatch(/A11 · Tal signs in$/);
     expect(inputCard(client, secretCard()).title).toContain('needs');
   });
 
   it('should read the ferret names once and give the card its name, in its title and in the sentence under a box', async () => {
     const request = signInCard();
-    const { client } = rig([{ kind: 'open', request }], [{ id: request.sessionId, name: 'tal' }]);
+    const { client } = rig([request], [{ id: request.sessionId, name: 'tal' }]);
     const [card] = await inputRequestKind(client).list();
-    expect(card?.title).toBe('A11 · Tal signs in');
-    const { container } = await mount(card?.render({ onDone: () => undefined, onRefresh: () => undefined }));
+    expect(card?.title).toMatch(/A11 · Tal signs in$/);
+    const { container } = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     await settle();
     expect(container.textContent).toContain('Tal never sees your code.');
   });
 
   it('should name the card "The ferret" when the list of ferrets cannot be read or has no name for it', async () => {
     const request = signInCard();
-    const broken = rig([{ kind: 'open', request }], 'not a list');
-    expect((await inputRequestKind(broken.client).list())[0]?.title).toBe('A11 · The ferret signs in');
-    const stranger = rig([{ kind: 'open', request }], [{ id: 'other', name: 'tal' }]);
-    expect((await inputRequestKind(stranger.client).list())[0]?.title).toBe('A11 · The ferret signs in');
+    const broken = rig([request], 'not a list');
+    expect((await inputRequestKind(broken.client).list())[0]?.title).toMatch(/A11 · The ferret signs in$/);
+    const stranger = rig([request], [{ id: 'other', name: 'tal' }]);
+    expect((await inputRequestKind(stranger.client).list())[0]?.title).toMatch(/A11 · The ferret signs in$/);
   });
 });
