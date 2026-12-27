@@ -139,9 +139,13 @@ export interface SignInRun {
    * THE OWNER MAY TAKE MINUTES and the page may change meanwhile, so the caller keeps reading while it waits here. `moved`: the
    * page no longer shows this step, or a later call of this run took its place; nothing was typed, what the owner already gave
    * is still held, and the caller reads the page again. A later {@link step}, {@link person}, {@link yours} or {@link end}
-   * always takes the place of one that waits. `moved` is never the site refusing a value.
+   * always takes the place of one that waits. `moved` is never the site refusing a value. A write that has begun is finished
+   * and counted first, and is then answered `typed`, whatever was called meanwhile.
+   *
+   * `by_hand`: the Vault will not type here (a captcha on the page, a box it cannot tell or cannot see). Nothing was typed and the
+   * sign-in goes on: the caller hands this step to the owner on the tab, as a person's step.
    */
-  step(at: SignInPageStep): Promise<'typed' | 'moved' | 'over'>;
+  step(at: SignInPageStep): Promise<'typed' | 'moved' | 'by_hand' | 'over'>;
   /** The tab is at something only a person can do. Nothing is typed; the card says it. */
   person(at: SignInPersonStep): Promise<'noted' | 'over'>;
   /**
@@ -160,6 +164,8 @@ export interface SignInRun {
 export interface SignInRunAsk {
   readonly page: string;
   readonly start: string;
+  /** The step the page is at. The Vault looks at its boxes before it asks anybody: what it would not type into opens no run. */
+  readonly first: SignInPageStep;
 }
 
 export type OpenSignIn = (ferret: FerretId, ask: SignInRunAsk) => Promise<Result<SignInRun, string>>;
