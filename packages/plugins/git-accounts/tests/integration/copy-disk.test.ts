@@ -209,6 +209,24 @@ describe('straight in', () => {
     expect(readFileSync(join(base, 'a.txt'), 'utf8')).toBe('mine');
     expect(names(base)).toEqual(['a.txt']);
   });
+  test('a write in .git after the move (the index replaced) means .git is NOT taken back: everything stays and it is said', async () => {
+    const { w, base } = await emptyHome();
+    w.hooks.before = (program, args) => {
+      if (program === 'mv') writeFileSync(join(base, 'a.txt'), 'mine');
+      if (program === 'git' && args[0] === 'status') {
+        // someone else writes the index the way git does: a new file, renamed over
+        const index = join(base, '.git', 'index');
+        writeFileSync(`${index}.other`, readFileSync(index));
+        renameSync(`${index}.other`, index);
+      }
+      return undefined;
+    };
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+    expect(end.kind).toBe('failed');
+    expect(end.words).toContain('something wrote in it since');
+    expect(existsSync(join(base, '.git'))).toBe(true);
+    expect(readFileSync(join(base, 'a.txt'), 'utf8')).toBe('mine');
+  });
   test('a folder or a link of the same name in the way is named and kept', async () => {
     for (const kind of ['directory', 'link']) {
       const { w, base } = await emptyHome();

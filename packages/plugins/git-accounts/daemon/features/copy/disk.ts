@@ -88,9 +88,9 @@ export class CopyDisk {
   }
 
   /** The identity (`dev:ino`) of the directory at `rel` in a held folder; `''` is the folder itself. `undefined` for a link, a file, nothing. */
-  async identity(root: HeldRoot, rel: string): Promise<string | undefined> {
+  async identity(root: HeldRoot, rel: string, file = false): Promise<string | undefined> {
     try {
-      const target = await root.open(rel, { wantDirectory: true });
+      const target = await root.open(rel, file ? undefined : { wantDirectory: true });
       try {
         const id = target.identities.at(-1);
         return id === undefined ? undefined : `${String(id.dev)}:${String(id.ino)}`;
@@ -370,6 +370,7 @@ export class CopyDisk {
         );
       // From here nothing is deleted and nothing is replaced, and whatever stops us says what lies there.
       moved = true;
+      let left = await this.marks(base);
       const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
       if (head.code === 1 && !run.signal.aborted) {
         await held.root.close();
@@ -384,6 +385,7 @@ export class CopyDisk {
           run,
           part,
           gitId,
+          left,
           run.signal.aborted ? undefined : 'git could not look at the repository.',
         );
       const read = await this.git(base, ['read-tree', 'HEAD'], run);
@@ -394,11 +396,13 @@ export class CopyDisk {
           run,
           part,
           gitId,
+          left,
           run.signal.aborted ? undefined : 'git could not read the repository.',
         );
+      left = await this.marks(base);
       const plan = await this.status(base, run);
       if (plan === undefined)
-        return await this.backOut(base, held, run, part, gitId, 'git could not look at the folder.');
+        return await this.backOut(base, held, run, part, gitId, left, 'git could not look at the folder.');
       if (plan.other > 0)
         return await this.backOut(
           base,
@@ -406,6 +410,7 @@ export class CopyDisk {
           run,
           part,
           gitId,
+          left,
           `These stood in the way: ${first(plan.otherNames, plan.other)}. Nothing was written and the folder is as it was.`,
         );
       await this.git(base, ['checkout-index', '-a', '-u'], run);
@@ -506,12 +511,13 @@ export class CopyDisk {
     run: CopyRun,
     part: string,
     gitId: string,
+    left: string,
     why: string | undefined,
   ): Promise<CopyEnd> {
-    if ((await this.identity(base, '.git')) !== gitId)
+    if ((await this.identity(base, '.git')) !== gitId || (await this.marks(base)) !== left)
       return {
         kind: 'failed',
-        words: `${why ?? 'It was stopped.'} The .git in the folder is not the one Ferretry moved there, so nothing was changed or deleted.`,
+        words: `${why ?? 'It was stopped.'} The .git in the folder is not the one Ferretry moved there, or something wrote in it since, so nothing was changed or deleted: everything lies where it is.`,
       };
     await this.sh(base, 'mv', ['-T', '-n', '--', '.git', `${part}/.git`], run).catch(() => null);
     const back =
@@ -522,6 +528,11 @@ export class CopyDisk {
         words: `${why ?? 'It was stopped.'} The repository's .git could not be put back: it stays in the folder, nothing was deleted.`,
       };
     return await this.ended(base, held, run, part, run.signal.aborted ? 'cancelled' : 'failed', undefined, why);
+  }
+
+  /** Which `.git/HEAD` and `.git/index` files lie there (git replaces both by a rename when it writes, so a new write is a new identity). */
+  private async marks(root: HeldRoot): Promise<string> {
+    return `${String(await this.identity(root, '.git/HEAD', true))}|${String(await this.identity(root, '.git/index', true))}`;
   }
 
   private async sameDisk(run: CopyRun, part: string): Promise<boolean> {
