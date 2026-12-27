@@ -1,7 +1,7 @@
 # Codex on an OpenAI API key, billed per token.
 label: OpenAI API key
 harness: codex
-summary: Codex with an OpenAI platform API key, billed per token, through the Responses API.
+summary: An OpenAI platform API key, billed per token, through the Responses API.
 group: popular
 docs: https://developers.openai.com/codex/config-advanced
 verified: '2026-10-16'

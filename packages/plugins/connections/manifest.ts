@@ -8,6 +8,7 @@ import {
   ConnectionsConfigSchema,
   ConnectionsPort,
   connectionsLoosens,
+  TunnelProgramPort,
   GUARD_NONE,
   HOSTED_RELAY_DIRECTORY_ORIGIN,
   SKIP_READ,
@@ -33,7 +34,8 @@ export default definePlugin({
   kinds: ['carrier', 'view', 'command'],
   words: CONNECTIONS_WORDS,
 
-  provides: { connections: ConnectionsPort },
+  // The second port is for Onboarding alone (its `takers`): the tunnel's program, read and installed by a person's press there.
+  provides: { connections: ConnectionsPort, tunnelProgram: TunnelProgramPort },
 
   actions: {
     routes: [
@@ -112,6 +114,17 @@ export default definePlugin({
         format: 1,
         onDamaged: { narrower: 'read as no advertisement: direct only, said out loud' },
       }),
+      /** Which copy of `cloudflared` Ferretry itself installed (its version and size): only that one is ever replaced or removed. */
+      defineState({
+        name: 'tunnel-program',
+        path: 'tunnel-program.json',
+        store: 'json',
+        format: 1,
+        maxBytes: 4096,
+        onDamaged: {
+          narrower: 'read as nothing installed: that copy is not started and not removed, and an install replaces it',
+        },
+      }),
     ],
     config: [
       defineConfig({
@@ -139,9 +152,20 @@ export default definePlugin({
   selftest: ['webrtc'],
 
   permissions: {
-    network: [new URL(HOSTED_RELAY_DIRECTORY_ORIGIN).host, { resolver: 'relay' }, 'stun.cloudflare.com'],
-    spawn: ['cloudflared'],
-    // Where `cloudflared` is (`kernel.paths.locate`: bounded, never executing): the operator's `FY_CLOUDFLARED`, else the PATH.
+    network: [
+      new URL(HOSTED_RELAY_DIRECTORY_ORIGIN).host,
+      { resolver: 'relay' },
+      'stun.cloudflare.com',
+      // Cloudflare's release of the tunnel's program, by a person's press only: the release page and the two file hosts it sends to.
+      'github.com',
+      'release-assets.githubusercontent.com',
+      'objects.githubusercontent.com',
+    ],
+    // `uname` names the CPU, `tar` unpacks the Mac's verified archive from stdin.
+    spawn: ['cloudflared', 'tar', 'uname'],
+    // Ferretry's own copy of `cloudflared`, on nobody's search path.
+    roots: ['downloads'],
+    // Where `cloudflared` is (`kernel.paths.locate`: bounded, never executing): the operator's `FY_CLOUDFLARED`, else the PATH, else ours.
     which: true,
     whichOverrides: ['FY_CLOUDFLARED'],
   },

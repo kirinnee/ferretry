@@ -1,7 +1,7 @@
 # Claude Code on Amazon Bedrock with a Bedrock API key (a bearer token).
 label: Amazon Bedrock (API key)
 harness: claude
-summary: Claude Code through Amazon Bedrock with a Bedrock API key, which skips the AWS credential chain.
+summary: Amazon Bedrock with a Bedrock API key, which skips the AWS credential chain.
 group: cloud
 docs: https://code.claude.com/docs/en/amazon-bedrock
 verified: '2026-10-16'

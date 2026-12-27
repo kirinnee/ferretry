@@ -94,6 +94,53 @@ describe('the pinned-archive install against real tar and the production downloa
     expect(await readFile(w.path, 'utf8')).toBe('real program');
   });
 
+  test('a bare program is written not executable, judged by the pin on the disk, checked, and only then installed (0700)', async () => {
+    const program = new TextEncoder().encode('the program itself');
+    const w = await world(program);
+    const tar: string[] = [];
+    const kernel = {
+      ...w.kernel,
+      spawn: { runBytes: async (name: string) => void tar.push(name) },
+    } as unknown as typeof w.kernel;
+    const { pin, ...rest } = await w.options();
+    const modes: number[] = [];
+    const candidate = (answer: boolean) => ({
+      path: w.path as FencedPath,
+      refusal: 'refused',
+      accept: async (path: string) => {
+        modes.push((await stat(path)).mode & 0o777);
+        return answer;
+      },
+    });
+    const install = async (more: object) =>
+      await installPinnedArchive(kernel, {
+        ...rest,
+        member: 'tool',
+        pin: { ...pin, bare: true, ...more },
+        candidate: candidate(true),
+      });
+    expect(await install({ sha256: 'f'.repeat(64) })).toEqual({
+      installed: false,
+      sentence: expect.stringContaining('thrown away'),
+    });
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+    expect(modes).toEqual([]);
+    const refused = await installPinnedArchive(kernel, {
+      ...rest,
+      member: 'tool',
+      pin: { ...pin, bare: true },
+      candidate: candidate(false),
+    });
+    expect(refused).toEqual({ installed: false, sentence: 'refused' });
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+    expect(await install({})).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('the program itself');
+    expect((await stat(w.path)).mode & 0o777).toBe(0o700);
+    expect(modes).toEqual([0o700, 0o700]);
+    expect(tar).toEqual([]);
+    expect(await readdir(join(w.path, '../../../../.unpacking'))).toEqual([]);
+  });
+
   test('an install through the disk tells onBytes how far the download is, and the total is the size the pin names', async () => {
     const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
     const w = await world(archive);

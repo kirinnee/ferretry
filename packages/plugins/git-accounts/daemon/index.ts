@@ -12,6 +12,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
+import { ghRulesFrom } from './lib/gh-rules.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent.ts';
@@ -196,6 +197,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         // The `gh` that gets a token is the real one: never a file in the state home, even if the daemon's own PATH names the shim folder.
         ghLocator(locatorPorts),
         (id, work) => locks.run(id, work),
+        () => ghRulesFrom(kernel.config),
       );
       const signedOut = new SignedOutNotices({
         asks: () => asks.current(),
@@ -264,6 +266,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const { consent } = merge;
       const gh = new GhRunner({
         ...folderDeps,
+        rules: () => ghRulesFrom(kernel.config),
         consent,
         poke: async request => await pulls.current()?.poke(request),
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".

@@ -16,6 +16,10 @@ const DIRECT_ACCEPT_FLOOR_MS = 4_000;
 /** The longest a direct leg may take to be accepted; also the one retry's deadline for a machine with no history. */
 export const DIRECT_ACCEPT_CAP_MS = 15_000;
 
+/** Why a session closed its carrier: a whole deadline that fits the line passed and it heard nothing. The WebRTC carrier reads these words. */
+export const NO_HEARTBEAT = 'no heartbeat';
+export const NO_SESSION = 'no session';
+
 /** How many answered pings the median is taken over: enough that one stalled pong does not move it. */
 export const RTT_WINDOW = 5;
 
@@ -34,6 +38,11 @@ export function keepaliveDeadlineMs(rtts: readonly number[]): number {
   return middle === undefined
     ? KEEPALIVE_DEADLINE_FLOOR_MS
     : clamp(4 * middle + 2_000, KEEPALIVE_DEADLINE_FLOOR_MS, KEEPALIVE_DEADLINE_CAP_MS);
+}
+
+/** How long nothing at all may be heard after a question before a connection counts as silent: as a ping's deadline, over the slowest of these round trips, with the least wait the caller names. */
+export function silentAfterMs(rtts: readonly number[], floorMs: number): number {
+  return rtts.length === 0 ? floorMs : clamp(4 * Math.max(...rtts) + 2_000, floorMs, KEEPALIVE_DEADLINE_CAP_MS);
 }
 
 /** max(4 s, 5 x the machine's last known RTT), capped at 15 s. A machine with no history gets the floor. */

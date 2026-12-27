@@ -241,15 +241,15 @@ export function ciTab(view: WatchProjectView, scope: CiScope = {}): CiTab {
 
 // ─── words of the CI tab's rows ───────────────────────────────────────────────────────────────────────────────────
 
-/** "3 min", "2 h", "4 d": how long ago, in the one short form the CI rows use ("now" under a minute). */
+/** "3 min ago", "2 h ago", "4 d ago": when it happened, in the one short form the CI rows use ("just now" under a minute). */
 export function ageWords(now: number, instant: string): string {
   const at = Date.parse(instant);
   if (Number.isNaN(at)) return instant;
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
+  return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
 /** Whole minutes a running workflow has been going (at least 1), the longest of those still going in `workflows`. */

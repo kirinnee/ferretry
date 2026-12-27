@@ -175,6 +175,7 @@ export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => 
   return () => {
     if (released) return;
     released = true;
+    heldReleases.set(daemon, (heldReleases.get(daemon) ?? 0) + 1);
     holders.delete(holder);
     if (holders.size === 0) asks.delete(ask);
     announceDrawn(daemon);
@@ -282,6 +283,17 @@ export function useRequestsOnScreen(daemon: string): ReadonlySet<string> {
     () => drawnSnapshots.get(daemon) ?? NOT_DRAWN,
     () => NOT_DRAWN,
   );
+}
+
+const heldReleases = new Map<string, number>();
+
+/**
+ * How many times a page let go of a request it HELD (a card that had read it) on `daemon`: a card that was sent, or a page the
+ * owner left. A page that only said "coming" and never drew it does not count. The Requests window reads it to know that a
+ * request was done with, and opens no other by itself after (`requests-host.tsx`). A count only, never an ask or a value.
+ */
+export function heldReleaseCount(daemon: string): number {
+  return heldReleases.get(daemon) ?? 0;
 }
 
 /** Whether `ask` of `daemon` is drawn on the page now, or coming (read when a tap or an open arrives). */

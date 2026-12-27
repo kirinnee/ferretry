@@ -7,6 +7,7 @@
  * never disagree; `gh` and `jq` are looked up by name in addition, and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
  */
 import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
+import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import { type HostProbe, readHostTools } from './host-tools.ts';
 import type { NixInstaller } from './nix-pin.ts';
 import {
@@ -67,6 +68,8 @@ export interface ToolsEnvironment {
       }
     | undefined
   >;
+  /** The tunnel's program, asked of its owner (Connections); `undefined` while that is off: then only a Mac's Homebrew row is left. */
+  tunnel?(): Promise<TunnelProgramView | undefined>;
   /** Linux only: whether this machine has any font a browser could draw text with. */
   fonts(): Promise<ToolState>;
 }
@@ -101,6 +104,53 @@ function getFor(manager: ToolManager, id: ToolId, privilege: Privilege): ToolGet
     : { byHand: byHandOf(manager, id) };
 }
 
+/** Said while the tunnel waits for its program and the program is here: an install never starts a tunnel by itself. */
+const TUNNEL_WAITS = 'The tunnel is switched on and starts at the next try or restart.';
+
+/**
+ * The tunnel's row, from what its owner says. Homebrew stays a Mac's road and its copy is the person's own; everywhere else the row
+ * carries the release Ferretry would load. No release for this computer: a sentence, never a dead button.
+ */
+function tunnelRow(said: TunnelProgramView, manager: ToolManager): ToolRow {
+  const { label, use, need } = TOOL_INFO.cloudflared;
+  const row = { id: 'cloudflared', label, use, need } as const;
+  if (said.state === 'unusable')
+    return {
+      ...row,
+      state: 'unknown',
+      note: `FY_CLOUDFLARED names ${said.path}, which cannot run, so the tunnel stays off. Point it at cloudflared, or unset it.`,
+    };
+  if (said.state === 'here')
+    return {
+      ...row,
+      state: 'present',
+      ...(said.update === undefined ? {} : { load: { ...said.update } }),
+      ...(said.waiting ? { note: TUNNEL_WAITS } : {}),
+    };
+  if (manager === 'brew')
+    return {
+      ...row,
+      state: 'missing',
+      get: getFor(manager, 'cloudflared', 'unknown'),
+      hand: byHandOf(manager, 'cloudflared'),
+      from: fromOf('cloudflared', manager),
+    };
+  const { release, changed } = said;
+  const note =
+    release === undefined
+      ? 'Ferretry has no cloudflared for this computer. Cloudflare’s downloads page lists other ways to get it.'
+      : changed === undefined
+        ? undefined
+        : `${changed.charAt(0).toUpperCase()}${changed.slice(1)}. Install it again.`;
+  return {
+    ...row,
+    state: 'missing',
+    from: { system: 'cloudflare' },
+    ...(release === undefined ? {} : { load: { ...release }, sizeMb: { system: release.sizeMb } }),
+    ...(note === undefined ? {} : { note }),
+  };
+}
+
 export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   const { probe } = env;
   const host = await readHostTools(probe);
@@ -115,8 +165,16 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
       return 'unknown';
     }
   };
-  const states = await Promise.all(toolsFor(probe.platform).map(async id => ({ id, state: await stateOf(id) })));
-  const anyMissing = states.some(entry => entry.state === 'missing');
+  const tunnel = await env.tunnel?.().catch(() => undefined);
+  // Without its owner only a Mac's row is left: Homebrew has a line for it.
+  const ids = toolsFor(probe.platform).filter(
+    id => id !== 'cloudflared' || tunnel !== undefined || probe.platform === 'darwin',
+  );
+  const states = await Promise.all(ids.map(async id => ({ id, state: await stateOf(id) })));
+  // The tunnel's program needs neither the system's manager nor Nix, so its absence alone asks nothing of sudo and nothing of Nix.
+  const anyMissing = states.some(
+    entry => entry.state === 'missing' && (entry.id !== 'cloudflared' || manager === 'brew'),
+  );
   // sudo is asked about only when a root-needing install could run and something is missing: a read of a complete machine asks nothing.
   const privilege: Privilege =
     anyMissing && needsRoot(manager) ? await env.privilege().catch(() => 'unknown') : 'unknown';
@@ -160,6 +218,7 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   // Nix is THERE but this home cannot use it: what Nix carries gets no press and no apt, only the Nix line by hand.
   const nixByHand = oddHome && seen?.look.there === true;
   const tools: ToolRow[] = states.map(({ id, state }) => {
+    if (id === 'cloudflared' && tunnel !== undefined) return tunnelRow(tunnel, manager);
     const info = TOOL_INFO[id];
     const row = { id, label: info.label, use: info.use, need: info.need, state } as const;
     if (state !== 'missing') return row;

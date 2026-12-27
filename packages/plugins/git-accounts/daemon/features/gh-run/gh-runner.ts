@@ -20,6 +20,7 @@ import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { MergeHold, PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
+  type GhRules,
   ghRows,
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
@@ -30,6 +31,7 @@ import {
   type GitAccountsApi,
   type MergeConsentSource,
   type GitRunResult,
+  START_RULES,
 } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
@@ -74,6 +76,8 @@ export interface GhCaller {
 
 export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The rules a FERRET's `gh` is judged by, read from the config file in effect NOW (called per run; never cached, never from a request). */
+  readonly rules: () => GhRules;
   /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
   readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
@@ -141,7 +145,9 @@ export class GhRunner {
         }
       });
     }
-    const verdict = judgeGh(format.argv);
+    // The rows are for ferrets: the person's own `fy gh` keeps the start values (the seam judges the same way).
+    const rules = caller.ferret === undefined ? START_RULES : this.deps.rules();
+    const verdict = judgeGh(format.argv, rules);
     if (verdict.kind === 'refuse') {
       await this.#record(caller, 'refused', { command: verdict.command });
       return { refused: verdict.sentence };
@@ -207,7 +213,7 @@ export class GhRunner {
     }
     const project = projects.find(each => each.id === found?.project);
     if (caller.ferret !== undefined) {
-      const writeRefused = ghWriteRefusal(argv, repo, project, account, accounts);
+      const writeRefused = ghWriteRefusal(argv, repo, project, account, accounts, rules);
       if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
       if ((await this.deps.holdsSecret?.(argv.join('\n'))) === true)
         return refused(HOLDS_SECRET, { account: account.id });
@@ -318,6 +324,7 @@ export class GhRunner {
         }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
+          forFerret: caller.ferret !== undefined,
           args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
           timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
         });

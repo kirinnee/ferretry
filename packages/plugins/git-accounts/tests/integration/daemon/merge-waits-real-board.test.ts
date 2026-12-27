@@ -4,7 +4,7 @@
  * The same wait, made after consent was given but before the merge was dispatched, refuses at dispatch.
  */
 import { describe, expect, test } from 'bun:test';
-import { GhRunAnswerSchema } from '../../../contract/index.ts';
+import { GhRunAnswerSchema, START_RULES } from '../../../contract/index.ts';
 import { type PrLink, PrLinkSchema } from '../../../../board/contract/index.ts';
 import { BoardService } from '../../../../board/daemon/lib/board/service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from '../../../../board/tests/support/board.ts';
@@ -67,6 +67,7 @@ function rig(
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const free = { allowed: true as const, source: SOURCE };
   const runner = new GhRunner({
+    rules: () => START_RULES,
     commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
     help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
     accounts: {

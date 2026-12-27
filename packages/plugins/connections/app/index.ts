@@ -217,6 +217,7 @@ export function buildConnect(
     },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
+    askForLife: () => router.askForLife(),
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {
@@ -412,6 +413,7 @@ export function buildConnectionsApp(
                   () => tunnelSwitch.set({ daemonId }, true),
                   () => tunnelSwitch.refresh({ daemonId }),
                   {
+                    daemon: daemonId,
                     useNow:
                       moves && measurements.rewalk !== undefined ? () => measurements.rewalk?.(daemonId) : undefined,
                     arrived: cameUp ? (onTunnel ? 'in-use' : 'on') : undefined,

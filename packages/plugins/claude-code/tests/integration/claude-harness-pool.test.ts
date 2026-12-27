@@ -474,6 +474,32 @@ describe('Claude Code and the shared history pool', () => {
     expect(await readFile(pool(`projects/-work/${CONVERSATION}.jsonl`), 'utf8')).toBe('the ferret continued\n');
   });
 
+  test('a copy whose start was refused is taken back, so the next try copies the owner’s file as it is then; a used one stays', async () => {
+    await mkdir(join(owner, 'projects/-work'), { recursive: true });
+    const source = join(owner, `projects/-work/${CONVERSATION}.jsonl`);
+    const copy = pool(`projects/-work/${CONVERSATION}.jsonl`);
+    const input = { id: CONVERSATION, source: `projects/-work/${CONVERSATION}.jsonl` };
+    await writeFile(source, '{"type":"session-owner","accountUuid":"acct-a","organizationUuid":"org-a"}\n');
+    const { harness } = build();
+    // Asked for a ferret that has no home yet, as a first launch is: the pool copy is judged, not waved through.
+    expect((await harness.importConversation(input)).ok).toBe(true);
+    expect(await harness.resumeRefusal(spec('unborn'), CONVERSATION)).toMatch(/belongs to a Claude account/u);
+    await harness.takeBackImport(CONVERSATION);
+    expect(await exists(copy)).toBe(false);
+    expect(await readFile(source, 'utf8')).toContain('acct-a');
+
+    await writeFile(source, '{"type":"user","message":{"role":"user","content":"newer"}}\n');
+    expect((await harness.importConversation(input)).ok).toBe(true);
+    expect(await readFile(copy, 'utf8')).toContain('newer');
+    expect(await harness.resumeRefusal(spec('unborn'), CONVERSATION)).toBeUndefined();
+    // Somebody wrote to it since: it is no longer only a copy, so it stays. Nor is one ever removed twice, or one not made here.
+    await writeFile(copy, 'a ferret went on here\n');
+    await harness.takeBackImport(CONVERSATION);
+    await harness.takeBackImport(CONVERSATION);
+    await harness.takeBackImport('never-imported');
+    expect(await readFile(copy, 'utf8')).toBe('a ferret went on here\n');
+  });
+
   test('copy-on-link refuses a source that is not this harness’s transcript of that id, and a file that is gone', async () => {
     const { harness } = build();
     await harness.prepareHome(spec('f1'));

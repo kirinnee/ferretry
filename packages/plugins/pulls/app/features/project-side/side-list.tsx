@@ -47,7 +47,7 @@ function PanelNeeds({
   return (
     <nav
       aria-label="Needs you"
-      className="mb-xs grid min-w-0 rounded-panel border border-warn px-panel py-xs"
+      className="grid min-w-0 rounded-panel border border-warn px-panel py-xs"
       data-project-side-needs=""
     >
       {rows.slice(0, NEEDS_SHOWN).map(row => (
@@ -109,11 +109,12 @@ export function ProjectSideList({
         {EMPTY_WORDS[reason]}
       </p>
     );
+  // The same air between the parts as on the project page (22 px), so a heading never sticks to the card above it.
   return (
-    <>
+    <div className="grid min-w-0 gap-[22px]" data-project-side-parts="">
       <PanelNeeds daemon={daemon} onNavigate={onNavigate} project={project} view={view} />
       <OverviewRepositories {...part} />
       <OverviewOpenPulls {...part} />
-    </>
+    </div>
   );
 }

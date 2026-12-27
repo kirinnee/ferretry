@@ -355,6 +355,8 @@ describe('the voice stream: the reply voice', () => {
     const text = 'Hello there, this is a test now';
     const r = await rig();
     await r.run(400);
+    // A connection that still holds a unit: nothing goes ahead of its time, so the pace is one unit a tick.
+    r.backlog.bytes = UNIT + 1;
     const before = r.frames.length;
     // 3.1 s = 77.5 frames. Nothing is playing and nothing is queued: the first unit with sound goes out in this very turn.
     r.speak(0, text);
@@ -395,6 +397,8 @@ describe('the voice stream: the reply voice', () => {
   test('two lines are spoken in order, and a line that ends part way through a unit hands the rest of it to the next line', async () => {
     const r = await rig();
     await r.run(400);
+    // A connection that still holds a unit: nothing goes ahead of its time, so the pace is one unit a tick.
+    r.backlog.bytes = UNIT + 1;
     // 9 characters = 0.9 s = 14,400 samples: four full units and a fifth of 1,600 samples (three frames), so two frames are free.
     r.speak(0, 'Hi there.');
     r.speak(1, 'And another.');
@@ -1131,6 +1135,8 @@ describe('the voice stream: word timings in the line caption', () => {
   test('a line that ends part way through a unit hands the rest to the next line, and that line’s caption rides the unit that holds its first sound: one caption per unit, none lost', async () => {
     const r = await rig();
     await r.run(400);
+    // A connection that still holds a unit: nothing goes ahead of its time, so the pace is one unit a tick.
+    r.backlog.bytes = UNIT + 1;
     // 9 characters = 14,400 samples: the last unit of line 0 has room, so line 1's first sound rides it as `next`.
     r.speak(0, 'Hi there.');
     r.speak(1, 'And another.');

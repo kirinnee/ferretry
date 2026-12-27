@@ -63,6 +63,13 @@ export interface ClaudeHarnessDeps {
   readonly warn?: (message: string) => void;
 }
 
+/** One copy `importConversation` made: its name in the pool, and the size and time it had then (another write to it makes it somebody's own). */
+interface ImportedCopy {
+  readonly relative: string;
+  readonly size: number;
+  readonly modified: string;
+}
+
 /**
  * What every part of the Claude harness is built from: the plugin's wiring and the one piece of state the harness holds
  * (the message ids already typed into a pane). A part reads it; nothing else is shared between parts but the helpers a
@@ -71,6 +78,8 @@ export interface ClaudeHarnessDeps {
 export interface ClaudeCore {
   readonly deps: ClaudeHarnessDeps;
   readonly delivered: Set<string>;
+  /** The pool copies copy-on-link made since boot that no launch has resumed yet, by conversation id: the only ones `takeBackImport` may remove. */
+  readonly imported: Map<string, ImportedCopy>;
 }
 
 export const TMUX_TIMEOUT_MS = 5_000;

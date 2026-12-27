@@ -1,11 +1,10 @@
 /**
  * `cloudflared`: WHERE IT IS, HOW IT IS STARTED, AND WHAT IT SAYS — `docs/relay-protocol.md` §15.
  *
- * `cloudflared` IS A DEPENDENCY, NOT A DOWNLOAD. The Nix package puts it on the daemon's path, the
- * Homebrew cask depends on the formula, and a standalone install needs it on `PATH` or at
- * `FY_CLOUDFLARED`. Ferretry never fetches a binary itself: an executable this daemon downloaded and
- * ran would be a supply chain the operator never chose. Without one the carrier is off, and the boot
- * and `fyd --check` say so with the remedy.
+ * WHERE IT COMES FROM. The Nix package names its own copy, the Homebrew cask depends on the formula, and anywhere else
+ * a person's press installs Cloudflare's own release file, pinned by size and SHA-256 in this repository
+ * (`program-release.ts`). Nothing is ever loaded without that press, and the person's own program always goes first.
+ * Without one the carrier is off, and the boot and `fyd --check` say so with the remedy.
  *
  * THE CONNECTOR TOKEN NEVER APPEARS IN AN ARGUMENT. Argument vectors are world-readable in a process
  * list, so the token travels in the child's environment as `TUNNEL_TOKEN` — which `cloudflared tunnel
@@ -13,7 +12,7 @@
  * token could be put into.
  */
 
-import { TUNNEL_PROGRAM_MISSING } from '../../../contract/index.ts';
+import { TUNNEL_PROGRAM_CHANGED, TUNNEL_PROGRAM_MISSING } from '../../../contract/index.ts';
 
 /** The operator's explicit path to the binary. It wins over the search, and does not fall back. */
 export const CLOUDFLARED_OVERRIDE_VARIABLE = 'FY_CLOUDFLARED';
@@ -36,8 +35,9 @@ export const CLOUDFLARED_ARGUMENTS: readonly string[] = Object.freeze([
 
 /** Where this daemon found `cloudflared`, or why it did not. */
 export type CloudflaredLocation =
-  | { readonly kind: 'found'; readonly path: string; readonly via: 'override' | 'path' }
-  | { readonly kind: 'absent'; readonly reason: string };
+  | { readonly kind: 'found'; readonly path: string; readonly via: 'override' | 'path' | 'ferretry' }
+  /** `named`: the path `FY_CLOUDFLARED` names and nothing runs at. */
+  | { readonly kind: 'absent'; readonly reason: string; readonly named?: string };
 
 /**
  * Finds the binary. A port because asking the filesystem is not something a domain module does. It may answer later:
@@ -51,6 +51,7 @@ export interface CloudflaredLocatorPort {
 export function cloudflaredOverrideRefusal(path: string): CloudflaredLocation {
   return {
     kind: 'absent',
+    named: path,
     reason: `${CLOUDFLARED_OVERRIDE_VARIABLE} names ${path}, which is not an executable file`,
   };
 }
@@ -61,17 +62,22 @@ export const CLOUDFLARED_NOT_ON_PATH: CloudflaredLocation = Object.freeze({
   reason: TUNNEL_PROGRAM_MISSING,
 });
 
-/**
- * The remedy, in one line: the consequence, then what to do. Ferretry never downloads it, and saying so
- * here stops a reader from waiting for a daemon to fetch something it never will.
- */
+/** The sentence for Ferretry's own copy that is no longer the file it put there: it is not started, and nothing is guessed. */
+export const CLOUDFLARED_CHANGED = TUNNEL_PROGRAM_CHANGED;
+
+const NO_CARRIER = ', so this daemon has no tunnel carrier';
+
+/** The remedy, in one line: the consequence, then what to do. Nothing is loaded until a person presses Install. */
 export function cloudflaredRemedy(reason: string): string {
   return (
-    `${reason}, so this daemon has no tunnel carrier — install cloudflared (Homebrew: brew install ` +
-    `cloudflared; Nix: the ferretry package carries it; otherwise your package manager) or set ` +
-    `${CLOUDFLARED_OVERRIDE_VARIABLE} to its path, then restart. Ferretry never downloads it itself.`
+    `${reason}${NO_CARRIER} — install it in the app (Settings › Connection, or Computer ` +
+    `tools), with Homebrew (brew install cloudflared) or with your package manager, or set ` +
+    `${CLOUDFLARED_OVERRIDE_VARIABLE} to its path and restart; then turn the tunnel on again.`
   );
 }
+
+/** Whether the carrier's sentence says it is off for want of the program (the remedy above), and not for another reason. */
+export const lacksProgram = (sentence: string): boolean => sentence.includes(NO_CARRIER);
 
 /**
  * What `cloudflared` inherits from the daemon's environment: where to find programs, whose home it is,
