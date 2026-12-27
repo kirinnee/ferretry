@@ -30,6 +30,16 @@ interface World {
   readonly person?: (programs: Set<string>) => string[];
   readonly downloads?: boolean;
   readonly folderOk?: boolean;
+  /** What sudo says on its error stream. */
+  readonly said?: string[];
+  /** Once a program has been started the machine can no longer be read. */
+  readonly readFailsOnceStarted?: boolean;
+  /** The data folder is asked about this many times without trouble, then the next question throws. */
+  readonly homeAnswers?: number;
+  /** The download step breaks before it can even answer (it throws instead of saying no). */
+  readonly downloadBreaks?: boolean;
+  /** Where the downloaded installer is said to be. */
+  readonly downloadPath?: string;
 }
 
 const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
@@ -42,6 +52,8 @@ function world(options: World) {
   const linked = { now: false };
   const runs: Array<{ program: string; text: string }> = [];
   const calls: string[] = [];
+  const unreadable = { now: false };
+  const asked = { home: 0 };
   const probe: HostProbe = {
     platform: 'linux',
     which: async name => (programs.has(name) ? `/x/${name}` : undefined),
@@ -52,29 +64,35 @@ function world(options: World) {
   };
   const installer = options.installer ?? INTEL;
   const look: NixLook = { ...LOOK, there: options.there === true, way: 'nix' };
-  const read = async (): Promise<ToolsView> =>
-    await readTools({
+  const read = async (): Promise<ToolsView> => {
+    if (unreadable.now) throw new Error('the machine does not answer');
+    return await readTools({
       probe,
       privilege: async () => options.privilege ?? 'free',
       fonts: async () => 'present',
       nix: async () => ({ look, download: { path: '/home/sam/.ferretry/nix/download/x', installer } }),
     });
+  };
   const job = new ToolsInstaller({
     now: () => instantFromEpochMs(1_800_000_000_000),
     start: (program, args): InstallChild => {
       const text = args.at(-1) ?? '';
       runs.push({ program, text });
+      if (options.readFailsOnceStarted === true) unreadable.now = true;
       const isRoot = text.includes('flock -n 9');
       const lines = (isRoot ? options.root?.(programs) : options.person?.(programs)) ?? ["echo '@@end'"];
-      return { stdout: stream(lines), stderr: stream([]), exited: Promise.resolve(0) };
+      return { stdout: stream(lines), stderr: stream(options.said ?? []), exited: Promise.resolve(0) };
     },
     read,
     privilege: async () => options.privilege ?? 'free',
     audit: async () => {},
     nix: {
       download: async () => {
+        if (options.downloadBreaks === true) throw new Error('the download step broke');
         calls.push('download');
-        return options.downloads === false ? undefined : { path: '/home/sam/.ferretry/nix/download/x', installer };
+        return options.downloads === false
+          ? undefined
+          : { path: options.downloadPath ?? '/home/sam/.ferretry/nix/download/x', installer };
       },
       cleanup: async () => {
         calls.push('cleanup');
@@ -95,7 +113,12 @@ function world(options: World) {
       choose: async way => {
         calls.push(`choose:${way}`);
       },
-      dataHome: async () => options.home ?? '/home/sam/.ferretry',
+      dataHome: async () => {
+        asked.home += 1;
+        if (options.homeAnswers !== undefined && asked.home > options.homeAnswers)
+          throw new Error('the kernel does not answer');
+        return options.home ?? '/home/sam/.ferretry';
+      },
     },
   });
   return { job, runs, calls, programs, linked };
@@ -606,5 +629,102 @@ describe('the person text says the folder is not safe', () => {
       expect(tool.why).not.toContain('did not answer');
       expect(tool.why).not.toContain('releases.nixos.org');
     }
+  });
+});
+
+describe('what a person is told when the press could not be finished', () => {
+  const tools = ['tmux', 'git'] as const;
+  const wordsOf = (job: InstallJob) => job.tools.map(tool => [tool.id, tool.state, tool.why]);
+
+  test('Nix has to be installed first and sudo asks for a password nobody gave: the Nix tools fail with "needs your password", nothing runs', async () => {
+    const w = world({ privilege: 'asks' });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(w.runs).toEqual([]);
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'This one needs your computer’s password.'],
+      ['git', 'failed', 'This one needs your computer’s password.'],
+    ]);
+    expect(job.nix).toEqual({ state: 'left-out', why: 'This one needs your computer’s password.' });
+  });
+
+  test('the press breaks in the middle (the data folder stops answering when the person part starts): nothing stays "waiting", every tool says it could not tell, the job is finished', async () => {
+    const w = world({ there: true, person: goodPerson, homeAnswers: 3 });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(job.state).toBe('finished');
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'Ferretry could not tell whether it is here.'],
+      ['git', 'failed', 'Ferretry could not tell whether it is here.'],
+    ]);
+  });
+
+  test('the Nix download cannot be fetched: Nix is left out with the "could not reach releases.nixos.org" sentence and the system manager still puts the tools in', async () => {
+    const w = world({
+      downloadBreaks: true,
+      root: programs => {
+        programs.add('tmux');
+        programs.add('git');
+        return ['@@begin', '@@start tmux', '@@ok tmux', '@@start git', '@@ok git', '@@end'];
+      },
+    });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(job.nix).toEqual({ state: 'left-out', why: 'This computer could not reach releases.nixos.org.' });
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'here', undefined],
+      ['git', 'here', undefined],
+    ]);
+  });
+
+  test('the downloaded file has a path our text cannot hold: the press breaks, Nix is left out with the installer sentence, nothing stays "installing"', async () => {
+    const w = world({ downloadPath: '/home/sam/my files/x', root: () => ["echo '@@end'"] });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(job.state).toBe('finished');
+    expect(w.runs).toEqual([]);
+    expect(job.nix).toEqual({
+      state: 'left-out',
+      why: 'The Nix installer stopped, so the system’s own packages are used.',
+    });
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'Ferretry could not tell whether it is here.'],
+      ['git', 'failed', 'Ferretry could not tell whether it is here.'],
+    ]);
+  });
+
+  test('sudo said no and says nothing more: the tools say the system did not let the install start', async () => {
+    const w = world({ root: () => ["echo '@@end'"] });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'The system did not let the install start. Nothing was changed.'],
+      ['git', 'failed', 'The system did not let the install start. Nothing was changed.'],
+    ]);
+    expect(job.nix).toBeUndefined();
+  });
+
+  test('a wrong password: the tools say it was not accepted and nothing was changed', async () => {
+    const w = world({ privilege: 'asks', root: () => ["echo '@@end'"], said: ['Sorry, try again.'] });
+    const job = await finished(w.job, await w.job.start([...tools], BY, 'not it', 'nix'));
+    expect(job.refused).toBe('wrong-password');
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'That password was not accepted. Nothing was changed.'],
+      ['git', 'failed', 'That password was not accepted. Nothing was changed.'],
+    ]);
+  });
+
+  test('the computer cannot be read after the run: the tools say Ferretry could not tell, never "here"', async () => {
+    const w = world({ root: () => ["echo '@@end'"], readFailsOnceStarted: true });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'Ferretry could not tell whether it is here.'],
+      ['git', 'failed', 'Ferretry could not tell whether it is here.'],
+    ]);
+  });
+
+  test('a program was started, the Nix part never answered, and it is still not there: the tool says the install ran but it is still missing', async () => {
+    const w = world({ root: () => ['@@begin', '@@start tmux', '@@end'] });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    const tmux = job.tools.find(tool => tool.id === 'tmux');
+    expect(tmux?.state).toBe('failed');
+    expect(tmux?.why).toBe(
+      'The install ran, but this program is still not on the computer. The line below is yours to run.',
+    );
   });
 });
