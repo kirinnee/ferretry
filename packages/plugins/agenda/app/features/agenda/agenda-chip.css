@@ -196,15 +196,12 @@
   content: '';
   pointer-events: none;
 }
-/* The messages behind it, dimmed: the layer draws this itself over the log's box (placed by `agenda-drawer.tsx`), so the head, the chip and the message box stay clear.
-   A press on it closes the list. It sits under the sheet (the sheet comes later in the layer). */
-.fy-agenda-dim {
-  position: absolute;
+/* The messages behind it, dimmed: the log's one cell only, so the head, the chip and the message box stay clear. A press on it closes the list. */
+.kt-chat-surface:has(.fy-agenda-layer) > .fy-chat-log::after {
+  z-index: 25;
+  grid-area: 1 / 1;
   background: var(--scrim);
-  pointer-events: auto;
-}
-.fy-agenda-dim[hidden] {
-  display: none;
+  content: '';
 }
 @media (prefers-reduced-motion: no-preference) {
   .fy-agenda-drawer {

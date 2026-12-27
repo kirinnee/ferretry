@@ -8,7 +8,7 @@
  */
 
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import type { ChipCount } from '../../lib/chip-count.ts';
@@ -37,42 +37,6 @@ const useMoreBelow = () => {
   return { box, more, measure };
 };
 
-/**
- * The dim behind the list: the layer draws it ITSELF, over the message log's one cell and nothing else (the head, the chip and the message box stay
- * clear). The log is read for its box only; no selector reaches from the chat into this list, so the chat is never restyled when the list opens.
- * It is placed in the layer's own coordinates and follows the log's size (a phone's keyboard, a turned screen).
- */
-const useDim = (layer: React.RefObject<HTMLDivElement | null>) => {
-  const dim = useRef<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    const at = layer.current;
-    const log = [...(at?.closest('.kt-chat-surface')?.children ?? [])].find(each =>
-      each.classList.contains('fy-chat-log'),
-    );
-    const mark = dim.current;
-    if (at === undefined || at === null || mark === null || log === undefined) return undefined;
-    const place = (): void => {
-      const from = at.getBoundingClientRect();
-      const box = log.getBoundingClientRect();
-      mark.style.top = `${box.top - from.top}px`;
-      mark.style.left = `${box.left - from.left}px`;
-      mark.style.width = `${box.width}px`;
-      mark.style.height = `${box.height}px`;
-      mark.hidden = false;
-    };
-    place();
-    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
-    watch?.observe(log);
-    watch?.observe(at);
-    window.addEventListener('resize', place);
-    return () => {
-      watch?.disconnect();
-      window.removeEventListener('resize', place);
-    };
-  }, [layer]);
-  return dim;
-};
-
 export function AgendaDrawer({
   runtime,
   id,
@@ -94,7 +58,6 @@ export function AgendaDrawer({
   const layer = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLElement | null>(null);
   const { box, more, measure } = useMoreBelow();
-  const dim = useDim(layer);
   const { draw, menu } = useFerretRows({
     runtime,
     rows: groups.flatMap(group => group.rows),
@@ -109,8 +72,7 @@ export function AgendaDrawer({
   useEffect(() => {
     const outside = (event: PointerEvent): void => {
       const at = layer.current;
-      // A press in the SHEET is the sheet's; a press on the dim (the layer's too, but the messages' place) is outside and closes.
-      if (at === null || (event.target instanceof Node && sheet.current?.contains(event.target) === true)) return;
+      if (at === null || (event.target instanceof Node && at.contains(event.target))) return;
       // A row's menu is drawn at the end of the page, not in here: a press in it, or beside it to close it, is the menu's alone.
       if (
         event.target instanceof Element &&
@@ -126,7 +88,6 @@ export function AgendaDrawer({
   const mine = count.parts.find(part => part.id === 'needs-you');
   return (
     <div className="fy-agenda-layer" ref={layer}>
-      <div aria-hidden="true" className="fy-agenda-dim" data-agenda-dim="" hidden ref={dim} />
       <section
         aria-label="This ferret’s agenda"
         className="fy-agenda-drawer"
