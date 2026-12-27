@@ -1324,6 +1324,15 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
   sign-in that worked into one that did not. A write that threw may have left a value half typed in the page: for the TAB it counts
   as typed (closed, and cleared before the tab goes back), not for the way and not for the Save. `yours` also lets go of what is
   held and not yet typed, as a person step does.
+- **A stop empties the boxes first.** At `stopped`, `unclear` and every end the Vault makes itself, the values are let go first and the
+  page is asked, once, to empty the nodes this run typed into (the same clear `yours` tries), for 2 seconds at most; the tab then opens
+  whatever it answered, and the ferret's waiting call is answered after it. `worked` clears nothing: the page has moved on.
+- **A stop while the way is kept.** An end that comes after `end('worked')` and before the Save question settles the request as the
+  Vault's own end, and the question never opens.
+- **Where it is kept.** A sign-in's record is written to `input-sign-in-requests/`, a folder of its own beside
+  `input-requests/` and `input-set-requests/`: a release that does not know the `sign-in` target reads only the older two, and a
+  file it cannot read in either fails the whole Vault closed. Nothing of a sign-in is in either of them, nor in the journal's
+  event or the audit detail (a free-form name there), so a step back leaves every other card in place and only this folder unread.
 - **The end.** `worked` with a typed password opens the Save question (the ferret already reads `delivered` and is told nothing
   of the question); anything else ends the request. `unclear` offers no Save and keeps no way. The way kept is the steps that were
   typed plus the person steps, as names only. The run's own stop settles `over` like the other Vault ends.
@@ -1339,9 +1348,15 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
   The account is saved as "Ask first": nothing approves a use in advance.
 - **New or update.** An account of the same username that already signs in at the password's address is updated; anything else is
   a new account (its CLI name made from the address and the username, taken names skipped; its label the owner's, else the offered one).
-- **A saved value is used only where it was typed.** The account signs in at the address the password was typed at and, when the
-  username was typed at another, at that one too (a second update that adds the place and no value). The store matches by host and
-  port, so the scheme is not part of what is kept (https, or http on this machine only): a declared gap.
+- **A saved value is used only where it was typed.** The account signs in at the address the password was typed at. It signs in at
+  the username's address too ONLY when Browsers says every address a value was typed at is one site
+  (`end('worked', { oneSite: true })`, by its list of public endings; a second update that adds the place and no value). A name
+  typed at a shop and a password typed at a sign-in company are not one site: the company's password is not offered at the shop,
+  and the question names the password's address for both values. If the first save works and the second cannot be added, the
+  answer is "Saved, but only for <address>." and the records are written. The store matches by host and port, so the scheme is not
+  part of what is kept (https, or http on this machine only): a declared gap.
+- **The words.** A new account says "Saved. Ferretry will ask you before it signs in with it."; an account that was there says
+  "The password of <name> was changed."
 - **Nothing is kept twice.** The answer closes the question. "Not now", the 15 minutes running out (the Save question closes with
   the sign-in) or a closed card say "Nothing was saved."; a second answer, or one after the end, finds no question and is refused.
   `codeFrom` is kept with the way for its typed code steps whether or not the account is saved.

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import should from 'should';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { z } from 'zod';
-import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles, InputSetFiles, InputSignInFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import {
   build as signInWorld,
@@ -66,7 +66,7 @@ const ALL = () => true;
 function fixture() {
   const folder = new MemoryStateFolder();
   const journal = new InputStateJournal(
-    folder.port([InputRequestFiles, InputSetFiles]),
+    folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
     async () => undefined,
     () => new Date(0).toISOString(),
   );
@@ -116,7 +116,7 @@ describe('the request records', () => {
   function withCards(cards: Record<string, string>) {
     const folder = new MemoryStateFolder();
     const journal = new InputStateJournal(
-      folder.port([InputRequestFiles, InputSetFiles]),
+      folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
       async id => cards[id] as AgendaId | undefined,
       () => new Date(0).toISOString(),
     );
@@ -303,7 +303,7 @@ describe('one sign-in as one request: what was typed is found nowhere it must no
   test("I111 should find the password and the code in no journal file, event, audit record, error, message, card or the ferret's view, and the username only on the owner's own card", async () => {
     const folder = new MemoryStateFolder();
     const journal = new InputStateJournal(
-      folder.port([InputRequestFiles, InputSetFiles]),
+      folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
       async () => undefined,
       () => new Date(0).toISOString(),
     );
@@ -370,5 +370,40 @@ describe('one sign-in as one request: what was typed is found nowhere it must no
     should(everywhere.includes(NAME)).equal(false);
     should(cards.join('\n').includes(NAME)).equal(true);
     should(errors.length).be.aboveOrEqual(2);
+  });
+});
+
+describe('a sign-in is kept in a folder of its own', () => {
+  test('I112 should write a sign-in only into its own folder, and leave both older folders and every other file without the kind', async () => {
+    const folder = new MemoryStateFolder();
+    const make = () =>
+      new InputStateJournal(
+        folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
+        async () => undefined,
+        () => new Date(0).toISOString(),
+      );
+    const w = signInWorld({ journal: make() });
+    const run = await open(w);
+    const login = run.step(step('login'));
+    await flush();
+    await press(w, FERRET, run, { username: NAME, password: SECRET });
+    await login;
+    await run.end('worked');
+    const [offer] = await w.service.list(HOST, FERRET);
+    await w.service.saveSignIn(FERRET, offer?.id as string, { choice: 'save' }, HOST);
+
+    const paths = [...folder.files.keys()];
+    const holding = paths.filter(path => (folder.files.get(path) ?? '').includes('sign-in'));
+    // The two older folders are read by a release that does not know the kind, and a file it cannot read there fails the Vault
+    // closed: nothing of a sign-in may be in either, nor in any other stored file.
+    should(holding.length).be.above(0);
+    should(holding.every(path => path.startsWith('input-sign-in-requests/'))).equal(true);
+    should(paths.some(path => path.startsWith('input-requests/') || path.startsWith('input-set-requests/'))).equal(
+      false,
+    );
+
+    // A restart reads it back from its own folder.
+    const [record] = await make().history(ALL);
+    should(record?.target.kind).equal('sign-in');
   });
 });

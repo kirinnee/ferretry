@@ -11,6 +11,7 @@ import {
   type InputTargetAdapter,
   InputRequestFiles,
   InputSetFiles,
+  InputSignInFiles,
   InputTargets,
   PHONE_APPROVAL_KEY,
   type PhoneApprovalProvider,
@@ -304,9 +305,9 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
 
 async function ferretsWithRequests(state: InputsContext['kernel']['state']): Promise<readonly string[]> {
   const ferrets: string[] = [];
-  // The ordinary records and the records of requests of many secrets (kept apart): one walk over both folders. Both records
-  // carry the same `ferret`, which is all this reads; each def parses its own folder's files.
-  for (const files of [InputRequestFiles, InputSetFiles] as const) {
+  // The ordinary records, the records of requests of many secrets and the records of sign-ins (each kept apart): one walk over
+  // the three folders. All carry the same `ferret`, which is all this reads; each def parses its own folder's files.
+  for (const files of [InputRequestFiles, InputSetFiles, InputSignInFiles] as const) {
     for (const name of await state.list(files)) {
       const read = await state.read(files as typeof InputSetFiles, name);
       if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');

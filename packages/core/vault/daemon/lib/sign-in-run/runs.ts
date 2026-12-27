@@ -43,6 +43,8 @@ const TITLE = 'Sign in';
 const ASK = 'Type what the sign-in asks for; each value goes straight into the page and the ferret is not shown it.';
 const PROMPT = 'A sign-in on a ferret page';
 /** The request outlives the run's own 15 minutes, so the Save question's time is the holder's end and never the sweep's. */
+/** The longest the page is waited for when its typed boxes are emptied. */
+const CLEAR_MS = 2000;
 const REQUEST_SECONDS = 2 * SIGN_IN_HOLD_SECONDS;
 
 /** The sentences a refused open says. Nothing was raised: the caller (Browsers) then raises today's request. */
@@ -246,7 +248,14 @@ export class SignInRuns {
         },
         type: async (values, expected, proceed) =>
           await deps.target.type(sessionId, pageTarget, values, true, expected, { proceed, armClear: 'try' }),
-        clear: async job => (await deps.target.clear?.(sessionId, pageTarget, job)) ?? 'unknown',
+        // Emptying the typed boxes waits for the page at most CLEAR_MS: a page that does not answer is "unknown", never a held tab.
+        clear: async job =>
+          await Promise.race([
+            (async () => (await deps.target.clear?.(sessionId, pageTarget, job)) ?? 'unknown')().catch(
+              () => 'unknown' as const,
+            ),
+            deps.timers.after(CLEAR_MS).then(() => 'unknown' as const),
+          ]),
         scripted: origin => this.#scriptedAt(origin),
       },
       // The way of a site is Accounts' (`input.saved`): none kept, or a provider without it, is simply no way.
@@ -373,9 +382,11 @@ export class SignInRuns {
 
   /**
    * Keeps the account: a NEW one, or an UPDATE of the one with this username that already signs in at the password's address.
-   * A saved value is used ONLY at the address it was typed at: the account signs in at the password's address, and at the
-   * username's address too when the username was typed at another (a second `update` that adds the place and no value). The
-   * store matches by host and port; the scheme is not part of what it keeps (https, or http on this machine only).
+   * The account signs in at the password's address. It signs in at the username's address too ONLY when the run was told every
+   * address is one site (a second `update` that adds the place and no value): a name typed at a shop must not make a
+   * password typed at a sign-in company be offered at the shop. Otherwise the run hands the username over as typed at the
+   * password's address, so no second place is added. The store matches by host and port; the scheme is not part of what it
+   * keeps (https, or http on this machine only).
    */
   async #keep(active: Active, account: KeptAccount, body: SignInSaveBody, by: InputActor): Promise<SignInSaveResult> {
     const { deps } = this.host;
@@ -415,7 +426,12 @@ export class SignInRuns {
         .saved({ sessionId: active.sessionId, requestId: active.held.request.id, actor: by, entry: id, field })
         .catch(() => undefined);
     }
-    return { saved: true, sentence: onlyHere ? `Saved, but only for ${here}.` : SAVE_SENTENCES.saved };
+    const sentence = onlyHere
+      ? `Saved, but only for ${here}.`
+      : existing === undefined
+        ? SAVE_SENTENCES.saved
+        : `The password of ${label} was changed.`;
+    return { saved: true, sentence };
   }
 
   // ─── the Vault ends it ───────────────────────────────────────────────────────────────────────────────────────────

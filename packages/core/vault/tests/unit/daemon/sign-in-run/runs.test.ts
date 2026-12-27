@@ -532,11 +532,89 @@ describe('SignInRuns: the way reaches Accounts through the real hook', () => {
     await flush();
     await press(t, FERRET, run, { password: SECRET });
     await second;
-    await run.end('worked');
+    await run.end('worked', { oneSite: true });
     const [request] = await t.service.list(HOST, FERRET);
     const result = await t.service.saveSignIn(FERRET, request?.id as string, { choice: 'save' }, HOST);
 
     should(result).eql({ saved: true, sentence: 'Saved, but only for accounts.example.com.' });
     should(t.audits.length).be.aboveOrEqual(2);
+  });
+});
+
+describe('SignInRuns: two addresses, a changed password, an unanswered page', () => {
+  const accounts = [
+    { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+  ];
+  const signIns = [
+    { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: ['accounts.example.com'], match: [] } },
+  ];
+  /** The name typed at the default address, the password at another one. */
+  const nameThenPassword = async (t: Built) => {
+    const run = await open(t);
+    const first = run.step(step('username'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME });
+    await first;
+    t.world.facts = pageFacts(['password'], 'page-1', 'https://accounts.example.com');
+    const second = run.step(step('password', 'https://accounts.example.com'));
+    await flush();
+    await press(t, FERRET, run, { password: SECRET });
+    await second;
+    return run;
+  };
+  const saveIt = async (t: Built) => {
+    const [request] = await t.service.list(HOST, FERRET);
+    return await t.service.saveSignIn(FERRET, request?.id as string, { choice: 'save' }, HOST);
+  };
+
+  it('should add the username address to the account only when Browsers says it is one site', async () => {
+    const together = build({ accounts, signIns });
+    await (await nameThenPassword(together)).end('worked', { oneSite: true });
+    await saveIt(together);
+    should(together.saves.map(save => save.match)).eql(['accounts.example.com', new URL(ORIGIN).host]);
+
+    const apart = build({ accounts, signIns });
+    await (await nameThenPassword(apart)).end('worked');
+    await saveIt(apart);
+    should(apart.saves.map(save => save.match)).eql(['accounts.example.com']);
+  });
+
+  it('should say the password of the account was changed when an account that is there is saved over', async () => {
+    const t = build({ accounts, signIns });
+    await (await nameThenPassword(t)).end('worked', { oneSite: true });
+
+    should(await saveIt(t)).eql({ saved: true, sentence: 'The password of Work was changed.' });
+  });
+
+  it('should say Saved for an account that is new', async () => {
+    const t = build();
+    await (await signedIn(t)).end('worked');
+
+    should((await saveIt(t)).sentence).equal('Saved. Ferretry will ask you before it signs in with it.');
+  });
+
+  it('should open the tab after two seconds at most when the page does not answer the clear', async () => {
+    const waits: number[] = [];
+    const fire: (() => void)[] = [];
+    const t = build({
+      clear: async () => await new Promise(() => undefined),
+      timers: {
+        after: async ms => {
+          waits.push(ms);
+          if (ms === 2000) await new Promise<void>(resolve => void fire.push(resolve));
+          else await new Promise<void>(() => undefined);
+        },
+      },
+    });
+    const run = await signedIn(t);
+    const ending = run.end('stopped');
+    await flush();
+
+    should(t.holds.decide(ARGS, 'type', 'ferret')).eql({ refused: 'input_pending' });
+    should(waits.includes(2000)).equal(true);
+    for (const release of fire) release();
+    await ending;
+
+    should(t.holds.decide(ARGS, 'type', 'ferret')).equal('allow');
   });
 });

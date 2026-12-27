@@ -1,7 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { padInputValue, type PageFacts, type SignInPageStep } from '../../../../contract/index.ts';
 import { SavedLoginsThroughHook } from '../../../../daemon/adapters/inputs/saved-logins.ts';
-import type { SavedLoginsProvider } from '../../../../contract/index.ts';
+import type { SavedLoginsProvider, ClearOutcome } from '../../../../contract/index.ts';
 import { InputHoldsOverService } from '../../../../daemon/adapters/inputs/holds.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
@@ -76,6 +76,10 @@ export function build(
     hook?: { way?: 'kept' | 'broken' | 'none' | 'other'; keepWay?: boolean };
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
     failSecondSave?: boolean;
+    /** What the page answers when its typed boxes are emptied (default: no node held a value). */
+    clear?: () => Promise<ClearOutcome>;
+    /** The daemon's timer (default: one that never fires). */
+    timers?: InputRequestServiceDependencies['timers'];
     /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
     journal?: InputRequestServiceDependencies['journal'];
   } = {},
@@ -111,7 +115,7 @@ export function build(
         typed.push(...list.map(value => value.text));
         return 'typed';
       },
-      clear: async () => 'moved',
+      clear: options.clear ?? (async () => 'moved'),
     },
     agenda: {
       raise: async () => ({ ok: true, id: `A${card++}` as never }),
@@ -138,7 +142,7 @@ export function build(
     },
     clock: { now: () => clock.ms },
     ids: { requestId: () => (id++).toString(16).padStart(32, '0') },
-    timers: { after: async () => await new Promise<void>(() => undefined) },
+    timers: options.timers ?? { after: async () => await new Promise<void>(() => undefined) },
     sessions: { ended: async session => !world.live.has(session), all: async () => [FERRET, OTHER] },
     values,
     redact: async text => values.scrubAll(text),

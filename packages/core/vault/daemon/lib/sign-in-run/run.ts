@@ -190,6 +190,12 @@ export class VaultSignInRun implements SignInRun {
   #stands: ClearJob | undefined;
   #usernameShown: string | undefined;
   #saveOffer: SignInCard['save'];
+  /** The run ended as worked and its way is being kept (the Save question is not open yet). */
+  #working = false;
+  /** The Vault ended the run while it was being kept. */
+  #aborted = false;
+  /** Browsers said every address a value was typed at is one site: only then does the account sign in at the username's too. */
+  #oneSite = false;
   #lastFields: readonly InputRequestField[] = [];
   #fieldIds = new Map<string, HeldRole>();
 
@@ -334,17 +340,17 @@ export class VaultSignInRun implements SignInRun {
     this.#takeTurn();
     await this.#writing;
     if (this.#ended) return;
-    this.#finish();
-    if (how === 'stopped') {
+    if (how !== 'worked') {
+      // Nothing is kept: the values go first, then the typed boxes are emptied (once, bounded) before the tab goes back.
       this.#deps.holder.drop();
-      await this.#deps.board.settle({ how: 'stopped', why: detail?.why ?? RUN_SENTENCES.stoppedByOwner }, true);
+      await this.#finish(true);
+      await this.#deps.board.settle(
+        how === 'stopped' ? { how: 'stopped', why: detail?.why ?? RUN_SENTENCES.stoppedByOwner } : { how: 'unclear' },
+        true,
+      );
       return;
     }
-    if (how === 'unclear') {
-      this.#deps.holder.drop();
-      await this.#deps.board.settle({ how: 'unclear' }, true);
-      return;
-    }
+    await this.#finish(false);
     await this.#worked(detail);
   }
 
@@ -414,7 +420,15 @@ export class VaultSignInRun implements SignInRun {
     if (!this.saving) return 'none';
     // Taken before the first await: a second press at the same moment finds no question.
     this.#saveTaken = true;
-    const outcome = await this.#deps.holder.keep(write);
+    const outcome = await this.#deps.holder.keep(
+      async account =>
+        await write(
+          this.#oneSite || account.username === undefined
+            ? account
+            : // Not one site: the account is for the password's address alone, so the username counts as typed there too.
+              { ...account, username: { ...account.username, origin: account.password.origin } },
+        ),
+    );
     await this.closeSave();
     return outcome;
   }
@@ -444,9 +458,17 @@ export class VaultSignInRun implements SignInRun {
       await this.#deps.board.settle({ how: 'vault', why }, true);
       return;
     }
+    if (this.#working) {
+      if (this.#aborted) return;
+      // The run ended as worked and its way is being kept: the question must never open after this.
+      this.#aborted = true;
+      this.#deps.holder.drop();
+      await this.#deps.board.settle({ how: 'vault', why }, true);
+      return;
+    }
     if (this.#ended) return;
-    this.#finish();
     this.#deps.holder.drop();
+    await this.#finish(true);
     this.#settleOver();
     await this.#deps.board.settle({ how: 'vault', why }, true);
   }
@@ -484,10 +506,14 @@ export class VaultSignInRun implements SignInRun {
   }
 
   /** Every end: the call is over, the tab is the ferret's again, in the same moment and with no timer after it. */
-  #finish(): void {
+  async #finish(emptyFirst: boolean): Promise<void> {
     this.#ended = true;
     this.#closed = false;
+    const stands = this.#stands;
     this.#stands = undefined;
+    // A stop or an unclear end leaves typed values standing in the page's boxes: the same clear `yours` tries goes first, and
+    // the tab opens whatever it said (the surface bounds the wait; the tab is never kept closed on a page that cannot answer).
+    if (emptyFirst && stands !== undefined) await this.#deps.surface.clear(stands).catch((): ClearOutcome => 'unknown');
     this.#deps.tab.open();
     const waiting = this.#asking;
     this.#asking = undefined;
@@ -495,8 +521,8 @@ export class VaultSignInRun implements SignInRun {
   }
 
   async #stop(why: string): Promise<void> {
-    this.#finish();
     this.#deps.holder.drop();
+    await this.#finish(true);
     this.#settleOver();
     await this.#deps.board.settle({ how: 'stopped', why }, true);
   }
@@ -609,7 +635,15 @@ export class VaultSignInRun implements SignInRun {
   /** The answer to Browsers' end('worked'): the Save question for a typed password, else the end. */
   async #worked(detail: SignInEndDetail | undefined): Promise<void> {
     const holder = this.#deps.holder;
-    await this.#keepWay();
+    this.#working = true;
+    try {
+      await this.#keepWay();
+    } finally {
+      this.#working = false;
+    }
+    // Stopped or gone while the way was kept: the Vault's own end has settled the request and nothing is asked.
+    if (this.#aborted) return;
+    this.#oneSite = detail?.oneSite === true;
     if (!holder.canKeep()) {
       holder.drop();
       await this.#deps.board.settle({ how: 'worked' }, true);
@@ -672,7 +706,8 @@ export class VaultSignInRun implements SignInRun {
     const name = this.#way.find(step => step.typed && (step.kind === 'username' || step.kind === 'login'));
     const uses: { role: 'username' | 'password'; origin: string }[] = [{ role: 'password', origin: password.origin }];
     if (name !== undefined && this.#usernameShown !== undefined)
-      uses.unshift({ role: 'username', origin: name.origin });
+      // Another address counts only when Browsers says all of them are ONE site; else the account is the password's alone.
+      uses.unshift({ role: 'username', origin: this.#oneSite ? name.origin : password.origin });
     return uses as NonNullable<SignInCard['save']>['uses'];
   }
 
