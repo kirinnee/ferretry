@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { FERRET_PULL_ROUTE, FerretPullSchema, PR_FLOW_INSTRUCTION, PR_FLOW_PART_ID } from '../../contract/index.ts';
+import {
+  FERRET_PULL_ROUTE,
+  FERRET_PULL_WORDS,
+  FerretPullSchema,
+  PR_FLOW_INSTRUCTION,
+  PR_FLOW_PART_ID,
+} from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { ferretPullRoutes, prFlowLaunchParts } from '../../daemon/features/ferret/index.ts';
 import { tallyChecks } from '../../daemon/features/ferret/read.ts';
@@ -448,6 +454,57 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
     expect(FerretPullSchema.parse(answer.json())).toMatchObject({ outcome: 'none', branch: 'feat/none' });
   });
 
+  describe('and where the ferret stands now', () => {
+    const several = info({
+      repos: [
+        { path: 'demo', remote: 'https://github.com/octo/demo.git', provider: 'github' },
+        { path: 'tool', remote: 'https://github.com/octo/tool.git', provider: 'github' },
+      ],
+    });
+    const far = info({
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'far',
+      path: '/work/demo/far',
+      repos: [{ path: '.', remote: 'https://github.com/octo/far.git', provider: 'github' }],
+    } as Partial<ProjectInfo>);
+    const ask = async (folder: string | undefined, projects: readonly ProjectInfo[] = [several], branch = 'feat/x') => {
+      const github = new FakeGithub();
+      github.rate(5000, NOW_SEC + 3000);
+      seed(github, []);
+      github.set(listPath('main'), []);
+      const host = await boot(github, projects, '/work/demo');
+      const query = { branch, ...(folder === undefined ? {} : { folder }) };
+      const answer = await host.request('GET', path('f1'), { query, as: owner() });
+      return answer.status === 200 ? FerretPullSchema.parse(answer.json()) : answer.status;
+    };
+
+    test('a ferret above several repositories is answered for the one it stands in, and above them is told so', async () => {
+      expect(await ask('/work/demo/demo/src')).toMatchObject({ outcome: 'pull', number: 9, repo: { name: 'demo' } });
+      expect(await ask('/work/demo')).toMatchObject({
+        why: 'no-repo',
+        message: expect.stringContaining('above the 2 repositories of its project'),
+      });
+      // The strip on the screen names no folder: its sentence is as it was.
+      expect(await ask(undefined)).toMatchObject({ why: 'no-repo', message: FERRET_PULL_WORDS['no-repo'] });
+    });
+
+    test('a folder outside its own, one of another project, or one that is no plain path counts for nothing', async () => {
+      const own = info();
+      for (const folder of [
+        '/work/demo/far/src',
+        '/work/other',
+        '/work/demo-two',
+        '/work/demo/../secret',
+        '/work/demo//far',
+      ])
+        expect(await ask(folder, [far, own]), folder).toMatchObject({ outcome: 'pull', project: PROJECT, number: 9 });
+      for (const query of [{ folder: '' }, { folder: `/${'x'.repeat(5000)}` }] as const) {
+        const host = await boot(new FakeGithub());
+        expect((await host.request('GET', path('f1'), { query, as: owner() })).status).toBe(400);
+      }
+    });
+  });
+
   test('says why when it cannot look: no folder, no project, no account, no branch', async () => {
     const why = async (host: Awaited<ReturnType<typeof boot>>, id = 'f1') =>
       FerretPullSchema.parse((await host.request('GET', path(id), { query: { branch: 'b' }, as: owner() })).json());
@@ -480,6 +537,7 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
       accounts: { list: async () => [{ id: FAKE_ACCOUNT }] as never },
       ferrets: () => ({ workFolder: async () => undefined }) as never,
       nowMs: () => NOW_SEC * 1000,
+      watched: async () => ({ projects: [] }),
     })[FERRET_PULL_ROUTE];
     const call = (named: string) =>
       ({

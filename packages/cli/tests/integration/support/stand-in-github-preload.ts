@@ -5,7 +5,7 @@
  */
 import { basename } from 'node:path';
 import { GITHUB_TOKEN_SCOPES } from '../../../../plugins/git-accounts/contract/token.ts';
-import { HEAD, NUMBER, REPO } from './merge-names.ts';
+import { HEAD, MAIN, NUMBER, REPO } from './merge-names.ts';
 
 const real = globalThis.fetch;
 const ANSWERS: Readonly<Record<string, unknown>> = {
@@ -18,6 +18,26 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
     head: { sha: HEAD, ref: 'apples' },
     base: { ref: 'main' },
   },
+  // Its default branch: one commit, and CI of it failed.
+  [`GET /repos/${REPO}`]: { default_branch: 'main' },
+  [`GET /repos/${REPO}/commits`]: [
+    { sha: MAIN, commit: { message: 'Plant the trees', committer: { date: '2026-12-01T10:00:00Z' } } },
+  ],
+  [`GET /repos/${REPO}/actions/runs`]: {
+    workflow_runs: [
+      {
+        id: 71,
+        name: 'ci',
+        head_branch: 'main',
+        head_sha: MAIN,
+        status: 'completed',
+        conclusion: 'failure',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:05:00Z',
+      },
+    ],
+  },
+  [`GET /repos/${REPO}/pulls`]: [],
 };
 
 globalThis.fetch = Object.assign(
