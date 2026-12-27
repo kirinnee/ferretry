@@ -13,7 +13,6 @@ import { projectPath, projectsPath } from '../lib/paths.ts';
 import { ProjectGone } from '../features/archive/project-gone.tsx';
 import { useFolderPresence } from '../features/move-folder/use-folder-present.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
-import { useWarmFileList } from '../features/file-finder/warm-files.ts';
 import { type FerretsPhase, FerretsTab } from '../features/project-page/ferrets-tab.tsx';
 import { FilesTab } from '../features/project-page/files-tab.tsx';
 import { EmptyProjectQuestion } from '../features/repository-pick/empty-project-question.tsx';
@@ -74,8 +73,6 @@ function ProjectDetailView({
   // Read here, once, for the notice that offers the move AND the header's Start (which has no folder to start in while it is missing).
   const folder = useFolderPresence(client, project.id, project.path);
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
-  // The list of files is built now, while the person looks at something else, so the Files tab is not empty when it opens.
-  useWarmFileList(client, project.id, folder.presence !== 'missing');
   // A saved link or a clone changes the project record, so the registry is read again and the list re-renders from the daemon's word.
   const onAccountsSaved = (): void => {
     void projectsStoreFor(client)
