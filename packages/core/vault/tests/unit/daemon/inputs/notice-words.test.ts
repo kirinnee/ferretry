@@ -3,7 +3,6 @@
  * the Asks stand-in, which checks every raise a daemon part makes (`checkNoticeWords`). The service makes the card; the adapter says it.
  */
 import { describe, expect, it } from 'bun:test';
-import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import { InputAsksAdapter } from '../../../../daemon/adapters/inputs/asks.ts';
 import { raiseSet } from '../../../../daemon/lib/inputs/secret-set.ts';
@@ -66,9 +65,9 @@ describe('the cards InputRequestService makes are understandable when raised thr
     for (const card of w.cards) expect((await adapter().raise('f1', card as never)).ok).toBe(true);
   });
 
-  /** A sign-in raised through the real adapter, the ferret's name as the machine gives it, and the item Asks keeps. */
-  const raisedSignIn = async (name: string | undefined) => {
-    const w = signInWorld(name === undefined ? {} : { ferretName: name });
+  /** A sign-in raised through the real adapter, and the item Asks keeps. */
+  const raisedSignIn = async () => {
+    const w = signInWorld();
     await openSignIn(w);
     const api = withOneOff(new StubAsksV2Store().view('vault'));
     const asks = new InputAsksAdapter(api, { promptOf: async () => undefined });
@@ -78,25 +77,15 @@ describe('the cards InputRequestService makes are understandable when raised thr
     return { card, item: await api.show(raised.id as never) };
   };
 
-  it('should title a sign-in with the ferret’s name, the longest name cut at a word, and an unnamed ferret as "A ferret"', async () => {
-    const longest = `${'willowbrook-longname '.repeat(20)}willow`;
-    for (const [name, title] of [
-      [longest, `${ferretInTitle(longest)} signs in`],
-      ['willow', 'Willow signs in'],
-      [undefined, 'A ferret signs in'],
-      ['interactive', 'A ferret signs in'],
-    ] as const) {
-      const { card, item } = await raisedSignIn(name);
+  it('should title a sign-in "A ferret signs in", with no name, address or id in it', async () => {
+    const { card, item } = await raisedSignIn();
 
-      expect((card as { title: string }).title).toBe(title);
-      expect(item?.title).toBe(title);
-      expect(item?.title.length).toBeLessThanOrEqual(50);
-    }
-    expect(ferretInTitle(longest).startsWith('Willowbrook-longname')).toBe(true);
+    expect((card as { title: string }).title).toBe('A ferret signs in');
+    expect(item?.title).toBe('A ferret signs in');
   });
 
-  it('should keep an address, an id and any sentence that sends the owner elsewhere out of a sign-in’s item', async () => {
-    const { item } = await raisedSignIn('willow');
+  it('should keep any sentence that sends the owner elsewhere out of a sign-in’s item', async () => {
+    const { item } = await raisedSignIn();
 
     expect(item?.why).toBe('Sign-in');
     expect(item?.howToResolve).toBeUndefined();

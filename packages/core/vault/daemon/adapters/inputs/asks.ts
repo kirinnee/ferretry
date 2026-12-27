@@ -20,7 +20,7 @@ import {
   type InputAgendaPort,
   type InputAgentNotifier,
   type InputCard,
-  SIGN_IN_TITLE_TAIL,
+  SIGN_IN_TITLE,
   type InputCardResult,
   PASTE_TITLE,
 } from '../../lib/inputs/ports.ts';
@@ -124,8 +124,8 @@ const titleOf = (title: string): string => {
 };
 
 /**
- * A sign-in's card says as little as Asks allows: "<ferret> signs in", the one word Asks needs for a reason, and no sentence that
- * sends the owner anywhere. Its title is read on a locked phone, so it holds the ferret's name and never an address or an id.
+ * A sign-in's card says as little as Asks allows: "A ferret signs in", the one word Asks needs for a reason, and no sentence that
+ * sends the owner anywhere. Its title is read on a locked phone, so it holds neither a name nor an address or an id.
  */
 const signInWords = (card: Pick<InputCard, 'title'>): { title: string; why: string } => ({
   title: titleOf(card.title),
@@ -133,7 +133,7 @@ const signInWords = (card: Pick<InputCard, 'title'>): { title: string; why: stri
 });
 
 const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: string; whole?: string } => {
-  if (card.title.endsWith(SIGN_IN_TITLE_TAIL)) return signInWords(card);
+  if (card.title === SIGN_IN_TITLE) return signInWords(card);
   const ask = oneLine(card.ask);
   // A paste says first what is pasted and where; its source, size and reference follow, one sentence to a line.
   const pasteEnd = card.title === PASTE_TITLE ? ask.indexOf('. It is ') : -1;
@@ -166,7 +166,7 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
       title: words.title,
       why: words.why,
       context: contextOf(card, words.whole),
-      ...(card.title.endsWith(SIGN_IN_TITLE_TAIL)
+      ...(card.title === SIGN_IN_TITLE
         ? {}
         : {
             howToResolve:
@@ -189,13 +189,7 @@ export class InputAsksAdapter implements InputAgendaPort {
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find'> & Partial<Pick<AsksApiV2, 'notify'>>,
     private readonly records: InputPromptSource,
-    /** The ferret's name for a title; absent when the machine has none, and the title says "A ferret". */
-    private readonly names: (sessionId: string) => Promise<string | undefined> = async () => undefined,
   ) {}
-
-  async nameOf(sessionId: string): Promise<string | undefined> {
-    return await this.names(sessionId).catch(() => undefined);
-  }
 
   async #desired(request: string): Promise<InputCardState | null | undefined> {
     const current =

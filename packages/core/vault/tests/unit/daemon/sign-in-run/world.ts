@@ -84,8 +84,6 @@ export function build(
     clear?: () => Promise<ClearOutcome>;
     /** The daemon's timer (default: one that never fires). */
     timers?: InputRequestServiceDependencies['timers'];
-    /** The ferret's name as the machine knows it, for the title of the card. */
-    ferretName?: string;
     /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
     journal?: InputRequestServiceDependencies['journal'];
   } = {},
@@ -133,7 +131,6 @@ export function build(
       },
       close: async (_session, agenda) => void closed.push(agenda),
       promptOf: async () => 'a prompt',
-      ...(options.ferretName === undefined ? {} : { nameOf: async () => options.ferretName }),
     },
     notifier: { tell: async (_session, _agenda, message) => void tells.push(message) },
     journal: options.journal ?? {

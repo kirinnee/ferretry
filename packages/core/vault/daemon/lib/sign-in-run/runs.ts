@@ -1,5 +1,4 @@
 import type { FerretId } from '@ferretry/kernel/contract';
-import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   INPUT_MAX_EXPIRY_SECONDS,
@@ -17,7 +16,7 @@ import { someoneElse } from '../inputs/saved-logins.ts';
 import { scriptedSince } from '../inputs/borrowed-grants.ts';
 import { InputRequestError } from '../inputs/errors.ts';
 import type { SetHost } from '../inputs/secret-set.ts';
-import { SIGN_IN_TITLE_TAIL } from '../inputs/ports.ts';
+import { SIGN_IN_TITLE } from '../inputs/ports.ts';
 import type { Held } from '../inputs/service.ts';
 import {
   INPUT_ERROR_CODES,
@@ -185,7 +184,7 @@ export class SignInRuns {
     const card = await deps.agenda
       .raise(sessionId, {
         requestId,
-        title: `${ferretInTitle(await deps.agenda.nameOf?.(sessionId))}${SIGN_IN_TITLE_TAIL}`,
+        title: SIGN_IN_TITLE,
         ask: ASK,
         prompt: PROMPT,
         blocking: true,
