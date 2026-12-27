@@ -38,6 +38,8 @@ import {
 } from '../composer/seam.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
+import { earlySends } from '../../contract/index.ts';
+import { joinEarly } from '../queue/join-early.ts';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { takenBackIds } from '../queue/taken-back.ts';
 import { useSendView } from '../queue/use-send-view.ts';
@@ -285,10 +287,21 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
-  const joinedSends = useMemo(
+  const earlyAll = useSyncExternalStore(earlySends.subscribe, earlySends.snapshot, earlySends.snapshot);
+  const earlyCards = useMemo(
+    () => earlyAll.filter(card => card.daemonId === daemonId && card.ferretId === ferretId),
+    [earlyAll, daemonId, ferretId],
+  );
+  const joinedOutbox = useMemo(
     () => joinOutbox(machineSends, outboxEntries, machineShown),
     [machineSends, outboxEntries, machineShown],
   );
+  // Cards another part of the page draws before the machine's own: dropped the moment the machine's row with the same id is there.
+  const earlyJoined = useMemo(() => joinEarly(joinedOutbox, earlyCards), [joinedOutbox, earlyCards]);
+  const joinedSends = earlyJoined.rows;
+  useEffect(() => {
+    for (const sendId of earlyJoined.landed) earlySends.remove(sendId);
+  }, [earlyJoined]);
   useEffect(() => {
     const landed = landedIdsShown(machineShown, outboxEntries);
     if (landed.length > 0) outbox?.confirm(landed);

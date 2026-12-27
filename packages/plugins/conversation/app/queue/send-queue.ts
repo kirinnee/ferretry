@@ -416,6 +416,8 @@ export interface OutboxView {
   readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
+  /** The card is another part of the page's, drawn before the machine's own (`join-early.ts`): no edit, no cancel, no new try from here. */
+  readonly early?: true;
 }
 
 /**
