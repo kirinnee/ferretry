@@ -310,6 +310,16 @@ describe('Next', () => {
     expect(row('codex')).not.toContain('Ready');
   });
 
+  it('a Ready row nobody chose is marked for the green check, and is not announced as checked (aria checked stays the choice only)', async () => {
+    await mountPage({ logins: () => loginList(ready('claude-code')) });
+    expect(view?.container.querySelector('[data-ready-check]')).not.toBeNull();
+    const readyRow = view?.container.querySelector('[data-choice="claude-code"]');
+    expect(readyRow?.getAttribute('data-status')).toBe('ready');
+    expect(readyRow?.getAttribute('data-selected')).toBe('false');
+    expect(view?.container.querySelector<HTMLInputElement>('[data-choice="claude-code"] input')?.checked).toBe(false);
+    expect(view?.container.querySelector<HTMLInputElement>('[data-choice="codex"] input')?.checked).toBe(true);
+  });
+
   it('is never held by a page that was passed over', async () => {
     const { held } = await mountPage({ logins: () => loginList(ready('claude-code'), ready('codex')) });
     expect(held.save).toBeNull();
