@@ -291,7 +291,10 @@ describe('a home whose name our text cannot hold', () => {
 
 describe('our own folders cannot be made the safe way', () => {
   test('left-out with the folder sentence, nothing downloaded, nothing run as root for Nix; apt is the way', async () => {
-    const w = world({ folderOk: false, root: () => [] });
+    const w = world({
+      folderOk: false,
+      root: programs => tmuxThen(programs, ['@@begin', '@@start tmux', '@@ok tmux', '@@end']),
+    });
     const job = await finished(w.job, await w.job.start(['tmux'], BY, undefined, 'nix'));
     expect(job.nix).toMatchObject({ state: 'left-out' });
     expect(job.nix?.why).toContain('could not make its own folder for Nix safely');

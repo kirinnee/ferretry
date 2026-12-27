@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { nixBinDirs } from '../../../../../plugins/onboarding/daemon/lib/nix-path.ts';
 import { nixFolders, withNixFolders } from '../../../host/nix-path.ts';
 
 describe('the search path with Nix at the end', () => {
-  test('the kernel and Onboarding name the same folders (each holds its own copy of the fact)', () => {
-    // Onboarding is given the Ferretry data home (~/.local/share/ferretry); the kernel names it from the person's home.
-    expect(nixBinDirs('/h/.local/share/ferretry', '/h')).toEqual([...nixFolders('/h')]);
+  test('the kernel names exactly these folders (same literal as packages/plugins/onboarding/tests/unit/daemon/nix-path.test.ts: each package keeps its own copy)', () => {
+    expect([...nixFolders('/h')]).toEqual([
+      '/h/.local/share/ferretry/nix/now/bin',
+      '/h/.nix-profile/bin',
+      '/nix/var/nix/profiles/default/bin',
+      '/run/current-system/sw/bin',
+    ]);
   });
   test("the folders are added always, at the end, whether they exist or not; Ferretry's own is outside its home", () => {
     expect(withNixFolders('/usr/bin:/bin', '/h')).toBe(
