@@ -103,10 +103,13 @@ function build() {
     scriptedCalls: 0,
     /** Holds the way lookup, so a call can come while the way is being kept. */
     wayGate: undefined as Promise<void> | undefined,
+    /** The way lookup that holds, counted from 1: the first is the way being kept, the second asks where a code comes from. */
+    wayGateFrom: 1,
     /** The way Accounts says it kept for this start. */
     way: undefined as SignInWay | undefined,
     clearThrows: false,
   };
+  let wayCalls = 0;
   /** What happened to the page and the tab, in order: `clear` then `open`. */
   const order: string[] = [];
   const typed: { values: readonly InputFieldValue[]; proceeded: boolean }[] = [];
@@ -164,7 +167,8 @@ function build() {
     },
     ways: {
       get: async () => {
-        if (world.wayGate !== undefined) await world.wayGate;
+        wayCalls += 1;
+        if (world.wayGate !== undefined && wayCalls >= world.wayGateFrom) await world.wayGate;
         return world.way;
       },
       keep: async way => void kept.push(way),
@@ -1092,6 +1096,29 @@ describe('VaultSignInRun: the Vault ends it while the way is kept', () => {
     should(t.settled.filter(each => each.end.how === 'worked')).eql([]);
     should(t.settled.filter(each => each.end.how === 'vault').length).equal(1);
     should(t.holder.has('password')).equal(false);
+  });
+
+  it('should never open the Save question after an end that came while it was worked out where a code comes from', async () => {
+    const t = build();
+    t.world.facts = page(['username', 'password']);
+    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET });
+    t.world.facts = page(['code']);
+    await answerStep(t, stepOf('code'), { code: ONE_TIME });
+    let release: () => void = () => undefined;
+    t.world.wayGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    t.world.wayGateFrom = 2;
+    const ending = t.run.end('worked');
+    await flush();
+    await t.run.abort('owner');
+    release();
+    await ending;
+
+    should(t.run.saving).equal(false);
+    should(t.shown.some(view => view.card.phase === 'save')).equal(false);
+    should(t.settled.filter(each => each.end.how === 'vault').length).equal(1);
+    should(t.settled.filter(each => each.end.how === 'worked')).eql([]);
   });
 
   it('should settle once however many times it is ended while the way is kept', async () => {

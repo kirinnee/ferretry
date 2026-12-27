@@ -647,8 +647,11 @@ export class VaultSignInRun implements SignInRun {
   async #worked(detail: SignInEndDetail | undefined): Promise<void> {
     const holder = this.#deps.holder;
     this.#working = true;
+    let askCodeFrom = false;
     try {
       await this.#keepWay();
+      // Worked out here, before the phase turns to save: an end that comes during any of these awaits still finds no question.
+      askCodeFrom = this.#typedCode() && !(await this.#codeKnown());
     } finally {
       this.#working = false;
     }
@@ -673,7 +676,7 @@ export class VaultSignInRun implements SignInRun {
       uses: origins,
       name: nameOf(origins, this.#usernameShown),
       ...(this.#usernameShown === undefined ? {} : { username: this.#usernameShown }),
-      askCodeFrom: this.#typedCode() && !(await this.#codeKnown()),
+      askCodeFrom,
       ...(pressed === undefined ? {} : { pressed }),
       until: InstantSchema.parse(new Date(until).toISOString()),
     };

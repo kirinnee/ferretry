@@ -42,9 +42,9 @@ import { boxIdsOf, fitOf, RUN_SENTENCES, VaultSignInRun, type RunSettle } from '
 const TITLE = 'Sign in';
 const ASK = 'Type what the sign-in asks for; each value goes straight into the page and the ferret is not shown it.';
 const PROMPT = 'A sign-in on a ferret page';
-/** The request outlives the run's own 15 minutes, so the Save question's time is the holder's end and never the sweep's. */
 /** The longest the page is waited for when its typed boxes are emptied. */
 const CLEAR_MS = 2000;
+/** The request outlives the run's own 15 minutes, so the Save question's time is the holder's end and never the sweep's. */
 const REQUEST_SECONDS = 2 * SIGN_IN_HOLD_SECONDS;
 
 /** The sentences a refused open says. Nothing was raised: the caller (Browsers) then raises today's request. */

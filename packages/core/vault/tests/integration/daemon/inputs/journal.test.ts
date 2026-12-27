@@ -223,12 +223,29 @@ describe('the request records', () => {
       } as Partial<InputEvent>),
       request({ id: SET, target, fields: [{ id: 'a', sensitivity: 'secret' }] } as unknown as Partial<InputRequest>),
     );
+    // A sign-in beside them, as a home that holds both new places.
+    const SIGN_IN = 'c'.repeat(32);
+    const signIn = { kind: 'sign-in', key: 'run' };
+    const signInFields = [{ id: 'password', sensitivity: 'secret' }];
+    await journal.publish(
+      'f1',
+      published('pending', INPUT_JOURNAL_EVENT_TYPES.requested, {
+        requestId: SIGN_IN,
+        expiresAt: UNTIL,
+        target: signIn,
+      } as Partial<InputEvent>),
+      request({ id: SIGN_IN, target: signIn, fields: signInFields } as unknown as Partial<InputRequest>),
+    );
     // The ordinary file is one the frozen old reader accepts, key for key.
     expect(FrozenBefore.safeParse(JSON.parse(folder.raw(InputRequestFiles, REQUEST) ?? '{}')).success).toBe(true);
-    // The old build lists only input-requests/: the request of rows is not in it, so it never meets a record it cannot read.
+    // The old build lists only input-requests/: the request of rows and the sign-in are not in it, so it never meets a record it
+    // cannot read (and the folder of rows is as the old build knew it: the sign-in is not there either).
     expect(await folder.port([InputRequestFiles]).list(InputRequestFiles)).toEqual([REQUEST]);
+    expect(await folder.port([InputSetFiles]).list(InputSetFiles)).toEqual([SET]);
     expect(folder.raw(InputRequestFiles, SET)).toBeUndefined();
+    expect(folder.raw(InputSetFiles, SIGN_IN)).toBeUndefined();
     expect(JSON.parse(folder.raw(InputSetFiles, SET) ?? '{}').format).toBe(1);
+    expect(JSON.parse(folder.raw(InputSignInFiles, SIGN_IN) ?? '{}').format).toBe(1);
   });
 
   test('a later event moves the state and keeps what the first one raised, its instants and its reason', async () => {
@@ -405,5 +422,68 @@ describe('a sign-in is kept in a folder of its own', () => {
     // A restart reads it back from its own folder.
     const [record] = await make().history(ALL);
     should(record?.target.kind).equal('sign-in');
+  });
+});
+
+describe('a sign-in record that cannot be read is left behind', () => {
+  const torn = 'd'.repeat(32);
+  const GOOD = 'e'.repeat(32);
+
+  test('I113 should open the Vault, read every other request and say one line with the name when a sign-in file is torn', async () => {
+    const folder = new MemoryStateFolder();
+    const lines: string[] = [];
+    const journal = new InputStateJournal(
+      folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
+      async () => 'A7' as never,
+      () => new Date(0).toISOString(),
+      undefined,
+      undefined,
+      line => void lines.push(line),
+    );
+    await journal.publish(
+      'f1',
+      {
+        type: INPUT_JOURNAL_EVENT_TYPES.requested,
+        requestId: GOOD,
+        agendaItemId: 'A7',
+        sessionId: 'f1',
+        target: { kind: 'terminal', key: 'dev' },
+        sensitivity: 'secret',
+        state: 'pending',
+        at: AT,
+        expiresAt: UNTIL,
+      } as InputEvent,
+      {
+        id: GOOD,
+        sessionId: 'f1',
+        agendaItemId: 'A7',
+        target: { kind: 'terminal', key: 'dev' },
+        prompt: 'Password:',
+        sensitivity: 'secret',
+        fields: [{ id: 'pass', sensitivity: 'secret' }],
+        submit: 'offer-owner',
+        state: 'pending',
+        raisedAt: AT,
+        expiresAt: UNTIL,
+      } as unknown as InputRequest,
+    );
+    folder.plant(InputSignInFiles, '{torn', torn);
+
+    expect(await journal.ferrets()).toEqual(['f1']);
+    expect((await journal.history(ALL)).map(event => event.requestId)).toEqual([GOOD]);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every(line => line.includes(torn) && !line.includes('{torn'))).toBe(true);
+  });
+
+  test('I113 should still fail closed for a torn file of the two older folders', async () => {
+    const folder = new MemoryStateFolder();
+    const journal = new InputStateJournal(
+      folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
+      async () => 'A7' as never,
+      () => new Date(0).toISOString(),
+    );
+    folder.plant(InputSetFiles, '{torn', torn);
+
+    await expect(journal.ferrets()).rejects.toThrow('input request record cannot be read');
   });
 });
