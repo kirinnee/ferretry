@@ -148,6 +148,11 @@ export interface PinnedListing {
   readonly entries: readonly PinnedDirectoryEntry[];
   /** The directory held at least one entry past the cap, or the budget ran out part-way through it. */
   readonly truncated: boolean;
+  /**
+   * Something is there that `entries` does not name: a pipe, a socket, a device, or an entry whose kind the disk did not
+   * tell. Nothing a viewer can show, but a caller that must know every NAME has not seen it.
+   */
+  readonly omitted?: true;
 }
 
 /**
