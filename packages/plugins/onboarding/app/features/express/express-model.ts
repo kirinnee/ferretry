@@ -125,7 +125,7 @@ export const HAVES: readonly Have[] = ROWS.map(row => ({ ...row, tools: toolsFor
 export const haveOf = (id: string): Have | undefined => HAVES.find(have => have.id === id);
 
 /** The two that can also be a plan, drawn large; the rest are "Or a key from". */
-export const PLANS = HAVES.filter(have => have.plan !== undefined);
+const PLANS = HAVES.filter(have => have.plan !== undefined);
 export const KEYS = HAVES.filter(have => have.plan === undefined);
 
 /** One quiet line under "Or a key from": the coding agents Express really runs a key in, named from the same rows it installs by. */
