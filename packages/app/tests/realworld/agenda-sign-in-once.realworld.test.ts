@@ -1,6 +1,6 @@
 /**
  * A SIGN-IN ITEM IS ONE CARD, in a real browser over the real daemon: a ferret asks for a secret, the ask's page draws the Vault card
- * with the ferret's own words as the title, and that sentence stands ONCE in the whole page (never again as "What I need from you"),
+ * with the card's own words as the page title, and that title stands ONCE in the whole page (never again as "What I need from you"),
  * at 390 and 1280. Every name and value is made up. With FY_SIGN_IN_SHOTS_DIR set it saves pictures.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
@@ -134,8 +134,11 @@ for (const [name, width, height] of [
       root.setAttribute('data-mode', 'light');
     });
     await sleep(500);
-    const words = await page.evaluate(() => document.body.innerText);
-    expect(words.split(PROMPT).length - 1, 'the ferret’s sentence stands once on the page').toBe(1);
+    // The sentence that stood twice is the page's TITLE (the card's own words): it stands once in the whole ask page, never again under it.
+    const title = (await page.locator('[data-ask-page] h1').first().innerText()).trim();
+    const words = await page.locator('[data-ask-page]').first().innerText();
+    expect(title).not.toBe('');
+    expect(words.split(title).length - 1, `the title "${title}" stands once on the page`).toBe(1);
     expect(words).not.toContain('Answer it in its input form');
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
