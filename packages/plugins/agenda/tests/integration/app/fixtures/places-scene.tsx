@@ -244,7 +244,7 @@ const TOPIC_ROWS: { id: string; title: string; recommended: string; options?: { 
           options: [
             { id: 'a', label: 'Yes' },
             { id: 'b', label: 'No' },
-            { id: 'c', label: LONG_WORDS },
+            { id: 'c', label: LONG_WORDS.slice(0, 120) },
           ],
         },
         { id: 'A75', title: 'One single answer', recommended: 'only', options: [{ id: 'only', label: 'Go ahead' }] },
