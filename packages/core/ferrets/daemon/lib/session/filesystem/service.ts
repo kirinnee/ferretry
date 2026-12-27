@@ -1031,14 +1031,17 @@ export class SessionFilesystem {
   /**
    * What Git ignores of these root-relative names: asked of the repository the held folder is in, AND of every repository whose top
    * lies below the held folder on the way to a name (a folder above its repositories, a repository inside a repository). The nearest one
-   * is asked about the name, one further out about the top of the next (what it ignores of another repository is the whole of it).
+   * is asked about the name, one further out (the held folder's own too) about the top of the next: what it ignores of another
+   * repository is the whole of it, and Git has no answer at all about a name inside a submodule.
    *
-   * A top is a folder that holds a `.git`, looked for through the pin. Anything but "there is none" is a top that must answer: a
-   * border that cannot be judged throws, and every caller that decides about bytes reads a throw as "closed".
+   * A top is a folder that holds a `.git`, looked for through the pin. A folder that cannot be looked at throws, and so does a top Git
+   * cannot judge: every caller that decides about bytes reads a throw as "closed".
    */
   private async ignoredHits(pinned: PinnedRoot, candidates: readonly string[]): Promise<IgnoredHits> {
-    const all = new Set(await this.git.ignoredPaths(pinned.policyCwd, candidates));
+    const all = new Set<string>();
     const below = new Set<string>();
+    /** What the held folder's own repository is asked, and the names each question decides. */
+    const held = new Map<string, string[]>();
     const looked = new Map<string, boolean>();
     /** Per top: what it is asked, and the names each question decides. */
     const questions = new Map<string, Map<string, string[]>>();
@@ -1049,6 +1052,8 @@ export class SessionFilesystem {
         looked.set(folder, known);
         if (known) tops.push(folder);
       }
+      const outer = tops[0] ?? candidate;
+      held.set(outer, [...(held.get(outer) ?? []), candidate]);
       for (const [at, top] of tops.entries()) {
         const asked = (tops[at + 1] ?? candidate).slice(top.length + 1);
         const ofTop = questions.get(top) ?? new Map<string, string[]>();
@@ -1056,6 +1061,8 @@ export class SessionFilesystem {
         questions.set(top, ofTop);
       }
     }
+    const ofHeld = await this.git.ignoredPaths(pinned.policyCwd, [...held.keys()]);
+    for (const [name, decided] of held) if (ofHeld.has(name)) for (const candidate of decided) all.add(candidate);
     for (const [top, asked] of questions) {
       const hits = await this.git.ignoredPaths(pinned.policyCwd, [...asked.keys()], { below: top });
       for (const [name, decided] of asked) {
@@ -1151,13 +1158,14 @@ interface IgnoredHits {
   readonly below: ReadonlySet<string>;
 }
 
-/** Whether this folder holds a `.git` of any kind. Only "nothing there" is a no; what cannot be opened is a yes that must answer. */
+/** Whether this folder holds a `.git` of any kind. Only "nothing there" is a no; a folder that cannot be looked at throws, and no Git starts. */
 async function holdsRepository(pinned: PinnedRoot, folder: string): Promise<boolean> {
   try {
     await (await pinned.open(`${folder}/.git`)).close();
     return true;
   } catch (error) {
-    return !(error instanceof FsError && error.code === 'not_found');
+    if (error instanceof FsError && error.code === 'not_found') return false;
+    throw error;
   }
 }
 

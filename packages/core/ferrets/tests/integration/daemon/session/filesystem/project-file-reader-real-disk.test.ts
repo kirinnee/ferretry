@@ -356,6 +356,23 @@ describe('the real Git, through the reads the manifest declares', () => {
     expect((await w.read(w.project, 'site/README.md')).content).toBe('readme of site');
   });
 
+  test('a submodule opens its files and keeps its own ignored ones closed', async () => {
+    const w = await realGitWorld();
+    const source = join(w.outside, 'kit');
+    await mkdir(source);
+    await asRepository(source);
+    await writeFile(join(source, 'a.txt'), 'kit');
+    await setupGit(source, 'add', '.');
+    await setupGit(source, 'commit', '-qm', 'seed');
+    await asRepository(w.project);
+    await setupGit(w.project, '-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet', source, 'vendor/kit');
+    await writeFile(join(w.project, 'vendor', 'kit', 'run.log'), 'kept closed');
+    expect((await w.read(w.project, 'vendor/kit/a.txt')).content).toBe('kit');
+    expect((await w.view.readFile(w.project, 'vendor/kit/a.txt')).content).toBe('kit');
+    const closed = await w.read(w.project, 'vendor/kit/run.log');
+    expect([closed.ignored, closed.content]).toEqual([true, undefined]);
+  });
+
   test('a border that cannot be judged keeps its files closed: a .git Git does not know, and one that is a link', async () => {
     const w = await realGitWorld();
     await mkdir(join(w.project, 'src', '.git'));
