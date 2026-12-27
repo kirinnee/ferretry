@@ -357,10 +357,7 @@ describe('only words of work are a sign that a prompt arrived', () => {
     const at = journals.steps.findIndex(step => step.run.prompt?.sent === false);
     const kept = journals.steps.slice(0, at + 1);
     await w.runner.shutdown();
-    journals.runs.set(FERRET, {
-      ...(kept.at(-1) as (typeof kept)[number]).run,
-      prompt: { ...(kept.at(-1)?.run.prompt as never) },
-    });
+    journals.runs.set(FERRET, (kept.at(-1) as (typeof kept)[number]).run);
     journals.chat.set(
       FERRET,
       kept.flatMap(step => [...step.records]),
@@ -410,7 +407,7 @@ describe('the moment of letting go', () => {
     await w.runner.deliver(handle, { text: 'go' });
     await until(async () => (await w.runner.look(handle))?.atPrompt === true);
     const completing = journals.steps.filter(step =>
-      step.records.some(record => record.kind === 'update' && JSON.stringify(record).includes('completed')),
+      step.records.some(record => record.kind === 'tool-update' && JSON.stringify(record).includes('completed')),
     );
     expect(completing).toHaveLength(1);
     expect(completing[0]?.run.asks).toHaveLength(0);
