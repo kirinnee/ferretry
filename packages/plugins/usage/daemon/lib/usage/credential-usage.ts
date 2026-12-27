@@ -108,6 +108,7 @@ function usageRow(agent: string, credential: LoginView, limit?: PaneLimit): Acco
     ...(weekly === undefined ? {} : { weeklyPercent: weekly }),
     ...(fiveHourReset === undefined ? {} : { fiveHourResetAt: fiveHourReset }),
     ...(weeklyReset === undefined ? {} : { weeklyResetAt: weeklyReset }),
+    ...(credential.usage.at === undefined ? {} : { readAt: credential.usage.at }),
     ...(credential.usage.provider === undefined ? {} : providerExtras(credential.usage.provider)),
   };
 }

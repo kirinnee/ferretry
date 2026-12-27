@@ -1,25 +1,80 @@
-import { type ReactNode, useMemo } from 'react';
-import { ReferenceSurfaceProvider, useReferenceProofs, useReferenceSurface, useRouter } from '../shell.ts';
+import {
+  type FleetClient,
+  FERRETS_FILE_OPEN_HOOK,
+  FERRETS_PLUGIN,
+  fleetOf,
+  fleetReferenceFields,
+  isFerretsFileOpen,
+} from '@ferretry/core-ferrets/contract';
+import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
+import {
+  ReferenceSurfaceProvider,
+  requestSidePanel,
+  useAppHook,
+  useOpenBeside,
+  useReferenceProofs,
+  useReferenceSurface,
+  useRouter,
+} from '../shell.ts';
+
+const NO_SUBSCRIBE = (): (() => void) => () => undefined;
 
 /**
  * WHAT A TOPIC'S WORDS MAY LINK TO (D7: every reference can be pressed everywhere). A topic's tabs drew their words with no reader at all,
  * so every kind stayed plain text. This gives them the chat's own readers (`useReferenceProofs`: task, item, topic, project, skill,
  * terminal, page), scoped to the topic's lead, so a name proves only where its owner says the thing is there, and a press shows it
- * beside the lead's chat (`useOpenBeside`). A surface the topic is drawn in that already proves a kind keeps its own.
+ * beside the lead's chat (`useOpenBeside`); and Ferrets' one fleet reader for `:ferret` and `@file` (`fleetReferenceFields`): the ferrets' list
+ * is read once, only when a text holds one of them, and an `@file` proves only in the lead's own folder, so a topic with no lead keeps both as
+ * words. A surface the topic is drawn in that already proves a kind keeps its own.
  */
 export function TopicReferences({
   daemon,
   lead,
+  client,
   children,
 }: {
   readonly daemon: string;
   /** The ferret leading the topic; without one only the machine-wide kinds prove. */
   readonly lead: string | undefined;
+  /** The topics half's client: the fleet is read through it. */
+  readonly client: object | undefined;
   readonly children: ReactNode;
 }) {
   const { navigate } = useRouter();
   const outer = useReferenceSurface();
   const proofs = useReferenceProofs(daemon, lead, navigate);
-  const surface = useMemo(() => ({ ...proofs.props, referenceAnswers: proofs.answers, ...outer }), [outer, proofs]);
+  const fleetStore = useMemo(() => (client === undefined ? undefined : fleetOf(client as FleetClient)), [client]);
+  const noFleet = useMemo(() => new Map(), []);
+  const fleet = useSyncExternalStore(
+    fleetStore?.subscribe ?? NO_SUBSCRIBE,
+    () => fleetStore?.getSnapshot() ?? noFleet,
+    () => noFleet,
+  );
+  const provided = useAppHook(daemon, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
+  const fileOpen = isFerretsFileOpen(provided) ? provided : undefined;
+  const beside = useOpenBeside(daemon, lead);
+  const fleetFields = useMemo(
+    () =>
+      fleetStore === undefined || client === undefined
+        ? {}
+        : fleetReferenceFields({
+            daemonId: daemon,
+            ferret: lead,
+            store: fleetStore,
+            fleet,
+            client: client as FleetClient,
+            fileOpen,
+            showFiles: () =>
+              lead === undefined
+                ? undefined
+                : beside(() => requestSidePanel({ daemon, ferret: lead, panelId: 'files' })),
+          }),
+    [fleetStore, client, daemon, lead, fleet, fileOpen, beside],
+  );
+  const surface = useMemo(
+    // `onNavigate` is how a proved `:ferret` opens its chat.
+    () => ({ onNavigate: navigate, ...fleetFields, ...proofs.props, referenceAnswers: proofs.answers, ...outer }),
+    [outer, proofs, fleetFields, navigate],
+  );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }

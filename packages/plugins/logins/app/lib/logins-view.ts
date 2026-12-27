@@ -23,6 +23,9 @@ import {
 } from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
 
+// One wording for the age of a reading, owned by the logins contract so Usage's sheet says it the same way.
+export { usageReadAgo } from '../../contract/read-ago.ts';
+
 export type HarnessKind = HarnessKey;
 
 /** The harnesses Logins has behaviour for, Claude Code first. */
@@ -159,14 +162,6 @@ const bar = (label: string, window: LoginUsageWindow, nowMs: number): UsageBar =
 export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] | null => {
   const bars = [bar('5h', login.usage.fiveHour, nowMs), bar('Week', login.usage.weekly, nowMs)];
   return bars.every(candidate => candidate.percent === null) ? null : bars;
-};
-
-/** "Read 3 days ago": said once a reading is an hour old, because nobody reads the quota of a login that does no work. */
-export const usageReadAgo = (at: string | undefined, nowMs: number): string | null => {
-  const read = at === undefined ? Number.NaN : Date.parse(at);
-  const hours = Number.isNaN(read) ? 0 : Math.floor((nowMs - read) / 3_600_000);
-  if (hours < 1) return null;
-  return `Read ${hours < 24 ? plural(hours, 'hour') : plural(Math.floor(hours / 24), 'day')} ago`;
 };
 
 /** One bar as a phrase whose direction cannot be misread. */

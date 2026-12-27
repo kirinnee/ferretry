@@ -17,6 +17,7 @@ export function TopicTabBody({
   docKey,
   daemon,
   lead,
+  client,
 }: {
   readonly tabs: readonly PageTab[];
   readonly tab: PageTab;
@@ -24,12 +25,14 @@ export function TopicTabBody({
   /** The machine and the leading ferret the words are proved against; without a machine the words stay as they were. */
   readonly daemon?: string | undefined;
   readonly lead?: string | undefined;
+  /** The topics half's client, for the fleet reader of `:ferret` and `@file`. */
+  readonly client?: object | undefined;
 }) {
   const body = <TopicTabContent docKey={docKey} tab={tab} tabs={tabs} />;
   return daemon === undefined ? (
     body
   ) : (
-    <TopicReferences daemon={daemon} lead={lead}>
+    <TopicReferences client={client} daemon={daemon} lead={lead}>
       {body}
     </TopicReferences>
   );
