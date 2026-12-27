@@ -51,6 +51,8 @@ export const GitRepositoryAffiliationSchema = z.enum(['owner', 'collaborator', '
 export type GitRepositoryAffiliation = z.infer<typeof GitRepositoryAffiliationSchema>;
 
 export const GitRepositorySchema = z.strictObject({
+  /** GitHub's numeric id of the repository: a tick keeps it, so a rename between the list and the copy still finds the same repository. */
+  id: z.number().int().positive(),
   owner: GitHubNameSchema,
   name: GitHubNameSchema,
   private: z.boolean(),
@@ -62,7 +64,7 @@ export const GitRepositorySchema = z.strictObject({
   /** The plain address `https://github.com/<owner>/<name>`, built here from owner and name; the clone derives its own. */
   address: z.string().regex(/^https:\/\/github\.com\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/u),
   affiliation: GitRepositoryAffiliationSchema,
-  /** The size GitHub gives, in kilobytes, when it gives one (the page shows it from about 500 MB). */
+  /** GitHub's own number for the size, in kilobytes (ABOUT: it is not the size of the copy); the page shows it from about 500 MB. */
   sizeKb: z.number().int().nonnegative().optional(),
 });
 export type GitRepository = z.infer<typeof GitRepositorySchema>;
@@ -110,8 +112,9 @@ export const GitRepositoryListSchema = z.strictObject({
   limit: z.literal(GIT_REPOSITORY_LIMIT),
   /** True when `repositories` are search hits ("what this account can see"), not the held list. */
   search: z.boolean(),
-  /** When this list was read from GitHub (an answer from memory keeps its own time); `refresh` reads again. */
+  /** When this whole answer was read from GitHub (an answer from memory keeps its own time), for "read 3 minutes ago" beside Refresh; `refresh` reads again. */
   readAt: z.iso.datetime(),
+  /** After the repositories, never mixed with them: the organisations of the account and how many of their repositories are in the list. */
   organisations: z.array(GitRepositoryOrganisationSchema).max(100),
   problem: GitRepositoryProblemSchema.optional(),
 });
