@@ -55,3 +55,6 @@ export const readTopicsOf = async (client: TopicCall, ferret: string): Promise<T
 /** The topics of one ferret that were archived. */
 export const readEarlierTopicsOf = async (client: TopicCall, ferret: string): Promise<TopicList> =>
   ofFerret(await readRows(client, { state: 'archived' }), ferret);
+
+/** Every closed topic of the machine (archived: closed by the owner, by its ferret, or by itself after a time), newest first. */
+export const readClosedTopics = (client: TopicCall): Promise<TopicList> => readRows(client, { state: 'archived' });
