@@ -18,6 +18,10 @@ export interface ClosingLine {
   readonly text: string;
   /** Present while "Undo" is offered. */
   readonly undo?: () => void;
+  /** Where the closed card stood in its list: the line stands in that place, where the eye already is. Absent: under the list. */
+  readonly index?: number;
+  /** Starts the ten seconds of "Undo": called when the line is SEEN (or at once where nothing can tell). */
+  readonly start?: () => void;
 }
 
 const questions = (count: number): string => (count === 1 ? '1 question stays' : `${count} questions stay`);
@@ -28,7 +32,7 @@ export function useTopicClosing(
   changed: () => void,
 ): {
   readonly line: ClosingLine | null;
-  readonly close: (topic: { readonly id: string; readonly waiting: number }) => void;
+  readonly close: (topic: { readonly id: string; readonly waiting: number }, index?: number) => void;
   readonly reopen: (id: string) => void;
 } {
   const [line, setLine] = useState<ClosingLine | null>(null);
@@ -63,7 +67,7 @@ export function useTopicClosing(
   );
 
   const close = useCallback(
-    (topic: { readonly id: string; readonly waiting: number }): void => {
+    (topic: { readonly id: string; readonly waiting: number }, index?: number): void => {
       const name = topicReference(topic.id);
       closeTopic(client, topic.id).then(
         closed => {
@@ -73,8 +77,15 @@ export function useTopicClosing(
             return;
           }
           const stays = topic.waiting > 0 ? ` ${questions(topic.waiting)} open in the Inbox.` : '';
-          say({ text: `${name} is closed.${stays}`, undo: () => reopen(topic.id) });
-          timer.current = setTimeout(() => say({ text: `${name} is closed.${stays}` }), UNDO_MS);
+          const spoken = `${name} is closed.${stays}`;
+          let started = false;
+          // The ten seconds start when the line is seen, not when the press was answered: a line out of sight cannot be undone.
+          const start = (): void => {
+            if (started) return;
+            started = true;
+            timer.current = setTimeout(() => say({ text: spoken }), UNDO_MS);
+          };
+          say({ text: spoken, undo: () => reopen(topic.id), start, ...(index === undefined ? {} : { index }) });
         },
         () => say({ text: `${name} could not be closed. Try again.` }),
       );
@@ -84,18 +95,66 @@ export function useTopicClosing(
   return { line, close, reopen };
 }
 
-/** One quiet line under the list: what was done, and "Undo" while it is offered. */
-export function ClosingStatus({ line }: { readonly line: ClosingLine | null }) {
-  if (line === null) return null;
+/** The line and its Undo. */
+function Words({ line }: { readonly line: ClosingLine }) {
   return (
-    <p className="fy-topic__muted" data-topic-closing="" role="status">
+    <>
       {line.text}{' '}
       {line.undo === undefined ? null : (
         <Button onClick={line.undo} size="sm" type="button" variant="quiet">
           Undo
         </Button>
       )}
-    </p>
+    </>
+  );
+}
+
+/** The line in the place of the closed card (a row of the card list): it starts the ten seconds of Undo when it first shows on the screen. */
+export function PlacedLine({ line }: { readonly line: ClosingLine }) {
+  const box = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    const { start } = line;
+    if (start === undefined) return;
+    const at = box.current;
+    if (at === null || typeof IntersectionObserver === 'undefined') {
+      start();
+      return;
+    }
+    const watch = new IntersectionObserver(seen => {
+      if (!seen.some(each => each.isIntersecting)) return;
+      watch.disconnect();
+      start();
+    });
+    watch.observe(at);
+    return () => watch.disconnect();
+  }, [line]);
+  return (
+    <li className="fy-topic-card__item fy-topic-card__closed" data-topic-closing="" ref={box}>
+      <Words line={line} />
+    </li>
+  );
+}
+
+/**
+ * What was done, said for a screen reader by a live region that is always there (so the line that comes in a card's place is read), and,
+ * where no card list shows the line, as one quiet line under the list.
+ */
+export function ClosingStatus({ line, placed }: { readonly line: ClosingLine | null; readonly placed: boolean }) {
+  const inPlace = placed && line?.index !== undefined;
+  useEffect(() => {
+    if (!inPlace) line?.start?.();
+  }, [line, inPlace]);
+  return (
+    <>
+      <p aria-live="polite" className="sr-only" data-topic-spoken="" role="status">
+        {inPlace ? line?.text : ''}
+      </p>
+      {line === null || inPlace ? null : (
+        <p className="fy-topic__muted" data-topic-closing="">
+          <Words line={line} />
+        </p>
+      )}
+    </>
   );
 }
 

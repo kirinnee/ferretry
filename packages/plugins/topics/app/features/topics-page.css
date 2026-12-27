@@ -189,3 +189,17 @@
 .fy-topic-closed__item > .kt-btn {
   flex: none;
 }
+
+/* The line in the place of a closed card: one quiet row of the same grid, as high as a card press. */
+.fy-topic-card__closed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  min-height: 2.75rem;
+  padding: var(--gap-sm) 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
