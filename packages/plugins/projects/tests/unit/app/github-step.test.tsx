@@ -170,7 +170,7 @@ describe('the Connect GitHub step', () => {
     await mounted.unmount();
   });
 
-  it('connects several accounts one after the other, ticks nothing, and writes no link anywhere', async () => {
+  it('connects several accounts one after the other, shows each as a connected row, and writes no link anywhere', async () => {
     let count = 1;
     const { recorder, mounted, calls } = await open(
       {
@@ -186,7 +186,10 @@ describe('the Connect GitHub step', () => {
     await settled(mounted, c => (c.textContent ?? '').includes('@newcomer'), 'the second account');
     await press(must(mounted.container.querySelector('[data-fake-connect]'), 'the connect card again'));
     await settled(mounted, c => (c.textContent ?? '').includes('@third'), 'the third account');
-    expect(mounted.container.querySelector('input[type="checkbox"]')).toBeNull();
+    // The rows are the ones New project picks from; here each connected account is shown ticked, none is a choice.
+    const ticks = [...mounted.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(ticks).toHaveLength(3);
+    expect(ticks.every(tick => tick.checked)).toBe(true);
     expect(recorder.committed).toBeNull();
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await mounted.unmount();
