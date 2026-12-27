@@ -177,7 +177,7 @@ describe('a narrow List row stays two lines high', () => {
   it('takes the touch height off the link inside the narrow row (the row is the target; a picture at 390 shows 52 to 56 px, not 79)', async () => {
     const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
     const narrow = css.slice(css.indexOf('@container board-list (max-width: 639px)'));
-    expect(narrow).toMatch(/\.fy-board-list__link \{\s*grid-area: link;\s*(?:\/\*[\s\S]*?\*\/\s*)?min-height: 0;/u);
+    expect(narrow).toMatch(/:root a\.fy-board-list__link\[data-list-link\] \{\s*min-height: 0;/u);
   });
 });
 

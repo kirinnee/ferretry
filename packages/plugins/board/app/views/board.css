@@ -1455,7 +1455,9 @@
   }
   .fy-board-list__link {
     grid-area: link;
-    /* The row is the target (its ::after lies over it): the app's 44 px touch height on the link would make a two-line row 79 px. */
+  }
+  /* The row is the target (its ::after lies over it). The app's finger floor (:root a[href], weight 0,2,1, loaded later) would make a two-line row 79 px, so this outweighs it (0,3,1). */
+  :root a.fy-board-list__link[data-list-link] {
     min-height: 0;
   }
   .fy-board-list__age {
