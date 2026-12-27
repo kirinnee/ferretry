@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import type { Log } from '@ferretry/kernel/contract';
 import type { PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
-import { AskDesk, type AskDeskPorts, NOT_SURE_ARRIVED, WENT_ON_WITHOUT_YES } from '../../daemon/lib/ask-desk.ts';
+import {
+  AnswerNotWritten,
+  AskDesk,
+  type AskDeskPorts,
+  NOT_SURE_ARRIVED,
+  WENT_ON_WITHOUT_YES,
+} from '../../daemon/lib/ask-desk.ts';
 import type { AskLine } from '../../daemon/lib/ask-line.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import type { SessionEvent } from '../../daemon/lib/session.ts';
@@ -603,7 +609,10 @@ describe('an act that comes in while a step is being saved', () => {
     const r = rig();
     r.state.permissions = 'allow-once';
     r.written.on = false;
-    await ask(r, 1);
+    await expect(r.desk.request(1, 'session/request_permission', params('t1'))).rejects.toBeInstanceOf(
+      AnswerNotWritten,
+    );
+    await settle(r.desk);
     expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
     expect(r.log.filter(line => line.startsWith('unwritten'))).toHaveLength(1);
   });
@@ -616,23 +625,29 @@ describe('an act that comes in while a step is being saved', () => {
     await settle(r.desk);
     expect(r.desk.head?.requestId).toBe('card-1');
     expect(r.steps.filter(step => step.event?.t === 'chose')).toEqual([]);
+    // What is SAVED still says "answering" (a join says "not sure"); in memory the card can be tapped again.
     expect(r.steps.at(-1)?.asks.map(open => open.answering)).toEqual([true]);
-    expect(r.desk.reopen()).toBe(true);
+    r.written.on = true;
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
   });
 
   test('a question refused or cancelled while nothing can be written leaves no "closed" commit behind it', async () => {
     const r = rig();
     const making = hold(r, 'hold');
-    r.desk.request(1, 'session/request_permission', params('t1'));
+    const first = r.desk.request(1, 'session/request_permission', params('t1'));
     await tick();
     r.desk.cancelAll();
     r.written.on = false;
     making.release();
+    // The request REJECTS (so whoever reads the agent's lines does not move its place behind it): nothing is committed.
+    await expect(first).rejects.toBeInstanceOf(AnswerNotWritten);
     await settle(r.desk);
     expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
     expect(r.log.filter(line => line.startsWith('unwritten'))).toHaveLength(1);
     r.log.length = 0;
-    r.desk.request(2, 'session/request_permission', { nonsense: true });
+    await expect(r.desk.request(2, 'session/request_permission', { nonsense: true })).rejects.toBeInstanceOf(
+      AnswerNotWritten,
+    );
     await settle(r.desk);
     expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
     expect(r.log).toContain('unwritten error 2 -32602');

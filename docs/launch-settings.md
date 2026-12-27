@@ -435,7 +435,7 @@ On a held agent, the open questions and "an answer is on its way" (never WHICH a
 comes back with its old id, so the Agenda holds no second one and a question read twice makes no second line in the chat. A card
 whose answer was on its way and whose tool then said nothing comes back saying "Not sure your answer arrived: answer again."; Ferretry
 sends nothing by itself. Whether a question may be allowed is judged by the settings of that moment ("allow once", grants), never by
-what was saved.
+what was saved. An answer counts as given only when it was written to the agent: when it was not (a restart is letting go) nothing is committed and the line is read again at the join. Declared gap: "written" means taken into the writer's queue, not in the pipe, so an answer queued but never sent when the daemon lets go (`detach` reports unsent > 0) is settled while the agent still waits; only with a full pipe, and Stop frees the agent.
 
 ## Restart only when it is needed
 
