@@ -1284,26 +1284,44 @@ The Vault holds what the owner types for it in `SignInHolder` (`daemon/lib/sign-
 
 ### A sign-in is one request: the run
 
-`VaultSignInRun` (`daemon/lib/sign-in-run/run.ts`) is the Vault's half of `SignInRun`; Browsers decides which step a page is at and
-whether it moved on, the run decides whether a value fits.
+`VaultSignInRun` (`daemon/lib/sign-in-run/run.ts`) is the Vault's half of `SignInRun`, and `SignInRuns`
+(`daemon/lib/sign-in-run/runs.ts`) is the input service's side of it: opening, the owner's press, the tab and how the request
+ends. Browsers decides which step a page is at and whether it moved on; the run decides whether a value fits.
 
+- **Opening** (`VaultApi.openSignIn`) refuses with a sentence, and raises nothing, when saved sign-ins are off, the ferret has a
+  run that has not ended, a page script ever ran on the site or runs now, a saved account signs in at this address (a store that
+  cannot be read counts as one), the page is not on the shared profile, or the first step's boxes are not ones the Vault would
+  type into (`fitOf`). Browsers then raises today's request. A run that has ended, with only its Save question open, does not
+  count as the ferret's open sign-in. It counts as one of the ferret's pending requests and one of its raises in the hour.
 - **Look first.** Every `step` starts with the daemon's own look at the page (`InputTargetPort.observe`, never the step that
   was handed in earlier). A page that is not the run's page, lifetime and address answers `moved`, types nothing and keeps the
-  values. A box in a frame of ANOTHER address, or a box that is not what its role says (a password into a code or a card box,
-  a username into a password box), types nothing, lets go of every value not typed and **stops** the sign-in with a fixed sentence.
+  values. A box in a frame of ANOTHER address **stops** the sign-in with a fixed sentence and lets go of every value not typed.
+  What the Vault will not type into (a captcha on the page, a box it cannot see or tell, a password aimed at a code or a card
+  box) answers `by_hand`: nothing is typed, nothing held stays, and the sign-in goes on with the owner doing that step on the
+  tab. A box that is only covered (a banner, below the edge of the screen) is typed into.
+- **A page script on ANY address.** The sign-in goes over several addresses, so the script lookup is made for the address of the
+  step at the start of every step and again right before the write (inside the holder's one spend); a script there stops it.
 - **One write.** The values of a step go into ONE `type` with submit, handed over by `SignInHolder.spendAll` and typed only at
   the address each value was taken for (the one on the card when the owner pressed Send). A write the target refused before the
   first key (`target_changed`, `target_gone`, `guard_refused`) answers `moved` and the values are held and unused again;
-  `uncertain` counts as typed.
-- **Seen again is refused.** The same kind on the same address after it was typed means the site did not take it: the values of
-  that step are let go, the card says so and asks that box anew. Three refusals stop the sign-in. A later call of the run (a step,
-  a person step, `yours`, the end) takes the place of a waiting one, which answers `moved`; that is never a refusal.
+  `uncertain` counts as typed. A write that has begun is finished and written down first, and is answered `typed`, whatever
+  was called meanwhile; the later call waits for it.
+- **A code with a box for each character** (`code-1` to `code-n`) is one box on the card, one character into each box, in one
+  write. A code of another length is refused with "The site asks for n digits." and nothing is taken.
+- **A step seen again is the site beginning again.** A step (address and kind) that was typed earlier in this run and comes
+  again, not only as the very last one, means the site said no: everything typed from that step on is refused and let go (also
+  for saving), the card and the way are cut back to it and its row says so, and it counts as one refusal. Three refusals stop the
+  sign-in. A later call of the run (a step, a person step, `yours`, the end) takes the place of a waiting one, which answers
+  `moved`; that is never a refusal.
 - **A step the owner did by hand** (`person`) lets go of every value not typed yet: nothing held is typed any more without asking anew.
-- **The tab** is closed to the ferret from the first typed value and open in the same moment as every end; `yours` gives it back
-  only once the page reports that no typed secret stands in it (the typed nodes are emptied or gone).
+- **The tab** is frozen (reads open, writes refused) from the first card and **closed** to every act but the owner's from the first
+  typed value, and open in the same moment as every end. At the start of every `step` and `person` it is closed again if a
+  value was ever typed, else frozen again; only `yours` and an end open it. `yours` gives it back only once the page reports
+  that no typed secret stands in it (the typed nodes are emptied or gone), wakes the ferret's wait and makes its view read that it
+  must look or press, for as long as the tab is open to it.
 - **The end.** `worked` with a typed password opens the Save question (the ferret already reads `delivered` and is told nothing
   of the question); anything else ends the request. `unclear` offers no Save and keeps no way. The way kept is the steps that were
-  typed plus the person steps, as names only.
+  typed plus the person steps, as names only. The run's own stop settles `over` like the other Vault ends.
 
 ### Accounts and sign-ins (data model)
 
