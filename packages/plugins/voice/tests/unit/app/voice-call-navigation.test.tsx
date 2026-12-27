@@ -14,7 +14,7 @@ import { decodeClaimFrame, type StreamSnapshot } from '../../../contract/index.t
 import { CallBar } from '../../../app/features/call/call-bar.tsx';
 import { createCallBoard } from '../../../app/features/call/call-board.ts';
 import { ResumeFerretButton } from '../../../app/components/resume-ferret-button.tsx';
-import { CallHost } from '../../../app/features/call/call-host.tsx';
+import { CallHost, callHostView } from '../../../app/features/call/call-host.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
@@ -65,7 +65,12 @@ const chat = (rows: readonly ConversationRowEntry[]): ConversationAboveComposerP
 
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch }, [], PANEL_CLASS);
 
-const rig = () => {
+/**
+ * `viaShell`: the call host exactly as voice's index hands it to the shell (`callHostView`), outside every provider of this rig, and the
+ * person's stored choices in the settings store the page holds. Without it the host stands in a provider of the rig's own, which hides a
+ * host that mounts without one.
+ */
+const rig = (options: { readonly viaShell?: Record<string, unknown> | string | null } = {}) => {
   const sent: (string | Uint8Array)[] = [];
   const closes: (number | undefined)[] = [];
   let listeners!: PluginSocketListeners;
@@ -142,7 +147,14 @@ const rig = () => {
   const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
   const reader = createReadAloud({ speaker, language: () => 'en-US' });
   const board = createCallBoard(createVoiceModeStore());
-  const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
+  const written: string[] = [];
+  const stored =
+    options.viaShell === undefined || options.viaShell === null
+      ? null
+      : typeof options.viaShell === 'string'
+        ? options.viaShell
+        : JSON.stringify({ format: 1, ...options.viaShell });
+  const settings = new LiveVoiceSettingsStore({ getItem: () => stored, setItem: (_key, value) => void written.push(value) });
   const surfaces = voiceSurfaces(client as never, { board });
   const session = {
     createMic: () => mic,
@@ -151,6 +163,8 @@ const rig = () => {
     },
     deviceSpeaker: () => speaker,
   };
+  // The host as the shell mounts it: beside the page, not inside any provider the page has.
+  const shellHost = options.viaShell === undefined ? null : callHostView(board, settings, session)({ daemon: '' });
   const follow = {
     follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void, gone?: () => void) => {
       followed.push(ferretId);
@@ -184,9 +198,10 @@ const rig = () => {
   const app = (open: string | null, covered = false, over: ReactElement | null = null): ReactElement => (
     <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
       <VoiceClientProvider client={client as unknown as VoicePluginClient}>
+        {shellHost}
         <LiveVoiceSettingsProvider store={settings}>
           <ReadAloudProvider controller={reader}>
-            <CallHost board={board} daemon="" session={session} />
+            {shellHost === null ? <CallHost board={board} daemon="" session={session} /> : null}
             {open === null ? (
               <p data-page="" />
             ) : (
@@ -211,6 +226,7 @@ const rig = () => {
   );
   return {
     app,
+    written,
     item,
     board,
     ferrets,
@@ -284,6 +300,87 @@ const onCall = async (ferret = A, facts?: Record<string, unknown>) => {
   await settle();
   return r;
 };
+
+describe('the call host as the shell mounts it (voice's index hands the shell this view)', () => {
+  const startOf = (r: ReturnType<typeof rig>, nth = 0): Record<string, unknown> => {
+    const starts = r.sent.filter((frame): frame is string => typeof frame === 'string').map(frame => JSON.parse(frame) as Record<string, unknown>);
+    return starts.filter(frame => frame['purpose'] === 'chat')[nth] ?? {};
+  };
+  const begin = async (r: ReturnType<typeof rig>, ferret = A) => {
+    await interact(() => r.store.start(ferret, 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await settle();
+  };
+
+  test('the lock, its level and the pause length the person stored reach the start record', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true, lockLevel: 'strict', pauseStyle: 'thinker' } });
+    mounted = await mount(r.app(null));
+    await begin(r);
+    expect(startOf(r)).toMatchObject({ purpose: 'chat', speaker: 'on', speakerLevel: 'strict', style: 'thinker' });
+  });
+
+  test('nothing stored: the start record is as it always was (speaker off, quick, no level)', async () => {
+    for (const none of [null, {}]) {
+      const r = rig({ viaShell: none });
+      mounted = await mount(r.app(null));
+      await begin(r);
+      const start = startOf(r);
+      expect(start).toMatchObject({ purpose: 'chat', speaker: 'off', style: 'quick' });
+      expect('speakerLevel' in start).toBe(false);
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a broken stored record, or a broken field in it, never stops a call from starting', async () => {
+    for (const broken of [
+      'this is not json {',
+      '[1, 2]',
+      JSON.stringify({ format: 99, lockToMyVoice: true, lockLevel: 'strict' }),
+      JSON.stringify({ format: 1, lockToMyVoice: 'yes', lockLevel: 'extreme', pauseStyle: 5, replyRoute: {}, speakProgress: 'often' }),
+    ]) {
+      const r = rig({ viaShell: broken });
+      mounted = await mount(r.app(null));
+      await begin(r);
+      const start = startOf(r);
+      expect(start).toMatchObject({ purpose: 'chat', speaker: 'off', style: 'quick' });
+      expect('speakerLevel' in start).toBe(false);
+      expect(r.opened()).toBe(1);
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a field that is fine is kept when another is broken, field by field', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true, lockLevel: 'extreme', pauseStyle: 'normal' } });
+    mounted = await mount(r.app(null));
+    await begin(r);
+    expect(startOf(r)).toMatchObject({ speaker: 'on', style: 'normal' });
+    expect('speakerLevel' in startOf(r)).toBe(false);
+  });
+
+  test('a level chosen in the lock's menu during the call is stored in the page's one store, goes to the machine, and is what the next start sends', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true } });
+    mounted = await mount(r.app(A));
+    await begin(r);
+    await interact(() => r.listeners().onFrame(unit({ speaker: { lock: 'locked' } })));
+    await settle();
+    expect(startOf(r)).toMatchObject({ speaker: 'on' });
+    expect('speakerLevel' in startOf(r)).toBe(false);
+    await click('.fy-speaker-mark__button');
+    await interact(() => (document.querySelectorAll('[role="menuitemcheckbox"]')[2] as HTMLElement).click());
+    await settle();
+    expect(r.written.at(-1)).toContain('"lockLevel":"strict"');
+    expect(r.sent.filter((frame): frame is string => typeof frame === 'string').map(frame => JSON.parse(frame))).toContainEqual({
+      t: 'level',
+      level: 'strict',
+    });
+    await interact(() => r.store.end(A));
+    await settle();
+    await begin(r);
+    expect(startOf(r, 1)).toMatchObject({ purpose: 'chat', speaker: 'on', speakerLevel: 'strict' });
+  });
+});
 
 describe('a voice call goes on when the person opens another page', () => {
   test('on a page with no chat the stream stays, the mic still sends, the lock holds and A’s next reply is spoken', async () => {
