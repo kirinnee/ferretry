@@ -216,10 +216,12 @@ export class CopyDisk {
    * cleaned them out when it ended): else every restart reads "cut short" for a whole copy. `rmdir` takes only an empty folder, so nothing
    * of a person can go, and a part folder that still holds something stays and is named by the restart look.
    */
-  async #oldParts(base: HeldRoot, run: CopyRun): Promise<void> {
+  async #oldParts(base: HeldRoot, run: CopyRun, straight: boolean): Promise<void> {
     const found = await this.names(run).catch(() => undefined);
+    // An own-folder copy never takes a `.fy-copy-in-…` part: that is the mark of a straight copy that may really be cut short.
     for (const name of found ?? [])
-      if (PART_NAME.test(name)) await this.sh(base, 'rmdir', ['--', name], run).catch(() => null);
+      if (PART_NAME.test(name) && (straight || !name.startsWith(STRAIGHT_PART_PREFIX)))
+        await this.sh(base, 'rmdir', ['--', name], run).catch(() => null);
   }
 
   /** Makes the part folder by ONE exclusive `mkdir`, holds it, and proves the held object is the folder that was made. */
@@ -294,7 +296,7 @@ export class CopyDisk {
       if (there === held.id && (await this.identity(base, part)) === undefined) {
         await held.root.close();
         // Copies run one at a time: an empty part folder of an earlier, cut-short copy is nobody's now and goes (rmdir takes only an empty one).
-        await this.#oldParts(base, run);
+        await this.#oldParts(base, run, false);
         return { kind: 'here', path: place, words: hereWords };
       }
       return await this.ended(base, held, run, part, 'failed', undefined, 'The copy could not be moved into place.');
@@ -412,7 +414,7 @@ export class CopyDisk {
         await held.root.close();
         held = undefined;
         await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
-        await this.#oldParts(base, run);
+        await this.#oldParts(base, run, true);
         return { kind: 'here', path: place, words: `${GIT_COPY_WORDS.here} It is empty.` };
       }
       if (head.code !== 0)
@@ -458,7 +460,7 @@ export class CopyDisk {
       held = undefined;
       await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
       const ended = this.#own(await this.settle(base, run, place, run.signal.aborted), movedId);
-      if (ended.kind === 'here') await this.#oldParts(base, run);
+      if (ended.kind === 'here') await this.#oldParts(base, run, true);
       return ended;
     } catch {
       return moved

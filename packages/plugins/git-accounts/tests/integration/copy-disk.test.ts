@@ -47,18 +47,21 @@ describe('own folder', () => {
     expect(moves).toHaveLength(1);
     expect(moves[0]?.args.slice(0, 3)).toEqual(['-T', '-n', '--']);
   });
-  test('an old EMPTY part folder is taken away when an own-folder copy ends here; a part folder with something in it stays', async () => {
+  test('an old EMPTY own part folder is taken away when an own-folder copy ends here; the mark of a straight copy and a part with something in it stay', async () => {
     const w = await make();
     const base = join(w.user, 'projects');
     mkdirSync(base);
     const empty = `.fy-copy-${crypto.randomUUID()}`;
     const full = `.fy-copy-${crypto.randomUUID()}`;
+    const mark = `.fy-copy-in-${crypto.randomUUID()}`;
     mkdirSync(join(base, empty));
+    mkdirSync(join(base, mark));
     mkdirSync(join(base, full));
     writeFileSync(join(base, full, 'theirs.txt'), 'theirs');
     const end = await w.disk.ownFolder(w.run(base));
     expect(end).toMatchObject({ kind: 'here' });
-    expect(parts(base)).toEqual([full]);
+    // the empty own part is gone; the straight copy's mark and a part with something in it stay
+    expect(parts(base).sort()).toEqual([full, mark].sort());
     expect(readFileSync(join(base, full, 'theirs.txt'), 'utf8')).toBe('theirs');
   });
   test('a name taken by a folder of the person: nothing is copied and their folder is untouched', async () => {
