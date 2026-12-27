@@ -350,10 +350,11 @@ const menuRoom = async (path: string, ready: string): Promise<string[]> => {
 
 /**
  * At most this many of the one-page cases below are open at once. All of them together took about 10 GB of Chrome for some seconds, and
- * GitHub's machine (16 GB, six groups) killed another group for it (run 52083770148). ONLY cases that open ONE page may take a place: a
+ * GitHub's machine (16 GB, six groups) killed another group for it (run 52083770148). Six at once: 6 GB instead of 7 to 8.5 and no slower
+ * (four: 5.3 GB, but up to 5 s slower, near the 30 s line). ONLY cases that open ONE page may take a place: a
  * case that holds one and waits for a second could wait for ever.
  */
-const PAGES_AT_ONCE = 4;
+const PAGES_AT_ONCE = 6;
 let openPages = 0;
 const waitingForAPlace: Array<() => void> = [];
 const inAPlace = async (run: () => Promise<void>): Promise<void> => {
