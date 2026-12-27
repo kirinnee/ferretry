@@ -25,7 +25,7 @@ import { harnessKeyOfCommand, harnessName, harnessWords, isSupportedHarnessKey }
 import { planOfHarness } from '../../contract/login-names.ts';
 import { HARNESSES, type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { type Prefill, withheldSentence } from '../lib/paste-model.ts';
-import { isSecretReference, keyTextIssue } from '../lib/secret-slot.ts';
+import { KEY_EMPTIED, isSecretReference, keyTextIssue } from '../lib/secret-slot.ts';
 import { heldSecretNames, saveSecret, saveUnderFreeName } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
@@ -308,13 +308,19 @@ function PresetForm({
     // and the slot then holds the reference. The value is read here, filed, and dropped; no sentence ever carries it.
     const keys = typedKeys();
     // A slot holds a reference only: a key belongs in the key field, so a slot with anything else is refused, never filed.
-    const misplaced = preset.variables.find(
+    const misplacedSlots = preset.variables.filter(
       variable =>
         variable.kind === 'secret' &&
         !keys.has(variable.secret ?? variable.name) &&
         !isSecretReference(variable.name, env[variable.name] ?? ''),
     );
+    const [misplaced] = misplacedSlots;
     if (misplaced !== undefined) {
+      // What was typed in the wrong place is not kept: the slot goes back to its reference, so the page holds no copy.
+      setEnv({
+        ...env,
+        ...Object.fromEntries(misplacedSlots.map(variable => [variable.name, secretReference(variable)])),
+      });
       changes.refuse(
         `${misplaced.name} takes the name of a saved secret, written as \${secret:NAME}. To give a key, paste it in the key field.`,
       );
@@ -380,6 +386,9 @@ function PresetForm({
                   className="kt-input"
                   autoComplete="off"
                   spellCheck={false}
+                  {...(variable.kind === 'secret' && !isSecretReference(variable.name, env[variable.name] ?? '')
+                    ? { type: 'password', 'data-secret-masked': '' }
+                    : {})}
                   value={env[variable.name] ?? ''}
                   onChange={event => {
                     changes.clear();
@@ -452,7 +461,18 @@ function PresetForm({
             <Button
               type="button"
               data-add-login-replace=""
-              onClick={() => void exclusive(() => fileAndAdd(typedKeys(), new Set(), 'replace'))}
+              onClick={() =>
+                void exclusive(async () => {
+                  const keys = typedKeys();
+                  if (asking.some(name => !keys.has(name))) {
+                    // A field was emptied while the question stood (the page went to the background): nothing is filed.
+                    setAsking(null);
+                    changes.refuse(KEY_EMPTIED);
+                    return;
+                  }
+                  await fileAndAdd(keys, new Set(), 'replace');
+                })
+              }
             >
               Replace it with mine
             </Button>

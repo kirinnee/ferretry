@@ -123,6 +123,15 @@ describe('what a secret slot accepts', () => {
   });
 });
 
+/** The page goes to the background: the secret fields empty themselves (secret-field.tsx). */
+const sendToBackground = async (): Promise<void> => {
+  await interact(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+};
+
 const keyField = (c: HTMLElement, name = 'ZAI_API_KEY'): HTMLInputElement =>
   must(c.querySelector<HTMLInputElement>(`[data-add-login-key="${name}"] input`), `the key field of ${name}`);
 
@@ -181,12 +190,18 @@ describe('the full form’s secret slot', () => {
       const calls: Call[] = [];
       const { view, c, field } = await openForm(calls);
       await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
-      await typeInto(field('ANTHROPIC_AUTH_TOKEN'), wrong);
+      const slot = field('ANTHROPIC_AUTH_TOKEN');
+      await typeInto(slot, wrong);
+      // Anything that is no reference is drawn as dots.
+      expect(slot.type).toBe('password');
       await press(c.querySelector('[data-change-submit]'), 'Add');
       await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
       expect(c.querySelector('[data-change-refusal]')?.textContent).toContain('paste it in the key field');
       expect(calls.filter(call => call.route === FILE || call.route === STAGE)).toHaveLength(0);
-      expect(c.textContent).not.toContain(RAW === wrong ? RAW : '\u0000');
+      // The slot goes back to its reference at once: the page holds no copy of what was typed, in its HTML or its field.
+      expect(field('ANTHROPIC_AUTH_TOKEN').value).toBe('${secret:ZAI_API_KEY}');
+      expect(field('ANTHROPIC_AUTH_TOKEN').type).toBe('text');
+      expect(c.innerHTML).not.toContain(wrong);
       await view.unmount();
     }
   });
@@ -255,6 +270,31 @@ describe('the full form’s secret slot', () => {
       { name: 'ZAI_API_KEY', value: RAW },
     ]);
     expect(c.innerHTML).not.toContain(RAW);
+    await view.unmount();
+  });
+
+  it('says the field was emptied, and files and adds nothing, when the page was in the background during the question', async () => {
+    const calls: Call[] = [];
+    const held = {
+      v: 1,
+      health: 'ready',
+      secrets: [{ name: 'ZAI_API_KEY', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }],
+      references: [],
+    };
+    const { view, c, field } = await openForm(calls, held);
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
+    await paste(keyField(c), RAW);
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => c.querySelector('[data-add-login-held]') !== null, 'the question');
+    await sendToBackground();
+    expect(keyField(c).value).toBe('');
+    await press(c.querySelector('[data-add-login-replace]'), 'replace');
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the sentence');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toContain(
+      'The key field was emptied while this page was in the background. Paste the key again.',
+    );
+    expect(c.querySelector('[data-add-login-held]')).toBeNull();
+    expect(calls.filter(call => call.route === FILE || call.route === STAGE)).toHaveLength(0);
     await view.unmount();
   });
 

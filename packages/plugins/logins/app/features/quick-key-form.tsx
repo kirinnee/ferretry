@@ -18,7 +18,7 @@ import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { readLogins } from '../lib/logins-api.ts';
 import { type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
-import { keyTextIssue } from '../lib/secret-slot.ts';
+import { KEY_EMPTIED, keyTextIssue } from '../lib/secret-slot.ts';
 import { heldSecretNames, saveSecret, saveUnderFreeName } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 import { usableHarnesses } from './provider-grid.tsx';
@@ -224,6 +224,12 @@ export function QuickKeyForm({
 
   /** Files the key (when asked to), empties the field, then adds the login. */
   const fileAndAdd = async (write: 'new' | 'replace' | 'keep', vaultName: string): Promise<void> => {
+    if (write !== 'keep' && field.read() === '') {
+      // The field was emptied while the question stood (the page went to the background): nothing is filed, and it is said.
+      setAsking(false);
+      changes.refuse(KEY_EMPTIED);
+      return;
+    }
     setAsking(false);
     if (write !== 'keep') {
       changes.clear();

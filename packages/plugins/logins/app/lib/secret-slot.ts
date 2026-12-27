@@ -11,6 +11,9 @@
 import { malformedSecretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { storedEnvironmentIssue } from '../../contract/index.ts';
 
+/** What is said when the person answers "replace" and the key field was emptied meanwhile (the page went to the background). */
+export const KEY_EMPTIED = 'The key field was emptied while this page was in the background. Paste the key again.';
+
 /**
  * The sentence a text a person pasted AS A KEY breaks, or `undefined` when it may be filed: text that starts like a reference
  * (`${…`) or is only the name of a secret the Vault holds is a mistake, never a key, and filing it would replace the good key

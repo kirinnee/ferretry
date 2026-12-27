@@ -309,6 +309,27 @@ describe('the key-only form', () => {
     await view.unmount();
   });
 
+  it('says the field was emptied, and files and adds nothing, when the page was in the background during the question', async () => {
+    const calls: Call[] = [];
+    const view = await mountForm(routes(holding('ZAI_API_KEY'), calls));
+    const c = view.container;
+    await type(view, KEY);
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => c.querySelector('[data-quick-key-held]') !== null, 'the question');
+    await interact(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    await press(c.querySelector('[data-quick-key-replace]'), 'replace');
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the sentence');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toContain(
+      'The key field was emptied while this page was in the background. Paste the key again.',
+    );
+    expect(calls.filter(call => call.route === FILE || call.route === STAGE)).toHaveLength(0);
+    await view.unmount();
+  });
+
   it('writes nothing when it cannot tell what the Vault holds, and says why', async () => {
     const calls: Call[] = [];
     const view = await mountForm(routes(new Error('the Vault is locked'), calls));
