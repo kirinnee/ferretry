@@ -77,6 +77,8 @@ export interface RuntimesConfigSources {
   readonly logins: Pick<LoginsApi, 'list' | 'environmentTemplates' | 'modelSources'>;
   /** The logins the person set another tool up on (`config` does not hold that tool's runtimes). Absent: none. */
   readonly loginsOfOtherTools?: (() => ReadonlySet<string>) | undefined;
+  /** The logins whose row stands on an agent outside the account model (`GenericRuntimes`). Absent: none. */
+  readonly standsElsewhere?: (() => ReadonlySet<string>) | undefined;
   /** The first-seen model of each derived runtime. */
   readonly pins: StarterPins;
   /** Who provides each profile component source; read live on every load, never kept. */
@@ -157,6 +159,7 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
         modelSets: sources.config.collection(modelSetItems),
         settings: sources.config.file(runtimesFile),
         loginsOfOtherTools: sources.loginsOfOtherTools?.(),
+        standsElsewhere: sources.standsElsewhere?.(),
         logins,
         templates,
         components,

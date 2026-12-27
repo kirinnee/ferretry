@@ -186,7 +186,10 @@ export interface RuntimesAssembly {
 }
 
 export type RuntimesAssembler = (
-  ctx: DaemonContext<typeof manifest> & { readonly loginsOfOtherTools?: () => ReadonlySet<string> },
+  ctx: DaemonContext<typeof manifest> & {
+    readonly loginsOfOtherTools?: () => ReadonlySet<string>;
+    readonly standsElsewhere?: () => ReadonlySet<string>;
+  },
 ) => RuntimesAssembly;
 
 /** The assembly of a daemon whose host seams are not wired: every read and change answers in a sentence. */
@@ -382,7 +385,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       });
       let installedNow: () => Promise<readonly HarnessKind[] | undefined> = async () => undefined;
       const assembly = generic.assembly(
-        assemble({ ...ctx, kernel: generic.accountKernel(), loginsOfOtherTools: generic.loginsOfOtherTools }),
+        assemble({
+          ...ctx,
+          kernel: generic.accountKernel(),
+          loginsOfOtherTools: generic.loginsOfOtherTools,
+          standsElsewhere: generic.standsElsewhere,
+        }),
       );
       installedNow = async () => {
         // The command lookups are made ahead of a read of what is installed: the one lookup every such read begins with.
@@ -405,6 +413,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           profiles: () => account.collection(profileItems),
           defaultSetting: () => config.file(runtimesFile)?.defaultRuntime,
           withoutRuntime: () => config.file(runtimesFile)?.withoutRuntime,
+          standsElsewhere: generic.standsElsewhere,
           // Every harness the registry holds; the API refuses (by name) the ones Runtimes has no behaviour for.
           harnesses: () => ctx.needs.ferrets.harnesses(),
           logins: ctx.needs.logins,

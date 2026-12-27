@@ -74,6 +74,8 @@ export interface RuntimesFiles {
   readonly settings: RuntimesFile | undefined;
   /** The logins the person set another tool up on, when `runtimes` leaves that tool's files out. Absent: none. */
   readonly loginsOfOtherTools?: ReadonlySet<string> | undefined;
+  /** The logins whose row stands on an agent outside this model: nothing is derived for them here. Absent: none. */
+  readonly standsElsewhere?: ReadonlySet<string> | undefined;
   /** Logins' safe facts: never a token and never a `${secret:NAME}` template. */
   readonly logins: readonly LoginView[];
   /** The environment logins' variable templates by login id; `undefined` when Logins could not give them. */

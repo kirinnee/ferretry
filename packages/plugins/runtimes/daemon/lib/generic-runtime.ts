@@ -344,6 +344,7 @@ export class GenericRuntimes {
     });
     this.#derived = rows;
     this.#derivedAt = at;
+    this.#stoodLogins = new Set(stood.keys());
     // A row that exists STANDS on its agent: kept, so installing Claude Code later does not move it. Pruned with the login, as pins are.
     const fresh = [...stood].filter(([login, agent]) => stands.get(login) !== agent);
     if (read.ok && fresh.length > 0)
@@ -351,6 +352,9 @@ export class GenericRuntimes {
         models: { ...current?.models, ...Object.fromEntries(fresh.map(([login, agent]) => [standsKey(login), agent])) },
       }));
   }
+  /** The logins whose row stands on an agent outside the account model, as of the last reading: the account side derives nothing for them. */
+  #stoodLogins: ReadonlySet<string> = new Set();
+  readonly standsElsewhere = (): ReadonlySet<string> => this.#stoodLogins;
   /** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`). */
   private withoutRuntime(): readonly string[] {
     return this.deps.kernel.config.file(runtimesConfig)?.withoutRuntime ?? [];
@@ -1202,6 +1206,16 @@ export class GenericRuntimes {
           // A name that is only a derived row is known before anything is asked of it.
           await this.deriveFor('name' in requested && typeof requested.name === 'string' ? requested.name : undefined);
           const change = await this.withLoginHarness(requested);
+          // A runtime of another agent added on a login whose row stands under this name would take the name, and a ferret recorded on it would go
+          // on with the other agent: the name is taken, and one that is free is offered.
+          if (
+            change.kind === 'runtime.put' &&
+            change.create === true &&
+            this.#derived.get(change.name)?.login === change.credential
+          )
+            return refused(
+              `Runtime ${change.name} already exists. Use ${freeName(slugName(change.name, 'runtime'), name => this.deps.kernel.config.collection(runtimeItems).has(name) || this.#derived.has(name))}?`,
+            );
           // One rule for every tool: the check reads the files of Claude, Codex and the others together.
           if (change.kind === 'runtime.label' || (change.kind === 'runtime.put' && change.label !== undefined))
             this.assertLabelFree(change.name, change.label as string);

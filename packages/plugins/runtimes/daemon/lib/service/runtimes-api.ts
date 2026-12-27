@@ -44,6 +44,8 @@ export interface RuntimesApiDeps {
   defaultSetting(): string | undefined;
   /** `config/runtimes.yaml`'s `withoutRuntime`: the logins nothing is derived for. Absent: none. */
   withoutRuntime?(): readonly string[] | undefined;
+  /** The logins whose row stands on an agent outside the account model: nothing is derived for them. Absent: none. */
+  standsElsewhere?(): ReadonlySet<string> | undefined;
   /** The harness keys currently on (`FerretsApi.harnesses`). */
   harnesses(): readonly HarnessKey[];
   readonly logins: Pick<LoginsApi, 'list'> & Partial<Pick<LoginsApi, 'environmentTemplates' | 'launchRefusal'>>;
@@ -151,6 +153,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
       installed: deps.installed?.(),
       standing: deps.standing?.(),
       withoutRuntime: deps.withoutRuntime?.(),
+      standsElsewhere: deps.standsElsewhere?.(),
       ...from,
       ...(launch === undefined ? {} : { launch }),
     });

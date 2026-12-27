@@ -54,14 +54,20 @@ export function deriveGenericRuntimes(from: {
   const stood = new Map<string, string>();
   const spendable = new Map(from.agents.filter(agent => !agent.machine).map(agent => [agent.key, agent]));
   if (spendable.size === 0) return { rows, stood };
-  const named = new Set([...from.explicit.values()].map(file => file.login as string));
+  // The agents a login's explicit runtimes are on: a STANDING row is taken away only by a file of its own agent (a Claude Code or Codex
+  // runtime added on the same login is only what the person added), while a login with no row yet is covered by any file naming it.
+  const namedOn = new Map<string, Set<string | undefined>>();
+  for (const file of from.explicit.values())
+    namedOn.set(file.login as string, (namedOn.get(file.login as string) ?? new Set()).add(file.harness));
   const removed = new Set(from.withoutRuntime);
   const loginIds = new Set(from.logins.map(login => login.id as string));
   for (const login of from.logins) {
     const id = login.id as string;
-    if (!usable(login) || removed.has(id) || named.has(id) || !isRuntimeName(id)) continue;
+    if (!usable(login) || removed.has(id) || !isRuntimeName(id)) continue;
     const offered = login.offeredFor ?? login.harnesses;
     const standing = from.stands?.get(id);
+    const on = namedOn.get(id);
+    if (on !== undefined && (standing === undefined || on.has(standing))) continue;
     // A maker's coding plan (GLM, Qwen) gets no row BY ITSELF on an agent its plan does not list (Copilot, Ferretry Free, Strict): nobody
     // picked it and nobody read the warning. The plan's own lists are Logins' (`plan-rules.ts`); Add still offers it, with the warning.
     const allowed = (candidate: string): boolean => planWarning(login, candidate) === undefined;

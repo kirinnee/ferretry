@@ -80,6 +80,11 @@ export interface DerivedFrom {
   readonly templates?: ReadonlyMap<string, EnvironmentLoginTemplate> | undefined;
   /** Logins the owner removed the runtime of (`runtimes.yaml` `withoutRuntime`): nothing is derived for them. */
   readonly withoutRuntime?: readonly string[] | undefined;
+  /**
+   * Logins whose row STANDS on an agent outside this account model (`derived-generic.ts`): nothing is derived for them here, so a
+   * Claude Code or Codex runtime added on the same login is only what the person added and takes no standing row away.
+   */
+  readonly standsElsewhere?: ReadonlySet<string> | undefined;
 }
 
 /** What is derived, to be added beside the explicit files (an entry already there is never in here). */
@@ -209,6 +214,7 @@ export function deriveRuntimes(from: DerivedFrom): Derived {
     login =>
       usable(login) &&
       !removed.has(login.id as string) &&
+      from.standsElsewhere?.has(login.id as string) !== true &&
       !taken.has(login.id as string) &&
       (login.store !== 'environment' || from.templates?.get(login.id as string)?.kind === 'templates'),
   );

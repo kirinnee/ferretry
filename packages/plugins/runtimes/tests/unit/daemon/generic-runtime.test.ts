@@ -2559,6 +2559,36 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
     expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('key')).toBe(true);
   });
 
+  test('a login that is switched off has a row nobody can start', async () => {
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    expect(await f.api.resolve('key' as never)).toMatchObject({ ok: true });
+    f.logins.setLogins([
+      sampleLogin('key', {
+        store: 'environment',
+        harnesses: ['fourth'],
+        disabled: { source: 'login', reason: 'ran out' },
+      }),
+    ]);
+    expect(await f.api.resolve('key' as never)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('switched off'),
+    });
+  });
+
+  test('a runtime of another agent under the name of a row that stands on the same login is refused with a free name', async () => {
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    const refused = await f.proposal({
+      kind: 'runtime.put',
+      name: 'key',
+      credential: 'key',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+    });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('already exists');
+  });
+
   test('the setup scan says which tools have a ready row', async () => {
     const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
     const scan = (await f.host.request('GET', '/v1/runtimes/setup/scan')).json<{

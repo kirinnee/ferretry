@@ -307,6 +307,14 @@ describe('runtimes derived from logins', () => {
   });
 });
 
+describe('a login whose row stands on an agent outside this model', () => {
+  it('derives nothing here, so a runtime added on it makes no hidden second row', () => {
+    const logins = [sampleLogin('glm', { store: 'ferretry' }), sampleLogin('other', { store: 'ferretry' })];
+    const derived = deriveRuntimes({ ...none, logins, standsElsewhere: new Set(['glm']) });
+    expect([...derived.runtimes.keys()]).toEqual(['other']);
+  });
+});
+
 describe('the built-in profiles and the starter models', () => {
   it('hold a model set of the starter model of each harness', () => {
     const derived = deriveRuntimes({ ...none, logins: [] });

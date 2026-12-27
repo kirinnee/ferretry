@@ -130,4 +130,53 @@ describe('deriveGenericRuntimes', () => {
       expect(derive([plan()], { agents: [free, kiro], installedKinds: [] }).size).toBe(0);
     });
   });
+
+  describe('a row that stands, and a runtime of Claude Code or Codex added on the same login', () => {
+    const glm = login('glm', ['claude-code', 'codex', 'opencode']);
+    const base = { logins: [glm], agents: [opencode], withoutRuntime: [] as string[] };
+    const first = deriveGenericRuntimes({ ...base, explicit: nothing, installedKinds: [] });
+    const claudeFile = (login: string) =>
+      new Map<string, RuntimeFile>([['claude-glm', { harness: 'claude-code', login, profile: 'p' } as RuntimeFile]]);
+
+    it('stays on its agent when a Claude Code runtime is added on the login, with Claude Code installed', () => {
+      const after = deriveGenericRuntimes({
+        ...base,
+        explicit: claudeFile('glm'),
+        installedKinds: ['claude-code'],
+        stands: first.stood,
+      });
+      expect(after.rows.get('glm')?.harness).toBe('opencode');
+      expect(after.stood.get('glm')).toBe('opencode');
+    });
+    it('stays when a Codex runtime is added', () => {
+      const codex = new Map<string, RuntimeFile>([
+        ['codex-glm', { harness: 'codex', login: 'glm', profile: 'p' } as RuntimeFile],
+      ]);
+      expect(
+        deriveGenericRuntimes({ ...base, explicit: codex, installedKinds: ['codex'], stands: first.stood }).rows.get(
+          'glm',
+        )?.harness,
+      ).toBe('opencode');
+    });
+    it("is the person's own file once a runtime of its OWN agent names the login", () => {
+      const own = new Map<string, RuntimeFile>([
+        ['mine', { harness: 'opencode', login: 'glm', profile: 'p' } as RuntimeFile],
+      ]);
+      expect(deriveGenericRuntimes({ ...base, explicit: own, installedKinds: [], stands: first.stood }).rows.size).toBe(
+        0,
+      );
+    });
+    it('is still ONE row when Claude Code is installed and nothing is added', () => {
+      const after = deriveGenericRuntimes({
+        ...base,
+        explicit: nothing,
+        installedKinds: ['claude-code'],
+        stands: first.stood,
+      });
+      expect([...after.rows.keys()]).toEqual(['glm']);
+    });
+    it('a login with NO row yet is covered by a Claude Code file that names it, as before', () => {
+      expect(deriveGenericRuntimes({ ...base, explicit: claudeFile('glm'), installedKinds: [] }).rows.size).toBe(0);
+    });
+  });
 });
