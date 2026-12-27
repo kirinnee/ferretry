@@ -288,6 +288,30 @@ describe('straight in', () => {
     expect(again.words).toContain('lock');
     expect(existsSync(join(base, '.git', 'index.lock'))).toBe(true);
   });
+  test('a repository of 25,000 files: git status is several MiB, and the copy still ends as here', async () => {
+    const w = await make({ files: 25_000 });
+    const base = join(w.user, 'home-manager');
+    mkdirSync(base);
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+    expect(end.kind).toBe('here');
+    expect((await execute('git', ['status', '--porcelain'], base)).stdout).toBe('');
+    expect(parts(base)).toEqual([]);
+  }, 110_000);
+  test('Cancel while checkout-index writes: git is waited for, then git status is still asked and the folder says what is missing', async () => {
+    const { w, base } = await emptyHome();
+    const stop = new AbortController();
+    w.hooks.before = (program, args) => {
+      if (program === 'git' && args[0] === 'checkout-index') {
+        setTimeout(() => stop.abort(), 100);
+        return 'sleep';
+      }
+      return undefined;
+    };
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in', signal: stop.signal }));
+    expect(end.kind).toBe('incomplete');
+    expect(end.words).toContain('a.txt');
+    expect(existsSync(join(base, '.git'))).toBe(true);
+  });
   test('a lone .DS_Store counts as empty and is never deleted', async () => {
     const { w, base } = await emptyHome();
     writeFileSync(join(base, '.DS_Store'), 'note');
