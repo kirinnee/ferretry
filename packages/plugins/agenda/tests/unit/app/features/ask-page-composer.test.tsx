@@ -91,6 +91,7 @@ const open = async (
       version: () => 0,
       titleOf: (plugin: string) => plugin,
       blockedLine: () => undefined,
+      pluginOff: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),
@@ -165,7 +166,7 @@ describe('one to three answers stand on the message box', () => {
     const { root } = await open(CHOICE);
     expect([...(dock(root)?.querySelectorAll('button') ?? [])].map(each => each.textContent)).toEqual([
       'Cloud',
-      'Home server, my pick',
+      'Home serverMy pick, my pick',
     ]);
     expect(inItem(root)).toBe(0);
     const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);

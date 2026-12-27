@@ -85,6 +85,7 @@ import {
   waitingMessages,
 } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { keepWords, useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { useViewerImages } from './use-viewer-images.ts';
@@ -671,6 +672,7 @@ export function Composer({
       };
     },
   });
+  useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
   const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
@@ -1371,15 +1373,23 @@ export function Composer({
       ...(readConversation === undefined ? {} : { readConversation }),
       ferretId,
       composerRef: elementRef,
+      keepWords: (words: string) => void keepWords(draftStore, scope, words),
       disabled: fieldDisabled,
     }),
-    [applyDictation, draft, ferretId, fieldDisabled, readConversation],
+    [applyDictation, draft, draftStore, ferretId, fieldDisabled, readConversation, scope],
   );
   const slotProps = account === undefined ? {} : { props: { account } satisfies ComposerToolsProps };
   const placeTools = (include: (panel: { readonly plugin: string; readonly id: string }) => boolean) => (
     <ComposerDraftProvider binding={draftBinding}>
       <ComposerAttachContext.Provider value={attachButton}>
-        <PanelSlot daemon={daemon.daemonId} include={include} slot="composer.tools" subject={ferretId} {...slotProps} />
+        <PanelSlot
+          daemon={daemon.daemonId}
+          include={include}
+          quietWhenOff
+          slot="composer.tools"
+          subject={ferretId}
+          {...slotProps}
+        />
       </ComposerAttachContext.Provider>
     </ComposerDraftProvider>
   );
