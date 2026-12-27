@@ -3,6 +3,7 @@ import { FolderReposRequestSchema } from '../../../contract/index.ts';
 import { parseBody } from '../../lib/body.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
+import { PLAIN_SCAN_MS } from '../repos/routes.ts';
 import { type ScanDeps, scanRepos } from '../repos/scan.ts';
 import { folderRepos, type ReachOf } from './service.ts';
 
@@ -13,10 +14,25 @@ import { folderRepos, type ReachOf } from './service.ts';
  * and asks GitHub (through Git accounts' port) about the repositories its OWN scan found; it stores and registers nothing.
  */
 export const folderReposRoute =
-  (registry: ProjectRegistry, scan: ScanDeps, home: () => Promise<string>, reach: () => ReachOf): RouteHandler =>
+  (
+    registry: ProjectRegistry,
+    scan: ScanDeps,
+    home: () => Promise<string>,
+    reach: () => ReachOf,
+    now: () => number = () => performance.now(),
+  ): RouteHandler =>
   async call => {
-    const { path } = await parseBody(call.request, FolderReposRequestSchema);
-    const result = await scanRepos(path, { ...scan, outsideHome: outsideHomeGate(call) });
+    const { path: sent } = await parseBody(call.request, FolderReposRequestSchema);
+    // THE REAL FOLDER, once: projects are stored by their real path and the scan resolves for itself, so the answer and both comparisons use it
+    // (a link higher up, a slash at the end). A folder that is not there keeps the spelling it was sent in; the scan then sees nothing.
+    const path = await realFolder(scan.browser, sent);
+    // Bounded like the plain `GET .../repos`: a person picks "Documents" too, so the walk stops at the same time and says so (`truncated`).
+    const started = now();
+    const result = await scanRepos(path, {
+      ...scan,
+      outsideHome: outsideHomeGate(call),
+      expired: () => now() - started >= PLAIN_SCAN_MS,
+    });
     return jsonResponse(
       await folderRepos({
         folder: path,
@@ -28,3 +44,9 @@ export const folderReposRoute =
       }),
     );
   };
+
+/** The folder with its links resolved and no slash at the end; the spelling it was sent in when it cannot be resolved. */
+export const realFolder = async (browser: Pick<ScanDeps['browser'], 'realPaths'>, sent: string): Promise<string> => {
+  const [real] = await browser.realPaths([sent]);
+  return (real ?? sent).replace(/\/+$/u, '') || '/';
+};

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ProjectInfo } from '../../contract/index.ts';
+import { realFolder } from '../../daemon/features/folder-repos/routes.ts';
 import { folderRepos, plainRemote, type ReachOf, type ReachRows } from '../../daemon/features/folder-repos/service.ts';
 
 const HOME = '/home/anna';
@@ -192,5 +193,62 @@ describe('folderRepos: projects that already exist', () => {
     });
     expect(answer.repos.every(repo => repo.project === undefined)).toBe(true);
     expect(answer.project).toBeUndefined();
+  });
+});
+
+describe('folderRepos: one rule for "whose is it" (the resolver’s common directories)', () => {
+  const withGit = (id: string, path: string, commonDirectory: string): ProjectInfo =>
+    ({ ...project(id, path), git: { commonDirectory } }) as ProjectInfo;
+
+  it('a project just made and not scanned yet (git set, no repos) already has its repository', async () => {
+    const answer = await run({
+      rows: [row('a', 'https://github.com/anna/a')],
+      projects: [withGit('fresh', `${FOLDER}/a`, `${FOLDER}/a/.git`)],
+      reach: reachOf(rows('push')),
+    });
+    expect(answer.repos[0]?.project).toEqual({ id: 'fresh', name: 'fresh' });
+  });
+
+  it('a second clone of a row (checkoutPaths) counts for the project that lists that clone', async () => {
+    const other = {
+      ...project('other', `${HOME}/code`),
+      repos: [{ path: 'clone-2', checkoutPaths: ['clone-1', 'clone-2'] }],
+    } as unknown as ProjectInfo;
+    const answer = await run({
+      rows: [{ ...row('a', 'https://github.com/anna/a'), commonDirectories: [`${HOME}/code/clone-2/.git`] }],
+      projects: [other],
+    });
+    expect(answer.repos[0]?.project).toEqual({ id: 'other', name: 'other' });
+  });
+
+  it('a repository known by its common folder, whatever folder it is reached by', async () => {
+    const other = {
+      ...project('other', `${HOME}/elsewhere`),
+      extraRepos: [{ path: `${HOME}/mirror/a`, commonDirectory: `${FOLDER}/a/.git` }],
+    } as unknown as ProjectInfo;
+    const answer = await run({
+      rows: [{ ...row('a', 'https://github.com/anna/a'), commonDirectories: [`${FOLDER}/a/.git`] }],
+      projects: [other],
+    });
+    expect(answer.repos[0]?.project).toEqual({ id: 'other', name: 'other' });
+  });
+});
+
+describe('realFolder', () => {
+  const browser = (map: Record<string, string>) => ({
+    realPaths: async (paths: readonly string[]) => paths.map(path => map[path]),
+  });
+  it('resolves a link higher up', async () => {
+    expect(await realFolder(browser({ '/home/anna/link/shop': '/data/work/shop' }), '/home/anna/link/shop')).toBe(
+      '/data/work/shop',
+    );
+  });
+  it('drops a slash at the end', async () => {
+    expect(
+      await realFolder(browser({ '/home/anna/work/shop/': '/home/anna/work/shop/' }), '/home/anna/work/shop/'),
+    ).toBe('/home/anna/work/shop');
+  });
+  it('keeps the spelling it was sent in when it cannot be resolved', async () => {
+    expect(await realFolder(browser({}), '/home/anna/nowhere')).toBe('/home/anna/nowhere');
   });
 });

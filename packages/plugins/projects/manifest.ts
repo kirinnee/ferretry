@@ -113,6 +113,24 @@ export default definePlugin({
           none: 'folder names, repository folder names and counts only; no file content, no pane, page or vault text',
         },
       }),
+      // NEW in piece 2: what git repositories lie in one chosen folder that is not a project yet, and which connected account may use each.
+      // A person's read of a folder of their choice (the scan's own policy refuses private folders and never follows a link out; a folder
+      // outside the home needs filesystem.configure through the outside-home gate). It asks GitHub only through Git accounts' port, about
+      // repositories its own scan found, and answers four words per account: never a token, a remote as written or an address.
+      route('POST /v1/projects/folder-repos', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        naturallyIdempotent:
+          'it only reads one folder and what accounts may do at GitHub, and stores nothing, so a repeat is the same answer',
+        audit: {
+          skip: 'a read of one folder the person chose, and of what their own accounts may do at GitHub; it changes nothing',
+        },
+        guard: {
+          none: 'folder and repository names and four words per account; no file content, no token, no remote as written',
+        },
+      }),
       route('POST /v1/projects/suggestions/scan', {
         minimum: 'operator',
         caller: 'person',

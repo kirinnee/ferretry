@@ -1,5 +1,12 @@
 import { basename } from 'node:path';
-import type { FolderRepo, FolderReposAnswer, ProjectInfo, ProjectRepo } from '../../../contract/index.ts';
+import {
+  type FolderRepo,
+  type FolderReposAnswer,
+  type ProjectInfo,
+  type ProjectRepo,
+  projectCommonDirectories,
+  repoCommonDirectories,
+} from '../../../contract/index.ts';
 import { isHomeOrAbove, isAtOrUnder } from '../folders/fence.ts';
 
 /** Git accounts' answer for the repositories asked (its port's shape, copied: the contracts never import each other). */
@@ -66,20 +73,24 @@ const projectOf = (
   return { id: holding.id, name: holding.name, relation: holding.path === folder ? 'same' : 'inside' };
 };
 
-/** Another project that already lists or links this repository's folder: it counts for that one (the ownership rule). */
+/**
+ * Another project that already has this repository: the ONE ownership rule's facts (contract/resolver.ts), not a second one. A project names a
+ * repository by its Git common directories (its own folder's `git`, each scan row's directories and checkouts, each attached repository), so a
+ * project made just now and not scanned yet, a second clone or work tree of the row and a repository known by its common folder all count. The
+ * HOME project lists everything below it and is left out, as is the project the folder itself is (that one is `project`).
+ */
 const ownerOf = (
-  absolute: string,
+  folder: string,
+  row: ScanRow,
   projects: readonly ProjectInfo[],
   home: string,
   own: FolderReposAnswer['project'] | undefined,
 ): { readonly id: string; readonly name: string } | undefined => {
+  const theirs = new Set(repoCommonDirectories(folder, row));
   for (const project of projects) {
     if (project.archivedAt !== undefined || isHomeOrAbove(project.path, home) || project.id === own?.id) continue;
-    const listed = (project.repos ?? []).some(
-      repo => `${project.path}/${repo.path}` === absolute || (repo.path === '.' && project.path === absolute),
-    );
-    const extra = (project.extraRepos ?? []).some(repo => repo.path === absolute);
-    if (listed || extra) return { id: project.id, name: project.name };
+    if ([...projectCommonDirectories(project)].some(directory => theirs.has(directory)))
+      return { id: project.id, name: project.name };
   }
   return undefined;
 };
@@ -89,8 +100,7 @@ export async function folderRepos(input: FolderReposInput): Promise<FolderReposA
   const project = projectOf(folder, projects, home);
   const base: FolderRepo[] = rows.map(row => {
     const remote = plainRemote(row.remote);
-    const absolute = row.path === '.' ? folder : `${folder}/${row.path}`;
-    const owner = ownerOf(absolute, projects, home, project);
+    const owner = ownerOf(folder, row, projects, home, project);
     return {
       path: row.path,
       name: row.path === '.' ? basename(folder) : basename(row.path),
