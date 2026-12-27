@@ -14,6 +14,24 @@ type Group<T extends GroupableTab> = Extract<TabGroup<T>, { readonly kind: 'grou
 const nameIn = <T extends GroupableTab>(group: Group<T>, tab: T): string =>
   group.own?.id === tab.id ? group.name : (group.pages.find(page => page.tab.id === tab.id)?.name ?? tab.title);
 
+/** Where the list stands: its left edge, and either its top (under the tab) or its bottom (above it), and the height it may take. */
+type Place =
+  | { readonly left: number; readonly top: number; readonly bottom?: undefined; readonly maxHeight?: number }
+  | { readonly left: number; readonly bottom: number; readonly top?: undefined; readonly maxHeight?: number };
+
+const EDGE = 12;
+const MAX_HEIGHT = 352;
+const MIN_HEIGHT = 88;
+
+/** The foot of the nearest ancestor that scrolls (the page the tab is on); the window's foot when none does. */
+function scrollerBottom(from: HTMLElement): number {
+  for (let node = from.parentElement; node !== null; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') return node.getBoundingClientRect().bottom;
+  }
+  return window.innerHeight;
+}
+
 export function PageGroupList<T extends GroupableTab>({
   group,
   openId,
@@ -30,7 +48,7 @@ export function PageGroupList<T extends GroupableTab>({
   readonly onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ readonly left: number; readonly top: number }>({ left: 0, top: 0 });
+  const [place, setPlace] = useState<Place>({ left: 0, top: 0 });
   // Under the tab, its left edge, pushed in when it would leave the page. The tab is looked up HERE: while the page is drawn a tab that
   // stands behind "More" is not in it yet, so it is asked for again on the next frames until it is.
   useLayoutEffect(() => {
@@ -45,7 +63,19 @@ export function PageGroupList<T extends GroupableTab>({
       }
       const width = box.current?.offsetWidth ?? 220;
       const edge = at.getBoundingClientRect();
-      setPlace({ left: Math.max(8, Math.min(edge.left, window.innerWidth - width - 8)), top: edge.bottom + 6 });
+      const left = Math.max(8, Math.min(edge.left, window.innerWidth - width - 8));
+      // Room below is what the tab's own scrolling page shows below it: the answer buttons under that page cover anything drawn beyond it.
+      const below = Math.min(window.innerHeight, scrollerBottom(at)) - edge.bottom - EDGE;
+      const above = edge.top - EDGE;
+      const want = Math.min(box.current?.scrollHeight ?? 0, MAX_HEIGHT, window.innerHeight * 0.6);
+      // Under the tab while it fits there; above it when it does not and there is more room above; scrolling in itself either way.
+      const up = below < want && above > below;
+      const room = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, window.innerHeight * 0.6, up ? above : below));
+      setPlace(
+        up
+          ? { left, bottom: window.innerHeight - edge.top + 6, maxHeight: room }
+          : { left, top: edge.bottom + 6, maxHeight: room },
+      );
     };
     put();
     return () => cancelAnimationFrame(frame);
@@ -89,7 +119,7 @@ export function PageGroupList<T extends GroupableTab>({
         data-pagelist={group.name}
         ref={box}
         role="menu"
-        style={{ left: place.left, top: place.top }}
+        style={place}
       >
         {groupMembers(group).map(tab => (
           <button
