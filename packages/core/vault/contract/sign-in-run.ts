@@ -95,11 +95,25 @@ export type SignInPageStep = z.infer<typeof SignInPageStepSchema>;
 /**
  * How a sign-in ended, as the BROWSER saw it, never as a ferret said it. `worked` needs every one of: the Vault typed and
  * submitted the last value; the page moved on after it; two looks apart show no sign-in step, no chooser and nothing that
- * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab since that last value.
- * Anything less is `unclear`: nothing is offered for saving and no way is kept.
+ * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab since that last value,
+ * except a ferret that ONLY pressed buttons on this sign-in's own addresses ("Stay signed in?"): then the looks count from its last
+ * press, and the owner is told ({@link SignInEndDetail.pressed}). Anything less is `unclear`: nothing is offered for saving and no way is kept.
  */
 export const SIGN_IN_ENDS = ['worked', 'unclear', 'stopped'] as const;
 export type SignInEnd = (typeof SIGN_IN_ENDS)[number];
+
+/** The longest a pressed button's own words are shown; the rest is cut. */
+export const SIGN_IN_PRESSED_MAX_LENGTH = 40;
+
+export interface SignInEndDetail {
+  /** One of the caller's fixed sentences, never page text. */
+  readonly why?: string;
+  /**
+   * A ferret pressed a button after the last value: the button's own words (the page's, so a claim, shown quoted as plain text and
+   * cut), or `true` when it has none.
+   */
+  readonly pressed?: string | true;
+}
 
 /** One sign-in under way, as Browsers drives it. No member answers a value, and none says what the owner typed. */
 export interface SignInRun {
@@ -119,8 +133,8 @@ export interface SignInRun {
    * given back. The next {@link step} takes the tab again. `why` is one of the caller's fixed sentences, never page text.
    */
   yours(why: string): Promise<'open' | 'closed' | 'over'>;
-  /** The end, once. `why` is one of the caller's fixed sentences, never page text. A second call does nothing. */
-  end(how: SignInEnd, why?: string): Promise<void>;
+  /** The end, once. A second call does nothing. */
+  end(how: SignInEnd, detail?: SignInEndDetail): Promise<void>;
   /** Settles when the VAULT ended it first (the owner's Stop, the time, the ferret's end, a shutdown). Never rejects. */
   readonly over: Promise<void>;
 }
@@ -151,6 +165,17 @@ export const SignInSaveOfferSchema = z.strictObject({
   username: z.string().min(1).max(320).optional(),
   /** A code was typed by hand and nobody said yet where it comes from. */
   askCodeFrom: z.boolean(),
+  /** "A ferret pressed '...' after your password": the button's words, one line, cut; `true` when it has none. */
+  pressed: z
+    .union([
+      z.literal(true),
+      z
+        .string()
+        .min(1)
+        .max(SIGN_IN_PRESSED_MAX_LENGTH)
+        .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'one line with no control characters'),
+    ])
+    .optional(),
   until: InstantSchema,
 });
 
