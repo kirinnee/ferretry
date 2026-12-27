@@ -70,7 +70,7 @@ function mounted(state: State) {
     agentState: async () => {
       asked.push(state);
       if (state === 'throws') throw new Error('the runner did not answer');
-      return state === 'throws' ? 'unanswered' : state;
+      return state;
     },
   });
   const routes = sessionMoveRoutes(sessionMoveModule.build(needs, undefined, undefined).provides, 1);
