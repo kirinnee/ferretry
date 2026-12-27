@@ -254,13 +254,13 @@ export function AddRuntimeForm({
       : runtimes.filter(runtime => runtime.credential.id === credential.id && runtime.name !== leaving?.name);
   const called = new Set(runtimes.flatMap(runtime => [runtime.name, (runtime.label ?? runtime.name).toLowerCase()]));
   // A second one on the sign-in of this computer is named after it (antigravity-2); any other account's name is made from the account's.
-  const name =
-    draft.name ??
-    (credential === undefined
+  const suggested =
+    credential === undefined
       ? ''
       : credential.machine !== undefined && sharing.length > 0
         ? uniqueName(`${credential.id}-${String(sharing.length + 1)}`, called)
-        : freshName(kept, loginName(credential)));
+        : freshName(kept, loginName(credential));
+  const name = draft.name ?? suggested;
   const typed = name.trim();
   const taken = nameTaken(kept, typed);
 
@@ -335,7 +335,11 @@ export function AddRuntimeForm({
     const result = await changes.apply({
       kind: 'runtime.put',
       name: stored,
-      label: typed,
+      // A name is kept only when the person changed the filled-in one: nobody's typing is never saved as a name (a row would say its account twice).
+      // (A second runtime on the sign-in of this computer is the exception: its name, antigravity-2, is how it is told apart.)
+      ...(typed === suggested.trim() && !(credential.machine !== undefined && sharing.length > 0)
+        ? {}
+        : { label: typed }),
       credential: credential.id,
       profile: profileName,
       ...(plain ? { createPlainProfile: true as const } : {}),
