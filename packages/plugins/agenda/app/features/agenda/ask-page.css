@@ -508,7 +508,7 @@
    on a ferret's own pages (`.fy-chat-menu`; elsewhere the width is not set and the title starts at the inset). */
 @media (max-width: 767.98px) {
   /* The item has the whole screen: no frame of empty paper around it (the owner, 2026-12-25: "the majority of the space is the scrollable content AND the composer"). */
-  .fy-main:has(.fy-ask-page),
+  .zz-off,
   .fy-overlay__body:has(.fy-ask-page) {
     padding: 0 0 var(--safe-bottom, 0px);
   }
