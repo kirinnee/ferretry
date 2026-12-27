@@ -73,7 +73,7 @@ describe('the project page tabs', () => {
       'PRs',
       'Ferrets',
       'Files',
-      'Runs',
+      'CI',
       'More',
     ]);
     const body = (): string | null | undefined => mounted.container.querySelector('[data-hook-body]')?.textContent;

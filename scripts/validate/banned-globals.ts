@@ -299,7 +299,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       pkg: 'git-accounts',
       folder: 'cli/adapters/regular-file.ts',
       reason:
-        "fy at the ferret's terminal asks `lstat`/`stat` (never an open) whether a `.git` file or `HEAD` in the folder it runs in is a regular file before `fy gh` reads it, because opening a FIFO there blocks for good; it reads no content, and the CliContext has no stat or non-blocking read (E6 L52, end-list plan)",
+        "fy at the ferret's terminal asks `lstat`/`stat` (never an open) whether a `.git` file or `HEAD` in the folder it runs in is a regular file (and whether the file a ferret names for a text is one, or a link) before `fy gh` reads it, because opening a FIFO there blocks for good; it reads no content, and the CliContext has no stat or non-blocking read (E6 L52, end-list plan)",
     },
     {
       pkg: 'git-accounts',

@@ -1,5 +1,12 @@
 import { lstat, stat } from 'node:fs/promises';
 
+/** Whether `path` itself is a symbolic link; nothing is followed or opened. */
+export const isLink = async (path: string): Promise<boolean> =>
+  await lstat(path).then(
+    own => own.isSymbolicLink(),
+    () => false,
+  );
+
 /**
  * Whether `path` is a regular file (a symbolic link counts when what it points at is one), decided WITHOUT opening it.
  *
