@@ -96,7 +96,8 @@ export class FakeHeldPipes implements HeldPipesApi {
       closePipes() {},
       write: chunk => {
         if (detached) throw new Error('detached');
-        if (this.failWriteMatching?.test(chunk)) throw new Error('refused');
+        if (this.failWriteMatching?.test(typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk)))
+          throw new Error('refused');
         run.child.write(chunk);
       },
       kill: signal => run.child.kill(signal),
