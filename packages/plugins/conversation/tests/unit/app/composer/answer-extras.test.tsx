@@ -164,4 +164,15 @@ describe('what stands beside the words', () => {
     expect(s.target().draft()).toBe('');
     expect(s.container.querySelector('[data-composer-app-note]')).toBeNull();
   });
+
+  test('said again over words that already stand there, the way out puts back what stood there before them', async () => {
+    const s = await scene('empty');
+    const line = { focus: false, note: 'From an earlier question, not sent yet.', takeOut: 'Take it out' };
+    await interact(() => s.target().replaceDraft('Hello\n\nWhich seeds?\nBasil', { focus: false }));
+    await interact(() => s.target().replaceDraft('Hello\n\nWhich seeds?\nBasil', { ...line, before: 'Hello' }));
+    await interact(() =>
+      must(s.container.querySelector<HTMLElement>('[data-composer-take-out]'), 'the way out').click(),
+    );
+    expect(s.target().draft()).toBe('Hello');
+  });
 });

@@ -34,6 +34,7 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
+import { unfinishedProjectSetup } from '../../../app/features/setup-flow/project-resume.ts';
 import { endFinishing, finishingOf } from '../../../app/features/setup-flow/finishing.ts';
 import { EndPage } from '../../../app/features/setup-flow/end-page.tsx';
 import { leaveNotSaved, readNotSaved } from '../../../app/features/setup-flow/not-saved.ts';
@@ -3476,6 +3477,51 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     await press('[data-step-back]');
     await settle();
     expect(progressText()).toStartWith('Step 2 of 3 · Projects');
+  });
+
+  describe('the mark the pages leave must never reopen setup at every start (second device, machine with projects)', () => {
+    const asStorage = (store: Map<string, string>) => ({
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    });
+
+    it('closed on the GitHub page: setup comes back (the mark is open)', async () => {
+      machineHasProject.value = true;
+      const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR });
+      view = await mount(run.tree);
+      await settle();
+      await next(); // appearance
+      await settle();
+      expect(pageKey()).toBe('projects.github');
+      expect(unfinishedProjectSetup(asStorage(run.store))).toBe(A);
+    });
+
+    it('walked to the end (Next, or Skip for now, then the first ferret answered or passed): no mark stays', async () => {
+      machineHasProject.value = true;
+      const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR });
+      view = await mount(run.tree);
+      await settle();
+      for (let pages = 0; pages < 6 && !ended(); pages += 1) {
+        await next();
+        await settle();
+      }
+      expect(ended()).toBe(true);
+      expect(unfinishedProjectSetup(asStorage(run.store))).toBeUndefined();
+    });
+
+    it('a finished setup (the first ferret answered) opens no mark and is not reopened', async () => {
+      machineHasProject.value = true;
+      const run = setup({
+        machines: [upgraded()],
+        search: GUIDED_REPAIR,
+        storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
+      });
+      view = await mount(run.tree);
+      await settle();
+      expect(ended()).toBe(true);
+      expect(unfinishedProjectSetup(asStorage(run.store))).toBeUndefined();
+    });
   });
 
   it('Skip for now on project setup forgets the folder draft at once, before the next page (E-257 MUST 3)', async () => {
