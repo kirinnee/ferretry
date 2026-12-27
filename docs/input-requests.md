@@ -1263,7 +1263,11 @@ the input, `fy input answer` says so: "an account matches: GITHUB (GitHub) (answ
 One sign-in on a page is ONE request that changes what it asks (username, password, code); the ferret waits on one id.
 The Vault holds what the owner types for it in `SignInHolder` (`daemon/lib/sign-in-run/holder.ts`), in memory, and nowhere else:
 
-- **Bound at birth** to one ferret, one page id and that page's lifetime. It is on no disk, in no journal, event or audit line, and no list shows it.
+- **Bound at birth** to one ferret, one page id and that page's lifetime, and every value is bound to the exact address it
+  was taken for (the one on the card when the owner pressed Send). `use` types a value only when the caller names this page, this
+  lifetime and that same address, as the same string: another subdomain, another port or `http` for `https` is `elsewhere`,
+  nothing is typed and every value not typed yet is let go. `keep` hands each value to the save WITH its address, and a
+  username only if it was typed. It is on no disk, in no journal, event or audit line, and no list shows it.
 - **No getter.** A value leaves only through a callback the holder itself runs: `use` (to type it into a field the Vault
   checked, ONCE; it is marked used BEFORE the write, so a second `use` answers "nothing here") or `keep` (to the daemon's own
   save, ONCE, then everything is gone). A used username or password may still be saved but is never typed again; a code is

@@ -3,6 +3,7 @@ import {
   INPUT_MAX_REDACTION_SECONDS,
   SIGN_IN_APP_CODE_SECONDS,
   SIGN_IN_HOLD_SECONDS,
+  isSignInOrigin,
   type CodeSource,
 } from '../../../contract/index.ts';
 import type { EphemeralValues } from '../inputs/ephemeral-values.ts';
@@ -31,8 +32,18 @@ import type { InputClock, InputTimers } from '../inputs/ports.ts';
 /** What a value is for. */
 export type HeldRole = 'username' | 'password' | 'code';
 
-/** What {@link SignInHolder.use} came to. `failed` is `write` throwing: its message is NOT passed on, it may hold the value, and the value is let go like a refused one. */
-export type UseOutcome = 'typed' | 'nothing' | 'too_old' | 'failed';
+/**
+ * What {@link SignInHolder.use} came to. `elsewhere`: the page, its lifetime or its address is not the one the value was taken
+ * for: nothing was typed and EVERY value not typed yet was let go, so the owner is asked again from the step the page is at.
+ * `failed` is `write` throwing: its message is NOT passed on, it may hold the value, and the value is let go like a refused one. */
+export type UseOutcome = 'typed' | 'nothing' | 'too_old' | 'failed' | 'elsewhere';
+
+/** Where a value is about to be typed, as the caller saw it a moment ago: the page, its lifetime and its exact address. */
+export interface HolderAt {
+  readonly page: string;
+  readonly lifetime: string;
+  readonly origin: string;
+}
 
 /** What {@link SignInHolder.keep} came to. `nothing`: no password was left to save. */
 export type KeepOutcome = 'kept' | 'nothing' | 'failed';
@@ -53,10 +64,17 @@ export interface HolderBinding {
   readonly lifetime: string;
 }
 
+/** A value handed to the daemon's save WITH the exact address it was typed at: a saved value is used only there. */
+export interface KeptValue {
+  readonly value: string;
+  readonly origin: string;
+}
+
 /** What the daemon's save is given: the one place a username and a password leave, other than a typed field. */
 export interface KeptAccount {
-  readonly username?: string;
-  readonly password: string;
+  /** Only a username that was TYPED. */
+  readonly username?: KeptValue;
+  readonly password: KeptValue;
 }
 
 const SHOWN = '[held values]';
@@ -68,6 +86,8 @@ interface Slot {
   used: boolean;
   /** The site did not take it: gone, also for saving. Set only with `text` cleared. */
   readonly takenAt: number;
+  /** The exact address it was taken for (the one on the card when the owner pressed Send): the only one it may be typed at or saved for. */
+  readonly origin: string;
   readonly codeFrom?: CodeSource;
 }
 
@@ -97,26 +117,22 @@ export class SignInHolder {
     return this.#binding.lifetime;
   }
 
-  /** Whether this holder is the one of exactly this ferret, page and page lifetime. */
-  boundTo(ferret: string, page: string, lifetime: string): boolean {
-    return this.#binding.ferret === ferret && this.#binding.page === page && this.#binding.lifetime === lifetime;
-  }
-
   /**
-   * Keeps `text` for `role`; a password or a code is masked from every read at once (a username is not). A role that already holds a value
+   * Keeps `text` for `role`, for the exact address `origin` (the same string as `SignInOriginSchema` takes) and no other; a
+   * password or a code is masked from every read at once (a username is not). A role that already holds a value
    * (the site refused the first, and a new one came) keeps only the new one. `codeFrom: 'app'` starts the code's 30 seconds.
    * `false`: nothing kept (the holder is over, or the text is empty).
    */
-  take(role: HeldRole, text: string, codeFrom?: CodeSource): boolean {
+  take(role: HeldRole, origin: string, text: string, codeFrom?: CodeSource): boolean {
     this.#expire();
-    if (this.#ended || text.length === 0) return false;
+    if (this.#ended || text.length === 0 || !isSignInOrigin(origin)) return false;
     const now = this.#deps.clock.now();
     // The mask first: from here a read of the page already hides it, and the longest window is the sign-in's own end and more.
     // A username is a plain value and stays unmasked: the mask works in every session and would eat ordinary words.
     if (role !== 'username')
       this.#deps.values.hold(this.#binding.ferret, text, `sign-in ${role}`, INPUT_MAX_REDACTION_SECONDS);
     this.#tooOld.delete(role);
-    this.#slots.set(role, { text, used: false, takenAt: now, ...(codeFrom === undefined ? {} : { codeFrom }) });
+    this.#slots.set(role, { text, used: false, takenAt: now, origin, ...(codeFrom === undefined ? {} : { codeFrom }) });
     if (this.#firstAt === undefined) {
       this.#firstAt = now;
       this.#deps.timers
@@ -128,16 +144,22 @@ export class SignInHolder {
   }
 
   /**
-   * Hands the text to `write`, ONCE. It is marked used BEFORE `write` runs, so a write that throws, hangs or is raced by a
+   * Hands the text to `write`, ONCE, and only where it was taken for: `at` must be this holder's own page and lifetime and the
+   * very address the value was taken for (the same string: not a subdomain, another port, another scheme). Any difference types
+   * nothing, lets go of every value not typed yet and answers `elsewhere`. It is marked used BEFORE `write` runs, so a write that throws, hangs or is raced by a
    * second `use` still types nothing twice. A used username or password stays for saving; a code is gone now. Whatever
    * `write` throws is not passed on: it may carry the text.
    */
-  async use(role: HeldRole, write: (text: string) => Promise<void> | void): Promise<UseOutcome> {
+  async use(role: HeldRole, at: HolderAt, write: (text: string) => Promise<void> | void): Promise<UseOutcome> {
     this.#expire();
     const slot = this.#slots.get(role);
     if (this.#ended || slot === undefined) return this.#tooOld.has(role) ? 'too_old' : 'nothing';
     if (this.#codeIsOld(role, slot)) return 'too_old';
     if (slot.used || slot.text === '') return 'nothing';
+    if (at.page !== this.#binding.page || at.lifetime !== this.#binding.lifetime || at.origin !== slot.origin) {
+      this.#dropUnused();
+      return 'elsewhere';
+    }
     const text = slot.text;
     slot.used = true;
     // A code is never kept, not for saving either: its text is let go before it is typed.
@@ -169,13 +191,14 @@ export class SignInHolder {
     this.#expire();
     const password = this.#slots.get('password');
     const username = this.#slots.get('username');
+    const typedName = username !== undefined && username.used && username.text !== '' ? username : undefined;
     if (this.#ended || password === undefined || !password.used || password.text === '') {
       this.drop();
       return 'nothing';
     }
     const account: KeptAccount = {
-      password: password.text,
-      ...(username !== undefined && username.text !== '' ? { username: username.text } : {}),
+      password: { value: password.text, origin: password.origin },
+      ...(typedName === undefined ? {} : { username: { value: typedName.text, origin: typedName.origin } }),
     };
     this.drop();
     try {
@@ -192,6 +215,15 @@ export class SignInHolder {
     for (const slot of this.#slots.values()) slot.text = '';
     this.#slots.clear();
     this.#tooOld.clear();
+  }
+
+  /** Lets go of every value that was not typed yet; what was typed stays for saving only. */
+  #dropUnused(): void {
+    for (const [role, slot] of this.#slots) {
+      if (slot.used) continue;
+      slot.text = '';
+      this.#slots.delete(role);
+    }
   }
 
   /** Whether a value for `role` is held that can still be typed: not used, not refused, not too old. A yes or no, never the value. */
