@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { basename, isAbsolute } from 'node:path';
+import { isAbsolute } from 'node:path';
 import {
   ApiError,
   type HookDecision,
@@ -108,6 +108,8 @@ const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
+/** What a row says of a machine sign-in's account: the harness's own CLI keeps it, and none of them tells its account name without a sign-in. */
+const MACHINE_SIGN_IN_WORDS = "this computer's sign-in";
 /** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
 const PLACE_ON_DISK = /(^|[\s"'(=])~?\/[\w.@+-]*(?:\/[\w.@+-]*)+/gu;
 
@@ -376,28 +378,12 @@ export class GenericRuntimes {
   private machineFile(name: string): boolean {
     return this.nativeFile(name) && this.machineSignIn(this.file(name)?.harness);
   }
-  /**
-   * The runtime that holds the machine's one sign-in for a harness: the first of its runtime files by name, so a hand-written
-   * second file is the one refused, whichever order the files were read in. A machine sign-in harness allows exactly one.
-   */
-  private machineHolder(key: string): string | undefined {
-    return [...this.deps.kernel.config.collection(runtimeItems)]
-      .filter(([, file]) => file.harness === key)
-      .map(([name]) => name)
-      .sort()[0];
-  }
-  /** The refusal for a second runtime of a machine sign-in harness, naming the one that already holds the sign-in. */
-  private machineSecond(registered: Registered, holder: string): never {
-    return refused(
-      `${registered.label} signs in once for the whole machine, so a second ${registered.label} runtime would use the same account; use runtime ${holder} instead`,
-    );
-  }
-  /** What a machine sign-in runtime says about its login: the harness's own CLI holds it, and Ferretry cannot read whether it is current. */
+  /** What a machine sign-in runtime says about its login (several runtimes may share it, so the words name no runtime): the harness's own CLI holds it, and Ferretry cannot read whether it is current. */
   private machineCredential(item: Registered): RuntimeView['credential'] {
     return {
       id: item.key,
       store: 'host',
-      label: `Signed in on this machine through ${basename(item.runtime.binary)}`,
+      label: MACHINE_SIGN_IN_WORDS,
       status: 'checking',
     };
   }
@@ -411,10 +397,6 @@ export class GenericRuntimes {
       return refused(`Runtime ${name} could not be read`);
     if (file.shell !== undefined) return unsupported(registered.label);
     const machine = registered.runtime.signIn === 'machine';
-    if (machine) {
-      const holder = this.machineHolder(registered.key);
-      if (holder !== undefined && holder !== name) this.machineSecond(registered, holder);
-    }
     let login: Awaited<ReturnType<LoginsApi['get']>> | undefined;
     if (!machine) {
       const loginId = LoginIdSchema.safeParse(file.login);
@@ -900,12 +882,6 @@ export class GenericRuntimes {
       if (change.create && current !== undefined) return refused(`Runtime ${change.name} already exists`);
       const registered = this.require(change.harness ?? current?.harness ?? '');
       if (current !== undefined && !this.nativeFile(change.name)) return unsupported(registered.label);
-      if (registered.runtime.signIn === 'machine') {
-        const other = [...config.collection(runtimeItems)].find(
-          ([name, file]) => name !== change.name && file.harness === registered.key,
-        );
-        if (other !== undefined) return this.machineSecond(registered, other[0]);
-      }
       const value: RuntimeFile = {
         ...current,
         harness: registered.key,
@@ -1102,17 +1078,7 @@ export class GenericRuntimes {
             try {
               bracket?.known?.();
               assertRequestLive(bracket);
-              // Staged apart, two creates of a machine sign-in harness were each unique when proposed: check again here, serialised.
               const mutation = record.mutation;
-              const harness =
-                mutation.kind === 'runtime.put' ? (mutation.harness ?? this.file(mutation.name)?.harness) : undefined;
-              const registered = harness === undefined ? undefined : this.registered(harness);
-              if (mutation.kind === 'runtime.put' && registered?.runtime.signIn === 'machine') {
-                const other = [...this.deps.kernel.config.collection(runtimeItems)].find(
-                  ([name, file]) => name !== mutation.name && file.harness === registered.key,
-                );
-                if (other !== undefined) this.machineSecond(registered, other[0]);
-              }
               // Each document is compared with the file as it is BEFORE the passkey is asked for, so a stale change costs no proof.
               for (const document of [...record.payload.documents, ...record.payload.dependencies]) {
                 if (document.ifMatch === undefined) continue;

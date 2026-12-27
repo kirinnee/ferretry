@@ -36,7 +36,7 @@ const catalog = (): ProviderPresetCatalog => ({
 });
 
 describe('Add a login: the other tools on this machine', () => {
-  it('lists each registered tool beyond Claude Code and Codex, and says a machine sign-in has no login to add', async () => {
+  it('lists each registered tool, Claude Code and Codex first, and says a machine sign-in has no login to add', async () => {
     const client = scripted({
       'GET /v1/logins/presets': catalog(),
       'GET /v1/logins': loginList(login()),
@@ -47,7 +47,7 @@ describe('Add a login: the other tools on this machine', () => {
     const tools = [...view.container.querySelectorAll('[data-other-tool]')].map(node =>
       node.getAttribute('data-other-tool'),
     );
-    expect(tools).toEqual(['antigravity', 'opencode', 'copilot']);
+    expect(tools).toEqual(['claude-code', 'codex', 'antigravity', 'opencode', 'copilot']);
     const note = must(view.container.querySelector('[data-other-tool-note="antigravity"]'), 'the Antigravity note');
     expect(note.textContent).toContain('Signs in on this machine, with its own program');
     expect(note.textContent).toContain('no login to add here');
@@ -110,15 +110,20 @@ describe('Add a login: every tool stands on the page in the one tool order, none
     await settle();
     const fold = must(view.container.querySelector('details[data-add-login-more]'), 'the fold');
     const tiles = [...view.container.querySelectorAll('[data-add-login-tools] > [data-other-tool]')];
-    expect(tiles.map(tile => tile.getAttribute('data-other-tool'))).toEqual(['antigravity', 'opencode', 'copilot']);
+    expect(tiles.map(tile => tile.getAttribute('data-other-tool'))).toEqual([
+      'claude-code',
+      'codex',
+      'antigravity',
+      'opencode',
+      'copilot',
+    ]);
     for (const tile of tiles) expect(fold.contains(tile), 'no tool is inside the fold').toBe(false);
     expect(fold.querySelector('summary')?.textContent).toBe('API keys and providers');
     expect(view.container.textContent).not.toContain('Other tools on this machine');
-    // After the Claude Code / Codex choice this page signs in to itself.
-    const section = must(view.container.querySelector('[data-add-login]'), 'the add-login section');
-    const choice = must(section.querySelector('[role="radiogroup"], [data-choice-cards]'), 'the tool choice');
-    for (const tile of tiles)
-      expect(choice.compareDocumentPosition(tile) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    // Claude Code and Codex stand IN the list, first, each with its own sign-in; there is no separate tool choice above it.
+    expect(view.container.querySelector('[role="radiogroup"], [data-choice-cards]')).toBeNull();
+    for (const key of ['claude-code', 'codex'])
+      expect(view.container.querySelector(`[data-other-tool="${key}"] [data-add-login-sign-in]`), key).not.toBeNull();
     await view.unmount();
   });
 });

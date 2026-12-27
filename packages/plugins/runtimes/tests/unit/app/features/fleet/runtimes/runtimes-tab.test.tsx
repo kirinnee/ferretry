@@ -103,71 +103,78 @@ const pageWith = async (overrides: Partial<RuntimeView> & { name: string }, opti
   await page(overrides.name, { routes: reads([runtime(overrides)]), ...options });
 
 describe('Runtimes tab list', () => {
+  /** The rows in the order the page draws them: each agent's own rows under it. */
   const rowNames = (container: ParentNode): string[] =>
-    [...container.querySelectorAll('[data-runtime-card]')].map(row => row.getAttribute('data-runtime-card') ?? '');
+    [...container.querySelectorAll('[data-agent-row]')].map(row => row.getAttribute('data-agent-row') ?? '');
+  const agentRow = (container: ParentNode, name: string): HTMLElement =>
+    must(container.querySelector<HTMLElement>(`[data-agent-row="${name}"]`), `the row of ${name}`);
 
-  it('is one flat list of runtimes: a name, its harness badge, one small line, and no card for a login', async () => {
+  it('is one list of agents with their runtimes under them: a name, the model, the agent and account on one small line, and no card for a login', async () => {
     const view = await open();
     const list = must(view.container.querySelector('[data-runtimes-tab] ul'), 'the list');
     expect(list.getAttribute('aria-label')).toBe('Runtimes');
     expect(view.container.querySelector('[data-login-card]')).toBeNull();
     expect(view.container.querySelector('[data-runtimes-group]')).toBeNull();
-    expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(5);
-    // The default stands first.
+    expect(view.container.querySelectorAll('[data-agent-row]')).toHaveLength(5);
+    expect(view.container.querySelectorAll('a[data-runtime-row]')).toHaveLength(5);
+    // The default stands first under its agent; each agent's rows stand under that agent.
     expect(rowNames(view.container)[0]).toBe('claude-default');
-    const first = must(view.container.querySelector('[data-runtime-card="claude-default"]'), 'the first row');
-    expect(first.querySelector('[data-runtime-harness]')?.textContent).toBe('Claude Code');
-    expect(first.querySelector('[data-runtime-default-badge]')?.textContent).toBe('Default');
-    const codex = must(view.container.querySelector('[data-runtime-card="codex-default"]'), 'the Codex row');
-    expect(codex.querySelector('[data-runtime-harness]')?.textContent).toBe('Codex');
-    // The small line: the login when the name is not its own, then the model, and "the tool picks" when nobody set one.
-    expect(text(codex, '[data-runtime-details]')).toBe('GPT-6');
-    // No model set for it: only its login, never "no model".
-    expect(text(view.container, '[data-runtime-card="claude-review"] [data-runtime-details]')).toBe(
-      'Claude · personal',
-    );
-    expect(text(view.container, '[data-runtime-card="claude-default"] [data-runtime-details]')).toEndWith('Sonnet 5.5');
-    for (const row of view.container.querySelectorAll('[data-runtime-card]')) {
-      expect(row.textContent).not.toContain('@');
-      expect(row.textContent).not.toContain('profile');
-    }
+    const claude = must(view.container.querySelector('[data-agent-group="claude-code"]'), 'the Claude Code agent');
+    expect(claude.querySelector('.fy-agent-head__name')?.textContent).toBe('Claude Code');
+    expect(claude.querySelector('[data-agent-row="claude-default"] .fy-agent-row__quiet')?.textContent).toBe('Default');
+    expect(claude.querySelector('[data-agent-row="codex-default"]')).toBeNull();
+    const codex = must(view.container.querySelector('[data-agent-group="codex"]'), 'the Codex agent');
+    expect(codex.querySelector('.fy-agent-head__name')?.textContent).toBe('Codex');
+    expect(codex.querySelector('[data-agent-row="codex-default"]')).not.toBeNull();
+    // Line one: what one types, then the model; line two: the agent and the account.
+    const row = agentRow(view.container, 'codex-default');
+    expect(text(row, '.fy-agent-row__cli')).toBe('codex-default');
+    expect(text(row, '.fy-agent-row__model')).toBe('GPT-6');
+    expect(text(row, '.fy-agent-row__second')).toStartWith('Codex');
+    // No model set for it: only its agent and account, never "no model".
+    expect(agentRow(view.container, 'claude-review').querySelector('.fy-agent-row__model')).toBeNull();
+    expect(text(view.container, '[data-agent-row="claude-review"] .fy-agent-row__second')).toStartWith('Claude Code');
+    expect(text(view.container, '[data-agent-row="claude-default"] .fy-agent-row__model')).toEndWith('Sonnet 5.5');
+    for (const each of view.container.querySelectorAll('[data-agent-row]'))
+      expect(each.textContent).not.toContain('profile');
     // What works is not "ready": no dot, no state word, not even for a login whose renewal is due.
     expect(view.container.querySelector('[data-status-shape]')).toBeNull();
     expect(view.container.textContent).not.toContain('Ready');
     expect(view.container.textContent).not.toContain('Refresh due');
-    expect(view.container.querySelector('[data-runtime-row="claude-default"]')?.getAttribute('href')).toBe(
-      '#machines/studio-mac/runtimes/claude-default',
-    );
+    const link = agentRow(view.container, 'claude-default').querySelector('a[data-runtime-row]');
+    expect(link?.getAttribute('href')).toBe('#machines/studio-mac/runtimes/claude-default');
+    expect(link?.textContent).toBe('Open');
     // A runtime carries no autonomous/interactive property, so no row is marked for it.
     expect(view.container.querySelector('[data-runtime-kind-badge]')).toBeNull();
-    expect(text(view.container, '[data-add-runtime]')).toBe('Add runtime');
     await view.unmount();
   });
 
-  it('says on the row of a signed-out login that it is signed out, with one Sign in, and lists it after the ones that work', async () => {
+  it('says on the row of a signed-out login that it is signed out, lists it after the ones that work, and the Sign in is on its page', async () => {
     const stuck = runtime({
       name: 'codex-work',
       harness: 'codex',
       credential: { id: 'codex-work', store: 'ferretry', status: 'needs_sign_in' },
     });
-    const view = await open({ routes: reads([stuck, runtime({ name: 'claude-default' })]) });
+    const routes = reads([stuck, runtime({ name: 'claude-default' })]);
+    const view = await open({ routes });
     expect(rowNames(view.container)).toEqual(['claude-default', 'codex-work']);
-    const row = must(view.container.querySelector<HTMLElement>('[data-runtime-card="codex-work"]'), 'the row');
-    expect(text(row, '[data-runtime-reason]')).toBe('Signed out');
-    // The ONE short name of the login, its tool as the badge, and the state beside them: never a composed "tool · source".
-    expect(text(row, '[data-runtime-row] .sr-only')).toMatch(/^ChatGPT( \d+)?, Codex$/);
-    expect(text(row, '[data-runtime-harness]')).toBe('Codex');
-    expect(row.textContent).not.toContain('·');
-    expect(row.querySelectorAll('[data-runtime-help]')).toHaveLength(1);
-    expect(row.querySelector('[data-runtime-help="sign-in"]')?.getAttribute('href')).toBe(
-      '/d/d1/settings/logins/logins#machines/studio-mac/sign-ins/codex-work',
-    );
+    const row = agentRow(view.container, 'codex-work');
+    expect(text(row, '.fy-agent-row__problem')).toBe('Signed out');
+    // The agent and the account on the second line, and the state beside them: never a composed "tool · source".
+    expect(text(row, '.fy-agent-row__second')).toStartWith('Codex');
     expect(row.querySelector('[data-disable-toggle]'), 'a switch is for what can start').toBeNull();
-    const ready = must(view.container.querySelector<HTMLElement>('[data-runtime-card="claude-default"]'), 'ready');
-    expect(ready.querySelector('[data-runtime-reason]')).toBeNull();
-    expect(text(ready, '[data-runtime-row] .sr-only')).toMatch(/^Claude.*, Claude Code$/);
+    expect(row.querySelector('[data-runtime-help]')).toBeNull();
+    const ready = agentRow(view.container, 'claude-default');
+    expect(ready.querySelector('.fy-agent-row__problem')).toBeNull();
+    expect(text(ready, '.fy-agent-row__second')).toStartWith('Claude Code');
     expect(ready.querySelector('[data-status-shape]')).toBeNull();
     await view.unmount();
+    const own = await page('codex-work', { routes });
+    expect(own.container.querySelectorAll('[data-runtime-sign-in]')).toHaveLength(1);
+    expect(own.container.querySelector('[data-runtime-sign-in]')?.getAttribute('href')).toBe(
+      '/d/d1/settings/logins/logins#machines/studio-mac/sign-ins/codex-work',
+    );
+    await own.unmount();
   });
 
   it('names a runtime whose login the machine no longer lists by its tool, never by an id or as unknown', async () => {
@@ -176,10 +183,10 @@ describe('Runtimes tab list', () => {
       credential: { id: 'gone', store: 'ferretry', status: 'ready' },
     });
     const view = await open({ routes: reads([orphan]) });
-    expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(1);
+    expect(view.container.querySelectorAll('a[data-runtime-row]')).toHaveLength(1);
     // The login the list does not hold is named from the runtime itself: its account word alone, never "… login".
     expect(runtimeWords([orphan], [], [orphan]).get('orphan')?.login).toBe('Claude');
-    const card = text(view.container, '[data-runtime-card="orphan"]');
+    const card = text(view.container, '[data-agent-row="orphan"]');
     expect(card).toContain('Claude');
     expect(card).not.toMatch(/Claude Code login|Codex login/u);
     expect(view.container.textContent).not.toContain('Unknown login');
@@ -190,8 +197,8 @@ describe('Runtimes tab list', () => {
   it('O9-5 names the profile an import made in words on the runtime’s page, never claude-default, and names none on the row', async () => {
     const imported = runtime({ name: 'claude-default', profile: 'claude-default' });
     const list = await open({ routes: reads([imported]) });
-    expect(text(list.container, '[data-runtime-card="claude-default"]')).not.toContain('claude-default profile');
-    expect(text(list.container, '[data-runtime-card="claude-default"]')).not.toContain('Your Claude setup');
+    expect(text(list.container, '[data-agent-row="claude-default"]')).not.toContain('claude-default profile');
+    expect(text(list.container, '[data-agent-row="claude-default"]')).not.toContain('Your Claude setup');
     await list.unmount();
     const own = await pageWith({ name: 'claude-default', profile: 'claude-default' });
     const details = await openDetails(own.container);
@@ -200,38 +207,46 @@ describe('Runtimes tab list', () => {
     await own.unmount();
   });
 
-  it('says on the row when the tool is not installed here, with an Install that acts instead of the switch', async () => {
-    const view = await open({
-      machine: machine({
-        tools: [
-          { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
-          { harness: 'codex', label: 'Codex', installed: false },
-        ],
-      }),
+  it('says on the row when the tool is not installed here, and its page has an Install that acts', async () => {
+    const away = machine({
+      tools: [
+        { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+        { harness: 'codex', label: 'Codex', installed: false },
+      ],
     });
-    const row = must(view.container.querySelector<HTMLElement>('[data-runtime-card="codex-default"]'), 'codex row');
-    expect(text(row, '[data-runtime-reason]')).toBe('Not installed');
-    // Install is an action on this page, never a link to a plugin Settings page the tool may not have.
+    const view = await open({ machine: away });
+    const row = agentRow(view.container, 'codex-default');
+    expect(text(row, '.fy-agent-row__problem')).toBe('Not installed');
     expect(row.querySelector('[data-disable-toggle]'), 'no switch for a tool that cannot start').toBeNull();
-    expect(row.querySelectorAll('[data-install-panel], [data-runtime-help]')).toHaveLength(1);
-    expect(row.querySelector('[data-install-panel="codex"]')).not.toBeNull();
-    expect(view.container.querySelectorAll('[data-runtime-reason]')).toHaveLength(1);
+    expect(view.container.querySelectorAll('.fy-agent-row__problem')).toHaveLength(1);
+    // The agent itself says it is not here either, on its own line.
+    expect(text(view.container, '[data-agent-group="codex"] .fy-agent-head__about')).toContain('Not installed');
     await view.unmount();
+    // Install is an action on the runtime's page, never a link to a plugin Settings page the tool may not have.
+    const own = await page('codex-default', { machine: away });
+    expect(own.container.querySelector('[data-runtime-note="missing"] [data-install-panel="codex"]')).not.toBeNull();
+    await own.unmount();
 
     const unknown = await open({ machine: null });
-    expect(unknown.container.querySelector('[data-runtime-reason]')).toBeNull();
+    expect(unknown.container.querySelector('.fy-agent-row__problem')).toBeNull();
     expect(unknown.container.querySelector('[data-install-panel]')).toBeNull();
     await unknown.unmount();
   });
 
-  it('E10: no runtimes yet says what a runtime is and offers the first one', async () => {
+  it('E10: no runtimes yet still lists every agent of the machine, each with its own Add that opens the form on it', async () => {
     const view = await open({ routes: reads([]) });
-    expect(text(view.container, '[data-runtimes-empty] h3')).toBe('No runtimes on studio-mac yet');
-    expect(text(view.container, '[data-runtimes-empty] p')).toBe('A runtime is a login and the harness it runs in.');
-    expect(text(view.container, '[data-runtimes-empty] button')).toBe('Add runtime');
-    expect(view.container.querySelector('[data-runtime-row]')).toBeNull();
-    await click(view.container, '[data-add-runtime]');
+    expect(text(view.container, '[data-agents-about]')).toContain('What your ferrets run on, on studio-mac.');
+    expect(view.container.querySelector('[data-agent-row]')).toBeNull();
+    expect(
+      [...view.container.querySelectorAll('[data-agent-group]')].map(each => each.getAttribute('data-agent-group')),
+    ).toEqual(['claude-code', 'codex']);
+    expect(text(view.container, '[data-add-agent="claude-code"]')).toBe('Add runtime');
+    expect(text(view.container, '[data-add-agent="codex"]')).toBe('Add runtime');
+    await click(view.container, '[data-add-agent="codex"]');
     expect(text(view.container, 'h3')).toBe('Add runtime');
+    expect(window.location.hash).toBe('#machines/studio-mac/runtimes/add%3Acodex');
+    expect(view.container.querySelector('[data-add-runtime-account="codex"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-add-runtime-account="claude-personal"]')).toBeNull();
     await view.unmount();
   });
 
@@ -284,9 +299,7 @@ describe('Runtimes tab list', () => {
       'GET /v1/logins': credentialsOf(credential({ id: 'glm', store: 'environment', usedByDerived: ['claude-glm'] })),
     };
     const view = await open({ routes });
-    expect(
-      [...view.container.querySelectorAll('[data-runtime-card]')].map(row => row.getAttribute('data-runtime-card')),
-    ).toEqual(['claude-glm-own']);
+    expect(rowNames(view.container)).toEqual(['claude-glm-own']);
     await view.unmount();
     const linked = await page('claude-glm', { routes });
     expect(linked.container.querySelector('[data-runtime-page="claude-glm"]')).not.toBeNull();
@@ -305,8 +318,8 @@ describe('Runtimes tab list', () => {
     };
     const calls: Call[] = [];
     const hidden = runtimeWords([own, made], credentialsOf(glm).logins).get('claude-glm')?.name ?? '';
-    const view = await open({ routes, calls });
-    await click(view.container, '[data-runtime-card="claude-glm-own"] [data-runtime-rename]');
+    const view = await page('claude-glm-own', { routes, calls });
+    await click(view.container, '[data-runtime-page] [data-runtime-rename]');
     const input = must(view.container.querySelector<HTMLInputElement>('[data-runtime-rename-input]'), 'the field');
     await interact(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, hidden);
@@ -331,8 +344,155 @@ describe('Runtimes tab list', () => {
   });
 });
 
-/** The form that adds a runtime is reached by the detail `add:<login>`: a link from a login's page. */
-const ADD_ON_PERSONAL = '#machines/studio-mac/runtimes/add%3Aclaude-personal';
+describe('Runtimes tab: the agents', () => {
+  const groups = (container: ParentNode): string[] =>
+    [...container.querySelectorAll('[data-agent-group]')].map(each => each.getAttribute('data-agent-group') ?? '');
+
+  it('lists every agent of machine.tools, in the one tool order, whatever order the machine names them', async () => {
+    const view = await open({
+      routes: reads([runtime({ name: 'claude-default' })]),
+      machine: machine({
+        tools: [
+          { harness: 'codex', label: 'Codex', installed: true, command: '/usr/local/bin/codex' },
+          { harness: 'opencode', label: 'OpenCode', installed: false },
+          { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+        ],
+      }),
+    });
+    const order = groups(view.container);
+    expect(new Set(order)).toEqual(new Set(['claude-code', 'codex', 'opencode']));
+    expect(order.indexOf('claude-code')).toBeLessThan(order.indexOf('codex'));
+    expect(order.indexOf('codex')).toBeLessThan(order.indexOf('opencode'));
+    // An agent that is not here stands all the same, says so, and offers its Add.
+    expect(text(view.container, '[data-agent-group="opencode"] .fy-agent-head__about')).toContain('Not installed');
+    expect(view.container.querySelector('[data-agent-group="opencode"] [data-add-agent="opencode"]')).not.toBeNull();
+    // Its rows stand under it and "1 here" says how many.
+    expect(text(view.container, '[data-agent-group="claude-code"] .fy-agent-head__about')).toContain('1 here');
+    await view.unmount();
+  });
+
+  it('keeps a runtime of an agent the machine does not name, after the last agent, instead of dropping it', async () => {
+    const view = await open({ routes: reads([runtime({ name: 'odd', harness: 'gemini-cli' })]) });
+    expect(groups(view.container).at(-1)).toBe('gemini-cli');
+    expect(view.container.querySelector('[data-agent-group="gemini-cli"] [data-agent-row="odd"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('an agent with no account asks for one: Sign in for an account, Add key for a key, and the first press opens the form on it', async () => {
+    const view = await open({
+      routes: {
+        ...reads([]),
+        'GET /v1/logins': credentialsOf(),
+        'GET /v1/logins/presets': {
+          presets: [],
+          tools: [
+            { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic'] },
+            { key: 'opencode', label: 'OpenCode', accepts: ['api-key'] },
+            { key: 'antigravity', label: 'Antigravity', machine: true },
+          ],
+        },
+      },
+      machine: machine({
+        tools: [
+          { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+          { harness: 'opencode', label: 'OpenCode', installed: true, command: '/usr/local/bin/opencode' },
+          { harness: 'antigravity', label: 'Antigravity', installed: true, signIn: 'machine' },
+        ],
+      }),
+    });
+    expect(text(view.container, '[data-add-agent="claude-code"]')).toBe('Sign in');
+    expect(view.container.querySelector('[data-add-agent="claude-code"]')?.getAttribute('aria-label')).toBe(
+      'Sign in to Claude Code',
+    );
+    expect(text(view.container, '[data-add-agent="opencode"]')).toBe('Add key');
+    // The agent that signs in on the machine has an account already (the machine's own): it is a plain Add.
+    expect(text(view.container, '[data-add-agent="antigravity"]')).toBe('Add runtime');
+    // The quiet line says what it takes, in the daemon's own words.
+    expect(text(view.container, '[data-agent-group="claude-code"] .fy-agent-head__about')).toContain(
+      'Signs in with your Claude account',
+    );
+    await click(view.container, '[data-add-agent="claude-code"]');
+    expect(text(view.container, '[data-add-runtime-no-logins]')).toBe(
+      'There is no account for Claude Code on studio-mac yet. Add one below.',
+    );
+    await view.unmount();
+  });
+
+  it('says a name a person gave first on line two of the row, and none when there is no name or it is the CLI name', async () => {
+    const view = await open({
+      routes: reads([
+        runtime({ name: 'claude-a', label: 'Studio' }),
+        runtime({ name: 'claude-b', label: 'claude-b' }),
+        runtime({ name: 'claude-c' }),
+      ]),
+    });
+    const called = (name: string) =>
+      view.container.querySelector(`[data-agent-row="${name}"] .fy-agent-row__called`)?.textContent ?? null;
+    expect(called('claude-a')).toBe('Studio');
+    expect(called('claude-b')).toBeNull();
+    expect(called('claude-c')).toBeNull();
+    expect(
+      must(view.container.querySelector('[data-agent-row="claude-a"] .fy-agent-row__second'), 'line two')
+        .firstElementChild?.className,
+    ).toContain('fy-agent-row__called');
+    await view.unmount();
+  });
+
+  it('turns a button of an agent that has accounts into Add runtime', async () => {
+    const view = await open();
+    for (const key of ['claude-code', 'codex'])
+      expect(text(view.container, `[data-add-agent="${key}"]`)).toBe('Add runtime');
+    await view.unmount();
+  });
+});
+
+describe('Runtimes tab: the account count of an agent', () => {
+  const routesWith = (...logins: Record<string, unknown>[]) => ({
+    ...reads([]),
+    'GET /v1/logins': credentialsOf(...logins),
+    'GET /v1/logins/presets': {
+      presets: [],
+      tools: [
+        { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic'] },
+        { key: 'opencode', label: 'OpenCode', accepts: ['api-key'] },
+      ],
+    },
+  });
+  const both = machine({
+    tools: [
+      { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+      { harness: 'opencode', label: 'OpenCode', installed: true, command: '/usr/local/bin/opencode' },
+    ],
+  });
+  const key = (id: string, offeredFor: readonly string[]) =>
+    credential({
+      id,
+      store: 'environment',
+      email: undefined,
+      harnesses: ['claude-code', 'opencode'],
+      offeredFor,
+      usedBy: [],
+    });
+
+  it('does not count an Anthropic key (offered for Claude Code only) as an OpenCode account: the button still asks for a key', async () => {
+    const view = await open({ routes: routesWith(key('anthropic-key', ['claude-code'])), machine: both });
+    expect(text(view.container, '[data-add-agent="opencode"]')).toBe('Add key');
+    expect(text(view.container, '[data-add-agent="claude-code"]')).toBe('Add runtime');
+    await view.unmount();
+  });
+
+  it('counts a key that is offered for OpenCode, and the button turns into Add runtime', async () => {
+    const view = await open({
+      routes: routesWith(key('anthropic-key', ['claude-code']), key('glm-key', ['claude-code', 'opencode'])),
+      machine: both,
+    });
+    expect(text(view.container, '[data-add-agent="opencode"]')).toBe('Add runtime');
+    await view.unmount();
+  });
+});
+
+/** The form that adds a runtime is reached by the detail `add:<agent>:<account>`: a link from an agent's Add, or from an account's page. */
+const ADD_ON_PERSONAL = '#machines/studio-mac/runtimes/add%3Aclaude-code%3Aclaude-personal';
 
 describe('Add runtime, from the tab', () => {
   const journey = async (view: Awaited<ReturnType<typeof open>>): Promise<void> => {
@@ -346,9 +506,9 @@ describe('Add runtime, from the tab', () => {
     return await open(options);
   };
 
-  it('opens the form from the head button in place of the list, and its way back returns to the list', async () => {
+  it('opens the form from an agent’s Add button in place of the list, and its way back returns to the list', async () => {
     const view = await open();
-    await click(view.container, '[data-add-runtime]');
+    await click(view.container, '[data-add-agent="claude-code"]');
     expect(text(view.container, 'h3')).toBe('Add runtime');
     expect(view.container.querySelector('[data-runtimes-tab]')).toBeNull();
     expect(text(view.container, '[data-page-back]')).toBe('Runtimes');
@@ -358,18 +518,20 @@ describe('Add runtime, from the tab', () => {
     await view.unmount();
   });
 
-  it('opens on the login a link names', async () => {
+  it('opens on the agent and the account a link names', async () => {
     const view = await openForm();
     expect(text(view.container, 'h3')).toBe('Add runtime');
     expect(view.container.querySelector('[data-runtimes-tab]')).toBeNull();
-    expect(text(view.container, '[data-add-runtime-credential-select]')).toContain('Claude · personal');
+    expect(
+      view.container.querySelector<HTMLInputElement>('[data-add-runtime-account="claude-personal"] input')?.checked,
+    ).toBe(true);
     await click(view.container, '[data-page-back]');
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(5);
     expect(window.location.hash).toBe('#machines/studio-mac/runtimes');
     await view.unmount();
   });
 
-  it('adds a runtime, re-reads, and returns to the list that now has it', async () => {
+  it('adds a runtime, re-reads, ends on its ready page, and Back to Runtimes returns to the list that now has it', async () => {
     const made = runtime({ name: 'claude-default-2', label: 'Second Claude', profile: 'Default' });
     let created = false;
     const calls: Call[] = [];
@@ -386,6 +548,9 @@ describe('Add runtime, from the tab', () => {
       },
     });
     await journey(view);
+    expect(text(view.container, '[data-add-runtime-done]')).toContain('is ready');
+    expect(view.container.querySelector('[data-add-runtime-name]')).toBeNull();
+    await click(view.container, '[data-add-runtime-finish]');
     expect(view.container.querySelector('[data-add-runtime-part]')).toBeNull();
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(6);
     expect(window.location.hash).toBe('#machines/studio-mac/runtimes');

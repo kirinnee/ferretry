@@ -105,7 +105,7 @@ const phases: readonly { name: string; path: string; row: ((id: string) => strin
   // This world has no tool a runtime can launch with, and the page offers a runtime only where it can launch: so what is proved on
   // this page is that it HEARD (it read the runtimes again with no reload); the tile itself is the screens' branch, with a tool.
   { name: 'New ferret', path: '/new', row: undefined },
-  { name: 'Settings > Runtimes', path: '/settings/runtimes/runtimes', row: id => `[data-runtime-card="${id}"]` },
+  { name: 'Settings > Runtimes', path: '/settings/runtimes/runtimes', row: id => `[data-agent-row="${id}"]` },
   { name: 'Settings > Logins', path: '/settings/logins/logins', row: id => `[data-login-row="${id}"]` },
 ];
 

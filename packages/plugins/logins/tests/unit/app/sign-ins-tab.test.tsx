@@ -557,7 +557,13 @@ describe('the add-login panel', () => {
     const added: string[] = [];
     const client = scripted(
       {
-        'GET /v1/logins/presets': { presets: [] },
+        'GET /v1/logins/presets': {
+          presets: [],
+          tools: [
+            { key: 'claude-code', label: 'Claude Code' },
+            { key: 'codex', label: 'Codex' },
+          ],
+        },
         [LIST]: loginList(login({ id: 'claude-login' })),
         [GRANTS]: OPEN,
         [STAGE]: staged({ kind: 'login.add', id: 'claude-login-2', harness: 'claude-code' }),
@@ -566,7 +572,10 @@ describe('the add-login panel', () => {
       calls,
     );
     const view = await mount(<AddLoginPanel client={client} onAdded={id => added.push(id)} />);
-    await click(view.container.querySelector('[data-add-login-sign-in] [data-change-submit]'), 'Add');
+    await click(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in] [data-change-submit]'),
+      'Add',
+    );
     await until(() => added.length > 0, 'the login to be added');
     expect(added).toEqual(['claude-login-2']);
     expect(calls.find(call => call.route === STAGE)?.body).toEqual({
@@ -954,13 +963,22 @@ describe('the add-login panel', () => {
       code: 'login_change_refused',
     });
     const client = scripted({
-      'GET /v1/logins/presets': { presets: [] },
+      'GET /v1/logins/presets': {
+        presets: [],
+        tools: [
+          { key: 'claude-code', label: 'Claude Code' },
+          { key: 'codex', label: 'Codex' },
+        ],
+      },
       [LIST]: loginList(),
       [GRANTS]: OPEN,
       [STAGE]: refused,
     });
     const view = await mount(<AddLoginPanel client={client} onAdded={id => added.push(id)} />);
-    await click(view.container.querySelector('[data-add-login-sign-in] [data-change-submit]'), 'Add');
+    await click(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in] [data-change-submit]'),
+      'Add',
+    );
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the refusal');
     expect(view.container.querySelector('[data-change-refusal]')?.textContent).toContain('is already a login');
     expect(added).toEqual([]);
