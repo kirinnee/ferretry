@@ -595,6 +595,25 @@ describe('the Requests modal', () => {
       }
     });
 
+    it('opens nothing by itself for a request raised after the list dropped the only open card, before its answer', async () => {
+      const world = rig([card('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => world.raise(card('b')));
+        await settle();
+        await interact(() => clock.advance(8_000));
+        await settle();
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
     it('does not put another card in the place of one its ferret withdrew while the person types', async () => {
       const world = rig([card('a'), card('b')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
