@@ -24,10 +24,7 @@ function Chat() {
 const manifest = manifestOf('ferretpage', {
   ui: {
     screens: [{ id: 'page', path: 'page', nav: { label: 'Page', order: 1 } }],
-    panels: [
-      { id: 'project-side', slot: 'ferret.side', order: 21 },
-      { id: 'queue', slot: 'ferret.side', order: 10 },
-    ],
+    panels: [{ id: 'project-side', slot: 'ferret.side', order: 21 }],
   },
 });
 const plugin = entryOf(
@@ -36,7 +33,7 @@ const plugin = entryOf(
     implementApp(manifest, {
       build: () => ({
         screens: { page: () => <FerretWorkspace chat={<Chat />} daemon="d1" subject="zoe" /> },
-        panels: { 'project-side': () => <p>side</p>, queue: () => <p>queue</p> },
+        panels: { 'project-side': () => <p>side</p> },
       }),
     }),
     {},
