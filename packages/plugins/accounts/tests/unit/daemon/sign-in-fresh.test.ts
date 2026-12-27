@@ -74,6 +74,11 @@ describe('the address a sign-in with no saved account opens', () => {
     );
   });
 
+  it('should open a bare host at its front page, and say nothing for text that is no address', () => {
+    should(freshSignInUrl('login.example.com', 'login.example.com')).equal('https://login.example.com/');
+    should(freshSignInUrl('https://', 'login.example.com')).equal(undefined);
+  });
+
   it('should refuse anything but https, a name and password in the address, and a host that is not the place', () => {
     should(freshSignInUrl('http://login.example.com/', 'login.example.com')).equal(undefined);
     should(freshSignInUrl('https://user:pass@login.example.com/', 'login.example.com')).equal(undefined);

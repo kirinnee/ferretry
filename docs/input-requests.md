@@ -2453,6 +2453,8 @@ password box after it is the site asking again, so not certain.
 shows a quiet page on the same address looks the same, so a Save question can be shown for it. The save is bound to its exact address,
 so it opens nothing on the real site; a false page is the owner's to notice (the Save question names the address and the username).
 
+**`oneSite`.** A run that worked says `oneSite: true` when every address a value was TYPED at (the origins of the steps the Vault typed; a person's step does not count) is the same site as the first, by the same `sameSite` as fact 4; one single address is one site. Two names under a public ending (`a.pages.dev`, `b.pages.dev`) are two. Otherwise the word is left out, and Accounts may sign in only at the password's address.
+
 ### The two doors
 
 Both ends in the same drive; **the ferret never decides that a page is a sign-in**: the daemon's reader does.
@@ -2473,6 +2475,39 @@ Both ends in the same drive; **the ferret never decides that a page is a sign-in
 While a run holds a tab, a ferret's call on it is refused at once with "The owner is signing in on this tab (…); it is closed to you until
 the sign-in ends", from the first typed value until the end. The profile's sign-in turn (`beginSignIn`) is taken as for a recovery; if it
 is lost the run ends `stopped`. There is never more than one drive per tab.
+
+### The owner's sign-in request
+
+One request from the first step to the Save question (`app/features/input/sign-in-card.tsx`, routed from `InputCard` when the request
+carries `signIn`; words and address reading are `app/lib/sign-in-card.ts`). It draws `request.signIn` and decides nothing else.
+
+- **The address is always whole.** The head names the site the sign-in began at, and every field names the address THAT step goes
+  to. It breaks after a dot, never inside a part (a hyphen is no place to break) and never with "…". A part longer than the line
+  may break, and then the whole address stands once more below. A lock shows only at `https`; `http` on this computer shows none
+  and says "not encrypted" in amber. A port that is not the usual one is part of the address. A name with foreign letters is shown
+  as its letters and, on a line of its own, in its `xn--` form.
+- **Values stay in the fields' own DOM nodes until Send** (as `input-card.tsx`): the boxes are uncontrolled and keyed by field id,
+  so the request redrawing for a new step never touches a half typed value of the same box. Send is the ordinary deliver with the
+  `observedDigest` the owner saw; the boxes are emptied at once and put back only when the daemon refused (nothing was taken). A
+  page sent to the background empties them and says so.
+- **Under a password or a code box**: "<ferret> never sees your password" / "… your code". Under a username: nothing.
+- **A step that goes wrong** is one amber box of two sentences over the box: "The site did not take the password. Type it again.",
+  "This code was too old. Type a new one.", "The site has changed. Ferretry asks step by step now. Nothing more was typed."
+- **A phone approval** says "Approve on your phone", the number large and "Pick this number there."; with no number, only what to
+  do. A person's step says it is theirs. Neither has a box or a Send. Nothing else the site says is shown.
+- **Stop asks nothing**, throws away what was not sent, and says what was typed: "Stopped. Your username was typed there; the
+  password was not."
+- **Save** is the same request: the question, the name (changeable), a check mark with the full address at each of Username and
+  Password, "Code: asked each time" only when a code was typed, "Only used at these addresses, and only after your press.", a
+  ferret's press as plain text (`A ferret pressed "Not now" after your password.`, or "a button" when it had none), "You landed on …"
+  only when it is not the start, "Where did the code come from?" (App / Email / SMS, none chosen beforehand, only when
+  `askCodeFrom`; Save works without an answer), the buttons Save and Not now, and the quiet line that Ferretry keeps the steps and
+  never what was typed. Past `save.until` it says "Too late: nothing was saved." and offers neither. Save and Not now are
+  `POST …/input-requests/:requestId/save` (`SignInSaveBodySchema` → `SignInSaveResultSchema`); the request shows the sentence it returns.
+- On a phone the box and its button are brought into view when a box takes the focus and when the keyboard changes the visible
+  area; a box that wakes up takes the focus only when the person types nowhere else.
+
+The saved-account request ("all fields", "Use automatically") is not this card.
 
 ### Accounts keeps the way
 

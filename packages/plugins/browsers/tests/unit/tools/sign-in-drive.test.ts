@@ -29,7 +29,7 @@ describe('the drive of a sign-in run', () => {
     should(kinds(world)).eql(['username', 'password', 'code']);
     should(world.run.steps[0]?.origin).equal(LOGIN);
     should(world.run.steps[0]?.fields).eql([{ role: 'username', selector: '#username' }]);
-    should(world.run.ended).eql([{ how: 'worked' }]);
+    should(world.run.ended).eql([{ how: 'worked', detail: { oneSite: true } }]);
   });
 
   it("should end as worked on another page of the same site, saying where it landed, and not on a stranger's site", async () => {
@@ -39,13 +39,63 @@ describe('the drive of a sign-in run', () => {
     ]);
     walk(same);
     await driveSignIn(same.ports);
-    should(same.run.ended).eql([{ how: 'worked', detail: { landed: 'https://app.example.com' } }]);
+    should(same.run.ended).eql([{ how: 'worked', detail: { landed: 'https://app.example.com', oneSite: true } }]);
     for (const stranger of ['https://example.com.other.net', 'https://login.other.com']) {
       const world = driveWorld([...flow('password'), snapshot('home', { origin: stranger, doc: 'other' })]);
       walk(world);
       await driveSignIn(world.ports);
       should(world.run.result).not.equal('worked');
     }
+  });
+
+  it('should say the end is one site when every address a value was typed at is the same site, or one address', async () => {
+    const two = driveWorld([
+      snapshot('username', { origin: 'https://login.example.com', doc: 'a' }),
+      snapshot('password', { origin: 'https://pw.example.com', doc: 'b' }),
+      snapshot('home', { origin: 'https://login.example.com', doc: 'c' }),
+    ]);
+    walk(two);
+    await driveSignIn(two.ports);
+    should(two.run.ended).eql([{ how: 'worked', detail: { oneSite: true } }]);
+  });
+
+  it('should leave oneSite out when two addresses a value was typed at are two sites', async () => {
+    const cases: [string, string, string][] = [
+      ['https://shop.example', 'https://login.other.example.net', 'two names'],
+      ['https://a.pages.dev', 'https://b.pages.dev', 'two names under a public ending'],
+    ];
+    for (const [first, second, why] of cases) {
+      const world = driveWorld(
+        [
+          snapshot('username', { origin: first, doc: 'a' }),
+          snapshot('password', { origin: second, doc: 'b' }),
+          snapshot('home', { origin: first, doc: 'c' }),
+        ],
+        { began: first },
+      );
+      walk(world);
+      await driveSignIn(world.ports);
+      should({ why, ended: world.run.ended }).eql({ why, ended: [{ how: 'worked' }] });
+    }
+  });
+
+  it("should not count a person's step when it judges one site", async () => {
+    const world = driveWorld([
+      snapshot('username', { origin: 'https://login.example.com', doc: 'a' }),
+      snapshot('password', { origin: 'https://auth.other.example.net', doc: 'b' }),
+      snapshot('home', { origin: 'https://login.example.com', doc: 'c' }),
+    ]);
+    world.run.onStep = (_at, count) => {
+      if (count === 2) return 'by_hand';
+      world.tab.at += 1;
+      return 'typed';
+    };
+    world.tab.handOverWork = async () => {
+      world.tab.at = 2;
+      return 'answered';
+    };
+    await driveSignIn(world.ports);
+    should(world.run.ended).eql([{ how: 'worked', detail: { oneSite: true } }]);
   });
 
   it('should call step again when the same step comes back, and never end as worked on it', async () => {
@@ -196,7 +246,7 @@ describe('the drive of a sign-in run', () => {
     };
     await driveSignIn(world.ports);
     should(world.run.yoursSaid).eql([DRIVE_WORDS.needsPress]);
-    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Not now' } }]);
+    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Not now', oneSite: true } }]);
   });
 
   it('should pass on the button words cut to 40 characters, as one line of plain text', async () => {
@@ -543,7 +593,7 @@ describe('the drive of a sign-in run', () => {
       }
     };
     await driveSignIn(world.ports);
-    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Not now' } }]);
+    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Not now', oneSite: true } }]);
   });
 
   it('should not count a page the ferret opened on another site, and should count one on the same site', async () => {
@@ -584,7 +634,7 @@ describe('the drive of a sign-in run', () => {
     };
     await driveSignIn(world.ports);
     should(kinds(world)).eql(['password', 'code']);
-    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Text me a code' } }]);
+    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Text me a code', oneSite: true } }]);
   });
 
   it("should give a press page to the owner as a person's step after a value, in the machine's own window", async () => {

@@ -1,7 +1,7 @@
 import type { VaultApi } from '@ferretry/core-vault/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { BrowserIdentityGuide, BrowserMachineSignInAnswer } from '../../contract/port.ts';
-import { MACHINE_WINDOW, type MachineWindowPorts } from './machine-window.ts';
+import type { MachineWindowPorts } from './machine-window.ts';
 import type { RecoverySnapshot } from './recovery-page.ts';
 import {
   DRIVE_WORDS,
@@ -117,7 +117,7 @@ export class TabActs {
 }
 
 /** The tabs a run holds right now, for the sentence a refused call is answered with. */
-export class HeldTabs {
+class HeldTabs {
   private readonly held = new Set<string>();
   hold(page: string): void {
     this.held.add(page);
@@ -333,5 +333,3 @@ export class SignInDoors {
     }
   }
 }
-
-export { MACHINE_WINDOW };

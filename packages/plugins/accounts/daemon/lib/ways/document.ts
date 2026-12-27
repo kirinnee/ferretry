@@ -10,7 +10,7 @@ export const MAX_SIGN_IN_WAYS = 200;
  * two dates the daemon needs to keep the list short. Strict, so nothing else (a path, a username, a word of page text) can
  * ride in a file this daemon wrote.
  */
-export const StoredSignInWaySchema = SignInWaySchema.extend({
+const StoredSignInWaySchema = SignInWaySchema.extend({
   /** When the steps were first seen to work in this order. */
   learnedAt: InstantSchema,
   /** The last time a sign-in along it worked: the one with the oldest date is the first to go. */
