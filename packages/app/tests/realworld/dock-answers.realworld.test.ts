@@ -189,7 +189,7 @@ it('three long answers at 390 with the keyboard up stand under each other, whole
   });
   const half = await measure(tab);
   expect(half.box.t - half.row.b).toBeGreaterThanOrEqual(8);
-  // The badge is whole at the top of the pile (the row's own room above it).
+  // The pick is the FIRST answer here: its badge is whole at the top of the pile (the row's own room above it).
   expect(m.badge).not.toBeNull();
   expect((m.badge?.t ?? 0) - m.row.t).toBeGreaterThanOrEqual(0);
   await photo(tab, 'dock-long-390-keyboard');

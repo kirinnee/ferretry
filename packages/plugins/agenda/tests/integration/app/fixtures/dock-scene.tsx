@@ -1,4 +1,4 @@
-/** THROWAWAY (bastian): the answers row over a stand-in message box, in real Chrome. Made-up words only. */
+/** The answers row over a stand-in message box, for the real-browser rows of `packages/app/tests/realworld/dock-answers.realworld.test.ts`. Made-up words only. */
 import { createRoot } from 'react-dom/client';
 import '../../../../app/styles.css';
 import { DockAnswers } from '../../../../app/features/agenda/dock-answers.tsx';
@@ -17,7 +17,7 @@ const SETS: Record<string, string[]> = {
     'Keep the home server as it is and revisit the plan after the holidays are over',
     'Ask the whole team first and then decide together which of the two plans to follow',
   ],
-  twoline: ['Move everything to the new cloud account', 'Keep the home server as it is'],
+  twoline: ['Move it to the new cloud', 'Keep the home server as it is'],
   one: ['Yes, do it'],
   two: [
     'Move everything to the new cloud account this week, including the old archive and the shared folders',
@@ -37,7 +37,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
           key: `c${at}`,
           label,
           onPress: () => undefined,
-          ...(at === (labels.length === 1 ? 0 : 1) ? { recommended: true } : {}),
+          ...(at === (labels.length === 1 || params.get('set') === 'long' ? 0 : 1) ? { recommended: true } : {}),
         }))}
         disabled={false}
         pressed={null}
