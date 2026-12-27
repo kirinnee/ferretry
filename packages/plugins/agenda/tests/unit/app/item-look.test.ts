@@ -36,3 +36,11 @@ describe('the width', () => {
     expect(rule(page, '.fy-ask-page')).toContain('--ask-measure: 75rem;');
   });
 });
+
+describe('the brief of a long part', () => {
+  it('lets go of its height and its fade while a card of a citation or a word is open', () => {
+    const open = rule(page, '.fy-ask-part__text[data-brief]:has(:focus-visible, .dh-pop)');
+    expect(open).toContain('max-height: none;');
+    expect(open).toContain('mask-image: none;');
+  });
+});

@@ -1,4 +1,5 @@
 import { parse, postprocess, preprocess } from 'micromark';
+import { DURIAN_FENCE, durianFences } from '../../contract/durian-fences.ts';
 
 /**
  * WHERE EVERY FENCE OF A MESSAGE BEGINS AND ENDS, DECIDED ONCE, BY COMMONMARK.
@@ -122,39 +123,6 @@ export function commonMarkFences(text: string): readonly CommonMarkFence[] {
     }
   }
   return fences;
-}
-
-/** Durian's own fence pattern (`src/core/dh-lib.ts`): any indent, a run of three or more backticks or tildes, an info string. */
-export const DURIAN_FENCE = /^(\s*)(`{3,}|~{3,})\s*([^\s`{]*)(.*)$/u;
-
-/** Where Durian ends a fence (its `closeFence`): the next line that, trimmed, is nothing but this fence's own character, at least as long. */
-export function durianCloser(lines: readonly string[], from: number, fence: string): number {
-  for (let j = from + 1; j < lines.length; j++) {
-    const trimmed = (lines[j] ?? '').trim();
-    if (
-      trimmed.startsWith((fence[0] ?? '`').repeat(fence.length)) &&
-      /^[`~]+$/u.test(trimmed) &&
-      trimmed.length >= fence.length
-    )
-      return j;
-  }
-  return -1;
-}
-
-/** The fences Durian's line scan finds, which are the ones it splits the message at. A fence it never closes swallows the rest. */
-export function durianFences(
-  lines: readonly string[],
-): readonly { readonly open: number; readonly close: number | null }[] {
-  const found: { open: number; close: number | null }[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const fence = DURIAN_FENCE.exec(lines[i] ?? '')?.[2];
-    if (fence === undefined) continue;
-    const close = durianCloser(lines, i, fence);
-    found.push({ open: i, close: close < 0 ? null : close });
-    if (close < 0) break;
-    i = close;
-  }
-  return found;
 }
 
 /** Appended to the opening line of a container fence that has no closing delimiter: a fence with metadata is plain code. */

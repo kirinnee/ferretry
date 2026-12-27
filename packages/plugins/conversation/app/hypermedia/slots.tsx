@@ -8,8 +8,9 @@ import {
   useHighlight,
 } from '@ferretry/app';
 import { ExternalLink } from '@ferretry/app/ui';
-import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
-import type { MouseEvent, ReactNode } from 'react';
+import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-markdown/react/strict';
+import type { ReactNode } from 'react';
+import { jumpToAnchor } from './part-links.ts';
 import { type ReferenceProof, referenceClick, useReferenceProof } from './reference-proof.tsx';
 
 /**
@@ -17,17 +18,6 @@ import { type ReferenceProof, referenceClick, useReferenceProof } from './refere
  * opens where every outside link opens ("Open links in"), code carries our colours and the references proved inside it.
  * They are module-level components, never rebuilt, so a re-render of a message never remounts what they drew.
  */
-
-/** A link to a heading of the SAME message scrolls to it; it does not touch the address bar or the app's router. */
-function jumpToHeading(event: MouseEvent<HTMLAnchorElement>): void {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return;
-  const id = decodeURIComponent((event.currentTarget.getAttribute('href') ?? '').slice(1));
-  const heading = id === '' ? null : event.currentTarget.ownerDocument.getElementById(id);
-  if (heading === null) return;
-  event.preventDefault();
-  heading.scrollIntoView({ block: 'start' });
-}
 
 /**
  * A relative link inside a FILE. A link to a file stays text until a folder listing proves the file (the same proof, grants
@@ -92,7 +82,7 @@ function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
       </FileLink>
     );
   return (
-    <a href={href} onClick={jumpToHeading} title={title}>
+    <a href={href} onClick={event => jumpToAnchor(event, event.currentTarget, 'start')} title={title}>
       {children}
     </a>
   );
