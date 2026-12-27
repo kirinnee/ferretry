@@ -62,12 +62,6 @@ const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   'vercel-ai-gateway': vercelAiGateway,
   litellm,
   'custom-gateway': customGateway,
-  'openai-api-key': openaiApiKey,
-  'azure-openai': azureOpenai,
-  mistral,
-  'ollama-codex': ollamaCodex,
-  'github-copilot-api-key': githubCopilotApiKey,
-  'kiro-api-key': kiroApiKey,
   baseten,
   deepinfra,
   fireworks,
@@ -75,6 +69,12 @@ const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   novita,
   synthetic,
   together,
+  'openai-api-key': openaiApiKey,
+  'azure-openai': azureOpenai,
+  mistral,
+  'ollama-codex': ollamaCodex,
+  'github-copilot-api-key': githubCopilotApiKey,
+  'kiro-api-key': kiroApiKey,
 });
 
 /** A built-in preset that does not check: a defect in this repository, never a person's mistake. */
