@@ -51,7 +51,7 @@ export const etagTarget = (etag: string): string | undefined => {
   return at < 0 ? undefined : etag.slice(0, at);
 };
 
-/** What a reply says, without the version it was read at: two requests that say the same thing are the same reply. */
+/** What a reply says, without the version it was read at (nor which values were filled in from before): two requests that say the same thing are the same reply. */
 const replyKey = (answer: AnswerInput): string =>
   JSON.stringify([
     answer.effect,

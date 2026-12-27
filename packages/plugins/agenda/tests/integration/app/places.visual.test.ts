@@ -97,11 +97,10 @@ for (const width of [390, 1280]) {
         await page.waitForSelector('[data-place-search] input');
         expect(await page.getAttribute('[data-place-search] input', 'placeholder')).toBe('Search the inbox');
         await page.click('[data-search-toggle]');
-        // "Sort quickly" and the clearing are one "…" menu
-        await page.click('[data-agenda-more]');
-        expect(await page.$('[data-sort-quickly]')).not.toBeNull();
-        expect(await page.$('[data-agenda-clear-agents-button]')).not.toBeNull();
-        await page.click('[data-agenda-more]');
+        // "Answer quickly" stands in sight in the one line, and there is no "…" menu in the head any more (the owner, 2026-12-26)
+        expect(await page.$('[data-answer-quickly]')).not.toBeNull();
+        expect(await page.$('[data-agenda-more]')).toBeNull();
+        expect(await page.$('[data-agenda-clear-agents-button]')).toBeNull();
         // each Request has a sign and a button of its own
         expect(await page.$$eval('[data-place-group="requests"] .fy-request-row__sign', nodes => nodes.length)).toBe(2);
         expect(await page.$$eval('[data-request-open]', nodes => nodes.map(node => node.textContent))).toEqual([
@@ -121,7 +120,7 @@ for (const width of [390, 1280]) {
             ),
             'the list takes the whole place at 1280',
           ).toBe(true);
-        expect(await page.$('[data-agenda-more]'), 'the rare things are behind a "…" menu').not.toBeNull();
+        expect(await page.$('[data-agenda-more]'), 'there is no "…" menu in the head').toBeNull();
         // The "…" and the answer of a Request stand in one line with those of an item (to the pixel), and the group takes nothing from the list's width.
         const edges = await page.evaluate(() => {
           const right = (selector: string): number =>
@@ -400,6 +399,35 @@ for (const width of [390, 1280]) {
       }),
     );
 }
+
+/** "Answer quickly" shows its words from 640 px of the head's OWN width and the sign alone below, and is a button in the line (no "…" menu). */
+for (const [width, words] of [
+  [390, false],
+  [1280, true],
+] as const)
+  check(
+    `Answer quickly: ${words ? 'words and sign' : 'the sign alone'} at ${width}, a button in the head's one line`,
+    () =>
+      scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
+        await page.waitForSelector('[data-answer-quickly]');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const button = document.querySelector('[data-answer-quickly]') as HTMLElement | null;
+          const word = document.querySelector('.fy-inbox-head__quick-words') as HTMLElement | null;
+          const head = document.querySelector('.fy-inbox-head')?.getBoundingClientRect();
+          const box = button?.getBoundingClientRect();
+          return {
+            label: button?.getAttribute('aria-label'),
+            words: word === null ? null : getComputedStyle(word).display !== 'none',
+            inLine: head !== undefined && box !== undefined && box.top >= head.top - 1 && box.bottom <= head.bottom + 1,
+            menu: document.querySelector('[data-agenda-more]') !== null,
+          };
+        });
+        expect(seen).toEqual({ label: 'Answer quickly', words, inLine: true, menu: false });
+        expect(run.errors).toEqual([]);
+      }),
+  );
 
 for (const [width, wide, column] of [
   [390, '', 'all'],

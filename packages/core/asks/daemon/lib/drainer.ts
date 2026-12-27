@@ -59,6 +59,8 @@ interface Delivered {
   readonly text: string;
   /** A notice that waits for the ferret to run (`hold: true` in the payload): never starts it, from the first try, and says nothing on an item. */
   readonly hold: boolean;
+  /** The ferret whose own message it is (a refused item handed on to its lead); absent, Ferretry's words in the owner's name. */
+  readonly from?: string;
   /** When a `tell` was told (the clock of the service, written into its payload): the time a stop after it is compared with. Rows made before it have none. */
   readonly at?: string;
 }
@@ -66,7 +68,13 @@ interface Delivered {
 /** The payload an effect carries, or `undefined` when it is not `{ ferret, text }` (nobody can read it, now or ever). */
 const readable = (payload: string): Delivered | undefined => {
   try {
-    const parsed = JSON.parse(payload) as { ferret?: unknown; text?: unknown; hold?: unknown; at?: unknown } | null;
+    const parsed = JSON.parse(payload) as {
+      ferret?: unknown;
+      text?: unknown;
+      hold?: unknown;
+      at?: unknown;
+      from?: unknown;
+    } | null;
     if (typeof parsed?.ferret !== 'string' || typeof parsed.text !== 'string') return undefined;
     // A time that cannot be read is no time: the row is then as a row from before it was written.
     const at = typeof parsed.at === 'string' && !Number.isNaN(Date.parse(parsed.at)) ? parsed.at : undefined;
@@ -75,6 +83,7 @@ const readable = (payload: string): Delivered | undefined => {
       text: parsed.text,
       hold: parsed.hold === true,
       ...(at === undefined ? {} : { at }),
+      ...(typeof parsed.from === 'string' ? { from: parsed.from } : {}),
     };
   } catch {
     return undefined;
@@ -141,6 +150,7 @@ export class OutboxDrainer {
       await delivery.send(target.ferret, target.text, effect.effectId, {
         mayStart,
         ...(answeredAt === undefined ? {} : { answeredAt }),
+        ...(target.from === undefined ? {} : { from: target.from }),
       });
     } catch (error) {
       if (error instanceof AskFerretGoneError) {

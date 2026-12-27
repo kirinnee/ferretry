@@ -8,6 +8,7 @@ import {
   type FerretSummary,
   FleetRowSchema,
   fromFleetRow,
+  isBackground,
   isMine,
   listedOf,
   modeOf,
@@ -71,6 +72,20 @@ describe('a summary through a row', () => {
       const { mode: _sm, birth: _sb, ...restSynced } = synced;
       expect(restSynced).toEqual(restToday);
     }
+  });
+
+  test('works in the background: on its own and started by an agent or the daemon; no word of who started it is not one', () => {
+    const background = MODES.flatMap(mode =>
+      BIRTHS.filter(birth =>
+        isBackground({ ...(mode === undefined ? {} : { mode }), ...(birth === undefined ? {} : { birth }) }),
+      ).map(birth => [mode, birth]),
+    );
+    expect(background).toEqual([
+      [undefined, 'agent'],
+      [undefined, 'daemon'],
+      ['auto', 'agent'],
+      ['auto', 'daemon'],
+    ]);
   });
 
   test('draws, counts and filters the same list: groups, Pinned, tallies for every kind and both stopped settings', () => {

@@ -1,4 +1,4 @@
-import { formWords } from '../snapshot/agenda-form.ts';
+import { formFieldName, formWords } from '../snapshot/agenda-form.ts';
 import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
@@ -18,6 +18,12 @@ export interface StepsNote {
   readonly open: readonly string[];
 }
 
+/** What stands before the words that came out of the message box, when a form or a to-do was sent with them: they fill no field. */
+const IN_THE_BOX = 'In the message box: ';
+
+/** Said last when the owner answered a form in words alone: the fields are not answered, none counts as picked, and the ferret decides. */
+export const FORM_NOT_FILLED_IN = '(The form is not filled in: these words are the whole answer.)';
+
 export function deliveryText(
   ref: string,
   title: string,
@@ -29,12 +35,25 @@ export function deliveryText(
   choiceLabel?: string,
 ): string {
   const who = isOwner(by) ? 'The owner' : `Your lead ${by}`;
+  // One send, two parts: what a form (a to-do is one) says, then the words beside it, last and marked, so neither is read as the other.
+  const beside = answer.effect === 'done' && (answer.values !== undefined || steps !== undefined);
+  const untouched = (answer.fromBefore ?? []).map(id => {
+    const field = fields?.find(each => each.id === id);
+    return field === undefined ? id : formFieldName(field);
+  });
+  const last = [
+    ...(untouched.length === 0 ? [] : [`From an earlier round, not touched now: ${untouched.join(', ')}`]),
+    ...(beside && answer.text !== undefined ? [`${IN_THE_BOX}${answer.text}`] : []),
+    ...(answer.effect === 'clarify' && fields !== undefined && steps === undefined ? [FORM_NOT_FILLED_IN] : []),
+  ]
+    .map(line => `\n${line}`)
+    .join('');
   const body = [
     answer.choice !== undefined && choiceLabel !== undefined && choiceLabel !== answer.choice
       ? `${choiceLabel} (${answer.choice})`
       : answer.choice,
     answer.effect === 'choose' && answer.choice === COMMIT_PRESS ? COMMIT_ORDER : undefined,
-    answer.text,
+    beside ? undefined : answer.text,
     // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice
     ...(fields !== undefined && answer.values !== undefined && steps === undefined
       ? [
@@ -66,5 +85,5 @@ export function deliveryText(
     steps === undefined
       ? ''
       : `\ndone: ${steps.done.length === 0 ? 'none' : words(steps.done)}\nstill open: ${steps.open.length === 0 ? 'none' : words(steps.open)}`;
-  return `${who} answered ${ref} (${title}): ${effect}${body === '' ? '' : `\n${body}`}${ticks}`;
+  return `${who} answered ${ref} (${title}): ${effect}${body === '' ? '' : `\n${body}`}${ticks}${last}`;
 }

@@ -146,11 +146,34 @@ describe('useNextItem', () => {
       table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').map(each => each.params?.ask);
     expect(readAhead()).toEqual(['A3']);
     expect(String(seen.current?.()?.id)).toBe('A3');
-    // Opened from the Inbox it is the next one of any ferret.
+    // Opened from the Inbox too (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret"): the next one of the
+    // ferret of the item just answered. Only Answer quickly goes across ferrets.
     await mounted.render(<Probe />);
     await spin();
-    expect(String(seen.current?.()?.id)).toBe('A2');
-    expect(readAhead()).toEqual(['A3', 'A2']);
+    expect(String(seen.current?.()?.id)).toBe('A3');
+    expect(readAhead()).toEqual(['A3']);
+  });
+
+  it('never goes to another ferret: an item that is not in the open list has no next item, and one that left it is remembered', async () => {
+    const rows = [row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' }), row(3, { from: 'ferret-1' })];
+    const world = askWorld({ '': page(rows) });
+    for (const n of [1, 2, 3]) world.daemon.asks[`A${n}`] = full(n);
+    const table = tableOf(world);
+    const seen: { current: (() => { id: string } | undefined) | undefined } = { current: undefined };
+    const Probe = ({ current }: { readonly current: string }) => {
+      seen.current = useNextItem(table.runtime, current) as never;
+      return null;
+    };
+    // Not in the list (a link opened before the list was read, an item past the first rows): nobody known, so no next item, never another ferret's.
+    mounted = await mount(<Probe current="A9" />);
+    await spin();
+    expect(seen.current?.()).toBeUndefined();
+    // In the list: the next one of its own ferret. Then it leaves the list (a yes on a card closes it): the ferret is remembered.
+    await mounted.render(<Probe current="A1" />);
+    await spin();
+    expect(String(seen.current?.()?.id)).toBe('A3');
+    (table.runtime.store as { list: unknown }).list = () => ({ rows: [rows[1], rows[2]] });
+    expect(String(seen.current?.()?.id)).toBe('A3');
   });
 });
 

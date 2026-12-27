@@ -1,6 +1,7 @@
 import type { AgendaBoardContext, AgendaFerretsContext } from '../../contract/index.ts';
 import { MACHINE_AGENDA_ID } from '../../contract/snapshot/agenda.ts';
 import type { Lineage, SubFerretDirectory } from '../lib/sub-ferret/index.ts';
+import type { RaiserLook } from '../lib/background-raise.ts';
 import type { FerretReach } from '../lib/routes/visibility.ts';
 
 /** Deepest lead chain the lineage walk follows (Ferrets' own bound); a longer one is not a lineage. */
@@ -16,6 +17,8 @@ export interface BoundAgendaContext {
   /** Which ferrets exist: a board is only ever read or written for one that does. */
   readonly sessions: { has(ferret: string): Promise<boolean> };
   readonly subFerrets: SubFerretDirectory;
+  /** Whether a ferret works in the background and whether it still runs; `undefined` for one nobody knows, a rejection when it cannot be read. */
+  readonly look: (ferret: string) => Promise<RaiserLook | undefined>;
   /** The task a ferret works on: an ask that names none belongs to it. */
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   /** The ferrets of a task; none while no plugin has tasks. */
@@ -73,6 +76,14 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       addressOf: async id => (await ferrets()?.addressOf(id)) ?? id,
       readable: async id => (await lineageOf(id)).readable,
       lineage: async id => await lineageOf(id),
+    },
+    look: async id => {
+      const found = ferrets();
+      if (found === undefined) throw new Error('the ferrets cannot be read');
+      const session = await found.get(id);
+      return session === undefined
+        ? undefined
+        : { background: session.background === true, live: session.live !== false };
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },
     ferretsOf: async task => (await board()?.ferretsOf?.(task)) ?? [],
