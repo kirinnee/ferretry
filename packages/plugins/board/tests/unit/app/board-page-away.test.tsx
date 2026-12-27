@@ -7,7 +7,7 @@ import { interact, type Mounted, mount, settleUntil } from '@ferretry/app/testin
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { boardTask, COUNTS, deferred, fakeEnvironment, fakePort, PROJECT } from './board-support.ts';
+import { boardTask, COUNTS, deferred, fakeEnvironment, fakePort, kanbanMemory, PROJECT } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -62,6 +62,7 @@ for (const { phone, named } of CASES)
       );
       view = await mount(
         <BoardPage
+          viewMemory={kanbanMemory()}
           callsigns={new Map()}
           machines={[{ connection: THIS_MACHINE, name: 'Laptop' }]}
           now={NOW}

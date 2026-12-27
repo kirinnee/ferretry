@@ -218,6 +218,30 @@ const laneCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['laneCount
     Object.entries(counts.lanes).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
   );
 
+/**
+ * The lane counts after a delta: the daemon counted the lanes at its last whole read, so a task that came in live, went
+ * out, or moved to another project or lane moves the count with it (else a lane with a page unread would fall to the
+ * rows read, and its head shrink, until the next whole read). A project the counts do not name is left alone.
+ */
+const movedCounts = (
+  counts: BoardMachineSlice['laneCounts'],
+  moves: readonly { readonly from?: TaskView; readonly to?: TaskView }[],
+): BoardMachineSlice['laneCounts'] => {
+  const next = new Map([...counts].map(([project, lanes]) => [project, new Map(lanes)]));
+  const nudge = (task: TaskView | undefined, by: 1 | -1): void => {
+    const lanes = task === undefined ? undefined : next.get(task.projectId);
+    if (task === undefined || lanes === undefined || (by < 0 && !lanes.has(task.laneId))) return;
+    lanes.set(task.laneId, Math.max(0, (lanes.get(task.laneId) ?? 0) + by));
+  };
+  for (const { from, to } of moves) {
+    if (from !== undefined && to !== undefined && from.projectId === to.projectId && from.laneId === to.laneId)
+      continue;
+    nudge(from, -1);
+    nudge(to, 1);
+  }
+  return next;
+};
+
 const moreOf = (units: ReadonlyMap<string, UnitState>): ReadonlySet<string> =>
   new Set(
     [...units.values()].flatMap(state =>
@@ -834,8 +858,15 @@ export class DaemonBoardStore {
       const current = this.#slice(view, daemonId);
       const tasks = new Map(current.cards);
       const units = new Map(view.units.get(daemonId) ?? []);
+      const moves: { from?: TaskView; to?: TaskView }[] = [];
       for (const task of delta.tasks) {
         if (stamp <= (stamps.get(task.id) ?? 0)) continue;
+        const seen = stamps.has(task.id);
+        const held = current.cards.get(task.id);
+        // One held may have moved (it was counted where it stood). One never seen is new to its lane only when every page of the lane was read (else it may be an unread task that changed, and is counted already).
+        const lane = laneKeyOf(task.projectId, task.laneId);
+        const newToLane = !seen && current.readLanes.has(lane) && !current.moreLanes.has(lane);
+        if (held !== undefined || newToLane) moves.push({ ...(held === undefined ? {} : { from: held }), to: task });
         stamps.set(task.id, stamp);
         // The focus task stays on its view whoever holds it: it was asked for by id.
         if (task.id === view.query.focus || taskMatchesQuery(task, view.query)) {
@@ -849,12 +880,14 @@ export class DaemonBoardStore {
       for (const id of delta.gone) {
         if (stamp <= (stamps.get(id) ?? 0)) continue;
         stamps.set(id, stamp);
+        const held = current.cards.get(id);
+        if (held !== undefined) moves.push({ from: held });
         tasks.delete(id);
         dropFromUnits(units, id);
       }
       view.units.set(daemonId, units);
       view.since.set(daemonId, delta.version);
-      this.#setSlice(view, daemonId, { ...current, cards: tasks });
+      this.#setSlice(view, daemonId, { ...current, cards: tasks, laneCounts: movedCounts(current.laneCounts, moves) });
     } catch {
       // A failed read changes nothing; the next beat re-reads the pages the person has open.
     } finally {

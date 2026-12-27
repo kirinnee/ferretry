@@ -215,3 +215,40 @@ describe('a board file that names another project', () => {
     expect(error).toBeInstanceOf(BoardSwitchUnavailableError);
   });
 });
+
+describe('The board reads open questions that name a task in ONE paged read of the newer Asks', () => {
+  test('gives each pair with its mark, takes no task id that is not an id, flags the program’s, and falls back to the old find when the method is absent', async () => {
+    const pages = [
+      {
+        links: [
+          { ask: 'A1', from: 'f1', task: 'F9', mark: 'owner' },
+          { ask: 'A1', from: 'f1', task: 'not a task <script>', mark: 'owner' },
+        ],
+        next: { id: 1, task: 'not a task <script>' },
+      },
+      {
+        links: [
+          { ask: 'A2', from: undefined, task: 'F9', mark: 'owner' },
+          { ask: 'A3', from: 'f2', task: 'F8', mark: 'lead' },
+        ],
+        next: null,
+      },
+    ];
+    const after: unknown[] = [];
+    const reader = new AsksTaskAskReader({
+      find: async () => {
+        throw new Error('the old read must not run');
+      },
+      openTaskLinks: async (cursor: unknown) => {
+        after.push(cursor);
+        return pages[cursor === undefined ? 0 : 1];
+      },
+    } as never);
+    expect(await reader.mentioned()).toEqual([
+      { ferret: 'f1', id: 'A1', cardId: 'F9', mark: 'owner' },
+      { ferret: '', id: 'A2', cardId: 'F9', mark: 'owner', program: true },
+      { ferret: 'f2', id: 'A3', cardId: 'F8', mark: 'lead' },
+    ]);
+    expect(after).toEqual([undefined, { id: 1, task: 'not a task <script>' }]);
+  });
+});
