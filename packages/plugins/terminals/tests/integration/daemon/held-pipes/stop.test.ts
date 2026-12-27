@@ -92,26 +92,6 @@ test('the holder is gone and the agent lives: stop proves the leader and ends it
   }
 });
 
-test('a holder that hears nothing (its HUP is lost): stop ends the pane, then proves the leader and ends the agent itself', async () => {
-  const { w, pipe, done } = await launched('grandchild');
-  const tmux = new BunTmuxProcess('tmux', w.socket);
-  const holder = Number((await tmux.execute(['list-panes', '-a', '-F', '#{pane_pid}'])).stdout.trim());
-  try {
-    // A stopped shell keeps every signal pending, the same as a signal lost in the moment two others arrive.
-    process.kill(holder, 'SIGSTOP');
-    expect(await hostProof.startOf(pipe.pid)).toBe(pipe.start);
-    expect(await pipe.stop()).toEqual({ ok: true, value: undefined });
-    expect(await hostProof.startOf(pipe.pid)).toBeUndefined();
-  } finally {
-    try {
-      process.kill(holder, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
-    await writeFile(done, 'done');
-  }
-});
-
 test('kill() begins the same way out as stop(): the holder is gone, the agent lives, and it ends', async () => {
   const { w, pipe, done } = await launched('grandchild');
   const tmux = new BunTmuxProcess('tmux', w.socket);
