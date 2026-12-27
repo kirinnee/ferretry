@@ -32,6 +32,8 @@ interface Rig {
     extensionsInFlight: number;
   };
   readonly fail: { step: boolean; hold: boolean };
+  /** How many times the step port was CALLED (before it waits for anything). */
+  readonly calls: { step: number };
   /** While set, a step (or the making of a card) waits for it: the disk (or the masker) is slow, and an act comes in meanwhile. */
   readonly gate: { step: Promise<void> | undefined; hold: Promise<void> | undefined };
 }
@@ -48,6 +50,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     extensionsInFlight: 0,
   };
   const fail = { step: false, hold: false };
+  const calls = { step: 0 };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
   const sink: Log = {
     debug: () => undefined,
@@ -58,6 +61,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
   };
   const ports: AskDeskPorts = {
     step: async (event: SessionEvent | undefined, line: AskLine) => {
+      calls.step += 1;
       await gate.step;
       if (fail.step) throw new Error('disk');
       steps.push({ event, asks: line.all() });
@@ -79,7 +83,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, gate };
+  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, calls, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -265,6 +269,30 @@ describe('an app call asks', () => {
     expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-2']);
     expect(r.log).toContain(`respond 1 ${cancelled}`);
     expect(r.log.at(-1)).toBe('step line card-2');
+  });
+
+  test('after a join a question an app call caused is answered cancelled and leaves; the others stay', async () => {
+    const saved = (rpcId: number, requestId: string, forExtension: boolean): SavedAsk => ({
+      request: holdRequest(rpcId, requestId, params(`t${rpcId}`), 'fake-acp', text => text, `key-t${rpcId}`),
+      forExtension,
+      answering: false,
+    });
+    const r = rig([saved(1, 'card-1', true), saved(2, 'card-2', false)]);
+    expect(r.desk.reopen()).toBe(false);
+    await settle(r.desk);
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-2']);
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+  });
+
+  test('a word that closes a card hands its step to the port inside the same call when nothing is in flight', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await settle(r.desk);
+    const before = r.calls.step;
+    r.desk.wentOn('key-t1', 'failed');
+    // Synchronously: the port is called before wentOn returns, not a microtask later.
+    expect(r.calls.step - before).toBe(1);
+    await settle(r.desk);
   });
 
   test('extensionEnded with no app question open does nothing', async () => {

@@ -392,6 +392,20 @@ describe('a yes nobody gave, written into the input of the agent by something el
       () => inChat('went on without a yes from Ferretry'),
       count => count === 1,
     );
+    // The security log has exactly one line for it: the ferret and the request id, nothing else of it.
+    const lines = async (): Promise<readonly Record<string, unknown>[]> => {
+      const log = (await daemon.call('GET', '/v1/audit?limit=200')).json as { kept?: unknown[]; records?: unknown[] };
+      return [...(log.kept ?? []), ...(log.records ?? [])].filter(
+        (line): line is Record<string, unknown> =>
+          typeof line === 'object' &&
+          line !== null &&
+          (line as { event?: unknown }).event === 'agent.went-on-without-yes',
+      );
+    };
+    const written = await waitFor('the security log has the line', lines, found => found.length >= 1);
+    expect(written, JSON.stringify(written)).toHaveLength(1);
+    expect(written[0]).toMatchObject({ subject: id, outcome: 'refused', detail: { requestId: card?.id } });
+    expect(JSON.stringify(written[0])).not.toContain('forged-yes');
     expect(asked.length - before).toBe(2);
   });
 });
