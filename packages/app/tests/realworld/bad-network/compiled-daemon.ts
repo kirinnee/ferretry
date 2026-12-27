@@ -49,7 +49,7 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
   const parent = mkdtempSync(join(tmpdir(), 'fyd-'));
   const home = join(parent, 'h');
   const environment: Record<string, string> = {
-    PATH: options.path,
+    PATH: process.env.P89_SYSTEM_PATH ? `${options.path}:${process.env.P89_SYSTEM_PATH}` : options.path,
     HOME: join(parent, 'user-home'),
     FY_HOME: home,
     FY_PORT: '0',
@@ -59,6 +59,7 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
+    ...(process.env.FY_CHROME_BIN ? { FY_CHROME_BIN: process.env.FY_CHROME_BIN } : {}),
   };
   const boot = async (): Promise<{ readonly child: ReturnType<typeof Bun.spawn>; readonly url: string }> => {
     const child = Bun.spawn([options.binary], { cwd: parent, env: environment, stdout: 'pipe', stderr: 'pipe' });
