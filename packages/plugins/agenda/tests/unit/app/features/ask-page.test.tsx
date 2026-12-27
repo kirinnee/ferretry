@@ -682,7 +682,7 @@ describe('an input ask', () => {
   });
 
   it('says only what is true once a secure entry is closed, and keeps the waiting words while it is open', async () => {
-    const asEntry = (state: 'open' | 'closed') => {
+    const asEntry = (state: 'open' | 'dismissed') => {
       const world = askWorld();
       world.daemon.asks.A1 = full(1, {
         type: 'input',
@@ -696,7 +696,7 @@ describe('an input ask', () => {
       } as never);
       return tableOf(world);
     };
-    const closed = await open(asEntry('closed'));
+    const closed = await open(asEntry('dismissed'));
     expect(closed.querySelector('h1')?.textContent).toBe('Secure entry');
     expect(closed.textContent).not.toContain('is waiting');
     expect(closed.textContent).not.toContain('open it to fill it in');
