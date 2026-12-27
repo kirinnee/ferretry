@@ -184,6 +184,7 @@ export function ChooseFromGithub({
         busy={busy}
         onAdd={picked => void add(picked)}
         daemon={daemon}
+        wait={wait}
         onPasteLink={onPasteLink ?? (() => setOpen(false))}
       />
     </div>
@@ -198,9 +199,11 @@ function OpenPicker({
   busy,
   onAdd,
   onPasteLink,
+  wait,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
+  readonly wait: (ms: number) => Promise<void>;
   readonly project: ProjectInfo;
   readonly busy: boolean;
   readonly onAdd: (picked: readonly PickedRepository[]) => void;
@@ -219,6 +222,7 @@ function OpenPicker({
       context={NO_PROJECT_FACTS}
       memoryKey={`project-${project.id}`}
       busy={busy}
+      wait={wait}
       onAdd={onAdd}
       onPasteLink={onPasteLink}
     />
