@@ -39,9 +39,9 @@ function wrong(a: string[], b: string[]): number {
 test('ways to speak fast', async () => {
   const log = { info: () => undefined, warn: () => undefined };
   let speed = 1;
-  const speech = new SpeechEngine({ http: { request: async url => await fetch(url) }, files: new DiskFiles('/home/kirin/wen-voice/speech'), native: nativeFor(undefined), clock: { after: () => () => undefined }, machine: () => 'this box', start: () => nativeHost('speech') as SpeechThread, log });
-  const reply = new ReplyVoiceEngine({ native: nativeFor(undefined), http: { request: async (url, init) => await fetch(url, init) }, files: new DiskFiles('/home/kirin/wen-voice/reply'), clock: { after: () => () => undefined }, machine: () => 'this box', start: () => nativeHost('reply') as ReplyThread, speed: () => speed, log, catalog: REPLY_FILES });
-  for (const e of [speech, reply]) { await e.install(); await e.settled(); expect((await e.view()).state).toBe('ready'); }
+  const speech = new SpeechEngine({ http: { request: async url => await fetch(url) }, files: new DiskFiles('/home/kirin/wen-voice-n/speech'), native: nativeFor(undefined), clock: { after: () => () => undefined }, machine: () => 'this box', start: () => nativeHost('speech') as SpeechThread, log });
+  const reply = new ReplyVoiceEngine({ native: nativeFor(undefined), http: { request: async (url, init) => await fetch(url, init) }, files: new DiskFiles('/home/kirin/wen-voice-n/reply'), clock: { after: () => () => undefined }, machine: () => 'this box', start: () => nativeHost('reply') as ReplyThread, speed: () => speed, log, catalog: REPLY_FILES });
+  for (const e of [speech, reply]) { await e.install(); await e.settled(); const v = await e.view(); console.log('READY', JSON.stringify(v).slice(0, 400)); expect(v.state).toBe('ready'); }
   await reply.speak(LINES[0]!); 
   const at1: number[] = [];
   for (const [turn, [model, stretch]] of WAYS.entries()) {
