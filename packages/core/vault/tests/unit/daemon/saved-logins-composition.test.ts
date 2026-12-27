@@ -135,7 +135,7 @@ describe('the composed Vault’s saved logins', () => {
     for (const api of [host.provided(VaultPort, 'browsers'), host.provided(VaultPort)]) {
       await api.pageNoticed?.(notice);
       await api.pageNoticed?.(closed);
-      for (const kind of ['filled', 'other', undefined])
+      for (const kind of ['filled', 'signed-in', 'other', undefined])
         await api.pageNoticed?.({ kind, account: 'ALICE', page: notice.page, host: notice.host, at: notice.at });
     }
     expect(told).toEqual([notice, closed, notice, closed]);

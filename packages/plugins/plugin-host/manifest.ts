@@ -2,7 +2,7 @@ import { GatePort } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { RegistryParts } from '@ferretry/plugin-registry/contract';
 import { ADDED_HOOK_ROUTES, ADDED_HOOK_TOOLS } from './manifest/added-hooks.ts';
-import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, panel, verb } from '@ferretry/kernel/manifest';
 import {
   CONFIGURE_FLEET,
   GUARD_LOGS,
@@ -171,7 +171,12 @@ export default definePlugin({
   },
 
   ui: {
-    settings: [settingsTab('plugins', { icon: 'plug-zap', group: 'machine', label: 'Plugins', order: 63 })],
+    // Settings › General › Plugins is the kernel's one page; the two panels below are this plugin's parts of it (the Machine tab it
+    // had is gone, and an old address to it opens the kernel's page: `MOVED_SETTINGS_TABS` in the app's shell).
+    panels: [
+      panel('plugins.more', { id: 'added-by-you', order: 10 }),
+      panel('plugins.notice', { id: 'list-notice', order: 10 }),
+    ],
   },
 
   data: {

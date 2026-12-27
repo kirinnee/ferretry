@@ -343,6 +343,19 @@ describe('readStep: a redraw mid-step', () => {
 });
 
 describe('what the page answered (recogniseLogin)', () => {
+  it("should keep the saved-account reading as it was, and give a sign-in run the boxes' own reading when passkey words sit beside them", () => {
+    const read = {
+      url: 'https://example.com/login',
+      host: 'example.com',
+      inputs: [PASSWORD],
+      text: 'Sign in with a passkey',
+    };
+    const facts = recogniseLogin(read);
+    should(facts?.step).eql({ kind: 'unknown', why: 'verify' });
+    should(facts?.boxesStep).eql({ kind: 'password', fields: [{ selector: PASSWORD.selector, role: 'password' }] });
+    should(recogniseLogin({ ...read, text: 'Enter your password' })?.boxesStep).equal(undefined);
+  });
+
   it('should carry the page’s bounded rules summary, and never the attribute text', () => {
     const facts = recogniseLogin({
       url: 'https://example.com/login',
@@ -507,5 +520,84 @@ describe('what the page answered (recogniseLogin)', () => {
     // A consent screen is OAuth-shaped: an authorize address, or a form or dialog that owns the allow button.
     should(source).containEql('oauthUrl');
     should(source).containEql("closest('form, [role=dialog]')");
+  });
+});
+
+describe('readStep: a code split over small boxes', () => {
+  /** Six one-digit boxes as most sites draw them: only the first is marked as the code, the rest say "Digit n". */
+  const digits = (count: number, each: (at: number) => Partial<BrowserStepInput> = () => ({})): BrowserStepInput[] =>
+    Array.from({ length: count }, (_, at) =>
+      box(`#d${String(at + 1)}`, {
+        label: `Digit ${String(at + 1)}`,
+        inputmode: 'numeric',
+        maxlength: '1',
+        ...(at === 0 ? { autocomplete: 'one-time-code' } : {}),
+        ...each(at),
+      }),
+    );
+  const all = (count: number) => ({
+    kind: 'code',
+    fields: Array.from({ length: count }, (_, at) => ({ selector: `#d${String(at + 1)}`, role: 'code' })),
+  });
+
+  it('should read six small boxes, only the first marked as a code, as ONE code step in their order', () => {
+    should(readStep(page({ inputs: digits(6) }))).deepEqual(all(6));
+  });
+
+  it('should read the same boxes as type tel, or by a digit pattern, instead of a numeric keyboard', () => {
+    should(readStep(page({ inputs: digits(6, () => ({ inputmode: '', type: 'tel' })) }))).deepEqual(all(6));
+    should(readStep(page({ inputs: digits(6, () => ({ inputmode: '', digits: true })) }))).deepEqual(all(6));
+  });
+
+  it('should read boxes that mark no code themselves when the heading of the page says code', () => {
+    const plain = digits(6, at => (at === 0 ? { autocomplete: '' } : {}));
+    should(readStep(page({ inputs: plain })).kind).equal('unknown');
+    should(readStep(page({ inputs: plain, codeHeading: true }))).deepEqual(all(6));
+  });
+
+  it('should let the first box take a paste, and nothing else take more than one character', () => {
+    should(readStep(page({ inputs: digits(6, at => (at === 0 ? { maxlength: '6' } : {})) }))).deepEqual(all(6));
+    should(readStep(page({ inputs: digits(6, at => (at === 3 ? { maxlength: '2' } : {})) })).kind).equal('unknown');
+  });
+
+  it('should stay unclear for six boxes without any word of a code, masked digits, a seventh ordinary box, or a wrong count', () => {
+    const nothing = digits(6, at => (at === 0 ? { autocomplete: '' } : {}));
+    should(readStep(page({ inputs: nothing }))).deepEqual({ kind: 'unknown', why: 'unclear-box' });
+    should(readStep(page({ inputs: digits(6, () => ({ type: 'password' })) })).kind).equal('unknown');
+    should(readStep(page({ inputs: [...digits(6), box('#extra', { label: 'Nickname' })] })).kind).equal('unknown');
+    should(readStep(page({ inputs: digits(3) })).kind).equal('unknown');
+    should(readStep(page({ inputs: digits(9) })).kind).equal('unknown');
+  });
+
+  it('should not take boxes that are not all numeric, and not a consent screen', () => {
+    should(readStep(page({ inputs: digits(6, at => (at === 2 ? { inputmode: '' } : {})) })).kind).equal('unknown');
+    should(readStep(page({ inputs: digits(6), consent: ['Read your files'] })).kind).not.equal('code');
+  });
+
+  it('should carry the digit pattern and the code heading from the page, and no word of either', () => {
+    const facts = recogniseLogin({
+      host: 'login.example.com',
+      url: 'https://login.example.com/code',
+      fields: [],
+      buttons: [],
+      codeHeading: true,
+      inputs: Array.from({ length: 6 }, (_, at) => ({
+        selector: `#d${String(at + 1)}`,
+        type: 'text',
+        label: `Digit ${String(at + 1)}`,
+        maxlength: '1',
+        digits: true,
+      })),
+      text: 'Enter the code',
+    });
+    should(facts?.step).deepEqual(all(6));
+    should(JSON.stringify(facts)).not.containEql('Enter the code');
+  });
+
+  it('should write the page read so that it flags a digit pattern and a code heading, and sends no pattern text', () => {
+    const source = loginEvidenceSource([]);
+    should(source).containEql('digits:');
+    should(source).containEql('codeHeading');
+    should(source).not.containEql("pattern: input.getAttribute('pattern')");
   });
 });

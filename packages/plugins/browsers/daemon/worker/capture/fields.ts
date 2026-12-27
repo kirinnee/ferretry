@@ -45,8 +45,13 @@ export class CaptureFields {
 
   /** Installed BEFORE the Vault writes: even a page that clears the field in its input listener is covered. */
   remember(facts: BrowserInputFacts, values: readonly BrowserInputValue[]): void {
+    // A code split over boxes (one character each, two or more) is ONE value in the order of the write: a mask for each single
+    // digit would turn every such digit, in every address and every text of the browser, into "[redacted]" for good. A single
+    // one-character value, and any ordinary write, is remembered as it always was (fail closed).
+    const split = values.length >= 2 && values.every(value => [...value.text].length === 1);
+    if (split) this.rememberText(values.map(value => value.text).join(''));
     for (const value of values) {
-      this.rememberText(value.text);
+      if (!split) this.rememberText(value.text);
       const field = facts.fields.find(field => field.fieldId === value.field);
       if (field !== undefined) this.nodes.add(`${field.ownerFrame ?? field.frameId}:${field.backendNodeId}`);
     }

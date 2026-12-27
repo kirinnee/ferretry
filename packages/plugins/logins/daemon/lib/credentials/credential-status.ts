@@ -251,8 +251,25 @@ const present = (value: unknown): value is string => typeof value === 'string' &
  * 2.1.327; MEASURED on claude-4's file: `loginEnded: "time_limit"`, `refreshToken: ""`, `expiresAt: 0`).
  */
 export type ClaudeAuthFacts =
-  | { readonly state: 'none' }
-  | { readonly state: 'ended'; readonly reason: LoginEndedReason };
+  | { readonly state: 'none'; readonly planType?: ClaudePlan }
+  | { readonly state: 'ended'; readonly reason: LoginEndedReason; readonly planType?: ClaudePlan };
+
+/** OUR word for the size of a Claude plan: Pro, Max (5 times Pro) or Ultra (10 times Pro, called "Max 20x" before 30 October). */
+export type ClaudePlan = 'pro' | 'max' | 'ultra';
+
+/**
+ * The plan a Claude credential names (`subscriptionType`, `rateLimitTier`), turned into OUR word; the raw words never go further.
+ * A plan we cannot place (Team, Enterprise, a Max with no tier, a word not seen before) is `undefined`: "not known", never a guess.
+ */
+export function claudePlanOf(credential: Readonly<Record<string, unknown>>): ClaudePlan | undefined {
+  const type = present(credential.subscriptionType) ? credential.subscriptionType.toLowerCase() : undefined;
+  const tier = present(credential.rateLimitTier) ? credential.rateLimitTier.toLowerCase() : '';
+  if (type === 'pro') return 'pro';
+  if (type === 'ultra') return 'ultra';
+  if (type !== 'max') return undefined;
+  if (tier.includes('ultra') || tier.includes('20x')) return 'ultra';
+  return tier.includes('5x') ? 'max' : undefined;
+}
 
 const LOGIN_ENDED_WORDS: ReadonlySet<string> = new Set(['time_limit', 'refresh_expired', 'revoked', 'rejected']);
 
@@ -271,12 +288,18 @@ export function readClaudeAuthFacts(material: CredentialMaterial): ClaudeAuthFac
   }
   if (root === undefined) return { state: 'none' };
   const credential = asRecord(root.claudeAiOauth) ?? root;
+  const plan = claudePlanOf(credential);
+  const planType = plan === undefined ? {} : { planType: plan };
   const word = credential.loginEnded;
   if (present(word))
-    return { state: 'ended', reason: LOGIN_ENDED_WORDS.has(word) ? (word as LoginEndedReason) : 'rejected' };
+    return {
+      state: 'ended',
+      reason: LOGIN_ENDED_WORDS.has(word) ? (word as LoginEndedReason) : 'rejected',
+      ...planType,
+    };
   if (credential.refreshToken === '' && credential.expiresAt === 0)
-    return { state: 'ended', reason: 'refresh_expired' };
-  return { state: 'none' };
+    return { state: 'ended', reason: 'refresh_expired', ...planType };
+  return { state: 'none', ...planType };
 }
 
 const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth';
@@ -362,12 +385,16 @@ const UNREADABLE_CREDENTIAL_FACTS: LocalCredentialFacts = {
   codex: { state: 'unreadable' },
 };
 
-/** Claude's ended facts, carried only when the file says the login ended (a healthy file adds nothing to the facts). */
+/** Claude's facts, carried only when the file says the login ended or names a plan we can place (else a healthy file adds nothing). */
 function endedFacts(harness: HarnessKind, material: CredentialMaterial): { readonly claude?: ClaudeAuthFacts } {
   if (!isKind(harness, 'claude')) return {};
   const claude = readClaudeAuthFacts(material);
-  return claude.state === 'ended' ? { claude } : {};
+  return claude.state === 'ended' || claude.planType !== undefined ? { claude } : {};
 }
+
+/** A decided status with the plan of its file, when the file named one (display and the weight of the number only). */
+const withPlan = (decided: CredentialStatus, planType: ClaudePlan | undefined): CredentialStatus =>
+  planType === undefined || decided.planType !== undefined ? decided : { ...decided, planType };
 
 /** One read's material as facts, given the digest the reader took of it. The material is not kept. */
 export function localCredentialFacts(
@@ -405,7 +432,7 @@ const CredentialStatusSchema = z.strictObject({
   lastCheckedAt: epochMilliseconds.optional(),
   /** The newest check could not conclude, and the word rests on older evidence (or none). */
   lastCheckInconclusive: z.boolean(),
-  /** Codex: the plan the login is on, when its id token said. Display only. */
+  /** The plan the login is on, in OUR word (Codex: its id token's; Claude: pro, max or ultra from its file). Display, and the weight of the Status number. */
   planType: z.string().min(1).optional(),
   /**
    * Set when the LOGIN ENDED (its own file said so, or a Codex refresh was refused for good): why, as the closed set
@@ -498,9 +525,12 @@ export function decideHostClaudeStatus(local: LocalCredentialFacts, now: number)
     now,
     ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
   });
-  return decided.word === 'needs_sign_in' && decided.reason !== 'not_signed_in'
-    ? decided
-    : status('ready', 'host_terminal', {});
+  return withPlan(
+    decided.word === 'needs_sign_in' && decided.reason !== 'not_signed_in'
+      ? decided
+      : status('ready', 'host_terminal', {}),
+    local.claude?.planType,
+  );
 }
 
 export interface CodexStatusInput {
@@ -1257,14 +1287,17 @@ export class CredentialStatusService {
     const now = this.ports.now();
     const decided = byHarness(resolution.harness, {
       claude: () =>
-        decideClaudeStatus({
-          local: localReadingAt(local, now),
-          head,
-          ...(passive === undefined ? {} : { passive }),
-          checking,
-          now,
-          ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
-        }),
+        withPlan(
+          decideClaudeStatus({
+            local: localReadingAt(local, now),
+            head,
+            ...(passive === undefined ? {} : { passive }),
+            checking,
+            now,
+            ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
+          }),
+          local.claude?.planType,
+        ),
       codex: () => decideCodexStatus({ ...codexLocalOf(local), head, checking, now }),
     });
     return {

@@ -18,7 +18,7 @@ import type {
   InputRequest,
 } from './wire.ts';
 import type { InputShot, InputTarget, InputTargetFacts } from '../../../contract/index.ts';
-import type { ClearJob, ClearOutcome } from '../../../contract/index.ts';
+import type { ClearJob, ClearOutcome, SignInWay } from '../../../contract/index.ts';
 
 /**
  * THE SEAMS THE INPUT-REQUEST SERVICE STANDS ON (docs/input-requests.md).
@@ -222,6 +222,9 @@ export interface TypeOptions {
 export const PASTE_TITLE = 'Wants to paste a secure copy';
 
 /** The card the owner answers. The daemon words the title and ask; the agent's prompt rides as `prompt` only. */
+/** The title of a sign-in's card: the one wording the adapter knows a sign-in by, with no name, address or id in it. */
+export const SIGN_IN_TITLE = 'A ferret signs in';
+
 export interface InputCard {
   readonly requestId: string;
   readonly title: string;
@@ -324,8 +327,28 @@ export interface InputStoreAuditEntry {
  * or an error. Every other method answers names, labels and flags.
  */
 export interface InputLoginPort {
+  /**
+   * THE WAY KEPT for a sign-in's exact start (names only, parsed): none when the provider has none, keeps none or answers
+   * something unreadable. Never rejects, so a way that cannot be had is never an error in a sign-in. Optional: a store with no
+   * ways learns and keeps nothing.
+   */
+  way?(start: string): Promise<SignInWay | undefined>;
+  /** Keeps the way a sign-in at its start was seen to take: addresses and kinds only, never a value. */
+  keepWay?(way: SignInWay): Promise<void>;
   /** A saved credential was successfully typed: proved target facts only, never values. Optional fact reporting. */
   delivered?(id: LoginEntryId, facts: InputTargetFacts, nowMs: number): Promise<void>;
+  /**
+   * A sign-in run that WORKED had its account saved: the page is signed in at this host (names and times only). Sent once for
+   * each host the save covers, after the save went through; `at` is the moment the run ended. Optional and additive: a provider
+   * that refuses it changes nothing for the owner.
+   */
+  signedIn?(report: {
+    readonly account: LoginEntryId;
+    readonly page: string;
+    readonly lifetime: string;
+    readonly host: string;
+    readonly at: string;
+  }): Promise<void>;
   /**
    * Every account and every sign-in, as the owner's listing shows them (names, places, methods, which fields exist and
    * the facts the daemon saw; never a value). Rejects when the store cannot tell.

@@ -118,7 +118,7 @@ describe('app parity', () => {
     await page.unmount();
   });
 
-  test('S-0222 S-0318 the project page draws provenance, board, ferrets and files, each in its tab; the registry page its create flow and discoveries', async () => {
+  test('S-0222 S-0318 the project page draws settings, ferrets and files, each in its tab; the registry page its create flow and discoveries', async () => {
     const opened = async (tab: string, ready: (container: HTMLElement) => boolean, what: string): Promise<Mounted> => {
       const mounted = await mount(
         <AtTab project={PROJECT.id} tab={tab}>
@@ -130,8 +130,12 @@ describe('app parity', () => {
     };
     const sections = (mounted: Mounted) =>
       [...mounted.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label'));
-    const more = await opened('more', c => c.querySelector('[data-project-tabpanel="more"]') !== null, 'the More tab');
-    expect(sections(more)).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Elsewhere', 'Board']);
+    const more = await opened(
+      'settings',
+      c => c.querySelector('[data-project-tabpanel="settings"]') !== null,
+      'the Settings tab',
+    );
+    expect(sections(more)).toEqual(['Folder', 'Repositories', 'GitHub account', 'Merging', 'Ferret limits', 'Board']);
     await more.unmount();
     const detail = await opened(
       'ferrets',

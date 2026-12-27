@@ -125,7 +125,7 @@ export const LoginStatusSchema = z.strictObject({
   lastCheckedAt: InstantSchema.optional(),
   /** The newest check could not conclude, so the word rests on older evidence (or none). */
   lastCheckInconclusive: z.boolean(),
-  /** Codex: the plan the login is on. Display only. */
+  /** The plan the login is on, in our word: Codex's as it says it, Claude's pro, max or ultra. Display, and the weight of the Status number. */
   planType: NonEmptyStringSchema.optional(),
 });
 export type LoginStatus = z.infer<typeof LoginStatusSchema>;

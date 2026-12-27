@@ -117,11 +117,87 @@ describe('the view', () => {
     expect(markup).toContain('Live replies');
     expect(markup).toContain('Replies appear as they are written.');
     expect(markup).toContain('Needed by: Speaker');
-    expect(markup).toContain('Built in');
-    expect(markup).toContain('Required');
+    // The parts that cannot be turned off are a folded group of their own: no switch, no "Required" word, no dead grey control.
+    expect(markup).toContain('data-plugins-always-on');
+    expect(markup).toContain('Always on');
+    expect(markup).not.toContain('Required');
+    expect(markup).not.toContain('Built in');
     expect(markup).toContain('This machine does not report it.');
     expect(markup.match(/role="switch"/gu)).toHaveLength(2);
     expect(markup).not.toContain('data-plugins-banner');
+  });
+
+  it('draws a sign at the start of every row: the icon of the part, or its initials, hidden from a screen reader', () => {
+    const markup = draw(FRESH);
+    expect(markup.match(/data-plugin-sign="icon"/gu)).toHaveLength(2);
+    expect(markup.match(/data-plugin-sign="initials"/gu)).toHaveLength(2);
+    // The words under a name start under the name, not under the tile (32 px and the 8 px gap beside it).
+    expect(markup).toContain('pl-[calc(var(--pad-panel)+2.5rem)]');
+    expect(markup).toContain('>K<');
+    expect(markup).toContain('>O<');
+  });
+
+  it('says the state under the name only when it is not the ordinary one: Off, Stopped with its reason, Screen not shown', () => {
+    const facts = new Map([
+      [
+        'streaming',
+        { id: 'streaming', version: '5', added: false, state: 'running' as const, sourceWords: '', hooksUnshown: [] },
+      ],
+      [
+        'voice',
+        {
+          id: 'voice',
+          version: '5',
+          added: false,
+          state: 'stopped' as const,
+          reason: 'its folder is unreadable',
+          sourceWords: '',
+          hooksUnshown: [],
+        },
+      ],
+    ]);
+    const markup = draw(FRESH, { facts });
+    // Voice is off and nothing is on its way: "Off"; Live replies is on and running: nothing is said.
+    expect(markup).toContain('Off');
+    const live = markup.slice(markup.indexOf('data-plugin="streaming"'), markup.indexOf('data-plugin="voice"'));
+    expect(live).not.toContain('data-plugin-note');
+    const stopped = draw(FRESH, {
+      rows: rows.map(row => (row.id === 'voice' ? { ...row, on: true } : row)),
+      facts,
+    });
+    expect(stopped).toContain('Stopped: its folder is unreadable');
+    const screen = draw(FRESH, {
+      facts: new Map([
+        [
+          'streaming',
+          {
+            id: 'streaming',
+            version: '5',
+            added: false,
+            state: 'running' as const,
+            screenProblem: 'update the app',
+            sourceWords: '',
+            hooksUnshown: [],
+          },
+        ],
+      ]),
+    });
+    expect(screen).toContain('Screen not shown: update the app');
+  });
+
+  it('draws what Plugin Host puts in its two slots: the notice above the groups, "Added by you" between the switches and Always on', () => {
+    const markup = draw(FRESH, {
+      notice: createElement('p', { 'data-test': 'notice' }, 'the list was not trusted'),
+      more: createElement('section', { 'data-test': 'more' }, 'Added by you'),
+    });
+    const at = (needle: string) => markup.indexOf(needle);
+    expect(at('data-test="notice"')).toBeGreaterThan(-1);
+    expect(at('data-test="notice"')).toBeLessThan(at('data-plugin="streaming"'));
+    expect(at('data-plugin="streaming"')).toBeLessThan(at('data-test="more"'));
+    expect(at('data-test="more"')).toBeLessThan(at('data-plugins-always-on'));
+    // With Plugin Host off the slots draw nothing: the page is the switches and Always on, nothing empty between.
+    const alone = draw(FRESH);
+    expect(alone).not.toContain('data-test');
   });
 
   it('says what a held switch waits for, and how long a restart has taken', () => {

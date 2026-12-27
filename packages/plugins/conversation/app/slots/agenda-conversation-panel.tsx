@@ -36,6 +36,8 @@ export interface AgendaConversationProps {
   readonly asked?: number;
   /** Who gets an answer pressed on the ask: this ferret or the plugin that raised it. Absent: it has no button to press. */
   readonly answersGoTo?: 'ferret' | 'plugin';
+  /** The ask is closed: the box says "Reply to <ferret>". */
+  readonly closed?: true;
 }
 
 export function isAgendaConversationProps(props: unknown): props is AgendaConversationProps {
@@ -58,6 +60,7 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
     onDraft,
     asked,
     answersGoTo,
+    closed,
     fields,
   } = props;
   return (
@@ -75,6 +78,7 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
         ...(typeof asked === 'number' ? { asked } : {}),
         ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
+        ...(closed === true ? { closed } : {}),
       }}
       embedded
       params={{ ferret: props.ferret }}

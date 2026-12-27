@@ -1,27 +1,13 @@
 /**
- * THE BOARD'S TABLE VIEW (the route is still `?view=list`): the CURRENT SUMMARY. What waits on the owner leads
- * ("To test"), then what is being worked on, then two quiet sections of what merged and
- * what released lately. A row is the title, its one-line summary, the status pill and when it last mattered;
- * the people and the PR numbers live on the task. The Archive keeps the flat, columned rows.
+ * THE ARCHIVE'S TABLE: flat, columned rows, one per closed or dropped task. (The board's own List is `board-list.tsx`.)
  *
  * A row has no owner buttons (no Done, no Not good, no Reopen): the owner answers in the agenda.
  */
 
 import { formatTaskRef } from '../../contract/index.ts';
-import { CornerDownRight } from 'lucide-react';
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { isAgentTask } from '../lib/board-human.ts';
-import type { BoardModel } from '../lib/board-model.ts';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { taskSegments } from '../lib/board-present.ts';
-import {
-  SUMMARY_SECTIONS,
-  SUMMARY_WINDOW_LABEL,
-  SUMMARY_WINDOWS,
-  type SummaryRow,
-  type SummaryWindow,
-  summarySections,
-} from '../lib/board-summary.ts';
-import { type BoardTaskOf, type BoardListRow, listRows } from '../lib/board-view.ts';
+import type { BoardTaskOf, BoardListRow } from '../lib/board-view.ts';
 import { plainPreview } from '../lib/plain-label.ts';
 import { RouteLink } from '@ferretry/app/ui';
 import { BoardIcon } from './board-icons.tsx';
@@ -169,140 +155,6 @@ export function TableRows({ rows, env }: TableRowsProps) {
           <TableRow env={env} key={row.card.key} row={row} />
         ))}
       </ul>
-    </div>
-  );
-}
-
-export interface TableViewProps {
-  readonly model: BoardModel;
-  /** Closed tasks, read only to list what was released lately; empty until read. */
-  readonly closed?: BoardModel;
-  readonly env: BoardTaskEnv;
-  /** The closed read has not answered: no task is not yet known to be missing. */
-  readonly loading?: boolean;
-  readonly window: SummaryWindow;
-  readonly onWindow: (window: SummaryWindow) => void;
-}
-
-function SummaryRowView({ entry, env }: { readonly entry: SummaryRow; readonly env: BoardTaskEnv }) {
-  const { card: boardTask, row } = entry;
-  const { task } = boardTask;
-  const action = SUMMARY_SECTIONS[entry.section].action;
-  const preview = plainPreview(task.summary);
-  const href = env.hrefFor(boardTask);
-  const extras = taskSegments(task, { names: env.names, now: env.now, category: row.category, machine: null }).filter(
-    segment => segment.key === 'blocked' || segment.key === 'subs',
-  );
-  return (
-    <li
-      className="fy-board-summary__row"
-      data-action={action ? '' : undefined}
-      data-agent={isAgentTask(task) ? '' : undefined}
-      data-section={entry.section}
-      data-task={task.id}
-      data-touch={env.touch === true ? '' : undefined}
-      data-under={entry.under === null ? undefined : ''}
-    >
-      <div className="fy-board-table__what">
-        <div className="fy-board-table__line">
-          {entry.under === null ? null : (
-            <CornerDownRight aria-label="Made for the task above" className="fy-board-summary__under" size={12} />
-          )}
-          <RouteLink className="fy-board-table__title" onNavigate={env.onNavigate} to={href}>
-            <span className="fy-board-table__ref">{formatTaskRef({ id: task.id })}</span>{' '}
-            <span className="fy-board-table__title-text">{task.title}</span>
-          </RouteLink>
-          {extras.length === 0 ? null : (
-            <span className="fy-board-table__extras">
-              {extras.map(entry => (
-                <span
-                  className="fy-board-seg"
-                  data-seg={entry.key}
-                  data-tone={entry.tone}
-                  key={entry.key}
-                  title={entry.title}
-                >
-                  {entry.icon === null ? null : <BoardIcon name={entry.icon} />}
-                  {entry.text}
-                </span>
-              ))}
-            </span>
-          )}
-        </div>
-        {preview === '' ? null : <Summary href={href} onNavigate={env.onNavigate} text={preview} />}
-      </div>
-      <div className="fy-board-summary__meta">
-        {action ? null : (
-          <span className="fy-board-pill" data-category={row.category ?? 'unplaced'} title="Lane">
-            {row.laneName}
-          </span>
-        )}
-        <span className="fy-board-summary__when">{entry.when}</span>
-      </div>
-    </li>
-  );
-}
-
-/**
- * THE TABLE: the current summary, not a spreadsheet. What waits on the owner leads, then what is being worked
- * on, then two compact sections of what merged and what released lately (the time window narrows those two).
- */
-export function TableView({ model, closed, env, loading = false, window, onWindow }: TableViewProps) {
-  const sections = useMemo(
-    () =>
-      summarySections({
-        rows: listRows(model),
-        closedRows: closed === undefined ? [] : listRows(closed),
-        window,
-        now: env.now,
-      }),
-    [model, closed, window, env.now],
-  );
-  const noTask = !loading && model.cards.length === 0 && (closed?.cards.length ?? 0) === 0;
-  return (
-    <div className="fy-board-list fy-board-summary">
-      <div className="fy-board-table__tools">
-        <span className="fy-board-summary__tools-label" id="board-summary-window">
-          Merged and released in the last
-        </span>
-        <div aria-labelledby="board-summary-window" className="fy-board-sort" role="toolbar">
-          {SUMMARY_WINDOWS.map(option => (
-            <button
-              aria-pressed={window === option}
-              className="fy-board-sort__option"
-              data-window={option}
-              key={option}
-              onClick={() => onWindow(option)}
-              type="button"
-            >
-              {SUMMARY_WINDOW_LABEL[option]}
-            </button>
-          ))}
-        </div>
-      </div>
-      {sections.length === 0 ? (
-        <p className="fy-board-empty">{(noTask ? env.emptyState : undefined) ?? 'Nothing to show for this window.'}</p>
-      ) : (
-        sections.map(section => (
-          <section
-            aria-label={section.title}
-            className="fy-board-summary__section"
-            data-action={section.action ? '' : undefined}
-            data-section={section.id}
-            key={section.id}
-          >
-            <h2 className="fy-board-summary__head">
-              {section.title}
-              <span className="fy-board-table__group-count">{section.rows.length}</span>
-            </h2>
-            <ul className="fy-board-table__rows">
-              {section.rows.map(entry => (
-                <SummaryRowView entry={entry} env={env} key={entry.card.key} />
-              ))}
-            </ul>
-          </section>
-        ))
-      )}
     </div>
   );
 }

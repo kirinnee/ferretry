@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { holdRequestOnScreen, isRequestOnScreen } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -153,6 +154,9 @@ describe('reading an ask', () => {
     const root = await open(table);
     expect(root.querySelector('h1')?.textContent).toBe('Held title');
     expect(root.textContent).toContain('Couldn’t read the whole ask: showing its summary.');
+    // The title never poses as the need while the ask is not read whole: no "What I need from you", no "What I needed".
+    expect(root.querySelector('[data-ask-part="needed"]')).toBeNull();
+    expect(root.textContent).not.toContain('What I need from you');
     // Nothing to answer with until the whole ask is read: no buttons, no why.
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
     expect(root.querySelector('[data-ask-why]')).toBeNull();
@@ -197,7 +201,16 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved');
+    // The card at the top of a closed item says it, in its own name: never "Closed without an answer", never Dismissed.
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Approved');
+    expect(root.textContent).not.toContain('Closed without an answer');
+  });
+
+  it('says only "Closed" for an ask its writer withdrew (he may have answered in the ferret’s own chat)', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'withdrawn' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Closed');
   });
 });
 
@@ -438,7 +451,7 @@ describe('answering an ask', () => {
       }),
     );
     expect(list.querySelector('.fy-ask-page__answers button[data-recommended] [data-ask-recommend]')?.textContent).toBe(
-      'it reads best.',
+      'Because it reads best.',
     );
   });
 
@@ -491,8 +504,13 @@ it('never folds what a permission allows, while Approve is in sight', async () =
   mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />);
   expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
   expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
-  // A permission is no ferret's wish: no segment look, no "What you wanted", every word as written.
-  expect(mounted.container.querySelector('[data-ask-part="about"]')?.hasAttribute('data-seg')).toBe(false);
+  // A permission is no ferret's wish: what the program wrote stands in the need's card over Approve, word for word, and "What you wanted" is nowhere.
+  const facts = mounted.container.querySelector('[data-ask-part="about"]') as HTMLElement;
+  expect(facts.closest('[data-ask-answer]')).not.toBeNull();
+  expect(
+    facts.compareDocumentPosition(mounted.container.querySelector('[data-answer]') as HTMLElement) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(mounted.container.textContent).not.toContain('What you wanted');
   expect(mounted.container.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
 });
@@ -677,6 +695,91 @@ describe('an input ask', () => {
     expect(await table.backend.all()).toEqual([]);
   });
 
+  it('says its card is coming from the first frame, for as long as the page stands, so the Requests window never stands over it', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const daemon = table.runtime.connection.daemonId;
+    expect(isRequestOnScreen(daemon, 'A1')).toBe(false);
+    await open(table);
+    // No card is drawn here (Vault is absent), yet the page has said which ask it is about to draw.
+    expect(isRequestOnScreen(daemon, 'A1')).toBe(true);
+    expect(isRequestOnScreen(daemon, 'A2')).toBe(false);
+    await mounted?.unmount();
+    mounted = null;
+    expect(isRequestOnScreen(daemon, 'A1')).toBe(false);
+  });
+
+  it('does not say it for an ask that is no input: the window may show anything else at once', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { type: 'task' } as never);
+    const table = tableOf(world);
+    await open(table);
+    expect(isRequestOnScreen(table.runtime.connection.daemonId, 'A1')).toBe(false);
+  });
+
+  it('with its own card on the page, takes the card’s words for the title and leaves the list’s sentences out', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const release = holdRequestOnScreen(table.runtime.connection.daemonId, 'A1', undefined, 'Hadi needs a password');
+    try {
+      mounted = await mount(
+        <ShellContext.Provider value={shellWithInputOwner([])}>
+          <RouterProvider>
+            <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+          </RouterProvider>
+        </ShellContext.Provider>,
+      );
+      await spin();
+      const root = mounted.container;
+      expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
+      expect(root.querySelector('h1')?.textContent).toBe('Hadi needs a password');
+      // With the card on the page its sentence stands ONCE in the whole page (never again as "What I need from you").
+      expect(root.textContent?.split('Hadi needs a password').length).toBe(2);
+      expect(root.textContent).not.toContain('Answer it in its input form');
+      expect(root.textContent).not.toContain('Why 1');
+    } finally {
+      release();
+    }
+  });
+
+  it('with its card on the page but no words from it, keeps the ask’s own title and still leaves the sentences out', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const release = holdRequestOnScreen(table.runtime.connection.daemonId, 'A1');
+    try {
+      mounted = await mount(
+        <ShellContext.Provider value={shellWithInputOwner([])}>
+          <RouterProvider>
+            <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+          </RouterProvider>
+        </ShellContext.Provider>,
+      );
+      await spin();
+      const root = mounted.container;
+      expect(root.querySelector('h1')?.textContent).toBe('Enter the value');
+      expect(root.textContent).not.toContain('Answer it in its input form');
+    } finally {
+      release();
+    }
+  });
+
+  it('with its card on ANOTHER machine, keeps the sentences: nothing is drawn here to say them', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const release = holdRequestOnScreen('some-other-machine', 'A1', undefined, 'Hadi needs a password');
+    try {
+      const root = await open(table);
+      expect(root.querySelector('h1')?.textContent).toBe('Enter the value');
+      expect(root.textContent).toContain('Answer it in its input form');
+    } finally {
+      release();
+    }
+  });
+
   it('with Vault present, the PAGE mounts Vault’s input form for the ferret the ask is ABOUT (a real Vault ask has no `from`)', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, VAULT_ASK as never);
@@ -813,7 +916,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-after]')).toBeNull();
     expect(labels(root)).toEqual(['Open in Settings']);
     const board = await open(setup(), 'A9');
-    expect(board.querySelector('[data-agenda-after]')?.textContent).toMatch(/^Then: /u);
+    expect(board.querySelector('[data-ask-part="after"] .fy-ask-part__label')?.textContent).toBe(
+      'What happens after your answer',
+    );
+    expect(board.querySelector('[data-agenda-after]')?.textContent?.length).toBeGreaterThan(0);
   });
 
   it('says nothing of what follows when nothing does', async () => {
@@ -840,14 +946,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     } as never;
     const root = await open(tableOf(world), 'A9');
     expect(labels(root)).toEqual([]);
-    expect(root.querySelector('[data-ask-answer] [data-agenda-after]')?.textContent).toBe('Then: I start the work.');
+    expect(root.querySelector('[data-agenda-after]')?.textContent).toBe('I start the work.');
   });
 
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
     const root = await open(setup(), 'A9');
 
     expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.Approve starts the work when you say yes.',
+      'ApproveMy pickThe spec is right: start the work.Because approve starts the work when you say yes.',
       'ChangeIt needs changes.',
       'Not now',
     ]);
@@ -855,7 +961,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       'approve',
     );
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
-      'Approve starts the work when you say yes.',
+      'Because approve starts the work when you say yes.',
     );
     const then = root.querySelector('[data-agenda-after]') as HTMLElement;
     expect(then.textContent).toContain('Not now parks it');
@@ -1114,7 +1220,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
 
     expect(labels(root)).toEqual([
       'Keep going on its own',
-      'Ask me every timeMy pickAsking costs a tap; running on cannot be called back.',
+      'Ask me every timeMy pickBecause asking costs a tap; running on cannot be called back.',
     ]);
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');

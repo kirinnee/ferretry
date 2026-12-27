@@ -33,6 +33,61 @@ describe('worker-private capture masks', () => {
     expect(capture.of(page).hasKnownNodes()).toBe(true);
   });
 
+  describe('a write of several values', () => {
+    /** A capture that has seen a write of these values into boxes of a page: the boxes are 'b0', 'b1', ... */
+    async function afterWrite(texts: readonly string[]) {
+      const world = new FakeWorld();
+      for (const at of texts.keys()) world.element(`#b${String(at)}`, 20 + at, ['type', 'text']);
+      const seen = await observeInputFields(
+        world.subject,
+        texts.map((_, at) => ({
+          id: `b${String(at)}`,
+          target: { kind: 'selector' as const, selector: `#b${String(at)}` },
+        })),
+      );
+      if (!seen.ok) throw new Error('fixture fields not observed');
+      const context = { pages: () => [], on: () => undefined };
+      const page = { context: () => context } as never;
+      const capture = new BrowserCapture(
+        async () => {
+          throw new Error('no browser needed');
+        },
+        async () => {
+          throw new Error('no compositor needed');
+        },
+        async work => await work,
+        () => 0,
+        async () => undefined,
+      );
+      capture.rememberInput(page, {
+        expected: { ...seen.facts, sessionAccount: 'octo' },
+        values: texts.map((text, at) => ({ field: `b${String(at)}`, text })),
+      });
+      return { masks: capture.masks(page), known: capture.of(page).hasKnownNodes() };
+    }
+
+    it('should remember a code split over boxes as ONE value: its digits stay readable in an address with a port', async () => {
+      const { masks, known } = await afterWrite(['4', '1', '8', '2']);
+      expect(masks.url('http://127.0.0.1:48291/x')).toBe('http://127.0.0.1:48291/x');
+      expect(masks.text('port 48291, page 8 of 12, 4 1 8 2')).toBe('port 48291, page 8 of 12, 4 1 8 2');
+      expect(known).toBe(true);
+    });
+
+    it('should mask the whole split code wherever it stands in a text', async () => {
+      const { masks } = await afterWrite(['4', '1', '8', '2']);
+      expect(masks.text('your code is 4182, thanks')).toBe('your code is [redacted], thanks');
+    });
+
+    it('should still remember one value of one character, and each value of an ordinary write', async () => {
+      const single = await afterWrite(['x']);
+      expect(single.masks.text('an x here')).toBe('an [redacted] here');
+      const login = await afterWrite(['ada@example.com', 'made-up-pass']);
+      expect(login.masks.text('ada@example.com made-up-pass')).toBe('[redacted] [redacted]');
+      const mixed = await afterWrite(['q', 'longer-value']);
+      expect(mixed.masks.text('q longer-value')).toBe('[redacted] [redacted]');
+    });
+  });
+
   it('replaces each native field mask without keeping prefixes, and retains its last value when cleared', () => {
     const masks = new CaptureValues();
     for (const value of ['h', 'hu', 'hun', 'hunt', 'hunte', 'hunter', 'hunter2']) masks.observe('field', value);

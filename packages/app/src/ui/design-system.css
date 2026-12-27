@@ -2771,7 +2771,8 @@ input[data-warn-confirm][data-warn-confirm],
 }
 .kt-btn.kt-btn[data-warn-confirm] {
   background: transparent;
-  color: var(--warn);
+  /* The need card stands on its own amber-tinted ground: pure amber words on it read at 2.7:1 in a light look, so the words take the text colour in too. */
+  color: color-mix(in srgb, var(--warn) 55%, var(--fg));
 }
 .kt-btn.kt-btn[data-warn-confirm]:hover:not(:disabled) {
   background: transparent;

@@ -641,6 +641,125 @@ const ASK_ROWS = Array.from({ length: ASKS_ONLY > 0 ? ASKS_ONLY : COUNTS_THREE ?
   raisedBy: 'agent',
   at: ago(60 + index),
 }));
+/**
+ * `?cards=<kind>` (with `?asks=1`): the ONE open item is drawn as that kind, so the real browser can look at the cards of the agenda item page
+ * (permission, merge, push, spec, closed, notice). Every word is made up. No `?cards`: the item is the plain question above.
+ */
+const CARD_KIND = new URLSearchParams(globalThis.location?.search ?? '').get('cards') ?? '';
+const CARD_ASK = {
+  id: 'A1',
+  ref: '^A1',
+  type: 'choice',
+  state: 'open',
+  title: 'Invented question number 1?',
+  urgency: 1,
+  waiting: 'owner',
+  about: { kind: 'ferret', ref: 'zoe' },
+  from: 'zoe',
+  raisedBy: 'agent',
+  at: ago(60),
+  why: 'Two fixes are possible and they touch different files.',
+  version: 1,
+  howToResolve: 'Pick one.',
+  options: [{ label: 'Patch the guard' }, { label: 'Rewrite the reader' }],
+};
+const CARD_SPEC_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'approve', label: 'Approve', detail: 'The spec is right: start the work.' },
+    { id: 'change', label: 'Change', detail: 'It needs changes.' },
+    { id: 'not-now', label: 'Not now' },
+  ],
+  recommended: 'approve',
+  why: 'Approve starts the work when you say yes.',
+};
+const cardSpecRound = (state: 'open' | 'answered') => ({
+  id: 'A1',
+  etag: 'etag-1',
+  state,
+  waiting: 'owner',
+  topic: 'A7',
+  agenda: {
+    title: 'Approve the spec of the badge colour',
+    topic: 'A7',
+    premise: 'Task F1 has a spec that needs your yes: the owner’s own idea.',
+    context: 'The badge reads as an error today, so people skip it.',
+    whereWeAre: 'Task F1 waits at spec version 1: nothing starts until you say yes.',
+    links: { tasks: ['F1'], artifacts: [] },
+    rounds: [
+      {
+        action: CARD_SPEC_ACTION,
+        after: 'Approve starts the work, Change sends it back, Not now parks it.',
+        ...(state === 'answered'
+          ? { reply: { at: ago(30), by: 'host', answer: { effect: 'choose', choice: 'approve' } } }
+          : {}),
+      },
+    ],
+  },
+  action: CARD_SPEC_ACTION,
+});
+const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
+  if (CARD_KIND === '') return {};
+  const ask: Record<string, unknown> =
+    CARD_KIND === 'permission' || CARD_KIND === 'closed-permission'
+      ? {
+          ...CARD_ASK,
+          type: 'permission',
+          title: 'Run a command in the garden folder',
+          why: 'git push origin release/5.0 in /work/garden',
+          howToResolve: 'Approve to let the ferret run it.',
+          options: undefined,
+          ...(CARD_KIND === 'closed-permission'
+            ? {
+                state: 'answered',
+                answer: { effect: 'approve', text: 'just this once' },
+                closedAt: ago(30),
+                answeredBy: 'host',
+              }
+            : {}),
+        }
+      : CARD_KIND === 'merge' || CARD_KIND === 'merge12'
+        ? {
+            ...CARD_ASK,
+            raisedBy: 'daemon',
+            raiser: 'git-accounts',
+            title: 'Merge the bench pull request?',
+            why:
+              CARD_KIND === 'merge12'
+                ? Array.from(
+                    { length: 12 },
+                    (_, line) =>
+                      `Line ${line + 1}: merge pull request 41 of anna/garden into main, bench file number ${line + 1}.`,
+                  ).join('\n\n')
+                : 'Merge pull request 41 of anna/garden into main (a new bench for the lawn).',
+            howToResolve: 'Merge it?',
+            options: [{ label: 'Merge' }, { label: 'Not now' }],
+          }
+        : CARD_KIND === 'notice'
+          ? {
+              ...CARD_ASK,
+              type: 'notice',
+              title: 'The seed order arrived',
+              why: 'The seeds came a day early. They are in the shed, on the left shelf.',
+              howToResolve: undefined,
+              options: undefined,
+            }
+          : CARD_KIND === 'spec' || CARD_KIND === 'closed'
+            ? {
+                ...CARD_ASK,
+                type: 'agenda',
+                title: 'Approve the spec of the badge colour',
+                state: CARD_KIND === 'closed' ? 'answered' : 'open',
+              }
+            : CARD_ASK;
+  return {
+    'GET /v1/agenda/asks/A1': () => ask,
+    'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
+    ...(CARD_KIND === 'spec' || CARD_KIND === 'closed'
+      ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }
+      : {}),
+  };
+};
 /** The project the rows below belong to, and what the board counts say about them. */
 const ROW_PROJECT = '00000000-0000-4000-8000-000000000001';
 const ROW_COUNTS = { closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
@@ -2136,6 +2255,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     projects: [{ id: ROW_PROJECT, name: 'invented-project', path: '/work/invented' }],
     current: null,
   }),
+  ...cardRoutes(),
 };
 
 const FERRET_PATH = /^\/v1\/ferrets\/([^/]+)(\/.*)?$/u;

@@ -347,8 +347,10 @@ export interface ActivityDeriver {
 
 /** The open asks that carry a task. */
 export interface TaskAsks {
-  /** Every open ask that mentions the task. */
+  /** Every open ask of a ferret that mentions the task and is not a helper's to its lead: what its page lists. */
   readonly open: readonly AskRef[];
+  /** Whether a question waits for the owner now (a hint for the badge and the group; a put-off one and a helper's do not count). */
+  readonly ownerWaits?: boolean;
 }
 
 /** Asks' link to tasks: which open asks name each task. A task only DERIVES from it; the task holds no copy. */

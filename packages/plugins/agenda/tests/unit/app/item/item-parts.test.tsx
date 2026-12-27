@@ -295,20 +295,20 @@ describe('parts left out', () => {
     expect(root.querySelector('[role="tablist"]')).toBeNull();
   });
 
-  it('with nothing to look up but its tabs there is no empty "Now": the first tab is open, and one alone is named by a heading', async () => {
+  it('has no "Now" tab: the first of its own tabs is open, one alone is named by a heading, none means no row at all', async () => {
     const own = [
       { id: 'notes', title: 'Notes', body: 'Fern notes.' },
       { id: 'more', title: 'Costs', body: 'Ten a week.' },
     ];
-    const { root } = await draw(todoRound({ tabs: own }), { onlyTabs: true });
+    const { root } = await draw(todoRound({ tabs: own }));
     expect([...root.querySelectorAll('[role="tab"]')].map(each => each.textContent)).toEqual(['Notes', 'Costs']);
     expect(root.textContent).toContain('Fern notes.');
     await mounted?.unmount();
-    const one = await draw(todoRound({ tabs: own.slice(0, 1) }), { onlyTabs: true });
+    const one = await draw(todoRound({ tabs: own.slice(0, 1) }));
     expect(one.root.querySelector('[role="tab"]')).toBeNull();
     expect(text(one.root, '[data-item-looked-up] h2')).toBe('Notes');
     await mounted?.unmount();
-    const none = await draw(todoRound(), { onlyTabs: true });
+    const none = await draw(todoRound());
     expect(none.root.querySelector('[data-item-looked-up]')).toBeNull();
   });
 
@@ -324,15 +324,15 @@ describe('parts left out', () => {
     expect(root.textContent).not.toContain('Two chores are left.');
   });
 
-  it('the round words of an agenda with NO page are where and then background; the about part is not among them', async () => {
+  it('the round words of an agenda with NO page are drawn as cards too: background (Context), then where; the about part is not among them', async () => {
     const read = roundOf({}, { type: 'got-it' });
     (read as { page?: unknown }).page = undefined;
     (read.agenda as { context: string }).context = 'Some background.';
     mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
     expect([...root.querySelectorAll('[data-ask-part]')].map(each => each.getAttribute('data-ask-part'))).toEqual([
-      'where',
       'background',
+      'where',
     ]);
     expect(roundWords(read, undefined).about).toBe('The garden needs a few chores.');
   });
@@ -371,12 +371,12 @@ describe('the segments an item with a page draws', () => {
     expect(mounted.container.textContent).not.toContain('The plain copy');
   });
 
-  it('draws the around words PLAIN, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+  it('draws the around words as a card, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
     const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
     (asked as { request?: unknown }).request = { yes: ['go'] };
     mounted = await mountShell(<Rest round={asked} />);
     expect(mounted.container.textContent).toContain('Beside the shed.');
-    expect(mounted.container.querySelector('[data-seg]')).toBeNull();
+    expect(mounted.container.querySelector('[data-seg="around"]')).not.toBeNull();
   });
 
   it('reads basis, around and idea from the page, and none of them from an item without them', () => {
@@ -409,11 +409,12 @@ describe('the card of a task\u2019s result', () => {
     expect(part?.textContent).not.toContain('nova says:');
   });
 
-  it('keeps the long background of any other item shut under its own name', async () => {
+  it('shows the long background of any other item OPEN in its Context card: nothing folds', async () => {
     mounted = await mountShell(<Rest round={resultRound([])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
-    expect(part?.getAttribute('aria-label')).toBe('Background');
-    expect(part?.querySelector('[aria-expanded="false"]')).not.toBeNull();
+    expect(part?.getAttribute('aria-label')).toBe('Context');
+    expect(part?.querySelector('[aria-expanded]')).toBeNull();
+    expect(part?.textContent).toContain('cannot come back');
   });
 });
 
@@ -460,15 +461,17 @@ describe('tabs', () => {
     expect(root.querySelector('[role="tablist"]')).toBeNull();
   });
 
-  it('starts on Now and switches to a tab’s own text', async () => {
+  it('starts on the first tab, with the item’s own page over the row, and switches to another tab’s text', async () => {
     const { root } = await draw(withTabs(TABS));
     expect([...root.querySelectorAll('[role="tab"]')].map(t => t.textContent)).toEqual([
-      'Now',
       'Notes',
       'garden',
       'Spec of F12',
     ]);
     expect(root.querySelector('[data-step]')).not.toBeNull();
+    expect(root.textContent).toContain('Fern notes live here.');
+    await click(root, '[data-item-tab="plants"]');
+    expect(root.textContent).not.toContain('Fern notes live here.');
     await click(root, '[data-item-tab="notes"]');
     expect(root.textContent).toContain('Fern notes live here.');
     // The tabs are what he looks up: what he acts in stays over them, whichever is open.
@@ -649,15 +652,33 @@ describe('a tick that is refused goes back to what the machine last confirmed', 
 });
 
 describe('tabs, more', () => {
-  it('a tab called now does not hide the item’s own page', async () => {
-    const { root } = await draw(todoRound({ tabs: [{ id: 'now', title: 'Mine', body: 'Words of the ferret tab.' }] }));
+  it('a tab called now is an ordinary tab: it is open first and the item’s own page stands over it', async () => {
+    const { root } = await draw(
+      todoRound({
+        tabs: [
+          { id: 'now', title: 'Mine', body: 'Words of the ferret tab.' },
+          { id: 'other', title: 'Other', body: 'Other words.' },
+        ],
+      }),
+    );
     expect(root.querySelector('[data-step]')).not.toBeNull();
     expect([...root.querySelectorAll('[aria-selected="true"]')]).toHaveLength(1);
-    await click(root, '[data-item-tab="now"]');
     expect(root.textContent).toContain('Words of the ferret tab.');
-    await click(root, '[data-item-tab=":now"]');
+    await click(root, '[data-item-tab="other"]');
     expect(root.textContent).not.toContain('Words of the ferret tab.');
     expect(root.querySelector('[data-step]')).not.toBeNull();
+  });
+
+  it('draws every tab in a row that scrolls sideways, with no "More" behind a press', async () => {
+    const tabs = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({
+      id,
+      title: `Page ${id} of the long garden notes`,
+      body: id,
+    }));
+    const { root } = await draw(todoRound({ tabs }));
+    expect(root.querySelectorAll('[role="tab"]')).toHaveLength(6);
+    expect(root.querySelector('[data-page-tabs-more]')).toBeNull();
+    expect(root.querySelector('[data-sideways]')).not.toBeNull();
   });
 
   it('names a tab of a kind it does not know, keeps the rest of the page, and keeps the ticks', async () => {
@@ -672,19 +693,21 @@ describe('tabs, more', () => {
       }),
     );
     expect(box(root, 'rest').checked).toBe(true);
-    expect([...root.querySelectorAll('[role="tab"]')].map(each => each.textContent)).toEqual([
-      'Now',
-      'More',
-      'More',
-      'Notes',
-    ]);
+    expect([...root.querySelectorAll('[role="tab"]')].map(each => each.textContent)).toEqual(['More', 'More', 'Notes']);
     await click(root, '[data-item-tab="maps"]');
     expect(root.querySelector('[data-item-unknown]')?.textContent).toContain('Update the app to see this page.');
   });
 
   it('moves along the tabs with the arrow keys', async () => {
-    const { root } = await draw(todoRound({ tabs: [{ id: 'notes', title: 'Notes', body: 'Fern notes.' }] }));
-    const first = root.querySelector('[data-item-tab=":now"]') as HTMLElement;
+    const { root } = await draw(
+      todoRound({
+        tabs: [
+          { id: 'first', title: 'First', body: 'First words.' },
+          { id: 'notes', title: 'Notes', body: 'Fern notes.' },
+        ],
+      }),
+    );
+    const first = root.querySelector('[data-item-tab="first"]') as HTMLElement;
     await interact(() =>
       first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })),
     );
@@ -1161,13 +1184,17 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
 
   it('after another tab and back, the text is still there', async () => {
     const owner = {};
-    const tabs = [{ id: 'notes', title: 'Notes', body: 'Why it changed.' }];
+    const tabs = [
+      { id: 'notes', title: 'Notes', body: 'Why it changed.' },
+      { id: 'costs', title: 'Costs', body: 'Ten a week.' },
+    ];
     const { root } = await draw(story('How was the first week?', 'Tell it.', tabs), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it again.', tabs), owner));
     expect(inField(root)).toEqual(STAYS);
+    await click(root, '[data-item-tab="costs"]');
     await click(root, '[data-item-tab="notes"]');
-    await click(root, '[data-item-tab=":now"]');
+    expect(root.textContent).toContain('Why it changed.');
     expect(inField(root)).toEqual(STAYS);
   });
 

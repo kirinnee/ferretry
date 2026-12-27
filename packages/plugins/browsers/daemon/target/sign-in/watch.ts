@@ -21,6 +21,8 @@ export interface BrowserSignInWatch {
   cleared(sessionId: string, pageId: string): void;
   /** Nothing is known any more about who any page of session `sessionId` signs in. */
   forget(sessionId: string): void;
+  /** A person typed or pressed in the live picture of this page (a sign-in run counts it as the owner's act). One call per input. */
+  ownerActed?(sessionId: string, pageId: string): void;
 }
 
 /** The keys that submit or move focus and type nothing: pressing them leaves who a page signs in. */

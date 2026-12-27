@@ -19,6 +19,8 @@ setDefaultTimeout(240_000);
 const SKILLS = ['brief', 'checklist', 'deploy-notes'];
 /** Tools gives these two to every ferret, whatever its profile names (owner decision, 16 Dec 2026). */
 const SHIPPED = ['make-a-tool', 'pack-my-tools'];
+/** Board shares its planning skill with every launch, and a NEW home runs Board from its first start (owner, 26 Dec 2026: "All three on"). */
+const PLANNING = ['ferretry-planning'];
 const CLI = path.resolve(import.meta.dir, '../../../../../cli/bin/fy.ts');
 
 let daemon: FreshDaemon;
@@ -119,7 +121,7 @@ describe('a new ferret on a runtime derived from its login', () => {
 
     const home = path.join(daemon.home, 'state/claude-code/agent-homes', id, 'skills');
     const entries = (await readdir(home).catch(() => [] as string[])).sort();
-    expect(entries).toEqual([...SKILLS, ...SHIPPED].sort());
+    expect(entries).toEqual([...SKILLS, ...SHIPPED, ...PLANNING].sort());
     for (const name of SKILLS) {
       expect((await lstat(path.join(home, name))).isSymbolicLink()).toBe(true);
       expect(await readlink(path.join(home, name))).toBe(path.join(daemon.home, 'state/skills/installed', name));
@@ -160,7 +162,7 @@ describe('a new ferret on a runtime derived from its login', () => {
     );
 
     const home = path.join(daemon.home, 'state/claude-code/agent-homes', id, 'skills');
-    expect((await readdir(home).catch(() => [] as string[])).sort()).toEqual(SHIPPED);
+    expect((await readdir(home).catch(() => [] as string[])).sort()).toEqual([...SHIPPED, ...PLANNING].sort());
   });
 
   it('still starts when a profile nobody uses names a base that does not exist', async () => {

@@ -272,7 +272,7 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     const openRoot = await open(withAfter('open'));
     expect(openRoot.textContent).toContain('What I need from you');
     const then = openRoot.querySelector('[data-agenda-after]') as HTMLElement;
-    expect(then.textContent).toBe('Then: The ferret starts on the gate.');
+    expect(then.textContent).toBe('The ferret starts on the gate.');
     const send = openRoot.querySelector('.fy-item__main') as HTMLElement;
     expect(then.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     await mounted?.unmount();
