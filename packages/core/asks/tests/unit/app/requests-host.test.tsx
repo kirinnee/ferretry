@@ -151,11 +151,13 @@ const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').
 // The slow reads and the waits for them run on a clock the test moves: no real time is spent.
 let clock: ManualClock;
 beforeEach(() => {
+  window.sessionStorage.clear();
   const date = Date.now;
   clock = installManualClock();
   Date.now = date; // the suite sets the system time itself (`setSystemTime`), which a card's freshness reads
 });
 afterEach(() => {
+  window.sessionStorage.clear();
   setSystemTime();
   clock.restore();
   tappedAsks.take('m');
@@ -1044,8 +1046,11 @@ describe('one modal at a time, app-wide', () => {
 
       await click(notNow());
       await settle();
-      // The other machine's card waits in its own bar until the person presses for it.
-      await openBar();
+      // The other machine's card waits in its own bar until the person presses for it (the last bar is that machine's).
+      await interact(() =>
+        [...document.body.querySelectorAll<HTMLElement>('[data-requests-bar-open]')].at(-1)?.click(),
+      );
+      await settle();
       expect(dialogs()).toBe(1);
       expect(shown()).not.toBe(firstShown);
       expect(shown()).not.toBeNull();
