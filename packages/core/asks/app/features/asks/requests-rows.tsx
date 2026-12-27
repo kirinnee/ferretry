@@ -73,12 +73,12 @@ function Sign({ kind }: { readonly kind: keyof typeof SIGN_PATHS }) {
     <svg
       aria-hidden="true"
       fill="none"
-      height="20"
+      height="18"
       stroke="currentColor"
       strokeLinejoin="round"
       strokeWidth="1.7"
       viewBox="0 0 24 24"
-      width="20"
+      width="18"
     >
       <path d={SIGN_PATHS[kind]} />
     </svg>

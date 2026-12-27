@@ -393,7 +393,7 @@ for (const width of [390, 1280]) {
 
 /**
  * THE REQUESTS GROUP of core's Inbox page (the Agenda off) stands on the same lines as the Agenda's Inbox: the group's left and right edge, the sign,
- * the first letter of the title and the end of the button, within 1 px, at 390 and 1280.
+ * and the first letter of the title, within 1 px, at 390 and 1280. (Not the button's end: the Agenda's row has a "..." after its button, core's page has none because it has nothing to put in it.)
  */
 for (const width of [390, 1280])
   check(`the Requests group of the Inbox without an Agenda stands on the Agenda's lines at ${width}`, () =>
@@ -413,7 +413,7 @@ for (const width of [390, 1280])
             range.setEnd(text, 1);
             return range.getBoundingClientRect().left;
           };
-          return [left(sel.group), right(sel.group), left(sel.sign), letter(sel.title), right(sel.button)];
+          return [left(sel.group), right(sel.group), left(sel.sign), letter(sel.title)];
         }, selectors);
       await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
       await page.waitForSelector('[data-place-group="requests"]');
@@ -433,7 +433,7 @@ for (const width of [390, 1280])
         title: '[data-request="A2"] button > span',
         button: '[data-request="A2"] [data-request-open]',
       });
-      const names = ['group left', 'group right', 'sign', 'title letter', 'button end'];
+      const names = ['group left', 'group right', 'sign', 'title letter'];
       expect(
         names.map(
           (name, at) =>
