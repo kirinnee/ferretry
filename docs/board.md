@@ -753,8 +753,10 @@ never the owner on the strength of arriving at loopback: it is governed like any
   that the daemon predates public and private tasks, shows everything, and names `daemon update`.
 
 **On the Board** (Kanban, List, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
-toggle brings the rest back, each private task under its `humanParent` where it has one. On a desktop the toggle sits
-in the filter bar; on a phone it is in the Filters sheet. The choice is remembered **per device** in
+toggle brings the rest back, each private task under its `humanParent` where it has one. Both on a desktop and on a phone the toggle
+is inside the opened Filters (a panel under the toolbar line, a sheet on a phone), first among the fields; while Show private
+is switched on the number on the closed Filters button counts it (one more), so tasks that stand on the board are never
+unexplained (a chosen ferret or activity is counted as its own filter). "No public tasks in this view" and its "Show private tasks" button stay where the board would be. The choice is remembered **per device** in
 `localStorage` (`fy-board-private-v1`); storage that is missing or throws just means the default (off). The URL
 parameter `agents` still overrides it for that view: `agents=1` shows private tasks and `agents=0` hides them, so a
 saved link keeps working. **Show private replaces the old "Ferret tasks" filter**: same switch, same URL parameter,
