@@ -75,6 +75,7 @@ interface Reading {
   readonly box: Box;
   readonly viewportH: number;
   readonly fontPx: number;
+  readonly plain: { readonly image: string; readonly radius: string; readonly shadow: string };
   readonly contrast: number;
 }
 
@@ -106,6 +107,7 @@ const measure = async (tab: Page): Promise<Reading> =>
         row.querySelector('.fy-dock-answer__badge') === null ? null : rect(row.querySelector('.fy-dock-answer__badge')),
       box: rect(document.getElementById('box')),
       viewportH: window.innerHeight,
+      plain: { image: style.backgroundImage, radius: style.borderRadius, shadow: style.boxShadow },
       fontPx: Number.parseFloat(getComputedStyle(first.querySelector('.fy-dock-answer__label') as Element).fontSize),
       contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
     };
@@ -141,6 +143,8 @@ for (const [width, height] of [
       for (const b of m.buttons) expect(b.h).toBeGreaterThanOrEqual(44);
       expect(m.fontPx).toBeGreaterThanOrEqual(15);
       expect(m.contrast).toBeGreaterThanOrEqual(4.5);
+      // PLAIN in Paint too: no brush marks, 12 px corners, no inner shade.
+      expect(m.plain).toEqual({ image: 'none', radius: '12px', shadow: 'none' });
       // "My pick" hangs on the upper edge of the second answer and is whole inside the row.
       expect(m.badge).not.toBeNull();
       expect(m.badge?.t ?? 0).toBeGreaterThanOrEqual(m.row.t);

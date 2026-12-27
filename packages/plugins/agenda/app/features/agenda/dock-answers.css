@@ -47,6 +47,20 @@
   color: var(--accent-fg);
   font-size: 15px;
 }
+/* PLAIN in every look. Paint draws a filled button with brush marks, its own corners and an inner shade, in a rule with 6 class-weights; these have 7
+   (and 9 for the shade, against its 8), so the answers stay the one plain fill, equal parts that LOOK equal. Not while disabled (grey, as every button),
+   and the shade is left alone while :focus-visible or :active: that is the keyboard ring's band and the pressed shadow. */
+.fy-dock-answers
+.kt-btn.fy-dock-answer[data-answer]:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
+  background-image: none;
+  border-radius: 12px;
+}
+.fy-dock-answers
+  .kt-btn.fy-dock-answer[data-answer]:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+    :focus-visible
+  ):not(:active) {
+  box-shadow: none;
+}
 /* No textured edge of the theme on them. */
 .kt-btn.fy-dock-answer::before,
 .kt-btn.fy-dock-answer::after {
