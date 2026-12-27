@@ -160,6 +160,14 @@ it('a label of two lines keeps the one row and grows its buttons alike', async (
   expect(new Set(m.buttons.map(b => Math.round(b.t))).size).toBe(1);
   within(m.buttons[0]?.h ?? 0, m.buttons[1]?.h ?? 0);
   expect(m.buttons[0]?.h ?? 0).toBeGreaterThan(44);
+  // The badge of the picked answer ends above the first line of its words.
+  const words = await tab.evaluate(
+    () =>
+      (
+        document.querySelector('.fy-dock-answer:has(.fy-dock-answer__badge) .fy-dock-answer__label') as Element
+      ).getBoundingClientRect().top,
+  );
+  expect(m.badge?.b ?? 0).toBeLessThanOrEqual(words);
   within(m.buttons[0]?.l ?? 0, m.box.l);
   within(m.buttons.at(-1)?.r ?? 0, m.box.r);
   await photo(tab, 'dock-twoline-390');
