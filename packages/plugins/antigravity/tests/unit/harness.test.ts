@@ -551,7 +551,7 @@ describe('Antigravity on one machine sign-in', () => {
     expect(run.acp).toEqual({
       mcpServers: [],
       resume: 'session/resume',
-      // Tried for real with held pipes: the one harness whose agent may outlive the daemon.
+      // The one harness whose agent may outlive the daemon (its real try is still to be done).
       runsOn: true,
       permissions: 'allow-once',
       config: { model: 'gemini-3.8-flash', thought_level: 'high' },
