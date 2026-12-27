@@ -197,11 +197,8 @@ describe('ProjectDetailPage', () => {
     expect(window.location.search).toBe('?tab=files');
     expect(sections()).toEqual(['Files']);
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
-    expect(
-      must(mounted.container.querySelector('[data-project-files-ferret="f-1"] a'), 'the ferret link').getAttribute(
-        'href',
-      ),
-    ).toBe('/d/workstation/ferrets/f-1/chat');
+    // A file opens in this same tab, so the tab names no ferret.
+    expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
     await mounted.unmount();
   });
 

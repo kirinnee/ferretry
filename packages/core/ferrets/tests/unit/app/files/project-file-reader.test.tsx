@@ -80,7 +80,7 @@ describe('ferrets.file-reader (a project file, drawn with the ferret file viewer
     );
     await settled(view, c => (c.textContent ?? '').includes('two'), 'the text');
     expect(view.container.querySelector('[data-ask-slot]')).not.toBeNull();
-    expect(about?.()).toEqual({ path: 'src/a.ts', text: 'two\nthree', selection: { line: 2, endLine: 3 } });
+    expect(about?.() as unknown).toEqual({ path: 'src/a.ts', text: 'two\nthree', selection: { line: 2, endLine: 3 } });
     await view.unmount();
   });
 });

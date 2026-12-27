@@ -80,7 +80,7 @@ describe('putting the words in a ferret’s message box', () => {
         daemonId,
         ferretId,
         draft: () => draft,
-        replaceDraft: next => void into.push(next),
+        replaceDraft: (next: string) => void into.push(next),
       } as never);
     const off = [
       target('fake', 'f-1', 'my note', drafts),
@@ -99,7 +99,7 @@ describe('putting the words in a ferret’s message box', () => {
       daemonId: 'fake',
       ferretId: 'f-9',
       draft: () => '  ',
-      replaceDraft: next => void drafts.push(next),
+      replaceDraft: (next: string) => void drafts.push(next),
     } as never);
     putWordsInBox('fake', 'f-9', WORDS);
     expect(drafts).toEqual([WORDS]);
