@@ -43,7 +43,7 @@ export const heldTabs = ({
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-const ago = (age: number): string => {
+export const ago = (age: number): string => {
   if (age < HOUR) return `${Math.max(1, Math.floor(age / 60_000))} min ago`;
   return age < DAY ? `${Math.floor(age / HOUR)} h ago` : `${Math.floor(age / DAY)} d ago`;
 };
@@ -80,3 +80,9 @@ export const openCursor = (agendas: readonly AgendaSummaryRead[], topic: string)
       (lowest, agenda) => (lowest === undefined || numberOf(agenda.id) < numberOf(lowest.id) ? agenda : lowest),
       undefined,
     )?.id;
+
+/** "Changed 12 min ago": when a topic last changed. Empty when it does not parse. */
+export const changedAgo = (at: string, now: number): string => {
+  const changed = Date.parse(at);
+  return Number.isNaN(changed) ? '' : `Changed ${ago(Math.max(0, now - changed))}`;
+};
