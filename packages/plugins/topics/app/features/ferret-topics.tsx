@@ -11,6 +11,7 @@ import { readOverview } from '../lib/topic-cards.ts';
 import { readEarlierTopicsOf, type TopicRow } from '../lib/topic-list.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button, useLiveRead } from '../shell.ts';
+import { ClosingStatus, useTopicClosing } from './topic-closing.tsx';
 import { TopicCardList } from './topic-cards.tsx';
 import { TopicPage } from './topic-page.tsx';
 import { TopicRows } from './topic-rows.tsx';
@@ -37,6 +38,7 @@ const CUT = 'This machine has more topics than were looked through, so one may b
 
 export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps) {
   const { state, reload } = useLiveRead(runtime.client, ferret, readOverview, AsksChangedV2);
+  const closing = useTopicClosing(runtime, reload);
   const earlier = useLiveRead(runtime.client, ferret, readEarlierTopicsOf, AsksChangedV2).state;
   // What the reader picked: a topic (and its tab, as `?tab=` writes it), or the list. Nothing yet: the one open topic, or the list.
   const [picked, setPicked] = useState<Picked | undefined>(() => pickedOf(asked));
@@ -93,10 +95,11 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
           No topic is open. A topic holds what is wanted and what is known of work that goes on for days.
         </p>
       ) : shown.kind === 'cards' ? (
-        <TopicCardList cards={shown.cards.cards} now={now} onOpen={open} />
+        <TopicCardList cards={shown.cards.cards} now={now} onClose={closing.close} onOpen={open} />
       ) : (
         <TopicRows now={now} onOpen={open} rows={shown.list.rows} />
       )}
+      <ClosingStatus line={closing.line} />
       {earlier.kind === 'failed' ? <p className="fy-topic__muted">The earlier topics could not be read.</p> : null}
       <EarlierTopics now={now} onOpen={open} rows={past} />
       {cut ? <p className="fy-topic__muted">{CUT}</p> : null}

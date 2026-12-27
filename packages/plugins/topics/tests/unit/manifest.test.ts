@@ -48,14 +48,16 @@ describe('the Topics manifest', () => {
   test('has one tab beside a ferret’s chat', () => {
     expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
   });
-  test('needs Asks and Ferrets and declares the nine topic verbs', () => {
+  test('needs Asks and Ferrets and declares the eleven topic verbs', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks', 'ferrets']);
     expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
       'topic autonomy <id> <value>',
+      'topic close <id>',
       'topic items <id>',
       'topic ls',
       'topic mode',
       'topic new',
+      'topic open <id>',
       'topic pin <id> <text>',
       'topic put <id>',
       'topic show <id>',
@@ -67,6 +69,8 @@ describe('the Topics manifest', () => {
       'PATCH /v1/ferrets/:ferretId/topics-mode',
       'POST /v1/topics',
       'PUT /v1/topics/:id',
+      'POST /v1/topics/:id/close',
+      'POST /v1/topics/:id/open',
     ]);
     for (const route of manifest.actions.routes)
       if (route.capability !== undefined)

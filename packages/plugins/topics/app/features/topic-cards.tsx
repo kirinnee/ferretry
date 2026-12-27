@@ -5,6 +5,7 @@
  * Tokens only; the order (waiting first) is the daemon's.
  */
 import { type TopicCard, topicReference } from '@ferretry/core-asks/contract/v2';
+import { useState } from 'react';
 import { decisionWords, waitingWords } from '../lib/topic-cards.ts';
 import { changedAgo } from '../lib/topic-model.ts';
 import { TopicMark } from '../shell.ts';
@@ -14,6 +15,7 @@ export function TopicCardList({
   onOpen,
   now,
   leadName,
+  onClose,
 }: {
   readonly cards: readonly TopicCard[];
   readonly onOpen: (topic: string) => void;
@@ -21,7 +23,11 @@ export function TopicCardList({
   readonly now?: number | undefined;
   /** The ferret's name for a lead id; absent (the side panel) = no name on the card. */
   readonly leadName?: ((id: string) => string | undefined) | undefined;
+  /** The press on "Close topic" in a card's "..."; absent = the card has no "...". */
+  readonly onClose?: ((card: TopicCard) => void) | undefined;
 }) {
+  // The card whose small menu is open: one at a time.
+  const [menu, setMenu] = useState<string | null>(null);
   return (
     <ul className="fy-topic-cards">
       {cards.map(card => {
@@ -31,7 +37,11 @@ export function TopicCardList({
           each => each !== undefined && each !== '',
         );
         return (
-          <li key={card.id}>
+          <li
+            className="fy-topic-card__item"
+            key={card.id}
+            onKeyDown={event => (event.key === 'Escape' ? setMenu(null) : undefined)}
+          >
             <button
               className="fy-topic-card"
               data-topic-card={card.id}
@@ -60,6 +70,37 @@ export function TopicCardList({
                 ))}
               </span>
             </button>
+            {onClose === undefined ? null : (
+              <>
+                <button
+                  aria-expanded={menu === card.id}
+                  aria-haspopup="menu"
+                  aria-label={`More for ${card.title}`}
+                  className="fy-topic-card__more"
+                  data-topic-more={card.id}
+                  onClick={() => setMenu(open => (open === card.id ? null : card.id))}
+                  type="button"
+                >
+                  …
+                </button>
+                {menu === card.id ? (
+                  <div className="fy-topic-card__menu" role="menu">
+                    <button
+                      className="fy-topic-card__menu-item"
+                      data-topic-close={card.id}
+                      onClick={() => {
+                        setMenu(null);
+                        onClose(card);
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      Close topic
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
           </li>
         );
       })}
