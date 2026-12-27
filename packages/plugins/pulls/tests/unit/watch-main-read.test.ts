@@ -78,6 +78,17 @@ describe('readMain: the two check reads are made only when they can have moved',
     expect(again.paths.length).toBe(1);
   });
 
+  test('a main that is RED while other jobs go on is held to once a minute too', async () => {
+    const red = { ...held, ci: 'failing' as const, checksAt: '2026-12-26T20:10:00.000Z' };
+    const moved = { held: red, runsNow: [run(1, 'running')], heldRuns: [run(1, 'failing')], slowDue: false };
+    const soon = reader();
+    await readMain(soon.github, scope, 'main', '2026-12-26T20:10:30.000Z', moved);
+    expect(soon.paths.length).toBe(1);
+    const later = reader();
+    await readMain(later.github, scope, 'main', '2026-12-26T20:11:05.000Z', moved);
+    expect(later.paths.length).toBe(3);
+  });
+
   test('its runs moved, the five-minute check is due, or the held word was still running: the checks are read', async () => {
     for (const look of [
       { held, runsNow: [run(1, 'failing')], heldRuns: [run(1, 'passing')], slowDue: false },

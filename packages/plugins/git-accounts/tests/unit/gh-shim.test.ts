@@ -132,7 +132,7 @@ describe('fy gh -- <args>', () => {
   });
 
   test('a body from a file outside the ferret’s own folders is neither read nor sent', async () => {
-    const run = cli({ exitCode: 0, stdout: '', stderr: '' });
+    const run = cli({ exitCode: 0, stdout: '', stderr: '' }, { read: { HOME: '/home/me' } });
     const code = await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', '/home/me/.ssh/id_ed25519']));
     expect(code).toBe(2);
     expect(run.read()).toBe(false);
@@ -141,9 +141,26 @@ describe('fy gh -- <args>', () => {
   });
 
   test('one of its own is sent as the text it holds', async () => {
-    const run = cli({ exitCode: 0, stdout: '', stderr: '' }, { texts: { '/work/app/notes.md': 'Apples\n' } });
-    expect(await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', 'notes.md']))).toBe(0);
-    expect(run.calls[0]?.body).toMatchObject({ argv: ['pr', 'comment', '1', '--body=Apples\n'] });
+    const sent = async (home: string, name = 'notes.md') => {
+      const run = cli(
+        { exitCode: 0, stdout: '', stderr: '' },
+        { exists: ['/work/app/.git'], texts: { '/work/app/notes.md': 'Apples\n' }, read: { HOME: home } },
+      );
+      return [
+        await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', name])),
+        run.calls[0]?.body,
+        run.err.join(''),
+      ];
+    };
+    expect(await sent('/home/ferret')).toMatchObject([0, { argv: ['pr', 'comment', '1', '--body=Apples\n'] }, '']);
+    // The shell's own HOME is what is asked: a checkout that is the home folder is none.
+    expect(await sent('/work/app')).toMatchObject([
+      2,
+      undefined,
+      expect.stringContaining('no file of this repository'),
+    ]);
+    // Not known: no file at all is sent, and the ferret is told why.
+    expect(await sent('')).toMatchObject([2, undefined, expect.stringContaining('HOME is not set here')]);
   });
 
   test('a refusal is a sentence on stderr and exit 1; a run ended by a signal exits 124', async () => {

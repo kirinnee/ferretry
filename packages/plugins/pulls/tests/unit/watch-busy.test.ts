@@ -131,6 +131,7 @@ describe('watch: a busy hour', () => {
     process.stderr.write(`BUSY-HOUR charged=${charged} asked=${asked} hotLooks=${hotLooks}\n`);
     expect(hotLooks).toBeGreaterThan(100);
     // The numbers are the point (they go to the readers, printed above); the target of 2,000 is what the pacer slows at.
-    expect(charged).toBeGreaterThan(0);
+    expect(charged).toBeLessThan(2200);
+    expect(hotLooks).toBeGreaterThan(170);
   });
 });

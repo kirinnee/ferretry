@@ -10,9 +10,9 @@
 import { type CliContext, endpointsClient, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { GitGhEndpoints } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
-import { isOwnFile } from './adapters/own-file.ts';
-import { isRegularFile } from './adapters/regular-file.ts';
-import { MAX_CLIMB, withFileTexts } from './gh-text.ts';
+import { isLink, isRegularFile, liesIn } from './adapters/regular-file.ts';
+import { withFileTexts } from './gh-text.ts';
+import { MAX_CLIMB, ownFile } from './own-file.ts';
 
 const OK = 0;
 const FAILED = 1;
@@ -85,10 +85,12 @@ const MAX_GIT_TEXT = 4096;
  */
 export interface GhPorts {
   readonly isRegularFile: (path: string) => Promise<boolean>;
-  readonly isOwnFile: (path: string, cwd: string) => Promise<boolean>;
+  /** Whether a path itself is a link: the text of a file that one leads to is not sent. */
+  readonly isLink: (path: string) => Promise<boolean>;
+  readonly liesIn: (path: string, folder: string) => Promise<boolean>;
 }
 
-const REAL_PORTS: GhPorts = { isRegularFile, isOwnFile };
+const REAL_PORTS: GhPorts = { isRegularFile, isLink, liesIn };
 
 /** `path` read as text (at most {@link MAX_GIT_TEXT} bytes), or `''` when it is not a regular file or cannot be read. */
 const gitText = async (
@@ -160,8 +162,19 @@ export function ghVerbs(
         io.err("Ferretry's gh could not tell which folder you are in, so it cannot choose an account.\n");
         return FAILED;
       }
+      const shell = context.readEnvironment?.(['HOME', 'TMPDIR']) ?? {};
+      const home = nonEmpty(shell['HOME']);
       const texts = await withFileTexts(typedArgv, cwd, {
-        isOwnFile: async path => await ports.isOwnFile(path, cwd),
+        ownFile:
+          home === undefined
+            ? undefined
+            : async path =>
+                await ownFile(path, cwd, {
+                  ...ports,
+                  exists: async at => (await context.exists?.(at)) ?? false,
+                  home,
+                  temp: nonEmpty(shell['TMPDIR']),
+                }),
         readText: async (path, limit) => {
           if (context.readText === undefined) throw new Error('no reader');
           return await context.readText(path, limit);
