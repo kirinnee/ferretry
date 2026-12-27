@@ -592,6 +592,19 @@ describe('the runtime tiles', () => {
     expect(seen.value).toBe('claude-a');
   });
 
+  it('counts the runtime a kept form comes back with as the person’s pick: spent meanwhile, it is left empty, not moved', async () => {
+    const kept = { start: 'codex-c', preferred: 'codex-c' };
+    const { seen, again } = await draw(
+      storeOf(...ROSTER),
+      [{ agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }],
+      kept,
+    );
+    expect(seen.value, 'not the first usable one').toBe('');
+    expect(seen.chosen).toBeNull();
+    await again([], { preferred: 'codex-c' });
+    expect(seen.value, 'taken back when it can start again').toBe('codex-c');
+  });
+
   it('counts a runtime a Launch button named as the person’s pick: it is not moved when it runs out', async () => {
     const { view, seen, again } = await draw(storeOf(...ROSTER), [], { preferred: 'codex-c' });
     expect(seen.value, 'filled in from the hint').toBe('codex-c');

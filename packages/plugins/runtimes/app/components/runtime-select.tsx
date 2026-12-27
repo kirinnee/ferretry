@@ -291,7 +291,8 @@ export function RuntimeSelect({
   const ready = !tiles || usageSettled;
   // The runtime the PERSON chose (a tile pressed or an arrow). It is never moved to another login for them: while it cannot be
   // chosen the draft is emptied instead, so Start says "Choose a runtime first", and it is taken back when it can be again.
-  const person = useRef<string | null>(null);
+  // A draft that opens on the very runtime it prefers was chosen before (a kept form after a reload): it is the person's too.
+  const person = useRef<string | null>(value !== '' && value === preferred ? value : null);
   const choose = (wrapper: string): void => {
     person.current = wrapper;
     onValueChange(wrapper);
