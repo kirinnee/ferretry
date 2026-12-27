@@ -133,8 +133,13 @@ export interface SignInRun {
    * Types this step's values and submits: from what the owner already gave when it fits exactly, else after asking. The same
    * step seen again means the site refused the value: it is let go and asked anew, never typed twice. `over`: the sign-in
    * ended (Stop, the time, the ferret): nothing was typed and nothing more may be done on the tab.
+   *
+   * THE OWNER MAY TAKE MINUTES and the page may change meanwhile, so the caller keeps reading while it waits here. `moved`: the
+   * page no longer shows this step, or a later call of this run took its place; nothing was typed, what the owner already gave
+   * is still held, and the caller reads the page again. A later {@link step}, {@link person}, {@link yours} or {@link end}
+   * always takes the place of one that waits. `moved` is never the site refusing a value.
    */
-  step(at: SignInPageStep): Promise<'typed' | 'over'>;
+  step(at: SignInPageStep): Promise<'typed' | 'moved' | 'over'>;
   /** The tab is at something only a person can do. Nothing is typed; the card says it. */
   person(at: SignInPersonStep): Promise<'noted' | 'over'>;
   /**
