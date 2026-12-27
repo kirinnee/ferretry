@@ -78,7 +78,7 @@ export function FolderPicker({
           // The daemon reads it and decides what may be opened, exactly as for Enter; the page only asks. The explorer opens
           // the folder itself, and only if the answer is still wanted.
           const read = await listFolder(client, typed, showHidden);
-          return { ok: true, path: read.path };
+          return read.broad === true ? { ok: true, path: read.path, broad: true } : { ok: true, path: read.path };
         } catch (cause) {
           return { ok: false, sentence: reasonOf(cause) };
         }

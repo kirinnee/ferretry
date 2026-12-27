@@ -664,6 +664,40 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('a typed broad folder (the whole home) opens and stays with its warning; the second press goes on', async () => {
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: (call: Call) => ({ ...listingFor(call), ...(call.query?.path === '~' ? { broad: true } : {}) }),
+      },
+      path => chosen.push(path),
+    );
+    await toText(mounted);
+    await type(mounted, '~');
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen).toEqual([]);
+    expect(mounted.container.querySelector('[data-explorer-broad]')).not.toBeNull();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen.length).toBe(1);
+    await mounted.unmount();
+  });
+
+  it('words typed while a folder is still read stay when it arrives', async () => {
+    const slow = slowFor(new Set(['/home/k/work']));
+    const mounted = await open([], slow.extra);
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await toText(mounted);
+    await type(mounted, '~/other');
+    await interact(async () => slow.release());
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'the folder');
+    expect(pathInput(mounted).value).toBe('~/other');
+    await mounted.unmount();
+  });
+
   it('a late answer does nothing: another folder opened, typing on, Back or Escape while it was read', async () => {
     for (const change of ['open', 'type', 'back', 'escape'] as const) {
       const slow = slowFor(new Set(['~/work']));

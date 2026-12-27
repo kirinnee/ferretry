@@ -51,6 +51,8 @@ export interface FolderBarProps {
   readonly up: string | null;
   readonly onOpen: (path: string) => void;
   /** Opens a typed path the way a choosing press does and answers how it went: the bar closes its field only on `went`. */
+  /** A folder is being read right now: words typed meanwhile belong to the folder that arrives. */
+  readonly reading?: boolean;
   readonly onGo: (typed: string) => Promise<'went' | 'refused' | 'stale'>;
   /** Escape: the field goes back to `current`, and a refusal is cleared by the caller. */
   readonly onRestore: () => void;
@@ -62,7 +64,17 @@ export const BAR_HEIGHT = 'h-[max(36px,var(--target-floor,0px))]';
 const INNER_BUTTON =
   'inline-flex h-full shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-focus aspect-square';
 
-export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestore, onTypedChange }: FolderBarProps) {
+export function FolderBar({
+  crumbs,
+  current,
+  refusal,
+  up,
+  reading = false,
+  onOpen,
+  onGo,
+  onRestore,
+  onTypedChange,
+}: FolderBarProps) {
   const errorId = useId();
   const field = useRef<HTMLInputElement>(null);
   const foldRef = useRef<HTMLButtonElement>(null);
@@ -76,14 +88,21 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
   const navRef = useRef<HTMLElement>(null);
   const prevNatural = useRef(0);
   const [compact, setCompact] = useState(false);
+  // Typing that began while a folder was still being read keeps its changed words when that folder arrives.
+  const typedWhileReading = useRef(false);
   if (seen !== current) {
     setSeen(current);
-    setEdit(null);
-    setTyping(false);
+    const keep = typing && typedWhileReading.current && edit !== null && normaliseTyped(edit) !== normaliseTyped(seen);
+    if (!keep) {
+      setEdit(null);
+      setTyping(false);
+    }
     setCompact(false);
   }
   const text = edit ?? current;
   typingRef.current = typing;
+  const readingRef = useRef(false);
+  readingRef.current = reading;
   const { folded, tail } = foldCrumbs(crumbs, compact);
   // The whole path is readable without typing: a title on the bar and on every crumb says the path up to it, the way the field spells it.
   const shown = (path: string): string => spellPath(crumbs, path);
@@ -115,6 +134,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
       event.preventDefault();
       // Already typing: the key changes nothing (the words and the selection stay as they are).
       if (typingRef.current) return;
+      typedWhileReading.current = readingRef.current;
       setEdit(current);
       setTyping(true);
     };
@@ -167,6 +187,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     } else stopTyping();
   };
   const startTyping = (): void => {
+    typedWhileReading.current = reading;
     setEdit(current);
     setTyping(true);
   };

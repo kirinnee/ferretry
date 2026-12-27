@@ -98,6 +98,17 @@ export function FolderExplorer(props: FolderExplorerProps) {
   const reading = useRef(false);
   const latchedUntil = useRef(0);
   const [committing, setCommitting] = useState(false);
+  // The press is held back at once, but the button only shows its wait mark after 300 ms: a fast read changes nothing to the eye.
+  const [showWait, setShowWait] = useState(false);
+  const waiting = committing || loading;
+  useEffect(() => {
+    if (!waiting) {
+      setShowWait(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowWait(true), 300);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   const { onResolveTyped, commitRef, onCommitBusyChange } = props;
   const openPath = listing?.path ?? null;
   const openSpelled = listing === null ? '' : displayPath(listing);
@@ -148,6 +159,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
         }
         setCommitRefusal(null);
         if (typed !== null) onOpen(answer.path);
+        // A broad root (the whole home) is opened and STAYS with its warning; the next press goes on.
+        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false) return stale;
         if (mode === 'choose') latchedUntil.current = Date.now() + 700;
         return answer;
       } finally {
@@ -155,7 +168,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
         setCommitting(false);
       }
     },
-    [openPath, openSpelled, onResolveTyped, onOpen, loading],
+    // biome-ignore lint/correctness/useExhaustiveDependencies: props.warnBroad is read at the press
+    [openPath, openSpelled, onResolveTyped, onOpen, loading, props.warnBroad],
   );
   const commit = useCallback((): Promise<CommitResult> => run(pending, 'choose'), [run, pending]);
   const go = useCallback(
@@ -247,6 +261,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
           refusal={pathRefusal}
           up={up}
           onOpen={open}
+          reading={loading}
           onGo={go}
           onTypedChange={onTypedChange}
           onRestore={changedMind}
@@ -347,7 +362,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
             type="button"
             variant="primary"
             className="min-h-[44px] max-sm:w-full"
-            busy={committing || loading}
+            busy={showWait}
             aria-label={`${props.chooseLabel ?? 'Use this folder'}, ${listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}`}
             onClick={() => {
               void commit().then(answer => {

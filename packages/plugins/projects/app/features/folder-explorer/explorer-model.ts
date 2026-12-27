@@ -77,7 +77,11 @@ export const normaliseTyped = (typed: string): string => {
 
 /** What a press that must first open a typed path answers: the folder that was opened, or the daemon's sentence. */
 export type CommitResult =
-  | { readonly ok: true; readonly path: string }
+  | {
+      readonly ok: true;
+      readonly path: string /** The folder read is a broad root: it opens and stays with its warning. */;
+      readonly broad?: true;
+    }
   /** `stale`: the answer came late (another folder was opened, the person typed on or went back, a press was already under way) and must do nothing. */
   | { readonly ok: false; readonly sentence: string; readonly stale?: true };
 
