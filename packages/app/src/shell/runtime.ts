@@ -55,6 +55,7 @@ import {
   registeredNavShortcuts,
   registeredDeviceViews,
   registeredIndicators,
+  registeredIntroducers,
   registeredForgets,
   registeredRefuseds,
   registeredFragments,
@@ -254,6 +255,7 @@ export class ShellRuntime {
   readonly #devicePanels: Readonly<Record<DevicePanelSlot, ReadonlyMap<string, RegisteredDevicePanel>>>;
   readonly #navBadges: readonly RegisteredNavBadge[];
   readonly #refuseds: ReturnType<typeof registeredRefuseds>;
+  readonly #introducers: ReturnType<typeof registeredIntroducers>;
   readonly #links: ReturnType<typeof registeredLinkProvider>;
   readonly #addressBrowser: AddressBrowser | undefined;
   readonly #listeners = new Set<() => void>();
@@ -366,6 +368,7 @@ export class ShellRuntime {
       }
     });
     this.#refuseds = registeredRefuseds(options.surfaces);
+    this.#introducers = registeredIntroducers(options.surfaces);
     this.daemons.registerCache({ clearDaemon: daemon => this.#drop(daemon) });
     this.daemons.subscribe(() => this.#changed());
   }
@@ -1032,6 +1035,16 @@ export class ShellRuntime {
       handler.subscribe(() => this.#grants.refreshLocked());
     }
     this.#connections.set(paired.daemon, { kind: 'connected', client, transport });
+    // Before the first read is sent: it may travel a carrier that has to be asked for, and it is what decides which views are drawn.
+    for (const { plugin, introducer } of this.#introducers) {
+      const own = this.#clientFor(paired.daemon, plugin, 'background');
+      if (own === undefined) continue;
+      try {
+        introducer({ daemon: paired.daemon, client: own });
+      } catch {
+        // the carriers that need no introduction still reach the machine
+      }
+    }
     this.#changed();
     await client.start();
   }
