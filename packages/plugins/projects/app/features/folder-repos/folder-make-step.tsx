@@ -117,15 +117,13 @@ export function FolderMakeStep({
       <StepPageFrame
         title="The project is made"
         progress={progress}
-        next={{ label: 'Try again', disabled: !ready && busy, onClick: press }}
+        next={{ label: 'Try again', disabled: busy, onClick: press }}
+        quiet={{ label: 'Go on without', disabled: busy, onClick: onSkipLink }}
       >
         <div className="grid max-w-[660px] gap-md" data-create-step="make" data-link-failed="">
           <p className="m-0 text-ui text-danger" role="alert">
             {who === undefined ? 'The account' : `@${who}`} could not be linked: {linkProblem}
           </p>
-          <button type="button" className={QUIET_ACT} disabled={busy} onClick={onSkipLink}>
-            Go on without
-          </button>
         </div>
       </StepPageFrame>
     );
