@@ -1825,3 +1825,24 @@ describe('install.sh on an UPDATE asks as it always did', () => {
     expect(result.out).not.toContain('Install ');
   });
 });
+
+describe('install.sh driven by update.sh (FY_UPDATE_KEEPS_PROGRAMS=1) does not need tmux', () => {
+  const noTmux = { tmux: null, git: null } as const;
+
+  test('a missing tmux asks nothing, stops nothing, and the end says what to do', async () => {
+    const result = await runUpdate({
+      stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      env: { FY_UPDATE_KEEPS_PROGRAMS: '1' },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('Install tmux now?');
+    expect(result.calls.filter(call => call.includes('apt-get') || call.startsWith('sudo'))).toEqual([]);
+    expect(result.out).toContain('tmux is missing, and no ferret can start without it');
+  });
+
+  test('a tmux older than 3.2 does not stop it either: it is said, and the update goes on', async () => {
+    const result = await runUpdate({ stubs: { tmux: 'echo "tmux 3.0a"' }, env: { FY_UPDATE_KEEPS_PROGRAMS: '1' } });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('tmux 3.0a is too old');
+  });
+});
