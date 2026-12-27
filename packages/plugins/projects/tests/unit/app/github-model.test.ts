@@ -4,6 +4,7 @@ import {
   chosenAccount,
   hasGithubRepos,
   isChange,
+  keyNoticeLine,
   pushLine,
 } from '../../../app/features/project-setup/github-model.ts';
 
@@ -59,5 +60,16 @@ describe('what the press writes', () => {
 describe('the words', () => {
   it('says plainly who ferrets push as', () => {
     expect(pushLine('octocat')).toBe('Ferrets here push as @octocat.');
+  });
+});
+
+describe('the key sentence before the press', () => {
+  it('New project says the key belongs to the account and that skipping adds none; settings has no skip half', () => {
+    expect(keyNoticeLine('anna', true)).toBe(
+      "This adds a key to @anna at GitHub, used only by this project's ferrets. Skipping adds none.",
+    );
+    expect(keyNoticeLine('anna', false)).toBe(
+      "This adds a key to @anna at GitHub, used only by this project's ferrets.",
+    );
   });
 });
