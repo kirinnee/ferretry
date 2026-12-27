@@ -6,6 +6,7 @@ import { milliseconds } from '@ferretry/std';
 import {
   InputAnswersCursorFile,
   InputPhoneApprovals,
+  InputsChanged,
   InputSavedLogins,
   InputSecureCopies,
   type InputTargetAdapter,
@@ -123,7 +124,7 @@ const INPUT_SOURCE: AskSourceV2 = { apply: refuseAnswer };
 
 /** The part of `build(ctx)` the input bridge reads. */
 export interface InputsContext {
-  readonly kernel: Pick<KernelPorts, 'clock' | 'state' | 'jobs' | 'identity' | 'log'>;
+  readonly kernel: Pick<KernelPorts, 'clock' | 'state' | 'jobs' | 'identity' | 'log' | 'events'>;
   readonly needs: { readonly asks: AsksApiV2; readonly gate: Pick<GateApi, 'audit'> };
   readonly hooks: Pick<HookInvoker, 'provider'>;
 }
@@ -196,6 +197,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
   const agenda = new InputAsksAdapter(ctx.needs.asks, journal);
   const acts = new HeardActs(observer, () => service.openSessions());
   const service: InputRequestService = new InputRequestService({
+    changed: () => ctx.kernel.events.publish(InputsChanged, {}),
     observer: acts.view(observer),
     scripts,
     identities,
