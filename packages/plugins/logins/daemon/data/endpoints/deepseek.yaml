@@ -22,6 +22,11 @@ codex:
     baseUrl: https://api.deepseek.com/
     keyVariable: DEEPSEEK_API_KEY
     model: deepseek-flash
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    DEEPSEEK_API_KEY:
+      secretName: DEEPSEEK_API_KEY
 test:
   kind: request
   url: https://api.deepseek.com/models

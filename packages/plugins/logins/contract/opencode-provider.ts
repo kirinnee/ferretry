@@ -54,6 +54,11 @@ const PRESET_NATIVE_KEY: Readonly<Record<string, { readonly variable: string; re
     variable: 'ALIBABA_CODING_PLAN_API_KEY',
     from: ['ALIBABA_CODING_PLAN_API_KEY', 'DASHSCOPE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   },
+  deepseek: { variable: 'DEEPSEEK_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN'] },
+  minimax: { variable: 'MINIMAX_API_KEY', from: ['ANTHROPIC_API_KEY'] },
+  kimi: { variable: 'MOONSHOT_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN', 'KIMI_API_KEY'] },
+  openrouter: { variable: 'OPENROUTER_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN'] },
+  mistral: { variable: 'MISTRAL_API_KEY', from: [] },
 };
 
 /** The fields of a login this module reads (a login file, or the template Runtimes and OpenCode read). */

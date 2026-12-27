@@ -199,12 +199,12 @@ describe('the z.ai preset', () => {
   });
 
   test('a preset without an opencode half makes none, and refuses to be asked for one', () => {
-    const deepseek = builtInPresets().find(entry => entry.id === 'deepseek')!;
+    const litellm = builtInPresets().find(entry => entry.id === 'litellm')!;
     expect(
-      credentialFromPreset(deepseek, { env: presetDefaultEnv(deepseek), opencode: 'with' }).opencode,
+      credentialFromPreset(litellm, { env: presetDefaultEnv(litellm), opencode: 'with' }).opencode,
     ).toBeUndefined();
-    expect(presetLoginRefusal(deepseek, { env: presetDefaultEnv(deepseek), opencode: 'with' })).toBe(
-      'DeepSeek does not drive OpenCode',
+    expect(presetLoginRefusal(litellm, { env: presetDefaultEnv(litellm), opencode: 'with' })).toBe(
+      `${litellm.label} does not drive OpenCode`,
     );
   });
 });
@@ -418,7 +418,7 @@ describe('a login made for a shared-key preset that gives OpenCode no key', () =
     );
     expect(opencodeKeyMissing(shared({ claude: { env: {} } }))).toBe(true);
     // A preset outside the table, or no preset at all, keeps the shared variables it always handed OpenCode.
-    expect(opencodeKeyMissing(shared({ preset: 'deepseek', claude: { env: {} } }))).toBe(false);
+    expect(opencodeKeyMissing(shared({ preset: 'litellm', claude: { env: {} } }))).toBe(false);
     expect(opencodeKeyMissing(shared({ preset: undefined, claude: { env: {} } }))).toBe(false);
   });
 
