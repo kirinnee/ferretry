@@ -11,8 +11,9 @@
   grid-auto-flow: column;
   gap: var(--gap-sm);
   min-width: 0;
-  margin: 0;
-  padding: 0 var(--ask-dock-gutter) 8px; /* 8 px between an answer and the box, so that nobody answers who means Send */
+  /* 8 px between an answer and the box, so that nobody answers who means Send: a MARGIN, outside the part that scrolls when answers stand under each other. */
+  margin: 0 0 8px;
+  padding: 0 var(--ask-dock-gutter);
   border: 0;
 }
 .fy-dock-answers[data-stack] {
