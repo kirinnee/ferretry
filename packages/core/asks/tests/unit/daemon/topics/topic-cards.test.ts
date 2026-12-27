@@ -131,6 +131,14 @@ describe('what waits for the owner, and the decisions', () => {
     const after = (await cards()).cards.find(card => card.id === made.id);
     expect([after?.waiting, after?.decisions]).toEqual([2, 1]);
   });
+  test('an item that only says Got it asks nothing: it is not waiting, and a question of a program on the topic is', async () => {
+    tick += 1;
+    const made = await topic('Told and asked', []);
+    await raise(made.id, 'Read me', 'got-it');
+    expect((await cards()).cards.find(each => each.id === made.id)?.waiting).toBe(0);
+    await raise(made.id, 'Decide me');
+    expect((await cards()).cards.find(each => each.id === made.id)?.waiting).toBe(1);
+  });
   test('a Got it that was read is no decision, and nothing waiting shows 0 (the page draws nothing for it)', async () => {
     tick += 1;
     const made = await topic('Notices', []);

@@ -23,6 +23,8 @@ interface OpenGroupDb {
   readonly topic: number;
   readonly waiting: 'owner' | 'ferret';
   readonly snoozed: number;
+  /** An item that only says "Got it" asks nothing: it is told, never a question (maleigha and castiel, 2026-12-27). */
+  readonly told: number;
   readonly n: number;
   readonly changed_at: string;
 }
@@ -49,11 +51,11 @@ interface LineDb {
  * to the group's columns; SQL only counts.
  */
 const openItems = (now: string): Plan => ({
-  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed,
+  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed, (o.action = 'got-it') AS told,
           count(*) AS n, max(o.updated_at) AS changed_at
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
         WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'
-        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?)`,
+        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), (o.action = 'got-it')`,
   params: [now, now],
 });
 /** The items the OWNER's answer closed, counted by topic: not dismissed, not a Got it, not a notice read. */
@@ -154,7 +156,7 @@ export async function topicCards(
       { state: 'open', waiting: each.waiting, snoozed_until: each.snoozed === 1 ? '9999' : null },
       now,
     );
-    if (turn === 'owner') waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + each.n);
+    if (turn === 'owner' && each.told === 0) waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + each.n);
     note(each.topic, each.changed_at);
   }
   const decisions = new Map(decided.map(each => [each.topic, each.decisions] as const));
