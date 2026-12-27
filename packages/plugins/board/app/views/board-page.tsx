@@ -610,6 +610,7 @@ export function BoardPage({
           closed={closed.model}
           env={env}
           filtered={activeFilterCount(filters) > 0}
+          closedFailed={closed.status === 'error'}
           loading={closed.status === 'loading'}
           model={model}
           onClearFilter={() => setFilters(NO_BOARD_FILTERS)}

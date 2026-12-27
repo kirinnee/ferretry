@@ -1779,3 +1779,9 @@
     flex-wrap: wrap;
   }
 }
+.fy-board-list__note {
+  margin: 0;
+  padding: var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

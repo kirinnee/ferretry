@@ -1,9 +1,9 @@
 /**
  * THE LIST'S GROUPS: every task the page read, once, under the stage it stands in. Pure values in, pure values out.
  *
- * What waits for the owner (the lane the owner tests in) is the first group and never folded by itself. Every other stage
- * follows in the board's own order and an empty one is not drawn. A stage this build does not know stands under "Other",
- * so a task is never dropped for being unfamiliar: the tasks read are the tasks drawn or folded.
+ * What waits for the owner (the lane the owner tests in, or a task with an open question for the owner) is the first group and
+ * never folded by itself. Every other stage follows in the board's own order and an empty one is not drawn. A stage's number is
+ * what it HOLDS (read and still to read), so the tasks read are the tasks drawn or folded and none is left out for being unread.
  */
 
 import { type LaneCategory, WORK_LANES, workLaneName } from '../../contract/index.ts';
@@ -29,6 +29,8 @@ export interface ListGroup {
   /** The group of what waits for the owner: the stage tag is drawn on its rows, and only there. */
   readonly waits: boolean;
   readonly foldedAtStart: boolean;
+  /** Only the group that waits for the owner: an open stage still has a page to read, so a waiting task may be on it, and the number is not the whole. */
+  readonly incomplete: boolean;
   /** How many tasks the stage holds: what was read AND what is still to read, under the same filters. The head says this number. */
   readonly total: number;
   /** The tasks read so far. */
@@ -91,6 +93,10 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
     totals.set(WAITS_FOR_YOU, (totals.get(WAITS_FOR_YOU) ?? 0) + 1);
     totals.set(row.laneId, (totals.get(row.laneId) ?? 0) - 1);
   }
+  // A closed task never waits, so only a page of an open stage can hold one that is not read yet.
+  const moreOpen = models.some(model =>
+    model.groups.some(group => group.lanes.some(lane => lane.more && lane.category !== 'closed')),
+  );
   const order = [WAITS_FOR_YOU, ...stageOrder];
   return order.flatMap(id => {
     const own = byGroup.get(id) ?? [];
@@ -104,6 +110,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
         title: titleOf(id),
         waits: id === WAITS_FOR_YOU,
         foldedAtStart: FOLDED_AT_START.has(id),
+        incomplete: id === WAITS_FOR_YOU && moreOpen,
         total,
         rows: sorted,
         more: mores.get(id) ?? [],

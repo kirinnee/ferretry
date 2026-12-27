@@ -3,13 +3,17 @@
  * moves a task, a press opens the task as it does anywhere on the board.
  *
  * What waits for the owner is the first group and the only one whose rows carry the stage tag (in every other group the
- * group's name already says it). A group's number is the number of its rows, folded ones included. A stage nobody knows
- * stands under "Other", so no task is left out for being unfamiliar. Wide and narrow are one row: its own width decides
+ * group's name already says it). A group's number is what its stage holds, folded rows included; the head of what waits for the
+ * owner says "2+" while an open stage still has a page to read. Wide and narrow are one row: its own width decides
  * (a phone, and the ferret's side panel), by a container query.
  */
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type KeyboardEvent, type ReactElement, useSyncExternalStore } from 'react';
+
+const NOT_ALL_READ = 'There may be more: not all tasks are read yet.';
+/** The sentence when the finished tasks could not be read: Done is then missing, and it says so. */
+const CLOSED_NOT_READ = 'The finished tasks could not be read.';
 
 /** Arrow up and down move the focus from one row link to the next; Enter is the link's own. */
 const moveBetweenRows = (event: KeyboardEvent<HTMLElement>): void => {
@@ -111,6 +115,8 @@ export interface BoardListProps {
   readonly env: BoardTaskEnv;
   /** The closed read has not answered: no task is not yet known to be missing. */
   readonly loading?: boolean;
+  /** The closed read failed: the Done group is then missing, and the list says so in one line. */
+  readonly closedFailed?: boolean;
   /** Which board's folds these are: the pinned project's id, or "all". */
   readonly boardKey: string;
   /** A filter is on: an empty list then says so and offers to clear it. */
@@ -124,6 +130,7 @@ export function BoardList({
   closed,
   env,
   loading = false,
+  closedFailed = false,
   boardKey,
   filtered = false,
   onClearFilter,
@@ -164,6 +171,11 @@ export function BoardList({
     );
   return (
     <div className="fy-board-list" data-board-list="">
+      {closedFailed ? (
+        <p className="fy-board-list__note" role="status">
+          {CLOSED_NOT_READ}
+        </p>
+      ) : null}
       {groups.map(group => {
         const folded = foldedOf(group);
         const Chevron = folded ? ChevronRight : ChevronDown;
@@ -185,7 +197,10 @@ export function BoardList({
               >
                 <Chevron aria-hidden="true" size={14} />
                 <span className="fy-board-list__group-name">{group.title}</span>
-                <span className="fy-board-list__count">{group.total}</span>
+                <span className="fy-board-list__count" title={group.incomplete ? NOT_ALL_READ : undefined}>
+                  {group.incomplete ? `${String(group.total)}+` : group.total}
+                  {group.incomplete ? <span className="sr-only"> or more. {NOT_ALL_READ}</span> : null}
+                </span>
               </button>
             </h2>
             {folded ? null : (

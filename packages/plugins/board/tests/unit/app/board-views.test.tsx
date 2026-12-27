@@ -230,6 +230,43 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(heads(view.container)).toEqual(['Waits for you:1', 'Spec:59']);
   });
 
+  it('Waits for you says "2+" while an open stage has a page to read, with the sentence for who asks; a read-through shows the plain number', async () => {
+    const base = await boardModelOf([boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] })]);
+    const more = {
+      ...base,
+      groups: base.groups.map(group => ({
+        ...group,
+        lanes: group.lanes.map(lane => (lane.id === 'spec' ? { ...lane, total: 60, more: true } : lane)),
+      })),
+    } as BoardModel;
+    view = await mount(list(more));
+    const count = must(view.container.querySelector('[data-group="waits"] .fy-board-list__count'), 'the number');
+    expect(count.firstChild?.textContent).toBe('1+');
+    expect(count.getAttribute('title')).toBe('There may be more: not all tasks are read yet.');
+    expect(count.textContent).toContain('not all tasks are read yet');
+    await view.unmount();
+    view = await mount(list(base));
+    expect(view.container.querySelector('[data-group="waits"] .fy-board-list__count')?.textContent).toBe('1');
+  });
+
+  it('a stage whose tasks all wait, all read, is not drawn; one with a waiting task on a later page shows it after Show more', async () => {
+    const all = await boardModelOf([
+      boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
+      boardTask('F2', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
+      boardTask('F3', { laneId: 'doing', lane: 'doing' }),
+    ]);
+    view = await mount(list(all));
+    expect(heads(view.container)).toEqual(['Waits for you:2', 'Doing:1']);
+  });
+
+  it('says so in one line when the finished tasks could not be read', async () => {
+    const model = await boardModelOf([boardTask('F1', { laneId: 'doing', lane: 'doing' })]);
+    view = await mount(list(model, { closedFailed: true }));
+    expect(view.container.querySelector('.fy-board-list__note')?.textContent).toBe(
+      'The finished tasks could not be read.',
+    );
+  });
+
   it('the stage tag stands only in Waits for you, and a blocked or helper word is the one small word', async () => {
     const model = await boardModelOf([
       boardTask('F1', { laneId: 'proving', lane: 'proving' }),
