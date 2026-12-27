@@ -66,8 +66,8 @@ export interface AskNeedProps {
   readonly note?: ReactNode;
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
   readonly asksNothing?: boolean;
-  /** A program asks: the facts it wrote (command, folder, repository, number) stand INSIDE this card over the buttons, and so does what follows. */
-  readonly facts?: ReactNode;
+  /** A program asks: what follows the answer stands INSIDE this card, before the buttons (its facts stand in the children, after the need's words). */
+  readonly afterInside?: boolean;
 }
 
 /** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */
@@ -132,7 +132,7 @@ export function AskNeed({
   note,
   titled = true,
   asksNothing = false,
-  facts,
+  afterInside = false,
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const confirmField = useId();
@@ -165,8 +165,7 @@ export function AskNeed({
       >
         <NeedFrame card={card}>
           {children}
-          {facts}
-          {facts !== undefined && after !== undefined ? <AfterLine words={after} /> : null}
+          {afterInside && after !== undefined ? <AfterLine words={after} /> : null}
           {owned}
           {said ? (
             <ul className="fy-ask-said" data-ask-said="">
@@ -269,7 +268,7 @@ export function AskNeed({
           )}
         </NeedFrame>
       </section>
-      {after === undefined || facts !== undefined ? null : <AfterLine words={after} />}
+      {after === undefined || afterInside ? null : <AfterLine words={after} />}
     </>
   );
 }

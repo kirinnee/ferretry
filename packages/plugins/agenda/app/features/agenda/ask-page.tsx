@@ -947,6 +947,10 @@ export function AskPage({
       (readyRound.request.match !== undefined || readyRound.request.yes.length > 0));
   /** A PROGRAM asks (not a ferret's own item): a permission, a merge or push question, a sign-in, a Request, a program's item. */
   const program = shown !== undefined && (subject.raisedBy !== 'agent' || allows || readyRound?.request !== undefined);
+  /** "What you wanted" / "The ferret's own idea" are true only of a ferret's own item WITH a page and no Request; anywhere else the card is "What this is about", words as written. */
+  const notWanted =
+    shown !== undefined &&
+    !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
@@ -1547,13 +1551,7 @@ export function AskPage({
               <AskNeed
                 after={itemAnswers ? undefined : after}
                 asksNothing={shown.type === 'notice'}
-                facts={
-                  factsInside ? (
-                    <div className="fy-ask-need__facts" data-ask-part="about">
-                      <WorkProse docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`} text={once.about as string} />
-                    </div>
-                  ) : undefined
-                }
+                afterInside={program}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 asWords={inDock}
@@ -1595,6 +1593,18 @@ export function AskPage({
                     <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
                   </div>
                 )}
+                {/* What the program wrote about what it asks stands right after the need's words, before any form and before every button. */}
+                {factsInside ? (
+                  <div className="fy-ask-need__facts" data-ask-part="about">
+                    <WorkProse
+                      docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+                      text={once.about as string}
+                      {...(descriptionTextTarget(shown.type) === undefined
+                        ? {}
+                        : { postProcessing: descriptionTextTarget(shown.type) })}
+                    />
+                  </div>
+                ) : null}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (
                   <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
@@ -1663,7 +1673,7 @@ export function AskPage({
                     docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
                     label="What this is about"
                     part="about"
-                    program={program}
+                    program={notWanted}
                     // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
                     // an option, an answer or the record of what was approved is drawn exactly as written).
                     postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
