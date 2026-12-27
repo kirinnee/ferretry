@@ -15,8 +15,9 @@ import { Conversation } from './conversation.tsx';
 import { NarrowFrame } from '../diff/use-wide.ts';
 import { FilesTab } from './files-tab.tsx';
 import { localTime } from './format.ts';
-import { PullHeader } from './header.tsx';
+import { PullHeader, PullHeaderCompact } from './header.tsx';
 import { MergeBar } from '../merge/merge-bar.tsx';
+import { canOfferMerge } from '../merge/merge-model.ts';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -88,8 +89,12 @@ function Body({
   changes,
   tab: openTab,
   chat,
+  side,
+  refreshing,
 }: {
   readonly chat?: DaemonFerretScope | undefined;
+  readonly side?: { readonly onBack: () => void; readonly whole: string } | undefined;
+  readonly refreshing: boolean;
   readonly tab: PullTab;
   readonly page: PullPage;
   readonly client: PullsClient;
@@ -101,6 +106,8 @@ function Body({
   const [tab, setTab] = useState<TabId>(openTab);
   const { pull } = page;
   const enqueueSend = useEnqueueSend(daemon);
+  // Beside a chat the merge bar (method, branches, the amber sentences) is behind a press on Merge: its rule is the same bar.
+  const [mergeOpen, setMergeOpen] = useState(false);
   return (
     <ComposeDock
       address={address}
@@ -112,9 +119,41 @@ function Body({
       onChanged={refresh}
       pullUrl={pull.url}
     >
-      <PullHeader pull={pull} />
-      <ReviewButton open={pull.state === 'open'} />
-      <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
+      {side === undefined ? (
+        <>
+          <PullHeader pull={pull} />
+          <ReviewButton open={pull.state === 'open'} />
+          <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
+        </>
+      ) : (
+        <>
+          <PullHeaderCompact
+            actions={
+              <>
+                {canOfferMerge(pull) && (
+                  <button
+                    aria-expanded={mergeOpen}
+                    className="kt-btn kt-btn--sm"
+                    data-merge-toggle=""
+                    onClick={() => setMergeOpen(open => !open)}
+                    type="button"
+                  >
+                    Merge
+                  </button>
+                )}
+                <ReviewButton inline open={pull.state === 'open'} />
+              </>
+            }
+            now={Date.now()}
+            onBack={side.onBack}
+            onRefresh={refresh}
+            refreshing={refreshing}
+            whole={side.whole}
+            pull={pull}
+          />
+          {mergeOpen && <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />}
+        </>
+      )}
       <UnderlineTabs
         current={tab}
         label="Pull request"
@@ -175,24 +214,33 @@ export function PullPageView({
       <div
         className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
       >
-        <div className="flex items-center justify-between gap-md">
-          <button
-            className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
-            type="button"
-            data-pull-back={side === undefined ? 'project' : 'list'}
-            onClick={() => (side === undefined ? onNavigate(projectPagePath(daemon, address.project)) : side.onBack())}
-          >
-            <ArrowLeft size={14} aria-hidden="true" /> {side === undefined ? 'Back to project' : 'Pull requests'}
-          </button>
-          {side !== undefined && (
-            <RouteLink className="text-meta text-muted hover:text-fg" data-pull-whole="" to={side.whole}>
-              Open the whole page
-            </RouteLink>
-          )}
-          <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
-            Refresh
-          </button>
-        </div>
+        {(side === undefined || page === undefined) && (
+          <div className="flex items-center justify-between gap-md">
+            <button
+              className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
+              type="button"
+              data-pull-back={side === undefined ? 'project' : 'list'}
+              onClick={() =>
+                side === undefined ? onNavigate(projectPagePath(daemon, address.project)) : side.onBack()
+              }
+            >
+              <ArrowLeft size={14} aria-hidden="true" /> {side === undefined ? 'Back to project' : 'Pull requests'}
+            </button>
+            {side !== undefined && (
+              <RouteLink className="text-meta text-muted hover:text-fg" data-pull-whole="" to={side.whole}>
+                Open the whole page
+              </RouteLink>
+            )}
+            <button
+              className="kt-btn kt-btn--sm"
+              disabled={reading.status === 'loading'}
+              onClick={refresh}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
+        )}
         {reading.status === 'loading' && <Loading kind="panel" label="Loading this pull request…" />}
         {reading.status === 'failed' && (
           <p className="kt-panel m-0 p-panel text-meta text-warn" data-pull-failed="" role="alert">
@@ -215,6 +263,8 @@ export function PullPageView({
             refresh={refresh}
             tab={tab}
             chat={side?.chat}
+            refreshing={reading.status === 'loading'}
+            side={side === undefined ? undefined : { onBack: side.onBack, whole: side.whole }}
           />
         )}
       </div>

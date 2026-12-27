@@ -1,4 +1,7 @@
-import { Badge, ExternalLink } from '@ferretry/app/ui';
+import { Badge, ExternalLink, RouteLink } from '@ferretry/app/ui';
+import { ArrowLeft, ExternalLink as ExternalIcon, RefreshCw, SquareArrowOutUpRight } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { agoLabel } from '../list/model.ts';
 import type { BadgeTone } from '@ferretry/app/ui';
 import type { CiState, PullDetail } from '../../../contract/index.ts';
 import { VisibleText } from '../diff/visible-text.tsx';
@@ -10,7 +13,7 @@ const MERGE_VERB: Readonly<Record<PullDetail['state'], string>> = {
   merged: 'merged',
 };
 const STATE_TONE: Readonly<Record<PullDetail['state'], BadgeTone>> = { open: 'ok', closed: 'err', merged: 'accent' };
-const CI_TONE: Readonly<Record<CiState, BadgeTone>> = {
+export const CI_TONE: Readonly<Record<CiState, BadgeTone>> = {
   none: 'pend',
   queued: 'pend',
   running: 'warn',
@@ -18,6 +21,84 @@ const CI_TONE: Readonly<Record<CiState, BadgeTone>> = {
   failing: 'err',
   cancelled: 'pend',
 };
+
+/**
+ * The same facts in the Project panel beside a chat, where every line counts: line 1 the way back and the title, line 2
+ * where it is, who and how long ago, line 3 the CI word and what the person may do (`actions`: Merge, Review). The branches,
+ * dates and counts, the review word and "Open on GitHub" are on the whole page. Three small icon buttons with names: Refresh,
+ * Open on GitHub, Open the whole page.
+ */
+export function PullHeaderCompact({
+  pull,
+  now,
+  onBack,
+  onRefresh,
+  refreshing,
+  whole,
+  actions,
+}: {
+  readonly pull: PullDetail;
+  readonly now: number;
+  readonly onBack: () => void;
+  readonly onRefresh: () => void;
+  readonly refreshing: boolean;
+  readonly whole: string;
+  readonly actions: ReactNode;
+}) {
+  const state = pull.draft && pull.state === 'open' ? 'Draft' : pull.state === 'open' ? '' : STATE_WORDS[pull.state];
+  const icon = 'inline-flex size-control items-center justify-center rounded-control text-muted hover:text-fg';
+  return (
+    <header className="grid gap-xs" data-pull-header="" data-pull-compact="">
+      <div className="flex min-w-0 items-start gap-xs">
+        <button
+          aria-label="Back to the pull requests"
+          className={icon}
+          data-pull-back="list"
+          onClick={onBack}
+          title="Back to the pull requests"
+          type="button"
+        >
+          <ArrowLeft aria-hidden="true" size={16} />
+        </button>
+        <h1 className="m-0 min-w-0 flex-1 break-words py-1 text-ui font-semibold leading-snug">
+          <VisibleText text={pull.title} />
+        </h1>
+        <button
+          aria-label="Refresh"
+          className={icon}
+          disabled={refreshing}
+          onClick={onRefresh}
+          title="Refresh"
+          type="button"
+        >
+          <RefreshCw aria-hidden="true" size={16} />
+        </button>
+        <ExternalLink aria-label="Open on GitHub" className={icon} href={pull.url} title="Open on GitHub">
+          <ExternalIcon aria-hidden="true" size={16} />
+        </ExternalLink>
+        <RouteLink
+          aria-label="Open the whole page"
+          className={icon}
+          data-pull-whole=""
+          title="Open the whole page"
+          to={whole}
+        >
+          <SquareArrowOutUpRight aria-hidden="true" size={16} />
+        </RouteLink>
+      </div>
+      <p className="m-0 text-meta text-muted" data-pull-where="">
+        {pull.repo.name} · #{pull.number} · <bdi>{pull.author.login}</bdi> · {agoLabel(now, pull.updatedAt)}
+        {state === '' ? '' : ` · ${state}`}
+      </p>
+      <div className="flex flex-wrap items-center gap-xs">
+        <Badge data-pull-ci={pull.ci} tone={CI_TONE[pull.ci]}>
+          {CI_WORDS[pull.ci]}
+        </Badge>
+        <span className="ml-auto flex items-center gap-xs">{actions}</span>
+      </div>
+    </header>
+  );
+}
 
 /** The title, the state in words, who and when, the branches, and one line each for review and CI. */
 export function PullHeader({ pull }: { readonly pull: PullDetail }) {
