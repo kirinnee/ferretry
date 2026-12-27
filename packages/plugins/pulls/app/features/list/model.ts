@@ -51,7 +51,7 @@ export const EVENT_ORDER: readonly WatchEvent[] = WATCH_EVENTS;
  * A RED CHECK: one of the owner's own open PRs whose CI is failing. The one rule behind the "Failing" filter, its chip count
  * and the project page's red count, so the number the strip says is the list its link opens.
  */
-export const isRed = (pull: WatchedPull): boolean => pull.mine && pull.ci === 'failing';
+const isRed = (pull: WatchedPull): boolean => pull.mine && pull.ci === 'failing';
 
 const keeps = (filter: Filter, pull: WatchedPull): boolean =>
   filter === 'all' ? true : filter === 'mine' ? pull.mine : filter === 'failing' ? isRed(pull) : pull.requestedMe;

@@ -25,13 +25,13 @@ import {
   checksReading,
   ciTab,
   readCiScope,
-  redChecks,
   repoName,
   rowWord,
   runningMinutes,
   withCiScope,
 } from './project-ci-model.ts';
 import { projectPagePath } from '../../lib/paths.ts';
+import { needsOf, openTotal } from '../overview/overview-model.ts';
 import { useStoredOverview } from './use-stored-overview.ts';
 
 interface Props {
@@ -360,7 +360,11 @@ function CommitRow({
   );
 }
 
-/** Draws nothing; says which of four it is (ready, failed, hidden, loading) and how many PRs of this project are red. */
+/**
+ * Draws nothing; says which of four it is (ready, failed, hidden, loading) and NAMES what needs the person in this project: a repository
+ * whose CI of main fails ("checkout: CI fails on main") and a PR that waits for the person's Yes ("#118 needs your Yes to merge"). Only what a
+ * press really solves or shows; a red PR check is not in it. Facts and words are `repoFacts`' and `waitsForYes`.
+ */
 export function ProjectChecksSource({
   client,
   daemon,
@@ -371,21 +375,40 @@ export function ProjectChecksSource({
   const hrefOf = useScreenHref();
   const view =
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
-  const red = view === undefined ? [] : redChecks(view);
-  const only = red.length === 1 ? red[0] : undefined;
-  // One red PR opens its CI; several open this page's PRs tab on its Failing filter (the same rule as the count), so the list
-  // they open holds exactly the red PRs however many newer healthy ones sit above them.
-  const scoped = `${projectPagePath(daemon, project)}?tab=prs&filter=failing`;
-  const to =
-    only === undefined
-      ? scoped
-      : (hrefOf(daemon, 'pulls', 'pull-ci', {
-          project,
-          repo: repoSegment(only.repo),
-          number: String(only.pull.number),
-        }) ?? scoped);
-  const count = red.length;
-  const told = useMemo(() => checksReading(reading, { count, to }), [reading, count, to]);
+  const items = useMemo(
+    () =>
+      view === undefined
+        ? []
+        : needsOf(view.repos, {
+            ci: `${projectPagePath(daemon, project)}?tab=ci`,
+            pull: (repo, number) =>
+              hrefOf(daemon, 'pulls', 'pull', { project, repo: repoSegment(repo), number: String(number) }) ??
+              `${projectPagePath(daemon, project)}?tab=prs`,
+          }),
+    [view, daemon, project, hrefOf],
+  );
+  const to = `${projectPagePath(daemon, project)}?tab=prs`;
+  const told = useMemo(() => checksReading(reading, { count: items.length, to, items }), [reading, items, to]);
+  useEffect(() => {
+    report(told);
+  }, [report, told]);
+  return null;
+}
+
+/** The number at PRs in the tab row: this project's open PRs as the watch holds them, passively (no GitHub call, no pace change). */
+export function ProjectPrCountSource({
+  client,
+  daemon,
+  project,
+  report,
+}: Props & { readonly report: (reading: ChecksReading) => void }) {
+  const { reading } = useStoredOverview(client, 'passive');
+  const view =
+    reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
+  const total = view === undefined ? { count: 0, more: false } : openTotal(view.repos);
+  const { count, more } = total;
+  const to = `${projectPagePath(daemon, project)}?tab=prs`;
+  const told = useMemo(() => checksReading(reading, { count, to, more }), [reading, count, more, to]);
   useEffect(() => {
     report(told);
   }, [report, told]);
