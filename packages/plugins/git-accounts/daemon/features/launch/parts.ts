@@ -4,6 +4,8 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { GUARDED_TRANSPORTS } from '../../lib/closed-pushes.ts';
+import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
 
@@ -20,6 +22,8 @@ export interface AccountLaunchDeps {
   kit(account: GitAccountId, project: string): Promise<AccountKit>;
   /** The account's memory signer and public-only keyring, started on first ask; `undefined` when it signs another way. */
   gpg?(account: GitAccountId): Promise<GpgKit | undefined>;
+  /** The Git settings that close a push to every linked repository, written anew: their path; `undefined` when it cannot be done one by one. */
+  closedPushes?(): Promise<string | undefined>;
   /** The managed helper; a linked launch cannot fall back to direct SSH when repair fails. */
   sshHelper?(): Promise<string | undefined>;
   /**
@@ -56,7 +60,15 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       );
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (found !== undefined && 'conflict' in found) throw new LaunchRefusal(claimedBy(found.conflict));
-      if (found !== undefined && 'unlisted' in found) return unlisted();
+      if (found !== undefined && 'unlisted' in found)
+        return found.below.length === 0 ? unlisted() : noIdentity('unlisted', repositoriesBelow(found.below, accounts));
+      if (found !== undefined && ('several' in found || 'linkedBelow' in found)) {
+        const [why, below] =
+          'several' in found ? (['several', found.below] as const) : (['linked-below', found.linkedBelow] as const);
+        const named = repositoriesBelow(below, accounts);
+        const settings = await deps.closedPushes?.();
+        return settings === undefined ? noIdentity(why, named) : closed(why, named, settings);
+      }
       // No account (a known owner with none, or a folder no project names): the owner's own Git setup, owner Q7.
       if (found === undefined) return [];
       const account = accounts.find(each => each.id === found?.account);
@@ -126,6 +138,53 @@ const KEY_UNLISTED =
 function unlisted(): readonly LaunchPart[] {
   return [
     { kind: 'instruction', id: 'git-accounts-folder-unlisted', text: KEY_UNLISTED },
+    { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment() },
+  ];
+}
+
+const WHY_NO_ACCOUNT = {
+  several: "its project's repositories do not all use the same GitHub account",
+  'linked-below': 'the repositories linked to a Ferretry project below it are pushed only from their own folders',
+  unlisted: "its project's list of repositories is cut short, so Ferretry does not know them all",
+} as const;
+type WhyNoAccount = keyof typeof WHY_NO_ACCOUNT;
+
+const IN_NONE = (why: WhyNoAccount, repositories: string): string =>
+  `This folder is in no repository itself, and ${WHY_NO_ACCOUNT[why]} (${repositories}). Ferretry does not guess an account.`;
+const OWN_FOLDER = "a ferret must be started in the repository's own folder: tell the person.";
+const GH_THERE = {
+  several: ' `gh` works as soon as you are inside one of them.',
+  'linked-below': ' `gh` needs that too.',
+  unlisted: ' `gh` works as soon as you are inside one of them.',
+} as const;
+
+/** Table lines 8a (several) and 8b: Git stays this machine's own, and a push to any linked repository is closed (`lib/closed-pushes.ts`). */
+function closed(why: WhyNoAccount, repositories: string, settings: string): readonly LaunchPart[] {
+  return [
+    {
+      kind: 'instruction',
+      id: `git-accounts-folder-${why}`,
+      text: `${IN_NONE(why, repositories)} \`git push\` to one of them, or to any other repository linked to a Ferretry project, is closed here, and going into it does not change that. To push, ${OWN_FOLDER} \`git pull\`, \`git fetch\` and \`git clone\` work, and so does a push to a repository no project links. If Git says that a transport is not allowed, Ferretry's settings for it are gone: tell the person to restart this ferret.${GH_THERE[why]}`,
+    },
+    // Git applies these parameters after everything else, and a start appends them to the person's own: nothing of theirs is replaced.
+    {
+      kind: 'pane-env',
+      plugin: GIT_ACCOUNTS_PLUGIN,
+      env: {
+        GIT_CONFIG_PARAMETERS: `${GUARDED_TRANSPORTS.map(name => `'protocol.${name}.allow'='never' `).join('')}'include.path'='${settings.replaceAll("'", "'\\''")}'`,
+      },
+    },
+  ];
+}
+
+/** Where a push cannot be closed one by one (the list was cut short, there are too many, the settings could not be written): no identity at all. */
+function noIdentity(why: WhyNoAccount, repositories: string): readonly LaunchPart[] {
+  return [
+    {
+      kind: 'instruction',
+      id: `git-accounts-folder-${why}`,
+      text: `${IN_NONE(why, repositories)} Git is given no identity here (not this machine's own): \`git push\`, \`git pull\`, \`git fetch\` and \`git clone\` over GitHub do not work, a public repository included, and going into a repository does not change that. For those, ${OWN_FOLDER}${GH_THERE[why]}`,
+    },
     { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment() },
   ];
 }
