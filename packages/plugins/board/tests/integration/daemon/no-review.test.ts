@@ -199,6 +199,42 @@ describe('a task no review can run for', () => {
     await w.host.stop();
   });
 
+  test('accepted, put back, built again with the same commit: that yes counts and he is not asked; new work asks him anew', async () => {
+    const w = await world();
+    const back = async () =>
+      await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+        body: { stage: 'work', reason: 'the wrong folder' },
+        headers: as('ferret:f1'),
+      });
+    await w.build();
+    await w.press('accept', 'click-1');
+    expect((await back()).status).toBe(200);
+
+    const again = await w.build();
+    expect(again.status).toBe(200);
+    expect(again.body).toContain('The owner accepted the same work before');
+    expect((await w.task())?.work.stage).toBe('built');
+    expect((await w.task())?.history.findLast(event => event.type === 'staged')).toMatchObject({
+      actor: { kind: 'owner' },
+      reason: 'the owner accepted the same work without a review before',
+    });
+    expect(w.items()).toHaveLength(1);
+
+    // Its ferret says done instead: the same, and it is told nothing that is not so.
+    await back();
+    await w.host.request('POST', `/v1/board/tasks/${w.id}`, { body: { action: 'focus' }, headers: as('ferret:f1') });
+    await w.observe('ferret.done', { ferret: 'f1', message: 'it is finished' });
+    expect((await w.task())?.work.stage).toBe('built');
+    expect(w.items()).toHaveLength(1);
+
+    await back();
+    w.head.sha = 'd'.repeat(40);
+    expect((await w.build()).status).toBe(409);
+    expect((await w.task())?.work.stage).toBe('work');
+    expect(w.items()).toHaveLength(2);
+    await w.host.stop();
+  });
+
   test('with a second runtime there is no item, only the ordinary next step', async () => {
     const w = await world();
     w.machine.oneRuntime = false;
