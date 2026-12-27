@@ -13,7 +13,8 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSy
 import { type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
-import { CarrierRouter } from './carriers/router.ts';
+import { CarrierRouter, directAddresses } from './carriers/router.ts';
+import { directNote } from './lib/direct-address.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
 import { ConnectionFootView } from './features/connection/connection-foot-view.tsx';
@@ -382,6 +383,7 @@ export function buildConnectionsApp(
       }
     }, [tunnel, up, moves]);
     if (daemonId === undefined) return null;
+    const paired = stored?.get(daemonId);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
@@ -404,6 +406,7 @@ export function buildConnectionsApp(
           // Without an RTCPeerConnection (a browser that switched WebRTC off) the walk passes WebRTC over untried and
           // says so.
           webrtc: webrtc !== undefined,
+          directNote: paired === undefined ? undefined : directNote(directAddresses(paired)),
           // Before the machine has answered nothing is said: "no tunnel yet" would be a guess.
           tunnelNote:
             !published.heard() || carriers.some(c => c.kind === 'tunnel')

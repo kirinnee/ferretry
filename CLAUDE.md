@@ -88,7 +88,7 @@ Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, pr
 Relay, and where the machine published a tunnel it is the tunnel raced against Relay** (a later same-day decision: no Auto unless chosen, so Auto stays a value a person picks; the owner's 2026-12-10 words "also we should always go tunnel first -- can that work?" made the default tunnel first, raced since 2026-12-11 — the relay is dialled after a head start of 4 round trips, 0.25–2 s, and the first socket to deliver a frame wins — once per machine per page: that winner then carries every later walk alone, and only a failure, a changed preference or a cleared pairing races again; the tunnel itself stays an owner opt-in per machine, and a machine with none keeps plain Relay) and asks nothing — and an UNCHOSEN default that can reach neither
 uses the direct address the device paired over (only a record carrying the positive `pairedOver: 'direct'` mark has one; older records behave as Relay only did) and says so for as long as any live lane or stream is on it, while a chosen "Relay only" never does; Auto walks direct →
 the hosted Cloudflare tunnel when the daemon published one, raced against the relay, never waits for WebRTC, and moves off a relay
-**once**, to the tunnel or WebRTC, when that way has answered (§15, "Auto moves once"); "WebRTC / tunnel / relay only"
+**once**, to the tunnel or WebRTC, when that way has answered (§15, "Auto moves once"); "Direct / WebRTC / tunnel / relay only"
 narrow that walk; every surface still names
 the live carrier and why the others were passed over. Pairing ignores the choice (direct, then the
 hosted relay). A tunnel arrival reaches the daemon through `cloudflared` on loopback, so it lands on a
