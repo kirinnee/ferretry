@@ -8,7 +8,7 @@ interface Split {
   readonly withHidden: readonly SessionFileIndexEntry[];
 }
 
-/** Judged once per index (an index is rebuilt, never edited), so a keystroke never re-judges fifty thousand names. */
+/** Judged once per index (an index is rebuilt, never edited), so a keystroke never re-judges a hundred thousand names. */
 const judged = new WeakMap<readonly SessionFileIndexEntry[], Split>();
 
 /** How many names are judged before the daemon is given its turn again: a few milliseconds of work. */

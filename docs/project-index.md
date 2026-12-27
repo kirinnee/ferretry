@@ -149,16 +149,16 @@ sends it gets `403 home_folder_person_only`). The app says "This is your whole h
 
 ## The cap, and what "partial" means
 
-| Bound                                      | Value      |
-| ------------------------------------------ | ---------- |
-| Files kept per project (owner decision D2) | **50,000** |
-| Candidate names looked at, whole project   | 100,000    |
-| Folders opened (non-repository walk)       | 10,000     |
-| Walk depth below the project folder        | 5          |
-| Names read per folder (walk)               | 5,000      |
-| Git output per repository                  | 8 MiB      |
-| Scan budget of a build a reader waits for  | 15 s       |
-| Scan budget of every later build           | 60 s       |
+| Bound                                      | Value       |
+| ------------------------------------------ | ----------- |
+| Files kept per project (owner decision D2) | **100,000** |
+| Candidate names looked at, whole project   | 200,000     |
+| Folders opened (non-repository walk)       | 10,000      |
+| Walk depth below the project folder        | 5           |
+| Names read per folder (walk)               | 5,000       |
+| Git output per repository                  | 8 MiB       |
+| Scan budget of a build a reader waits for  | 15 s        |
+| Scan budget of every later build           | 60 s        |
 
 **Two budgets.** The first read of a project waits for its build on an open connection, so that build has 15 s. If the time
 ran out, what it found is answered with `rebuilding: true` and a build with 60 s starts at once behind it (once; the page
