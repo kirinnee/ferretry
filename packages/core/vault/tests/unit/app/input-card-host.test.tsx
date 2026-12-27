@@ -62,12 +62,23 @@ async function placed(requests: readonly unknown[], value: unknown = ask()) {
 describe('the input card host: one card, never two', () => {
   it('holds its ask on the screen once it has READ the request, and gives it back when it goes', async () => {
     const { mounted } = await placed([terminalRequest()]);
-    // Still loading: nothing is held, so the window would still show the ask.
-    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
     await settle();
     expect(isRequestOnScreen('host-m', 'A7')).toBe(true);
     await mounted.unmount();
     expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+  });
+
+  it('holds nothing while the request is still being read, so the window still shows the ask', async () => {
+    const waiting = recordingClient(() => new Promise(() => undefined));
+    const mounted = await mount(
+      <WithViewPlace place={PLACE}>
+        <InputCardHost client={waiting.client} value={ask()} />
+      </WithViewPlace>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[data-input-request]')).toBeNull();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await mounted.unmount();
   });
 
   it('holds nothing when the request is gone, cannot be read here, or the read failed', async () => {
@@ -107,7 +118,7 @@ describe('the input card host: one card, never two', () => {
     if (place !== null) place.scrollIntoView = (options?: unknown) => void scrolled.push(options);
     openRequest({ daemon: 'host-m', ask: 'A7' });
     expect(scrolled).toHaveLength(1);
-    expect(document.activeElement).toBe(place?.querySelector('input, textarea, select, button'));
+    expect(document.activeElement).toBe(place?.querySelector('input, textarea, select, button') ?? null);
     expect(requestOpens.take('host-m')).toBeUndefined();
     await mounted.unmount();
   });

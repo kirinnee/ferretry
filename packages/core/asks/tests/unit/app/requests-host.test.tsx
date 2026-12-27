@@ -370,6 +370,25 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('opens no window when the app was opened by a tap on an ask whose card is already on the page', async () => {
+    window.history.replaceState(null, '', '/d/m?ask=A1');
+    const world = rig([card('a')]);
+    const release = holdRequestOnScreen('m', 'A1');
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(dialogs()).toBe(0);
+      expect(shown()).toBeNull();
+      // The page goes: the ask is an ordinary waiting card again.
+      release();
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      release();
+      await mounted.unmount();
+    }
+  });
+
   it('keeps showing an ask the page holds on ANOTHER machine, and one the page does not hold', async () => {
     const world = rig([card('a'), card('b')]);
     const away = holdRequestOnScreen('other', 'A1');

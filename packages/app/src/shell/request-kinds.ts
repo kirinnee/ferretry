@@ -127,10 +127,11 @@ export function useRequestCardAsks(daemon: string): ReadonlySet<string> {
 // ─── which asks are drawn on the page ─────────────────────────────────────────────────────────────────────────────
 
 /** One place that draws an ask's card: how it brings that card into view when a notice for the ask is tapped. */
-type Holder = { readonly reveal: (() => void) | undefined };
+type Holder = { readonly reveal: (() => void) | undefined; readonly title: string | undefined };
 
 const drawn = new Map<string, Map<string, Set<Holder>>>();
 const drawnListeners = new Set<() => void>();
+const titleListeners = new Set<() => void>();
 const NOT_DRAWN: ReadonlySet<string> = new Set();
 const drawnSnapshots = new Map<string, ReadonlySet<string>>();
 
@@ -149,16 +150,18 @@ const announceDrawn = (daemon: string): void => {
  * and has READ its request, and gives it back at unmount. It is COUNTED: two places can hold one ask (the item's page and the
  * chat), and it is on screen until the last lets go. The Requests modal leaves a held ask out of its queue so the same card is
  * never drawn twice, and takes it back when the page goes. `reveal` is how this place brings the card into view when the ask is
- * tapped ({@link openRequest}). Only an ask id and a machine id pass here, never a value.
+ * tapped ({@link openRequest}); `title` is the words the card calls itself, which the ask's own page may use as its title in place of
+ * the list's fixed sentence. Only an ask id, a machine id and those words pass here, never a value.
  */
-export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => void): () => void {
+export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => void, title?: string): () => void {
   const asks = drawn.get(daemon) ?? new Map<string, Set<Holder>>();
   drawn.set(daemon, asks);
   const holders = asks.get(ask) ?? new Set<Holder>();
   asks.set(ask, holders);
-  const holder: Holder = { reveal };
+  const holder: Holder = { reveal, title };
   holders.add(holder);
   announceDrawn(daemon);
+  for (const listener of [...titleListeners]) listener();
   let released = false;
   return () => {
     if (released) return;
@@ -166,17 +169,40 @@ export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => 
     holders.delete(holder);
     if (holders.size === 0) asks.delete(ask);
     announceDrawn(daemon);
+    for (const listener of [...titleListeners]) listener();
   };
 }
 
 /** For a card's page: holds `ask` on `daemon` while mounted and while `ask` is defined (a card that has not read its request holds nothing). */
-export function useRequestOnScreen(daemon: string | undefined, ask: string | undefined, reveal?: () => void): void {
+export function useRequestOnScreen(
+  daemon: string | undefined,
+  ask: string | undefined,
+  reveal?: () => void,
+  title?: string,
+): void {
   const bring = useRef(reveal);
   bring.current = reveal;
   useEffect(() => {
     if (daemon === undefined || ask === undefined) return undefined;
-    return holdRequestOnScreen(daemon, ask, () => bring.current?.());
-  }, [daemon, ask]);
+    return holdRequestOnScreen(daemon, ask, () => bring.current?.(), title);
+  }, [daemon, ask, title]);
+}
+
+/** The words the card drawn for `ask` on `daemon` calls itself (its own title), when one is on the page and gave any. */
+export function useRequestOnScreenTitle(daemon: string, ask: string): string | undefined {
+  return useSyncExternalStore(
+    listener => {
+      titleListeners.add(listener);
+      return () => titleListeners.delete(listener);
+    },
+    () => {
+      const holders = drawn.get(daemon)?.get(ask);
+      if (holders === undefined) return undefined;
+      for (const holder of [...holders].reverse()) if (holder.title !== undefined) return holder.title;
+      return undefined;
+    },
+    () => undefined,
+  );
 }
 
 /** For the Requests modal: the asks drawn on the page on `daemon` right now. */

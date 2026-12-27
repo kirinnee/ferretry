@@ -132,6 +132,7 @@ export {
   isRequestOnScreen,
   useRegisterRequestKind,
   useRequestOnScreen,
+  useRequestOnScreenTitle,
   useRequestsOnScreen,
   useRequestCardAsks,
   useRequestKinds,
