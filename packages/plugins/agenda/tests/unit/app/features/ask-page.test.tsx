@@ -151,6 +151,9 @@ describe('reading an ask', () => {
     const root = await open(table);
     expect(root.querySelector('h1')?.textContent).toBe('Held title');
     expect(root.textContent).toContain('Couldn’t read the whole ask: showing its summary.');
+    // The title never poses as the need while the ask is not read whole: no "What I need from you", no "What I needed".
+    expect(root.querySelector('[data-ask-part="needed"]')).toBeNull();
+    expect(root.textContent).not.toContain('What I need from you');
     // Nothing to answer with until the whole ask is read: no buttons, no why.
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
     expect(root.querySelector('[data-ask-why]')).toBeNull();

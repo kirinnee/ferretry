@@ -56,9 +56,9 @@ describe('saidOnce (the parts of an open ask)', () => {
     it('need said as the about part says it: the ABOUT goes and the need stays', () => {
       const once = saidOnce(TITLE, { about: 'Pick a day.', need: 'Pick a day.' });
       expect([once.about, once.need]).toEqual([undefined, 'Pick a day.']);
-      // A cut beginning of the about words is the same words: the about part goes, the need (as cut as it is) stays.
+      // A need that is only a CUT beginning of the about words says less: the about part stays whole (the whole sentence is not lost), and the need as cut.
       const cut = saidOnce(TITLE, { about: 'Pick a day for the party.', need: 'Pick a day for th...' });
-      expect([cut.about, cut.need]).toEqual([undefined, 'Pick a day for th...']);
+      expect([cut.about, cut.need]).toEqual(['Pick a day for the party.', 'Pick a day for th...']);
     });
 
     it('a question in the about words with no need of its own: the title is the need', () => {

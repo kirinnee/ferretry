@@ -985,7 +985,10 @@ export function AskPage({
    * Whether the item has a "What I need from you" card at all: every item that asks something does (its words, else its title); a notice asks nothing and a
    * topic only stands there. A CLOSED item keeps its question until "Your answer" says it (a later piece): without it nothing would say what was asked.
    */
-  const asks = shown?.type !== 'notice' && shown?.type !== 'topic';
+  const readWhole = shown !== undefined && (!agenda || readyRound !== undefined);
+  // Until the item is read whole (a read still running, a read that failed, an agenda whose round is not read) nothing is known of what it asks: the title must
+  // never pose as the need of a permission or a merge. The type comes from the subject (the row this device holds), not from the whole read.
+  const asks = readWhole && subject.type !== 'notice' && subject.type !== 'topic';
   const once = saidOnce(
     title,
     readyRound !== undefined
@@ -1130,8 +1133,8 @@ export function AskPage({
       owned ||
       choices.length > 0 ||
       need !== undefined ||
-      // The title is the need of an older item answered in words; but only once the item is read whole, or the title flashes up and the real words replace it.
-      (once.need !== undefined && read.kind === 'ready') ||
+      // The title is the need of an older item answered in words (`once.need` knows only once the item is read whole).
+      once.need !== undefined ||
       after !== undefined ||
       recommended.why !== undefined ||
       shown.type === 'input' ||
