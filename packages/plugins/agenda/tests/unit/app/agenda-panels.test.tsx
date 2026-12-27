@@ -403,7 +403,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('dims the messages by a layer of its own: no selector reaches from the chat into the list, and the dim stands only while the list does', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(
@@ -500,7 +500,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('stays while ONE open item of this ferret exists, whatever its agenda mode says (an item stays until it is answered)', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
     table.modes['ferret-1'] = false;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(
@@ -532,7 +532,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('says it has no place in an opened item’s box, so the side toggle counts there', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     await draw(
@@ -557,7 +557,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('is not drawn in an opened item’s own box (a second way to the same place), and not where the chat keeps no place for it', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     expect(
@@ -574,7 +574,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('draws only a zero-size anchor in the slot, so the slot pays no gap for it', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(
       <Foot>
