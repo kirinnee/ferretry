@@ -182,6 +182,10 @@ function subject(
     readonly hold?: string;
     /** A hold read afresh each time, for a card that opens while the mover awaits. */
     readonly holdNow?: () => string | undefined;
+    /** A hold that reads what it is asked for (the page rule): what each look is for decides what it finds. */
+    readonly holdFor?: (
+      kind: { readonly loginEnded?: boolean; readonly pages?: 'any' | 'with-owner' | 'ignored' } | undefined,
+    ) => string | undefined;
     readonly jobs?: () => readonly AgentJob[];
     readonly stop?: () => StoppedAgentJobs;
     /** Whether the wiring can stop jobs at all; left out, the port does not say (it can). */
@@ -293,7 +297,7 @@ function subject(
           },
         }),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
-    ownerHold: async () => options.holdNow?.() ?? options.hold,
+    ownerHold: async (_sessionId, kind) => options.holdFor?.(kind) ?? options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
     ...(options.stopsJobs === undefined ? {} : { stopsJobs: () => options.stopsJobs === true }),
     stopJobs: async sessionId => {
@@ -641,7 +645,9 @@ describe('WardenAutoMoveService.run', () => {
     const outcome = await approve();
 
     // Assert
-    should(outcome).deepEqual({ refused: 'not moved: it has an input card open' });
+    should(outcome).deepEqual({
+      refused: 'Not moved yet: it has an input card open. When that is done, press Approve again.',
+    });
     should(recorded.moves).deepEqual([]);
   });
 
@@ -6059,3 +6065,226 @@ describe('WardenAutoMoveService: the owner’s Yes that waits for background job
     should(r.ledger().sessions.s1?.moves).have.length(1);
   });
 });
+
+/**
+ * A browser page and the owner's Approve (point 89). The page rule a look asks for is the whole change: the Warden's own look at a
+ * move asks `with-owner` (a page only holds when it stands with the owner), an owner's Yes asks `ignored`, and everything else of the
+ * owner's (a card, a permission question, a terminal in view) holds in every rule.
+ */
+describe('WardenAutoMoveService: a browser page does not hold the owner’s Approve', () => {
+  const PAGE = 'you have one of its browser pages';
+  const CARD = 'it has an input open for the owner';
+  const marked = facts({
+    runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+    credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id =>
+      credential(id, {
+        allowAutoMove: true,
+        ...(id === 'claude-a-login' ? {} : { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+      }),
+    ),
+    tools: [tool('claude', true)],
+    now: new Date(NOW).toISOString(),
+  });
+  /** What a page that stands with the owner holds in: only the Warden's own look. */
+  const pageWithOwner = (kind: { readonly pages?: string } | undefined) =>
+    kind?.pages === 'with-owner' ? PAGE : undefined;
+  /** The same page, with a card of the owner's on top: it holds in every rule. */
+  const pageAndCard = (kind: { readonly pages?: string } | undefined) => (kind?.pages === 'with-owner' ? PAGE : CARD);
+
+  it('should ask the Warden’s own look for with-owner pages, and the owner’s Yes for ignored ones', async () => {
+    // Arrange
+    const seen: (string | undefined)[] = [];
+    const r = subject({
+      holdFor: kind => {
+        seen.push(kind?.pages);
+        return undefined;
+      },
+    });
+
+    // Act
+    await r.sweep();
+    const looked = [...seen];
+    seen.length = 0;
+    const outcome = await r.approve();
+
+    // Assert
+    should(outcome).equal('moved');
+    should(looked.length > 0 && looked.every(pages => pages === 'with-owner')).equal(true);
+    should(seen.length > 0 && seen.every(pages => pages === 'ignored')).equal(true);
+  });
+
+  it('should still ask, and move on the Approve, when the only hold is a page with the owner (an unmarked pair)', async () => {
+    // Arrange
+    const r = subject({ holdFor: pageWithOwner });
+
+    // Act
+    await r.sweep();
+    const outcome = await r.approve();
+
+    // Assert: the question was raised although a page stands with the owner, and its Approve moves the ferret
+    should(r.recorded.proposed).have.length(1);
+    should(outcome).equal('moved');
+    should(r.recorded.moves).have.length(1);
+  });
+
+  it('should never move a marked pair by itself while a page stands with the owner, ask nothing, and move it once it is given back', async () => {
+    // Arrange
+    let held = true;
+    const r = subject({ facts: async () => marked, holdFor: kind => (held ? pageWithOwner(kind) : undefined) });
+
+    // Act
+    const first = await r.sweep();
+    const second = await r.sweep(NOW + MINUTE);
+
+    // Assert: held as today, no question, no move
+    should(r.recorded.moves).deepEqual([]);
+    should(r.recorded.proposed).deepEqual([]);
+    should(first.moved.has('s1')).equal(false);
+    should(second.moved.has('s1')).equal(false);
+
+    // Act: the page is given back
+    held = false;
+    const third = await r.sweep(NOW + 2 * MINUTE);
+
+    // Assert: it moves by itself, and no question was ever raised
+    should(third.moved.has('s1')).equal(true);
+    should(r.recorded.moves).have.length(1);
+    should(r.recorded.proposed).deepEqual([]);
+  });
+
+  it('should hold a marked pair that has a PLAIN page open for nothing: it moves by itself as if there were none', async () => {
+    // Arrange: a plain page is no hold for a move of the Warden's own (the read says none stand with the owner)
+    const r = subject({ facts: async () => marked, holdFor: () => undefined });
+
+    // Act
+    const result = await r.sweep();
+
+    // Assert
+    should(result.moved.has('s1')).equal(true);
+    should(r.recorded.proposed).deepEqual([]);
+  });
+
+  it('should say a Yes that waits for jobs moves by itself, not "press Approve again", when a card meets it at the later look', async () => {
+    // Arrange: the Yes met a job and waits (its question is closed); the jobs end, then a card opens on the ferret
+    let running: readonly AgentJob[] = [job];
+    let card = false;
+    const r = subject({ waits: true, jobs: () => running, stopsJobs: false, holdFor: () => (card ? CARD : undefined) });
+    await r.sweep();
+    should(await r.approve()).equal('waiting');
+    running = [];
+    card = true;
+
+    // Act: the later look
+    await r.sweep(NOW + 5 * MINUTE);
+
+    // Assert: no Approve is left to press, so the words say it goes by itself
+    const said = r.recorded.actions.at(-1)?.detail ?? '';
+    should(said).equal(`Not moved yet: ${CARD}. It moves by itself when that is done.`);
+    should(said).not.containEql('press Approve');
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should raise NO question while a card of the owner’s stands, page or no page', async () => {
+    // Arrange
+    const r = subject({ holdFor: pageAndCard });
+
+    // Act
+    await r.sweep();
+
+    // Assert: a card holds in every rule, so an Approve would meet it too: nothing is asked
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should refuse the Approve in plain words and leave the question open when a card is on the ferret, even with a page open', async () => {
+    // Arrange
+    let card = false;
+    const r = subject({ holdFor: kind => (card ? pageAndCard(kind) : undefined) });
+    await r.sweep();
+    card = true;
+
+    // Act
+    const outcome = await r.approve();
+
+    // Assert
+    should(outcome).have.property('refused');
+    const refused = (outcome as { refused: string }).refused;
+    should(refused).equal(`Not moved yet: ${CARD}. When that is done, press Approve again.`);
+    should(refused).not.containEql('cannot be proved');
+    should(r.recorded.moves).deepEqual([]);
+
+    // Act: the card is gone and the same question is answered again
+    card = false;
+    const again = await r.approve();
+    should(again).equal('moved');
+  });
+
+  it('should not put a replayed raise to the owner while a card stands, and put it once the card is gone', async () => {
+    // Arrange: the raise was written to the ledger but never reached Asks (the daemon went down between the two)
+    let card = false;
+    let refuse = true;
+    const r = subject({
+      holdFor: () => (card ? CARD : undefined),
+      propose: () => (refuse ? { refused: 'asks is down' } : 'raised'),
+    });
+    await r.sweep();
+    should(r.recorded.proposed).have.length(1);
+
+    // Act: asks answers again, but a card is open
+    refuse = false;
+    card = true;
+    const before = r.recorded.proposed.length;
+    await r.sweep(NOW + MINUTE);
+
+    // Assert: no new question while the card stands
+    should(r.recorded.proposed.length).equal(before);
+
+    // Act
+    card = false;
+    await r.sweep(NOW + 2 * MINUTE);
+
+    // Assert
+    should(r.recorded.proposed.length > before).equal(true);
+  });
+
+  it('should keep the waiting Yes a page opened under: it moves when the jobs end, a page asks it nothing', async () => {
+    // Arrange: the Yes met a running job and waits; a page stands with the owner meanwhile
+    let running: readonly AgentJob[] = [job];
+    let page = false;
+    const r = subject({
+      waits: true,
+      jobs: () => running,
+      stopsJobs: false,
+      holdFor: kind => (page && kind?.pages !== 'ignored' ? PAGE : undefined),
+    });
+    await r.sweepAt(undefined);
+    const outcome = await r.approve();
+    should(outcome).equal('waiting');
+    page = true;
+    running = [];
+
+    // Act
+    const moved = await r.sweep(NOW + 5 * MINUTE);
+
+    // Assert
+    should(moved.moved.has('s1')).equal(true);
+    should(r.recorded.moves).have.length(1);
+  });
+
+  it('should NOT carry a Yes of an earlier move that is done or refused through a page: it passes nothing', async () => {
+    // Arrange: the Yes was taken for an older move; the ferret is back on its login and limited again, a page stands with the owner
+    const r = subject({ holdFor: pageWithOwner });
+    await r.sweep();
+    should(await r.approve()).equal('moved');
+    r.recorded.agents.set('s1', 'claude-a-wrapper');
+
+    // Act: a later look, with no question open any more, must not move it on the old Yes
+    const later = await r.sweep(NOW + 3 * HOUR_FOR_ROWS);
+
+    // Assert: still one move; the later look asked again instead
+    should(r.recorded.moves).have.length(1);
+    should(later.moved.has('s1')).equal(false);
+  });
+});
+
+const HOUR_FOR_ROWS = 60 * MINUTE;
