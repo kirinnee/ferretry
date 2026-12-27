@@ -17,7 +17,10 @@ export const projectsPort = (
   config: KernelPorts['config'],
   commonDirectoryOf: (folder: string) => Promise<string | undefined>,
   home?: () => Promise<string>,
+  /** What Git accounts' copy asks (`copy-port`); a test that has no machine leaves it out. */
+  copy?: Pick<ProjectsApi, 'folderGate' | 'adoptCopy'>,
 ): ProjectsApi => ({
+  ...copy,
   list: () => registry.list(),
   find: id => registry.find(id),
   ownershipOfFolder: async folder => {

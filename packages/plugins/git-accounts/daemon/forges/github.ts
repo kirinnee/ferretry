@@ -55,5 +55,6 @@ export const GITHUB: Forge = {
   knownHosts: githubKnownHosts,
   /** GitHub counts `<id>+<login>@users.noreply.github.com` as a verified address of the account. */
   noreplyEmail: account => `${account.hostUserId}+${account.login}@users.noreply.github.com`,
+  sshAddress: (owner, name) => `git@github.com:${owner}/${name}.git`,
   insteadOf: { ssh: 'git@github.com:', https: 'https://github.com/' },
 };
