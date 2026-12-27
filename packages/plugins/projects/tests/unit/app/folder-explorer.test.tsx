@@ -347,7 +347,7 @@ describe('FolderExplorer bar', () => {
   const toText = async (mounted: Mounted) => {
     await press(pencil(mounted));
   };
-  const sentence = 'that folder is not there, or cannot be listed';
+  const sentence = 'that folder is not there, or cannot be read';
   const refusing = {
     [LIST]: (call: Call) => {
       if (call.query?.path === '/etc') throw refusal(403, sentence, 'folder_refused');
@@ -424,7 +424,7 @@ describe('FolderExplorer bar', () => {
     await key(pathInput(mounted), 'Enter');
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
     expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toBe(
-      'That folder is not there, or cannot be listed',
+      'That folder is not there, or cannot be read',
     );
     expect(names(mounted)).toEqual(['work']);
     expect(crumbs(mounted)).toEqual([]);
