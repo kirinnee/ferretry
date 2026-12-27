@@ -122,9 +122,12 @@ function Address({ origin, big = false }: { readonly origin: string; readonly bi
           ))}
         </span>
         {view.secure ? null : (
-          <span className="ml-1 text-warn" data-sign-in-not-encrypted="">
-            {NOT_ENCRYPTED}
-          </span>
+          <>
+            {/* A real space, so a reader of the screen hears two words. */}{' '}
+            <span className="text-warn" data-sign-in-not-encrypted="">
+              {NOT_ENCRYPTED}
+            </span>
+          </>
         )}
       </span>
       {view.ascii === undefined ? null : (
@@ -171,8 +174,10 @@ function AsleepRow({ row }: { readonly row: Step }) {
 }
 
 /** Two buttons: each half the width on a phone, Send at the right; at a desk they sit at the right, as wide as their words. */
+// The pair is STICKY: when the card is higher than the dialog, the question scrolls above it and Stop and Send (Not now and Save)
+// always stand at the foot, on the card's own ground.
 const ACTIONS =
-  'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end [&>*:only-child]:col-span-2';
+  'sticky bottom-0 z-10 grid grid-cols-2 gap-2 bg-surface py-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end [&>*:only-child]:col-span-2';
 
 const roleOf = (id: string): Role | undefined =>
   id === 'username' || id === 'password' || id === 'code' ? id : undefined;
