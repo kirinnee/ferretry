@@ -210,9 +210,15 @@ const freshWords = (at: number, now: number, zone: string | undefined): string =
 };
 
 /**
- * How big each Claude plan is next to Pro, as the maker publishes it (support.claude.com/en/articles/11049741 and /17728952, read
- * 26 Dec 2026): Max is 5 times Pro, Ultra (called "Max 20x" until 30 Oct) is 10 times Pro, NOT 20. The week is what is weighed.
- * Codex plans have no table: OpenAI gives only an order, so a ChatGPT kind counts every login the same and says so.
+ * How big each Claude plan is next to Pro: Pro 1, Max 5, Ultra 10 (the week is what is weighed). SOURCES, read on the maker's own
+ * pages on 27 Dec 2026 (the help pages show no date of their own; the changelog is dated 30 Oct 2026):
+ *   - Max: https://support.claude.com/en/articles/11049741 "The Max plan includes five times the Pro plan's usage every five hours
+ *     and every week." (also https://claude.com/changelog/ultra-plan: "The Max plan includes five times Pro's usage.")
+ *   - Ultra, called "Max 20x" until 30 Oct 2026: https://support.claude.com/en/articles/17728952 "The Ultra plan includes 10 times the
+ *     Pro plan's usage every week." and https://claude.com/changelog/ultra-plan (title "The Max 20x plan is now called Ultra"):
+ *     "Ultra ... includes 10 times the Pro plan's usage every week, and has no five-hour limit for verified accounts." So Ultra is 10, NOT 20.
+ * No source for a number = no weighing by it: a plan we cannot place counts the logins as equal (`howMade`). When the maker changes a
+ * size, change it here and the date above. Codex has no table: OpenAI gives only an order (help.openai.com/en/articles/9793128).
  */
 export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max: 5, ultra: 10 };
 /** The size of a Claude plan word, or `undefined` for a word that is not one of ours (never a lookup through the prototype). */
