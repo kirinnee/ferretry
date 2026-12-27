@@ -185,7 +185,9 @@ describe('the project page', () => {
         if (name === 'settings') {
           // The six cards: each link is a 44 px target inside the screen (two columns on the phone).
           const links = await tab.evaluate(() =>
-            [...document.querySelectorAll<HTMLElement>('[data-project-settings-link]')].map(node => ({
+            [
+              ...document.querySelectorAll<HTMLElement>('[data-project-settings-card] [data-project-settings-link]'),
+            ].map(node => ({
               id: node.dataset.projectSettingsLink,
               height: node.getBoundingClientRect().height,
               right: node.getBoundingClientRect().right,
