@@ -283,6 +283,44 @@ describe('the CI tab model', () => {
     expect(ciTab(must(red, 'the project')).rows.length).toBe(2);
   });
 
+  it('the edge of a full list in two rare cases: a restarted LAST run, and a commit of main whose push runs fell off', () => {
+    // 1. The last run of the list (id 1) was started again, so its start is late and the edge is taken from another run: the group
+    //    that holds the smallest run id is at the edge too.
+    const restarted = overview(
+      withCi({
+        runs: [
+          run(3, { headSha: 'a'.repeat(40), startedAt: '2026-02-03T11:50:00Z' }),
+          run(2, { headSha: 'c'.repeat(40), startedAt: '2026-02-03T11:00:00Z' }),
+          run(1, { headSha: 'b'.repeat(40), startedAt: '2026-02-03T11:40:00Z' }),
+        ],
+        runsAt: AT,
+        runsFull: true,
+        main: mainOf('passing'),
+      }),
+    ).projects[0];
+    expect(ciTab(must(restarted, 'the project')).rows.map(each => each.sha?.slice(0, 1))).toEqual(['a']);
+    // 2. A commit of main (its time is known) whose push runs fell off the list while its later PR run is held: same rule as the
+    //    older-commit word, the edge (11:00) is after the commit (10:00).
+    const fellOff = overview(
+      withCi({
+        runs: [
+          run(9, { headSha: 'a'.repeat(40), startedAt: '2026-02-03T11:50:00Z' }),
+          run(8, { headSha: 'd'.repeat(40), branch: 'other', startedAt: '2026-02-03T11:00:00Z' }),
+          run(7, { headSha: 'b'.repeat(40), branch: 'fix', startedAt: '2026-02-03T11:20:00Z' }),
+        ],
+        runsAt: AT,
+        runsFull: true,
+        main: mainOf('passing', {
+          commits: [
+            commitOf('a'.repeat(40), 'Newest'),
+            { sha: 'b'.repeat(40), line: 'Older', at: '2026-02-03T10:00:00Z' },
+          ],
+        }),
+      }),
+    ).projects[0];
+    expect(ciTab(must(fellOff, 'the project')).rows.map(each => each.sha?.slice(0, 1))).toEqual(['a']);
+  });
+
   it('the chips narrow to running and failed, with counts', () => {
     const some = overview(
       withCi({

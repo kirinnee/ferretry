@@ -162,12 +162,12 @@ export async function readMain(
     runsOfCommit(look.runsNow, newest.sha) === runsOfCommit(look.heldRuns, newest.sha)
   )
     return ok(WatchedMainSchema.parse({ ...held, branch: branchName, commits, lookedAt: at }));
-  // While it runs, its two check pages are read at most once a minute (the run list above already says when a workflow moved).
+  // While it runs (or is red while other jobs go on), its two check pages are read at most once a minute (the run list above already says when a workflow moved).
   if (
     sameNewest &&
     held?.ci !== undefined &&
     held.problem === undefined &&
-    !TERMINAL.has(held.ci) &&
+    (!TERMINAL.has(held.ci) || held.ci === 'failing') &&
     held.checksAt !== undefined &&
     Date.parse(at) - Date.parse(held.checksAt) < CHECKS_EVERY_MS
   )
