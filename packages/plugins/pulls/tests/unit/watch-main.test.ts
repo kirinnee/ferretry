@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
-import { WatchSnapshotSchema, type WatchOverview } from '../../contract/index.ts';
+import { WATCH_STATE, WatchSnapshotSchema, type WatchOverview } from '../../contract/index.ts';
+import { addMainRunsRelease } from '../../contract/watch.upgrade.ts';
 import daemon from '../../daemon/index.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
 
@@ -24,7 +25,7 @@ const project = {
   repos: [{ path: '.', provider: 'github', remote: 'https://github.com/anna/shop' }],
 };
 
-async function boot(github: FakeGithub) {
+async function boot(github: FakeGithub, sent: unknown[] = []) {
   return await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => ownerStanding()),
@@ -36,7 +37,7 @@ async function boot(github: FakeGithub) {
       },
       projects: { list: async () => [project], find: async () => undefined },
     },
-    uses: { access: { buzz: async () => 1 } },
+    uses: { access: { buzz: async (buzz: unknown) => sent.push(buzz) } },
     config: { 'pulls.yaml': { projects: { [P1]: { watch: true } } } },
   });
 }
@@ -205,6 +206,9 @@ describe('watch: main, runs and release', () => {
       ],
     };
     expect(WatchSnapshotSchema.safeParse(old).success).toBe(true);
+    // The format 1 -> 2 step hands the body on (every new part is optional) and refuses what is not a snapshot.
+    expect(WatchSnapshotSchema.safeParse(addMainRunsRelease(old)).success).toBe(true);
+    expect(() => addMainRunsRelease({ nothing: true })).toThrow();
   });
 
   test('COST: a quiet repository costs 7 questions on the first look and 7 on a later one, all later ones conditional (before: 2)', async () => {
@@ -262,5 +266,89 @@ describe('watch: main, runs and release', () => {
     const repo = await view(host);
     expect([repo?.pulls.length, repo?.morePulls]).toEqual([30, true]);
     expect(github.seen.filter(seen => seen.path.includes('/pulls?')).length).toBe(1);
+  });
+
+  const pullOf = (ci: string) => ({
+    repo: { provider: 'github', owner: 'anna', name: 'shop' },
+    number: 7,
+    title: 'Fix the cart',
+    author: { login: 'octo-fake' },
+    state: 'open',
+    draft: false,
+    review: 'none',
+    ci,
+    headSha: SHA,
+    headRef: 'fix',
+    baseRef: 'main',
+    createdAt: AT,
+    updatedAt: AT,
+    url: 'https://github.com/anna/shop/pull/7',
+    mine: true,
+    requestedMe: false,
+    comments: 0,
+  });
+  const servePr = (github: FakeGithub, check: { status: string; conclusion: string | null }[]) => {
+    github.set(LIST, [
+      {
+        number: 7,
+        title: 'Fix the cart',
+        state: 'open',
+        html_url: 'https://github.com/anna/shop/pull/7',
+        user: { login: 'octo-fake' },
+        created_at: AT,
+        updated_at: AT,
+        head: { sha: SHA, ref: 'fix' },
+        base: { ref: 'main' },
+      },
+    ]);
+    github.set(`${BASE}/commits/${SHA}/check-runs?per_page=100`, { check_runs: check });
+    github.set(`${BASE}/actions/runs?head_sha=${SHA}&per_page=50`, { workflow_runs: [] });
+    github.set(`${BASE}/pulls/7/reviews?per_page=100`, []);
+    github.set(`${BASE}/issues/7/comments?per_page=100`, []);
+    github.set(RUNS, { workflow_runs: [] });
+    github.set(BASE, { default_branch: 'main' });
+    github.set(COMMITS, []);
+  };
+  const stored = (format: number) =>
+    JSON.stringify({
+      format,
+      repos: [
+        {
+          repo: { provider: 'github', owner: 'anna', name: 'shop' },
+          account: 'github-4242',
+          login: 'octo-fake',
+          pulls: [pullOf('running')],
+          checkedAt: AT,
+        },
+      ],
+    });
+
+  test('UPDATE: a real format 1 file keeps its PR whole, so a change after the update is told ONCE and nothing is told again', async () => {
+    const github = new FakeGithub();
+    servePr(github, [{ status: 'completed', conclusion: 'failure' }]);
+    const sent: unknown[] = [];
+    const host = await boot(github, sent);
+    host.state('pulls').plant(WATCH_STATE, stored(1), P1);
+    await host.runJob('pulls-watch');
+    // The held PR was running (format 1, read through the step); GitHub now says failing: told once, because the baseline was READ.
+    expect(sent.length).toBe(1);
+    const repo = await view(host);
+    expect([repo?.pulls[0]?.number, repo?.pulls[0]?.mine, repo?.pulls[0]?.ci]).toEqual([7, true, 'failing']);
+    await host.clock.advance(STEP);
+    await host.runJob('pulls-watch');
+    expect(sent.length).toBe(1);
+    expect(JSON.parse(host.state('pulls').raw(WATCH_STATE, P1) ?? '{}').format).toBe(2);
+  });
+
+  test('THE WAY BACK: a file of a newer format is not used by a build that does not know it: a silent baseline, and the watch goes on', async () => {
+    const github = new FakeGithub();
+    servePr(github, [{ status: 'completed', conclusion: 'failure' }]);
+    const sent: unknown[] = [];
+    const host = await boot(github, sent);
+    host.state('pulls').plant(WATCH_STATE, stored(3), P1);
+    await host.runJob('pulls-watch');
+    // Nothing is told (the first look is a baseline), and the PR is held from GitHub's own answer.
+    expect(sent.length).toBe(0);
+    expect((await view(host))?.pulls[0]?.ci).toBe('failing');
   });
 });

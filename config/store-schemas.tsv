@@ -180,7 +180,7 @@ projects:settings-proposals.json	json	1	0	fee3c9b70a3fd97a3052f312ef455d47af1f20
 projects:suggestions.json	json	1	0	0509e55f7c55e625d87c66c2df46def1503c0a112fa2580ab84fd1ddd6194515	initial
 proxies:filings.json	json	1	0	d151adeb57b1f3892ba0ceee36999a0446405682289b27fad02b6062dbb1edd2	initial
 proxies:forwarder.json	json	1	0	04e948fb635bbf19a23f9adaa179d71dd78d0ce63efd3abbb8fd0082b30fec15	initial
-pulls:watch/*.json	json	1	0	f46ad845e1a1d646f3b5cbe02bd62809cd0f7120f3b4ec5e3f3c06249478231d	initial
+pulls:watch/*.json	json	2	0	f03b91ada3ff90d07430a40f110905350436bede7934c95f5bfe6e9099bb753c	step 1→2
 pulls:webhooks.json	json	1	0	194f3798ac2e4c9662abdb6773d9357b79f87c00987caad4ef4861fff1a6b4aa	initial
 registry-mcp:cache-head.json	json	1	0	1a0efa385304629dbdb3565297f30a4c3699f5e2173c27685bfaaf0e994d03a6	initial
 registry-mcp:cache/*.json	json	1	0	d2ccab417e2e9a579aadecf7add29a9ca863b138ae11806b11a7ece66b2af666	initial
