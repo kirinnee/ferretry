@@ -1202,3 +1202,17 @@
     max-width: 308px;
   }
 }
+
+/* phone: a part is at least one screen tall, so the next part's heading is not under the floating Get started button */
+@media (max-width: 760px) {
+  .part {
+    min-height: calc(100svh - 64px);
+  }
+}
+
+/* phone: the Commands picture shows two whole rows, so it is tall; drawn a little smaller */
+@media (max-width: 760px) {
+  #observe-s3 .winw {
+    max-width: 296px;
+  }
+}

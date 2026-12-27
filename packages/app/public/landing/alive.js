@@ -192,6 +192,15 @@
         t.tabIndex = k === i ? 0 : -1;
       });
       scenes.forEach((s, k) => (k === i ? s.setAttribute('data-on', '') : s.removeAttribute('data-on')));
+      // On a phone the feature names scroll sideways: the chosen one is brought in whole (16 px of room at each edge).
+      const strip = tabs[i].closest('.names');
+      if (strip && strip.scrollWidth > strip.clientWidth) {
+        const item = tabs[i].closest('li') || tabs[i];
+        const s = strip.getBoundingClientRect();
+        const r = item.getBoundingClientRect();
+        if (r.left < s.left + 16) strip.scrollLeft -= s.left + 16 - r.left;
+        else if (r.right > s.right - 16) strip.scrollLeft += r.right - (s.right - 16);
+      }
     };
     tabs.forEach((t, i) => {
       t.addEventListener('click', () => show(i));
