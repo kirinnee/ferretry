@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { reportHarnessPromptCard } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -399,6 +400,35 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(sheet(root)).not.toBeNull();
     await press(-1);
     expect(sheet(root)).toBeNull();
+  });
+
+  it('dims the messages by a layer of its own: no selector reaches from the chat into the list, and the dim stands only while the list does', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <div className="kt-chat-surface">
+        <div className="fy-chat-log" />
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>
+      </div>,
+    );
+    const dim = () => root.querySelector('.fy-agenda-layer > [data-agenda-dim]');
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim(), 'drawn by the layer, under the sheet').not.toBeNull();
+    expect(dim()?.nextElementSibling?.hasAttribute('data-agenda-drawer')).toBe(true);
+    expect(dim()?.getAttribute('aria-hidden')).toBe('true');
+    // Not a rule that restyles the chat while a list is open: the stylesheet names no :has() at all.
+    const sheetText = readFileSync(new URL('../../../app/features/agenda/agenda-chip.css', import.meta.url), 'utf8');
+    expect(sheetText).not.toContain(':has(');
+    await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).not.toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).toBeNull();
   });
 
   it('leads to the whole Agenda when more items wait than it lists, and says nothing of it otherwise', async () => {
