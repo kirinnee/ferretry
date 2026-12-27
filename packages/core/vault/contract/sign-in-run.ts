@@ -1,0 +1,175 @@
+import type { FerretId } from '@ferretry/kernel/contract';
+import type { Result } from '@ferretry/std';
+import { InstantSchema } from '@ferretry/std';
+import { z } from 'zod';
+import type { InputRequestId } from './inputs.ts';
+
+/**
+ * ONE SIGN-IN, ONE REQUEST (docs/input-requests.md, "A sign-in is one request"). The seam between the three halves:
+ *
+ * - BROWSERS reads the page and drives it: which step it is at, what came after a submit, whether it worked. It holds no value.
+ * - THE VAULT holds what the owner typed, in memory, for this ferret, this tab, these exact addresses and this one sign-in; it
+ *   types a value only into a step that fits, and draws the one card. No member here answers a value.
+ * - ACCOUNTS keeps THE WAY (`input.saved`, the `way` members): the steps of a site as names only.
+ *
+ * Nothing in this file has a place for a value, a path, a query, a username of the way, or a word of page text.
+ */
+
+/**
+ * What a step asks for. `login` is a username and a password on one page. `phone` is an approval on the owner's phone and
+ * `person` anything else only a person can do (a passkey, "is it you", a captcha): neither is ever typed or pressed.
+ */
+export const SIGN_IN_STEP_KINDS = ['username', 'password', 'login', 'code', 'phone', 'person'] as const;
+export const SignInStepKindSchema = z.enum(SIGN_IN_STEP_KINDS);
+export type SignInStepKind = z.infer<typeof SignInStepKindSchema>;
+
+/** Where a one-time code comes from, as the OWNER said it once. It is never guessed from a page. */
+export const CODE_SOURCES = ['app', 'email', 'sms'] as const;
+export const CodeSourceSchema = z.enum(CODE_SOURCES);
+export type CodeSource = z.infer<typeof CodeSourceSchema>;
+
+export const SIGN_IN_ORIGIN_MAX_LENGTH = 300;
+/** The most steps a way may have; a longer one is not kept. */
+export const SIGN_IN_WAY_MAX_STEPS = 12;
+/** How long typed values may wait for their step, from the first one on: the whole sign-in ends then, the Save question too. */
+export const SIGN_IN_HOLD_SECONDS = 15 * 60;
+/** How long a code from an app may wait for its page: it lives 30 seconds, so an older one is asked anew. */
+export const SIGN_IN_APP_CODE_SECONDS = 30;
+
+const LOCAL_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Whether `text` is an exact web origin a value may go to: `https://host[:port]`, or `http` on this very machine. */
+export function isSignInOrigin(text: string): boolean {
+  try {
+    const url = new URL(text);
+    return (
+      url.origin === text && (url.protocol === 'https:' || (url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname)))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** An exact origin (scheme, host, port), compared as the same string everywhere: never a path, a query or a parent domain. */
+export const SignInOriginSchema = z
+  .string()
+  .max(SIGN_IN_ORIGIN_MAX_LENGTH)
+  .refine(isSignInOrigin, 'an exact web address: https://host, with nothing after it');
+
+/** One step of a way. Names only. */
+export const SignInWayStepSchema = z
+  .strictObject({
+    origin: SignInOriginSchema,
+    kind: SignInStepKindSchema,
+    /** Only on a `code` step, and only once the owner said it. */
+    codeFrom: CodeSourceSchema.optional(),
+  })
+  .refine(step => step.codeFrom === undefined || step.kind === 'code', {
+    path: ['codeFrom'],
+    message: 'only a code comes from somewhere',
+  });
+export type SignInWayStep = z.infer<typeof SignInWayStepSchema>;
+
+/** THE WAY of a site: the exact address a sign-in starts at and its steps in order, as the DAEMON saw them work once. */
+export const SignInWaySchema = z.strictObject({
+  start: SignInOriginSchema,
+  steps: z.array(SignInWayStepSchema).min(1).max(SIGN_IN_WAY_MAX_STEPS),
+});
+export type SignInWay = z.infer<typeof SignInWaySchema>;
+
+/** A box the step reader proved, by the role it proved for it. */
+export const SignInPageFieldSchema = z.strictObject({
+  role: z.enum(['username', 'password', 'code']),
+  selector: z.string().min(1).max(512),
+});
+
+/** What Browsers read on the tab for a step that takes values. The origin is the browser's own word, never the page's text. */
+export const SignInPageStepSchema = z.strictObject({
+  kind: z.enum(['username', 'password', 'login', 'code']),
+  origin: SignInOriginSchema,
+  fields: z.array(SignInPageFieldSchema).min(1).max(12),
+});
+export type SignInPageStep = z.infer<typeof SignInPageStepSchema>;
+
+/**
+ * How a sign-in ended, as the BROWSER saw it, never as a ferret said it. `worked` needs every one of: the Vault typed and
+ * submitted the last value; the page moved on after it; two looks apart show no sign-in step, no chooser and nothing that
+ * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab meanwhile.
+ * Anything less is `unclear`: nothing is offered for saving and no way is kept.
+ */
+export const SIGN_IN_ENDS = ['worked', 'unclear', 'stopped'] as const;
+export type SignInEnd = (typeof SIGN_IN_ENDS)[number];
+
+/** One sign-in under way, as Browsers drives it. No member answers a value, and none says what the owner typed. */
+export interface SignInRun {
+  /** The ONE request the owner answers and the ferret waits on, from the first step to the end. */
+  readonly request: InputRequestId;
+  /**
+   * Types this step's values and submits: from what the owner already gave when it fits exactly, else after asking. The same
+   * step seen again means the site refused the value: it is let go and asked anew, never typed twice. `over`: the sign-in
+   * ended (Stop, the time, the ferret): nothing was typed and nothing more may be done on the tab.
+   */
+  step(at: SignInPageStep): Promise<'typed' | 'over'>;
+  /** The tab is at something only a person can do. Nothing is typed; the card says it. */
+  person(at: { readonly kind: 'phone' | 'person'; readonly origin: string }): Promise<'noted' | 'over'>;
+  /** The end, once. `why` is one of the caller's fixed sentences, never page text. A second call does nothing. */
+  end(how: SignInEnd, why?: string): Promise<void>;
+  /** Settles when the VAULT ended it first (the owner's Stop, the time, the ferret's end, a shutdown). Never rejects. */
+  readonly over: Promise<void>;
+}
+
+/** What Browsers hands over to begin one: the ferret's tab by its immutable page id, and the exact address it is at now. */
+export interface SignInRunAsk {
+  readonly page: string;
+  readonly start: string;
+}
+
+export type OpenSignIn = (ferret: FerretId, ask: SignInRunAsk) => Promise<Result<SignInRun, string>>;
+
+// ─── what the owner's card reads (the owner's view only; a ferret reads the request's state and nothing of this) ─────
+
+export const SignInCardStepSchema = z.strictObject({
+  origin: SignInOriginSchema,
+  kind: SignInStepKindSchema,
+  state: z.enum(['done', 'now', 'next']),
+  /** Why it is asked again: the site did not take the value, or the code waited too long for its page. */
+  problem: z.enum(['refused', 'too_old']).optional(),
+});
+
+/** The question at the end. It names the exact address and the username, and it closes by itself at `until`. */
+export const SignInSaveOfferSchema = z.strictObject({
+  origin: SignInOriginSchema,
+  /** The name the account would get, which the owner can change. */
+  name: z.string().trim().min(1).max(120),
+  username: z.string().min(1).max(320).optional(),
+  /** A code was typed by hand and nobody said yet where it comes from. */
+  askCodeFrom: z.boolean(),
+  until: InstantSchema,
+});
+
+export const SignInCardSchema = z.strictObject({
+  start: SignInOriginSchema,
+  /** `steps`: one after the other, as the site asks. `all`: every field at once, from a way the daemon kept. */
+  mode: z.enum(['steps', 'all']),
+  phase: z.enum(['ask', 'typing', 'person', 'save']),
+  steps: z.array(SignInCardStepSchema).max(SIGN_IN_WAY_MAX_STEPS),
+  /** The site left the way that was kept: it is asked step by step from there. */
+  changed: z.literal(true).optional(),
+  save: SignInSaveOfferSchema.optional(),
+});
+export type SignInCard = z.infer<typeof SignInCardSchema>;
+
+/** The owner's answer to the question at the end. No value travels: the Vault holds what would be kept. */
+export const SignInSaveBodySchema = z.strictObject({
+  choice: z.enum(['save', 'not_now']),
+  name: z.string().trim().min(1).max(120).optional(),
+  codeFrom: CodeSourceSchema.optional(),
+});
+export type SignInSaveBody = z.infer<typeof SignInSaveBodySchema>;
+
+export const SignInSaveResultSchema = z.strictObject({
+  saved: z.boolean(),
+  /** One fixed sentence: what was kept, or "Nothing was saved" and why. */
+  sentence: z.string().min(1).max(240),
+});
+export type SignInSaveResult = z.infer<typeof SignInSaveResultSchema>;

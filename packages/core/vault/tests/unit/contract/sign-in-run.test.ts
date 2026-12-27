@@ -1,0 +1,92 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  SignInCardSchema,
+  SignInOriginSchema,
+  SignInPageStepSchema,
+  SignInSaveBodySchema,
+  SignInWaySchema,
+} from '../../../contract/index.ts';
+
+const START = 'https://login.example.com';
+
+describe('the address of a sign-in step', () => {
+  for (const origin of [START, 'https://login.example.com:8443', 'http://localhost:4000', 'http://127.0.0.1:4000'])
+    test(`${origin} is an exact address`, () => {
+      expect(SignInOriginSchema.safeParse(origin).success).toBe(true);
+    });
+
+  for (const [text, why] of [
+    ['https://login.example.com/', 'a trailing slash'],
+    ['https://login.example.com/in?next=/home', 'a path and a query'],
+    ['http://login.example.com', 'http on another machine'],
+    ['https://sam@login.example.com', 'a username in it'],
+    ['https://LOGIN.example.com', 'capital letters, so another string'],
+    ['https://login.example.com:443', 'the default port written out'],
+    ['login.example.com', 'no scheme'],
+    ['javascript:alert(1)', 'a script'],
+    ['', 'nothing'],
+  ] as const)
+    test(`${JSON.stringify(text)} is refused: ${why}`, () => {
+      expect(SignInOriginSchema.safeParse(text).success).toBe(false);
+    });
+});
+
+describe('the way of a site holds names only', () => {
+  const way = {
+    start: START,
+    steps: [
+      { origin: START, kind: 'username' },
+      { origin: 'https://id.example.net', kind: 'password' },
+      { origin: 'https://id.example.net', kind: 'code', codeFrom: 'sms' },
+    ],
+  };
+
+  test('steps on two addresses and where the code came from', () => {
+    expect(SignInWaySchema.parse(way)).toEqual(way as never);
+  });
+
+  for (const extra of ['value', 'username', 'path', 'selector', 'label'])
+    test(`a step with a ${extra} is refused whole`, () => {
+      const steps = [{ origin: START, kind: 'username', [extra]: 'sam@example.com' }];
+      expect(SignInWaySchema.safeParse({ start: START, steps }).success).toBe(false);
+    });
+
+  test('only a code comes from somewhere', () => {
+    const steps = [{ origin: START, kind: 'password', codeFrom: 'app' }];
+    expect(SignInWaySchema.safeParse({ start: START, steps }).success).toBe(false);
+  });
+
+  test('a way without a step, and one with more than twelve, are no way', () => {
+    const step = { origin: START, kind: 'username' };
+    expect(SignInWaySchema.safeParse({ start: START, steps: [] }).success).toBe(false);
+    expect(SignInWaySchema.safeParse({ start: START, steps: Array.from({ length: 13 }, () => step) }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('what crosses the seam', () => {
+  test('a step a person does is never one that takes a value', () => {
+    for (const kind of ['phone', 'person'])
+      expect(
+        SignInPageStepSchema.safeParse({ kind, origin: START, fields: [{ role: 'code', selector: '#a' }] }).success,
+      ).toBe(false);
+  });
+
+  test('the answer at the end carries no value', () => {
+    expect(SignInSaveBodySchema.safeParse({ choice: 'save', name: 'Example', codeFrom: 'app' }).success).toBe(true);
+    expect(SignInSaveBodySchema.safeParse({ choice: 'save', password: 'x' }).success).toBe(false);
+  });
+
+  test('a card can not carry a typed value beside a step', () => {
+    const card = {
+      start: START,
+      mode: 'all',
+      phase: 'ask',
+      steps: [{ origin: START, kind: 'password', state: 'now' }],
+    };
+    expect(SignInCardSchema.safeParse(card).success).toBe(true);
+    const typed = { ...card, steps: [{ origin: START, kind: 'password', state: 'now', value: 'x' }] };
+    expect(SignInCardSchema.safeParse(typed).success).toBe(false);
+  });
+});
