@@ -67,7 +67,7 @@ export interface HolderBinding {
 }
 
 /** A value handed to the daemon's save WITH the exact address it was typed at: a saved value is used only there. */
-export interface KeptValue {
+interface KeptValue {
   readonly value: string;
   readonly origin: string;
 }

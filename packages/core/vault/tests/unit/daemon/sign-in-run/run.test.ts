@@ -7,11 +7,18 @@ import type {
   SignInEnd,
   SignInPageStep,
   SignInStepKind,
+  SignInWay,
 } from '../../../../contract/index.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import type { InputFieldValue, TypeResult } from '../../../../daemon/lib/inputs/ports.ts';
 import { SignInHolder } from '../../../../daemon/lib/sign-in-run/holder.ts';
-import { RUN_SENTENCES, VaultSignInRun, type RunSettle, type RunView } from '../../../../daemon/lib/sign-in-run/run.ts';
+import {
+  fitOf,
+  RUN_SENTENCES,
+  type RunSettle,
+  type RunView,
+  VaultSignInRun,
+} from '../../../../daemon/lib/sign-in-run/run.ts';
 
 // Made-up values: nothing here is a real account.
 const ORIGIN = 'https://login.example.com';
@@ -94,13 +101,20 @@ function build() {
     typeThrows: false,
     scriptedFrom: undefined as number | undefined,
     scriptedCalls: 0,
+    /** Holds the way lookup, so a call can come while the way is being kept. */
+    wayGate: undefined as Promise<void> | undefined,
+    /** The way Accounts says it kept for this start. */
+    way: undefined as SignInWay | undefined,
+    clearThrows: false,
   };
+  /** What happened to the page and the tab, in order: `clear` then `open`. */
+  const order: string[] = [];
   const typed: { values: readonly InputFieldValue[]; proceeded: boolean }[] = [];
   const shown: RunView[] = [];
   const settled: { end: RunSettle; final: boolean }[] = [];
   const tab = { opened: 0, closed: 0, frozen: 0, last: 'frozen' as 'closed' | 'frozen' | 'open' };
   const yoursNotes: (string | undefined)[] = [];
-  const cleared = { count: 0 };
+  const cleared = { count: 0, heldAtClear: undefined as boolean | undefined };
   const kept: unknown[] = [];
   const run = new VaultSignInRun({
     request: 'req-1' as never,
@@ -118,6 +132,9 @@ function build() {
       },
       clear: async (_job: ClearJob) => {
         cleared.count += 1;
+        cleared.heldAtClear = holder.canKeep();
+        order.push('clear');
+        if (world.clearThrows) throw new Error('the page did not answer');
         return world.clearResult;
       },
       scripted: () => {
@@ -140,16 +157,20 @@ function build() {
         tab.last = 'frozen';
       },
       open: () => {
+        order.push('open');
         tab.opened += 1;
         tab.last = 'open';
       },
     },
     ways: {
-      get: async () => undefined,
+      get: async () => {
+        if (world.wayGate !== undefined) await world.wayGate;
+        return world.way;
+      },
       keep: async way => void kept.push(way),
     },
   });
-  return { run, holder, world, typed, shown, settled, tab, kept, values, clock, yoursNotes, cleared };
+  return { run, holder, world, typed, shown, settled, tab, kept, values, clock, yoursNotes, cleared, order };
 }
 
 /** Drives one step to the ask, answers it, and returns the step's answer. */
@@ -571,18 +592,48 @@ describe('VaultSignInRun: the end', () => {
     should(t.kept).eql([{ start: ORIGIN, steps: [{ origin: ORIGIN, kind: 'login' }] }]);
   });
 
-  it('should name the username address apart when the username went to another one', async () => {
-    const t = build();
+  const nameThenPassword = async (t: ReturnType<typeof build>): Promise<void> => {
     t.world.facts = page(['username'], { origin: 'https://id.example.com' });
     await answerStep(t, stepOf('username', 'https://id.example.com'), { username: NAME });
     t.world.facts = page(['password']);
     await answerStep(t, stepOf('password'), { password: SECRET });
-    await t.run.end('worked');
+  };
+
+  it('should name the username address apart only when Browsers says every address is one site', async () => {
+    const t = build();
+    await nameThenPassword(t);
+    await t.run.end('worked', { oneSite: true });
 
     should(t.shown.at(-1)?.card.save?.uses).eql([
       { role: 'username', origin: 'https://id.example.com' },
       { role: 'password', origin: ORIGIN },
     ]);
+  });
+
+  it('should name the password address for both values when the addresses are not said to be one site', async () => {
+    const t = build();
+    await nameThenPassword(t);
+    await t.run.end('worked');
+
+    should(t.shown.at(-1)?.card.save?.uses).eql([
+      { role: 'username', origin: ORIGIN },
+      { role: 'password', origin: ORIGIN },
+    ]);
+  });
+
+  it('should hand the save the username as typed at the password address unless it is one site', async () => {
+    for (const oneSite of [false, true]) {
+      const t = build();
+      await nameThenPassword(t);
+      await t.run.end('worked', oneSite ? { oneSite: true } : undefined);
+      let seen: { username?: { origin: string }; password: { origin: string } } | undefined;
+      await t.run.keepAccount(async account => {
+        seen = account;
+      });
+
+      should(seen?.password.origin).equal(ORIGIN);
+      should(seen?.username?.origin).equal(oneSite ? 'https://id.example.com' : ORIGIN);
+    }
   });
 
   it('should end at worked with no question when no password was typed, and keep the way all the same', async () => {
@@ -959,5 +1010,167 @@ describe('VaultSignInRun: a waiting step taken back, a write that broke off, and
 
     should(await t.run.yours('The page needs a press.')).equal('open');
     should(t.holder.has('password')).equal(false);
+  });
+});
+
+describe('VaultSignInRun: giving the tab back', () => {
+  const typedOnce = async (): Promise<ReturnType<typeof build>> => {
+    const t = build();
+    t.world.facts = page(['password']);
+    await answerStep(t, stepOf('password'), { password: SECRET });
+    t.order.length = 0;
+    return t;
+  };
+
+  for (const how of ['stopped', 'unclear'] as const) {
+    it(`should empty the typed boxes once before the tab opens at ${how}`, async () => {
+      const t = await typedOnce();
+      await t.run.end(how);
+
+      should(t.order).eql(['clear', 'open']);
+      should(t.cleared.count).equal(1);
+    });
+  }
+
+  it('should empty the typed boxes before the tab opens when the Vault ends the run', async () => {
+    const t = await typedOnce();
+    await t.run.abort('owner');
+
+    should(t.order).eql(['clear', 'open']);
+  });
+
+  it('should open the tab whatever the clear said: unknown, or no answer at all', async () => {
+    const unknown = await typedOnce();
+    unknown.world.clearResult = 'unknown';
+    await unknown.run.end('stopped');
+    should(unknown.order).eql(['clear', 'open']);
+
+    const broke = await typedOnce();
+    broke.world.clearThrows = true;
+    await broke.run.end('unclear');
+    should(broke.order).eql(['clear', 'open']);
+  });
+
+  it('should hold no value while the page is asked to empty its boxes', async () => {
+    const t = await typedOnce();
+    should(t.holder.canKeep()).equal(true);
+    await t.run.end('stopped');
+
+    should(t.cleared.count).equal(1);
+    should(t.cleared.heldAtClear).equal(false);
+  });
+
+  it('should not ask the page to empty anything at worked, or when nothing was typed', async () => {
+    const worked = await typedOnce();
+    await worked.run.end('worked');
+    should(worked.cleared.count).equal(0);
+    should(worked.order).eql(['open']);
+
+    const untouched = build();
+    await untouched.run.end('stopped');
+    should(untouched.cleared.count).equal(0);
+  });
+});
+
+describe('VaultSignInRun: the Vault ends it while the way is kept', () => {
+  it('should never open the Save question after an abort that came between the end and the question', async () => {
+    const t = build();
+    t.world.facts = page(['password']);
+    await answerStep(t, stepOf('password'), { password: SECRET });
+    let release: () => void = () => undefined;
+    t.world.wayGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const ending = t.run.end('worked');
+    await flush();
+    await t.run.abort('owner');
+    release();
+    await ending;
+
+    should(t.run.saving).equal(false);
+    should(t.shown.some(view => view.card.phase === 'save')).equal(false);
+    should(t.settled.filter(each => each.end.how === 'worked')).eql([]);
+    should(t.settled.filter(each => each.end.how === 'vault').length).equal(1);
+    should(t.holder.has('password')).equal(false);
+  });
+
+  it('should settle once however many times it is ended while the way is kept', async () => {
+    const t = build();
+    t.world.facts = page(['password']);
+    await answerStep(t, stepOf('password'), { password: SECRET });
+    let release: () => void = () => undefined;
+    t.world.wayGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const ending = t.run.end('worked');
+    await flush();
+    await t.run.abort('time');
+    await t.run.abort('owner');
+    release();
+    await ending;
+
+    should(t.settled.filter(each => each.end.how === 'vault').length).equal(1);
+  });
+});
+
+describe('VaultSignInRun: corners', () => {
+  it('should refuse an answer that names other boxes than the card asks for', async () => {
+    const t = build();
+    const pending = t.run.step(stepOf('username'));
+    await flush();
+
+    should(t.run.answer(new Map([['password', SECRET]]))).equal('wrong_boxes');
+    should(t.run.answer(new Map([['username', NAME]]))).equal('taken');
+    await pending;
+  });
+
+  it('should end with no question when a password is held but no step typed it', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    await t.run.end('worked');
+
+    should(t.run.saving).equal(false);
+    should(t.settled.at(-1)).eql({ end: { how: 'worked' }, final: true });
+    should(t.holder.canKeep()).equal(false);
+  });
+
+  it('should carry where a code comes from into the way kept again', async () => {
+    const t = build();
+    t.world.way = {
+      start: ORIGIN,
+      steps: [
+        { origin: ORIGIN, kind: 'login' },
+        { origin: ORIGIN, kind: 'code', codeFrom: 'app' },
+      ],
+    };
+    t.world.facts = page(['username', 'password']);
+    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET });
+    t.world.facts = page(['code']);
+    await answerStep(t, stepOf('code'), { code: ONE_TIME });
+    await t.run.end('worked');
+
+    should(t.kept.at(-1)).eql(t.world.way);
+  });
+
+  it('should stop a sign-in that has more steps than a way may hold', async () => {
+    const t = build();
+    for (let index = 0; index <= 12; index += 1) {
+      const origin = `https://s${String(index)}.example.com`;
+      t.world.facts = page(['username'], { origin });
+      await answerStep(t, stepOf('username', origin), { username: NAME });
+    }
+
+    should(t.settled.at(-1)).eql({ end: { how: 'stopped', why: RUN_SENTENCES.tooManySteps }, final: true });
+  });
+
+  it("should hand the owner a step whose boxes are not the step's roles, or a password box that is plain text", () => {
+    const wrongRoles: SignInPageStep = {
+      kind: 'password',
+      origin: ORIGIN,
+      fields: [{ role: 'username', selector: '#u' }],
+    };
+
+    should(fitOf(wrongRoles, page(['username']))).equal('by_hand');
+    should(fitOf(stepOf('password'), page(['password'], { passwordBox: 'text' }))).equal('by_hand');
   });
 });

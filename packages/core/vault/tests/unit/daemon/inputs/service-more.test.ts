@@ -709,6 +709,31 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
     should(w.writes).eql([]);
   });
 
+  it("should keep the username the owner names with the password of a terminal card for a program that is not a computer's own", async () => {
+    const w = world({
+      facts: terminal({
+        program: 'mysql',
+        foreground: { pid: 11, pgid: 11, comm: 'mysql', argv: 'mysql -u app -p' },
+        promptLine: 'Enter password:',
+      }),
+    });
+    await w.service.raise(SESSION, SUDO_RAISE);
+    const request = await w.pending();
+
+    await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        padded: padInputValue('a-long-enough-password'),
+        save: { entry: 'MYSQL_BOX', label: 'mysql on box', username: 'app' },
+      }),
+      OWNER,
+    );
+
+    should(w.saves.length).equal(1);
+    should(JSON.stringify(w.saves[0]).includes('app')).equal(true);
+  });
+
   it('should update the account the card offers to update when the owner chose Update', async () => {
     const w = world({ facts: page(), accounts: github() });
     await w.service.raise(SESSION, PAGE_LOGIN);

@@ -8144,6 +8144,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/input-requests/:requestId/save",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/interrupt",
       "minimum": "operator",
       "caller": "any",

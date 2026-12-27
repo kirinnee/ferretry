@@ -4,6 +4,8 @@ import {
   InputRequestFiles,
   type InputRequestRecord,
   InputSetFiles,
+  InputSignInFiles,
+  InputSignInRecordSchema,
   InputRequestRecordSchema,
   InputSetRecordSchema,
 } from '../../../contract/index.ts';
@@ -211,16 +213,18 @@ export class InputStateJournal implements InputJournal {
 
   /** The boot-only producer-record stream, shared by history replay and desired-key reconciliation. */
   private async *records(): AsyncGenerator<InputRequestRecord> {
-    for (const files of [InputRequestFiles, InputSetFiles])
+    for (const files of [InputRequestFiles, InputSetFiles, InputSignInFiles])
       for (const name of await this.state.list(files)) {
         const record = await this.record(name);
         if (record !== undefined) yield record;
       }
   }
 
-  /** A card of rows is kept in its own folder: a build that does not know the kind never reads it. */
+  /** A card of rows and a sign-in are each kept in their own folder: a build that does not know the kind never reads it. */
   private async put(record: InputRequestRecord): Promise<void> {
-    if (record.raise.target.kind === 'secrets' || record.raise.target.kind === 'sign-in')
+    if (record.raise.target.kind === 'sign-in')
+      await this.state.write(InputSignInFiles, InputSignInRecordSchema.parse(record), record.id);
+    else if (record.raise.target.kind === 'secrets')
       await this.state.write(InputSetFiles, InputSetRecordSchema.parse(record), record.id);
     else await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), record.id);
   }
@@ -231,7 +235,10 @@ export class InputStateJournal implements InputJournal {
     if (read.value !== undefined) return read.value;
     const set = await this.state.read(InputSetFiles, id);
     if (!set.ok) throw new Error('input request record cannot be read');
-    return set.value;
+    if (set.value !== undefined) return set.value;
+    const signIn = await this.state.read(InputSignInFiles, id);
+    if (!signIn.ok) throw new Error('input request record cannot be read');
+    return signIn.value;
   }
 }
 
