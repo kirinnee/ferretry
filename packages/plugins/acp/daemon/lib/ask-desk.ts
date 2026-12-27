@@ -51,6 +51,17 @@ export interface AskDeskPorts {
 }
 
 /** The sentence said in the chat when the agent goes on with a question nobody answered. */
+/**
+ * What `request()` REJECTS with when its answer to the agent was not written (a restart is letting go, or the writer is gone): nothing was
+ * committed, so whoever reads the agent's lines must not move its place behind this one; the line is read again at the join.
+ */
+export class AnswerNotWritten extends Error {
+  constructor() {
+    super('The answer to an agent request was not written');
+    this.name = 'AnswerNotWritten';
+  }
+}
+
 export const WENT_ON_WITHOUT_YES = 'The agent went on without a yes from Ferretry.';
 
 /** Said on a card whose answer was on its way when the daemon was away: nothing is sent again by itself. */
@@ -123,6 +134,10 @@ export class AskDesk {
    * steps of one line of the agent's output (the journal's one commit per line) then has this change with the line's own records, and a
    * word that closes a card never lands a commit behind the place that was saved for its line.
    */
+  #written(ok: boolean): void {
+    if (!ok) throw new AnswerNotWritten();
+  }
+
   #commit(event: SessionEvent | undefined, line: AskLine): Promise<void> {
     let done: Promise<void>;
     if (this.#inFlight === 0) {
@@ -147,8 +162,8 @@ export class AskDesk {
 
   /**
    * One request of the agent to its client. The sync part decides nothing on the disk; everything after it is chained in order. The
-   * promise resolves when the request is handled and its step is saved (it never rejects): a reader that moves its place behind a
-   * question line waits for it.
+   * promise resolves when the request is handled and its step is saved: a reader that moves its place behind a question line waits for it.
+   * It rejects ONLY with {@link AnswerNotWritten}: the answer was not written, nothing was committed, and that line must be read again.
    */
   request(id: string | number, method: string, params: unknown): Promise<void> {
     if (method !== 'session/request_permission') {
@@ -161,10 +176,11 @@ export class AskDesk {
     // of the person yet. The agent is told no and goes on to answer the handshake.
     if (state.starting || !parsed.success || parsed.data.sessionId !== state.sessionId) {
       // Written first; not written (a restart is letting go) = nothing is committed, so the line is read again after the join.
-      if (!this.ports.respondError(id, -32602, 'invalid params')) return Promise.resolve();
+      if (!this.ports.respondError(id, -32602, 'invalid params')) return Promise.reject(new AnswerNotWritten());
       return this.#commit({ t: 'closed', at: state.at }, this.#line).catch(() => undefined);
     }
     return this.#handle(id, parsed.data).catch(error => {
+      if (error instanceof AnswerNotWritten) throw error;
       this.ports.log.warn('an ACP permission request could not be handled', {
         reason: error instanceof Error ? error.name : 'unknown',
       });
@@ -182,7 +198,7 @@ export class AskDesk {
       const option = params.options.find(candidate => candidate.optionId === chosen);
       // The answer goes first and at once (nothing can come between the request and it: no Stop), and only a WRITTEN answer is recorded:
       // not written (a restart is letting go) = no commit, so the line is read again after the join and allowed then.
-      if (!this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } })) return;
+      this.#written(this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } }));
       this.ports.log.info('an ACP request was allowed once by the launch mode');
       await this.#commit({ t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true }, this.#line);
       return;
@@ -194,13 +210,14 @@ export class AskDesk {
     if (now.exited) return;
     if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {
       // A Stop came while the card was being made, or the request this ask belonged to already ended: nobody is asked.
-      if (this.ports.respond(id, CANCELLED)) await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      this.#written(this.ports.respond(id, CANCELLED));
+      await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     const early = this.#finished.get(held.toolKey);
     if (early !== undefined && early.at > arrived) {
       // The tool finished while the card was still being made: the agent went on before it could be asked, so nobody is asked now.
-      if (!this.ports.respond(id, CANCELLED)) return;
+      this.#written(this.ports.respond(id, CANCELLED));
       if (early.status === 'completed') {
         this.ports.audit({ requestId: held.requestId });
         this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
@@ -211,8 +228,8 @@ export class AskDesk {
     if (!fitsRun(held)) {
       // A question the run file could not keep is refused here, never held: a run that does not fit would wait for ever.
       this.ports.log.warn('an ACP permission request was refused: it does not fit what a run keeps');
-      if (this.ports.respondError(id, -32602, 'invalid params'))
-        await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      this.#written(this.ports.respondError(id, -32602, 'invalid params'));
+      await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     const next = this.#line.add({ request: held, forExtension, answering: false });
@@ -222,8 +239,8 @@ export class AskDesk {
     }
     if (next === 'full') {
       // Sixteen wait already: this one gets the answer a malformed one does, never silence.
-      if (this.ports.respondError(id, -32602, 'invalid params'))
-        await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      this.#written(this.ports.respondError(id, -32602, 'invalid params'));
+      await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     this.#line = next;
@@ -257,7 +274,12 @@ export class AskDesk {
     const still = this.#line.head;
     if (still === undefined || still.request.requestId !== requestId || !still.answering) return 'gone';
     // Only a WRITTEN answer settles the card: after a detach nothing was written, so "answering" stays saved and the join says "not sure".
-    if (!this.ports.respond(head.rpcId, outcomeOf(choice))) return 'gone';
+    if (!this.ports.respond(head.rpcId, outcomeOf(choice))) {
+      // Surely not written (the agent is gone or the daemon is letting go): in memory the card can be tapped again; what is saved still
+      // says "answering", so a join says "not sure your answer arrived".
+      if (this.#line.head?.request.requestId === requestId) this.#line = this.#line.reopen();
+      return 'gone';
+    }
     this.#unsure.delete(head.toolKey);
     const after = this.#line.settle(requestId);
     this.#line = after;
