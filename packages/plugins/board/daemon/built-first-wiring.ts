@@ -28,7 +28,7 @@ import { leaveNote } from './lib/work/owner-go.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
-import { besideWarning, type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.ts';
+import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
@@ -289,7 +289,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     /** What he wrote beside any "Build it" that may be about this task, to be careful with: on the items of who works on it and of who owns it. */
     beside: async (task: Task, since?: string): Promise<string | undefined> => {
       const who = [...new Set([task.assignee ?? task.owner, task.owner])];
-      const said = (await Promise.all(who.map(async ferret => await answers.besides(ferret)))).flat();
+      const said: SaidBeside[] = [];
+      for (const ferret of who) said.push(...(await answers.besides(ferret)));
       return said.length === 0 ? undefined : besideWarning(task, said, (await needs.store.read('all')).cards, since);
     },
     /**

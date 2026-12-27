@@ -1,6 +1,7 @@
 import {
   type AgendaRead,
   type AskFull,
+  type AskRow,
   AnswerInputSchema,
   type AsksApiV2,
   isOwner,
@@ -10,9 +11,16 @@ import { agreesToBuild, type HisPress, type SaidBeside, saysBuild } from '../lib
 
 type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
 type Item = AskFull['id'];
+type AskState = AskRow['state'];
 
 /** The newest items of a ferret, and of a task, that are looked at. */
 const MAX_ITEMS = 200;
+/** How many such pages of a ferret's own items are looked through for his presses: he may answer the oldest of them today. */
+const MAX_PAGES = 5;
+/** How many of them are read at one moment: Asks answers "busy" to a ferret's two hundred at once, every time. */
+const AT_ONCE = 4;
+/** How long a read that failed waits before it is tried once more. */
+const AGAIN_MS = 250;
 
 /** The line of an item that says how to answer it ("What I need from you: Choose Build it or No."): it shows nothing of the work. */
 const NEED = /^\W*what i need from you\b.*$/gimu;
@@ -37,7 +45,44 @@ const valuesOf = (values: Readonly<Record<string, string | readonly string[]>> |
  * word and nobody showed it to him, so it never counts; a lead that answers for its helper is not the owner.
  */
 export class OwnerAnswers {
-  constructor(private readonly asks: Asks) {}
+  constructor(
+    private readonly asks: Asks,
+    private readonly wait: (ms: number) => Promise<unknown> = async ms => await Bun.sleep(ms),
+  ) {}
+
+  /** A read that fails is tried once more before the failure counts: Asks may only be busy at this moment. */
+  private async twice<T>(read: () => Promise<T>): Promise<T> {
+    return await read().catch(async () => {
+      await this.wait(AGAIN_MS);
+      return await read();
+    });
+  }
+
+  /** The agendas this ferret raised, in any of these states. Only these hold rounds of his answers. */
+  private async raisedBy(ferret: string, state: AskState[]): Promise<readonly AskRow[]> {
+    const query = { in: `ferret:${ferret}` as const, type: ['agenda' as const], state, limit: MAX_ITEMS };
+    // An item whose state changes meanwhile may stand on two pages: it counts once, as it was read last.
+    const rows = new Map<Item, AskRow>();
+    let next: { cursor?: string } = {};
+    for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+      const from = next;
+      const page = await this.twice(async () => await this.asks.find({ ...query, sort: '-at', ...from }));
+      for (const row of page.rows) if (row.raiser === ferret) rows.set(row.id, row);
+      if (page.next == null) break;
+      next = { cursor: page.next };
+    }
+    return [...rows.values()];
+  }
+
+  /** What `read` finds on each of the items, a few at a time, however many there are. */
+  private async each<T>(rows: readonly AskRow[], read: (row: AskRow) => Promise<readonly T[]>): Promise<readonly T[]> {
+    const found: T[] = [];
+    for (let from = 0; from < rows.length; from += AT_ONCE) {
+      const few = rows.slice(from, from + AT_ONCE);
+      found.push(...(await Promise.all(few.map(async row => await this.twice(async () => await read(row))))).flat());
+    }
+    return found;
+  }
 
   /** His words since `task` was made (or since `from`), on the items of this ferret and of this task, where the item names no other task or topic. */
   async to(ferret: string, task: Task, from?: string): Promise<readonly string[]> {
@@ -64,19 +109,10 @@ export class OwnerAnswers {
    * part of the order (owner, 2026-12-26: "the ferret will decide what to do").
    */
   async presses(ferret: string, task: Task): Promise<readonly HisPress[]> {
-    const page = await this.asks.find({
-      in: `ferret:${ferret}`,
-      // One that was withdrawn or dismissed asks nothing any more, whatever he pressed on it before.
-      state: ['open', 'answered'],
-      sort: '-at',
-      limit: MAX_ITEMS,
-    });
-    const since = Date.parse(task.createdAt);
-    const found: HisPress[] = [];
-    // One after another: Asks answers "busy" to a ferret's hundred items asked for at once.
-    for (const row of page.rows)
-      if (row.raiser === ferret && Date.parse(row.at) >= since) found.push(...(await this.pressOn(row.id, row.at)));
-    return found;
+    // One that was withdrawn or dismissed asks nothing any more, whatever he pressed on it before.
+    const rows = await this.raisedBy(ferret, ['open', 'answered']);
+    const since = rows.filter(row => Date.parse(row.at) >= Date.parse(task.createdAt));
+    return await this.each(since, async row => await this.pressOn(row.id, row.at));
   }
 
   /**
@@ -84,15 +120,9 @@ export class OwnerAnswers {
    * came after it. Wider than {@link presses} on purpose: a press that is in doubt is no yes, but its words still warn.
    */
   async besides(ferret: string): Promise<readonly SaidBeside[]> {
-    const page = await this.asks.find({
-      in: `ferret:${ferret}`,
-      state: ['open', 'answered', 'dismissed', 'archived'],
-      sort: '-at',
-      limit: MAX_ITEMS,
-    });
-    const found: SaidBeside[] = [];
-    for (const row of page.rows) if (row.raiser === ferret) found.push(...(await this.besidesOn(row.id, ferret)));
-    return found;
+    // None is left out for its age: the list is sorted by when an item was raised, and he may answer an old one today.
+    const rows = await this.raisedBy(ferret, ['open', 'answered', 'dismissed', 'archived']);
+    return await this.each(rows, async row => await this.besidesOn(row.id, ferret));
   }
 
   private async besidesOn(id: Item, ferret: string): Promise<readonly SaidBeside[]> {
