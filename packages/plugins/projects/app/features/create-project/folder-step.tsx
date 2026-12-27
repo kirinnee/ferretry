@@ -5,8 +5,9 @@
 import { ChoiceCards, StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { useLayoutMode } from '@ferretry/app/ui';
 import { FolderOpen, GitBranch } from 'lucide-react';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import type { ProjectsClient } from '../../lib/client.ts';
+import type { CommitResult } from '../folder-explorer/explorer-model.ts';
 import { FolderPicker } from '../folder-explorer/folder-picker.tsx';
 import { type CreateDraft, nextLine, projectFolder } from './create-project-model.ts';
 
@@ -42,6 +43,8 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
   const onOpened = useCallback((path: string) => setOpened(path), []);
   // While the next folder is read the picker still shows the previous one: Next must not commit that old path.
   const [busy, setBusy] = useState(true);
+  // Next opens a path that was typed and not sent first: found = that folder is the one, refused = the bar says why and the step stays.
+  const commitRef = useRef<(() => Promise<CommitResult>) | null>(null);
   const target = opened === null ? null : projectFolder({ ...draft, folder: opened });
 
   return (
@@ -56,8 +59,11 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
         disabled: target === null || busy,
         onClick: () => {
           if (opened === null || busy) return;
-          onDraftChange({ ...draft, folder: opened });
-          onNext();
+          void (commitRef.current?.() ?? Promise.resolve<CommitResult>({ ok: true, path: opened })).then(answer => {
+            if (!answer.ok) return;
+            onDraftChange({ ...draft, folder: answer.path });
+            onNext();
+          });
         },
       }}
     >
@@ -90,6 +96,7 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
           startAt={draft.folder ?? undefined}
           onOpened={onOpened}
           onBusyChange={setBusy}
+          commitRef={commitRef}
           warnBroad={draft.source !== 'clone'}
         />
 

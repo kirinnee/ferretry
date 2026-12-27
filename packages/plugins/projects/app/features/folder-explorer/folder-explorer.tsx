@@ -14,7 +14,7 @@
  *   beside it instead of blanking it.
  */
 import { Eye, EyeOff, FolderPlus, LayoutGrid, List, TriangleAlert } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { type MutableRefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, cn, Spinner } from '@ferretry/app/ui';
 import type { FolderEntry, FolderListing } from '../../../contract/index.ts';
 import { BROAD_ROOT_WARNING } from '../../lib/registration-model.ts';
@@ -22,6 +22,7 @@ import { BAR_HEIGHT, FolderBar } from './folder-bar.tsx';
 import { ExplorerEntries } from './explorer-entries.tsx';
 import {
   childPath,
+  type CommitResult,
   displayPath,
   type ExplorerView,
   type ExplorerViewChoice,
@@ -53,6 +54,16 @@ export interface FolderExplorerProps {
    * loud. On by default: the picker chooses a project folder. Off for a caller that only picks a place to put something.
    */
   readonly warnBroad?: boolean;
+  /**
+   * Opens a path that was TYPED and not yet sent, the way Enter does, and answers where it went or the daemon's sentence. Without
+   * it a typed path is only opened by Enter or the tick.
+   */
+  readonly onResolveTyped?: (typed: string) => Promise<CommitResult>;
+  /**
+   * Filled with the press every choosing button makes (Use this folder here, a stepper's Next outside): it opens a typed path
+   * first, and answers the folder to take or the refusal. Never the old folder in silence.
+   */
+  readonly commitRef?: MutableRefObject<(() => Promise<CommitResult>) | null>;
 }
 
 const NAV_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
@@ -76,6 +87,31 @@ export function FolderExplorer(props: FolderExplorerProps) {
   const [creating, setCreating] = useState(false);
   // The folder that was open when a path was typed: a refusal belongs to the typing only while that folder is still open.
   const [typedIn, setTypedIn] = useState<string | null>(null);
+  // The words typed in the bar and not sent, and the sentence of a refusal that a choosing press got for them.
+  const [pending, setPending] = useState<string | null>(null);
+  const [commitRefusal, setCommitRefusal] = useState<string | null>(null);
+  const onTypedChange = useCallback((typed: string | null) => {
+    setPending(typed);
+    setCommitRefusal(null);
+  }, []);
+  const { onResolveTyped, commitRef } = props;
+  const openPath = listing?.path ?? null;
+  const openSpelled = listing === null ? '' : displayPath(listing);
+  const commit = useCallback(async (): Promise<CommitResult> => {
+    if (openPath === null) return { ok: false, sentence: 'The folder list has not been read yet.' };
+    if (pending === null || onResolveTyped === undefined) return { ok: true, path: openPath };
+    const answer = await onResolveTyped(pending);
+    if (!answer.ok)
+      setCommitRefusal(`${answer.sentence} Nothing was chosen: fix the path, or press Escape to keep ${openSpelled}.`);
+    return answer;
+  }, [openPath, openSpelled, pending, onResolveTyped]);
+  useEffect(() => {
+    if (commitRef === undefined) return;
+    commitRef.current = commit;
+    return () => {
+      commitRef.current = null;
+    };
+  }, [commitRef, commit]);
 
   if (listing === null) {
     return (
@@ -100,7 +136,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
     onOpen(path);
   };
   // The daemon's sentence for a typed path it refused goes under the path box; the old listing stays drawn above it.
-  const pathRefusal = error !== null && typedIn === listing.path ? error : null;
+  const pathRefusal = (error !== null && typedIn === listing.path ? error : null) ?? commitRefusal;
   const folders = folderEntries(listing);
   // The highlight belongs to the folder it was made in: moving on starts clean, with nothing carried over.
   const highlightedName = highlight.path === listing.path ? highlight.name : null;
@@ -138,7 +174,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
       aria-busy={loading}
     >
       <div
-        className="grid min-w-0 gap-xs [@container(min-width:640px)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:640px)]:items-start [@container(min-width:640px)]:gap-sm"
+        className="grid min-w-0 gap-2 [@container(min-width:640px)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:640px)]:items-start [@container(min-width:640px)]:gap-sm"
         data-explorer-toolbar=""
       >
         <FolderBar
@@ -151,6 +187,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
             setTypedIn(listing.path);
             onOpen(typed);
           }}
+          onTypedChange={onTypedChange}
           onRestore={() => {
             setTypedIn(null);
             // A refused read left the picker pointing at the refused path: point it back at the open folder.
@@ -160,7 +197,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
         <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:min-h-0 [@container(min-width:640px)]:h-[max(36px,var(--target-floor,0px))]">
           <Button
             type="button"
-            className={cn(BAR_HEIGHT, 'order-first shrink-0 [@container(min-width:640px)]:order-last')}
+            className="order-first !h-[max(36px,var(--target-floor,0px))] !min-h-0 shrink-0 [@container(min-width:640px)]:order-last"
             icon={<FolderPlus size={14} aria-hidden="true" />}
             onClick={() => setCreating(true)}
             aria-haspopup="dialog"
@@ -212,7 +249,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
         onMake={props.onMakeFolder}
       />
 
-      {error !== null && pathRefusal === null && (
+      {error !== null && !(typedIn === listing.path) && (
         <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
           Could not refresh this folder: {error}
@@ -254,7 +291,11 @@ export function FolderExplorer(props: FolderExplorerProps) {
             variant="primary"
             className="min-h-[44px] max-sm:w-full"
             aria-label={`${props.chooseLabel ?? 'Use this folder'}, ${listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}`}
-            onClick={() => onChoose(listing.path)}
+            onClick={() => {
+              void commit().then(answer => {
+                if (answer.ok) onChoose(answer.path);
+              });
+            }}
           >
             {props.chooseLabel ?? 'Use this folder'}
           </Button>

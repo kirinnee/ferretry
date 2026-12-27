@@ -14,7 +14,7 @@
 import { ArrowUp, Check, ChevronRight, Ellipsis, Pencil } from 'lucide-react';
 import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { ContextMenu, type MenuAnchor, cn } from '@ferretry/app/ui';
-import { spellPath } from './explorer-model.ts';
+import { normaliseTyped, spellPath } from './explorer-model.ts';
 
 /** More crumbs than this fold their FRONT into a "…" menu; the last two always stand. */
 const FOLD_AFTER = 4;
@@ -42,17 +42,20 @@ export interface FolderBarProps {
   readonly onGo: (typed: string) => void;
   /** Escape: the field goes back to `current`, and a refusal is cleared by the caller. */
   readonly onRestore: () => void;
+  /** The path typed and not yet opened (changed words), or `null`: the folder that is open is what a press on a choosing button takes. */
+  readonly onTypedChange: (typed: string | null) => void;
 }
 
 export const BAR_HEIGHT = 'h-[max(36px,var(--target-floor,0px))]';
 const INNER_BUTTON =
   'inline-flex h-full shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-focus aspect-square';
 
-export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestore }: FolderBarProps) {
+export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestore, onTypedChange }: FolderBarProps) {
   const errorId = useId();
   const field = useRef<HTMLInputElement>(null);
   const foldRef = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const typingRef = useRef(false);
   const [typing, setTyping] = useState(false);
   const [fold, setFold] = useState<MenuAnchor | null>(null);
   // An edit belongs to the folder it was typed in: the moment another folder is open the edit is dropped and the crumbs return.
@@ -64,9 +67,15 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     setTyping(false);
   }
   const text = edit ?? current;
+  typingRef.current = typing;
   const { folded, tail } = foldCrumbs(crumbs);
   // The whole path is readable without typing: a title on the bar and on every crumb says the path up to it, the way the field spells it.
   const shown = (path: string): string => spellPath(crumbs, path);
+
+  // Changed words are the path that Use this folder, Next and Start open first; unchanged words are nothing.
+  const changed = normaliseTyped(text) !== normaliseTyped(current) && normaliseTyped(text) !== '';
+  const pending = typing && changed ? normaliseTyped(text) : null;
+  useEffect(() => onTypedChange(pending), [pending, onTypedChange]);
 
   useEffect(() => {
     if (!typing) return;
@@ -88,6 +97,8 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
       const bars = document.querySelectorAll('[data-explorer-bar]').length;
       if (bars > 1 && !mine.contains(document.activeElement)) return;
       event.preventDefault();
+      // Already typing: the key changes nothing (the words and the selection stay as they are).
+      if (typingRef.current) return;
       setEdit(current);
       setTyping(true);
     };
@@ -100,11 +111,11 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     setTyping(false);
   };
   const submit = (): void => {
-    const typed = text.trim();
+    const typed = normaliseTyped(text);
     if (typed === '') {
       stopTyping();
       onRestore();
-    } else if (typed !== current || refusal !== null) onGo(typed);
+    } else if (typed !== normaliseTyped(current) || refusal !== null) onGo(typed);
     else stopTyping();
   };
   const startTyping = (): void => {
@@ -112,7 +123,10 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     setTyping(true);
   };
   const crumb = (item: BarCrumb, last: boolean, first: boolean) => (
-    <li key={item.path} className={cn('flex items-center gap-0.5', last ? 'max-w-full shrink-0' : 'min-w-0 shrink')}>
+    <li
+      key={item.path}
+      className={cn('flex items-center gap-0.5', last ? 'max-w-full shrink-0' : 'min-w-0 shrink overflow-hidden')}
+    >
       {!first && <ChevronRight className="shrink-0 text-faint" size={12} aria-hidden="true" />}
       {last ? (
         // Where you stand: plain text, no button to itself.
@@ -190,9 +204,10 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
               }
             }}
             // Leaving the field goes back to the old path, except after a refusal: that typing stays until Escape.
-            // Leaving the WINDOW (to copy a path in another app) blurs the field while it is still the active element: keep everything.
+            // Unchanged words go back to the crumbs when the field is left. Changed words STAY (nothing opens by itself): the
+            // press on Use this folder / Next opens them first. Leaving the WINDOW blurs the field while it is still active: keep all.
             onBlur={() => {
-              if (refusal === null && document.activeElement !== field.current) stopTyping();
+              if (!changed && refusal === null && document.activeElement !== field.current) stopTyping();
             }}
           />
         ) : (

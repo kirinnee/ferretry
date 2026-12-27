@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import { ExtraReposSection } from '../../../app/features/extra-repos/extra-repos-section.tsx';
-import { type Call, clickEvent, refusal, scripted } from './support/client.ts';
+import { type Call, clickEvent, refusal, scripted, typeInto } from './support/client.ts';
 
 const LIST = 'GET /v1/projects/folders';
 const ADD = 'POST /v1/projects/:id/repos/extra';
@@ -101,6 +101,46 @@ describe('ExtraReposSection', () => {
     );
     expect(find(mounted, '[data-extra-repos-refusal]').textContent).toContain('already belongs to the project Other');
     expect(mounted.container.querySelector('[data-extra-repos-picker]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a typed path that is refused adds nothing and says why (never the old folder in silence)', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: (call: Call) => {
+          if (call.query?.path === '/etc')
+            throw refusal(403, 'that folder is not there, or cannot be listed', 'folder_refused');
+          return { path: '/srv/lib', crumbs: [{ name: 'lib', path: '/srv/lib' }], entries: [], truncated: false };
+        },
+        [ADD]: project([]),
+      },
+      calls,
+    );
+    const mounted = await mount(<ExtraReposSection client={client} project={project([])} onChanged={() => {}} />);
+    await press(find(mounted, '[data-extra-repos-add]'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-explorer-state="ready"]') !== null,
+      'the explorer',
+      interact,
+    );
+    await press(find(mounted, '[data-explorer-bar-switch]'));
+    await interact(() => typeInto(find(mounted, '[data-explorer-bar] input') as HTMLInputElement, '/etc'));
+    await press(
+      must(
+        [...mounted.container.querySelectorAll('button')].find(
+          node => (node.textContent ?? '').trim() === 'Add this repo',
+        ),
+        'the choose button',
+      ),
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-explorer-path-error]') !== null,
+      'the sentence',
+      interact,
+    );
+    expect(find(mounted, '[data-explorer-path-error]').textContent).toContain('Nothing was chosen');
+    expect(calls.some(call => call.route === ADD)).toBe(false);
     await mounted.unmount();
   });
 });

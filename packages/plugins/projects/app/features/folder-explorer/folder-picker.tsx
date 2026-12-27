@@ -3,12 +3,12 @@
  * Making a folder opens it, so "New folder" then "Use this folder" is two presses.
  */
 import { useLayoutMode } from '@ferretry/app/ui';
-import { useEffect, useState } from 'react';
+import { type MutableRefObject, useEffect, useState } from 'react';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import { FolderExplorer } from './folder-explorer.tsx';
-import { resolveView } from './explorer-model.ts';
+import { type CommitResult, resolveView } from './explorer-model.ts';
 import { explorerViewPreference } from './explorer-view-preference.ts';
-import { makeFolder } from './folders-api.ts';
+import { listFolder, makeFolder } from './folders-api.ts';
 import { useFolderListing } from './use-folder-listing.ts';
 
 export interface FolderPickerProps {
@@ -24,6 +24,11 @@ export interface FolderPickerProps {
   readonly chooseLabel?: string;
   /** Say it when the open folder is a broad root (the disk, a home); on unless the caller only picks a place to put something. */
   readonly warnBroad?: boolean;
+  /**
+   * Filled with the press a choosing button makes (see `FolderExplorerProps.commitRef`): a stepper's Next calls it first, so a
+   * typed path is opened before the step goes on, and a refused one stops it with its sentence in the bar.
+   */
+  readonly commitRef?: MutableRefObject<(() => Promise<CommitResult>) | null>;
 }
 
 export function FolderPicker({
@@ -34,6 +39,7 @@ export function FolderPicker({
   onBusyChange,
   chooseLabel,
   warnBroad,
+  commitRef,
 }: FolderPickerProps) {
   const [path, setPath] = useState<string | undefined>(startAt);
   const [showHidden, setShowHidden] = useState(false);
@@ -63,6 +69,17 @@ export function FolderPicker({
       {...(onChoose === undefined ? {} : { onChoose })}
       {...(chooseLabel === undefined ? {} : { chooseLabel })}
       {...(warnBroad === undefined ? {} : { warnBroad })}
+      {...(commitRef === undefined ? {} : { commitRef })}
+      onResolveTyped={async typed => {
+        try {
+          // The daemon reads it and decides what may be opened, exactly as for Enter; the page only asks.
+          const read = await listFolder(client, typed, showHidden);
+          setPath(read.path);
+          return { ok: true, path: read.path };
+        } catch (cause) {
+          return { ok: false, sentence: reasonOf(cause) };
+        }
+      }}
       onMakeFolder={async name => {
         if (state.listing === null) return 'The folder list has not been read yet.';
         try {

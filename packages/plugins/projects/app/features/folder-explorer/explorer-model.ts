@@ -68,5 +68,17 @@ export const spellPath = (
   return path.startsWith(`${first.path}/`) ? `~${path.slice(first.path.length)}` : path;
 };
 
+/** A typed path without trailing slashes ("~/work/" is "~/work"; "/" stays), so it can be compared with the open folder. */
+export const normaliseTyped = (typed: string): string => {
+  const trimmed = typed.trim();
+  const cut = trimmed.replace(/\/+$/u, '');
+  return cut === '' && trimmed !== '' ? '/' : cut;
+};
+
+/** What a press that must first open a typed path answers: the folder that was opened, or the daemon's sentence. */
+export type CommitResult =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly sentence: string };
+
 /** A listing's own path the way the path box shows it. */
 export const displayPath = (listing: FolderListing): string => spellPath(listing.crumbs, listing.path);

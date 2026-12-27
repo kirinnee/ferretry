@@ -69,6 +69,47 @@ const noSideways = async (tab: Page): Promise<void> => {
   expect(stray, 'nothing is drawn past the right edge').toEqual([]);
 };
 
+/** The deep path of eight long folders (the scene reads any path: an unknown folder is empty). */
+const DEEP =
+  '/home/sam/work/international-client-programmes/northern-region-timetable-service/quarterly-planning-archive/scheduling-engine-rewrite/passenger-information-displays/accessibility-review-2026/final-reports';
+
+/** The folder bar on a long path: ONE line, no two crumbs drawn over each other, the bar and the New folder button one height. */
+const barIsClean = async (tab: Page, label: string): Promise<void> => {
+  const m = await tab.evaluate(() => {
+    const visible = (node: Element) => {
+      const own = node.getBoundingClientRect();
+      const li = (node.closest('li') ?? node).getBoundingClientRect();
+      return { left: Math.max(own.left, li.left), right: Math.min(own.right, li.right) };
+    };
+    const crumbs = [...document.querySelectorAll('[data-explorer-crumb]')].map(visible);
+    let overlap = 0;
+    for (let i = 0; i < crumbs.length; i += 1)
+      for (let j = i + 1; j < crumbs.length; j += 1) {
+        const a = crumbs[i] as { left: number; right: number };
+        const b = crumbs[j] as { left: number; right: number };
+        overlap = Math.max(overlap, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      }
+    const bar = document.querySelector('[data-explorer-bar-mode]')?.getBoundingClientRect();
+    const make = [...document.querySelectorAll('button')]
+      .find(b => (b.textContent ?? '').trim() === 'New folder')
+      ?.getBoundingClientRect();
+    const tops = new Set(
+      [...document.querySelectorAll('[data-explorer-crumb]')].map(n => Math.round(n.getBoundingClientRect().top / 20)),
+    );
+    return {
+      overlap,
+      barH: Math.round(bar?.height ?? 0),
+      makeH: Math.round(make?.height ?? 0),
+      lines: tops.size,
+      count: crumbs.length,
+    };
+  });
+  expect(m.count, label + ': crumbs are drawn').toBeGreaterThan(1);
+  expect(m.overlap, label + ': no two crumbs overlap').toBeLessThanOrEqual(0.5);
+  expect(m.lines, label + ': one line').toBe(1);
+  expect(m.makeH, label + ': New folder is as high as the bar').toBe(m.barH);
+};
+
 describe('create a project', () => {
   it('goes through every step on a phone, with no console error and no sideways scroll', async () => {
     const context = await browser.newContext({
@@ -147,7 +188,16 @@ describe('create a project', () => {
       expect(await tab.innerText('[data-done-runtime]')).not.toContain('claude-zai-glm');
       expect(await tab.innerText('[data-done-worktrees]')).toContain('2 adopted');
 
+      // The folder bar with eight long folders, at 390 and at 344: one line, nothing drawn over anything.
+      await open(`stage=explorer&view=list&at=${DEEP}`);
+      await tab.waitForSelector('[data-explorer-state="ready"]');
       await noSideways(tab);
+      await barIsClean(tab, '390');
+      await tab.setViewportSize({ width: 344, height: PHONE.height });
+      await pageSettled(tab);
+      await noSideways(tab);
+      await barIsClean(tab, '344');
+
       expect(errors, 'no console error').toEqual([]);
     } finally {
       await context.close();

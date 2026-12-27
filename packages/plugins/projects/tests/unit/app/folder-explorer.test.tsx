@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, pressKey, settleUntil } from '@ferretry/app/testing';
 import { foldCrumbs } from '../../../app/features/folder-explorer/folder-bar.tsx';
 import { FolderPicker } from '../../../app/features/folder-explorer/folder-picker.tsx';
+import { WhereFolder } from '../../../app/views/new-ferret-where-folder.tsx';
 import { explorerViewPreference } from '../../../app/features/folder-explorer/explorer-view-preference.ts';
 import { BROAD_ROOT_WARNING } from '../../../app/lib/registration-model.ts';
 import { type Call, clickEvent, refusal, scripted, typeInto } from './support/client.ts';
@@ -508,6 +509,90 @@ describe('FolderExplorer bar', () => {
     expect(foldCrumbs(crumbsOf(['~', 'a', 'b', 'c', 'd'])).folded.length).toBe(3);
   });
 
+  const expanding = {
+    [LIST]: (call: Call) =>
+      call.query?.path === undefined
+        ? listingFor(call)
+        : listingFor({ ...call, query: { ...call.query, path: call.query.path.replace(/^~/, '/home/k') } }),
+  };
+
+  it('changed words stay when the field is left, and nothing opens by itself', async () => {
+    const calls: Call[] = [];
+    const mounted = await open(calls, expanding);
+    const before = calls.length;
+    await toText(mounted);
+    await type(mounted, '~/work');
+    await interact(() => pathInput(mounted).blur());
+    expect(pathInput(mounted).value).toBe('~/work');
+    expect(calls.length).toBe(before);
+    expect(names(mounted)).toEqual(['work']);
+    await mounted.unmount();
+  });
+
+  it('Use this folder opens the typed path first: found = that folder is used in the same press', async () => {
+    const chosen: string[] = [];
+    const calls: Call[] = [];
+    const mounted = await open(calls, expanding, path => chosen.push(path));
+    await toText(mounted);
+    await type(mounted, '~/work');
+    await interact(() => pathInput(mounted).blur());
+    await press(button(mounted, 'Use this folder'));
+    await settled(mounted, () => chosen.length === 1, 'the choice');
+    expect(chosen).toEqual(['/home/k/work']);
+    expect(calls.some(call => call.query?.path === '~/work')).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('Use this folder with a refused typed path chooses nothing, says why, and keeps the words', async () => {
+    const chosen: string[] = [];
+    const mounted = await open([], refusing, path => chosen.push(path));
+    await toText(mounted);
+    await type(mounted, '/etc');
+    await press(button(mounted, 'Use this folder'));
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
+    const said = mounted.container.querySelector('[data-explorer-path-error]')?.textContent ?? '';
+    expect(said).toContain(sentence);
+    expect(said).toContain('Nothing was chosen');
+    expect(chosen).toEqual([]);
+    expect(pathInput(mounted).value).toBe('/etc');
+    // Escape puts the old path back and the sentence goes.
+    await key(pathInput(mounted), 'Escape');
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') === null, 'the sentence gone');
+    expect(crumbs(mounted)).toEqual(['/home/k']);
+    await mounted.unmount();
+  });
+
+  it('unchanged words are nothing: Use this folder takes the open folder, and "~/work/" in ~/work closes the field', async () => {
+    const chosen: string[] = [];
+    const calls: Call[] = [];
+    const mounted = await open(calls, expanding, path => chosen.push(path));
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work');
+    const before = calls.length;
+    await toText(mounted);
+    await type(mounted, '~/work/');
+    await key(pathInput(mounted), 'Enter');
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
+    expect(calls.length).toBe(before);
+    await press(button(mounted, 'Use this folder'));
+    await settled(mounted, () => chosen.length === 1, 'the choice');
+    expect(chosen).toEqual(['/home/k/work']);
+    await mounted.unmount();
+  });
+
+  it('Ctrl+L while typing changes nothing', async () => {
+    const mounted = await open();
+    await toText(mounted);
+    await type(mounted, '/home/k/wor');
+    await interact(() =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(pathInput(mounted).value).toBe('/home/k/wor');
+    await mounted.unmount();
+  });
+
   it('Ctrl+L types the path, as the browser address bar key would', async () => {
     const mounted = await open();
     await interact(() =>
@@ -555,6 +640,39 @@ describe('FolderExplorer: the broad-root warning (F6061 U4)', () => {
     const mounted = await mount(<FolderPicker client={client} onChoose={() => {}} warnBroad={false} />);
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    await mounted.unmount();
+  });
+});
+
+describe('New ferret: the folder window', () => {
+  it('Use this folder opens a typed path first and picks that folder', async () => {
+    const picks: string[] = [];
+    const client = scripted({
+      [LIST]: (call: Call) =>
+        listingFor({
+          ...call,
+          query: {
+            ...call.query,
+            ...(call.query?.path === undefined ? {} : { path: call.query.path.replace(/^~/, '/home/k') }),
+          },
+        }),
+    });
+    const mounted = await mount(
+      <WhereFolder client={client} id="where" value="" recent={[]} onPick={path => picks.push(path)} other={null} />,
+    );
+    await press(must(mounted.container.querySelector('[data-where-browse]'), 'the folder control'));
+    await settleUntil(() => document.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer', interact);
+    await press(must(document.querySelector('[data-explorer-bar-switch]'), 'the pencil'));
+    await interact(() =>
+      typeInto(must(document.querySelector<HTMLInputElement>('[data-explorer-bar] input'), 'the field'), '~/work'),
+    );
+    const choose = must(
+      [...document.querySelectorAll('button')].find(node => (node.textContent ?? '').trim() === 'Use this folder'),
+      'Use this folder',
+    );
+    await press(choose);
+    await settleUntil(() => picks.length === 1, 'the pick', interact);
+    expect(picks).toEqual(['/home/k/work']);
     await mounted.unmount();
   });
 });
