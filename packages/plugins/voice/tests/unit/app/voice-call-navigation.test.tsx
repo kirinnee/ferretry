@@ -14,7 +14,7 @@ import { decodeClaimFrame, type StreamSnapshot } from '../../../contract/index.t
 import { CallBar } from '../../../app/features/call/call-bar.tsx';
 import { createCallBoard } from '../../../app/features/call/call-board.ts';
 import { ResumeFerretButton } from '../../../app/components/resume-ferret-button.tsx';
-import { CallHost } from '../../../app/features/call/call-host.tsx';
+import { CallHost, callHostView } from '../../../app/features/call/call-host.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
@@ -65,7 +65,12 @@ const chat = (rows: readonly ConversationRowEntry[]): ConversationAboveComposerP
 
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch }, [], PANEL_CLASS);
 
-const rig = () => {
+/**
+ * `viaShell`: the call host exactly as voice's index hands it to the shell (`callHostView`), outside every provider of this rig, and the
+ * person's stored choices in the settings store the page holds. Without it the host stands in a provider of the rig's own, which hides a
+ * host that mounts without one.
+ */
+const rig = (options: { readonly viaShell?: Record<string, unknown> } = {}) => {
   const sent: (string | Uint8Array)[] = [];
   const closes: (number | undefined)[] = [];
   let listeners!: PluginSocketListeners;
@@ -142,7 +147,9 @@ const rig = () => {
   const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
   const reader = createReadAloud({ speaker, language: () => 'en-US' });
   const board = createCallBoard(createVoiceModeStore());
-  const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
+  const written: string[] = [];
+  const stored = options.viaShell === undefined ? null : JSON.stringify({ format: 1, ...options.viaShell });
+  const settings = new LiveVoiceSettingsStore({ getItem: () => stored, setItem: (_key, value) => void written.push(value) });
   const surfaces = voiceSurfaces(client as never, { board });
   const session = {
     createMic: () => mic,
@@ -151,6 +158,8 @@ const rig = () => {
     },
     deviceSpeaker: () => speaker,
   };
+  // The host as the shell mounts it: beside the page, not inside any provider the page has.
+  const shellHost = options.viaShell === undefined ? null : callHostView(board, settings, session)({ daemon: '' });
   const follow = {
     follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void, gone?: () => void) => {
       followed.push(ferretId);
@@ -184,9 +193,10 @@ const rig = () => {
   const app = (open: string | null, covered = false, over: ReactElement | null = null): ReactElement => (
     <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
       <VoiceClientProvider client={client as unknown as VoicePluginClient}>
+        {shellHost}
         <LiveVoiceSettingsProvider store={settings}>
           <ReadAloudProvider controller={reader}>
-            <CallHost board={board} daemon="" session={session} />
+            {shellHost === null ? <CallHost board={board} daemon="" session={session} /> : null}
             {open === null ? (
               <p data-page="" />
             ) : (
@@ -211,6 +221,7 @@ const rig = () => {
   );
   return {
     app,
+    written,
     item,
     board,
     ferrets,
@@ -284,6 +295,36 @@ const onCall = async (ferret = A, facts?: Record<string, unknown>) => {
   await settle();
   return r;
 };
+
+describe('the call host as the shell mounts it (voice's index hands the shell this view)', () => {
+  test('a lock chosen in Settings and its level reach the call: the start record says speaker on and the level', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true, lockLevel: 'strict' } });
+    mounted = await mount(r.app(null));
+    await interact(() => r.store.start(A, 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await settle();
+    const start = r.sent.find((frame): frame is string => typeof frame === 'string');
+    expect(JSON.parse(start ?? '{}')).toMatchObject({ purpose: 'chat', speaker: 'on', speakerLevel: 'strict' });
+  });
+
+  test('a level chosen in the lock's menu during the call is stored, and the level frame goes to the machine', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true } });
+    mounted = await mount(r.app(A));
+    await interact(() => r.store.start(A, 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await interact(() => r.listeners().onFrame(unit({ speaker: { lock: 'locked' } })));
+    await settle();
+    expect(JSON.parse(r.sent.find((frame): frame is string => typeof frame === 'string') ?? '{}')).toMatchObject({ speaker: 'on' });
+    await click('.fy-speaker-mark__button');
+    await interact(() => (document.querySelectorAll('[role="menuitemcheckbox"]')[2] as HTMLElement).click());
+    await settle();
+    expect(r.written.at(-1)).toContain('"lockLevel":"strict"');
+    expect(r.sent.filter((frame): frame is string => typeof frame === 'string').map(frame => JSON.parse(frame))).toContainEqual({
+      t: 'level',
+      level: 'strict',
+    });
+  });
+});
 
 describe('a voice call goes on when the person opens another page', () => {
   test('on a page with no chat the stream stays, the mic still sends, the lock holds and A’s next reply is spoken', async () => {
