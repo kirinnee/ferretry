@@ -116,9 +116,17 @@ describe('Topics on is the owner’s alone', () => {
       ({
         params: new Map([['ferretId', 'f2']]),
         request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
-        ...(ferret === undefined ? {} : { credential: { tokenClass: 'ferret', ferret } }),
+        ...(ferret === undefined
+          ? { credential: { tokenClass: 'admin' } }
+          : { credential: { tokenClass: 'ferret', ferret } }),
       }) as never;
-    return { patch: patch as (call: never) => Promise<{ status: number }>, call, written };
+    const asClass = (tokenClass: string, extra: object = {}) =>
+      ({
+        params: new Map([['ferretId', 'f2']]),
+        request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled: true }) }),
+        credential: { tokenClass, ...extra },
+      }) as never;
+    return { patch: patch as (call: never) => Promise<{ status: number }>, call, asClass, written };
   };
 
   test('a ferret turns it on: 403 and nothing written, also for its helper and when it is on already', async () => {
@@ -126,6 +134,21 @@ describe('Topics on is the owner’s alone', () => {
     expect(await patch(call(true, 'f1')).catch((error: { status: number }) => error.status)).toBe(403);
     expect(await patch(call(true, 'lead')).catch((error: { status: number }) => error.status)).toBe(403);
     expect(written).toEqual([]);
+  });
+
+  test('the Warden, a connector and an agent with no usable id are refused ON too; a device is a person', async () => {
+    const { patch, asClass, written } = await build();
+    const status = async (call: never) =>
+      await patch(call).then(
+        r => r.status,
+        (error: { status: number }) => error.status,
+      );
+    expect(await status(asClass('warden'))).toBe(403);
+    expect(await status(asClass('connector', { grant: 'g' }))).toBe(403);
+    expect(await status(asClass('ferret'))).toBe(403);
+    expect(written).toEqual([]);
+    expect(await status(asClass('device', { principal: { holder: 'phone' } }))).toBe(200);
+    expect(written).toEqual([true]);
   });
 
   test('a ferret turns its own off: 200; the owner turns it on: 200', async () => {
