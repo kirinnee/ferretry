@@ -172,10 +172,11 @@ describe('what waits for the owner, and the decisions', () => {
   test("a helper's question to its lead is not counted as waiting for the owner", async () => {
     tick += 1;
     const made = await topic('Helper asks', []);
-    await topics.raiseAgenda('helper-ferret', agenda(made.id, 'Which way?'), {
-      requestId: crypto.randomUUID(),
-      raiseKey: 'k:helper',
-    });
+    const item = await topics.raiseAgenda('board', agenda(made.id, 'Which way?'), { ...meta(), raiseKey: 'k:helper' });
+    // As a helper's own raise is stored: raised by an agent, in the helper's name.
+    await raw("UPDATE asks SET raised_by = 'agent', from_ferret = 'helper-ferret' WHERE id = ?", [
+      Number(String(item).slice(1)),
+    ]);
     const card = (await cards()).cards.find(each => each.id === made.id);
     expect(card?.waiting).toBe(0);
   });
@@ -184,10 +185,13 @@ describe('what waits for the owner, and the decisions', () => {
     tick += 1;
     const made = await topic('Helper requests', []);
     const waitingNow = async () => (await cards()).cards.find(each => each.id === made.id)?.waiting;
-    const plain = await topics.raiseAgenda('helper-ferret', agenda(made.id, 'Plain from the helper'), {
-      requestId: crypto.randomUUID(),
+    const plain = await topics.raiseAgenda('board', agenda(made.id, 'Plain from the helper'), {
+      ...meta(),
       raiseKey: 'k:plain',
     });
+    await raw("UPDATE asks SET raised_by = 'agent', from_ferret = 'helper-ferret' WHERE id = ?", [
+      Number(String(plain).slice(1)),
+    ]);
     expect(await waitingNow()).toBe(0);
     await raw(
       "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'x', '2099-01-01T00:00:00.000Z', 'k')",
