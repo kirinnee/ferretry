@@ -14,7 +14,7 @@ type Group<T extends GroupableTab> = Extract<TabGroup<T>, { readonly kind: 'grou
 const nameIn = <T extends GroupableTab>(group: Group<T>, tab: T): string =>
   group.own?.id === tab.id ? group.name : (group.pages.find(page => page.tab.id === tab.id)?.name ?? tab.title);
 
-export function TopicPageList<T extends GroupableTab>({
+export function PageGroupList<T extends GroupableTab>({
   group,
   openId,
   anchorId,
@@ -82,10 +82,10 @@ export function TopicPageList<T extends GroupableTab>({
   return (
     <>
       {/* A press beside the list closes it and lands on nothing below. */}
-      <div aria-hidden="true" className="fy-topic-pagelist__beside" data-pagelist-beside="" onClick={onClose} />
+      <div aria-hidden="true" className="kt-page-group__beside" data-pagelist-beside="" onClick={onClose} />
       <div
         aria-label={`Pages of ${group.name}`}
-        className="fy-topic-pagelist"
+        className="kt-page-group"
         data-pagelist={group.name}
         ref={box}
         role="menu"
@@ -94,20 +94,31 @@ export function TopicPageList<T extends GroupableTab>({
         {groupMembers(group).map(tab => (
           <button
             aria-current={tab.id === openId ? 'true' : undefined}
-            className="fy-topic-pagelist__row"
+            className="kt-page-group__row"
             data-pagelist-page={tab.id}
             key={tab.id}
             onClick={() => onChoose(tab.id)}
             role="menuitem"
             type="button"
           >
-            <span aria-hidden="true" className="fy-topic-pagelist__tick">
+            <span aria-hidden="true" className="kt-page-group__tick">
               {tab.id === openId ? '✓' : ''}
             </span>
-            <span className="fy-topic-pagelist__name">{nameIn(group, tab)}</span>
+            <span className="kt-page-group__name">{nameIn(group, tab)}</span>
           </button>
         ))}
       </div>
     </>
+  );
+}
+
+/** The small arrow after a group's tab name: the tab has a list of pages under it. Drawn, never spoken (the tab's own words say it). */
+export function GroupArrow() {
+  return (
+    <span aria-hidden="true" className="kt-page-tab__arrow">
+      <svg aria-hidden="true" focusable="false" height="14" role="presentation" viewBox="0 0 16 16" width="14">
+        <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+      </svg>
+    </span>
   );
 }
