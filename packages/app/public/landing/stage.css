@@ -942,3 +942,123 @@
 .scene.pairs.wins .pairsw {
   margin-bottom: 16px;
 }
+.scene.wins[data-on] {
+  padding-top: 20px;
+}
+.scene.pairs.wins .pairsw {
+  margin-bottom: 8px;
+}
+
+/* the sky runs through the whole opening: the herd has no sky of its own, so no seam */
+.hero .herd {
+  background: none;
+}
+/* part 1: the ferret sits at the window's top right corner, only its paws over the edge (not on the chat title) */
+.sitter {
+  left: auto;
+  right: 34px;
+  top: -146px;
+}
+@media (max-width: 760px) {
+  .sitter {
+    right: 10px;
+    top: -58px;
+  }
+}
+.hero .herd::before {
+  background: none;
+}
+/* the ground ends the part: no flat strip under the hills */
+.part {
+  min-height: 0;
+  padding-bottom: clamp(40px, 6vh, 72px);
+}
+.part::after {
+  height: clamp(90px, 14vh, 150px);
+}
+@media (max-width: 760px) {
+  .part {
+    padding-bottom: 44px;
+  }
+}
+
+/* a sheet that the app draws at 720 px (part 7 on a laptop) keeps its own width, centred */
+.scene.wins .winw.narrow picture,
+.scene.wins .winw.narrow img {
+  width: min(720px, 100%);
+  margin: 0 auto;
+}
+@media (max-width: 760px) {
+  .scene.wins .winw.narrow picture,
+  .scene.wins .winw.narrow img {
+    width: 100%;
+  }
+}
+
+/* the phone has no Console tab at the base, so a picture of it is laptop-only */
+@media (max-width: 760px) {
+  .names li.lap-only,
+  .scene.lap-only {
+    display: none !important;
+  }
+}
+
+/* part 1 fits one screen: a little less air around the paired scenes */
+.scene.pairs.wins[data-on] {
+  padding-top: 16px;
+}
+@media (max-width: 760px) {
+  .scene.pairs[data-on] {
+    padding-top: 12px;
+  }
+  .scene.pairs .term {
+    margin-bottom: -174px;
+  }
+}
+
+/* part 1: the terminal sits a little lower on a laptop, so the screen is not taller than the window */
+.scene.pairs .term {
+  bottom: -34px;
+}
+/* part 1 on a phone: the terminal above, the foot of the chat below it (no overlap) */
+@media (max-width: 760px) {
+  .scene.pairs .term {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    width: 100%;
+    order: 1;
+    margin-bottom: 8px;
+  }
+  .scene.pairs[data-on] .stack {
+    display: flex;
+    flex-direction: column;
+  }
+  .scene.pairs .stack .winw {
+    order: 2;
+    max-height: 250px;
+    overflow: hidden;
+    border-radius: 14px;
+  }
+  .scene.pairs .stack .winw img {
+    object-fit: cover;
+    object-position: center bottom;
+    height: 250px;
+  }
+}
+
+/* short laptop screens: the part's own foot is a little smaller */
+@media (min-width: 761px) and (max-height: 760px) {
+  .part {
+    padding-bottom: 24px;
+  }
+}
+/* part 1 on a phone: only the foot of the chat under the terminal */
+@media (max-width: 760px) {
+  .scene.pairs .stack .winw {
+    max-height: 170px;
+  }
+  .scene.pairs .stack .winw img {
+    height: 170px;
+  }
+}
