@@ -761,6 +761,17 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     expect(held.at(-1)?.settled).toBe('Saved as "Example".');
   });
 
+  it('should take the focus back to the box when the focus was lost and the same box is asked again', async () => {
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [step('password', 'now')] }, ['password']));
+    expect(focused()).toBe('password');
+    // A browser drops the focus of a box that was disabled while its value was on its way.
+    (document.activeElement as HTMLElement).blur();
+    expect(focused()).toBe(null);
+    await again(at(2, { phase: 'ask', steps: [step('password', 'now', 'refused')] }, ['password']));
+    expect(boxes(root)).toEqual(['password']);
+    expect(focused()).toBe('password');
+  });
+
   it('should send where the code came from with "Not now" too, when one is chosen', async () => {
     const { root, calls } = await card(saving({ askCodeFrom: true }), {
       answer: route => (route === SAVE_ROUTE ? { saved: false, sentence: 'Nothing was saved.' } : undefined),
