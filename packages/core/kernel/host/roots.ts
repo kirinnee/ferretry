@@ -2842,13 +2842,14 @@ function rootHandle(setup: HandleSetup): RootHandle {
             afterLink = moved.finish;
             existing = undefined;
           }
-          const reusing = existing !== undefined;
+          const standing = existing;
+          const reusing = standing !== undefined;
           if (reusing) {
             // Revive may retain this exact host link. It never replaces a file, a directory, or a different link.
-            if (!minted.idempotent || existing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
+            if (!minted.idempotent || standing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
               refuse('outside');
           } else await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
-          const itself = reusing ? existing : await fs.identity(leafAt);
+          const itself = reusing ? standing : await fs.identity(leafAt);
           const ourLink =
             itself?.kind === 'link' && (await fs.readlink(leafAt).catch(() => undefined)) === reached.real
               ? itself
