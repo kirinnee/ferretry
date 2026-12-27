@@ -17,6 +17,7 @@ import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LinkProfile } from '../../../../../../scripts/test/shaper/index.ts';
+import { StreamStartSchema } from '../../../contract/index.ts';
 import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host-client.ts';
 import type { ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
@@ -247,6 +248,9 @@ async function oneRun(
       linesSaid: log.lines.filter(line => line.what === 'said').length,
       lineOutcomes: log.lines.map(line => line.what).slice(0, 20),
       speakFrames: stamps.speakFrameAt.length,
+      startFrame: spoke.length === 0 ? JSON.stringify(stamps.start[0]).slice(0, 300) : undefined,
+      startCheck:
+        spoke.length === 0 ? JSON.stringify(StreamStartSchema.safeParse(stamps.start[0])).slice(0, 400) : undefined,
       streamLog: spoke.length === 0 ? streamLog : undefined,
     };
   } finally {
