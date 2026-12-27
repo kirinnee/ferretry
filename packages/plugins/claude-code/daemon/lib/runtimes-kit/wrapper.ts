@@ -9,7 +9,7 @@ import type {
   RuntimesHarnessKit,
 } from '@ferretry/plugin-runtimes/contract';
 import { CLAUDE_PROMPTS_SEEN } from '../harness/fixed-layer.ts';
-import { CLAUDE_NO_QUESTIONS_FLAG } from '../harness/launch.ts';
+import { CLAUDE_NO_QUESTIONS_FLAG, CLAUDE_PACK_ENV, claudeDisallowedToolsFlag } from '../harness/launch.ts';
 
 /** Set to `0` in the environment to launch without seeding the harness's first-run state. */
 const FIRST_RUN_SEED_TOGGLE = 'FY_SEED_FIRST_RUN';
@@ -198,10 +198,14 @@ const promptSnapshotLines = (command: string): readonly string[] => [
 
 /**
  * The question tool (owner !A527): withheld from EVERY agent ferret, an interactive one included, so none stops on a form
- * only the pane shows; it asks through the agenda. Prepended to `"$@"` in the `=` / non-variadic spelling so the prompt
- * that follows is never swallowed as a tool name.
+ * only the pane shows; it asks through the agenda. Pack mode on (`FY_PACK=1`, set at every launch) refuses the helper
+ * tools in the SAME flag (owner point 92): one list from {@link claudeDisallowedToolsFlag}, chosen at launch, so a
+ * restart, a move and a revive all hear the setting as it is now. Prepended to `"$@"` in the `=` / non-variadic
+ * spelling so the prompt that follows is never swallowed as a tool name.
  */
-const questionLines = (): readonly string[] => [`set -- ${CLAUDE_NO_QUESTIONS_FLAG} "$@"`];
+const questionLines = (): readonly string[] => [
+  `if [ "\${${CLAUDE_PACK_ENV}:-0}" = 1 ]; then set -- ${claudeDisallowedToolsFlag(true)} "$@"; else set -- ${claudeDisallowedToolsFlag(false)} "$@"; fi`,
+];
 
 /** Claude's launch line. */
 export const claudeWrapperKit: RuntimesHarnessKit = {
