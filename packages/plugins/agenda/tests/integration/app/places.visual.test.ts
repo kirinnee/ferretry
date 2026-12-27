@@ -97,11 +97,10 @@ for (const width of [390, 1280]) {
         await page.waitForSelector('[data-place-search] input');
         expect(await page.getAttribute('[data-place-search] input', 'placeholder')).toBe('Search the inbox');
         await page.click('[data-search-toggle]');
-        // "Sort quickly" and the clearing are one "…" menu
-        await page.click('[data-agenda-more]');
-        expect(await page.$('[data-sort-quickly]')).not.toBeNull();
-        expect(await page.$('[data-agenda-clear-agents-button]')).not.toBeNull();
-        await page.click('[data-agenda-more]');
+        // "Answer quickly" stands in sight in the one line, and there is no "…" menu in the head any more (the owner, 2026-12-26)
+        expect(await page.$('[data-answer-quickly]')).not.toBeNull();
+        expect(await page.$('[data-agenda-more]')).toBeNull();
+        expect(await page.$('[data-agenda-clear-agents-button]')).toBeNull();
         // each Request has a sign and a button of its own
         expect(await page.$$eval('[data-place-group="requests"] .fy-request-row__sign', nodes => nodes.length)).toBe(2);
         expect(await page.$$eval('[data-request-open]', nodes => nodes.map(node => node.textContent))).toEqual([
@@ -121,7 +120,7 @@ for (const width of [390, 1280]) {
             ),
             'the list takes the whole place at 1280',
           ).toBe(true);
-        expect(await page.$('[data-agenda-more]'), 'the rare things are behind a "…" menu').not.toBeNull();
+        expect(await page.$('[data-agenda-more]'), 'there is no "…" menu in the head').toBeNull();
         // The "…" and the answer of a Request stand in one line with those of an item (to the pixel), and the group takes nothing from the list's width.
         const edges = await page.evaluate(() => {
           const right = (selector: string): number =>

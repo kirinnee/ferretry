@@ -76,7 +76,7 @@ the security log is Settings › machine › Security log, task history is the B
 - **Topics.** Not a place of this page (see above). The "changed since you looked" dot was per device (its own browser storage, sent nowhere) and is not drawn on this page.
   With the Topics plugin switched off there is no such place: no tab, no chip on a row, no topic filter and no archived topics in the Log; an
   old link to a topic says that topics are switched off, and an item with a page of a topic says so once above its answer, whichever tab is
-  open, in Sort quickly too; the Inbox row of such an item says Open, never a one-tap answer. Nothing is deleted.
+  open, in Answer quickly too; the Inbox row of such an item says Open, never a one-tap answer. Nothing is deleted.
   With the Board switched off the search box names no task, has no kind filter and asks for none. Only a
   machine that SAYS the plugin is off counts: an older machine that does not know it keeps its topics (`usePluginOff`).
 - **Log.** Gone from this page. The Done filter lists the closed items; the security log and the task history stay where they were read (Settings › machine and the Board).
@@ -92,7 +92,7 @@ the security log is Settings › machine › Security log, task history is the B
 
 An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
 ferret's real message box**, never over a text box of its own. **It is as wide as the owner chose the conversation** (Settings › Appearance › Conversation width: Compact, 1200px or
-Full, which is the standard), as a page and over a page, and so are Sort quickly and the Inbox: words, answers and tables end at one right edge, the page's own, at most 1200 px.
+Full, which is the standard), as a page and over a page, and so are Answer quickly and the Inbox: words, answers and tables end at one right edge, the page's own, at most 1200 px.
 **One column at every width, never two** (the owner, 2026-12-26), always in this order:
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most, three on a phone; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
@@ -105,7 +105,7 @@ Full, which is the standard), as a page and over a page, and so are Sort quickly
    button in one line, and an item without its message box; those are answered in the item. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
    itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). Over its own ferret's chat the box stands on the very place of the chat's:
    **Draft** in the row under it (a pencil on a phone) says that something unsent waits in the chat, and a press closes the item. **Talk** can be started there too: the call is the chat's, its keys are in the call
-   bar and never in this box, so nothing added to the answer is sent by the call. Not in Sort quickly and not on an item's page alone, where no chat lies under it. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
+   bar and never in this box, so nothing added to the answer is sent by the call. Not in Answer quickly and not on an item's page alone, where no chat lies under it. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry; opened from a ferret's chat, only THAT ferret's items, the owner, 2026-12-26: "scope it to the current ferret ONLY"), or, when there is none,
    the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
@@ -202,7 +202,7 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
 - **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
   the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
 - **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
-  On the item's page (and in Sort quickly, which shows the same page) the word stands above that option with a field to type it: the button is off
+  On the item's page (and in Answer quickly, which shows the same page) the word stands above that option with a field to type it: the button is off
   until it is typed in full, the other options stay free, the word goes with that one pick and is kept nowhere. The topic's Decisions tab and
   the Inbox row do not offer the option; the page does.
 
@@ -1700,8 +1700,8 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     failed unsnooze loses nothing.
   - **Keys and focus.** The wide-screen run keys keep working after an advance. When focus was in the composer that went,
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
-- **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
-  compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
+- **Answer quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
+  compass; the older rule that every item swipes in place is gone). A **Answer quickly** button sits at the top of each place and
   is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
   time, "3/12" in the item's head, whose X goes back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
   - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no

@@ -59,7 +59,7 @@ describe('the next item from a ferret’s chat', () => {
     ).toBeUndefined();
   });
 
-  it('goes on across every ferret when opened from the Inbox, the search or Sort quickly', () => {
+  it('goes on across every ferret when opened from the Inbox, the search or Answer quickly', () => {
     expect(nextItem(both, 'A1')?.id as string).toBe('A2');
     expect(nextItem(both, 'A1', [], undefined)?.id as string).toBe('A2');
   });
