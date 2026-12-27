@@ -216,16 +216,25 @@ describe('what is done to a tab while a run holds it', () => {
     should(said).not.equal(holdSentence('input_pending', '%browser:app', 'agent'));
   });
 
-  it("should count a ferret's write on this tab and on every tab, and the owner's takeover, from the moment a run began", () => {
+  it("should count a ferret's write on this tab and on its whole browser, and the owner's takeover, from the moment a run began", () => {
     const acts = new TabActs();
-    acts.record('f1', 'p1', { by: 'ferret', what: 'click' });
+    acts.record('p1', { by: 'ferret', what: 'click' });
     const since = acts.since('f1', 'p1');
-    acts.record('f1', 'p1', { by: 'ferret', what: 'click' });
-    acts.record('f1', undefined, { by: 'ferret', what: 'other' });
-    acts.record('f1', 'p2', { by: 'ferret', what: 'other' });
-    acts.record('f2', 'p1', { by: 'ferret', what: 'other' });
-    acts.record('f1', 'p1', { by: 'owner' });
+    acts.record('p1', { by: 'ferret', what: 'click' });
+    acts.record('f1', { by: 'ferret', what: 'other' });
+    acts.record('p2', { by: 'ferret', what: 'other' });
+    acts.record('f2', { by: 'ferret', what: 'other' });
+    acts.record('p1', { by: 'owner' });
     should(since()).eql([{ by: 'ferret', what: 'click' }, { by: 'ferret', what: 'other' }, { by: 'owner' }]);
+  });
+
+  it("should keep one entry for a run of the owner's keystrokes on the same tab", () => {
+    const acts = new TabActs();
+    const since = acts.since('f1', 'p1');
+    for (let n = 0; n < 5; n += 1) acts.record('p1', { by: 'owner' });
+    acts.record('p2', { by: 'owner' });
+    acts.record('p1', { by: 'owner' });
+    should(since()).eql([{ by: 'owner' }, { by: 'owner' }]);
   });
 
   it("should keep the drive's words fixed", () => {
@@ -234,43 +243,41 @@ describe('what is done to a tab while a run holds it', () => {
 });
 
 describe('an act that is still running on a tab', () => {
-  it('should be in flight from its start to its end, on this tab or on any the ferret has, and gone when taken back', () => {
+  it("should be in flight from its start to its end, on this tab or on the ferret's whole browser", () => {
     const acts = new TabActs();
     const busy = acts.busy('f1', 'p1', 'https://login.example.com');
     should(busy()).equal(false);
-    const click = acts.begin('f1', 'p1', { by: 'ferret', what: 'click' });
+    const click = acts.begin('p1', { by: 'ferret', what: 'click' });
     should(busy()).equal(true);
     click.end();
     should(busy()).equal(false);
-    const open = acts.begin('f1', undefined, { by: 'ferret', what: 'other' });
+    const open = acts.begin('f1', { by: 'ferret', what: 'other' });
     should(busy()).equal(true);
-    open.cancel();
+    open.end();
     should(busy()).equal(false);
-    acts.begin('f1', 'p2', { by: 'ferret', what: 'other' });
-    acts.begin('f2', 'p1', { by: 'ferret', what: 'other' });
+    acts.begin('p2', { by: 'ferret', what: 'other' });
+    acts.begin('f2', { by: 'ferret', what: 'other' });
     should(busy()).equal(false);
   });
 
   it('should not count a page the ferret opened on another site as running on this tab', () => {
     const acts = new TabActs();
     const busy = acts.busy('f1', 'p1', 'https://login.example.com');
-    acts.begin('f1', undefined, { by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' });
+    acts.begin('f1', { by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' });
     should(busy()).equal(false);
-    acts.begin('f1', undefined, { by: 'ferret', what: 'other', address: 'https://app.example.com/' });
+    acts.begin('f1', { by: 'ferret', what: 'other', address: 'https://app.example.com/' });
     should(busy()).equal(true);
   });
 
-  it('should list an act only when it ENDS, and never shrink or shift the list when one the hold refused is taken back', () => {
+  it('should list an act only when it ENDS, in the order they ended, so the list only grows', () => {
     const acts = new TabActs();
     const read = acts.since('f1', 'p1');
-    const first = acts.begin('f1', 'p1', { by: 'ferret', what: 'click', selector: '#a' });
+    const first = acts.begin('p1', { by: 'ferret', what: 'click', selector: '#a' });
     should(read()).eql([]);
     first.end();
+    first.end();
     should(read()).eql([{ by: 'ferret', what: 'click', selector: '#a' }]);
-    // A run has seen one act; a refused one comes and goes; the next real one is still the second.
-    acts.begin('f1', 'p1', { by: 'ferret', what: 'other' }).cancel();
-    should(read()).have.length(1);
-    acts.begin('f1', 'p1', { by: 'ferret', what: 'other' }).end();
+    acts.begin('p1', { by: 'ferret', what: 'other' }).end();
     should(read()).eql([
       { by: 'ferret', what: 'click', selector: '#a' },
       { by: 'ferret', what: 'other' },

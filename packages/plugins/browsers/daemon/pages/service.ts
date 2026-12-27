@@ -859,7 +859,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
-    if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
+    if (input.kind !== 'mouse' || input.type === 'mousePressed') {
+      this.signIns?.forget(sessionId);
+      this.signIns?.ownerActed?.(sessionId, pageId);
+    }
     await run.driver.dispatchInput(pageId, input);
   }
 

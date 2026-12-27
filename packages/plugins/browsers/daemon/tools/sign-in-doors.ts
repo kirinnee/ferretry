@@ -54,37 +54,29 @@ export interface SignInDoorDeps {
 }
 
 /**
- * WHAT WAS DONE TO EACH TAB by anyone but the Vault, kept in memory for the drive's fact 5. A ferret's write is recorded where the
- * tools make it (`click` is a press, everything else that writes is `other`), a person's takeover where the surface says it; a
- * write with no page (a tab the ferret opened) counts against every tab of that ferret.
+ * WHAT WAS DONE TO EACH TAB by anyone but the Vault, kept in memory for the drive's fact 5. Every write passes ONE gate at the
+ * kernel seam (`counted-act.ts`), so nothing that writes can leave no act; a person's input in the live picture is recorded where it
+ * lands. A write on no page of its own (an `open`) is keyed by the ferret and counts against every tab of that ferret.
  */
 export class TabActs {
   /** The acts that ENDED, in the order they ended: the list only ever grows (a run keeps a place in it). */
-  private readonly done: {
-    readonly n: number;
-    readonly ferret: string;
-    readonly page: string | undefined;
-    readonly act: TabAct;
-  }[] = [];
+  private readonly done: { readonly n: number; readonly key: string; readonly act: TabAct }[] = [];
   /** The acts that are running now. */
-  private readonly flying = new Set<{
-    readonly ferret: string;
-    readonly page: string | undefined;
-    readonly act: TabAct;
-  }>();
+  private readonly flying = new Set<{ readonly key: string; readonly act: TabAct }>();
   private next = 0;
   private static readonly MAX = 4_096;
 
-  record(ferret: string, page: string | undefined, act: TabAct): void {
-    this.begin(ferret, page, act).end();
+  /** `key` is what the act was made on: a page id, or the ferret's id for an act on its whole browser (an `open`). */
+  record(key: string, act: TabAct): void {
+    // A person's keystrokes arrive one by one: one entry stands for a run of them on the same page.
+    const last = this.done.at(-1);
+    if (act.by === 'owner' && last?.act.by === 'owner' && last.key === key && this.flying.size === 0) return;
+    this.begin(key, act).end();
   }
 
-  /**
-   * A ferret's act is "in flight" from its START until `end`, and joins the list when it ENDS, also when it failed (a failed act may
-   * have moved the page). An act the hold refused touched nothing: `cancel` forgets it, so the list never shrinks or shifts.
-   */
-  begin(ferret: string, page: string | undefined, act: TabAct): { end(): void; cancel(): void } {
-    const flying = { ferret, page, act };
+  /** A write is "in flight" from its start until `end`, and joins the list when it ENDS, also when it failed (it may have moved the page). */
+  begin(key: string, act: TabAct): { end(): void } {
+    const flying = { key, act };
     this.flying.add(flying);
     return {
       end: () => {
@@ -93,17 +85,14 @@ export class TabActs {
         // A run only reads what came after it began; a long-lived daemon keeps the newest entries.
         if (this.done.length > TabActs.MAX) this.done.splice(0, this.done.length - TabActs.MAX);
       },
-      cancel: () => {
-        this.flying.delete(flying);
-      },
     };
   }
 
-  /** Whether an act of this ferret on this page (or on any, when it names none) is still running; one that opened another site is not. */
+  /** Whether an act on this page (or on this ferret's whole browser) is still running; one that opened another site is not. */
   busy(ferret: string, page: string, began: string): () => boolean {
     return () => {
       for (const entry of this.flying) {
-        if (entry.ferret !== ferret || (entry.page !== undefined && entry.page !== page)) continue;
+        if (entry.key !== ferret && entry.key !== page) continue;
         const elsewhere =
           entry.act.by === 'ferret' &&
           entry.act.what === 'other' &&
@@ -120,9 +109,7 @@ export class TabActs {
     const from = this.next;
     return () =>
       this.done
-        .filter(
-          entry => entry.n >= from && entry.ferret === ferret && (entry.page === undefined || entry.page === page),
-        )
+        .filter(entry => entry.n >= from && (entry.key === page || entry.key === ferret))
         .map(entry => entry.act);
   }
 }
