@@ -21,7 +21,7 @@ export function fromWords(row: ToolRow, way: ToolWay): string | undefined {
 }
 
 /** Whether Nix can be used here at all: it is there, or it fits. */
-export const nixUsable = (look: NixLook): boolean => look.there || look.fits;
+export const nixUsable = (look: NixLook): boolean => look.fits;
 
 /** The Custom tick box (C1); `undefined` where Nix does not fit: no box, the one line below says why. */
 export function nixBox(look: NixLook): { title: string; line: string; ticked: boolean } | undefined {
@@ -48,14 +48,18 @@ export function nixBox(look: NixLook): { title: string; line: string; ticked: bo
 export const halfWords = (manager: string, began: boolean): string =>
   began
     ? `Nix is half installed on this computer, so we use ${manager}.`
-    : 'Nix is half installed on this computer, so nothing is installed for you. Its own line is below.';
-export const noBoxLine = (manager: string, reason: string | undefined, half?: { readonly began: boolean }): string =>
-  half !== undefined
-    ? halfWords(manager, half.began)
-    : `Uses ${manager}. Nix does not fit here${reason === undefined ? '.' : `: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`}`;
-export const offLine = (manager: string): string =>
-  `Off: everything but Chrome comes from ${manager}, this computer’s own packages.`;
-
+    : 'Nix is half installed on this computer, so nothing is installed for you. The line to run yourself is below.';
+export const noBoxLine = (
+  manager: string,
+  reason: string | undefined,
+  half?: { readonly began: boolean },
+  there = false,
+): string => {
+  if (half !== undefined) return halfWords(manager, half.began);
+  // Nix answers but cannot be used here: tmux and git do not come from the system's manager, so only the read's own sentence stands.
+  if (there) return reason ?? '';
+  return `Uses ${manager}. Nix does not fit here${reason === undefined ? '.' : `: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`}`;
+};
 /** A package manager as a person says it; "the system" where the daemon knows none. */
 export const managerWord = (manager: 'apt' | 'dnf' | 'brew' | 'nix' | 'none'): string =>
   ({ apt: 'apt', dnf: 'dnf', brew: 'Homebrew', nix: 'Nix', none: 'the system' })[manager];

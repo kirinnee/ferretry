@@ -1936,6 +1936,18 @@ describe('the Google and Kiro tiles of "What do you have?"', () => {
     expect(box('antigravity')?.checked).toBe(true);
     expect(box('kiro')?.checked).toBe(true);
   });
+
+  it('"Something else" opens the agents page with no agent ticked beside what was ticked before, and names its tools', async () => {
+    await onHave();
+    expect(view?.container.querySelector('[data-express-go="else"]')?.textContent).toContain(
+      'OpenCode, Ferretry Free, Ferretry Strict, Ollama, Copilot and more',
+    );
+    await press('[data-express-go="else"]');
+    await later(20);
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(box('antigravity')?.checked).toBe(false);
+    expect(box('kiro')?.checked).toBe(false);
+  });
 });
 
 describe('"Which AI tools should your ferrets use?" decides which harness segments the run walks', () => {

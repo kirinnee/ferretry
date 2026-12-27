@@ -6,7 +6,7 @@
 import type { InstallJob, ToolId, ToolsView, ToolWay } from '../../../contract/index.ts';
 import { halfWords, nixFootWords, nixRow, passwordInstallLine } from '../host-tools/nix-words.ts';
 import type { Task } from './express-model.ts';
-import { initialTicks, needsPassword, sentenceNames } from '../host-tools/tools-model.ts';
+import { defaultWay, initialTicks, needsPassword, sentenceNames } from '../host-tools/tools-model.ts';
 
 /** "tmux, git and Chrome": a list in running text. */
 function andList(names: readonly string[]): string {
@@ -51,15 +51,6 @@ const WAYS: Readonly<Record<ToolsView['manager'], string | undefined>> = {
   none: undefined,
 };
 
-/** The way the read recommends, or the person's own choice; the system's manager where the read has no Nix part. */
-export const viaOf = (view: ToolsView): ToolWay => {
-  // Follow the read's own `way` (a Mac says system there), never `fits` alone.
-  const look = view.nix;
-  // A kept choice of Nix never outlives a computer where Nix does not fit (or is there) any more.
-  if (look === undefined || (!look.fits && !look.there)) return 'system';
-  return look.chosen ?? look.way;
-};
-
 export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
   if (view === undefined || view.job?.state === 'running') return undefined;
   const ids = initialTicks(view);
@@ -71,11 +62,11 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
     head: (loud.length === 0 ? ids : loud).map(id => named(view, id)),
     every: ids.map(id => named(view, id)),
     manager: WAYS[view.manager],
-    via: viaOf(view),
+    via: defaultWay(view) ?? 'system',
     nixThere: view.nix?.there === true,
     halfNix: view.nix?.half,
     chrome: ids.includes('chrome'),
-    asks: needsPassword(view, ids, viaOf(view)),
+    asks: needsPassword(view, ids, defaultWay(view)),
   };
 }
 

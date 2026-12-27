@@ -673,7 +673,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           {box === undefined ? (
             nixLook === undefined || nixUsable(nixLook) || mainRows.length === 0 ? null : (
               <p className="m-0 text-cell text-muted" data-tools-nix-line="">
-                {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half)}
+                {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
               </p>
             )
           ) : mainRows.length === 0 ? null : (

@@ -23,7 +23,7 @@
   flex-direction: column;
   font: inherit;
   gap: 4px;
-  justify-content: center;
+  justify-content: flex-start;
   max-width: none;
   min-height: 72px;
   text-align: start;

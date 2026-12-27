@@ -11,7 +11,7 @@ import {
   passwordFromLine,
 } from '../../../app/features/host-tools/nix-words.ts';
 import { NIX_SEARCH_PATH } from '../../../daemon/lib/nix-recipes.ts';
-import { initialTicks, needsPassword, whatRuns } from '../../../app/features/host-tools/tools-model.ts';
+import { defaultWay, initialTicks, needsPassword, whatRuns } from '../../../app/features/host-tools/tools-model.ts';
 
 const look = (more: Partial<NixLook> = {}): NixLook => ({
   there: false,
@@ -43,7 +43,7 @@ describe('nix words, Custom', () => {
     expect(nixBox(look())?.ticked).toBe(true);
     expect(nixBox(look({ way: 'system' }))?.ticked).toBe(false);
     expect(nixBox(look({ fits: false, reason: 'No room.', way: 'system' }))).toBeUndefined();
-    expect(nixBox(look({ there: true, fits: false }))?.title).toBe('Use the Nix on this computer');
+    expect(nixBox(look({ there: true }))?.title).toBe('Use the Nix on this computer');
     expect(nixBox(look({ chosen: 'system' }))?.ticked).toBe(false);
   });
   it('says the lines under and beside the box', () => {
@@ -181,8 +181,43 @@ describe('a broken Nix is left alone, said on both pages', () => {
       'Installs tmux with apt. A minute or two. Nix is half installed on this computer, so we use apt.',
     );
     expect(noBoxLine('apt', half.reason, { began: false })).toBe(
-      'Nix is half installed on this computer, so nothing is installed for you. Its own line is below.',
+      'Nix is half installed on this computer, so nothing is installed for you. The line to run yourself is below.',
     );
     expect(NIX_SEARCH_PATH).toContain('$HOME/.nix-profile/bin');
+  });
+});
+
+describe('ONE way, from the read: Nix that does not fit is the system way whatever was chosen', () => {
+  const chosenNix = { chosen: 'nix' as const };
+  it('draws and sends the system way after a broken-off install and with too little room', () => {
+    const broke = look({
+      ...chosenNix,
+      fits: false,
+      way: 'system',
+      half: { began: true },
+      reason: 'Nix is half installed on this computer.',
+    });
+    const noRoom = look({
+      ...chosenNix,
+      fits: false,
+      way: 'system',
+      reason: 'This needs about 1 GB and only 0.3 GB are free.',
+    });
+    for (const l of [broke, noRoom]) {
+      expect(defaultWay(view(l, [row('tmux')]))).toBe('system');
+      expect(planOf(view(l, [row('tmux')]))?.via).toBe('system');
+    }
+    expect(defaultWay(view(look(chosenNix), [row('tmux')]))).toBe('nix');
+    expect(defaultWay(view(undefined, [row('tmux')]))).toBeUndefined();
+  });
+  it('shows no box and only the read’s sentence where Nix answers but cannot be used (case 2)', () => {
+    const two = look({
+      there: true,
+      fits: false,
+      way: 'system',
+      reason: 'Ferretry’s home folder has a name Nix cannot use.',
+    });
+    expect(nixBox(two)).toBeUndefined();
+    expect(noBoxLine('apt', two.reason, undefined, true)).toBe('Ferretry’s home folder has a name Nix cannot use.');
   });
 });

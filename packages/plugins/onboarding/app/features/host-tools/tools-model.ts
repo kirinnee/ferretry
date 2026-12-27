@@ -21,11 +21,12 @@ export const showsInFirstRun = (view: ToolsView): boolean =>
 
 /** A missing tool Ferretry can get with its own command (a tool with only a line for a terminal is not tickable). */
 /**
- * The way a press takes when the person has not changed it: the read's own (their kept choice first). `undefined` where the read has no Nix
+ * THE ONE FUNCTION FOR THE WAY (Custom and Express both use it): where Nix does not fit, the system's, whatever was chosen before (a kept
+ * "nix" does not outlive a broken-off install or too little room); else the person's kept choice, else the read's own. `undefined` where the read has no Nix
  * part. `row.get` is the SYSTEM's text wherever the system has one; the Nix text is `row.nixGet`: what is drawn and what is sent follow ONE way.
  */
 export const defaultWay = (view: ToolsView): ToolWay | undefined =>
-  view.nix === undefined ? undefined : (view.nix.chosen ?? view.nix.way);
+  view.nix === undefined ? undefined : !view.nix.fits ? 'system' : (view.nix.chosen ?? view.nix.way);
 
 /** A missing tool Ferretry can get in this way (a tool with only a line for a terminal is not tickable). */
 export const isTickable = (row: ToolRow, way: ToolWay | undefined): boolean =>
