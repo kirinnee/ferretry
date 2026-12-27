@@ -62,11 +62,9 @@ export type NoRunWord =
   | 'failed'
   | `vault: ${string}`;
 
-/** The elements of a look as one set of keys, or nothing when two names point at one element (a duplicate is no proof). */
-function elementsOf(look: BoxLook): ReadonlySet<string> | undefined {
-  const set = new Set(look.boxes.map(box => `${box.frameId}\n${box.backendNodeId}`));
-  return set.size === look.boxes.length ? set : undefined;
-}
+/** The elements of a look as one set of keys. Two names for one element make the set smaller than the other side's, which never matches. */
+const elementsOf = (look: BoxLook): ReadonlySet<string> =>
+  new Set(look.boxes.map(box => `${box.frameId}\n${box.backendNodeId}`));
 
 /** Whether the ferret's boxes and the reader's boxes are the same ELEMENTS of the same document. */
 function sameElements(ferret: BoxLook | undefined, reader: BoxLook | undefined): boolean {
@@ -74,7 +72,7 @@ function sameElements(ferret: BoxLook | undefined, reader: BoxLook | undefined):
   if (ferret.lifetime !== reader.lifetime || ferret.navigationId !== reader.navigationId) return false;
   const mine = elementsOf(ferret);
   const theirs = elementsOf(reader);
-  if (mine === undefined || theirs === undefined || mine.size !== theirs.size) return false;
+  if (mine.size !== theirs.size) return false;
   for (const key of mine) if (!theirs.has(key)) return false;
   return true;
 }

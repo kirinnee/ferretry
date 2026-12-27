@@ -152,7 +152,7 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
         async (driver, pageId) =>
           (
             await driver.evaluate(pageId, {
-              source: `async () => JSON.stringify(await (${loginEvidenceSource([])})())`,
+              source: loginEvidenceSource([]),
             })
           ).text,
       ),
