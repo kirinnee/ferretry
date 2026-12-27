@@ -33,7 +33,7 @@ export interface ClosedFact {
 }
 
 /** The fact in a stored `content_json` text, or `undefined` (a row without one, a broken text, a wrong shape). */
-export function closedFactOf(contentJson: string | null | undefined): ClosedFact | undefined {
+function closedFactOf(contentJson: string | null | undefined): ClosedFact | undefined {
   if (contentJson === null || contentJson === undefined) return undefined;
   try {
     const found = (JSON.parse(contentJson) as { closed?: Partial<ClosedFact> }).closed;
@@ -54,7 +54,7 @@ export function closedFactOf(contentJson: string | null | undefined): ClosedFact
 /** The newest version row's content: where the fact lives. */
 const newestContent = (id: number): Plan => ({
   // Only the fact: a topic's words may weigh 400,000 characters and a page read answers at most 256 KiB.
-  sql: "SELECT json_object('closed', json_extract(content_json, '$.closed')) AS content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1",
+  sql: "SELECT json_object('closed', json(json_extract(content_json, '$.closed'))) AS content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1",
   params: [id],
 });
 
@@ -70,7 +70,7 @@ export async function closedOf(
 }
 
 /** The sentence a ferret is refused with: who, when, why, and what is still possible. */
-export const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
+const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
   const number = typeof id === 'number' ? id : Number(id.slice(1));
   const date = fact.at.slice(0, 10);
   return `${fact.name === 'the owner' ? 'The owner' : fact.name} closed #T${String(number)} on ${date}${
@@ -88,7 +88,7 @@ export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: numb
 }
 
 /** Closes an OPEN topic at the version read: archived, no look pending, the fact in the newest words row. */
-export const closeTopicStatements = (row: Pick<AskDb, 'id' | 'version'>, fact: ClosedFact): Statement[] => [
+const closeTopicStatements = (row: Pick<AskDb, 'id' | 'version'>, fact: ClosedFact): Statement[] => [
   {
     sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
           WHERE id = ? AND kind = 'topic' AND state = 'open' AND version = ?`,

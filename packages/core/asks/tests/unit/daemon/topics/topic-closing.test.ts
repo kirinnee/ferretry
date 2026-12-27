@@ -32,9 +32,9 @@ afterAll(async () => await rig.dispose());
 const meta = (by = 'host') => ({ requestId: crypto.randomUUID(), by });
 const agenda = (on: AskId): AgendaCreate => ({
   agenda: {
-    title: 'A question',
+    title: `${String(WORDS[Math.floor(Math.random() * 1000) % WORDS.length])} question ${crypto.randomUUID().slice(0, 8)}`,
     topic: on,
-    premise: 'Why now.',
+    premise: `Why now: ${crypto.randomUUID().slice(0, 8)}`,
     context: '',
     whereWeAre: 'Nothing yet.',
     rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
@@ -42,10 +42,36 @@ const agenda = (on: AskId): AgendaCreate => ({
   },
   urgency: 1,
 });
-const made = async (title = 'T') => {
+const WORDS = [
+  'harbour',
+  'violin',
+  'glacier',
+  'marmot',
+  'lantern',
+  'quartz',
+  'thistle',
+  'biscuit',
+  'cobalt',
+  'meadow',
+  'saffron',
+  'tundra',
+  'walnut',
+  'zephyr',
+  'orchid',
+  'pebble',
+];
+let counter = 0;
+/** A topic of its own words each time: a ferret's create is refused when an open topic is near. */
+const made = async (title?: string) => {
   tick += 1;
+  counter += 1;
+  const own = `${WORDS[counter % WORDS.length]} ${WORDS[(counter * 7 + 3) % WORDS.length]} ${String(counter)}`;
   // A ferret leads it (it raised it), so what it may write is the ferret's; the owner closes it.
-  return await topics.createTopic('asks', { topic: { title, premise: 'P', tabs: [] } }, meta('ferret-a'));
+  return await topics.createTopic(
+    'asks',
+    { topic: { title: title ?? own, premise: `About ${own}`, tabs: [] } },
+    meta('ferret-a'),
+  );
 };
 /** What an older build or a crash leaves in the file: a plain statement, one transaction. */
 const raw = async (sql: string, params: readonly unknown[]): Promise<void> => {
