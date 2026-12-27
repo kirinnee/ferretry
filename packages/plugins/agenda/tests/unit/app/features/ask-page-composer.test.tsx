@@ -277,6 +277,34 @@ describe('the composer under an open ask', () => {
     expect(await closed({ ...CHOICE, state: 'answered' })).toBe(true);
   });
 
+  it('draws a yes that cannot be taken back as a danger and its no calm on the message box; every other answer as before', async () => {
+    const ask = {
+      ...CHOICE,
+      options: [{ label: 'Allow once' }, { label: 'No' }],
+      raisedBy: 'daemon',
+      raiser: 'git-accounts',
+    };
+    const drawn = async (raiseKey: string) => {
+      const { root } = await open({ ...ask, raiseKey } as never);
+      const said = [...root.querySelectorAll<HTMLElement>('[data-answer]')].map(each => [
+        each.dataset.variant,
+        each.dataset.tone,
+      ]);
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return said;
+    };
+    expect(await drawn('gh-ask:final:1')).toEqual([
+      ['destructive', 'danger'],
+      [undefined, 'calm'],
+    ]);
+    expect(await drawn('gh-ask:1')).toEqual([
+      ['primary', undefined],
+      ['primary', undefined],
+    ]);
+  });
+
   it('marks a further tab of a program’s question, whose long lines then break instead of running out of sight; a ferret’s own tab is not marked', async () => {
     const marked = async (over: Parameters<typeof full>[1]): Promise<boolean | undefined> => {
       const { root } = await open(over, [{ name: 'Exact command', body: 'gh release create v2' }]);

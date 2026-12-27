@@ -1,5 +1,6 @@
 /** The question at Ask me: what is shown, what a yes is worth, and everything that takes it away. */
 import { describe, expect, test } from 'bun:test';
+import { answerTone } from '@ferretry/core-asks/contract/v2';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { askedRows, GhAsksState, GhRunRequestSchema, rulesOnceAsked, START_RULES } from '../../contract/index.ts';
 import { hashOf } from '../../daemon/features/gh-ask/book.ts';
@@ -151,6 +152,49 @@ describe('a yes lets exactly the command through that was shown, once', () => {
     expect(await w.gh(RELEASE)).toMatchObject({ exitCode: 1 });
     expect(await w.gh(RELEASE)).toEqual({ refused: expect.stringContaining('Still waiting') });
     expect(w.sent).toHaveLength(1);
+  });
+});
+
+describe('what cannot be taken back', () => {
+  const FINAL: readonly (readonly [readonly string[], string])[] = [
+    [RELEASE, 'Seen by everybody, at once.'],
+    [['release', 'delete', 'v1'], 'This cannot be undone.'],
+    [['release', 'delete-asset', 'v1', 'app.zip'], 'This cannot be undone.'],
+    [['variable', 'delete', 'REGION'], 'This cannot be undone.'],
+    [['secret', 'delete', 'KEY'], 'This cannot be undone.'],
+    [['label', 'delete', 'bug'], 'This cannot be undone.'],
+    [['issue', 'delete', '12'], 'This cannot be undone.'],
+  ];
+  const tones = (w: ReturnType<typeof world>) => {
+    const ask = w.last();
+    return w.raised
+      .at(-1)
+      ?.options?.map(option => answerTone({ raiser: ask?.raiser, raiseKey: ask?.raiseKey }, option.label));
+  };
+
+  test('stands first, right under the title, before the repository; the row stands last; the page draws the yes as a danger', async () => {
+    for (const [argv, first] of FINAL) {
+      const w = world();
+      await w.gh(argv);
+      const why = w.last()?.why as string;
+      expect(why, argv.join(' ')).toStartWith(`**${first}**\n\nAllow once lets`);
+      expect(why.indexOf('- Repository:')).toBeLessThan(why.indexOf('- As the account:'));
+      expect(why.indexOf('- Stands at Ask me:')).toBeGreaterThan(why.indexOf('- Ferret:'));
+      expect(tones(w), argv.join(' ')).toEqual(['danger', 'calm']);
+    }
+  });
+
+  test('what can be taken back is drawn as every answer', async () => {
+    for (const argv of [
+      [...RELEASE, '--draft'],
+      ['release', 'edit', 'v1', '--title', 'x'],
+      ['workflow', 'disable', 'release.yml'],
+      ['variable', 'set', 'REGION', '--body', 'east'],
+    ]) {
+      const w = world();
+      await w.gh(argv);
+      expect(tones(w), argv.join(' ')).toEqual([undefined, undefined]);
+    }
   });
 });
 
@@ -438,7 +482,7 @@ describe('what the person sees', () => {
     expect(ask?.title).toBe('Willow wants to make release v2');
     expect(ask?.why).toContain('- Repository: `acme/app`');
     expect(ask?.why).toContain(`- New tag: \`v2\` at commit \`${MAIN}\` (\`main\`)`);
-    expect(ask?.why).toContain('- Seen by everybody, at once');
+    expect(ask?.why).toStartWith('**Seen by everybody, at once.**\n\nAllow once lets only this one command through');
     expect(ask?.why).toContain('- Stands at Ask me: Make or change a release');
     expect(w.raised.at(-1)?.options?.map(each => each.label)).toEqual(['Allow once', 'No']);
   });

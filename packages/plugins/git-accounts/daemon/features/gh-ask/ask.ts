@@ -10,6 +10,7 @@ import {
   type AskId,
   clipAtWord,
   ferretInTitle,
+  GH_FINAL_QUESTION_KEY,
   GH_QUESTION_KEY,
   MAX_WHY,
   type RaiseInput,
@@ -102,6 +103,7 @@ export class GhAsk {
       kind: GH_QUESTION,
       identity,
       book: this.#bookOf(command, identity),
+      ...(plan.final === true ? { mark: GH_FINAL_QUESTION_KEY.slice(GH_QUESTION_KEY.length) } : {}),
       raise,
       waitMs: this.deps.waitMs,
       words: wordsOf(command),
@@ -260,6 +262,7 @@ export class GhAsk {
     const text = commandText(argv, flag => known?.value.has(flag) === true);
     const row = command.rows.map(each => GH_ROWS[each].name).join(', ');
     const facts = [
+      ...(plan.first === undefined ? [] : [`**${plan.first}**\n`]),
       clipAtWord(
         `Allow once lets only this one command through, within ${GH_YES_MINUTES} minutes. “No” lets nothing through.`,
         LINE_CHARS,

@@ -23,7 +23,7 @@ import { checkGhArgs } from '../../daemon/lib/gh-guard.ts';
 import { fakeCheckouts } from '../unit/fake-checkouts.ts';
 
 export const ACCOUNT = 'github-4242';
-export const PROJECT = '00000000-0000-4000-8000-000000000001';
+const PROJECT = '00000000-0000-4000-8000-000000000001';
 export const MAIN = 'a'.repeat(40);
 export const NEXT = 'b'.repeat(40);
 /** What the stub agenda's own clock starts at. */

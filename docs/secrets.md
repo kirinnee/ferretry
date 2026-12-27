@@ -3817,6 +3817,8 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
   to its hash together with what GitHub had then: the commit of the branch or tag, the release and its files, the value and time of a
   variable, the label, the issue. It is read again right before the send; a difference is a new question. What a ferret wrote, and every name
   from GitHub, stands in code it cannot close, with unseen signs written out.
+- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow once` is drawn as a danger, `No`
+  calm. The page knows it by the raise key (`right-questions.ts` in Asks), never by the words. A swipe or a key never answers a question.
 - **The question stays open for up to 24 hours**, and closes when its ferret ends or takes it back (`gh ask` lists a ferret's open questions,
   `gh ask back A12` takes one back). At most three per ferret are open at once. The same command asked again is the same question, after a
   restart too.

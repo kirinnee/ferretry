@@ -10,6 +10,10 @@ export interface Plan {
   readonly argv: readonly string[];
   /** After "Willow wants to": `make release v2`. */
   readonly deed: string;
+  /** What nobody can take back, said first; absent where there is nothing of the kind. */
+  readonly first?: string;
+  /** The yes cannot be taken back. */
+  readonly final?: true;
   /** What decides, one line each, in Markdown. */
   readonly facts: readonly string[];
   /** What GitHub had when this was read: part of what a yes is bound to. */
@@ -22,7 +26,7 @@ export type ReadRepository = (path: string) => Promise<{ readonly status: number
 
 const UNREADABLE =
   'Ferretry could not read on GitHub what this command would change, so the person was not asked. Try again in a moment.';
-const GONE = 'This cannot be undone.';
+const GONE = { first: 'This cannot be undone.', final: true } as const;
 
 /** A plan that ends with a sentence for the ferret. */
 class Refused extends Error {}
@@ -240,9 +244,11 @@ const PLANS: Readonly<Record<string, Make>> = {
     return {
       argv: at.there ? command.argv : withFlag(command, '--target', at.sha),
       deed: `make release ${tag}`,
+      ...(command.has('--draft')
+        ? { first: 'A draft: only who may write here sees it.' }
+        : { first: `Seen by ${seenBy}, at once.`, final: true }),
       facts: [
         at.line,
-        command.has('--draft') ? '- A draft: only who may write here sees it' : `- Seen by ${seenBy}, at once`,
         ...(command.has('--generate-notes') ? ['- GitHub writes the notes itself, from the merged pull requests'] : []),
       ],
       seen: [at.sha, at.there, seenBy],
@@ -260,7 +266,8 @@ const PLANS: Readonly<Record<string, Make>> = {
     return {
       argv: pinned === undefined ? command.argv : withFlag(command, '--target', pinned),
       deed: `change release ${tag}`,
-      facts: [now.line, ...(moved === undefined ? [] : [moved.line]), `- Seen by ${seenBy}`],
+      first: `Seen by ${seenBy}.`,
+      facts: [now.line, ...(moved === undefined ? [] : [moved.line])],
       seen: [now.seen, moved?.sha ?? null, sha ?? null, seenBy],
     };
   },
@@ -270,11 +277,8 @@ const PLANS: Readonly<Record<string, Make>> = {
     const sha = command.has('--cleanup-tag') ? await github.commit(`tags/${tag}`) : undefined;
     return {
       deed: `delete release ${tag}`,
-      facts: [
-        now.line,
-        ...(sha === undefined ? [] : [`- Deletes the tag too, which stands at commit ${code(sha)}`]),
-        `- ${GONE}`,
-      ],
+      ...GONE,
+      facts: [now.line, ...(sha === undefined ? [] : [`- Deletes the tag too, which stands at commit ${code(sha)}`])],
       seen: [now.seen, sha ?? null],
     };
   },
@@ -284,7 +288,8 @@ const PLANS: Readonly<Record<string, Make>> = {
     const asset = now.assets.find(each => each['name'] === name) ?? refuse(`Release "${tag}" has no file "${name}".`);
     return {
       deed: `delete a file of release ${tag}`,
-      facts: [now.line, `- File: ${code(name)}, ${code(String(asset['size']))} bytes`, `- ${GONE}`],
+      ...GONE,
+      facts: [now.line, `- File: ${code(name)}, ${code(String(asset['size']))} bytes`],
       seen: now.seen,
     };
   },
@@ -308,7 +313,8 @@ const PLANS: Readonly<Record<string, Make>> = {
     const now = (await github.find(`/actions/variables/${name}`)) ?? refuse(`There is no variable "${name}" here.`);
     return {
       deed: `delete variable ${name}`,
-      facts: [`- Variable ${code(name)} is now ${short(text(now['value']))}`, `- ${GONE}`],
+      ...GONE,
+      facts: [`- Variable ${code(name)} is now ${short(text(now['value']))}`],
       seen: [now['value'], now['updated_at']],
     };
   },
@@ -317,10 +323,8 @@ const PLANS: Readonly<Record<string, Make>> = {
     const now = (await github.find(`/actions/secrets/${name}`)) ?? refuse(`There is no secret "${name}" here.`);
     return {
       deed: `delete secret ${name}`,
-      facts: [
-        `- Secret ${code(name)}, last changed ${code(text(now['updated_at']))}. Its value is not known here`,
-        `- ${GONE}`,
-      ],
+      ...GONE,
+      facts: [`- Secret ${code(name)}, last changed ${code(text(now['updated_at']))}. Its value is not known here`],
       seen: [now['created_at'], now['updated_at']],
     };
   },
@@ -330,10 +334,10 @@ const PLANS: Readonly<Record<string, Make>> = {
       (await github.find(`/labels/${encodeURIComponent(name)}`)) ?? refuse(`There is no label "${name}" here.`);
     return {
       deed: `delete label ${name}`,
+      ...GONE,
       facts: [
         `- Label ${short(name)}, ${text(now['description']) === '' ? 'without a description' : short(text(now['description']))}`,
         '- It goes from every issue and pull request that has it',
-        `- ${GONE}`,
       ],
       seen: [now['id'], now['name'], now['description'], now['color']],
     };
@@ -346,9 +350,9 @@ const PLANS: Readonly<Record<string, Make>> = {
     const now = (await github.find(`/issues/${number}`)) ?? refuse(`There is no issue ${number} here.`);
     return {
       deed: `delete issue ${number}`,
+      ...GONE,
       facts: [
         `- Issue ${number}: ${short(text(now['title']))}, ${code(text(now['state']))}, ${String(now['comments'])} comments`,
-        `- ${GONE}`,
       ],
       seen: [now['id'], now['title'], now['updated_at'], now['comments']],
     };

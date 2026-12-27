@@ -85,6 +85,8 @@ export interface OwnerQuestion {
   readonly book: QuestionBook;
   /** The hash of exactly what a yes lets through. */
   readonly identity: string;
+  /** Stands in the raise key right after the kind's own: what the page may know of this one question (`right-questions.ts`). */
+  readonly mark?: string;
   readonly raise: RaiseInput;
   /** How long this call waits for the answer before it says "still waiting"; a retry waits again. */
   readonly waitMs: number;
@@ -282,7 +284,7 @@ export class OwnerQuestions {
       }
       const full = question.book.full?.();
       if (full !== undefined) throw new NoRoom(full);
-      const id = `${kind.key}${question.identity}:${randomUUID()}`;
+      const id = `${kind.key}${question.mark ?? ''}${question.identity}:${randomUUID()}`;
       return String(await asks.raise(question.raise, { requestId: id, raiseKey: id }));
     });
     const held = await hold.catch((error: unknown) => {

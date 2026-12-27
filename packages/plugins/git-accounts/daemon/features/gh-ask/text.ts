@@ -10,7 +10,7 @@ const written = (sign: string): string =>
   `<U+${(sign.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, '0')}>`;
 
 /** One line: every unseen sign written out, the line end too. */
-export const inOneLine = (text: string): string => text.replace(UNSEEN, written);
+const inOneLine = (text: string): string => text.replace(UNSEEN, written);
 
 /** Several lines: a plain line end stays one, everything else is as in one line. */
 const inLines = (text: string): string => text.split('\n').map(inOneLine).join('\n');
