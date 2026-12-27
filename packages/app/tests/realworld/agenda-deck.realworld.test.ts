@@ -640,12 +640,16 @@ const formAction = {
 /** What the ferret reads back of the round: the daemon's own text for the agenda. */
 const agendaText = async (key: string): Promise<string> => (await asTalk('GET', '/v1/agendas/' + ids[key])).text;
 
+/** The one Send of a form is the arrow of the message box under it (Kirin, 2026-12-26): the form itself has none. */
+const ARROW = '[data-ask-page] [data-ask-reply] [data-composer-send]';
+
 const answerForm = async (): Promise<void> => {
   await page.locator('[data-form-field="restart"] button', { hasText: /^Yes/u }).first().click();
   await page.locator('[data-form-field="region"]').getByText('EU', { exact: true }).first().click();
   await sleep(300);
   expect(await page.locator('[data-form-count]').innerText()).toContain('2 of 2');
-  await page.locator('[data-form-send]').click();
+  expect(await page.locator('[data-form-send]').count(), 'the form has no Send of its own').toBe(0);
+  await page.locator(ARROW).first().click();
   await sleep(2_500);
 };
 
@@ -734,7 +738,8 @@ const fillOlder = async (): Promise<void> => {
   await words.click();
   await page.keyboard.type(OWN_WORDS);
   await sleep(300);
-  await page.locator('[data-form-send]').click();
+  expect(await page.locator('[data-form-send]').count(), 'the form has no Send of its own').toBe(0);
+  await page.locator(ARROW).first().click();
   await sleep(3_000);
 };
 
@@ -754,10 +759,8 @@ const answerOf = (value: unknown): string | undefined => {
 };
 
 const expectEmptyFormOff = async (): Promise<void> => {
-  expect(await page.locator('[data-form-send]').isDisabled(), 'Send is off on the empty form').toBe(true);
-  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe(
-    '0 of 4 answered. Answer at least one, or write something.',
-  );
+  expect(await page.locator(ARROW).first().isDisabled(), 'the arrow sleeps over an empty form').toBe(true);
+  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe('0 of 4 answered');
 };
 
 const showOlder = async (key: string): Promise<void> => {
@@ -770,8 +773,8 @@ test('An older form on the item page: numbered lines, (skipped) for the empty on
   const row = await inboxRow('Older form on the page');
   await row.click();
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
-  // The empty form, scrolled to its end: Send is off and says why.
-  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  // The empty form, scrolled to its end: the arrow is asleep.
+  await page.locator('[data-form-count]').scrollIntoViewIfNeeded();
   await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-empty-390.jpg', type: 'jpeg', quality: 80 });
@@ -802,7 +805,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   }
   expect(await title()).toBe('Older form in the deck');
   await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
-  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  await page.locator('[data-form-count]').scrollIntoViewIfNeeded();
   await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-deck-empty-390.jpg', type: 'jpeg', quality: 80 });

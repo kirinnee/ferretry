@@ -806,11 +806,18 @@ export function AskPage({
     return undefined;
   };
   // What he typed for an earlier round and never sent stands in this one again, before its form is first drawn; on a closed item it is among the
-  // words that were not sent (`UnsentWords`).
+  // words that were not sent (`UnsentWords`). NEVER AT A CHOICE that is open (its yes may allow something): there every earlier entry stays where
+  // it is, untouched by the press, until a round that is none.
   const readyNow = round.kind === 'ready' && agenda ? round.round : undefined;
   const roundKey = readyNow === undefined ? undefined : `${readyNow.id}#${currentRound(readyNow)}`;
-  if (readyNow !== undefined && brought.current !== roundKey) {
-    brought.current = roundKey;
+  const takesBack =
+    readyNow !== undefined &&
+    takesWords(subject?.raisedBy, readyNow) &&
+    readyNow.action.type !== 'choice' &&
+    readyNow.action.type !== 'later';
+  const closedNow = readyNow !== undefined && !roundIsOpen(readyNow);
+  if (readyNow !== undefined && (takesBack || closedNow) && brought.current !== `${roundKey} ${closedNow}`) {
+    brought.current = `${roundKey} ${closedNow}`;
     bringForward({ owner: runtime.store, daemon, read: readyNow, page: itemPageOf(readyNow), wordsOf: sectionWords });
   }
   useWordsBack({
@@ -818,15 +825,7 @@ export function AskPage({
     daemon,
     read: readyNow,
     page: readyNow === undefined ? undefined : itemPageOf(readyNow),
-    may:
-      canType &&
-      !sending &&
-      !away &&
-      !asking &&
-      readyNow !== undefined &&
-      takesWords(subject?.raisedBy, readyNow) &&
-      readyNow.action.type !== 'choice' &&
-      readyNow.action.type !== 'later',
+    may: canType && !sending && !away && !asking && takesBack,
     composer,
     heard,
   });

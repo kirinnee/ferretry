@@ -234,6 +234,11 @@ describe('what was typed for an earlier round comes back', () => {
     expect(box.draft).toBe('');
     await click(root, '[data-answer="merge"]');
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'merge' } }]);
+    // The press took nothing of them along: with the answer in, they are still on this device, where they were typed.
+    await interact(held);
+    flushKept();
+    const place = `${table.runtime.connection.daemonId}/A1/form/1`;
+    expect((JSON.parse(stored()) as { kept: Record<string, { text: string }> }).kept[place]?.text).toContain('Basil');
     const next = await open(
       formRound({ fields: FIELDS.slice(1, 2), rounds: [EARLIER, { action: choiceRound().action }], etag: 'etag-3' }),
       table,
