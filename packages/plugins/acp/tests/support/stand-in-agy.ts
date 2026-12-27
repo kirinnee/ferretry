@@ -51,6 +51,7 @@ export const done = (tool: string): Record<string, unknown> => ({
 export async function startAgyRig(): Promise<AgyRig> {
   let logPath = '';
   let projectFolder = '';
+  let agyPath = '';
   const daemon = await startFreshDaemon({
     withoutClaude: true,
     clientBesideDaemon: CLIENT,
@@ -67,9 +68,7 @@ export async function startAgyRig(): Promise<AgyRig> {
       await writeFile(path.join(folder, 'antigravity-oauth-token-unified'), 'a made-up sign-in, not a real one\n', {
         mode: 0o600,
       });
-      await mkdir(path.join(where.home, 'config'), { recursive: true });
-      await writeFile(path.join(where.home, 'config/limits.yaml'), 'enabled: false\n');
-      await writeFile(path.join(where.home, 'config/harness-antigravity.yaml'), `binary: ${agy}\n`);
+      agyPath = agy;
       logPath = path.join(where.project, 'script.log');
     },
   });
@@ -78,12 +77,16 @@ export async function startAgyRig(): Promise<AgyRig> {
     expect(answered.status, `${route} ${answered.text}\n${daemon.logs().slice(-2000)}`).toBe(status);
     return answered.json;
   };
-  // The limits file is a loosening the daemon holds for its owner: the test is that owner, once.
+  // A home must be empty at its first start, so the settings go in after it: the limits file is a loosening the daemon holds for its
+  // owner (the test is that owner, once), and the harness file names the stand-in program.
+  await mkdir(path.join(daemon.home, 'config'), { recursive: true });
+  await writeFile(path.join(daemon.home, 'config/limits.yaml'), 'enabled: false\n');
+  await writeFile(path.join(daemon.home, 'config/harness-antigravity.yaml'), `binary: ${agyPath}\n`);
   const until = Date.now() + 30_000;
   for (;;) {
     const status = await daemon.call('GET', '/v1/config/status');
-    const held = ((status.json?.pending ?? []) as { path: string; etag: string }[]).filter(item =>
-      item.path.startsWith('limits'),
+    const held = ((status.json?.pending ?? []) as { path: string; etag: string }[]).filter(
+      item => item.path.startsWith('limits') || item.path.startsWith('harness-antigravity'),
     );
     for (const item of held) await post('/v1/config/confirm', { path: item.path, etag: item.etag });
     if (held.length > 0 || Date.now() > until) break;
