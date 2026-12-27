@@ -403,7 +403,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('dims the messages by a layer of its own: no selector reaches from the chat into the list, and the dim stands only while the list does', async () => {
-    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(
