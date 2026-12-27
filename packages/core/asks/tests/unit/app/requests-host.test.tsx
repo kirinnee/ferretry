@@ -568,6 +568,55 @@ describe('the Requests modal', () => {
       }
     });
 
+    it('keeps the open card when the list drops it before its answer, and never draws the other one in its place', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        // The daemon tells the list BEFORE it answers the Send: A is gone, B waits, the answer has not come yet.
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+        // The answer comes: the card says what happened, and still no other card is drawn.
+        await interact(() => must(document.body.querySelector('[data-fake-done]'), 'the answer').click());
+        await settle();
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+        // The person's own press opens the other one.
+        await interact(() => must(document.body.querySelector('[data-requests-next]'), 'Next').click());
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('does not put another card in the place of one its ferret withdrew while the person types', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(8_000));
+        await settle();
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+        // The person closes it: nothing opens by itself after it.
+        await click(notNow());
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
     it('opens no window by itself for a request that waits after a Send in the window, and opens it for the person’s own press', async () => {
       const world = rig([card('a')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
