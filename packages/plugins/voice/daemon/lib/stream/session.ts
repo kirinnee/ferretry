@@ -27,6 +27,8 @@ import {
   isStopWordOnly,
   loneWords,
   SPEAKER_DROP_CODES,
+  SPEED_CODES,
+  speedAsked,
 } from '../../../contract/index.ts';
 import { Announcer } from './announce.ts';
 import { type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
@@ -642,6 +644,9 @@ export class VoiceStream implements SocketHandler {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
+    // "Faster." alone is a wish about the voice, no message: the page changes the speed, with its own rights. After words that wait it is their end.
+    const pace = this.start?.purpose === 'chat' && !this.held.active ? speedAsked(text) : undefined;
+    if (pace !== undefined) return this.settle({ turn, outcome: 'dropped', code: SPEED_CODES[pace] });
     if (this.held.short && isStopWordOnly(text)) this.expireShort(false); // a bare stop the lock let through is never held or joined: the held words are dropped first
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
     // Only a noise, after nothing or after another noise (what carries on an unfinished sentence is part of it).
