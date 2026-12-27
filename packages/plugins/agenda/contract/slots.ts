@@ -45,6 +45,12 @@ export interface AgendaConversationSlotProps {
   /** A count the page bumps when a pick on the open form changes, so a "nothing to send" line goes away with it. */
   readonly formChanges?: number;
   /**
+   * What the item's own fields hold (a form's answers, a to-do's ticks): with anything in them the arrow of the message box is awake over an empty
+   * box too, and one press sends fields and words. `before`: only what an earlier round left there, so Enter in an empty box sends nothing.
+   * Absent: the item has no fields.
+   */
+  readonly fields?: 'empty' | 'before' | 'filled';
+  /**
    * Told whether the message box can take words now (a stopped, unread or moved ferret takes none), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
    */

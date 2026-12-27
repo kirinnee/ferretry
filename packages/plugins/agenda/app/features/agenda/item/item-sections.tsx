@@ -22,12 +22,14 @@ import {
   keepForm,
   readKept,
   restoreDraft,
+  untouched,
   withAnswer,
   withLeftBack,
 } from '../../../lib/form-values.ts';
+import { longEntryOf } from '../../../lib/carry-words.ts';
 import { currentRound, itemDraftKey, type ItemPageView } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
-import { Options } from '../ask-form.tsx';
+import { FromBefore, Options, useTellReply } from '../ask-form.tsx';
 
 interface SectionsProps {
   readonly read: AgendaRound;
@@ -44,44 +46,14 @@ interface SectionsProps {
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Words wait in the message box: they are not sent with this. */
   readonly wordsStay: boolean;
+  /** The arrow of the message box sends the answers: no Send here. */
+  readonly byArrow?: boolean | undefined;
+  /** Told what stands in the fields, at first and on every change. */
+  readonly onReply?: ((reply: AgendaRoundReply | undefined) => void) | undefined;
 }
 
 /** A long text that left its question: what it was called then, and what he wrote. */
 type Wrote = Readonly<Record<string, { readonly title: string; readonly text: string }>>;
-
-interface Entry {
-  readonly form: string;
-  readonly sig: Readonly<Record<string, string>>;
-  readonly titles: Readonly<Record<string, string>>;
-  readonly wrote: Wrote;
-}
-
-const EMPTY: Entry = { form: '', sig: {}, titles: {}, wrote: {} };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const entryOf = (raw: string): Entry => {
-  if (raw === '') return EMPTY;
-  try {
-    const body: unknown = JSON.parse(raw);
-    if (!isRecord(body) || typeof body.form !== 'string') return EMPTY;
-    const strings = (value: unknown): Record<string, string> =>
-      isRecord(value)
-        ? Object.fromEntries(
-            Object.entries(value).filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
-          )
-        : {};
-    const wrote: Record<string, { title: string; text: string }> = {};
-    if (isRecord(body.wrote))
-      for (const [id, each] of Object.entries(body.wrote))
-        if (isRecord(each) && typeof each.title === 'string' && typeof each.text === 'string')
-          wrote[id] = { title: each.title, text: each.text };
-    return { form: body.form, sig: strings(body.sig), titles: strings(body.titles), wrote };
-  } catch {
-    return EMPTY;
-  }
-};
 
 /** A short fingerprint of a section's words: a changed question is told from the same one by it. */
 export const wordsOf = (section: { readonly title: string; readonly body: string }): string => {
@@ -163,11 +135,13 @@ function SectionsBody({
   pressed,
   onAnswer,
   wordsStay,
+  byArrow = false,
+  onReply,
 }: SectionsProps & { readonly slot: string }) {
   const open = read.state === 'open' && read.answering !== true;
   const fields: readonly FormField[] = read.action.type === 'form' ? read.action.fields : [];
   const [raw, write] = useKept<string>(owner, slot, { persist: true });
-  const entry = entryOf(raw);
+  const entry = longEntryOf(raw);
   const sig = Object.fromEntries(page.sections.map(section => [section.id, wordsOf(section)]));
   const sigNow = JSON.stringify(sig);
   // The fields' own shape (label, type, options) is a signal too: a changed label alone must be named.
@@ -180,10 +154,18 @@ function SectionsBody({
   const changedWords = page.sections.filter(
     section => entry.sig[section.id] !== undefined && entry.sig[section.id] !== sig[section.id],
   );
-  const draft = changedWords.reduce<FormDraft>(
-    (held, section) => withAnswer(held, section.id, undefined),
-    restored.draft,
-  );
+  // A typed text stays under the reworded question, marked "from before"; a pick does not: it meant the words it was picked under.
+  const isText = (id: string): boolean =>
+    fields.some(field => field.id === id && field.type === 'text') && wasText(kept?.shapes ?? [], id);
+  const draft = changedWords
+    .filter(section => !isText(section.id))
+    .reduce<FormDraft>((held, section) => withAnswer(held, section.id, undefined), restored.draft);
+  const before = [
+    ...new Set([
+      ...restored.before.filter(id => Object.hasOwn(draft, id)),
+      ...changedWords.flatMap(section => (isText(section.id) && Object.hasOwn(draft, section.id) ? [section.id] : [])),
+    ]),
+  ];
   const leaving = Object.entries(kept?.draft ?? {}).filter(
     ([id, answer]) =>
       typeof answer === 'string' && answer !== '' && draft[id] === undefined && wasText(kept?.shapes ?? [], id),
@@ -197,18 +179,26 @@ function SectionsBody({
   };
   // Every answer a reworded BODY dropped (a pick as well as a text) is kept in `left` too, under the question as it was: `wrote` has one place a
   // question, so a body reworded twice would lose the first text, and a pick is no text at all. Words already left by a changed label stay as they are.
-  const dropped = changedWords.flatMap(section => {
+  const dropped = changedWords.flatMap((section): (typeof restored.left)[number][] => {
+    if (Object.hasOwn(draft, section.id)) return [];
     const value = kept !== undefined && Object.hasOwn(kept.draft, section.id) ? kept.draft[section.id] : undefined;
     const answer = (typeof value === 'string' ? value : (value ?? []).join(', ')).trim();
     return answer === '' || restored.left.some(had => had.id === section.id && had.answer === answer)
       ? []
-      : [{ id: section.id, question: entry.titles[section.id] ?? section.title, answer }];
+      : [
+          {
+            id: section.id,
+            question: entry.titles[section.id] ?? section.title,
+            answer,
+            ...(wasText(kept?.shapes ?? [], section.id) ? {} : { picked: true as const }),
+          },
+        ];
   });
   const leftNow = [...dropped, ...restored.left];
-  const text = (nextDraft: FormDraft, nextWrote: Wrote): string =>
+  const text = (nextDraft: FormDraft, nextWrote: Wrote, still = before): string =>
     Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0 && leftNow.length === 0
       ? ''
-      : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow), sig, titles, wrote: nextWrote });
+      : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow, still), sig, titles, wrote: nextWrote });
   /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
   const shownLeft = leftNow.filter(
     each =>
@@ -224,7 +214,7 @@ function SectionsBody({
     back: readonly (typeof restored.left)[number][],
     backWrote?: readonly [string, Wrote[string]][],
   ) => {
-    const now = entryOf(held);
+    const now = longEntryOf(held);
     const current = latest.current;
     const wroteNow: Record<string, Wrote[string]> = { ...now.wrote };
     const asLeft: (typeof restored.left)[number][] = [...back];
@@ -251,6 +241,7 @@ function SectionsBody({
           fields,
           draft,
           leftNow.filter(each => each !== gone),
+          before,
         ),
         sig,
         titles,
@@ -270,7 +261,7 @@ function SectionsBody({
     write(() =>
       Object.keys(draft).length === 0 && Object.keys(nextWrote).length === 0 && nextLeft.length === 0
         ? ''
-        : JSON.stringify({ form: keepForm(fields, draft, nextLeft), sig, titles, wrote: nextWrote }),
+        : JSON.stringify({ form: keepForm(fields, draft, nextLeft, before), sig, titles, wrote: nextWrote }),
     );
   };
   const [told, setTold] = useState(restored.changed);
@@ -298,8 +289,10 @@ function SectionsBody({
   // A round that is not open keeps what is there: the page that SENT the answer removed it, and on a page another device answered it is what
   // "You had started an answer here. It was not sent:" shows (and Remove takes away).
   const base = useId();
-  const change = (next: FormDraft): void => write(() => text(next, wrote));
+  const change = (next: FormDraft): void => write(() => text(next, wrote, [...untouched(before, draft, next)]));
   const count = answeredCount(fields, draft);
+  const reply = formReply(fields, draft, before);
+  useTellReply<AgendaRoundReply>(open && count.answered > 0 ? reply : undefined, onReply);
   const given = open ? undefined : answeredValues(read);
   const sectionIds = new Set(page.sections.map(section => section.id));
   const orphans = Object.entries(wrote).filter(([id]) => !sectionIds.has(id));
@@ -381,6 +374,7 @@ function SectionsBody({
                   </p>
                 )}
                 <Options change={change} disabled={disabled} draft={draft} field={field} label={field.label} />
+                {before.includes(field.id) ? <FromBefore /> : null}
               </div>
             ) : answer === undefined ? null : (
               <p className="fy-item__given" data-item-given="">
@@ -430,19 +424,21 @@ function SectionsBody({
               Your words in the message box are not sent with a form. They stay there.
             </p>
           ) : null}
-          <Button
-            busy={pressed === 'form'}
-            className="fy-item__main"
-            data-item-send=""
-            disabled={(sendDisabled ?? disabled) || count.answered === 0}
-            onClick={() => {
-              if (!(sendDisabled ?? disabled) && count.answered > 0) onAnswer(read, formReply(fields, draft));
-            }}
-            type="button"
-            variant="primary"
-          >
-            Send
-          </Button>
+          {byArrow ? null : (
+            <Button
+              busy={pressed === 'form'}
+              className="fy-item__main"
+              data-item-send=""
+              disabled={(sendDisabled ?? disabled) || count.answered === 0}
+              onClick={() => {
+                if (!(sendDisabled ?? disabled) && count.answered > 0) onAnswer(read, reply);
+              }}
+              type="button"
+              variant="primary"
+            >
+              Send
+            </Button>
+          )}
         </div>
       )}
     </div>

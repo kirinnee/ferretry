@@ -36,7 +36,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { nearItem, nearSentence } from '../near.ts';
-import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { askedAgain, type Compared, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
   comparedOfItem,
@@ -398,6 +398,24 @@ async function askedBefore(
   );
 }
 
+/** Whether `where` and `need` both stand as they were and the ferret said of neither that it still holds. */
+const saysTheSame = (
+  was: Compared,
+  now: Compared,
+  unchanged: readonly string[],
+  claimed: readonly string[],
+): boolean => {
+  const both = ['whereWeAre', 'context'] as const;
+  return (
+    both.some(name => unchanged.includes(name)) &&
+    both.every(name => unchanged.includes(name) || (was[name] ?? now[name]) === undefined) &&
+    !both.some(name => claimed.includes(name))
+  );
+};
+
+const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
+  `Not written: the owner answered this, and whereWeAre and context say word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
+
 /**
  * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
  * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
@@ -552,7 +570,15 @@ export async function replaceItem(
         const now = comparedOfItem(item);
         const changed = wordingOfObject(write) !== row.wording || pageChanged;
         const claimed = (parsed.stillTrue ?? []).filter(name => !name.startsWith('step:')).map(toCompared);
-        const unsaid = stillTrueProblem(unchangedFields(was, now), claimed, changed, 'fy', ref);
+        const unchanged = unchangedFields(was, now);
+        // The owner answered: an item that comes back saying word for word what they read before has not heard them, whatever else moved.
+        const unsaid =
+          (answered && saysTheSame(was, now, unchanged, claimed)
+            ? sameAfterAnswer(
+                ref,
+                unchanged.filter(name => !claimed.includes(name)),
+              )
+            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
         if (unsaid !== undefined)
           throw new AskRefusedError(
             inItemWords(

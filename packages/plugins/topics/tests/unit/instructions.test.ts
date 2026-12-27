@@ -12,7 +12,11 @@ const BEFORE = textOf('topics-chat');
 describe('the Topics instructions', () => {
   test('are for leads only, the one about items only where the agenda runs, the one about the end of a turn only where it does not', () => {
     expect(manifest.instructions).toEqual([
-      { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
+      {
+        id: 'agenda-topics',
+        text: 'instructions/agenda-topics.md',
+        when: { role: 'lead', background: false, withPlugin: 'agenda' },
+      },
       { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
       { id: 'topics-chat', text: 'instructions/topics-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     ]);

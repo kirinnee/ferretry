@@ -125,7 +125,7 @@ describe('the one list', () => {
       'Done',
     ]);
     expect(line?.querySelector('[data-search-toggle]')).not.toBeNull();
-    expect(line?.querySelector('[data-agenda-more]')).not.toBeNull();
+    expect(line?.querySelector('[data-agenda-more]')).toBeNull();
     expect(root.querySelectorAll('[data-inbox-filter]')).toHaveLength(4);
     await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual(['Look at it later']);
