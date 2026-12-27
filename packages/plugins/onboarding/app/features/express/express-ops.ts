@@ -82,7 +82,13 @@ export interface Run<T> {
   readonly settled: Promise<void>;
 }
 /** Nothing here waits for ever on a machine that went silent, and nothing it does late goes unseen. */
-export function runFor<T>(client: Client, ms: number, work: (client: Client) => Promise<T>): Run<T> {
+export function runFor<T>(
+  client: Client,
+  ms: number,
+  work: (client: Client) => Promise<T>,
+  /** The time counts only while nothing else the page started still works on the same line (programs that download beside it). */
+  stillWorking?: () => boolean,
+): Run<T> {
   let open = true;
   const stop = (): void => {
     open = false;
@@ -98,10 +104,17 @@ export function runFor<T>(client: Client, ms: number, work: (client: Client) => 
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      stop();
-      reject(new Error(NO_ANSWER));
-    }, ms);
+    const arm = (): void => {
+      timer = setTimeout(() => {
+        if (open && stillWorking?.() === true) {
+          arm();
+          return;
+        }
+        stop();
+        reject(new Error(NO_ANSWER));
+      }, ms);
+    };
+    arm();
   });
   void settled.then(() => clearTimeout(timer));
   return { answer: Promise.race([working, late]), stop, settled };
@@ -330,6 +343,15 @@ export async function getTool(client: Client, tool: ExpressTool): Promise<void> 
 }
 
 /** Whether THIS login is signed in now: another one of the same tool that works is another plan. */
+/** A login of this tool is switched on and works already: the sign-in is not prepared for it. */
+export const hasWorkingLogin = async (client: Client, tool: ExpressTool): Promise<boolean> =>
+  (await loginsOf(client)).some(
+    login =>
+      login.harness === tool &&
+      login.disabled === undefined &&
+      (login.status.word === 'ready' || login.status.word === 'refresh_due'),
+  );
+
 export const signedIn = async (client: Client, id: string): Promise<boolean> =>
   (await loginsOf(client)).some(
     login => login.id === id && (login.status.word === 'ready' || login.status.word === 'refresh_due'),
@@ -343,9 +365,16 @@ export type SignIn =
       readonly login: string;
       readonly url: string;
       readonly rejected: boolean;
+      /** When the daemon ends this sign-in (ms): it says so itself, this page only reads it. */
+      readonly expiresAt: number | undefined;
     }
   | { readonly kind: 'signed-in'; readonly login: string }
   | { readonly kind: 'failed'; readonly words: string };
+
+const endOf = (flow: HarnessLoginFlow): number | undefined => {
+  const at = Date.parse(String(flow.expiresAt));
+  return Number.isNaN(at) ? undefined : at;
+};
 
 function signInOf(flow: HarnessLoginFlow): SignIn | undefined {
   switch (flow.state) {
@@ -356,9 +385,17 @@ function signInOf(flow: HarnessLoginFlow): SignIn | undefined {
         login: flow.loginId,
         url: flow.verificationUrl,
         rejected: flow.lastCode !== undefined,
+        expiresAt: endOf(flow),
       };
     case 'awaiting-callback':
-      return { kind: 'open', flow: flow.flowId, login: flow.loginId, url: flow.verificationUrl, rejected: false };
+      return {
+        kind: 'open',
+        flow: flow.flowId,
+        login: flow.loginId,
+        url: flow.verificationUrl,
+        rejected: false,
+        expiresAt: endOf(flow),
+      };
     case 'complete':
       return { kind: 'signed-in', login: flow.loginId };
     case 'failed':
@@ -423,9 +460,15 @@ export async function startSignIn(
   tool: ExpressTool,
   id: string,
   started: (flow: string) => void = () => undefined,
+  restart = false,
 ): Promise<SignIn> {
   // ChatGPT signs in with a link, as Settings does: a one-time code is refused by accounts that have it switched off.
-  const body = HarnessLoginStartRequestSchema.parse({ loginId: id, ...(tool === 'codex' ? { method: 'link' } : {}) });
+  // `restart`: the sign-in that runs for this login ends and a new one starts over it (a link that ran out; Start over).
+  const body = HarnessLoginStartRequestSchema.parse({
+    loginId: id,
+    ...(tool === 'codex' ? { method: 'link' } : {}),
+    ...(restart ? { restart: true } : {}),
+  });
   const flow = HarnessLoginFlowSchema.parse(await client.call('POST /v1/logins/sign-in', { body }));
   started(flow.flowId);
   return followSignIn(client, flow);

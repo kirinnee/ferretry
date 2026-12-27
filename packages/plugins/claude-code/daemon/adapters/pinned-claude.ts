@@ -99,13 +99,18 @@ export function pinnedClaude(
     command: `download Claude Code ${CLAUDE_VERSION} from registry.npmjs.org (up to ${String(megabytes(largest))} MB; size and SHA-256 are checked first; npm and Node never run)`,
     // The package name is the plugin's own (`words.ts`); the version is the pin, so the by-hand install is the one we verified.
     manualCommand: `npm install -g ${claudeWordsKit.install?.npm ?? '@anthropic-ai/claude-code'}@${CLAUDE_VERSION}`,
-    run: async () => {
+    run: async onBytes => {
       // A program that does not print exactly the pinned version is checked as a CANDIDATE and never promoted to the path
       // discovery reads, so an earlier install survives and nothing wrong is found later.
-      const done = await install(kernel, CLAUDE_PROGRAM, {
-        accept: printsPinned,
-        refusal: `The pinned Claude Code ${CLAUDE_VERSION} does not run on this machine.`,
-      });
+      const done = await install(
+        kernel,
+        CLAUDE_PROGRAM,
+        {
+          accept: printsPinned,
+          refusal: `The pinned Claude Code ${CLAUDE_VERSION} does not run on this machine.`,
+        },
+        onBytes,
+      );
       return done.installed ? { installed: true } : { installed: false, reason: done.sentence };
     },
     installed: installedAny,

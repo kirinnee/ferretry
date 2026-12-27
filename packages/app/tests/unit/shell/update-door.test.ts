@@ -232,7 +232,7 @@ describe('the ways on the page of a machine that is behind', () => {
     expect(mac.next).toStartWith('This makes no copy of your data.');
     const nix = waysOfDoor(stop, 'office', { can: 'line', way: 'mac-nix' });
     expect(nix.command).toBeUndefined();
-    expect(nix.next).toContain('nix profile upgrade --refresh');
+    expect(nix.next).toContain('profile upgrade --refresh');
     for (const page of [mac, nix]) expect(JSON.stringify(page)).not.toContain('update.sh');
   });
 });

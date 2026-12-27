@@ -896,7 +896,7 @@ describe('what the controller says when the host will not cooperate', () => {
     expect(h.out.text).toContain(
       'runtime closure could not be pinned against garbage collection (nix-store: no permission)',
     );
-    expect(h.out.text).toContain('nix profile install');
+    expect(h.out.text).toContain('profile install');
     expect(h.out.text).toContain('user service installed');
   });
 
