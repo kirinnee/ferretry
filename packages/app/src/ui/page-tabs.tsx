@@ -32,6 +32,8 @@ export interface PageTabsProps {
   readonly onPick: (key: string) => void;
   /** The `data-*` attribute that names each tab, e.g. `data-item-tab`. */
   readonly marker: `data-${string}`;
+  /** Every tab stands in the row and the row scrolls sideways, the last one cut off when it does not fit: no "More" hides a page behind one press more. */
+  readonly sideways?: boolean;
 }
 
 export const pageTabId = (base: string, key: string): string => `${base}-tab-${key}`;
@@ -61,7 +63,7 @@ const MoreWords = () => (
   </>
 );
 
-export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTabsProps) {
+export function PageTabs({ base, label, tabs, current, onPick, marker, sideways = false }: PageTabsProps) {
   const row = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -87,9 +89,9 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
     return () => observer.disconnect();
   }, [tabs]);
   if (tabs.length < 2) return null;
-  const fit = fitTabs(tabs, size.widths, current, size);
+  const fit = sideways ? { shown: tabs, hidden: [] } : fitTabs(tabs, size.widths, current, size);
   const names = [...size.widths.values()].reduce((sum, width) => sum + width, 0);
-  const close = fit.hidden.length > 0 && names <= size.room + size.gap + size.more;
+  const close = !sideways && fit.hidden.length > 0 && names <= size.room + size.gap + size.more;
   const { shown, hidden } = close ? { shown: tabs, hidden: [] } : fit;
   const move = (event: KeyboardEvent<HTMLButtonElement>, at: number): void => {
     const to = stepOf(event.key, at, shown.length);
@@ -104,7 +106,12 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
     setMenu({ x: at?.left ?? 0, y: (at?.bottom ?? 0) + 4, end: at?.right ?? 0 });
   };
   return (
-    <div className="kt-page-tabs" data-close={close ? '' : undefined} ref={row}>
+    <div
+      className="kt-page-tabs"
+      data-close={close ? '' : undefined}
+      data-sideways={sideways ? '' : undefined}
+      ref={row}
+    >
       <div aria-label={label} className="kt-page-tabs__list" role="tablist">
         {shown.map((tab, at) => (
           <button

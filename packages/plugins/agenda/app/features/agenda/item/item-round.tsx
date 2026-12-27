@@ -25,10 +25,8 @@ export interface ItemRoundProps {
   readonly read: AgendaRound;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** What stands under "Now". */
+  /** The cards of the item: they stand above its row of tabs. */
   readonly children?: ReactNode;
-  /** See `ItemParts`. */
-  readonly onlyTabs?: boolean | undefined;
 }
 
 /** What he acts in, wired to the machine: his ticks go to the ticks route. */
@@ -139,7 +137,6 @@ function Parts({
   read,
   onRefresh,
   children,
-  onlyTabs,
   renderTopicTab,
   topicPages,
   topicComing,
@@ -154,7 +151,6 @@ function Parts({
   return (
     <ItemParts
       daemon={runtime.connection.daemonId}
-      onlyTabs={onlyTabs}
       read={read}
       renderTopicTab={renderTopicTab}
       topicComing={topicComing}

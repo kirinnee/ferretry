@@ -33,3 +33,9 @@ export const answeredWord = (
   names: ReadonlyMap<string, FerretName>,
 ): string | undefined =>
   row.state === 'open' ? undefined : answeredForHim(row.answeredBy, names)?.replace('Answered', 'answered');
+
+/** The same words for a plain item, whose whole ask carries who answered. */
+export const answeredByLead = (
+  ask: { readonly answeredBy?: string | undefined } | undefined,
+  names: ReadonlyMap<string, FerretName>,
+): string => answeredForHim(ask?.answeredBy, names) ?? 'You answered';

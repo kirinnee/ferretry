@@ -1122,6 +1122,10 @@ describe('the issue line', () => {
     expect(page.root.findByType(Composer).props.answering).toBe('this item');
     expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
+    // Under a CLOSED item the box is a reply to the ferret, by its name.
+    run(() => page.update(<SessionChatPage {...base} ask={{ id: 'A6', closed: true }} session={at('running')} />));
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Reply to Nova…');
+    run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
     // A device that may only look could not press Resume, and the ferret's own page says its state in the header.
     run(() => page.update(<SessionChatPage {...base} canControl={false} session={at('completed')} />));
     expect(said(page)).toBe('');
