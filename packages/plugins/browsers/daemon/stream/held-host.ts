@@ -65,10 +65,15 @@ export function heldViewerHost(
           frame => {
             const act = async (): Promise<boolean> =>
               (await kernel.act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))).ok;
-            // A PERSON's viewer asks nothing: a hold protects the page from the agent, and the act runner stamps what is asked
-            // from inside a callback of the browser as the ferret's, so a sign-in lock on the page would blind its owner.
+            // A PERSON's viewer is still held where a picture is (a value just typed shows), but a lock that only closes the tab to the
+            // FERRET (a sign-in run holds it) must not blind its owner: the act runner stamps what a browser callback asks as the ferret's.
             if (delivery === undefined) {
-              onFrame(frame);
+              void kernel
+                .act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))
+                .then(answer => {
+                  if (answer.ok || answer.error.refused === 'input_pending') onFrame(frame);
+                })
+                .catch(() => undefined);
               return;
             }
             // Stamped where it arrives: before the permission is proved and before the act runner is awaited.

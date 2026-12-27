@@ -269,7 +269,8 @@ describe('the permission is asked again on a timer, for what raises no event', (
 
 describe('a run that locks the page against the ferret acts', () => {
   /** An act runner that refuses every `stream` act: a sign-in lock reads as a ferret on that page. */
-  const refusing = { act: async () => ({ ok: false as const, error: { refused: 'input_pending' } }) };
+  const held = { refused: 'input_pending' };
+  const refusing = { act: async () => ({ ok: false as const, error: { refused: held.refused } }) };
 
   function viewerOf(delivery: Parameters<typeof heldViewerHost>[2]['delivery']) {
     let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
@@ -293,12 +294,19 @@ describe('a run that locks the page against the ferret acts', () => {
     };
   }
 
-  it('should still show a person the frame, and never ask the act runner for it', async () => {
+  it('should show a person the frame when the lock only closes the tab to the ferret (input_pending), and not when a hold hides the picture (held)', async () => {
     const person = viewerOf(undefined);
     await person.attach();
     person.send();
     await new Promise(resolve => setTimeout(resolve, 5));
     should(person.frames).eql([shot]);
+    held.refused = 'held';
+    const hidden = viewerOf(undefined);
+    await hidden.attach();
+    hidden.send();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(hidden.frames).eql([]);
+    held.refused = 'input_pending';
   });
 
   it('should keep a ferret from the frame while the act runner refuses it', async () => {
