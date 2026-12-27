@@ -735,6 +735,8 @@ describe('an input ask', () => {
       const root = mounted.container;
       expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
       expect(root.querySelector('h1')?.textContent).toBe('Hadi needs a password');
+      // With the card on the page its sentence stands ONCE in the whole page (never again as "What I need from you").
+      expect(root.textContent?.split('Hadi needs a password').length).toBe(2);
       expect(root.textContent).not.toContain('Answer it in its input form');
       expect(root.textContent).not.toContain('Why 1');
     } finally {

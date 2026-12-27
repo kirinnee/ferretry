@@ -1634,7 +1634,7 @@ export function AskPage({
                   whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
                   why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
                 >
-                  {once.need === undefined || itemAnswers ? null : (
+                  {once.need === undefined || itemAnswers || cardHere ? null : (
                     <div className="fy-ask-need__words">
                       <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
                     </div>
