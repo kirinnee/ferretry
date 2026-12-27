@@ -42,6 +42,9 @@ describe('Got it as the answer', () => {
     expect(button?.hasAttribute('data-got-it'), 'marked').toBe(true);
     expect(button?.getAttribute('data-variant'), 'the primary variant').toBe('primary');
     expect(root.querySelector('.fy-ask-choice__mark'), 'no "My pick": nothing to pick between').toBeNull();
+    // The browser row's scene draws a COPY of this markup: if the class or the wrapper changes here, that row stays green over an unstyled button, so this pins both.
+    expect(button?.classList.contains('fy-ask-choice'), 'the class the stylesheet and the scene name').toBe(true);
+    expect(button?.closest('.fy-ask-page__answers'), 'inside the answers wrapper').not.toBeNull();
   });
 
   it('leaves every other answer as it was: a choice among several, and an answer that allows something', async () => {
