@@ -153,6 +153,30 @@ describe('the page filters', () => {
     },
     { name: 'a free card', input: { activity: 'blocked' as const }, entry: scoped(view()), expected: false },
     {
+      name: 'a card that only waits for the owner (a decision)',
+      input: { activity: 'blocked' as const },
+      entry: scoped(
+        view({}, { worldBlocks: [{ kind: 'decision', on: null, freedBy: 'by-hand', since: NOW, note: 'waiting' }] }),
+      ),
+      expected: false,
+    },
+    {
+      name: 'a card that waits for the owner and for someone else',
+      input: { activity: 'blocked' as const },
+      entry: scoped(
+        view(
+          {},
+          {
+            worldBlocks: [
+              { kind: 'approval', on: null, freedBy: 'by-hand', since: NOW, note: 'waiting' },
+              { kind: 'someone-else', on: null, freedBy: 'by-hand', since: NOW, note: 'waiting' },
+            ],
+          },
+        ),
+      ),
+      expected: true,
+    },
+    {
       name: 'a stale card',
       input: { activity: 'stale' as const },
       entry: scoped(view({ activity: 'stale' })),
