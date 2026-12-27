@@ -130,6 +130,18 @@ const CLOUD_SWITCH = /^CLAUDE_CODE_USE_/u;
 const SWITCHED_OFF: ReadonlySet<string> = new Set(['', '0', 'false', 'no', 'off']);
 
 /**
+ * Whether Claude Code is switched on to run on a cloud (Bedrock, Vertex, Foundry), whose model names are the person's own
+ * deployments: a `CLAUDE_CODE_USE_*` variable that is not empty or off, or one kept in the secret store (named by `secretNames`).
+ * The one question every place that writes a slot asks.
+ */
+export const onACloud = (env: Readonly<Record<string, string>>, secretNames: Iterable<string> = []): boolean =>
+  Object.entries(env).some(([name, value]) => CLOUD_SWITCH.test(name) && !SWITCHED_OFF.has(value.toLowerCase())) ||
+  [...secretNames].some(name => CLOUD_SWITCH.test(name));
+
+/** A model name that is Claude's own: bare, with a maker's prefix (`anthropic/claude-…`) or a cloud's (`us.anthropic.claude-…`). */
+const CLAUDES_OWN_NAME = /(?:^|[/.])claude-/iu;
+
+/**
  * The `fable` slot of a login that sends Claude Code to another company's address and pins the opus slot, but has no catalog that
  * does it for it (made by hand, or a gateway preset with no list): it takes the opus model, so `fable` does not leave under
  * Claude's own name there either. `undefined` when nothing is to be written: no other address (Claude's own, none, one kept in the
@@ -141,11 +153,12 @@ export function fableOfAHandMadeLogin(
   catalogId: string | undefined,
 ): string | undefined {
   if (FABLE_VARIABLE in env || (catalogId !== undefined && CLAUDE_OWN_CATALOGS.has(catalogId))) return undefined;
-  if (Object.entries(env).some(([name, value]) => CLOUD_SWITCH.test(name) && !SWITCHED_OFF.has(value.toLowerCase())))
-    return undefined;
+  if (onACloud(env)) return undefined;
   const opus = env[CLAUDE_TIER_VARIABLES.opus];
   // A model name kept in the secret store is not copied: its slot stays as the person wrote it.
   if (opus === undefined || opus === '' || /\$\{secret:/u.test(opus)) return undefined;
+  // A proxy whose opus value is itself a Claude name serves Claude, and may serve the real Fable: nothing is written, as today.
+  if (CLAUDES_OWN_NAME.test(opus)) return undefined;
   const address = env[ADDRESS_VARIABLE];
   if (address === undefined || !URL.canParse(address)) return undefined;
   const host = new URL(address).hostname.toLowerCase();

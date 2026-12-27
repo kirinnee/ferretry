@@ -1171,6 +1171,11 @@ describe('materialiseFleet', () => {
         ).containEql({
           ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine',
         });
+        // an opus value that is itself a Claude name: that proxy serves Claude and may serve the real Fable, so nothing is written
+        for (const name of ['claude-opus-5-6', 'anthropic/claude-opus-5-6'])
+          should(exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: name })).not.have.property(
+            'ANTHROPIC_DEFAULT_FABLE_MODEL',
+          );
         // Claude’s own address, and no address: as today
         should(
           exported(

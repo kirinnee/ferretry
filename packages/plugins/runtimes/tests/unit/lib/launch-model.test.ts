@@ -140,6 +140,15 @@ describe('launchModelEnvironment: the fable slot', () => {
     };
     expect(launchModelEnvironment(glm)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.3');
   });
+  test('a cloud switched on, in the file or in the secret store, writes no fable slot even with an address', () => {
+    const foundry = { ...DEEPSEEK, launchEnv: { ...DEEPSEEK.launchEnv, CLAUDE_CODE_USE_FOUNDRY: '1' } };
+    expect(launchModelEnvironment(foundry)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    const kept = { ...DEEPSEEK, secretEnv: { ...DEEPSEEK.secretEnv, CLAUDE_CODE_USE_FOUNDRY: '${secret:C}' } };
+    expect(launchModelEnvironment(kept)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    // Switched off, it is no cloud.
+    const off = { ...DEEPSEEK, launchEnv: { ...DEEPSEEK.launchEnv, CLAUDE_CODE_USE_FOUNDRY: '0' } };
+    expect(launchModelEnvironment(off)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('deepseek-flash[1m]');
+  });
   test('Claude\u2019s own key and the clouds that serve it write no fable slot', () => {
     for (const id of ['anthropic', 'amazon-bedrock', 'bedrock-mantle', 'google-vertex']) {
       const own = { ...DEEPSEEK, modelCatalog: { id, label: id, customIds: false } };
