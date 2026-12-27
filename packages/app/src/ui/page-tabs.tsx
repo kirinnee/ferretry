@@ -20,6 +20,8 @@ export interface PageTabSpec {
   readonly mark?: ReactNode;
   /** After the name: a count to see without opening the page. */
   readonly badge?: ReactNode;
+  /** What a screen reader says for the tab, where the name alone is not enough ('Plan, 3 pages, open: Costs'). Absent: the name. */
+  readonly spoken?: string;
 }
 
 export interface PageTabsProps {
@@ -109,6 +111,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
         {shown.map((tab, at) => (
           <button
             aria-controls={pagePanelId(base)}
+            aria-label={tab.spoken}
             aria-selected={tab.key === current}
             className="kt-page-tab"
             id={pageTabId(base, tab.key)}

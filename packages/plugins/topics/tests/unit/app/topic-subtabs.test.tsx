@@ -46,6 +46,19 @@ describe('a group of pages', () => {
     expect(root.querySelector('[data-pagelist]')).toBeNull();
   });
 
+  it('a screen reader hears the group, how many pages it holds and which one is open; a flat tab keeps its name', async () => {
+    const root = await draw();
+    const spoken = (key: string) => root.querySelector(`[data-tab="${key}"]`)?.getAttribute('aria-label');
+    expect(spoken('page:plan')).toBe('Plan, 3 pages');
+    expect(spoken('page:lone')).toBeNull();
+    await click(root, '[data-tab="page:plan"]');
+    await spin();
+    expect(spoken('page:plan')).toBe('Plan, 3 pages, open: Plan');
+    await click(root, '[data-pagelist-page="costs"]');
+    await spin();
+    expect(spoken('page:costs')).toBe('Plan, 3 pages, open: Costs');
+  });
+
   it('a press opens the page last read there AND the list; the list holds the group page first, then the pages, the open one ticked', async () => {
     const root = await draw();
     await click(root, '[data-tab="page:plan"]');

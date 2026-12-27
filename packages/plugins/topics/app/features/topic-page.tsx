@@ -23,6 +23,7 @@ import {
   diffBlocks,
   groupMembers,
   groupOf,
+  groupSpoken,
   groupTabLabel,
   groupTabs,
   pageToOpen,
@@ -213,6 +214,7 @@ function ReadyTopic({
     return {
       key: pageAddress(target.id),
       title: groupTabLabel(each, inside ? openPage : undefined),
+      spoken: groupSpoken(each, inside ? openPage : undefined),
       badge: (
         <span aria-hidden="true" className="fy-topic__tab-arrow">
           <svg aria-hidden="true" focusable="false" height="14" role="presentation" viewBox="0 0 16 16" width="14">
