@@ -165,7 +165,9 @@ describe('the opening fits every screen', () => {
 const sweep = (): readonly string[] => {
   const found: string[] = [];
   // a ferret that a clipping box cuts (the herd's hills) is only where it is still seen
+  // (a ferret in a scene that is not the chosen one stays in the layout but is not drawn: it lies on nothing)
   const ferrets = Array.from(document.querySelectorAll('img[src*="/landing/f-"]'))
+    .filter(el => getComputedStyle(el).visibility !== 'hidden')
     .map(el => {
       const r = el.getBoundingClientRect();
       let l = r.left;
