@@ -780,6 +780,20 @@ export function buildBrowsers(
               ...(page.incognito === true ? { incognito: true as const } : {}),
             }));
           },
+          // The pages the owner has a hand in (asked, or taken over), live ones only. Ids and names, never an address; a record
+          // or a list that cannot be read throws (the Warden then holds the ferret, it never reads "none").
+          pagesWithOwner: async ferret => {
+            const control = await tools.controlView(ferret);
+            const withOwner = new Set([...control.asked, ...control.takeovers].map(entry => entry.id));
+            const status = await pages.status(ferret);
+            return status.pages
+              .filter(page => withOwner.has(page.id))
+              .map(page => ({
+                id: page.id,
+                ...(page.name === undefined ? {} : { name: page.name }),
+                ...(page.incognito === true ? { incognito: true as const } : {}),
+              }));
+          },
           // The Warden's remedy for a browser left under a ferret's pane: its tree read again now, through Terminals.
           closeLeftoverBrowsers: async ferret =>
             await closeLeftoverBrowsers(ferret, {

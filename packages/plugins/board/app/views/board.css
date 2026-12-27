@@ -538,6 +538,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Who put a built task back, and why: two lines at most, the whole reason stands in its story. */
+.fy-board-card__back {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 /* Where the task's loop is now: a row of its own, in words, never clipped away (it wraps, so it is whole at 390 wide). */
 .fy-board-card__now {
   color: var(--fg);

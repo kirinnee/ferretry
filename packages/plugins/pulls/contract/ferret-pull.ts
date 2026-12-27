@@ -14,6 +14,7 @@
  * No title, no author and no comment text: a stranger's words have no place here. No token.
  */
 import { z } from 'zod';
+import { FerretRepoStatusSchema } from './ferret-repo-status.ts';
 import { PULLS_AUDIT_SKIP, PULLS_CAPS, PULLS_CODES, type PullsCode } from './policy.ts';
 import { CI_STATES, PULL_STATES, RepoRefSchema, REVIEW_STATES } from './wire.ts';
 
@@ -49,6 +50,9 @@ const Where = {
   branch: z.string().min(1).max(255),
 } as const;
 
+/** On the default branch, where there is no PR to speak of: how it stands. Only for a caller that names its folder (`fy`). */
+const Main = { main: FerretRepoStatusSchema.optional() } as const;
+
 export const FerretPullSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
     outcome: z.literal('pull'),
@@ -63,10 +67,11 @@ export const FerretPullSchema = z.discriminatedUnion('outcome', [
     failedJobs: z.array(FailedJobSchema).max(MAX_FERRET_FAILED_JOBS),
     fetchedAt: Instant,
   }),
-  z.strictObject({ outcome: z.literal('none'), ...Where, fetchedAt: Instant }),
+  z.strictObject({ outcome: z.literal('none'), ...Where, ...Main, fetchedAt: Instant }),
   z.strictObject({
     outcome: z.literal('unknown'),
     ...Where,
+    ...Main,
     code: z.enum(Object.values(PULLS_CODES) as [PullsCode, ...PullsCode[]]),
     fetchedAt: Instant,
   }),
@@ -88,7 +93,10 @@ export const FERRET_PULL_WORDS: Readonly<Record<FerretPullWhy, string>> = {
   'no-branch': 'This folder is not on a branch (a detached head), so there is no PR to look for.',
 };
 
-/** `GET /v1/pulls/for-ferret/:ferret?branch=<name>`: `branch` is optional; without it the ferret's own worktree names it. */
+/**
+ * `GET /v1/pulls/for-ferret/:ferret?branch=<name>&folder=<path>`: `branch` is optional; without it the ferret's own worktree names it.
+ * `folder` is where the ferret stands now. It counts only inside the ferret's own folder and in the same project.
+ */
 export const FERRET_PULL_ROUTE = 'GET /v1/pulls/for-ferret/:ferret';
 
 /** The one launch part a ferret in a linked project is given: the push → PR → CI loop, in the words it is told. */
@@ -96,6 +104,7 @@ export const PR_FLOW_PART_ID = 'pulls-pr-flow';
 
 export const PR_FLOW_INSTRUCTION = [
   'To ship work: `git push -u origin HEAD`, then `gh pr create --head <branch> --title "…" --body "…"`, then `fy pr status` (or `gh pr checks --watch`).',
+  '`fy project status` shows every repository of the project: CI of its main branch and its open PRs.',
   'If a check is red: `fy pr logs` shows the failed job (or `gh run view --job <id> --log-failed`); fix, commit, push, and look again.',
   'Merging needs the owner’s consent: do not run `gh pr merge` unasked.',
   'A push or `gh` refusal that names the repository or account means this folder is the wrong repository or account: stop and say so.',
@@ -120,6 +129,11 @@ const NO_ARGS: readonly never[] = [];
 export const FERRET_PR_VERBS = {
   status: {
     summary: 'this ferret’s PR and CI: the PR, its review, its checks and any failed jobs',
+    args: NO_ARGS,
+    options: [{ flag: '--json', help: 'print the answer as JSON' }],
+  },
+  project: {
+    summary: 'this ferret’s project: each repository, CI of its default branch, its open PRs and which fail',
     args: NO_ARGS,
     options: [{ flag: '--json', help: 'print the answer as JSON' }],
   },

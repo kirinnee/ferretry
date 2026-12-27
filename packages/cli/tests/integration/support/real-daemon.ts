@@ -20,6 +20,8 @@ import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 const ROOT = join(import.meta.dir, '../../../../..');
 const FYD = join(ROOT, 'packages/core/kernel/host/fyd.ts');
 const FY = join(ROOT, 'packages/cli/bin/fy.ts');
+/** The real `fy`, as a command. */
+export const FY_COMMAND: readonly string[] = [process.execPath, FY];
 const STAMP = '2026-11-13T00:00:00.000Z';
 const READY_MS = 90_000;
 
@@ -56,7 +58,9 @@ export interface RealDaemon {
   /** The bearer a seeded ferret presents, for a raw request the CLI would refuse before sending (a fake value, this home only). */
   tokenOf(ferret: string): string;
   /** Runs `fy <args>` as a ferret (`actor` is its id) or as the owner (`'owner'`). */
-  fy(actor: string, args: readonly string[]): Promise<RanFy>;
+  fy(actor: string, args: readonly string[], folder?: string): Promise<RanFy>;
+  /** Runs any program as it runs in that ferret's terminal, with `env` beside what the ferret has. */
+  run(actor: string, cmd: readonly string[], folder: string, env?: Readonly<Record<string, string>>): Promise<RanFy>;
 }
 
 /**
@@ -66,12 +70,17 @@ export interface RealDaemon {
  * @param options.restartable run the daemon as a detached process of its own (not a child of this test), the way a
  *   service manager runs it, and let `fy daemon restart` start it again from `FY_DAEMON_BIN`: what a verb that restarts
  *   the daemon needs. `fy` then finds the daemon by its run record, so a restart on another port is followed.
+ * @param options.programs programs of a test's own (name → script), first on the `PATH` of the daemon and of every `fy`.
+ * @param options.background the background jobs run from the start, not an hour later.
  * @param options.preload a module the daemon process loads first (`bun --preload`): a test's seam at the process boundary.
  */
 export async function bootRealDaemon(
   ferrets: readonly SeededFerret[],
   seed: Readonly<Record<string, string>> = {},
-  options: { readonly preload?: string; readonly workOn?: boolean | string; readonly restartable?: boolean } = {},
+  options: { readonly preload?: string; readonly workOn?: boolean | string; readonly restartable?: boolean;
+    readonly programs?: Readonly<Record<string, string>>;
+    readonly background?: boolean;
+  } = {},
 ): Promise<RealDaemon> {
   const root = await mkdtemp(join(tmpdir(), 'fy-cli-real-'));
   const home = join(root, 'fy-home');
@@ -86,6 +95,11 @@ export async function bootRealDaemon(
     await mkdir(join(home, path, '..'), { recursive: true });
     await writeFile(join(home, path), text);
   }
+
+  const programs = Object.entries(options.programs ?? {});
+  const bin = join(root, 'programs');
+  if (programs.length > 0) await mkdir(bin);
+  for (const [name, script] of programs) await writeFile(join(bin, name), script, { mode: 0o755 });
 
   const tokens: Record<string, string> = {};
   for (const ferret of ferrets) {
@@ -127,7 +141,7 @@ export async function bootRealDaemon(
     { mode: 0o600 },
   );
   const base = {
-    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    PATH: `${programs.length > 0 ? `${bin}:` : ''}${process.env.PATH ?? '/usr/bin:/bin'}`,
     HOME: userHome,
     TMPDIR: process.env.TMPDIR ?? '/tmp',
     LANG: 'C.UTF-8',
@@ -137,7 +151,7 @@ export async function bootRealDaemon(
     FY_LOCAL_MODELS: 'off',
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
-    FYD_BACKGROUND_DELAY_SECONDS: '3600',
+    FYD_BACKGROUND_DELAY_SECONDS: options.background === true ? '0' : '3600',
   };
   // A restart is the CLI's, so the daemon it starts is its own process: one `fyd` wrapper it can launch by path.
   const wrapper = join(root, 'fyd-wrapper.sh');
@@ -268,15 +282,20 @@ export async function bootRealDaemon(
       return { status: response.status, text: await response.text() };
     },
     tokenOf: ferret => tokens[ferret] ?? '',
-    async fy(actor, args) {
+    async fy(actor, args, folder = ROOT) {
+      return await this.run(actor, [...FY_COMMAND, ...args], folder);
+    },
+    async run(actor, cmd, folder, env = {}) {
       const proc = Bun.spawn({
-        cmd: [process.execPath, FY, ...args],
-        cwd: ROOT,
+        cmd: [...cmd],
+        cwd: folder,
         env: {
           ...base,
+          PWD: folder,
           // Restartable: no pinned address; `fy` follows the run record to wherever a restart put the daemon.
           ...(options.restartable === true ? { FY_DAEMON_BIN: wrapper, ...launch.env } : { FY_URL: url }),
           ...(actor === 'owner' ? {} : { FY_SESSION_ID: actor, FY_SESSION_TOKEN: tokens[actor] ?? '' }),
+          ...env,
         },
         stdin: 'ignore',
         stdout: 'pipe',

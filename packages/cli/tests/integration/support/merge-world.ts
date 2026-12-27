@@ -28,7 +28,7 @@ export const LEAD = { id: 'fx-lead', mode: 'auto', folder: 'user-home/orchard' }
 export const checkoutOf = (daemon: RealDaemon): string => join(dirname(daemon.home), LEAD.folder);
 
 /** Runs `fy` and fails the test with its words when it did not do it. */
-const ran = async (daemon: RealDaemon, who: string, args: readonly string[]) => {
+export const ran = async (daemon: RealDaemon, who: string, args: readonly string[]) => {
   const done = await daemon.fy(who, args);
   expect(done.code, `fy ${args.join(' ')} (as ${who}): ${done.err}${done.out}`).toBe(0);
   return done;
@@ -40,7 +40,7 @@ const asked = async (daemon: RealDaemon, method: string, path: string, body?: un
 };
 
 /** The lead's folder is a checkout of the repository, and a project that uses the made-up account. */
-async function connectedProject(daemon: RealDaemon): Promise<void> {
+export async function connectedProject(daemon: RealDaemon): Promise<void> {
   const folder = checkoutOf(daemon);
   for (const args of [
     ['init', '-q', '-b', 'main'],
@@ -95,10 +95,13 @@ function recordThePass(daemon: RealDaemon, task: string, lead: string, spec: str
   }
 }
 
-/** The lead's own topic, a task on it with the owner's yes to its plan, the pull request linked, the judge's pass on its head. Answers the topic (`T1`). */
-export async function readyToMerge(daemon: RealDaemon): Promise<string> {
+/** The lead's own topic, and a task on it with the owner's yes to its plan. `said`: what its spec says, by heading. */
+export async function approvedTask(
+  daemon: RealDaemon,
+  said: Readonly<Record<string, string>>,
+  loop: readonly string[] = [],
+): Promise<{ readonly topic: string; readonly task: string }> {
   const lead = LEAD.id;
-  await connectedProject(daemon);
   const file = async (name: string, text: string): Promise<string> => {
     const path = join(dirname(daemon.home), name);
     await writeFile(path, text);
@@ -113,13 +116,21 @@ export async function readyToMerge(daemon: RealDaemon): Promise<string> {
   const wish = ['--kind', 'feature', '--ask', 'Please sort the apples.', '--ask-source', 'https://example.test/apples'];
   const made = await ran(daemon, lead, ['task', 'new', 'Sort apples', ...wish, '--thread', item, '--new', '--json']);
   const task = (made.json as { task: { id: string } }).task.id;
-  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes', '--loop-why', 'easy to miss'];
+  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', ...loop];
   await ran(daemon, lead, ['task', 'triage', task, ...sized]);
   await ran(daemon, 'owner', ['task', 'stage', task, 'spec', '--reason', 'triaged']);
   const template = (await ran(daemon, lead, ['task', 'spec', '--template', 'make'])).out.split('\n');
-  const plan = template.flatMap(line => (line.startsWith('## ') ? [line, PLAN[line] ?? 'said', ''] : [line]));
+  const plan = template.flatMap(line => (line.startsWith('## ') ? [line, said[line] ?? 'said', ''] : [line]));
   await ran(daemon, lead, ['task', 'spec', task, '--file', await file('plan.md', plan.join('\n'))]);
   await ran(daemon, 'owner', ['task', 'approve', task]);
+  return { topic, task };
+}
+
+/** Such a task with the pull request linked and the judge's pass on its head. Answers the topic (`T1`). */
+export async function readyToMerge(daemon: RealDaemon): Promise<string> {
+  const lead = LEAD.id;
+  await connectedProject(daemon);
+  const { topic, task } = await approvedTask(daemon, PLAN, ['--loop', 'yes', '--loop-why', 'easy to miss']);
   await ran(daemon, lead, ['task', 'link', task, '--pr', PULL]);
   const shown = (await ran(daemon, 'owner', ['task', 'show', task, '--json'])).json as {
     task: { work: { topic: { id: string }; spec: { version: number; markdown: string } } };
