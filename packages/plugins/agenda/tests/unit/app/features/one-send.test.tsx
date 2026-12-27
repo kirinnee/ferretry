@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
-import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
+import { flushKept, KEPT_STORAGE_KEY, putKept } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
 import { TOO_OLD } from '../../../../app/lib/ask-answers.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -244,6 +244,32 @@ describe('what was typed for an earlier round comes back', () => {
       table,
     );
     expect(next.box.draft).toBe('Which seeds?\nBasil');
+  });
+
+  it('sent while the words still wait for the box (he is typing there): they are not in the answer, and not forgotten with it', async () => {
+    const table = tableOf(askWorld());
+    const read = formRound({ fields: FIELDS.slice(1, 2), rounds: [EARLIER] });
+    // The box is in use when the page opens, so nothing is put into it.
+    keep(table, 'form/2', keepForm(FIELDS.slice(1, 2), {}, []));
+    const { root, box, send, posts, type } = await open(read, table);
+    const field2 = field(root, 'note');
+    await typeInto(field2, 'Only herbs');
+    await type('Hello');
+    putKept(
+      table.runtime.store,
+      `${table.runtime.connection.daemonId}/A1/form/2`,
+      keepForm(FIELDS.slice(1, 2), { note: 'Only herbs' }, [{ id: 'seed', question: 'Which seeds?', answer: 'Basil' }]),
+    );
+    expect(box.draft).toBe('Hello');
+    await interact(send);
+    await spin();
+    await interact(held);
+    expect(posts().map(each => (each.body as { reply: unknown }).reply)).toEqual([
+      { type: 'form', values: { note: 'Only herbs' }, text: 'Hello' },
+    ]);
+    flushKept();
+    expect(stored()).toContain('Basil');
+    expect(stored()).not.toContain('Only herbs');
   });
 
   it('what the computer took in an earlier round is never filled in again', async () => {

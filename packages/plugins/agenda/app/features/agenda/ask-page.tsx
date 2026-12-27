@@ -126,7 +126,7 @@ import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import type { FormReply } from '../../lib/form-values.ts';
 import { wordsOf as sectionWords } from './item/item-sections.tsx';
-import { bringForward, useWordsBack } from '../../hooks/use-words-back.ts';
+import { bringForward, setAside, useWordsBack } from '../../hooks/use-words-back.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 import { useSeenPage } from '../../hooks/use-seen-notices.ts';
@@ -423,7 +423,8 @@ export function AskPage({
     return [composer()?.draft().trim() ?? '', more !== undefined && 'words' in more ? more.words : '']
       .filter(part => part !== '')
       .join('\n\n');
-  }; /** The words that went with an answer on its way while this page was opened again: once it arrived they are no draft any more. */
+  };
+  /** The words that went with an answer on its way while this page was opened again: once it arrived they are no draft any more. */
   const wentAlong = useRef<string | undefined>(undefined);
   if (away) wentAlong.current = answersHere.wordsOnTheirWay(daemon, id, wordsKey);
   // The ferret runs again: what was typed in the box of our own goes into its composer, so only one box ever holds the answer.
@@ -762,6 +763,9 @@ export function AskPage({
     // Only a Change takes the words typed under it; any other pick leaves them, and the closed page shows them as not sent. Words alone leave what
     // is kept for the round where it is: nothing stood in a field, but words of a question that went may still wait there.
     const changes = reply.type === 'choice' && asksForWords({ raiser: subject.raiser }, reply.choice);
+    // Words of an earlier question that the box has not taken yet do not go with this answer, so they are not forgotten with it either.
+    if (reply.type !== 'words')
+      setAside({ owner: runtime.store, daemon, read: held, page: itemPageOf(held), sent: along });
     const keys = [
       ...(reply.type === 'words' ? [] : roundKeys(held)),
       ...(changes ? [changeKey, openKey] : changeWords.trim() === '' ? [openKey] : []),

@@ -8,6 +8,7 @@ import type { ComposerQuoteTarget } from '@ferretry/app';
 import { useEffect, useRef } from 'react';
 import { boxWords, carryWords, type EarlierRound, leftTyped, withoutLeft } from '../lib/carry-words.ts';
 import type { AgendaRound } from '../lib/agenda-round.ts';
+import { keepForm } from '../lib/form-values.ts';
 import { currentRound, type ItemPageView, itemDraftKey } from '../lib/item-page.ts';
 import { fitsKept, forgetKept, peekKept, rewriteKept } from './use-kept.ts';
 
@@ -72,6 +73,28 @@ export const bringForward = (input: {
   if (next !== undefined && !fitsKept(next)) return;
   if (next !== undefined) rewriteKept(owner, key, next);
   for (const each of found) forgetKept(owner, each.key);
+};
+
+/**
+ * Before an answer goes: typed words of an earlier question that still wait for the message box (he was typing there) and are not in what is
+ * `sent` go back to the round before, so the answer does not take them along unseen. The next round that may finds them there.
+ */
+export const setAside = (input: {
+  readonly owner: object;
+  readonly daemon: string;
+  readonly read: AgendaRound;
+  readonly page: ItemPageView | undefined;
+  readonly sent: string;
+}): void => {
+  const { owner, daemon, read, page, sent } = input;
+  const round = currentRound(read);
+  const key = keyOf(daemon, read, page);
+  const raw = peekKept(owner, key);
+  const waiting = leftTyped(raw).filter(each => !sent.includes(boxWords([each])));
+  if (round < 2 || waiting.length === 0) return;
+  const left = waiting.map(each => ({ id: each.question, ...each }));
+  rewriteKept(owner, `${daemon}/${read.id}/form/${round - 1}`, keepForm([], {}, left));
+  rewriteKept(owner, key, withoutLeft(raw));
 };
 
 /** Puts what is left into the message box; `box` is the box when it may take them now, else `null`. */

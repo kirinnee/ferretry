@@ -816,13 +816,13 @@ describe('the composer under an open ask', () => {
     const question = await open({ type: 'reply' });
     question.box.draft = 'See the file';
     question.box.more = true;
-    expect(() => (question.box.props.answerForm as () => void)()).toThrow('words only');
+    expect(() => (question.box.props.answerForm as () => void)()).toThrow('takes no file');
     release?.();
     await mounted?.unmount();
     const choice = await open(CHOICE);
     choice.box.more = true;
     await click(choice.root, '[data-recommended]');
-    expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('words only');
+    expect(choice.root.querySelector('[data-ask-hint]')?.textContent).toContain('takes no file');
     expect([...question.posts(), ...choice.posts()]).toEqual([]);
   });
 
