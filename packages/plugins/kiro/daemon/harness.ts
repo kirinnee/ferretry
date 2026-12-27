@@ -267,7 +267,7 @@ export function kiroHarness(
       // vendor's pinned release instead.
       installer: {
         command: `download Kiro ${KIRO_VERSION} from its official release (size and SHA-256 are checked first)`,
-        run: async () => await install(kernel),
+        run: async onBytes => await install(kernel, undefined, onBytes),
       },
       models: async () => kiroModels(),
     },

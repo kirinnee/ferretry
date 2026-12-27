@@ -8,6 +8,12 @@ export interface PinnedArchive {
   readonly sha256: string;
 }
 
+/**
+ * How far a download is, as it goes: the bytes received so far and the total the pin names. Told after every chunk, so the one that
+ * shows it asks for at most a few reads a second; it can never fail the download (a throw inside it is dropped).
+ */
+export type DownloadProgress = (received: number, total: number) => void;
+
 export type PinnedArchiveOutcome =
   | { readonly installed: true }
   | { readonly installed: false; readonly sentence: string };
@@ -54,6 +60,7 @@ async function downloadVerified(
   label: string,
   pin: PinnedArchive,
   idleMs: number = DOWNLOAD_IDLE_MS,
+  onBytes?: DownloadProgress,
 ): Promise<Uint8Array> {
   // Every byte (and the answer itself) restarts the clock; when it runs out the request is really aborted, not abandoned.
   const ended = new AbortController();
@@ -76,6 +83,11 @@ async function downloadVerified(
       if (received + chunk.byteLength > pin.bytes) throw new Error(refused);
       bytes.set(chunk, received);
       received += chunk.byteLength;
+      try {
+        onBytes?.(received, pin.bytes);
+      } catch {
+        /* a surface that cannot show the number never stops the install */
+      }
     }
     if (received !== pin.bytes || (await sha256Hex(bytes)) !== pin.sha256) throw new Error(refused);
     return bytes;
@@ -302,6 +314,8 @@ export async function installPinnedArchive(
     readonly destination: FencedPath;
     /** How long without a byte ends the download (default two minutes). */
     readonly idleMs?: number;
+    /** Told how far the download is, after every chunk. */
+    readonly onBytes?: DownloadProgress;
     readonly candidate?: {
       readonly path: FencedPath;
       readonly accept: (candidate: string) => Promise<boolean>;
@@ -312,7 +326,7 @@ export async function installPinnedArchive(
 ): Promise<PinnedArchiveOutcome> {
   const { label } = options;
   try {
-    const archive = await downloadVerified(kernel, label, options.pin, options.idleMs);
+    const archive = await downloadVerified(kernel, label, options.pin, options.idleMs, options.onBytes);
     const size = await oneRegularFile(kernel, archive, options.member);
     if (size === undefined) return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const root = kernel.roots.root('downloads');
@@ -469,12 +483,14 @@ export async function unpackPinnedArchive(
     readonly strip?: number;
     /** How long without a byte ends the download (default two minutes). */
     readonly idleMs?: number;
+    /** Told how far the download is, after every chunk. */
+    readonly onBytes?: DownloadProgress;
   },
 ): Promise<PinnedArchiveOutcome> {
   const { label } = options;
   const refused = { installed: false, sentence: `The ${label} release could not be unpacked.` } as const;
   try {
-    const archive = await downloadVerified(kernel, label, options.pin, options.idleMs);
+    const archive = await downloadVerified(kernel, label, options.pin, options.idleMs, options.onBytes);
     const listed = await listTree(kernel, archive, options.members);
     if (listed === undefined || !allowed(listed, options.members, options.limits)) return refused;
     const unpacked = await kernel.spawn.runBytes(

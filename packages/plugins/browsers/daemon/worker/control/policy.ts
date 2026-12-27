@@ -1,3 +1,4 @@
+import { nixInstallLine } from '@ferretry/std';
 import { BROWSER_MAX_HEIGHT, BROWSER_MAX_WIDTH, type BrowserViewport } from '../../../contract/wire/browser.ts';
 import { type BrowserMode } from '../../../contract/index.ts';
 
@@ -148,7 +149,7 @@ export function chromeInstallCommand(
     ['dnf', 'sudo dnf install -y chromium'],
     ['pacman', 'sudo pacman -S --noconfirm chromium'],
     ['zypper', 'sudo zypper install -y chromium'],
-    ['nix', 'nix profile install nixpkgs#chromium'],
+    ['nix', nixInstallLine('chromium')],
   ];
   return managers.find(([manager]) => available(manager))?.[1];
 }
@@ -582,7 +583,7 @@ export function xvfbInstallCommand(available: (command: string) => boolean): str
     ['dnf', 'sudo dnf install -y xorg-x11-server-Xvfb'],
     ['pacman', 'sudo pacman -S --noconfirm xorg-server-xvfb'],
     ['zypper', 'sudo zypper install -y xvfb-run'],
-    ['nix', 'nix profile install nixpkgs#xvfb'],
+    ['nix', nixInstallLine('xvfb')],
   ];
   return managers.find(([manager]) => available(manager))?.[1];
 }

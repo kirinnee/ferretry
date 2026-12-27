@@ -12,5 +12,6 @@ export { createAppearancePanel, createNamePanel } from '../features/setup-flow/s
 export { createAgentsPanel } from '../features/agents/agents-panel.tsx';
 export { createSignInPanel } from '../features/sign-in/sign-in-panel.tsx';
 export { createHostToolsPanel, createToolsTab } from '../features/host-tools/host-tools-panel.tsx';
+export { createToolsLinePanel } from '../features/host-tools/tools-line-panel.tsx';
 export { createPermissionsPanel } from '../features/permissions/permissions-panel.tsx';
 export { createMcpPanel } from '../features/mcp/mcp-panel.tsx';

@@ -54,7 +54,9 @@ describe('the installer`s package_line is held to the table the daemon reads', (
 
   test('on a Mac only Homebrew and Nix count, in that order', () => {
     expect(installerLine('darwin', ['brew'])).toBe('brew install git');
-    expect(installerLine('darwin', ['nix'])).toBe('nix profile install nixpkgs#git');
+    expect(installerLine('darwin', ['nix'])).toBe(
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#git"',
+    );
     expect(installerLine('darwin', ['brew', 'nix'])).toBe('brew install git');
     // A Linux manager on a Mac is not read: the line points at Homebrew's own site.
     expect(installerLine('darwin', ['apt-get'])).toContain('https://brew.sh');

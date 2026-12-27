@@ -5,7 +5,12 @@ import type { PairController, PairOptions } from './controller.ts';
 
 /** The help overview. */
 export function overview(bin: string): string {
-  return `Pairing gives one device its own token for this host. The daemon mints a code that
+  return `At a terminal, ${bin} pair asks how you want to connect (1 a link, for a browser on this computer; 2 a QR code,
+for a phone's camera) and prints only that, with one line about how long it works. --link and --qr answer
+for you. Without a terminal (a pipe, a script) there is no question and the screen is the full one, as it
+always was.
+
+Pairing gives one device its own token for this host. The daemon mints a code that
 lives for two minutes and works once; the QR here carries that code, the
 daemon's address and its key fingerprint in a URL fragment, which browsers
 never send to a server. Scanning it with the phone's own camera app opens
@@ -35,6 +40,9 @@ whose purpose is to be redirected into a file is a flag that puts it there.`;
 
 /** The flags, word for word as commander listed them, for the help a 5.0 shell will render. */
 export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
+  ['--link', 'print the link for a browser, and nothing else (no question)'],
+  ['--qr', "print the QR for a phone's camera, and nothing else (no question)"],
+  ['--code', 'a code alone connects no browser: says so in one line, then gives the link'],
   ['--large', 'draw the QR at full size, for a camera that will not focus on the compact one'],
   ['--no-wait', 'print the code and exit instead of staying to report the scan'],
   ['--limited', 'give the new device read-and-chat only, instead of full access behind its unlock'],
@@ -52,7 +60,7 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
 const PAIR_SHAPE: VerbShape = {
   command: 'pair',
   args: [],
-  switches: ['large', 'no-wait', 'limited', 'open', 'host', 'phone', 'laptop', 'worker'],
+  switches: ['link', 'qr', 'code', 'large', 'no-wait', 'limited', 'open', 'host', 'phone', 'laptop', 'worker'],
 };
 
 /** The flags as `PairController` reads them: `wait` is `false` only for `--no-wait`. */
@@ -64,9 +72,12 @@ function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
     limited?: boolean;
     host?: boolean;
     worker?: boolean;
+    link?: boolean;
+    qr?: boolean;
+    code?: boolean;
     form?: DeviceForm;
   } = {};
-  for (const name of ['wait', 'large', 'open', 'limited', 'host', 'worker'] as const) {
+  for (const name of ['wait', 'large', 'open', 'limited', 'host', 'worker', 'link', 'qr', 'code'] as const) {
     const value = switches[name];
     if (value !== undefined) options[name] = value;
   }
@@ -83,6 +94,11 @@ export function pairVerb(controller: () => PairController, io: Pick<TerminalIo, 
   return verbHandler(io, exit, PAIR_SHAPE, async ({ switches }) => {
     if (switches.phone === true && switches.laptop === true) {
       io.err('--phone and --laptop name different devices: pick one.\n');
+      exit.setExitCode(1);
+      return;
+    }
+    if ([switches.link, switches.qr, switches.code].filter(on => on === true).length > 1) {
+      io.err('--link, --qr and --code ask for different things: pick one.\n');
       exit.setExitCode(1);
       return;
     }

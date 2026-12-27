@@ -37,11 +37,13 @@ If it already shows `ferretry@4`, you are done.
 **Nix profile, pin to 4:** find the element, remove it, install the v4 tag.
 
 ```bash
-nix profile list
-nix profile remove <the ferretry element>
-nix profile install github:kirinnee/ferretry/v4.297.4
+nix --extra-experimental-features "nix-command flakes" profile list
+nix --extra-experimental-features "nix-command flakes" profile remove <the ferretry element>
+nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.297.4
 fy daemon restart
 ```
+
+These lines name the two features they need, so they also work on a Nix where they are switched off.
 
 **Nix flake (Home Manager, nix-darwin, NixOS):** set the input to `github:kirinnee/ferretry/v4.297.4`, then switch as you always do.
 
@@ -77,7 +79,7 @@ Ferrets and terminals run on after a daemon stop, so **restarting the computer**
 5. **Move the folder to a name that does not exist yet.** Look first: `ls -d ~/.ferretry-v4-saved` must answer "No such file or directory". Then `mv ~/.ferretry ~/.ferretry-v4-saved`. If the name exists, `mv` puts the folder _inside_ it: choose another name. **Write the name down.**
 6. **Change the program.**
    - Homebrew: `brew list --cask` shows `ferretry` or `ferretry@4`. Uninstall the one that is really installed, then `brew install --cask kirinnee/ferretry/ferretry@5`. They own the same program names, so both cannot be installed.
-   - Nix profile (once 5.0 is on `main`): `nix profile list`, `nix profile remove <the ferretry element>`, `nix profile install github:kirinnee/ferretry`.
+   - Nix profile (once 5.0 is on `main`): `nix profile list`, `nix profile remove <the ferretry element>`, `nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry`.
    - Install line: run the 5.0 install line of the Get started page again (it installs over the programs in `~/.local/bin`); it runs `fy daemon install` for you.
    - Package (deb, rpm): remove the 4 package, then install the 5 package you downloaded from the release (apt and dnf themselves offer only 4).
 
@@ -105,7 +107,7 @@ The same steps in the same order:
 4. **Put the same saved folder back:** the name you wrote down in step 5 above, for example `mv ~/.ferretry-v4-saved ~/.ferretry`. The path `~/.ferretry` must not exist now (step 3 moved it), else `mv` nests the folder.
 5. **Change the program.**
    - Homebrew: `brew uninstall --cask ferretry@5`, then `brew install --cask kirinnee/ferretry/ferretry@4`.
-   - Nix profile: `nix profile remove <the ferretry element>`, then `nix profile install github:kirinnee/ferretry/v4.297.4`.
+   - Nix profile: `nix profile remove <the ferretry element>`, then `nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.297.4`.
    - Install line: `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.297.4/install.sh | VERSION=v4.297.4 bash`.
    - Package (deb, rpm): remove the 5 package, then install the 4.297.4 package from its [release page](https://github.com/kirinnee/ferretry/releases/tag/v4.297.4).
 

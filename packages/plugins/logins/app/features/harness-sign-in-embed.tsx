@@ -7,7 +7,16 @@
 
 import { Loading } from '@ferretry/app/ui';
 import { CheckCircle2 } from 'lucide-react';
-import { createElement, type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { LoginList } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
@@ -16,7 +25,6 @@ import { harnessName, harnessWords } from '../../contract/harness-words.ts';
 import { type HarnessKind, signInTitle, suggestLoginId } from '../lib/logins-view.ts';
 import { ActionRow, Button, ChangeApplyPanel } from '../ui.ts';
 import { LoginSignIn } from './login-sign-in.tsx';
-import { type ActSink, actSinkOf, useStepAct } from './step-act.ts';
 import { SignInDemo } from './sign-in-demo.tsx';
 
 export interface HarnessSignInEmbedProps {
@@ -32,12 +40,14 @@ export interface HarnessSignInEmbedProps {
   readonly label?: string;
   /** Drawn above the button that makes the login, only when there is one to make (the add panel's folded name field). */
   readonly beforeMake?: ReactNode;
-  /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the panel draws the button. */
-  readonly onAct?: ActSink;
   /**
-   * The person already pressed "Sign in" on the page that mounts this panel: start at once (the login that needs it, or make one
-   * and start it) instead of waiting for a second press. A start that is refused (a passkey said no) leaves the ordinary press.
+   * A setup page: the sign-in is PREPARED as the page opens (the login that needs it, or one made for it), once per visit, and only
+   * where no passkey is asked; where one would be, the ordinary press stays. The page's footer is only Next.
    */
+  readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
+  /** The person already pressed "Sign in" on the page that mounts this panel: start at once instead of waiting for a second press. */
   readonly autoStart?: boolean;
 }
 
@@ -82,7 +92,8 @@ export function HarnessSignInEmbed({
   onAlreadySignedIn,
   label,
   beforeMake,
-  onAct,
+  setup = false,
+  extra,
   autoStart = false,
 }: HarnessSignInEmbedProps) {
   const changes = useLoginChanges(client);
@@ -141,28 +152,18 @@ export function HarnessSignInEmbed({
 
   const name = harnessName(harness);
   const demo = harnessWords(harness)?.demo;
-  // The idle page (nothing to sign in, nothing working, nothing being checked): its one press is the footer's, when the page asked.
+  // The idle page (nothing to sign in, nothing working, nothing being checked): its one press is the card's own, in the body.
   const idle =
     failure === null &&
     list !== null &&
     pending(list, harness, made) === undefined &&
     !usable(list, harness) &&
     !checking(list, harness);
-  useStepAct(
-    onAct,
-    idle
-      ? {
-          label: `Sign in to ${name}`,
-          busy: changes.busy,
-          busyLabel: 'Starting sign-in…',
-          disabled: changes.authority === null || changes.authority.kind === 'refused',
-          onClick: () => void make(),
-        }
-      : null,
-  );
+  // Made by itself ONCE for a visit: after the person's own press (autoStart), or in the setup where no passkey is asked.
   const autoMade = useRef(false);
   useEffect(() => {
-    if (!autoStart || !idle || autoMade.current || changes.busy) return;
+    const mayMake = autoStart || (setup && changes.authority?.kind === 'open');
+    if (!mayMake || !idle || autoMade.current || changes.busy) return;
     autoMade.current = true;
     void make();
   });
@@ -183,7 +184,9 @@ export function HarnessSignInEmbed({
         machineName={list.machine}
         client={client}
         autoStart={login.id === made || autoStart}
-        {...(onAct === undefined ? {} : { onAct })}
+        setup={setup}
+        compact={setup}
+        {...(extra === undefined ? {} : { extra })}
         onSignedIn={() => {
           void reload();
           signedIn(login.id);
@@ -191,7 +194,9 @@ export function HarnessSignInEmbed({
       />
     );
 
-  if (usable(list, harness))
+  if (usable(list, harness)) {
+    // A copied link can be opened under another account, so the page NAMES the account that came in. Where the tool does not say, nothing is invented.
+    const account = usableLogin(list, harness)?.email;
     return (
       // C59 O5: the end of a sign-in is a clear, visible "Signed in" (a mark and a green edge), not one more grey line.
       <div
@@ -201,13 +206,16 @@ export function HarnessSignInEmbed({
       >
         <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-ok" aria-hidden="true" />
         <div className="min-w-0">
-          <p className="m-0 font-semibold">Signed in</p>
+          <p className="m-0 font-semibold" data-harness-sign-in-who="">
+            {account === undefined ? 'Signed in' : `Signed in as ${account}`}
+          </p>
           <p className="m-0 text-cell text-muted">
             {name} is signed in on {list.machine}.
           </p>
         </div>
       </div>
     );
+  }
 
   // The machine has not finished checking: that is not "signed in", and not "signed out" either. Say so, and offer to look again.
   if (checking(list, harness))
@@ -256,7 +264,6 @@ export function HarnessSignInEmbed({
             refusal={changes.refusal}
             submitLabel={`Sign in to ${name}`}
             onSubmit={() => void make()}
-            hideSubmit={onAct !== undefined}
           />
         </div>
         {demo === undefined ? null : <SignInDemo kind={demo} />}
@@ -277,8 +284,9 @@ export function harnessSignIn(
       ? (loginId?: string) => (value as (loginId?: string) => void)(loginId)
       : undefined;
   };
-  const onAct = actSinkOf(props);
+  const setup = props.setup === true;
   const autoStart = props.autoStart === true;
+  const extra = isValidElement(props.extra) ? props.extra : undefined;
   const [onSignedIn, onShown, onAlreadySignedIn] = [
     callback('onSignedIn'),
     callback('onShown'),
@@ -290,7 +298,8 @@ export function harnessSignIn(
     ...(onSignedIn === undefined ? {} : { onSignedIn }),
     ...(onShown === undefined ? {} : { onShown }),
     ...(onAlreadySignedIn === undefined ? {} : { onAlreadySignedIn }),
-    ...(onAct === undefined ? {} : { onAct }),
+    ...(setup ? { setup } : {}),
     ...(autoStart ? { autoStart } : {}),
+    ...(extra === undefined ? {} : { extra }),
   });
 }
