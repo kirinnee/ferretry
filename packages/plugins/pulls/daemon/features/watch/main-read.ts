@@ -96,11 +96,30 @@ async function bodyOf(github: Reader, scope: RepoScope, path: string): Promise<R
  * of THAT commit only, so a running one is `running`, a commit with no run at all is `none` (never the green before it), and
  * a page that did not answer gives no word at all (`undefined`, drawn "not read"), never `passing`.
  */
+/** What an earlier look held, and what this look already knows, so main's two check reads are made only when they can have moved. */
+export interface MainLook {
+  readonly held?: WatchedMain | undefined;
+  /** The runs this look read (undefined: that read failed). */
+  readonly runsNow?: readonly WatchedRun[] | undefined;
+  readonly heldRuns?: readonly WatchedRun[] | undefined;
+  /** The five-minute check is due: a check that is not a workflow run (a third-party status) is read again. */
+  readonly slowDue?: boolean;
+}
+
+const TERMINAL = new Set<string>(['passing', 'failing', 'cancelled', 'none']);
+const runsOfCommit = (runs: readonly WatchedRun[] | undefined, sha: string): string =>
+  (runs ?? [])
+    .filter(run => run.headSha === sha)
+    .map(run => `${run.id}:${run.ci}:${run.updatedAt}`)
+    .sort()
+    .join(',');
+
 export async function readMain(
   github: Reader,
   scope: RepoScope,
   branch: string,
   at: string,
+  look: MainLook = {},
 ): Promise<Result<WatchedMain, ReadFailure>> {
   const list = await github.get({
     project: scope.project,
@@ -126,6 +145,20 @@ export async function readMain(
   const newest = commits[0];
   if (newest === undefined)
     return ok(WatchedMainSchema.parse({ branch: branch.slice(0, 255), commits: [], ci: 'none', lookedAt: at }));
+  const { held } = look;
+  const sameNewest = held?.commits[0]?.sha === newest.sha;
+  // Nothing moved: the same newest commit, a finished word, its workflow runs as they were, and no five-minute check due.
+  // Then its two check reads are not made (a commit that finished costs nothing more).
+  if (
+    sameNewest &&
+    held?.ci !== undefined &&
+    held.problem === undefined &&
+    TERMINAL.has(held.ci) &&
+    look.slowDue !== true &&
+    look.runsNow !== undefined &&
+    runsOfCommit(look.runsNow, newest.sha) === runsOfCommit(look.heldRuns, newest.sha)
+  )
+    return ok(WatchedMainSchema.parse({ ...held, branch: branch.slice(0, 255), commits, lookedAt: at }));
   const [checks, runs] = await Promise.all([
     bodyOf(github, scope, `${base(scope)}/commits/${newest.sha}/check-runs?per_page=100`),
     bodyOf(github, scope, `${base(scope)}/actions/runs?head_sha=${newest.sha}&per_page=50`),
@@ -139,8 +172,15 @@ export async function readMain(
     WatchedMainSchema.parse({
       branch: branch.slice(0, 255),
       commits,
-      ...(missed === undefined ? { ci: foldCi(signals) } : { problem: missed.code.slice(0, 60) }),
-      lookedAt: at,
+      // A check page that did not answer: the same newest commit keeps its word and its last GOOD look beside the problem;
+      // another commit has no word, and its "since" is still the last good look.
+      ...(missed === undefined
+        ? { ci: foldCi(signals), lookedAt: at }
+        : {
+            ...(sameNewest && held?.ci !== undefined ? { ci: held.ci } : {}),
+            lookedAt: held?.lookedAt ?? at,
+            problem: missed.code.slice(0, 60),
+          }),
     }),
   );
 }
@@ -206,6 +246,7 @@ export async function readParts(
   held: HeldParts,
   slowDue: boolean,
   at: string,
+  runs: { readonly now?: readonly WatchedRun[] | undefined; readonly held?: readonly WatchedRun[] | undefined } = {},
 ): Promise<HeldParts> {
   let branch: string | undefined = held.main?.branch;
   let release: WatchedRelease | undefined = held.release;
@@ -217,7 +258,12 @@ export async function readParts(
   }
   let main: WatchedMain | undefined = held.main;
   if (branch !== undefined) {
-    const read = await readMain(github, scope, branch, at);
+    const read = await readMain(github, scope, branch, at, {
+      held: held.main,
+      runsNow: runs.now,
+      heldRuns: runs.held,
+      slowDue,
+    });
     if (read.ok) main = read.value;
     else if (main !== undefined) main = { ...main, problem: read.error.code.slice(0, 60) };
   } else if (main !== undefined) main = { ...main, problem: PULLS_CODES.github };

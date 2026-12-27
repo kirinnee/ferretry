@@ -36,7 +36,8 @@ describe('repoFacts', () => {
     const facts = repoFacts(
       repo({ main: { branch: 'main', commits: [commit], ci: 'passing', lookedAt: AT, problem: 'rate-limited' } }),
     );
-    expect(facts.ci.word).toBe(CI_NOT_READ);
+    // The word it had stays (the same newest commit); the card says since when beside it.
+    expect(facts.ci.word).toBe('CI passes');
     expect(facts.commit?.line).toBe('Fix cart');
     expect(facts.unread).toEqual({ since: AT, code: 'rate-limited' });
   });
@@ -45,6 +46,61 @@ describe('repoFacts', () => {
     expect(repoFacts(repo()).releaseState).toBe('unread');
     expect(repoFacts(repo({ main: { branch: 'main', commits: [], lookedAt: AT } })).mainState).toBe('empty');
     expect(repoFacts(repo({ runs: [], runsAt: AT })).runsState).toBe('empty');
+  });
+  test('a release or a run list that was not read never takes the CI word away; each says its own since', () => {
+    const facts = repoFacts(
+      repo({
+        main: { branch: 'main', commits: [commit], ci: 'failing', lookedAt: AT },
+        release: { tag: 'v1', at: AT, lookedAt: '2026-12-26T20:00:00.000Z', problem: 'pulls_paused' },
+        runs: [],
+        runsAt: '2026-12-26T19:00:00.000Z',
+        runsProblem: 'pulls_paused',
+      }),
+    );
+    expect(facts.ci.word).toBe('CI fails');
+    expect(facts.unread).toBeUndefined();
+    expect(facts.releaseUnread).toEqual({ since: '2026-12-26T20:00:00.000Z', code: 'pulls_paused' });
+    expect(facts.runsUnread).toEqual({ since: '2026-12-26T19:00:00.000Z', code: 'pulls_paused' });
+  });
+  test('a failed main with no held word reads as not read, with the last good look', () => {
+    const facts = repoFacts(
+      repo({ main: { branch: 'main', commits: [commit], lookedAt: AT, problem: 'pulls_paused' } }),
+    );
+    expect(facts.ci).toEqual({ code: 'not-read', word: CI_NOT_READ });
+    expect(facts.unread).toEqual({ since: AT, code: 'pulls_paused' });
+  });
+  test('open PRs are counted to what is held: "30+" when GitHub said there are more', () => {
+    const pulls = Array.from({ length: 30 }, () => ({ ci: 'passing' }) as WatchedRepo['pulls'][number]);
+    expect(repoFacts(repo({ pulls })).openPullsWord).toBe('30');
+    const more = repoFacts(repo({ pulls, morePulls: true }));
+    expect([more.openPullsWord, more.openPullsMore]).toEqual(['30+', true]);
+  });
+  test('a newest commit with no run (a release or [skip ci] commit) shows the red below it, always with "commits ago"', () => {
+    const older = { ...commit, sha: 'b'.repeat(40), line: 'Older' };
+    const failing = {
+      id: 4,
+      name: 'ci',
+      title: 't',
+      branch: 'main',
+      headSha: older.sha,
+      event: 'push',
+      ci: 'failing' as const,
+      startedAt: AT,
+      updatedAt: AT,
+    };
+    const facts = repoFacts(
+      repo({
+        main: { branch: 'main', commits: [commit, older], ci: 'none', lookedAt: AT },
+        runs: [failing],
+        runsAt: AT,
+      }),
+    );
+    expect(facts.ci).toEqual({ code: 'failing', word: 'CI fails, 1 commit ago', commitsAgo: 1 });
+    // None of the five has a run: a real "No CI".
+    expect(
+      repoFacts(repo({ main: { branch: 'main', commits: [commit, older], ci: 'none', lookedAt: AT }, runs: [] })).ci
+        .word,
+    ).toBe('No CI');
   });
   test('should count a finished run in whole minutes, at least one', () => {
     expect(runMinutes({ startedAt: AT, updatedAt: '2026-12-26T20:14:10.000Z' })).toBe(4);

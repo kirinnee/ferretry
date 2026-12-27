@@ -220,4 +220,47 @@ describe('watch: main, runs and release', () => {
     // Every question of the later look is a conditional one that GitHub answers with a free 304.
     expect(second.filter(each => each.ifNoneMatch !== undefined).length).toBe(second.length - 1);
   });
+
+  test('a check page that fails keeps the held word and the last GOOD look for the same commit; another commit has no word', async () => {
+    const github = new FakeGithub();
+    serve(github, [{ status: 'completed', conclusion: 'success' }]);
+    const host = await boot(github);
+    await host.runJob('pulls-watch');
+    const good = (await view(host))?.main?.lookedAt;
+    github.fail(`${BASE}/commits/${SHA}/check-runs?per_page=100`, 500);
+    await host.clock.advance(STEP);
+    await host.runJob('pulls-watch');
+    const same = (await view(host))?.main;
+    expect([same?.ci, same?.lookedAt === good, same?.problem !== undefined]).toEqual(['passing', true, true]);
+    // A new commit whose check page fails: its commits are fresh, it has no word, and "since" is still the last good look.
+    const sha2 = 'c'.repeat(40);
+    github.set(COMMITS, [commit('Newer', sha2), commit('Fix cart')]);
+    github.fail(`${BASE}/commits/${sha2}/check-runs?per_page=100`, 500);
+    await host.clock.advance(STEP);
+    await host.runJob('pulls-watch');
+    const other = (await view(host))?.main;
+    expect([other?.commits[0]?.line, other?.ci, other?.lookedAt === good]).toEqual(['Newer', undefined, true]);
+  });
+
+  test('more than 30 open PRs: the list answer says there is a next page, with no extra question', async () => {
+    const github = new FakeGithub();
+    serve(github);
+    const pulls = Array.from({ length: 35 }, (_, n) => ({
+      number: n + 1,
+      title: `PR ${n + 1}`,
+      state: 'open',
+      html_url: `https://github.com/anna/shop/pull/${n + 1}`,
+      user: { login: 'anna' },
+      created_at: AT,
+      updated_at: AT,
+      head: { sha: SHA, ref: `b${n}` },
+      base: { ref: 'main' },
+    }));
+    github.setPaged(LIST, pulls, 30);
+    const host = await boot(github);
+    await host.runJob('pulls-watch');
+    const repo = await view(host);
+    expect([repo?.pulls.length, repo?.morePulls]).toEqual([30, true]);
+    expect(github.seen.filter(seen => seen.path.includes('/pulls?')).length).toBe(1);
+  });
 });

@@ -212,6 +212,8 @@ export const WatchedRepoSchema = z.strictObject({
   /** When `runs` was last read well, and why the latest read did not answer (a code of ours; `runs` then stays as it was). */
   runsAt: z.iso.datetime().optional(),
   runsProblem: z.string().max(60).optional(),
+  /** More open PRs than the `pulls` held (a look reads the newest 30): the Link header said there is a next page. */
+  morePulls: z.boolean().optional(),
   main: WatchedMainSchema.optional(),
   release: WatchedReleaseSchema.optional(),
 });

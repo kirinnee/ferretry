@@ -55,6 +55,8 @@ export interface Observation {
   readonly ended: readonly Ended[];
   /** Workflow runs queued or running in the repository now, whether or not a PR is open for them. */
   readonly activeRuns: number;
+  /** More open PRs than `pulls` holds: GitHub's answer to the list said there is a next page (no extra question). */
+  readonly morePulls?: boolean;
   /** The newest runs of any branch from the SAME read as `activeRuns` (no second question). Held as they were when that read failed. */
   readonly runs?: readonly WatchedRun[];
   readonly runsAt?: string;
@@ -328,7 +330,12 @@ export async function observeRepo(
       : pulls;
   const scope = { project: target.project, account: target.account, owner: target.repo.owner, name: target.repo.name };
   const parts =
-    context === undefined ? {} : await readParts(github, scope, context.held, context.slowDue, context.nowIso);
+    context === undefined
+      ? {}
+      : await readParts(github, scope, context.held, context.slowDue, context.nowIso, {
+          now: runsLook.ok ? runsLook.value.runs : undefined,
+          held: context.held.runs,
+        });
   const runsPart = runsLook.ok
     ? { runs: runsLook.value.runs, ...(context === undefined ? {} : { runsAt: context.nowIso }) }
     : {
@@ -340,6 +347,7 @@ export async function observeRepo(
     pulls: kept,
     ended,
     activeRuns: runsLook.ok ? runsLook.value.active : (context?.held.activeRuns ?? 0),
+    ...(nextPagePath(list.value.link) === undefined ? {} : { morePulls: true }),
     ...runsPart,
     ...parts,
   });

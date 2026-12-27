@@ -416,6 +416,7 @@ export class WatchService {
         login: account.login,
         pulls: [...seen.value.pulls],
         ...(seen.value.activeRuns > 0 ? { activeRuns: seen.value.activeRuns } : {}),
+        ...(seen.value.morePulls === true ? { morePulls: true } : {}),
         ...(seen.value.runs === undefined ? {} : { runs: [...seen.value.runs] }),
         ...(seen.value.runsAt === undefined ? {} : { runsAt: seen.value.runsAt }),
         ...(seen.value.runsProblem === undefined ? {} : { runsProblem: seen.value.runsProblem }),
