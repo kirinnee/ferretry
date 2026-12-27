@@ -31,6 +31,9 @@ import {
   BUILTIN_ROW,
 } from './sign-in-model.ts';
 
+/** How long the page waits for the command a machine tool answered before it shows the plain steps. */
+export const COMMAND_WAIT_MS = 4000;
+
 type Read =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed'; readonly words: string }
@@ -110,6 +113,11 @@ export function SignInPage({
   const press = (row: SignInRow): void => {
     setOpened({ key: row.key, way: 'sign-in' });
     if (row.state.kind !== 'machine') return;
+    // A command answer that never comes ends the wait: after a few seconds the box shows the plain steps (short name, Check again).
+    const giveUp = setTimeout(
+      () => setCommands(previous => (previous[row.key] === undefined ? { ...previous, [row.key]: null } : previous)),
+      COMMAND_WAIT_MS,
+    );
     (commandOf?.(row.key) ?? Promise.resolve(undefined)).then(
       command => setCommands(previous => ({ ...previous, [row.key]: command ?? null })),
       () => setCommands(previous => ({ ...previous, [row.key]: null })),

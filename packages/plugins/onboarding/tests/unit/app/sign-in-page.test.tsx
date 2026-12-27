@@ -89,7 +89,8 @@ const opened: { row: string; way: string }[] = [];
 let drivenAgy = false;
 const flowOf: FlowOf = (row, way, _refresh, extra): ReactNode => {
   if (row.key === 'antigravity') return drivenAgy ? <div data-fake-driven="antigravity" /> : null;
-  opened.push({ row: row.key, way });
+  // One entry per change of (row, way): the page draws a flow every render, the count is of the flows that were OPENED.
+  if (opened.at(-1)?.row !== row.key || opened.at(-1)?.way !== way) opened.push({ row: row.key, way });
   return <div data-fake-flow={`${row.key}:${way}`}>{extra}</div>;
 };
 
@@ -226,16 +227,13 @@ describe('the open row is prepared (the button rule: nothing to press before the
     expect(opened.at(-1)).toEqual({ row: 'codex', way: 'sign-in' });
   });
 
-  it('a row seen again in the same visit is not prepared a second time', async () => {
+  it('a row seen again in the same visit shows its sign-in again (it was once "prepared once" and drew nothing: RED 1)', async () => {
     await mountPage();
     const click = (key: string) =>
       interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
     await click('codex');
-    const count = opened.filter(call => call.row === 'claude-code').length;
     await click('claude-code');
-    await click('codex');
-    await click('claude-code');
-    expect(opened.filter(call => call.row === 'claude-code').length).toBe(count);
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).not.toBeNull();
   });
 
   it('more than three other tools stand behind one closed line, "N more"', async () => {
@@ -667,5 +665,30 @@ describe('a tool whose sign-in the daemon can look at (Antigravity)', () => {
     const text = view?.container.textContent ?? '';
     expect(text).toContain('Ferretry cannot see whether Antigravity is signed in.');
     expect(text).not.toContain('Antigravity can wait');
+  });
+});
+
+describe('a command answer that never comes ends the wait', () => {
+  it('after a few seconds the open box shows the plain steps with the short name (agy) and Check again, never a line that waits for ever', async () => {
+    const clock = installManualClock();
+    try {
+      await mountPage({
+        tools: [AGY],
+        memory: { agentsOn: 'antigravity' },
+        commandOf: () => new Promise<string | undefined>(() => undefined),
+      });
+      expect(view?.container.querySelector('[data-sign-in-reading]')).not.toBeNull();
+      await interact(async () => {
+        for (let left = 4100; left > 0; left -= 100) {
+          clock.advance(100);
+          for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      });
+      expect(view?.container.querySelector('[data-sign-in-reading]')).toBeNull();
+      expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+      expect(view?.container.textContent).toContain('Check again');
+    } finally {
+      clock.restore();
+    }
   });
 });
