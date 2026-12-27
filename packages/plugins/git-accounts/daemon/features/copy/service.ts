@@ -511,6 +511,8 @@ const viewOf = (job: Job): GitCopyJob => ({
   id: job.id,
   repositoryId: job.repositoryId,
   project: job.project,
+  account: job.account.id,
+  login: job.account.login,
   state: job.state,
   words: job.words,
   ...(job.path === undefined ? {} : { path: job.path }),
