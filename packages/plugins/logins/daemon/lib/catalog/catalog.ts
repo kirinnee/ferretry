@@ -71,11 +71,6 @@ export const BUILT_IN_MODEL_CATALOG_TEXTS: Readonly<Record<string, string>> = Ob
   'azure-openai': azureOpenai,
   ollama,
   'mistral-codex': mistralCodex,
-  'google-gemini': googleGemini,
-  'github-copilot': githubCopilot,
-  kiro,
-  xai,
-  mistral,
   baseten,
   deepinfra,
   fireworks,
@@ -83,6 +78,11 @@ export const BUILT_IN_MODEL_CATALOG_TEXTS: Readonly<Record<string, string>> = Ob
   novita,
   synthetic,
   together,
+  'google-gemini': googleGemini,
+  'github-copilot': githubCopilot,
+  kiro,
+  xai,
+  mistral,
 });
 
 /** The catalog a SIGN-IN login reads: its CLI's maker. */
