@@ -19,7 +19,14 @@
  */
 
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { diffBlocks } from '@ferretry/core-asks/contract/v2';
+import {
+  diffBlocks,
+  groupMembers,
+  groupOf,
+  groupTabLabel,
+  groupTabs,
+  pageToOpen,
+} from '@ferretry/core-asks/contract/v2';
 import {
   TOPIC_HEALTH_SLOT,
   type TopicHealthSlotProps,
@@ -27,12 +34,14 @@ import {
   type TopicReadView,
   topicVersions,
 } from '../../contract/index.ts';
+import { pagesReadOf } from '../lib/topic-page-reads.ts';
 import { useOpenAgendas } from '../hooks/use-open-agendas.ts';
 import { useTopic } from '../hooks/use-topic.ts';
 import { heldTabs, type TopicTabId, updatedAgo } from '../lib/topic-model.ts';
 import { pageAddress, readTabAddress, type TopicTabKey, tabAddress } from '../lib/topic-pages.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button, ChangesSince, changeReads, PageTabs, PanelSlot, pagePanelId, pageTabId } from '../shell.ts';
+import { TopicPageList } from './topic-page-list.tsx';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
 
@@ -192,11 +201,52 @@ function ReadyTopic({
   };
   // The topic's own pages stand right after Now.
   const [first = 'now', ...rest] = row;
-  const pageTabs = [
-    builtInTab(first),
-    ...pages.map(each => ({ key: pageAddress(each.id), title: each.title })),
-    ...rest.map(builtInTab),
-  ];
+  // A tab written "Plan / Costs" lies under "Plan": one tab for the group, its list under it. A press opens the page last read there.
+  const read = useMemo(() => pagesReadOf(daemon, id), [daemon, id]);
+  const [listed, setListed] = useState<string | undefined>();
+  const openPage = key.kind === 'page' ? key.id : undefined;
+  const groups = groupTabs(pages);
+  const pageEntries = groups.map(each => {
+    if (each.kind === 'flat') return { key: pageAddress(each.tab.id), title: each.tab.title };
+    const inside = openPage !== undefined && groupMembers(each).some(member => member.id === openPage);
+    const target = pageToOpen(each, inside ? openPage : read.get(each.name));
+    return {
+      key: pageAddress(target.id),
+      title: groupTabLabel(each, inside ? openPage : undefined),
+      badge: (
+        <span aria-hidden="true" className="fy-topic__tab-arrow">
+          <svg aria-hidden="true" focusable="false" height="14" role="presentation" viewBox="0 0 16 16" width="14">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+          </svg>
+        </span>
+      ),
+    };
+  });
+  const pageTabs = [builtInTab(first), ...pageEntries, ...rest.map(builtInTab)];
+  const listedGroup =
+    listed === undefined ? undefined : groups.find(each => each.kind === 'group' && each.name.toLowerCase() === listed);
+  const pickTab = (next: string): void => {
+    const pageId = next.startsWith('page:') ? next.slice(5) : undefined;
+    const group = pageId === undefined ? undefined : groupOf(pages, pageId);
+    if (group !== undefined && pageId !== undefined) {
+      read.set(group.name, pageId);
+      setListed(group.name.toLowerCase());
+    } else setListed(undefined);
+    pick(next);
+  };
+  const chooseIn = (pageId: string): void => {
+    const group = groupOf(pages, pageId);
+    if (group !== undefined) read.set(group.name, pageId);
+    setListed(undefined);
+    pick(pageAddress(pageId));
+  };
+  const anchor = (): HTMLElement | null => {
+    const group = listedGroup;
+    if (group === undefined || group.kind !== 'group') return null;
+    const inside = openPage !== undefined && groupMembers(group).some(member => member.id === openPage);
+    const target = pageToOpen(group, inside ? openPage : read.get(group.name));
+    return document.getElementById(pageTabId(base, pageAddress(target.id)));
+  };
   return (
     <TopicFrame id={id} onBack={onBack} state={topic.state}>
       <header className="fy-topic__head">
@@ -219,9 +269,18 @@ function ReadyTopic({
         current={current}
         label="Pages of this topic"
         marker="data-tab"
-        onPick={pick}
+        onPick={pickTab}
         tabs={pageTabs}
       />
+      {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
+        <TopicPageList
+          anchor={anchor()}
+          group={listedGroup}
+          onChoose={chooseIn}
+          onClose={() => setListed(undefined)}
+          openId={openPage}
+        />
+      )}
       <section
         className="fy-topic__panel"
         data-page={page?.id}
