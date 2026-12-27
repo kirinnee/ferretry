@@ -48,7 +48,8 @@ describe('which account a folder pushes as (one resolver)', () => {
     expect((await accountForFolder('/work/app/api/src', projects, everyone))?.account).toBe('github-2');
     expect((await accountForFolder('/work/app/api/vendor/lib/x', projects, everyone))?.account).toBe('github-3');
     expect((await accountForFolder('/work/app/web', projects, everyone))?.account).toBe('github-1');
-    expect((await accountForFolder('/work/app', projects, everyone))?.account).toBe('github-1');
+    // The folder above them is in no repository, and they do not agree.
+    expect(await accountForFolder('/work/app', projects, everyone)).toBeUndefined();
   });
   test('every clone a grouped repository holds gets the repository’s account, not only the first', async () => {
     const projects = [
