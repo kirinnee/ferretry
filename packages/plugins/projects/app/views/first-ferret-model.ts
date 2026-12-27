@@ -194,6 +194,15 @@ export const readAttempt = (
   }
 };
 
+/** The kept start is over (it was answered, or found): a start that carried files must not read as "cut off by a reload" at the next visit. */
+export const clearAttempt = (storage: Pick<Storage, 'removeItem'> | undefined, daemon: string | undefined): void => {
+  try {
+    storage?.removeItem(attemptKey(daemon));
+  } catch {
+    // Storage that refuses has nothing to clear.
+  }
+};
+
 export const writeAttempt = (
   storage: Pick<Storage, 'setItem'> | undefined,
   daemon: string | undefined,

@@ -45,6 +45,7 @@ import {
   type ReadyRuntime,
   type SuggestedFolder,
   attemptFor,
+  clearAttempt,
   defaultFolder,
   jobOf,
   readAttempt,
@@ -110,6 +111,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
   const [press, setPress] = useState(0);
   const [lostFiles, setLostFiles] = useState(false);
   const heldRef = useRef(0);
+  const [wentThrough, setWentThrough] = useState<string | undefined>(undefined);
   /** Counts the presses of "Try again": each reads the machine once more. */
   const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
@@ -136,6 +138,9 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
       .then(found => {
         if (!found.success) return;
         setLostFiles(false);
+        // Found: the kept start is over, or the next visit would read it as cut off by a reload again.
+        held.current = undefined;
+        clearAttempt(storage(), daemon);
         host.current?.remember({
           openLabel: 'Open your ferret',
           openHref: daemon === undefined ? undefined : chatHref(daemon, found.data.id),
@@ -293,13 +298,14 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
             .then(answer => z.object({ id: z.string().min(1) }).safeParse(answer))
             .catch(() => undefined);
           if (known?.success === true) {
-            host.current?.remember({
-              openLabel: 'Open your ferret',
-              openHref: daemon === undefined ? undefined : chatHref(daemon, known.data.id),
-              firstFerretId: known.data.id,
-            });
-            host.current?.next();
-            return;
+            // Nothing goes away: the box keeps the words and files, the link to the first ferret stands, the next press starts a new one.
+            held.current = undefined;
+            clearAttempt(storage(), daemon);
+            setLostFiles(false);
+            setWentThrough(known.data.id);
+            throw new Error(
+              'Your first start went through. This new message is still here; press Start again to send it as another ferret.',
+            );
           }
         }
         held.current = attempt;
@@ -307,6 +313,11 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
         const started = StartedSchema.parse(
           await client.call(START_ROUTE, { body, headers: { 'x-fy-request-id': attempt.requestId } }),
         );
+        // Answered: a start that carried files must not read as "cut off by a reload" at the next visit.
+        if (attempt.withFiles === true) {
+          held.current = undefined;
+          clearAttempt(storage(), daemon);
+        }
         await projectsStoreFor(client)
           .refresh()
           .catch(() => undefined);
@@ -433,6 +444,25 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
                 ? { blocked: NO_RUNTIME_WORDS }
                 : {})}
         />
+        {wentThrough === undefined ? null : (
+          <p className="m-0 text-cell text-fg-soft" data-first-ferret-went-through="" role="status">
+            Your first start went through.{' '}
+            <button
+              type="button"
+              className="fy-inline-action"
+              onClick={() => {
+                host.current?.remember({
+                  openLabel: 'Open your ferret',
+                  openHref: daemon === undefined ? undefined : chatHref(daemon, wentThrough),
+                  firstFerretId: wentThrough,
+                });
+                host.current?.next();
+              }}
+            >
+              Go on to that ferret
+            </button>
+          </p>
+        )}
         {lostFiles ? (
           <p className="m-0 text-cell text-warn" data-first-ferret-lost-files="" role="status">
             {filesBlocker}{' '}

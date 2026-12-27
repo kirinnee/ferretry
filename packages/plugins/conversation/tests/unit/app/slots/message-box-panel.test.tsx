@@ -226,6 +226,25 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(other.root.textContent).not.toContain('a.txt');
   });
 
+  test('the files of two computers are kept apart even under the same form key: the other computer’s empty box takes nothing of them', async () => {
+    const first = await open({ words: 'x', formKey: 'first-ferret-step' });
+    const firstComputer = daemons;
+    await addFiles(first.root, [new File(['abc'], 'a.txt')]);
+    await must(view, 'the view').unmount();
+    view = null;
+    // Another computer, the very same form key: its empty box tells nothing is held, which must not drop the first computer's bytes.
+    await open({ words: 'x', formKey: 'first-ferret-step' });
+    await must(view, 'the view').unmount();
+    view = null;
+    // Back on the first computer: the chip is there and the send carries the file.
+    daemons = firstComputer - 1;
+    const back = await open({ words: 'x', formKey: 'first-ferret-step' });
+    expect(back.root.textContent).toContain('a.txt');
+    const field = must(back.root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
+    await press(field, { ctrlKey: true });
+    expect(back.seen.sent[0]?.map(file => file.name)).toEqual(['a.txt']);
+  });
+
   describe('with a Start of the host’s own (sendFromHost)', () => {
     const mountWith = async (count: number, blocked?: string) => {
       const sent: MessageBoxFile[][] = [];

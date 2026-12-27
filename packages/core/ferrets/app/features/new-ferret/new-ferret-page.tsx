@@ -52,6 +52,12 @@ type TextDraftField = Exclude<keyof NewFerretDraft, 'mode' | 'fast' | 'remoteCon
 
 const fieldId = (field: TextDraftField): string => `fy-new-ferret-${field}`;
 
+/** Whether the words now are the words a start before a reload was sent with (words typed since are the next ferret's). */
+const sameWords = (
+  before: { readonly prompt: string; readonly title: string } | undefined,
+  now: NewFerretDraft,
+): boolean => before !== undefined && before.prompt === now.prompt && before.title === now.title;
+
 /** The sentence saying why Start is unavailable, and the button's description. */
 const CREATE_BLOCKER_ID = 'fy-new-ferret-create-blocker';
 
@@ -243,6 +249,11 @@ export function NewFerretPage({
   // The shared message box carries its own Start: then the page's own button is left out (one Start, not two).
   const [boxDrawn, setBoxDrawn] = useState(false);
   const heldRef = useRef(0);
+  // The words of the kept form this page opened on: what the start before the reload was sent with.
+  const sentWords = useRef(
+    opened.kept === undefined ? undefined : { prompt: opened.kept.prompt, title: opened.kept.title },
+  );
+  const [wentThrough, setWentThrough] = useState<string | null>(null);
   // Raised by the page's own Start when the shared box is drawn: the box then sends (it holds the files).
   const [press, setPress] = useState(0);
   const [errorCode, setErrorCode] = useState<string | null>(null);
@@ -264,7 +275,8 @@ export function NewFerretPage({
     opened,
     draft,
     picked,
-    fileCount: heldFiles,
+    // The number is kept while the files are gone (a reload says so until they are added again or the person says without them).
+    fileCount: heldFiles > 0 ? heldFiles : lostFiles ? Math.max(1, opened.kept?.files ?? 0) : 0,
     onStartedBefore: () => {
       attempt.current = undefined;
       setLostFiles(false);
@@ -448,9 +460,18 @@ export function NewFerretPage({
         const known = await knownByAttempt(client, before);
         if (known !== undefined) {
           attempt.current = undefined;
-          kept.started(sent);
-          onNavigate(ferretChatHref(daemon, known));
-          return;
+          // The words as they were sent (the "Start without them" case): that ferret is the one wanted. Words CHANGED since are the next
+          // ferret's: nothing goes away, the box keeps them and the files, the link to the first ferret stands, and the next press is a new start.
+          if (sameWords(sentWords.current, sent)) {
+            kept.started(sent);
+            onNavigate(ferretChatHref(daemon, known));
+            return;
+          }
+          setLostFiles(false);
+          setWentThrough(known);
+          throw new Error(
+            'Your first start went through. This new message is still here; press Start again to send it as another ferret.',
+          );
         }
       }
       kept.sending(tried);
@@ -612,6 +633,16 @@ export function NewFerretPage({
     (kept.startedBefore === null ? null : { id: kept.startedBefore, notice: 'Your ferret has already started.' });
   const outcome = (
     <>
+      {wentThrough === null ? null : (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-sm" data-new-ferret-went-through="">
+          <p className="m-0 min-w-0 text-ui leading-base text-fg-soft" role="status">
+            Your first start went through.
+          </p>
+          <Button onClick={() => onNavigate(ferretChatHref(daemon, wentThrough))} type="button" variant="outline">
+            Open that ferret
+          </Button>
+        </div>
+      )}
       {error ? (
         <div
           className="mt-2 rounded-panel border border-err-border bg-err-bg px-panel py-row-y text-ui text-err"

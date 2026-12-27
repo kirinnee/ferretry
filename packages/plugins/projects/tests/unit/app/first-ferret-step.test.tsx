@@ -622,6 +622,50 @@ describe('the First ferret step and the message box slot', () => {
     await settleUntil(() => again.recorder.act?.disabled === false, 'the footer is ready', interact);
   });
 
+  it('after a start with a file was answered, the next visit finds nothing cut off: it stays, with no sentence about lost files', async () => {
+    const first = await open({}, [], withBox);
+    await interact(async () => await box().onSend([file('a.txt', 'abc')]));
+    expect(localStorage.getItem(attemptKey('workstation'))).toBeNull();
+    await first.mounted.unmount();
+    holder.props = undefined;
+    const again = await open(
+      { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-1', state: 'running' } },
+      [],
+      withBox,
+    );
+    expect(again.recorder.calls).not.toContain('next');
+    expect(again.mounted.container.querySelector('[data-first-ferret-lost-files]')).toBeNull();
+    expect(box().blocked ?? '').not.toContain('files are gone');
+  });
+
+  it('NEW words with a known first ferret go nowhere: no start, the words stay, and the link to that ferret stands', async () => {
+    const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
+    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await first.mounted.unmount();
+    holder.props = undefined;
+    const calls: Call[] = [];
+    const again = await open(
+      { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-9', state: 'starting' } },
+      calls,
+      withBox,
+    );
+    await interact(() => box().onFiles?.([{ name: 'other.bin', size: 5 }]));
+    let failure: unknown;
+    await interact(async () => {
+      failure = await box()
+        .onSend([file('other.bin', 'other')])
+        .then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+    });
+    expect(failure).toBeInstanceOf(Error);
+    expect(calls.filter(call => call.route === START)).toHaveLength(0);
+    expect(again.recorder.calls).not.toContain('next');
+    expect(again.mounted.container.querySelector('[data-first-ferret-went-through]')).not.toBeNull();
+  });
+
   it('a reload that finds the ferret already started goes on to it', async () => {
     const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
     void box().onSend([file('big.bin', 'x'.repeat(2000))]);

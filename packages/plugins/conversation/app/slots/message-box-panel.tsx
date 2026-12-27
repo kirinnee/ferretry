@@ -33,6 +33,8 @@ const FIRST_MESSAGE = 'first-message';
  * and leave with the send that took them or with the chip a person takes off. One form's files are never another's.
  */
 const held = new Map<string, Map<string, File>>();
+/** What each held file was called, kept until its send: a chip whose bytes are gone can still be named. */
+const names = new Map<string, string>();
 const heldOf = (form: string): Map<string, File> => {
   const own = held.get(form) ?? new Map<string, File>();
   held.set(form, own);
@@ -74,7 +76,9 @@ export function MessageBoxPanel(props: PanelProps): ReactNode {
 function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
   const { words, onWords, sendLabel, placeholder, labelledBy, blocked, busy, files, onFiles, sendFromHost, formKey } =
     props;
-  const form = `${FIRST_MESSAGE}:${formKey}`;
+  const daemonKey = useConversationDaemon() ?? '';
+  // Computer AND form: the chips are kept under both, so are the bytes (one computer's files are never another's).
+  const form = `${FIRST_MESSAGE}:${daemonKey}:${formKey}`;
   const daemonId = useConversationDaemon() ?? '';
   const scope = useMemo(() => daemonFerretScope(daemonConnection(daemonId), form), [daemonId, form]);
   // The box opens on the host's words: a store of its own, in memory, seeded once.
@@ -90,6 +94,7 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
       counter += 1;
       const id = `held-${counter}`;
       heldOf(form).set(id, file);
+      names.set(`${form}/${id}`, file.name);
       return {
         id,
         filename: file.name,
@@ -105,12 +110,18 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
     () => ({
       send: async (_ferret, input) => {
         const ids = input.attachmentIds ?? [];
-        const taken: MessageBoxFile[] = ids.flatMap(id => {
+        // A chip whose bytes are missing REFUSES, with its name: the ferret never starts without a file that was added.
+        const taken: MessageBoxFile[] = ids.map(id => {
           const file = heldOf(form).get(id);
-          return file === undefined ? [] : [{ name: file.name, type: file.type, blob: file }];
+          if (file === undefined)
+            throw new Error(`${names.get(`${form}/${id}`) ?? 'A file'} is gone from this page; add it again.`);
+          return { name: file.name, type: file.type, blob: file };
         });
         await latest.current.onSend(taken);
-        for (const id of ids) heldOf(form).delete(id);
+        for (const id of ids) {
+          heldOf(form).delete(id);
+          names.delete(`${form}/${id}`);
+        }
         return { ferret: form, disposition: 'sent' } as unknown as SendResult;
       },
     }),

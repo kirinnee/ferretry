@@ -220,6 +220,25 @@ describe('the New ferret page and the message box slot', () => {
     expect(again.navigated.at(-1)).toContain('F-known');
   });
 
+  it('NEW words with a known ferret are never thrown away: no start goes out, words and files stay, the link to the first ferret stands', async () => {
+    await cutOff();
+    const again = page({
+      reloaded: true,
+      wrap: wrapped(),
+      props: { entry: 'e1' },
+      routes: { 'GET /v1/ferrets/by-request/:requestId': { id: 'F-known', state: 'starting' } },
+    });
+    await runAsync(turns);
+    run(() => box().onWords('A longer, different message for the next ferret'));
+    run(() => box().onFiles?.([{ name: 'other.bin', size: 5 }]));
+    const failure = await rejection([file('other.bin', 'other')]);
+    expect(failure).toBeInstanceOf(Error);
+    expect(posts(again)).toHaveLength(0);
+    expect(box().words).toBe('A longer, different message for the next ferret');
+    expect(again.navigated).toEqual([]);
+    expect(again.view.root.findAll(node => node.props['data-new-ferret-went-through'] !== undefined)).toHaveLength(1);
+  });
+
   it('files in the box when it goes away block Start with the sentence (never a start without the photo)', async () => {
     const throwing = (props: Record<string, unknown>): ReactNode => {
       holder.props = props as unknown as MessageBoxSlotProps;
