@@ -132,7 +132,7 @@ export const StartOptionsSchema = z.strictObject({
    * each mode keeps its own small state, written before the first launch chooses the texts. Absent (or a key absent): the machine's answer, on. A helper
    * follows its lead and takes none.
    */
-  modes: z.record(z.enum(['agenda', 'work', 'topics']), z.boolean()).optional(),
+  modes: z.partialRecord(z.enum(['agenda', 'work', 'topics']), z.boolean()).optional(),
   /**
    * Files attached to the opening message (`start -f`). A start's own request only: the start hands them to the
    * attachment owner and writes none into the ferret's `details.json` (that file omits this member), so the bytes live

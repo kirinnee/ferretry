@@ -45,3 +45,14 @@ describe('the order of the texts', () => {
     expect(Object.keys(entry ?? {})).toEqual(['plugin', 'id', 'text', 'when']);
   });
 });
+
+describe('the variants a ferret with a mode off is given texts from', () => {
+  const data = [{ id: 'data', title: 'data', version: '1.0.0', instructions: [{ id: 'data', text: 'data.md' }] }];
+
+  test('they hold every started plugin text with its condition, AND the data plugins texts, last, with none', () => {
+    const snapshot = buildSnapshot([BOARD], data, (_plugin, path) => path);
+    expect(snapshot.variants?.map(entry => entry.text)).toEqual(['with.md', 'without.md', 'helper.md', 'data.md']);
+    expect(snapshot.variants?.at(-1)?.when).toEqual({});
+    expect(snapshot.runs).toEqual(['board', 'data']);
+  });
+});

@@ -28,8 +28,8 @@ export function buildSnapshot(
   const id = (value: string): PluginId => value as PluginId;
   const runs = new Set([...started, ...data].map(plugin => plugin.id));
   const variantsOf = (): InstructionEntry[] =>
-    started
-      .flatMap(manifest =>
+    [
+      ...started.flatMap(manifest =>
         (manifest.instructions ?? []).flatMap(entry => {
           const text = instructionText(manifest.id, entry.text);
           if (text === undefined) return [];
@@ -40,7 +40,15 @@ export function buildSnapshot(
             },
           ];
         }),
-      )
+      ),
+      // The data plugins' texts are for every ferret, whatever a mode is off: they stand last, as in `instructions`.
+      ...data.flatMap(plugin =>
+        (plugin.instructions ?? []).map(entry => ({
+          order: USUAL_ORDER,
+          said: { plugin: id(plugin.id), id: entry.id, text: entry.text, when: {} },
+        })),
+      ),
+    ]
       .sort((a, b) => a.order - b.order)
       .map(each => each.said);
   const snapshot: PostBuildSnapshot = {
