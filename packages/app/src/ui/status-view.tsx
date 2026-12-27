@@ -58,7 +58,6 @@ export interface StatusTotalView {
     readonly logins: number;
     readonly after: number;
   };
-  readonly noRefreshTime?: boolean;
   readonly back?: { readonly logins: number; readonly points: number };
   readonly line: string;
 }
@@ -69,13 +68,14 @@ const averageShort = (total: StatusTotalView): string => total.line.split('. ')[
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
 /** "Next refresh: Thu 3:00 PM, then 66% becomes 85%": the one place that says it (the page and the card on Home). */
-export const refreshWords = (
-  total: Pick<StatusTotalView, 'percent' | 'next' | 'noRefreshTime'>,
-): string | undefined => {
+export const refreshWords = (total: Pick<StatusTotalView, 'percent' | 'next' | 'back'>): string | undefined => {
   if (total.percent === undefined) return undefined;
   if (total.next !== undefined)
     return `Next refresh: ${total.next.when}, then ${String(wholeLeft(total.percent))}% becomes ${String(wholeLeft(total.next.after))}%`;
-  return total.noRefreshTime === true ? 'Next refresh: not known yet' : 'Next refresh: nothing more to give back';
+  // No next step: the percent alone decides. Below 100 some time is not known (were every time known, a step would lift the number);
+  // the "Back today" line alone is enough where it stands.
+  if (total.back !== undefined) return undefined;
+  return wholeLeft(total.percent) >= 100 ? 'All full, nothing to refresh.' : 'Next refresh: not known yet';
 };
 
 /** When a number was read, in words a person reads: "Read just now", "Read 2 min ago", "Read 3 h ago", "Read 2 days ago". */
@@ -135,9 +135,9 @@ export function StatusTotal({
         {action}
       </div>
       {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
-      {refresh === undefined ? null : (
+      {refresh === undefined && total.back === undefined ? null : (
         <div className="fy-status__refill" data-status-refill="">
-          <b>{refresh}</b>
+          {refresh === undefined ? null : <b>{refresh}</b>}
           {total.next === undefined ? null : (
             <span>{`${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}</span>
           )}

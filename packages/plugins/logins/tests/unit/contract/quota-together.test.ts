@@ -928,32 +928,24 @@ describe('the next refresh and the sentence under the total', () => {
     expect(total.next).toMatchObject({ points: 33, after: 100, logins: 2 });
   });
 
-  it('says "not known yet" for the time when no login has one, and says nothing was lost when none has points to give', () => {
+  it('has no next step where no login below 100% has a time, and where every login is full', () => {
     const none = quotaTogether([claude('ada', 'ada', week(40))], NOW, ZONE).total;
     expect(none.next).toBeUndefined();
-    expect(none.noRefreshTime).toBe(true);
-    const some = quotaTogether(
-      [claude('ada', 'ada', week(40)), claude('bea', 'bea', week(10, NOW + DAY))],
+    expect(none.percent).toBe(60);
+    const mixed = quotaTogether(
+      [claude('ada', 'ada', week(60)), claude('bea', 'bea', week(0, NOW + DAY))],
       NOW,
       ZONE,
     ).total;
-    // ada (40%) still has no time, so a page with no next step would say "not known yet"; here there is one
-    expect(some.noRefreshTime).toBe(true);
-    expect(some.next).toMatchObject({ logins: 1 });
-    // a full login with no time gives nothing back: nothing more to give back is true
+    expect(mixed.next).toBeUndefined();
+    expect(mixed.percent).toBe(70);
     const full = quotaTogether(
-      [claude('ada', 'ada', week(0)), claude('bea', 'bea', week(10, NOW + DAY))],
-      NOW,
-      ZONE,
-    ).total;
-    expect(full.noRefreshTime).toBeUndefined();
-    const fullOnly = quotaTogether(
       [claude('ada', 'ada', week(0)), claude('bea', 'bea', week(0, NOW + DAY))],
       NOW,
       ZONE,
     ).total;
-    expect(fullOnly.next).toBeUndefined();
-    expect(fullOnly.noRefreshTime).toBeUndefined();
+    expect(full.next).toBeUndefined();
+    expect(full.percent).toBe(100);
   });
 
   it('gives the five hours their own time in the row, today as a time and another day with its weekday; a window with no time has none', () => {

@@ -113,6 +113,17 @@ describe('Status: what is left, over all logins', () => {
     });
     const text = await mount(async () => list(bare));
     expect(text).toContain('Next refresh: not known yet');
+    expect(text).not.toContain('nothing more to give back');
+  });
+
+  it('says "not known yet" for one login at 40% with no time beside a full one with a time, and "All full" when all are full', async () => {
+    const bare = (id: string, used: number) =>
+      sampleLogin(id, { store: 'ferretry', label: id, usage: { fiveHour: {}, weekly: { usedPercent: used } } });
+    const mixed = await mount(async () => list(bare('ada', 60), claude('bea', 0)));
+    expect(mixed).toContain('Next refresh: not known yet');
+    expect(mixed).not.toContain('nothing more to give back');
+    const full = await mount(async () => list(claude('ada', 0, {}, undefined)));
+    expect(full).toContain('All full, nothing to refresh.');
   });
 
   it('draws no "Check now" when nothing is waiting to be read, and one when something is', async () => {
