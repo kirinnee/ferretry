@@ -1867,7 +1867,7 @@ describe('planClone reuses a login the target already has (L2)', () => {
     ]);
     should(plan.slots.map(slot => slot.id)).deepEqual(['claude-you']);
     should(lines).containEql(
-      'Login sam@example.test could be any of claude-a, claude-b on work-linux, so it is not matched to one: it is added as an empty slot that needs sign-in.',
+      'Login claude-you could be any of claude-a, claude-b on work-linux, so it is not matched to one: it is added as an empty slot that needs sign-in.',
     );
   });
 
