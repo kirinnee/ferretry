@@ -8,7 +8,8 @@
  * - A machine that wants the passkey before it LISTS the accounts never walls the page: the card to connect is always
  *   there, and the list is one quiet "confirm" button below it.
  * - Several accounts can be connected one after the other. No account is linked to a project here: there is none yet, and the first
- *   project (New project, Your first ferret) offers the connected accounts, picked by hand and never ticked for the person.
+ *   project made by New project offers the connected accounts, picked by hand and never ticked for the person. The first
+ *   ferret's own project links no account: it is picked on the project's page.
  * - No GitHub account at all: the card itself links to GitHub's own sign-up.
  * - Git accounts off on this machine: the page says so and the way out is still "Skip for now".
  */
@@ -65,7 +66,7 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
     <div className="grid gap-md" data-projects-step="github">
       <p className="m-0 text-ui text-muted">
         Ferrets push and sign commits as a GitHub account. Connect one or several here, or skip and do it later from
-        Settings or a project&apos;s own page. You pick the account for each project.
+        Settings or a project&apos;s own page. To use one for a project, pick it on the project&apos;s page.
       </p>
       {rows.length > 0 ? (
         <div className="grid gap-xs" data-github-accounts="">

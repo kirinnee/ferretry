@@ -459,7 +459,14 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     () => target !== undefined && unfinishedProjectSetup(env.current.storage()) === target,
     [target],
   );
-  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current, resumedHere);
+  const offerPassed =
+    run.at !== END &&
+    passesOffer(
+      run.at,
+      drawn.current,
+      resumedHere,
+      pages.some(page => page.key === PROJECT_SETUP_STEP && !answered.has(page.key)),
+    );
   const live = offerPassed ? markNotNeeded(run, pages, answered, run.at) : run;
   runNow.current = live;
   useEffect(() => {
@@ -498,7 +505,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       live = false;
     };
   }, [redoing, pressed, returns, maySend, redo]);
-  const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
+  // The small "Connect GitHub" card on the last page: only for a person who skipped the page or never saw it (a finished setup
+  // passed it over), never for one who answered it. The page is a real page of the run now; an `asked: false` offer still counts.
+  const offers = [...pages, ...unasked].filter(
+    (step, index, all) =>
+      isOffer(step.key) &&
+      all.findIndex(other => other.key === step.key) === index &&
+      !answered.has(step.key) &&
+      (unsettled(step) || outcomes[step.key] === 'later' || outcomes[step.key] === 'skipped'),
+  );
   const notSaved = [
     ...toSettle,
     ...unheard.values(),

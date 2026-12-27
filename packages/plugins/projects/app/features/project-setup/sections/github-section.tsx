@@ -169,8 +169,8 @@ export interface GithubSectionProps {
   /** Git accounts' connect card, when this machine has it. */
   readonly connectAccount: ProjectsConnectAccount | undefined;
   readonly wait?: Pick<StepWaitProps, 'now' | 'tickMs' | 'gate'>;
-  /** New project only: say before the press that linking makes a key, and that skipping makes none. Settings has no "skip". */
-  readonly keyNotice?: boolean;
+  /** Said before the press: linking adds a key to the account. `create` (New project) adds that skipping adds none; `settings` has no "skip". */
+  readonly keyNotice?: 'create' | 'settings';
 }
 
 const optionOf = (account: GitAccountRow): ChoiceListOption => ({
@@ -188,7 +188,7 @@ const optionOf = (account: GitAccountRow): ChoiceListOption => ({
   ),
 });
 
-export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice = false }: GithubSectionProps) {
+export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice }: GithubSectionProps) {
   const { chosen, link, saved, projectKey } = setup;
   const [more, setMore] = useState(false);
   const list = accounts.accounts;
@@ -262,9 +262,9 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           )}
         </div>
       )}
-      {keyNotice && chosen !== undefined && setup.changed && link.phase !== 'done' && (
+      {keyNotice !== undefined && chosen !== undefined && setup.changed && link.phase !== 'done' && (
         <p className="m-0 text-meta text-muted" data-github-key-notice="">
-          {keyNoticeLine(chosen.login)}
+          {keyNoticeLine(chosen.login, keyNotice === 'create')}
         </p>
       )}
       {saved !== undefined && (

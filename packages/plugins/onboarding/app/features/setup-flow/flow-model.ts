@@ -86,11 +86,16 @@ const OFFERS: ReadonlySet<string> = new Set(['projects.github']);
 export const isOffer = (key: string): boolean => OFFERS.has(key);
 
 /**
- * Whether the offer page at `key` is passed over now: nothing was drawn before it in this run (`drawn`) and this device
- * holds no unfinished project setup for this machine (`resumed`).
+ * Whether the offer page at `key` is passed over now: nothing was drawn before it in this run (`drawn`), this device holds no
+ * unfinished project setup for this machine (`resumed`), and the run has no first ferret left to ask (`firstFerretLeft`: a run that
+ * still asks it also draws GitHub, so a person who closed the browser one page before meets it once).
  */
-export const passesOffer = (key: string, drawn: ReadonlySet<string>, resumed: boolean): boolean =>
-  isOffer(key) && drawn.size === 0 && !resumed;
+export const passesOffer = (
+  key: string,
+  drawn: ReadonlySet<string>,
+  resumed: boolean,
+  firstFerretLeft: boolean,
+): boolean => isOffer(key) && drawn.size === 0 && !resumed && !firstFerretLeft;
 
 /** Every page the run does not draw: the ones it gave up on and the ones marked not needed. */
 export const passedOver = (state: Pick<RunState, 'gone' | 'notNeeded' | 'aside'>): ReadonlySet<string> =>

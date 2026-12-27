@@ -82,7 +82,7 @@ export function GithubStep({
         : {})}
     >
       <div data-create-step="github">
-        <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} keyNotice />
+        <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} keyNotice="create" />
         {done || !listed ? null : (
           <div className="mt-md">
             <Button

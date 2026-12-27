@@ -51,6 +51,6 @@ export const SKIP_LINE = 'Until you set this up, ferrets here push with your own
 export const CHECK_LINE = "Ferretry checks this project's pushes and GitHub writes against its repos.";
 export const NO_GITHUB_LINE = 'No GitHub repos here yet. The account you pick is used when one comes.';
 /** Said BEFORE the press: linking an account makes a key at GitHub, with or without a repo here; skipping makes none. */
-export const keyNoticeLine = (login: string): string =>
-  `This makes a key for this project at GitHub, on @${login}. Skipping makes none.`;
+export const keyNoticeLine = (login: string, skip: boolean): string =>
+  `This adds a key to @${login} at GitHub, used only by this project's ferrets.${skip ? ' Skipping adds none.' : ''}`;
 export const NO_ACCOUNT_LINE = 'No GitHub account is connected yet. Connect one to pick it.';

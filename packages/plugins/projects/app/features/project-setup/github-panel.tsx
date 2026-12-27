@@ -44,7 +44,7 @@ export function GithubPanel({ client, project, connectAccount, onLinked }: Githu
           : { phase: 'idle' };
   return (
     <>
-      <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} />
+      <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} keyNotice="settings" />
       <SaveBar
         section="github"
         label="Use this account"
