@@ -10,6 +10,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { ReferenceSurfaceProvider } from '../../../../app/shell.ts';
 import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { pacificMoment } from '../../../../app/lib/ask-time.ts';
@@ -38,6 +39,7 @@ const shellWithInputOwner = (drawn: Record<string, unknown>[], plugin = 'vault',
       version: () => 0,
       titleOf: (plugin: string) => plugin,
       blockedLine: () => undefined,
+      pluginOff: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),
@@ -487,6 +489,9 @@ it('never folds what a permission allows, while Approve is in sight', async () =
   mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />);
   expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
   expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
+  // A permission is no ferret's wish: no segment look, no "What you wanted", every word as written.
+  expect(mounted.container.querySelector('[data-ask-part="about"]')?.hasAttribute('data-seg')).toBe(false);
+  expect(mounted.container.textContent).not.toContain('What you wanted');
   expect(mounted.container.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
 });
 
@@ -893,6 +898,92 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(links.map(link => link.textContent)).toEqual(['+ferretry']);
     expect(links[0]?.getAttribute('href')).toBe('/d/x/projects/id-ferretry');
     expect(root.textContent).toContain('+ghost');
+  });
+
+  describe('a file, a terminal and a project in the words of an item from a ferret', () => {
+    const FILE = 'att_ab12cd34ef/clip.mov';
+    const WORDS = `See %terminal:dev, %attachment:${FILE} and +ferretry.`;
+    const surfaceProof = (key: string, title: string | undefined, opened: string[]) => ({
+      scope: 'ferret',
+      subscribe: () => () => undefined,
+      watch: () => () => undefined,
+      prove: (asked: string, scope: { readonly ferret?: string | undefined }) =>
+        asked === key && scope.ferret === 'f1'
+          ? { key, state: 'open', ...(title === undefined ? {} : { title }) }
+          : undefined,
+      open: (asked: string) => {
+        opened.push(asked);
+      },
+    });
+    const provided = (opened: string[]) => ({
+      'conversation.reference-proof.terminal': surfaceProof('dev', undefined, opened),
+      'conversation.reference-proof.attachment': surfaceProof(FILE, 'My clip.mov', opened),
+      'conversation.reference-proof.project': {
+        scope: 'machine',
+        subscribe: () => () => undefined,
+        watch: () => () => undefined,
+        prove: (key: string) => (key === 'ferretry' ? { key, state: 'open' } : undefined),
+        href: () => '/d/x/projects/id-ferretry',
+        here: (key: string) => {
+          opened.push(key);
+          return true;
+        },
+      },
+    });
+    const fromFerret = () => {
+      const world = askWorld();
+      world.daemon.asks.A9 = full(9, { type: 'agenda', from: 'f1', about: { kind: 'machine' }, raiser: 'board' });
+      world.daemon.agendas.A9 = { ...SPEC_ROUND, agenda: { ...SPEC_ROUND.agenda, premise: WORDS } };
+      return tableOf(world);
+    };
+    const linksOf = (root: ParentNode) => [...root.querySelectorAll<HTMLAnchorElement>('a[data-fy-reference]')];
+    const named = (root: ParentNode, text: string) => {
+      const link = linksOf(root).find(each => each.textContent === text);
+      if (link === undefined) throw new Error(`no link says ${text}`);
+      return link;
+    };
+
+    it('are all three links on the Agenda page, where no chat is under the item; the file and the project open when pressed', async () => {
+      const opened: string[] = [];
+      mounted = await mountShell(
+        <WithAppHooks provided={provided(opened)}>
+          <AskPage ask="A9" onBack={() => {}} runtime={fromFerret().runtime} />
+        </WithAppHooks>,
+      );
+      const root = mounted.container;
+      expect(linksOf(root).map(link => link.textContent)).toEqual(['%terminal:dev', 'My clip.mov', '+ferretry']);
+      await interact(() => named(root, 'My clip.mov').click());
+      await interact(() => named(root, '+ferretry').click());
+      expect(opened).toEqual([FILE, 'ferretry']);
+    });
+
+    it('over the chat of ANOTHER ferret the file is the item’s own ferret’s, and the terminal stays the chat’s to answer', async () => {
+      const opened: string[] = [];
+      const asked: string[] = [];
+      const chat = {
+        surfaceReferenceResolver: (lookup: { readonly surface: string; readonly key: string }) => {
+          asked.push(`${lookup.surface}:${lookup.key}`);
+          return lookup.surface === 'attachment'
+            ? { state: 'closed' as const }
+            : { state: 'open' as const, daemonId: 'x', sessionId: 'f2', surface: lookup.surface, key: lookup.key };
+        },
+        onSurfaceOpen: (target: { readonly sessionId: string; readonly key: string }) => {
+          opened.push(`${target.sessionId} ${target.key}`);
+        },
+      } as never;
+      mounted = await mountShell(
+        <WithAppHooks provided={provided(opened)}>
+          <ReferenceSurfaceProvider surface={chat}>
+            <AskPage ask="A9" onBack={() => {}} runtime={fromFerret().runtime} />
+          </ReferenceSurfaceProvider>
+        </WithAppHooks>,
+      );
+      const root = mounted.container;
+      await interact(() => named(root, 'My clip.mov').click());
+      await interact(() => named(root, '%terminal:dev').click());
+      expect(opened).toEqual([FILE, 'f2 dev']);
+      expect(asked.filter(each => each.startsWith('attachment:'))).toEqual([]);
+    });
   });
 
   it('answers the round with Approve through the agenda’s own route, under the etag it read, once', async () => {

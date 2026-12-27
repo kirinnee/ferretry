@@ -247,6 +247,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           if (bytes.byteLength > limitBytes) throw new Error('the journal is larger than a move reads at once');
           return bytes;
         }
+        // Files above 32 MiB stay where they are: a move lists them, so it can say how many, and never reads one.
+        if (file.path.startsWith('attachments/large/')) throw new Error('large files stay on this computer');
         const top = file.path.split('/')[0] ?? '';
         if (!(FERRET_READABLE_FOLDERS as readonly string[]).includes(top))
           throw new Error('only the turns, queued messages and attachments of a ferret can be read for a move');

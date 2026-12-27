@@ -4,15 +4,24 @@
  * answer, so these pages have no Next to find. Nothing here calls the machine; every act is handed in.
  */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
-import { Spinner } from '@ferretry/app/ui';
-import { Check, ChevronRight, ExternalLink, Lock, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
+import {
+  Button,
+  type ClipboardWriter,
+  type PasteKind,
+  SignInLine,
+  Spinner,
+  useOneCode,
+  type WindowOpener,
+} from '@ferretry/app/ui';
+import { Check, ChevronRight, ExternalLink, Lock, Minus, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import { withWalkedSteps } from '../setup-flow/walked-steps.ts';
 import {
   type ExpressTool,
   type Have,
   KEYS,
-  PLANS,
+  KEYS_RUN_LINE,
+  TILES,
   STAGES,
   type Task,
   toolName,
@@ -21,7 +30,7 @@ import {
 } from './express-model.ts';
 import { KeyField, type KeyFieldHandle } from './key-field.tsx';
 
-const progressAt = (stage: number): StepProgressProps => ({
+export const progressAt = (stage: number): StepProgressProps => ({
   segments: STAGES.map(label => ({ id: label, label })),
   current: STAGES[stage - 1] ?? STAGES[0],
   step: stage,
@@ -38,6 +47,7 @@ function Go({
   icon,
   title,
   line,
+  extra,
   pill,
   onPress,
 }: {
@@ -45,6 +55,8 @@ function Go({
   readonly icon?: ReactNode;
   readonly title: string;
   readonly line: string;
+  /** A second line, only when there is something to say (what Express installs). */
+  readonly extra?: string | undefined;
   readonly pill?: string;
   readonly onPress: () => void;
 }): ReactNode {
@@ -65,6 +77,11 @@ function Go({
           )}
         </span>
         <span className="fy-cc__line">{line}</span>
+        {extra === undefined ? null : (
+          <span className="fy-cc__line fy-ex-go__extra" data-express-tools-line="">
+            {extra}
+          </span>
+        )}
       </span>
       <ChevronRight className="fy-ex-go__arrow" size={20} aria-hidden="true" />
     </button>
@@ -77,34 +94,51 @@ export const LeftBehind = createContext<string | undefined>(undefined);
 /** The labels of the /start steps already walked, drawn in front of Express's own bar (empty: the bar is Express's three alone). */
 export const WalkedBefore = createContext<readonly string[]>([]);
 
-function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
+/** The quiet line under the first line of a page while programs install ("tmux, git and Chrome are installing. You can go on."): the pages after the first question say it. */
+export const ToolsNote = createContext<string | undefined>(undefined);
+
+export function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
   const login = useContext(LeftBehind);
+  const installing = useContext(ToolsNote);
   const progress = withWalkedSteps(props.progress, useContext(WalkedBefore));
+  const note =
+    login === undefined ? (
+      props.note
+    ) : (
+      <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
+        The login {login} is still on this computer. You can remove it under Accounts.
+      </p>
+    );
   return (
     <StepPageFrame
       {...props}
       {...(progress === undefined ? {} : { progress })}
-      {...(login === undefined
-        ? {}
-        : {
-            note: (
-              <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
-                The login {login} is still on this computer. You can remove it under Accounts.
-              </p>
-            ),
-          })}
-    />
+      {...(note === undefined ? {} : { note })}
+    >
+      {installing === undefined ? null : (
+        <p role="status" className="fy-ex-small" data-express-installing="">
+          {installing}
+        </p>
+      )}
+      {props.children}
+    </StepPageFrame>
   );
 }
 
 /** The first question, and the one page of Express that can be put off: after it, Back is the way out. */
 export function StartPage({
   machine,
+  toolsLine,
+  refused,
   onExpress,
   onAdvanced,
   onSkip,
 }: {
   readonly machine: string | undefined;
+  /** What a press on Express would install ("Installs tmux, git and Chrome. ..."); nothing when nothing is missing. */
+  readonly toolsLine?: string | undefined;
+  /** The press that would install them was refused: the sentence stands under the cards. */
+  readonly refused?: string | undefined;
   readonly onExpress: () => void;
   readonly onAdvanced: () => void;
   readonly onSkip: () => void;
@@ -125,6 +159,7 @@ export function StartPage({
           title="Express"
           pill="Recommended"
           line="Tell us one thing you have. We do the rest."
+          extra={toolsLine}
           onPress={onExpress}
         />
         <Go
@@ -134,6 +169,11 @@ export function StartPage({
           line="Choose the programs, logins and permissions yourself."
           onPress={onAdvanced}
         />
+        {refused === undefined ? null : (
+          <p role="alert" className="fy-ex-said m-0" data-tone="err" data-express-refused="">
+            {refused}
+          </p>
+        )}
       </div>
     </Page>
   );
@@ -143,12 +183,15 @@ export function StartPage({
 export function HavePage({
   onBack,
   onPick,
+  onAgent,
   onElse,
 }: {
   readonly onBack: () => void;
   /** None of these: the Advanced way can take any of them. */
   readonly onElse: () => void;
   readonly onPick: (have: Have) => void;
+  /** An account of a coding agent Express does not sign in to: the Advanced way, with this agent picked. */
+  readonly onAgent: (agent: string) => void;
 }): ReactNode {
   return (
     <Page
@@ -161,9 +204,20 @@ export function HavePage({
       next={NO_NEXT}
     >
       <div className="fy-ex-stack fy-ex-choices">
-        {PLANS.map(have => (
-          <Go key={have.id} id={have.id} title={have.name} line={have.plan?.line ?? ''} onPress={() => onPick(have)} />
-        ))}
+        <div className="fy-ex-picks">
+          {TILES.map(tile => (
+            <button
+              key={tile.id}
+              type="button"
+              className="fy-cc__card fy-ex-pick"
+              data-express-go={tile.id}
+              onClick={() => ('have' in tile ? onPick(tile.have) : onAgent(tile.agent))}
+            >
+              <span className="fy-ex-go__title">{tile.name}</span>
+              <span className="fy-cc__line">{tile.line}</span>
+            </button>
+          ))}
+        </div>
         <section className="fy-ex-keys" aria-labelledby="fy-ex-keys">
           <h2 id="fy-ex-keys" className="fy-ex-heading">
             Or a key from
@@ -181,10 +235,13 @@ export function HavePage({
               </button>
             ))}
           </div>
+          <p className="fy-ex-small" data-express-runs="">
+            {KEYS_RUN_LINE}
+          </p>
           <Go
             id="else"
             title="Something else"
-            line="Your own address, Ollama, Copilot, Vercel and more"
+            line="OpenCode, Ferretry Free, Ferretry Strict, Ollama, Copilot and more"
             onPress={onElse}
           />
         </section>
@@ -253,21 +310,43 @@ function ToolLine({
   );
 }
 
-/** Where a plan's sign-in stands. `open`: its page can be opened; `opened`: it was, and one thing comes back. */
+/**
+ * Where a plan's sign-in stands. `asked`: it waits for the person's press (the tool is to be installed, or no passkey-free start was
+ * possible); `getting-ready`: it is being made; `open`: its page can be opened and one thing comes back; `checking`: that thing is
+ * out; `accepted`: it was taken, both lines are ticked and Next is lit.
+ */
 export type PlanState =
   | { readonly kind: 'asked' }
-  | { readonly kind: 'getting-ready'; readonly words: string }
-  | { readonly kind: 'open'; readonly url: string; readonly opened: boolean; readonly rejected: boolean }
-  | { readonly kind: 'checking'; readonly url: string };
+  | { readonly kind: 'getting-ready'; readonly words: string; readonly installing: boolean }
+  | {
+      readonly kind: 'open';
+      readonly url: string;
+      readonly opened: boolean;
+      readonly rejected: boolean;
+      readonly expiresAt: number | undefined;
+    }
+  | { readonly kind: 'checking'; readonly url: string; readonly expiresAt: number | undefined }
+  | { readonly kind: 'accepted' };
 
 /** What each sign-in gives back, in the person's words. */
 const BRING_BACK: Readonly<
-  Record<string, { readonly steps: readonly [string, string]; readonly label: string; readonly hint: string }>
+  Record<
+    string,
+    {
+      readonly steps: readonly [string, string];
+      readonly label: string;
+      readonly hint: string;
+      readonly kind: PasteKind;
+      readonly noun: string;
+    }
+  >
 > = {
   claude: {
     steps: ['Open Claude and press Authorize.', 'Copy the code it shows. Paste it here.'],
     label: 'Code from Claude',
     hint: 'Paste the code here',
+    kind: 'code',
+    noun: 'code',
   },
   chatgpt: {
     steps: [
@@ -276,10 +355,17 @@ const BRING_BACK: Readonly<
     ],
     label: 'Address from ChatGPT',
     hint: 'Paste the address here',
+    kind: 'address',
+    noun: 'address',
   },
 };
 
-/** A plan: one page to open, one thing to bring back; or the way to a key. */
+/**
+ * A plan: one page to open, one thing to bring back; or the way to a key.
+ *
+ * THE BUTTON RULE: Open and Copy link are real buttons in the first line, Check is at the field (and the paste is checked by itself),
+ * and the bottom button is only Next: dark until the sign-in was taken, then lit, and it only goes on.
+ */
 export function PlanPage({
   have,
   installed,
@@ -287,102 +373,173 @@ export function PlanPage({
   problem,
   onBack,
   onSignIn,
-  onOpen,
+  onOpened,
+  renew,
   onCode,
   onKey,
+  onNext,
+  clock,
+  copy,
+  open,
 }: {
   readonly have: Have;
   readonly installed: boolean | undefined;
   readonly state: PlanState;
   readonly problem: string | undefined;
   readonly onBack: () => void;
+  /** The press of a sign-in that does not start by itself: Install, or Sign in. */
   readonly onSignIn: () => void;
-  readonly onOpen: () => void;
-  /** Takes what came back: read once from the field, by the act that sends it. */
-  readonly onCode: (read: () => string) => void;
+  /** The link was opened or copied. */
+  readonly onOpened: () => void;
+  /** Makes a new sign-in over the running one and answers its link. */
+  readonly renew: () => Promise<string | undefined>;
+  /** Takes what came back, once: read from the field by the act that sends it and kept nowhere. */
+  readonly onCode: (code: string) => Promise<unknown>;
   readonly onKey: () => void;
+  /** Goes on: the sign-in was taken. Sends nothing. */
+  readonly onNext: () => void;
+  readonly clock?: () => number;
+  readonly copy?: ClipboardWriter;
+  readonly open?: WindowOpener;
 }): ReactNode {
   const tool = have.plan?.tool ?? have.tools[0];
   const said = useId();
-  const [filled, setFilled] = useState(false);
   const field = useRef<KeyFieldHandle | null>(null);
-  const take = useCallback((): void => {
-    if (state.kind === 'open') onCode(() => field.current?.read() ?? '');
-  }, [onCode, state.kind]);
   const back = BRING_BACK[have.id];
-  const started = state.kind === 'open' || state.kind === 'checking';
+  const url = state.kind === 'open' || state.kind === 'checking' ? state.url : undefined;
+  const one = useOneCode({
+    kind: back?.kind ?? 'code',
+    link: url,
+    read: () => field.current?.read() ?? '',
+    clear: () => field.current?.clear(),
+    send: onCode,
+  });
+  const [filled, setFilled] = useState(false);
+  const started = state.kind === 'open' || state.kind === 'checking' || state.kind === 'accepted';
   const wrong = problem !== undefined || (state.kind === 'open' && state.rejected);
-  const next =
-    state.kind === 'asked'
-      ? { label: `Sign in to ${have.name}`, onClick: onSignIn }
-      : state.kind === 'getting-ready'
-        ? { label: `Sign in to ${have.name}`, busy: true }
-        : state.kind === 'open' && !state.opened
-          ? { label: `Open ${have.name}`, onClick: onOpen }
-          : { label: 'Continue', busy: state.kind === 'checking', disabled: !filled, onClick: take };
+  const checking = state.kind === 'checking' || one.sending;
+  const missing =
+    state.kind === 'open'
+      ? state.opened
+        ? `Paste the ${back?.noun ?? 'code'} first.`
+        : `Open ${have.name} first.`
+      : undefined;
+  const lineProps = {
+    tool: have.name,
+    renew,
+    onOpened,
+    ...(clock === undefined ? {} : { now: clock }),
+    ...(copy === undefined ? {} : { copy }),
+    ...(open === undefined ? {} : { open }),
+  } as const;
   return (
     <Page
       title={`Sign in to ${have.name}`}
       {...(started ? {} : { line: have.id === 'claude' ? 'For a Pro or Max plan.' : 'For a Plus or Pro plan.' })}
       page={`express.plan.${have.id}`}
-      pose={wrong ? 'worried' : 'sit'}
+      pose={wrong ? 'worried' : state.kind === 'accepted' ? 'cheer' : 'sit'}
       progress={progressAt(2)}
-      back={{ onClick: onBack }}
-      next={next}
+      back={{ onClick: onBack, disabled: checking }}
+      next={{ label: 'Next', disabled: state.kind !== 'accepted', onClick: onNext }}
     >
       <div className="fy-ex-stack">
-        {started && back !== undefined ? (
+        {back !== undefined && (state.kind === 'open' || state.kind === 'checking') ? (
           <>
-            <ol className="fy-ex-steps">
-              <li data-done={state.kind === 'checking' || state.opened ? '' : undefined}>
-                <span>
-                  {back.steps[0]}
-                  {state.kind === 'open' && state.opened ? (
-                    <>
-                      {' '}
-                      <button type="button" className="fy-inline-action" onClick={onOpen}>
-                        Open again
-                      </button>
-                    </>
-                  ) : null}
-                </span>
-              </li>
-              <li>
-                <span>{back.steps[1]}</span>
-              </li>
-            </ol>
-            <KeyField
-              label={back.label}
-              placeholder={back.hint}
-              invalid={wrong}
-              busy={state.kind === 'checking'}
-              describedBy={said}
-              onKey={take}
-              onFilled={setFilled}
-              handle={field}
+            <SignInLine
+              {...lineProps}
+              words={back.steps[0]}
+              url={state.url}
+              opened={state.kind === 'checking' ? true : state.opened}
+              {...(state.expiresAt === undefined ? {} : { expiresAt: state.expiresAt })}
             />
+            <p className="fy-ex-small">{back.steps[1]}</p>
+            <div className="fy-ex-key-row" data-express-code-row="">
+              <KeyField
+                label={back.label}
+                placeholder={back.hint}
+                invalid={wrong}
+                busy={checking}
+                describedBy={said}
+                onKey={how => one.take(how)}
+                onFilled={setFilled}
+                handle={field}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!filled || checking}
+                busy={checking}
+                busyLabel="Checking…"
+                onClick={() => one.take('button')}
+                data-express-check=""
+              >
+                Check
+              </Button>
+            </div>
             <div id={said} className="fy-ex-under" aria-live="polite">
-              {state.kind === 'checking' ? (
+              {checking ? (
                 <p className="fy-ex-said">
                   <Spinner size={18} />
                   <span>Asking {have.name}…</span>
                 </p>
-              ) : state.rejected && problem === undefined ? (
+              ) : one.said !== undefined ? (
+                <Problem words={one.said} />
+              ) : state.kind === 'open' && state.rejected && problem === undefined ? (
                 <Problem words={`${have.name} did not accept that. Open it again and copy all of the new code.`} />
               ) : null}
             </div>
+          </>
+        ) : null}
+        {state.kind === 'accepted' && back !== undefined ? (
+          <>
+            <ol className="fy-ex-steps">
+              <li data-done="">
+                <span>{back.steps[0]}</span>
+              </li>
+              <li data-done="">
+                <span>{back.steps[1]}</span>
+              </li>
+            </ol>
+            <p className="fy-ex-said" data-tone="ok" data-express-signed-in="">
+              <Check size={20} aria-hidden="true" />
+              <span>Signed in.</span>
+            </p>
           </>
         ) : null}
         {problem === undefined ? null : <Problem words={problem} />}
         {started ? null : (
           <>
             {state.kind === 'getting-ready' ? (
-              <p className="fy-ex-said" role="status">
-                <Spinner size={18} />
-                <span>{state.words}</span>
-              </p>
+              state.installing ? (
+                <p className="fy-ex-said" role="status">
+                  <Spinner size={18} />
+                  <span>{state.words}</span>
+                </p>
+              ) : (
+                <SignInLine
+                  {...lineProps}
+                  words={back?.steps[0] ?? `Open ${have.name}.`}
+                  url={undefined}
+                  opened={false}
+                />
+              )
             ) : (
-              <ToolLine have={have} tool={tool} installed={installed} />
+              <>
+                <p className="fy-ex-small" data-express-needs="">
+                  {installed === false ? `${toolName(tool)} is needed first.` : toolLine(have, tool, installed)}
+                </p>
+                <div className="fy-ex-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={installed === undefined}
+                    onClick={onSignIn}
+                    data-express-sign-in=""
+                  >
+                    {installed === false ? 'Install' : `Sign in to ${have.name}`}
+                  </Button>
+                </div>
+              </>
             )}
             <p className="fy-ex-small">
               <button type="button" className="fy-inline-action" data-express-use-key="" onClick={onKey}>
@@ -390,6 +547,11 @@ export function PlanPage({
               </button>
             </p>
           </>
+        )}
+        {missing === undefined ? null : (
+          <p className="fy-ex-small" data-express-missing="">
+            {missing}
+          </p>
         )}
       </div>
     </Page>
@@ -403,12 +565,21 @@ export type KeyState =
   | { readonly kind: 'refused' }
   | { readonly kind: 'failed'; readonly words: string };
 
-function Problem({ words }: { readonly words: string }): ReactNode {
+function Problem({ words, onRetry }: { readonly words: string; readonly onRetry?: () => void }): ReactNode {
   return (
-    <p role="alert" className="fy-ex-said" data-tone="err" data-express-problem="">
-      <TriangleAlert size={20} aria-hidden="true" />
-      <span>{words}</span>
-    </p>
+    <div className="flex min-w-0 flex-col gap-2">
+      <p role="alert" className="fy-ex-said" data-tone="err" data-express-problem="">
+        <TriangleAlert size={20} aria-hidden="true" />
+        <span>{words}</span>
+      </p>
+      {onRetry === undefined ? null : (
+        <div>
+          <Button variant="primary" onClick={onRetry} data-express-retry="">
+            Try again
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -423,7 +594,6 @@ export function KeyPage({
   onBack,
   onTool,
   onKey,
-  onHold,
   onContinue,
 }: {
   readonly have: Have;
@@ -436,9 +606,7 @@ export function KeyPage({
   readonly onBack: () => void;
   /** Another tool was picked. A key that already works is asked about again, for that tool. */
   readonly onTool: (tool: ExpressTool, read: () => string) => void;
-  /** Change was pressed on a key that works: the page no longer goes on by itself. */
-  readonly onHold: () => void;
-  /** Goes on now, when the key works. */
+  /** Goes on, when the key works. It sends nothing: the key was sent once, by the paste or by Check. */
   readonly onContinue: () => void;
   /** Takes the key: read once from the field, by the act that sends it. */
   readonly onKey: (read: () => string) => void;
@@ -458,23 +626,31 @@ export function KeyPage({
       pose={wrong ? 'worried' : state.kind === 'works' ? 'cheer' : state.kind === 'checking' ? 'think' : 'sit'}
       progress={progressAt(2)}
       back={{ onClick: onBack, disabled: state.kind === 'checking' }}
-      next={{
-        label: 'Continue',
-        disabled: state.kind !== 'works' && !filled,
-        busy: state.kind === 'checking',
-        onClick: state.kind === 'works' ? onContinue : take,
-      }}
+      next={{ label: 'Next', disabled: state.kind !== 'works', busy: state.kind === 'checking', onClick: onContinue }}
     >
       <div className="fy-ex-stack">
-        <KeyField
-          label={`${have.keyOf} key`}
-          invalid={state.kind === 'refused'}
-          busy={settled}
-          describedBy={said}
-          onKey={take}
-          onFilled={setFilled}
-          handle={field}
-        />
+        <div className="fy-ex-key-row" data-express-key-row="">
+          <KeyField
+            label={`${have.keyOf} key`}
+            invalid={state.kind === 'refused'}
+            busy={settled}
+            describedBy={said}
+            onKey={() => take()}
+            onFilled={setFilled}
+            handle={field}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!filled || settled}
+            busy={state.kind === 'checking'}
+            busyLabel="Checking…"
+            onClick={() => take()}
+            data-express-check=""
+          >
+            Check
+          </Button>
+        </div>
         <div id={said} className="fy-ex-under" aria-live="polite">
           {state.kind === 'checking' ? (
             <p className="fy-ex-said">
@@ -510,9 +686,13 @@ export function KeyPage({
           tool={tool}
           installed={installed}
           locked={state.kind === 'checking'}
-          onOpen={onHold}
           onTool={picked => onTool(picked, () => field.current?.read() ?? '')}
         />
+        {state.kind === 'works' || settled ? null : (
+          <p className="fy-ex-small" data-express-missing="">
+            {filled ? 'Press Check.' : 'Paste the key first.'}
+          </p>
+        )}
         {state.kind === 'works' ? null : (
           <p className="fy-ex-small">
             <a
@@ -545,9 +725,14 @@ function Tasks({ tasks }: { readonly tasks: readonly Task[] }): ReactNode {
               <Spinner size={18} />
             ) : task.state === 'failed' ? (
               <TriangleAlert size={16} />
+            ) : task.state === 'left-out' ? (
+              <Minus size={16} />
             ) : null}
           </span>
-          <span>{task.words}</span>
+          <span>
+            {task.words}
+            {task.reason === undefined ? null : <span className="fy-ex-tasks__why">{task.reason}</span>}
+          </span>
         </li>
       ))}
     </ol>
@@ -570,6 +755,7 @@ export function ReadyPage({
   answer,
   ferret,
   offers,
+  notes,
   onBack,
   onRetry,
   onStart,
@@ -583,6 +769,8 @@ export function ReadyPage({
   /** The name of the ferret that answered. */
   readonly ferret: string | undefined;
   readonly offers: readonly Offer[];
+  /** Quiet lines of the end page: what still installs behind the answer, what did not install and where to try again. */
+  readonly notes?: readonly string[];
   readonly onBack: () => void;
   readonly onRetry: () => void;
   readonly onStart: () => void;
@@ -598,12 +786,7 @@ export function ReadyPage({
       pose={works ? 'cheer' : problem === undefined ? 'think' : 'worried'}
       progress={progressAt(3)}
       {...(works ? {} : { back: { onClick: onBack, disabled: problem === undefined } })}
-      next={
-        works
-          ? { label: 'Start', onClick: onStart }
-          : { label: 'Try again', hidden: problem === undefined, onClick: onRetry }
-      }
-      {...(works ? { quiet: { label: 'Add another', onClick: onMore } } : {})}
+      next={works ? { label: 'Start', onClick: onStart } : NO_NEXT}
     >
       <div className="fy-ex-stack">
         {works ? (
@@ -613,7 +796,19 @@ export function ReadyPage({
         ) : (
           <Tasks tasks={tasks} />
         )}
-        {problem === undefined || works ? null : <Problem words={problem} />}
+        {problem === undefined || works ? null : <Problem words={problem} onRetry={onRetry} />}
+        {(notes ?? []).map(note => (
+          <p key={note} className="fy-ex-small" data-express-note="">
+            {note}
+          </p>
+        ))}
+        {works ? (
+          <div>
+            <Button variant="secondary" onClick={onMore} data-express-more="">
+              Add another
+            </Button>
+          </div>
+        ) : null}
         {works && offers.length > 0 ? (
           <section className="fy-ex-keys" aria-labelledby="fy-ex-offers">
             <h2 id="fy-ex-offers" className="fy-ex-heading">

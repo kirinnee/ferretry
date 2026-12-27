@@ -291,6 +291,14 @@ export interface Runner {
   ): Promise<Result<RunningFerret, AttachRefusal>>;
   alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean>;
   /**
+   * Additive: why this runner cannot START a ferret right now, as ONE sentence a person reads (the app and `fy` show it as it
+   * is), or `undefined` when it can. Ferrets asks it BEFORE a start, a resume or a revive writes anything, and never of a
+   * ferret that already runs; the asking is not cached by Ferrets, so a program installed a minute later is seen by the next
+   * start with no restart. It must run nothing that could hurt. An absent method, `undefined`, a rejection and an answer later
+   * than about two seconds all mean "not blocked": the start goes on as before and a later failure is told by `explained`.
+   */
+  unavailable?(): Promise<string | undefined>;
+  /**
    * A raw process signal: `interrupt` is the runner's own interrupt key (tmux: `C-c`), which can QUIT a harness at an
    * idle prompt. Never a harness's turn stop: that is {@link Runner.stopTurn}.
    */
@@ -400,6 +408,12 @@ export interface Runner {
    * watched, and the ferret's turn is decided from what else is known.
    */
   look?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerLook | undefined>;
+  /**
+   * Additive (the move gate, for an agent that keeps no log to read): whether the agent behind `handle` is at rest: no turn, no tool,
+   * no question to a person, no message held or being written, no extension call under way. `undefined`: nothing live behind the
+   * handle (or it is another ferret's). ABSENT: the runner cannot say, and a caller must read that as NOT at rest, never as free.
+   */
+  quiet?(handle: RunnerHandle, ferret: FerretId): Promise<'idle' | 'busy' | undefined>;
   /**
    * Additive (send path, today's `TmuxSendTerminal.observe`): ONE read of what the ferret's pane shows for a send to
    * decide where a message may go (type it, queue it, revive first). Reads only: no key is typed. The runner reads

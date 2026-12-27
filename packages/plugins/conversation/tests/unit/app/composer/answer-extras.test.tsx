@@ -1,0 +1,178 @@
+/**
+ * THE ARROW OVER AN ITEM (Kirin, 2026-12-26: "the send button of the composer covers it"): it sends the item's fields, the typed words and the files
+ * in one press. Awake with one field filled and an empty box; asleep with nothing at all; Enter never sends a form nobody touched.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { composerQuoteTarget, writeMdComposePref } from '@ferretry/app';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { extrasOf } from '../../../../app/composer/answer-extras.ts';
+import type { FormFields } from '../../../../app/composer/app-draft-note.tsx';
+import { forgetAttachmentShelves } from '../../../../app/composer/attachment-shelf.ts';
+import { Composer } from '../../../../app/composer/composer.tsx';
+import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
+import type { PendingAttachment } from '../../../../app/composer/pending-attachments.tsx';
+import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
+import { withClient } from '../../../support/app/composer-host.tsx';
+
+ensureDom();
+
+class MemoryStorage implements DraftStorage {
+  readonly values = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.values.set(key, value);
+  }
+}
+
+const daemon = daemonConnection('d-extras');
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  forgetAttachmentShelves();
+  writeMdComposePref('on');
+});
+
+const ID = 'att_0123456789abcdef0123456789abcdef';
+const scene = async (formFields: FormFields | undefined) => {
+  writeMdComposePref('off');
+  let answered = 0;
+  const messages: unknown[] = [];
+  mounted = await mount(
+    withClient(
+      <Composer
+        api={{
+          send: async (_ferret: string, request: unknown) => {
+            messages.push(request);
+            return {} as never;
+          },
+        }}
+        daemon={daemon}
+        draftSlot="A5"
+        draftStore={new DaemonDraftStore(new MemoryStorage())}
+        ferretId="zoe"
+        formFields={formFields}
+        onFormSend={() => (answered += 1)}
+        uploadAttachment={async file =>
+          ({
+            id: ID,
+            filename: file.name,
+            mime: file.type,
+            size: file.size,
+            createdAt: '2026-12-26T00:00:00.000Z',
+          }) as never
+        }
+      />,
+    ),
+  );
+  const { container } = mounted;
+  const arrow = () => must(container.querySelector<HTMLButtonElement>('[data-composer-send]'), 'the arrow');
+  const enter = async () =>
+    await interact(() =>
+      must(container.querySelector('textarea'), 'the box').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+  return {
+    container,
+    arrow,
+    enter,
+    answered: () => answered,
+    messages,
+    target: () => must(composerQuoteTarget(daemonFerretScope(daemon, 'zoe', 'A5')), 'the box as others reach it'),
+  };
+};
+
+describe('the arrow over an item with fields', () => {
+  test('asleep with no field, no word and no file; a press and Enter send nothing', async () => {
+    const s = await scene('empty');
+    expect(s.arrow().disabled).toBe(true);
+    await s.enter();
+    expect(s.answered()).toBe(0);
+  });
+
+  test('one field filled: awake over an empty box, and a press or Enter answers once, never as a message', async () => {
+    const s = await scene('filled');
+    expect(s.arrow().disabled).toBe(false);
+    await interact(() => s.arrow().click());
+    expect(s.answered()).toBe(1);
+    await s.enter();
+    expect(s.answered()).toBe(2);
+    expect(s.messages).toEqual([]);
+  });
+
+  test('filled from before and untouched: a press sends it, Enter in the empty box does not', async () => {
+    const s = await scene('before');
+    await s.enter();
+    expect(s.answered()).toBe(0);
+    expect(s.arrow().disabled).toBe(false);
+    await interact(() => s.arrow().click());
+    expect(s.answered()).toBe(1);
+  });
+});
+
+describe('what stands beside the words', () => {
+  test('a file is said by its token and leaves the box with the answer', async () => {
+    const s = await scene('empty');
+    const input = must([...s.container.querySelectorAll<HTMLInputElement>('input[type="file"]')].at(-1), 'the picker');
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'bed.png', { type: 'image/png' })],
+    });
+    await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    expect(s.target().holdsMore?.()).toBe(true);
+    expect(s.target().extras?.()).toEqual({ words: 'File: %attachment:0123456789/bed.png' });
+    await interact(() => s.target().clearExtras?.());
+    expect(s.target().holdsMore?.()).toBe(false);
+  });
+
+  const entry = (over: Partial<PendingAttachment>): PendingAttachment => ({
+    localId: 'l1',
+    file: new File([], 'bed.png'),
+    status: 'ready',
+    ...over,
+  });
+  test('one still on its way, one that failed and a place not found yet each hold the answer with a sentence; another device’s file goes', () => {
+    expect(extrasOf([entry({ status: 'uploading' })], null)).toEqual({
+      wait: 'A file is still uploading. Send again in a moment.',
+    });
+    expect(extrasOf([entry({ status: 'failed' })], null)).toHaveProperty('wait');
+    expect(extrasOf([], { kind: 'locating' })).toHaveProperty('wait');
+    expect(
+      extrasOf([entry({ localId: `shared:${ID}` }), entry({ localId: `shared:${ID.replace('0', '9')}` })], null),
+    ).toEqual({
+      words: 'Files: %attachment:0123456789/bed.png %attachment:9123456789/bed.png',
+    });
+  });
+
+  test('words put into the box from outside can be taken out with one press, until they are edited', async () => {
+    const s = await scene('empty');
+    await interact(() =>
+      s.target().replaceDraft('Which seeds?\nBasil', {
+        focus: false,
+        note: 'From an earlier question, not sent yet.',
+        takeOut: 'Take it out',
+      }),
+    );
+    expect(s.target().draft()).toContain('Basil');
+    await interact(() =>
+      must(s.container.querySelector<HTMLElement>('[data-composer-take-out]'), 'the way out').click(),
+    );
+    expect(s.target().draft()).toBe('');
+    expect(s.container.querySelector('[data-composer-app-note]')).toBeNull();
+  });
+
+  test('said again over words that already stand there, the way out puts back what stood there before them', async () => {
+    const s = await scene('empty');
+    const line = { focus: false, note: 'From an earlier question, not sent yet.', takeOut: 'Take it out' };
+    await interact(() => s.target().replaceDraft('Hello\n\nWhich seeds?\nBasil', { focus: false }));
+    await interact(() => s.target().replaceDraft('Hello\n\nWhich seeds?\nBasil', { ...line, before: 'Hello' }));
+    await interact(() =>
+      must(s.container.querySelector<HTMLElement>('[data-composer-take-out]'), 'the way out').click(),
+    );
+    expect(s.target().draft()).toBe('Hello');
+  });
+});

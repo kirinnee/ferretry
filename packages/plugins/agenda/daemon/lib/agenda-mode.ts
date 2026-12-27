@@ -1,82 +1,36 @@
+import {
+  AGENDA_NOTES,
+  type ModeFacts,
+  ModeSwitchError,
+  type ModeSwitchPorts,
+  ModeSwitchService,
+  modeSwitchNote,
+} from '@ferretry/plugin-conversation/contract';
+
 /**
  * AGENDA MODE, PER FERRET: whether a ferret keeps an agenda of what only the owner can do or decide (docs/agenda.md).
  * `GET` and `PATCH /v1/ferrets/:ferretId/agenda-mode`. ON for a new ferret unless the machine default is off.
  *
- * The switch changes what a ferret is TOLD. A running ferret is never re-instructed — a change of instructions is not
- * worth one of its turns — so the change waits for the next launch and the answer says so.
+ * The switch holds AT ONCE. A running ferret hears it with its next message, in one line that starts no turn (`modeLine`); from the press on its
+ * new items are refused with the way out (Asks reads the switch through `agenda.modes`). One that is started with it off is told so at the end of
+ * its instructions. What stands open stays, and a password, a code or an approval is never part of it.
  */
 
-/** What the switch needs to know about one ferret. */
-export interface AgendaModeFacts {
-  readonly enabled: boolean;
-  /** Whether a process is running, so a change waits for its next launch. */
-  readonly running: boolean;
-}
+/** The switch is the one every part shares (`ModeSwitchService`); Agenda only names itself and its two sentences. */
+export type AgendaModeFacts = ModeFacts;
+export type AgendaModePorts = ModeSwitchPorts;
+export { ModeSwitchError as AgendaModeError };
 
-export interface AgendaModePorts {
-  /** `undefined` when there is no such ferret. */
-  facts(ferret: string): Promise<AgendaModeFacts | undefined>;
-  /** Records the switch, stamped with `at`. */
-  write(ferret: string, enabled: boolean, at: string): Promise<void>;
-  now(): string;
-}
-
-/** A refusal in this domain's own words; the route restates it in HTTP. */
-export class AgendaModeError extends Error {
-  constructor(
-    readonly reason: 'not-found',
-    message: string,
-  ) {
-    super(message);
-    this.name = 'AgendaModeError';
-  }
-}
-
-export interface AgendaModeOutcome {
-  readonly restartRequired: boolean;
-  readonly note: string;
-}
-
-/** What a read says: the switch as it is now, and that said in words. */
-export interface AgendaModeReading extends AgendaModeOutcome {
-  readonly enabled: boolean;
-}
+/** What a ferret reads of its switch: under its next message, and at the end of its instructions when it starts with the agenda off. */
+export const modeLine = (enabled: boolean): string => (enabled ? AGENDA_NOTES.on : AGENDA_NOTES.off);
 
 /** The answer's sentence, said as what the ferret will be told and when. */
-export function agendaModeNote(enabled: boolean, changed: boolean, running: boolean): string {
-  const state = enabled ? 'on' : 'off';
-  if (!changed) return `Agenda mode was already ${state}.`;
-  return running
-    ? `Agenda mode is ${state}. This ferret is running, so it takes effect when the ferret restarts.`
-    : `Agenda mode is ${state}; this ferret is not running, so it takes effect at its next launch.`;
-}
+export const agendaModeNote = (enabled: boolean, changed: boolean, running: boolean, told = true): string =>
+  modeSwitchNote('Agenda mode', enabled, changed, running, told);
 
-export class AgendaModeService {
-  constructor(private readonly ports: AgendaModePorts) {}
-
-  async get(ferret: string): Promise<AgendaModeReading> {
-    const facts = await this.require(ferret);
-    return {
-      enabled: facts.enabled,
-      restartRequired: false,
-      note: `Agenda mode is ${facts.enabled ? 'on' : 'off'}.`,
-    };
-  }
-
-  async set(ferret: string, enabled: boolean): Promise<AgendaModeOutcome> {
-    const facts = await this.require(ferret);
-    await this.ports.write(ferret, enabled, this.ports.now());
-    const changed = facts.enabled !== enabled;
-    return {
-      restartRequired: changed && facts.running,
-      note: agendaModeNote(enabled, changed, facts.running),
-    };
-  }
-
-  private async require(ferret: string): Promise<AgendaModeFacts> {
-    const facts = await this.ports.facts(ferret);
-    if (facts === undefined) throw new AgendaModeError('not-found', `no ferret ${ferret}`);
-    return facts;
+export class AgendaModeService extends ModeSwitchService {
+  constructor(ports: AgendaModePorts) {
+    super(ports, AGENDA_NOTES, 'Agenda mode');
   }
 }
 

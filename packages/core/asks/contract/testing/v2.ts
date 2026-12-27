@@ -40,6 +40,7 @@ import {
   fitRow,
   harnessPromptFlag,
   requestFlag,
+  toldFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -62,6 +63,7 @@ import {
   type RequestMeta,
   RequestMetaSchema,
   requireOwner,
+  requireDeviceForRight,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
@@ -308,6 +310,7 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+        requireDeviceForRight(by, { raiser: ask.raiser, raiseKey: ask.full.raiseKey }, answer);
         if (answer.effect === 'dismiss') {
           // The real store lists a dismissal among the owner's acts (its effect says so); `apply` is not run for it.
           store.sequence += 1;
@@ -521,6 +524,8 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
             ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(type === 'notice' && state === 'open' ? { version: full.version } : {}),
+            ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
             ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),
@@ -530,7 +535,10 @@ export class StubAsksV2 implements AsksApiV2 {
   }
 
   async show(ref: AskRef): Promise<AskFull | undefined> {
-    return this.#store.asks.get(ref)?.full;
+    const full = this.#store.asks.get(ref)?.full;
+    if (full === undefined) return undefined;
+    const { type, from, raisedBy, raiser, raiseKey } = full;
+    return { ...full, ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: raiseKey ?? null }) };
   }
 
   child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;

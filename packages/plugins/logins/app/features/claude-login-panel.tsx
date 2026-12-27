@@ -36,12 +36,12 @@
 
 import type { ClaudeLoginFlow, HarnessLoginLastCode } from '../../contract/index.ts';
 import { CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
-import { cn, SecretInput, useSecretField } from '../ui.ts';
+import type { ReactNode } from 'react';
+import { cn, SignInCode } from '../ui.ts';
 import { Button } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter } from '../ui.ts';
 import { SignInDemo } from './sign-in-demo.tsx';
-import { ResumedNote, SignInAnswers, SignInLink, StartOverButton } from './sign-in-restart.tsx';
+import { type LinkLife, LinkLine, NO_LIFE, ResumedNote, WayOut } from './sign-in-restart.tsx';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 
 export interface ClaudeLoginPanelProps {
@@ -55,8 +55,15 @@ export interface ClaudeLoginPanelProps {
   /** A refusal in the daemon's own words, or `null`. */
   readonly refusal: string | null;
   readonly onStart: () => void;
-  readonly onSubmitCode: (code: string) => void;
+  /** Sends the code; settles when the machine has answered. Called once for one code, whatever reached it. */
+  readonly onSubmitCode: (code: string) => Promise<unknown>;
   readonly onCancel: () => void;
+  /** What the shared line needs to open, copy and renew the link. */
+  readonly life?: LinkLife;
+  /** In the setup: Back is the way out, so there is no Cancel under the field. */
+  readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
   /** End this sign-in and start a fresh one. Offered while one is running; absent where nothing can. */
   readonly onStartOver?: () => void;
   /**
@@ -116,27 +123,11 @@ export function ClaudeLoginPanel({
   copy = browserClipboardWriter(),
   wording,
   compact = false,
+  life = NO_LIFE,
+  setup = false,
+  extra,
   className,
 }: ClaudeLoginPanelProps) {
-  // One line, masked like a password, never in React state or in the DOM's attributes: the shared secret field.
-  const code = useSecretField(typed => typed.trim().length);
-  /** The code is on its way (not a start-over or a cancel, which also hold `busy`): only then does Finish show the spinner. */
-  const [sending, setSending] = useState(false);
-  useEffect(() => {
-    if (!busy) setSending(false);
-  }, [busy]);
-
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    if (!code.filled || busy) return;
-    // Captured only for this request. Clearing before the promise settles is what keeps an authorization
-    // code out of the rendered tree, the retry affordance, and any screenshot taken mid-flow.
-    const submitted = code.read();
-    code.clear();
-    setSending(true);
-    onSubmitCode(submitted);
-  };
-
   const state = flow?.state ?? 'idle';
   /** What went wrong, said under the buttons in a space that is always there, so the options never move when it appears. */
   const waitingForCode = flow?.state === 'awaiting-code';
@@ -181,7 +172,7 @@ export function ClaudeLoginPanel({
 
         <ResumedNote flow={flow} />
 
-        {state === 'idle' || state === 'starting' ? (
+        {state === 'idle' ? (
           // L299: the idle card is the page's idle layout (steps beside the how-to picture), so Start sits in one place on both.
           <div className="fy-sd-host" data-claude-login-start="">
             <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
@@ -190,85 +181,74 @@ export function ClaudeLoginPanel({
                   Open the link, sign in, then bring the code Claude shows back here.
                 </p>
                 <div className="flex flex-wrap items-center gap-3" data-sign-in-actions="">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    onClick={onStart}
-                    disabled={busy}
-                    icon={<Link2 size={16} />}
-                    busy={state === 'starting'}
-                    busyLabel="Starting sign-in…"
-                  >
+                  <Button type="button" variant="primary" onClick={onStart} disabled={busy} icon={<Link2 size={16} />}>
                     Sign in to Claude Code
                   </Button>
-                  {state === 'starting' ? <StartOverButton onStartOver={onStartOver} busy={busy} /> : null}
                 </div>
               </div>
-              <SignInDemo kind="code" />
+              {setup ? null : <SignInDemo kind="code" />}
+            </div>
+          </div>
+        ) : null}
+
+        {state === 'starting' ? (
+          <div className="fy-sd-host" data-claude-login-start="">
+            <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
+              <div className="fy-sd-steps space-y-3" data-sign-in-steps="">
+                <LinkLine
+                  tool="Claude"
+                  words="1 · Open Claude and press Authorize."
+                  url={undefined}
+                  life={life}
+                  copy={copy}
+                />
+                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
+              </div>
+              {setup ? null : <SignInDemo kind="code" />}
             </div>
           </div>
         ) : null}
 
         {flow?.state === 'awaiting-code' ? (
           <div className="fy-sd-host" data-claude-login-code="">
-            <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
-              <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
-                <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
-                  <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
-                    <p className="m-0 text-meta font-semibold text-accent">1 · Open this link anywhere</p>
-                    <SignInLink url={flow.verificationUrl} copy={copy} />
-                  </div>
+            <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
+              <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
+                <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
+                  <LinkLine
+                    tool="Claude"
+                    words="1 · Open Claude and press Authorize."
+                    url={flow.verificationUrl}
+                    life={life}
+                    copy={copy}
+                  />
                 </div>
-                <SignInDemo kind="code" />
-                <form className="fy-sd-form space-y-2" onSubmit={submit}>
-                  <label htmlFor={`claude-login-code-${loginId}`} className="block text-ui font-semibold text-fg">
-                    2 · Paste the code Claude showed you
-                  </label>
-                  <SecretInput
-                    id={`claude-login-code-${loginId}`}
-                    field={code}
-                    className="kt-input w-full font-mono text-meta"
-                    required
-                  />
-                  <SignInAnswers
-                    finishLabel={wording.finishLabel ?? 'Finish sign-in'}
-                    finishDisabled={!code.filled}
-                    finishBusy={sending && busy}
-                    finishBusyLabel="Sending…"
-                    busy={busy}
-                    onStartOver={onStartOver}
-                    onCancel={onCancel}
-                  />
-                  <p className="m-0 text-meta leading-base text-faint">
-                    Goes straight to Claude on this machine. Kept nowhere, never shown back.
-                  </p>
-                  <div className="fy-sd-notes" data-sign-in-notes="" aria-live="polite">
-                    {refusal === null ? null : (
-                      <p
-                        role="alert"
-                        className="fy-shake m-0 flex items-start gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-warn"
-                      >
-                        <TriangleAlert size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
-                        {refusal}
-                      </p>
-                    )}
-                    {refusal === null && flow.lastCode === 'rejected' ? (
-                      <p
-                        role="alert"
-                        data-claude-login-rejected=""
-                        className="fy-shake m-0 flex items-start gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-warn"
-                      >
-                        <TriangleAlert size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          <strong className="font-semibold">Claude didn’t accept that code.</strong> Copy the whole code
-                          from the Claude page — every character — and paste it again above.
-                        </span>
-                      </p>
-                    ) : null}
-                  </div>
-                </form>
               </div>
-            </fieldset>
+              {setup ? null : <SignInDemo kind="code" />}
+              <div className="fy-sd-form space-y-2">
+                <SignInCode
+                  key={flow.flowId}
+                  id={`claude-login-code-${loginId}`}
+                  label="2 · Copy the code it shows. Paste it here."
+                  kind="code"
+                  link={flow.verificationUrl}
+                  send={onSubmitCode}
+                  disabled={busy}
+                  problem={
+                    refusal ??
+                    (flow.lastCode === 'rejected'
+                      ? 'Claude didn’t accept that code. Copy the whole code from the Claude page — every character — and paste it again.'
+                      : undefined)
+                  }
+                >
+                  {setup ? null : (
+                    <p className="m-0 mt-2 text-meta leading-base text-faint">
+                      Goes straight to Claude on this machine. Kept nowhere, never shown back.
+                    </p>
+                  )}
+                </SignInCode>
+                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
+              </div>
+            </div>
           </div>
         ) : null}
 
@@ -314,7 +294,7 @@ export function ClaudeLoginPanel({
           </div>
         ) : null}
 
-        {compact && state !== 'complete' ? (
+        {compact && !setup && state !== 'complete' ? (
           <p className="m-0 text-meta leading-base text-muted" data-sign-in-coverage="">
             {wording.coverage}
           </p>

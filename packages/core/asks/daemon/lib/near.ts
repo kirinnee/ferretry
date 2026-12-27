@@ -165,7 +165,8 @@ export function nearSentence(
   /** The door the writer used: an item file is added again and never through `topic new`; an old-shape topic or agenda keeps its own verb. */
   door: 'item' | 'old' = 'old',
 ): string {
-  const id = ref.replace(/^\^/u, '');
+  // As a command takes it: `^A12` is `A12`, a topic's `#T12` is `T12`.
+  const id = ref.replace(/^[\^#]/u, '');
   const answered = verdict.item.answered === true;
   const what = `${ref} «${verdict.item.title}», which ${answered ? 'the owner already answered' : 'is open'}`;
   const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'agenda doc show' : 'agenda show';

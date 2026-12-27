@@ -5,18 +5,24 @@
 import { daemonOfClient } from '@ferretry/app';
 import { endpointsClient, type PanelProps, type PluginClient, type SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
-import { OnboardingEndpoints, type ToolId } from '../../../contract/index.ts';
+import { OnboardingEndpoints, type ToolId, type ToolWay } from '../../../contract/index.ts';
 import type { Harness } from '../agents/agents-model.ts';
 import { AiToolsSection } from './ai-tools.tsx';
 import { ToolsList } from './tools-list.tsx';
 
 /** The two calls the list makes: read the machine and the job, and press. */
-function useToolsApi(client: PluginClient) {
+export function useToolsApi(client: PluginClient) {
   const api = useMemo(() => endpointsClient(OnboardingEndpoints, client), [client]);
   const read = useCallback(async () => await api.tools({ quiet: true }), [api]);
   const install = useCallback(
-    async (ids: readonly ToolId[], password?: string) =>
-      await api.toolsInstall({ body: { tools: [...ids], ...(password === undefined ? {} : { password }) } }),
+    async (ids: readonly ToolId[], password?: string, way?: ToolWay) =>
+      await api.toolsInstall({
+        body: {
+          tools: [...ids],
+          ...(password === undefined ? {} : { password }),
+          ...(way === undefined ? {} : { way }),
+        },
+      }),
     [api],
   );
   /** The registry's harnesses with their install facts (`GET /v1/onboarding` `harnesses`), read quietly: a page, not a person, asked. */

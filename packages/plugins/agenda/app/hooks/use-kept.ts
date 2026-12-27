@@ -9,7 +9,7 @@
  * {@link forgetKept} the moment the machine has taken the answer, or with the machine ({@link forgetKeptFor}).
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { localKey } from '../shell.ts';
 
 /** Kept beside the device's list of asks, and gone with it. */
@@ -126,6 +126,19 @@ export const putKept = (owner: object, key: string, words: string): void => {
   flushKept();
 };
 
+/** Whether a text is short enough for the device: a longer one lives only as long as the page. */
+export const fitsKept = (words: string): boolean => words.length <= MAX_KEPT_LEN;
+
+/** Who draws a kept text now, to be told when something else rewrites it. */
+const drawers = new WeakMap<object, Map<string, Set<(words: string) => void>>>();
+
+/** Rewrites the text under `key` from outside the box it stands in: in memory, on the device, and in everything that draws it. */
+export const rewriteKept = (owner: object, key: string, words: string): void => {
+  if (words === '') forgetKept(owner, key);
+  else putKept(owner, key, words);
+  for (const draw of drawers.get(owner)?.get(key) ?? []) draw(words);
+};
+
 /** A text kept under `key`, wherever it was kept: gone from memory and from the device now (the machine has taken the answer). */
 export const forgetKept = (owner: object, key: string): void => {
   keptOf(owner).delete(key);
@@ -162,13 +175,26 @@ export function useKept<T extends string>(
     }
     return (kept.get(key) ?? '') as T | '';
   });
+  useEffect(() => {
+    const keys = drawers.get(owner) ?? new Map<string, Set<(words: string) => void>>();
+    drawers.set(owner, keys);
+    const draw = (words: string): void => setValue(words as T | '');
+    const drawn = keys.get(key) ?? new Set();
+    keys.set(key, drawn.add(draw));
+    return () => {
+      drawn.delete(draw);
+      if (drawn.size === 0) keys.delete(key);
+    };
+  }, [owner, key]);
   const write = useCallback(
     (next: (held: T | '') => T | ''): void => {
       const kept = keptOf(owner);
-      const words = next((kept.get(key) ?? '') as T | '');
+      const had = (kept.get(key) ?? '') as T | '';
+      const words = next(had);
       if (words === '') kept.delete(key);
       else kept.set(key, words);
-      if (persist) store(key, words);
+      // Nothing new is nothing to write: a page that empties an empty box arms no timer. An empty one still clears what the device holds.
+      if (persist && (words !== had || (words === '' && peekKept(owner, key) !== ''))) store(key, words);
       setValue(words);
     },
     [owner, key, persist],

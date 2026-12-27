@@ -140,6 +140,30 @@ describe('a press while the machine has not answered', () => {
     }
   });
 
+  it('refused, the next item no longer says "Answered": it says that the answer was not taken, and why', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-0"]');
+    expect(shown(root)).toBe('A2');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
+    await slow.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
+    expect(shown(root), 'the page he reads stays').toBe('A2');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe(
+      'Your answer to “Ask 1” was not taken. This device may not answer.',
+    );
+    expect(root.textContent).not.toContain('Answered “Ask 1”');
+  });
+
+  it('refused after the last one, the list drops the line: the row says why', async () => {
+    const slow = slowWorld([choice(1)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-1"]');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toContain('Red');
+    await slow.say(0, REFUSED);
+    expect(root.querySelector('[data-agenda-answered]')).toBeNull();
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')).not.toBeNull();
+  });
+
   it('goes back to the chat the first item came from, when that ferret has nothing else, and never on to another ferret', async () => {
     const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
     const root = await open(slow, `${item(1)}?from=chat`);
@@ -155,11 +179,19 @@ describe('a press while the machine has not answered', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat&chat=ferret-1`);
   });
 
-  it('goes on across every ferret when the item was not opened from a chat', async () => {
-    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
+  it('stays with the ferret of the item when it was not opened from a chat: its next item, else back to the Inbox, never another ferret', async () => {
+    // A1 and A3 are ferret-1's, A2 is ferret-2's: Enter on A1 goes on to A3 (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret").
+    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' }), choice(3)]);
     const root = await open(slow, item(1));
     await click(root, '[data-answer="choice-0"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+    await mounted?.unmount();
+    mounted = null;
+    // None left of this ferret: back to the Inbox, though another ferret has an item.
+    const alone = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
+    const again = await open(alone, item(1));
+    await click(again, '[data-answer="choice-0"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
   it('goes to the Inbox after a Request, never on to an item of the Agenda', async () => {
@@ -183,7 +215,7 @@ describe('a press while the machine has not answered', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
     expect(root.querySelector('[data-ask="A1"]')).toBeNull();
     expect(answeredNotice.snapshot()).toBe('Answered “Ask 1”: Red');
-    // Inside the page, not beside it: Sort quickly fills the page, and a line beside it would push the message box off the screen.
+    // Inside the page, not beside it: Answer quickly fills the page, and a line beside it would push the message box off the screen.
     expect(root.querySelector('[data-asks-page] [data-agenda-answered]')?.textContent).toContain('Red');
   });
 

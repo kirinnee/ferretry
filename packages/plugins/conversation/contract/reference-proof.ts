@@ -9,7 +9,7 @@
  *
  * ONE NAME PER KIND, because a hook name has exactly one provider. A kind is declared here when its owner provides it (the
  * app-hooks check refuses an offered name nobody gives, so a kind is added to this record AND gets its provider in one commit):
- * `project` (Projects), `task` (Board), `attention` (Agenda), `skill` (Skills), `terminal` (Terminals) and `browser` (Browsers).
+ * `project` (Projects), `task` (Board), `attention` (Agenda), `skill` (Skills), `terminal` (Terminals), `browser` (Browsers) and `attachment` (Conversation: the file list it keeps).
  */
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -32,6 +32,9 @@ export const CONVERSATION_REFERENCE_PROOF_TASK_HOOK = 'conversation.reference-pr
 /** `conversation.reference-proof.attention`: `^A3`, provided by Agenda. */
 export const CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK = 'conversation.reference-proof.attention' as const;
 
+/** `conversation.reference-proof.topic`: `#T12`, provided by Topics. */
+export const CONVERSATION_REFERENCE_PROOF_TOPIC_HOOK = 'conversation.reference-proof.topic' as const;
+
 /** `conversation.reference-proof.skill`: `/name` and `$name`, provided by Skills. */
 export const CONVERSATION_REFERENCE_PROOF_SKILL_HOOK = 'conversation.reference-proof.skill' as const;
 
@@ -41,6 +44,9 @@ export const CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK = 'conversation.referenc
 /** `conversation.reference-proof.browser`: `%browser:<key>`, provided by Browsers. */
 export const CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK = 'conversation.reference-proof.browser' as const;
 
+/** `conversation.reference-proof.attachment`: `%attachment:<id>/<name>`, provided by Conversation itself (it lists a ferret's stored files). */
+export const CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK = 'conversation.reference-proof.attachment' as const;
+
 /** `conversation.reference-proof.project`: `+handle`, provided by Projects. */
 export const CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK = 'conversation.reference-proof.project' as const;
 
@@ -49,7 +55,9 @@ export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
   [CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TASK_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_TOPIC_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_SKILL_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK]: isConversationReferenceProof,
 } as const;

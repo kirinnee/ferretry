@@ -10,6 +10,7 @@ import {
   WithAppHooks,
   ShellContext,
 } from '@ferretry/app/testing';
+import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { EventDef } from '@ferretry/kernel/contract';
 import { useContext } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
@@ -380,6 +381,29 @@ describe('the chat screen', () => {
     expect(client.callsTo(VIEW)[0]?.params).toEqual({ ferretId: 'shared' });
     expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('connected');
+  });
+
+  test('under an overlay its message box is out of reach but stays the SAME box, and comes back', async () => {
+    const client = daemon(() => '[10:11:12] assistant/message: The daemon answered.');
+    const draw = (covered: boolean) => (
+      <PageCoveredProvider value={covered}>
+        <ConversationClientProvider client={client}>
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
+        </ConversationClientProvider>
+      </PageCoveredProvider>
+    );
+    const view = await mount(draw(false));
+    views.push(view);
+    const box = () => view.container.querySelector<HTMLElement>('[data-session-input]');
+    await waitFor(() => box() !== null, 'the message box');
+    const before = box();
+    expect(before?.hasAttribute('inert')).toBe(false);
+    await view.render(draw(true));
+    expect(box()).toBe(before);
+    expect(before?.hasAttribute('inert')).toBe(true);
+    await view.render(draw(false));
+    expect(box()).toBe(before);
+    expect(before?.hasAttribute('inert')).toBe(false);
   });
 
   test('a QueueChanged wake-up for this ferret reads again at once; without waiting for the poll', async () => {

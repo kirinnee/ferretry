@@ -5,6 +5,7 @@ import type { HarnessKey, LoginKindKey, RunnerKey } from '../ids.ts';
 import type { HarnessHistorySource } from '../history.ts';
 import type { LaunchSpec } from './launch.ts';
 import type { AdoptedConversation, PortableConversation } from './portable-conversation.ts';
+import type { HarnessDirectSwitch } from './direct-switch.ts';
 import type { HarnessRuntimeSwitch, RuntimeSwitchPane } from './runtime-switch.ts';
 import type {
   HarnessScreenReader,
@@ -722,6 +723,8 @@ export interface Harness extends HarnessBackground {
    * is `422 runtime_control_unsupported`.
    */
   runtimeSwitch?(pane: RuntimeSwitchPane): HarnessRuntimeSwitch;
+  /** Additive (model in chat): how an agent with no pane is told a new model or effort while it runs; see {@link HarnessDirectSwitch}. */
+  readonly directSwitch?: HarnessDirectSwitch;
   readonly transcript: TranscriptReader;
   readonly usage: UsageReader;
   readonly dialogs?: DialogReader;

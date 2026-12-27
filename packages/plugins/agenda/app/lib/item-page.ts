@@ -31,6 +31,9 @@ const TabSchema = z.object({
 const PageSchema = z.object({
   type: z.enum(['todo', 'choice', 'form', 'long-form', 'got-it']),
   need: z.string().optional(),
+  basis: z.string().optional(),
+  around: z.string().optional(),
+  idea: z.literal(true).optional().catch(undefined),
   leftOut: z.array(z.string()).default([]),
   // Read tab by tab: a tab this app does not know is named, never dropped, and never refuses the page.
   tabs: z.array(z.unknown()).default([]),
@@ -56,6 +59,11 @@ export interface ItemPageView {
   readonly type: ItemType;
   /** The words of `need`, verbatim; absent when it is left out. */
   readonly need?: string | undefined;
+  /** What this is based on and what lies around it: absent when the ferret did not write them. */
+  readonly basis?: string | undefined;
+  readonly around?: string | undefined;
+  /** The ferret's own idea: the owner did not ask for it. */
+  readonly idea?: true | undefined;
   readonly leftOut: ReadonlySet<string>;
   readonly tabs: readonly ItemTab[];
   readonly steps: readonly { readonly id: string; readonly text: string; readonly detail?: string | undefined }[];
@@ -106,6 +114,9 @@ export const itemPageOf = (read: unknown): ItemPageView | undefined => {
   return {
     type: page.type,
     need: page.need,
+    basis: page.basis,
+    around: page.around,
+    idea: page.idea,
     leftOut: new Set(page.leftOut),
     tabs: page.tabs.flatMap(tab => tabOf(tab) ?? []),
     steps: page.steps ?? [],

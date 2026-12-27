@@ -8,16 +8,29 @@
   margin: 0;
   padding: var(--gap-md);
 }
-.fy-ferret-topics__back {
-  align-self: flex-start;
-  min-height: 2.75rem;
-  font-size: max(14px, var(--text-sm));
+/* The rows bring their own room: beside a chat there is none to waste. */
+.fy-ferret-topics__list {
+  gap: var(--gap-sm);
+  padding: 0 0 var(--gap-sm);
 }
-.fy-ferret-topics__back + .fy-topic {
-  padding-top: 0;
+.fy-ferret-topics__list > :not(.fy-topics) {
+  padding: var(--gap-sm) var(--gap-sm) 0;
 }
-.fy-ferret-topics
-  :is(.fy-topic__meta, .fy-topic__label, .fy-topic__muted, .kt-badge, .kt-btn, .fy-topics__summary, .fy-topics__meta) {
+.fy-ferret-topics__list .fy-topic__section {
+  padding: 0;
+}
+.fy-ferret-topics__list .fy-topic__section > .fy-topic__label {
+  padding: var(--gap-sm) var(--gap-sm) 0;
+}
+/* Beside a chat the first words of the topic stand close under the tab. */
+.fy-ferret-topics > .fy-topic-box > .fy-topic {
+  gap: var(--gap-xs);
+  padding-top: var(--gap-xs);
+}
+.fy-ferret-topics .fy-topic__head {
+  gap: 0;
+}
+.fy-ferret-topics :is(.fy-topic__meta, .fy-topic__label, .fy-topic__muted, .kt-badge, .kt-btn, .fy-topics__meta) {
   font-size: max(14px, var(--text-sm));
 }
 .fy-ferret-topics :is(.fy-topic__meta, .fy-topic__muted, .fy-topics__meta) {

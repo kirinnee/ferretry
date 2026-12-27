@@ -22,6 +22,7 @@ import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
 import { chatLineMode } from '../lib/chat-line-mode.ts';
 import { chipCount } from '../lib/chip-count.ts';
+import { boardOf } from '../lib/ask-answer.ts';
 import { groupAsks } from '../lib/group-asks.ts';
 import { useHarnessPromptCards } from '../shell.ts';
 
@@ -84,7 +85,41 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const cut = typeof list.next === 'string';
   const count = chipCount(groups, cut);
   const lead = count.shown[0];
+  // ONE press, not three (lizzette, 2026-12-26: "5.0 comes to 2 presses tonight"): when EXACTLY ONE item of this ferret needs the owner and nothing else
+  // stands in the list (the list is not cut short, no new answer waits to be read, nothing rests), a list of one row is needless: the press opens THAT
+  // item at once, over the chat like a press on its row. Two or more, a cut list or a new answer: the list, as before.
+  const only =
+    !cut && groups.length === 1 && groups[0]?.id === 'needs-you' && groups[0].rows.length === 1
+      ? groups[0].rows[0]
+      : undefined;
   const answers = count.parts.find(part => part.id === 'answers');
+  // ONE gentle movement when the number of items that need the owner (or whose answer is new) GROWS: only a rise from a number already KNOWN
+  // here (a list read and empty is 0, so the first item that arrives calls; a chat opened with 3 moves nothing, a reload, a reconnect or another
+  // chat starts from nothing), never a fall. The movement is taken away when it ends (and at the latest after a second, with reduced motion
+  // it never plays), so the button that comes back (an item opened and closed) does not play it again without a new item.
+  const waiting = groups
+    .filter(group => group.id === 'needs-you' || group.id === 'answers')
+    .reduce((sum, group) => sum + group.rows.length, 0);
+  const knownWaiting = read && !list.held && place !== null ? waiting : null;
+  const lastWaiting = useRef<number | null>(null);
+  const risen = useRef(0);
+  const [moving, setMoving] = useState<'a' | 'b' | null>(null);
+  useEffect(() => {
+    const before = lastWaiting.current;
+    lastWaiting.current = knownWaiting;
+    if (before !== null && knownWaiting !== null && knownWaiting > before) {
+      risen.current += 1;
+      setMoving(risen.current % 2 === 1 ? 'a' : 'b');
+    }
+  }, [knownWaiting]);
+  useEffect(() => {
+    if (moving === null) return undefined;
+    const done = setTimeout(() => setMoving(null), 1000);
+    return () => clearTimeout(done);
+  }, [moving]);
+  useEffect(() => {
+    if (!drawn) setMoving(null);
+  }, [drawn]);
   return (
     <>
       <span aria-hidden="true" data-dock-anchor="" hidden ref={anchor} />
@@ -113,17 +148,25 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
       {drawn && lead !== undefined
         ? createPortal(
             <button
-              aria-controls={open ? sheet : undefined}
-              aria-expanded={open}
-              aria-haspopup="dialog"
-              // Whole: with what rests, which the number does not draw.
-              aria-label={`Agenda, ${count.parts.map(part => part.text).join(', ')}`}
+              aria-controls={only === undefined && open ? sheet : undefined}
+              aria-expanded={only === undefined ? open : undefined}
+              aria-haspopup={only === undefined ? 'dialog' : undefined}
+              // Whole: with what rests, which the number does not draw; the one that opens an item says so.
+              aria-label={`Agenda, ${count.parts.map(part => part.text).join(', ')}${only === undefined ? '' : ', open it'}`}
               className="fy-agenda-number"
               data-agenda-line=""
+              // Two names for one movement, so a second rise replays it without drawing the button again (which would take its focus).
+              data-grew={moving ?? undefined}
+              onAnimationEnd={() => setMoving(null)}
               data-tone={count.tone}
               onClick={event => {
                 // Safari does not focus a pressed button; the list gives the focus back to whatever had it.
                 event.currentTarget.focus();
+                if (only !== undefined) {
+                  close();
+                  openAgenda({ daemon, ferret: boardOf(only), ask: only.id, alone: true });
+                  return;
+                }
                 setOpen(!open);
               }}
               type="button"

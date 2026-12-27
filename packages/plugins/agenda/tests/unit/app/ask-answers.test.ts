@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
 import { forgetKept, peekKept, putKept } from '../../../app/hooks/use-kept.ts';
-import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
+import { AgendaAnswers, TOO_OLD } from '../../../app/lib/ask-answers.ts';
 import { NOT_SURE } from '../../../app/lib/answer-words.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
@@ -89,6 +89,24 @@ describe('giving an answer', () => {
 });
 
 describe('a refusal', () => {
+  // An app is often newer than a computer: a 400 for the shape of an answer is said in plain words, only where newer fields can be the reason.
+  test.each([
+    [{ type: 'form', values: { bed: 'North' }, text: 'Mind the frost.' }, TOO_OLD],
+    [{ type: 'form', values: { bed: 'North' }, fromBefore: ['bed'] }, TOO_OLD],
+    [{ type: 'got-it', text: 'All three are done.' }, TOO_OLD],
+    [{ type: 'got-it' }, 'the request body is invalid'],
+    [{ type: 'form', values: { bed: 'North' } }, 'the request body is invalid'],
+    [{ type: 'words', text: 'Later.' }, 'the request body is invalid'],
+  ] as const)(
+    'says that the computer needs an update for %j only when it does not know its fields',
+    async (reply, message) => {
+      const t = await setup();
+      t.world.daemon.answer = { status: 400, code: 'invalid_request', message: 'the request body is invalid' };
+      const posted = await t.answers.reply(D, row(1), { etag: 'A1.v1' }, reply);
+      await expect(posted.outcome).rejects.toMatchObject({ status: 400, code: 'invalid_request', message });
+    },
+  );
+
   test('puts the ask back where it was with the daemon’s own words, and reads the lists again', async () => {
     const t = await setup();
     t.world.daemon.answer = { status: 409, code: 'refused', message: 'The ask changed.' };

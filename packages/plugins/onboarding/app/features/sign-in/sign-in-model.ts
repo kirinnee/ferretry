@@ -17,7 +17,7 @@
  *                    no Sign in is offered. An API key still is.
  *
  * Whether the page is needed and whether Next is held both follow from the rows: the page is passed over when nothing is left to
- * sign in, and Next is refused while any ticked tool has no login that works (Skip for now is the frame's and never asks).
+ * sign in, and Next is refused only while NO ticked tool has a login that works (Skip for now is the frame's and never asks).
  */
 import {
   HARNESS_SIGN_IN_SLOTS,
@@ -92,6 +92,8 @@ export interface SignInRow {
   readonly refusal?: string;
   /** The tool takes only a key, proxy or endpoint (the built-in Ferretry agent): the row never offers a subscription **Sign in**. */
   readonly keysOnly?: true;
+  /** The tool is not on this computer yet (its card installs it): its sign-in cannot wait, so the page's line never names it. */
+  readonly notHere?: true;
 }
 
 /** A login that is switched on: a switched-off one refuses every start, so it never counts. */
@@ -107,8 +109,8 @@ const drives = (login: LoginView, keys: readonly string[]): boolean => keys.some
 const readyWords = (login: LoginView, label: string): string => {
   if (login.store === 'environment') return 'Comes from environment variables';
   if (login.sharedWithTerminal) return `Using the ${label} sign-in from your terminal`;
-  const who = login.email ?? login.label;
-  return who === undefined ? 'Signed in' : `Signed in as ${who}`;
+  // Only the account the person knows (its address); the login's own id or label is Ferretry's, never shown here.
+  return login.email === undefined ? 'Signed in' : `Signed in as ${login.email}`;
 };
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
@@ -201,7 +203,10 @@ export function rowsOf(
   const builtin = shown.filter(isBuiltin);
   return shown.flatMap((tool, place) => {
     if (isMissingTool(tool)) return [missingRowOf(tool)];
-    if (!isBuiltin(tool)) return [rowOf(tool, list)];
+    if (!isBuiltin(tool)) {
+      const row = rowOf(tool, list);
+      return [tool.install?.found === true ? row : { ...row, notHere: true as const }];
+    }
     return shown.findIndex(isBuiltin) === place ? [builtinRowOf(builtin, list)] : [];
   });
 }
@@ -212,8 +217,14 @@ export const needsLogin = (row: SignInRow): boolean => row.state.kind !== 'ready
 /** Whether the page has nothing to ask: no ticked tool, or every one of them already works. */
 export const nothingToAsk = (rows: readonly SignInRow[]): boolean => !rows.some(needsLogin);
 
-/** A row that holds Next: a login Ferretry can read and that does not work. A machine sign-in cannot be read, so it never does. */
-export const blocksNext = (row: SignInRow): boolean => needsLogin(row) && row.state.kind !== 'machine';
+/** A row that COUNTS toward Next: a login Ferretry can read. A machine sign-in cannot be read, so it never counts (it never holds Next). */
+const counts = (row: SignInRow): boolean => row.state.kind !== 'machine';
+
+/** Next is DARK only while no ticked tool that counts has a login that works: one ready tool is enough, the others can be signed in later in Settings. */
+export const nextIsDark = (rows: readonly SignInRow[]): boolean => {
+  const counted = rows.filter(counts);
+  return counted.length > 0 && !counted.some(row => row.state.kind === 'ready');
+};
 
 /** Whether a row offers **Sign in** (a flow to open, or for a machine sign-in the command to run): a login that cannot be signed in here, or one being checked, does not. */
 export const offersSignIn = (row: SignInRow): boolean =>
@@ -229,13 +240,25 @@ export const commandWords = (command: string): string =>
 /** Whether a row offers **Use an API key**: every row that is not ready, except one still being checked. */
 export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-sign-in' || row.state.kind === 'fixed';
 
-/** The sentence Next refuses with while any ticked tool has no login that works. */
+/** What is said under the list: while Next is dark, what to sign in to ("Sign in to Claude Code and Codex."); once one tool is ready, that the open ones can wait ("Codex can be signed in later in Settings."). */
+export const missingLine = (rows: readonly SignInRow[]): string => {
+  if (nextIsDark(rows)) return holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
+  // Only a tool that is here and waits for its sign-in can wait: one not installed, or still being checked, is not said (the foot already says "later in Settings").
+  const open = rows.filter(
+    row => needsLogin(row) && row.notHere !== true && row.state.kind !== 'missing' && row.state.kind !== 'checking',
+  );
+  return open.length === 0 ? '' : `${namesOf(open)} can wait.`;
+};
+
+const namesOf = (held: readonly SignInRow[]): string => {
+  const names = held.map(row => row.label);
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+};
+
+/** The sentence Next refuses with while no ticked tool has a login that works. */
 export function holdWords(rows: readonly SignInRow[]): string {
-  const named = (held: readonly SignInRow[]): string => {
-    const names = held.map(row => row.label);
-    return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
-  };
-  const held = rows.filter(blocksNext);
+  const named = namesOf;
+  const held = rows.filter(row => needsLogin(row) && counts(row));
   const install = held.filter(row => row.state.kind === 'missing');
   const signIn = held.filter(row => row.state.kind !== 'missing');
   const said = [

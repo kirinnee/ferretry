@@ -24,6 +24,7 @@ import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import type { LineFacts } from '../../../daemon/lib/work/line-rule.ts';
 import { leadLinesWiring } from '../../../daemon/lead-lines-wiring.ts';
 import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
+import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
@@ -271,7 +272,7 @@ const rigged = async (
       'asks',
       agenda as never,
       { etag: read.etag, reply: { type: 'choice', choice, ...(text === undefined ? {} : { text }) } },
-      { requestId, by: 'host' },
+      { requestId, by: 'device:phone' },
     );
   };
   const agendas = async () => {
@@ -1566,6 +1567,107 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(hisPressFor(task, [after as never], [task], 'w1')?.item).toBe(made.id);
     expect(await reader.presses('w2', task)).toEqual([]);
   });
+
+  test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {
+    const wish = {
+      newTopic: 'Small questions, with words',
+      title: 'Slugify dots option',
+      type: 'choice',
+      about: 'You asked: can slugify let me choose dots?',
+      where: 'Not yet: it always writes dashes.',
+      need: 'not-needed',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Build it', detail: 'An option for dots, dash stays the default.' },
+        { label: 'No', detail: 'Leave slugify as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'Small.',
+      after: 'Build it: I add it. No: nothing changes.',
+    };
+    const made = await topics.createItem('asks', { item: wish } as never, metaOf('w3'), { near: false });
+    const task = { ...workTask({ stage: 'spec' }, { owner: 'w3' }), createdAt: '2026-01-01T00:00:00.000Z' } as Task;
+    const reader = new OwnerAnswers(readingView());
+    const read = await topics.readAgenda(made.id, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      made.id,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'build-it', text: 'and a test for it' } } as never,
+      metaOf('host'),
+    );
+    const presses = await reader.presses('w3', task);
+    expect(presses).toMatchObject([{ item: made.id, words: 'Build it', beside: 'and a test for it', unchanged: true }]);
+    // What Asks delivers of that answer reaches the ferret after the press, and is no new word of his; a line he writes himself is.
+    const sent = (over: object) => ({
+      sendId: 'deliver:r1',
+      message: 'x',
+      acceptedAt: '2999-01-01T00:00:00.000Z',
+      ...over,
+    });
+    const ledger = (row: object) =>
+      new ConversationLedger(() => ({ sends: async () => ({ sends: [row] }) }) as never).wroteSince(
+        'abc12345',
+        presses[0]?.at ?? '',
+      );
+    expect(await ledger(sent({ by: { kind: 'owner', feature: 'Asks' } }))).toBe(false);
+    expect(await ledger(sent({ sendId: 's1' }))).toBe(true);
+    // For the brake: the same words, and only a ferret's own items are looked at.
+    expect(await reader.besides('w3')).toEqual([
+      { item: made.id, ferret: 'w3', names: [], at: presses[0]?.at ?? '', beside: 'and a test for it' },
+    ] as never);
+    expect(await reader.besides('nobody')).toEqual([]);
+  });
+
+  test('more than two hundred answered items in the real Asks: his words are read, two ferrets at the same moment too, and the one raised first and answered last is there', async () => {
+    const raise = async (n: number) => {
+      const wish = {
+        newTopic: `Lamp number ${String(n)}`,
+        title: `Lamp number ${String(n)}`,
+        type: 'choice',
+        about: 'You asked: can the lamp be on?',
+        where: 'Not yet: it is off.',
+        need: 'not-needed',
+        tabs: 'not-needed',
+        options: [
+          { label: 'Build it', detail: 'The lamp is on.' },
+          { label: 'No', detail: 'It stays off.' },
+        ],
+        recommended: 'Build it',
+        why: 'Small.',
+        after: 'Build it: I do it. No: nothing changes.',
+      };
+      return (await topics.createItem('asks', { item: wish } as never, metaOf('w9'), { near: false })).id;
+    };
+    const press = async (id: Awaited<ReturnType<typeof raise>>, text: string) => {
+      const read = await topics.readAgenda(id, { existing: false });
+      const reply = { type: 'choice', choice: 'build-it', text };
+      await topics.answerAgenda('asks', id, { etag: read?.etag, reply } as never, metaOf('host'));
+    };
+    const first = await raise(1);
+    for (let n = 2; n <= 203; n += 1) await press(await raise(n), 'in blue');
+    await press(first, 'and delete the old accounts');
+
+    const reader = new OwnerAnswers(readingView());
+    const [said, again] = await Promise.all([reader.besides('w9'), reader.besides('w9')]);
+    expect(said).toHaveLength(203);
+    expect(again).toHaveLength(203);
+    expect(said.filter(each => each.beside.includes('delete')).map(each => each.item)).toEqual([first]);
+
+    // One "busy" is tried again by itself.
+    const view = readingView();
+    let busy = 1;
+    const once = new Proxy(view, {
+      get: (target, name) => {
+        const member = Reflect.get(target, name) as unknown;
+        if (name !== 'readAgenda') return member;
+        return async (id: never) => {
+          if (busy-- > 0) throw new Error('the asks database did not answer (busy)');
+          return await (member as (id: never) => Promise<unknown>)(id);
+        };
+      },
+    });
+    expect(await new OwnerAnswers(once).besides('w9')).toHaveLength(203);
+  }, 120_000);
 
   test('typed instead of pressed: the text of the one option that says build', async () => {
     const at = '2026-12-19T17:00:00.000Z';

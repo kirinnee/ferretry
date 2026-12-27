@@ -377,7 +377,11 @@ describe('the GitHub step body', () => {
     );
     await settled(mounted, c => c.querySelector('[data-github-connect]') !== null, 'the card');
     expect(mounted.container.querySelector('[data-github-accounts]')).toBeNull();
-    expect(button(mounted, 'Use this account').disabled).toBe(true);
+    // No account to link: the page draws no Use button, and Next is lit (never a dead page).
+    expect([...mounted.container.querySelectorAll('button')].some(b => b.textContent === 'Use this account')).toBe(
+      false,
+    );
+    expect(button(mounted, 'Next').disabled).toBe(false);
     connected = true;
     await press(must(mounted.container.querySelector('[data-fake-connect]'), 'the card'));
     await listed(mounted);
@@ -434,7 +438,11 @@ describe('the GitHub step body', () => {
     } as ProjectsClient;
     const { mounted } = await open({}, { client: asking });
     await settled(mounted, c => c.querySelector('[data-create-accounts-step-up]') !== null, 'the press');
-    expect(button(mounted, 'Use this account').disabled).toBe(true);
+    // No account to link: the page draws no Use button, and Next is lit (never a dead page).
+    expect([...mounted.container.querySelectorAll('button')].some(b => b.textContent === 'Use this account')).toBe(
+      false,
+    );
+    expect(button(mounted, 'Next').disabled).toBe(false);
     await press(button(mounted, 'Confirm it’s you to see this'));
     await listed(mounted);
     expect(mounted.container.querySelector('[data-create-accounts-step-up]')).toBeNull();
@@ -447,14 +455,19 @@ describe('the GitHub step body', () => {
     expect(must(mounted.container.querySelector('[data-create-accounts-error]'), 'it').textContent).toContain(
       'the vault is locked',
     );
-    expect(button(mounted, 'Use this account').disabled).toBe(true);
+    // No account to link: the page draws no Use button, and Next is lit (never a dead page).
+    expect([...mounted.container.querySelectorAll('button')].some(b => b.textContent === 'Use this account')).toBe(
+      false,
+    );
+    expect(button(mounted, 'Next').disabled).toBe(false);
     await mounted.unmount();
   });
 
-  it('is only Next for a project with no GitHub repos, and never links one', async () => {
+  it('with no GitHub repos says so, still draws the account area, and Next goes on without linking', async () => {
     const nexts: string[] = [];
     const { mounted, calls } = await open({}, { repos: [{ path: 'x' }], nexts });
-    expect(mounted.container.querySelector('[data-github="none"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-github-no-repos]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-github-connect], [data-github-accounts]')).not.toBeNull();
     await press(button(mounted, 'Next'));
     expect(nexts).toEqual(['next']);
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);

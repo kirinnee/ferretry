@@ -6,6 +6,7 @@
  */
 
 import { daemonOfClient, daemonTitle, useOptionalRouter, usePairedDaemons } from '@ferretry/app';
+import { createWorkModePanel } from './work-mode-panel.tsx';
 import { Loading, RouteLink, useLayoutMode, useNow } from '@ferretry/app/ui';
 import type {
   AppComponent,
@@ -272,6 +273,7 @@ export interface BoardSurfaces {
   };
   readonly panels: {
     readonly 'cards-of-ferret': AppComponent<PanelProps>;
+    readonly 'ferret-work-mode': AppComponent<PanelProps>;
     readonly 'card-progress': AppComponent<PanelProps>;
     readonly 'topic-tasks': AppComponent<PanelProps>;
     readonly 'topic-health': AppComponent<PanelProps>;
@@ -291,6 +293,7 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
     screens: { board: boardScreen(runtime, client), task: taskScreen(runtime), card: formerCardScreen(runtime) },
     panels: {
       'cards-of-ferret': tasksOfFerret(runtime),
+      'ferret-work-mode': createWorkModePanel(runtime),
       'card-progress': taskProgress(runtime),
       'topic-tasks': topicTasks(runtime),
       'topic-health': topicHealthLine(runtime),

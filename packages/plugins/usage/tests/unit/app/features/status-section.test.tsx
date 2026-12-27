@@ -1,0 +1,232 @@
+import type { Instant } from '@ferretry/std';
+import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { readAgoWords } from '@ferretry/app/ui';
+import { ensureDom, render, runAsync } from '@ferretry/app/testing';
+import type { LoginList, LoginView } from '@ferretry/plugin-logins/contract';
+import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { act, type ReactTestRenderer } from 'react-test-renderer';
+import manifest from '../../../../manifest.ts';
+import { StatusSection, type StatusSectionProps } from '../../../../app/features/status/status-section.tsx';
+import { daemonConnection } from '../support/shell.ts';
+
+/** Invented computers and logins only. */
+const NOW = Date.parse('2026-11-01T18:00:00.000Z');
+const DAY = 86_400_000;
+const connection = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'https://a.example.test', deviceId: 'a' });
+
+const HOUR = 3_600_000;
+const claude = (
+  id: string,
+  used: number,
+  extra: Partial<LoginView> = {},
+  readAt: number | undefined = undefined,
+): LoginView =>
+  sampleLogin(id, {
+    store: 'ferretry',
+    label: id,
+    usage: {
+      fiveHour: {},
+      weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() as Instant },
+      ...(readAt === undefined ? {} : { at: new Date(readAt).toISOString() as Instant }),
+    },
+    ...extra,
+  });
+const list = (...logins: LoginView[]): LoginList => ({ format: 1, machine: 'x', logins }) as LoginList;
+
+beforeAll(() => {
+  ensureDom();
+});
+
+const renderers: ReactTestRenderer[] = [];
+afterEach(() => {
+  act(() => {
+    for (const renderer of renderers) renderer.unmount();
+  });
+  renderers.length = 0;
+});
+const textOf = (node: unknown): string => {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(textOf).join(' ');
+  if (node !== null && typeof node === 'object' && 'children' in node)
+    return textOf((node as { children: unknown }).children);
+  return '';
+};
+const mount = async (request: StatusSectionProps['request'], checkLogin?: StatusSectionProps['checkLogin']) => {
+  const renderer = render(
+    <StatusSection
+      checkLogin={checkLogin ?? (async () => Promise.reject(new Error('no check here')))}
+      connection={connection}
+      now={() => new Date(NOW)}
+      request={request}
+      timeZone="UTC"
+    />,
+  );
+  renderers.push(renderer);
+  for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+  return textOf(renderer.toJSON());
+};
+
+describe('Status: what is left, over all logins', () => {
+  it('says it is reading before the first answer, and when the logins cannot be read', async () => {
+    const reading = await mount(() => new Promise(() => undefined));
+    expect(reading).toContain('Reading your logins');
+    const failed = await mount(async () => {
+      throw new Error('down');
+    });
+    expect(failed).toContain('Could not read your logins just now.');
+  });
+
+  it('draws the one total, a bar for each plan and a row for each login, named by its email', async () => {
+    const text = await mount(async () =>
+      list(
+        claude('ada', 60, { email: 'ada@studio.example' }),
+        // the wire refuses a harness Logins has no behaviour for, so this row skips the schema
+        { ...sampleLogin('agy', { store: 'host' }), harness: 'antigravity', harnesses: ['antigravity'] } as never,
+      ),
+    );
+    expect(text).toContain('40%');
+    expect(text).toContain('By plan');
+    expect(text).toContain('ada@studio.example');
+    expect(text).toContain('Antigravity');
+    expect(text).toContain('does not tell us');
+    expect(text).toContain('Not counted: 1 do not tell us');
+  });
+
+  it('names a login by its short name where the daemon sent no email', async () => {
+    const text = await mount(async () => list(claude('ada', 60)));
+    expect(text).toContain('Claude · ada');
+    expect(text).not.toContain('@');
+  });
+
+  it('says what refills next over every login, and the number after it', async () => {
+    const text = await mount(async () => list(claude('ada', 60)));
+    expect(text).toContain('Next refresh:');
+    expect(text).toContain('then 40% becomes 100%');
+    expect(text).toContain('Average of 1 login. Plans differ in size, so it is a guide.');
+  });
+
+  it('says "not known yet" when no login has a refresh time, never nothing', async () => {
+    const bare = sampleLogin('ada', {
+      store: 'ferretry',
+      label: 'ada',
+      usage: { fiveHour: {}, weekly: { usedPercent: 60 } },
+    });
+    const text = await mount(async () => list(bare));
+    expect(text).toContain('Next refresh: not known yet');
+    expect(text).not.toContain('nothing more to give back');
+  });
+
+  it('says "not known yet" for one login at 40% with no time beside a full one with a time, and "All full" when all are full', async () => {
+    const bare = (id: string, used: number) =>
+      sampleLogin(id, { store: 'ferretry', label: id, usage: { fiveHour: {}, weekly: { usedPercent: used } } });
+    const mixed = await mount(async () => list(bare('ada', 60), claude('bea', 0)));
+    expect(mixed).toContain('Next refresh: not known yet');
+    expect(mixed).not.toContain('nothing more to give back');
+    const full = await mount(async () => list(claude('ada', 0, {}, undefined)));
+    expect(full).toContain('All full, nothing to refresh.');
+  });
+
+  it('draws no "Check now" when nothing is waiting to be read, and one when something is', async () => {
+    const none = await mount(async () => list(claude('ada', 60)));
+    expect(none).not.toContain('Check now');
+    const waiting = await mount(async () => list(sampleLogin('main', { store: 'ferretry', label: 'main' })));
+    expect(waiting).toContain('Check now');
+    expect(waiting).toContain('Not known yet');
+  });
+});
+
+describe('the card keeps its order', () => {
+  it('number, bar, next refresh, average, then the read time and "Check now" in the last row', async () => {
+    const text = await mount(async () =>
+      list(claude('ada', 60, {}, NOW - 2 * 60_000), sampleLogin('main', { store: 'ferretry', label: 'main' })),
+    );
+    const at = (word: string) => text.indexOf(word);
+    expect(at('40%')).toBeGreaterThan(-1);
+    expect(at('40%')).toBeLessThan(at('Next refresh'));
+    expect(at('Next refresh')).toBeLessThan(at('Average of'));
+    expect(at('Average of')).toBeLessThan(at('Read 2 min ago'));
+    expect(at('Read 2 min ago')).toBeLessThan(at('Check now'));
+  });
+});
+
+describe('a number is never shown without its time', () => {
+  it('says when the numbers were read, in words', () => {
+    expect(readAgoWords(1000, 1000 + 20_000)).toBe('Read just now');
+    expect(readAgoWords(0, 2 * 60_000 + 5_000)).toBe('Read 2 min ago');
+    expect(readAgoWords(0, 59 * 60_000)).toBe('Read 59 min ago');
+    expect(readAgoWords(0, 3 * 3_600_000 + 60_000)).toBe('Read 3 h ago');
+    expect(readAgoWords(5_000, 1_000)).toBe('Read just now');
+  });
+
+  it('says the age of the OLDEST counted reading, never the moment the page asked', async () => {
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(NOW)}
+        request={async () => list(claude('ada', 60, {}, NOW - 5 * HOUR), claude('bo', 40, {}, NOW - 60_000))}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(textOf(renderer.toJSON())).toContain('Read 5 h ago');
+    expect(textOf(renderer.toJSON())).not.toContain('Read just now');
+  });
+
+  it('says no time at all where a counted reading has no known age, and days past a day', async () => {
+    const none = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(NOW)}
+        request={async () => list(claude('ada', 60), claude('bo', 40, {}, NOW - 60_000))}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(none);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(textOf(none.toJSON())).not.toContain('Read ');
+    expect(readAgoWords(0, 2 * 24 * HOUR + HOUR)).toBe('Read 2 days ago');
+    expect(readAgoWords(0, 25 * HOUR)).toBe('Read 1 day ago');
+  });
+
+  it('draws the time on the page, and reads again when the tab is shown again after a while', async () => {
+    let clock = NOW;
+    let reads = 0;
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(clock)}
+        request={async () => {
+          reads += 1;
+          return list(claude('ada', reads === 1 ? 60 : 20, {}, clock));
+        }}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(textOf(renderer.toJSON())).toContain('Read just now');
+    expect(textOf(renderer.toJSON())).toContain('40%');
+    clock += 10 * 60_000;
+    await runAsync(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(reads).toBe(2);
+    expect(textOf(renderer.toJSON())).toContain('80%');
+  });
+});
+
+describe('Status in the menu', () => {
+  it('is its own entry, just before Insights, and Insights keeps its address', () => {
+    const status = manifest.ui.screens.find(entry => entry.id === 'status');
+    const insights = manifest.ui.screens.find(entry => entry.id === 'insights');
+    expect(status).toMatchObject({ path: 'status', nav: { label: 'Status', icon: 'gauge' } });
+    expect(insights).toMatchObject({ path: 'insights', nav: { label: 'Insights' } });
+    expect(status?.nav?.order).toBeLessThan(insights?.nav?.order ?? 0);
+  });
+});

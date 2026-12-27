@@ -365,7 +365,7 @@ function StandInComposer({ working }: { readonly working: boolean }) {
   return (
     <form
       className="fy-composer"
-      data-composer-dock-layout="stacked"
+      data-composer-size="compact"
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={phone ? 'phone' : undefined}
       data-fake-composer=""

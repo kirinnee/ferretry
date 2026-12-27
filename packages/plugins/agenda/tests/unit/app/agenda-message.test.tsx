@@ -179,6 +179,35 @@ describe('the reply card', () => {
     expect([...root.querySelectorAll('.fy-agenda-msg-option')].map(each => each.textContent)).toEqual(['Large', 'Yes']);
   });
 
+  it('is ONE row: what, the title and the number, with no sent-text bar or copy key at rest', async () => {
+    const { root } = await draw(
+      deliveryText(
+        '^A2',
+        'Which colour for the teapot lid?',
+        { effect: 'choose', choice: 'Blue', text: 'Matches the spout.' },
+        'host',
+      ),
+    );
+    const row = root.querySelector('.fy-agenda-msg-row');
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('.fy-agenda-msg-option')?.textContent).toBe('Blue');
+    expect(row?.querySelector('.fy-agenda-msg-title')?.textContent).toBe('Which colour for the teapot lid?');
+    expect(row?.querySelector('.fy-agenda-msg-chip')?.textContent).toContain('A2');
+    expect(root.querySelector('.fy-agenda-msg-raw-bar')).toBeNull();
+    expect(root.querySelector('[data-onboarding-copy="Copy the sent text"]')).toBeNull();
+    expect(textOf(root, '.fy-agenda-msg-text')).toBe('Matches the spout.');
+  });
+
+  it('a press on the card opens what was sent with its copy key; a second press closes it', async () => {
+    const text = '^A6 Go with the blue one.';
+    const { root } = await draw(text);
+    await click(root, '.fy-agenda-msg-row');
+    expect(textOf(root, '.fy-agenda-msg-raw')).toBe(text);
+    expect(root.querySelector('[data-onboarding-copy="Copy the sent text"]')).not.toBeNull();
+    await click(root, '.fy-agenda-msg-row');
+    expect(root.querySelector('.fy-agenda-msg-raw')).toBeNull();
+  });
+
   it('keeps exactly what the ferret was sent one tap away', async () => {
     const text = '^A6 Go with the blue one.';
     const { root } = await draw(text);
@@ -203,6 +232,7 @@ describe('the reply card', () => {
       />,
       AGENDA_SCREENS as never,
     );
+    await click(mounted.container, { text: 'Show sent text' });
     await click(mounted.container, '[data-onboarding-copy="Copy the sent text"]');
     expect(wrote).toEqual([text]);
   });

@@ -21,6 +21,8 @@ export interface AgendaContextSession {
   readonly projectId?: string;
   /** `config.updatedAt`: the recency the owner's latest interactive session is picked by. */
   readonly updatedAt: string;
+  /** It works on its own (`auto`) and an agent or the daemon started it, never a person. A record that does not say who started it is not one. */
+  readonly background?: boolean;
   /** Whether the session still runs. Unknown reads as live. */
   readonly live?: boolean;
 }
@@ -108,6 +110,36 @@ export const TopicActivity = defineHook('topic.activity', {
 export interface TopicsLiveSource {
   readonly live: true;
 }
+
+/**
+ * Whether agenda mode is on for ONE ferret, asked of the Agenda plugin at each raise of a ferret. Off: that ferret's new item is refused and
+ * it says it in its chat. While no one answers (the plugin is off) nothing is refused.
+ */
+export interface AgendaModesSource {
+  on(ferret: string): Promise<boolean>;
+}
+
+export const AgendaModes = defineHook('agenda.modes', {
+  mode: 'provide',
+  key: z.literal('agenda'),
+  value: z.custom<AgendaModesSource>(),
+  takers: ['agenda'],
+});
+
+/**
+ * Whether topics are on for ONE ferret, asked of the Topics plugin at each topic a ferret makes. Off: its new topic is refused (also `newTopic` inside an
+ * item) and it says it in its chat. While no one answers (the plugin is off) nothing is refused.
+ */
+export interface TopicsModesSource {
+  on(ferret: string): Promise<boolean>;
+}
+
+export const TopicsModes = defineHook('topics.modes', {
+  mode: 'provide',
+  key: z.literal('topics'),
+  value: z.custom<TopicsModesSource>(),
+  takers: ['topics'],
+});
 
 export const TopicsLive = defineHook('topics.live', {
   mode: 'provide',

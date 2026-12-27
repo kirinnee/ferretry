@@ -15,7 +15,7 @@
  *   (`rowsTell`, the Inbox) is not told it a second time here.
  */
 
-import { Ellipsis } from 'lucide-react';
+import { Ban, Clock, Ellipsis, Link, Tag } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { readAgendaRound } from '../../lib/agenda-round.ts';
@@ -56,6 +56,12 @@ type Asking =
   | { readonly id: string; readonly kind: 'time' }
   | { readonly id: string; readonly kind: 'close'; readonly title: string; readonly version: number };
 
+/** A fitting sign for an entry of the menu (natalie's drawing: topic, clock, link, crossed circle) or none, never a ">". */
+const sign = (Icon: typeof Clock) => <Icon aria-hidden="true" size={17} />;
+
+/** The place of a sign, empty: an entry without one keeps its words where the others have theirs (natalie, 2026-12-27). */
+const blank = <span aria-hidden="true" style={{ display: 'inline-block', width: 17, height: 17 }} />;
+
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
@@ -73,8 +79,8 @@ export function useRowMenu({
   readonly onOpen: (row: AskRow) => void;
   /** The one-tap answer of a row, for a list whose rows do not carry it on their face. */
   readonly answerOf?: ((row: AskRow) => AskAnswer | undefined) | undefined;
-  /** The topic a row is on, for the menu's way to it ("Open topic: <name>"): the one place a topic is reached by a finger from the Inbox. */
-  readonly topicOf?: ((row: AskRow) => { readonly title: string; readonly open: () => void } | undefined) | undefined;
+  /** Opens the topic a row is on ("Open topic", the row says its name): the one place a topic is reached by a finger from the Inbox. */
+  readonly topicOf?: ((row: AskRow) => (() => void) | undefined) | undefined;
   /** The rows of this list say by themselves why the last answer to them was not taken. */
   readonly rowsTell?: boolean;
 }): { readonly doorOf: (row: AskRow) => RowMenuDoor | undefined; readonly menu: ReactNode } {
@@ -160,14 +166,17 @@ export function useRowMenu({
       return undefined;
     });
 
-  const itemsFor = (row: AskRow): readonly ContextMenuItem[] => {
+  const itemsFor = (row: AskRow): readonly ContextMenuItem[] => signed(menuItemsFor(row));
+  const signed = (items: readonly ContextMenuItem[]): readonly ContextMenuItem[] =>
+    items.map(item => (item.icon === undefined ? { ...item, icon: blank } : item));
+  const menuItemsFor = (row: AskRow): readonly ContextMenuItem[] => {
     const acts = rowActs(row);
     const answer = answerOf?.(row);
     const topic = topicOf?.(row);
     const link = (): string => new URL(links.ask(daemon, boardOf(row), row.id), window.location.origin).href;
     return [
       { key: 'open', label: 'Open', onSelect: () => onOpen(row) },
-      ...(topic === undefined ? [] : [{ key: 'topic', label: `Open topic: ${topic.title}`, onSelect: topic.open }]),
+      ...(topic === undefined ? [] : [{ key: 'topic', label: 'Open topic', icon: sign(Tag), onSelect: topic }]),
       ...(answer === undefined
         ? []
         : [
@@ -183,12 +192,14 @@ export function useRowMenu({
             ...LATER_CHOICES.map((choice, index) => ({
               key: choice.key,
               label: `Later: ${choice.label}`,
+              icon: sign(Clock),
               separatorBefore: index === 0,
               onSelect: () => void later(row, choice.at(new Date())),
             })),
             {
               key: 'own',
               label: 'Later: my own time…',
+              icon: sign(Clock),
               onSelect: () => {
                 say(row.id, undefined);
                 setAsking({ id: row.id, kind: 'time' });
@@ -203,7 +214,7 @@ export function useRowMenu({
         separatorBefore: true,
         onSelect: () => void copy(row, row.ref, `Copied ${row.ref}.`),
       },
-      { key: 'link', label: 'Copy link', onSelect: () => void copy(row, link(), 'Link copied.') },
+      { key: 'link', label: 'Copy link', icon: sign(Link), onSelect: () => void copy(row, link(), 'Link copied.') },
       ...(acts.putAway
         ? [
             {
@@ -223,6 +234,7 @@ export function useRowMenu({
             {
               key: 'not-needed',
               label: 'Not needed…',
+              icon: sign(Ban),
               separatorBefore: true,
               onSelect: () => void askToClose(row),
             },

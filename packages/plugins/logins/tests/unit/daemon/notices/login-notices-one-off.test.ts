@@ -82,7 +82,7 @@ describe('the "needs signing in again" request is a one-off request', () => {
     expect((await w.asks.find({ state: ['open'], limit: 50 })).rows).toHaveLength(1);
   });
 
-  it('closes the twin an older build made and keeps the request itself; a second start writes nothing', async () => {
+  it('leaves the twin an older build made (an ordinary item) and keeps the request itself; a second start writes nothing', async () => {
     const w = world();
     w.set([dead()]);
     await w.notices.reconcile();
@@ -90,7 +90,7 @@ describe('the "needs signing in again" request is a one-off request', () => {
     await w.twin(key);
     const before = await w.asks.show((await w.open(key))?.id as never);
     await w.notices.reconcile();
-    expect(await w.open(oneOffKey(key))).toBeUndefined();
+    expect(await w.open(oneOffKey(key))).toBeDefined();
     const after = await w.asks.show((await w.open(key))?.id as never);
     expect(after).toEqual(before);
     await w.notices.reconcile();

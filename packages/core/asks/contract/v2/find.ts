@@ -92,17 +92,23 @@ export const AskRowSchema = z.strictObject({
   harnessPromptKind: z.enum(['permission', 'dialog']).optional(),
   /** With `harnessPrompt`: the prompt's own id, the one the card's panel reports (`harnessPromptIdOfKey`); absent when the key names none. */
   harnessPromptId: z.string().max(200).optional(),
-  /** Present only on a Request (`own`) and on what was made beside one (`twin`): `requestMark`. Absent: an item or a notice. */
-  request: z.enum(['own', 'twin']).optional(),
+  /** Present only on a Request (`own`): `requestMark`. Absent: an item or a notice. */
+  request: z.literal('own').optional(),
   /** Present (`true`) on a Request the owner may put away himself (an ended login, a signed-out GitHub account): `canPutAway`. */
   putAway: z.literal(true).optional(),
-  /** With `request`: the short name a Request and its twins share (`withoutTwins`); absent when it was raised with no key. */
+  /** With `request`: a short name of the Request's key; absent when it was raised with no key. */
   requestKey: z
     .string()
     .regex(/^[0-9a-f]{16}$/u)
     .optional(),
   /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
   gotIt: z.enum(['first', 'again']).optional(),
+  /** Present (`true`) only on a notice that only tells: nothing to do and nothing to press (`toldFlag`). Absent: an open one waits for a Got it. */
+  told: z.literal(true).optional(),
+  /** Present only on an open notice: the version of its words, which a look or a press names, so new words are never taken for the old ones. */
+  version: z.number().int().positive().optional(),
+  /** Present only on an open notice a ferret raised, when its words are newer than `at`: since when they say what they say (it was finished, or reworded). */
+  saidAt: z.string().optional(),
   /** Present only on an ask that is over and was answered: who answered it, as {@link AskFull} says it (`host`, `device:<holder>`, or a ferret's id). A dismissal is no answer. */
   answeredBy: z.string().min(1).max(256).optional(),
 });

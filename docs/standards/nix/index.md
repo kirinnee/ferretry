@@ -72,21 +72,21 @@ is deliberately **not** used for it — see
 (`pre-commit-check`, `format`), `formatter`, `packages`, `apps`, and `devShells`.
 
 `packages.default` joins the `fy` CLI and `fyd` daemon, so
-`nix profile install github:kirinnee/ferretry` puts both commands on `PATH`. The named
+`nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry` puts both commands on `PATH`. These lines name the two features they need, so they also work on a Nix where they are switched off. The named
 `packages.fy` and `packages.fyd` outputs and matching apps are available for one-binary use.
 
 **The 5.0 preview has its own output, `packages.preview`** (with `fy-preview` and `fyd-preview`):
 the deployed preview installs with
 
 ```
-nix profile install github:kirinnee/ferretry/rebuild/preview#preview
+nix --extra-experimental-features "nix-command flakes" profile install "github:kirinnee/ferretry/rebuild/preview#preview"
 ```
 
 which builds the same binaries linked to the preview's hosted app instead of production's. As soon as this is merged
 (before the preview branch moves) the same output is reachable from the branch it merged into:
 
 ```
-nix profile install github:kirinnee/ferretry/rebuild/5.0-after#preview
+nix --extra-experimental-features "nix-command flakes" profile install "github:kirinnee/ferretry/rebuild/5.0-after#preview"
 ```
 
 A nix build is pure (no environment from the caller), so the test build cannot be a switch on `default`: `preview` is its own output.

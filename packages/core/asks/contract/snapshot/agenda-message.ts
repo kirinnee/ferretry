@@ -18,7 +18,6 @@ import { clipText } from '../v2/text.ts';
  * [needs more info ^A3 «ask»] <note>
  * [discuss ^A3 «title»] The owner wants to talk this through before answering: <note>. Reply in chat …
  * [re ^A5 «title», ^A7 «title»] <the owner's words>
- * (A heading written before the sigil change says `!A3`; it is still read, never written.)
  * ```
  *
  * A burst of board answers is delivered as one message: each form, in the order given, a blank line apart.

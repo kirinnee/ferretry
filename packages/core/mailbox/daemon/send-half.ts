@@ -44,6 +44,7 @@ import {
   type SendTurnStore,
   TERMINAL_SEND_STATUSES,
   sendPayload,
+  isFinal,
   sendRecordFor,
   sendRecordView,
 } from '../contract/index.ts';
@@ -58,6 +59,7 @@ import {
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { sendRefusal } from './lib/send-refusals.ts';
 import {
+  keepForNext,
   liveLeadTarget,
   passiveBlock,
   passiveSend,
@@ -81,6 +83,7 @@ import {
 } from '../contract/lib/send/harness-seam.ts';
 import { startupParkedPending } from './lib/delivery/service.ts';
 import { type DeliveredAttachment, deliveredFilename } from './lib/attachments-delivery.ts';
+import { inTheOrderGiven, splitLarge, withNamedFiles } from './lib/large-delivery.ts';
 import { harnessSendTerminal } from './send-terminal.ts';
 import { harnessFamily, hasClaudeChannel } from '../contract/index.ts';
 import { KeyedSerialExecutor } from '../contract/index.ts';
@@ -388,6 +391,13 @@ export function buildSendHalf(deps: SendHalfDeps) {
       resolveSender: sendRepository.resolveSender,
     },
     defaultSessionSendSettings.clientName,
+    // Told = the notice was typed to that ferret (its own row, or the combined turn that carried it), or waits in its queue.
+    async (id, noticeId) => {
+      const waiting = await queue.list(id);
+      const row = sendRecordFor(await ledger.list(id), waiting, noticeId);
+      if (row !== undefined) return row.withdrawn !== true && row.fate !== 'cancelled';
+      return waiting.some(message => message.id === noticeId && !isFinal(message.state));
+    },
   );
   const tracker = new SendTracker(
     {
@@ -423,6 +433,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
           kernel.log.info('send.failed', { ferret: recipient, sendId: record.sendId, sender, fate: record.fate });
           await failureNotifier.notify(sender, recipient, record);
         },
+        // The correction of that notice, when the message turns out to have arrived: only to a sender that was told.
+        arrived: async (sender, recipient, record) => await failureNotifier.arrived(sender, recipient, record),
       },
       // A send the tracker could not type for `stuckAlarmMs` is said LOUDLY, once: a warning in the daemon's log
       // naming the ferret, the send and the wait. Ids and numbers only, never the message or the screen. The row's
@@ -543,21 +555,18 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * could alias two ids) and the same file twice is one path. Answers
    * the paths and types the message then lists. A file that is not this ferret's, or cannot be handed over, refuses the
    * whole send (400 `invalid`) BEFORE anything is typed, because "see the screenshot" with no screenshot is the worse
-   * outcome. Nothing of the file but its path and type reaches the pane or the log.
+   * outcome. Nothing of the file but its path and type reaches the pane or the log. {@link deliverAttachments} adds the files only NAMED by a token (never a refusal).
    */
-  const deliverAttachments = async (
-    ferret: SessionId,
-    ids: readonly string[] | undefined,
-  ): Promise<readonly DeliveredAttachment[]> => {
-    const wanted = [...new Set(ids ?? [])];
+  const deliverIds = async (ferret: SessionId, wanted: readonly string[]): Promise<readonly DeliveredAttachment[]> => {
     if (wanted.length === 0) return [];
     const refuse = (why: string): never => {
       throw new SessionSendError('invalid', `an attached file could not be handed to the agent: ${why}`);
     };
     const source = deps.attachments;
     if (source === undefined) return refuse(NO_ATTACHMENTS);
+    const big = await splitLarge(source, ferrets, ferret, wanted);
     const files: { name: string; folder: string; contents: Uint8Array; mime: string }[] = [];
-    for (const id of wanted) {
+    for (const id of big.rest) {
       const found = await source.download(ferret, id).catch((error: unknown) => {
         return refuse(error instanceof Error ? error.message : 'it could not be read');
       });
@@ -573,8 +582,19 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const paths = await harness
       .deliverFiles(files.map(({ name, folder, contents }) => ({ name, folder, contents })))
       .catch(() => refuse('they could not be written'));
-    return files.map((file, at) => ({ path: paths[at] as string, mime: file.mime }));
+    return inTheOrderGiven(
+      wanted,
+      big,
+      files.map((file, at) => ({ path: paths[at] as string, mime: file.mime })),
+    );
   };
+  const deliverAttachments = async (ferret: SessionId, ids: readonly string[] | undefined, words?: string) =>
+    await withNamedFiles({
+      attached: [...new Set(ids ?? [])],
+      ...(words === undefined ? {} : { words }),
+      list: async () => (await deps.attachments?.list?.(ferret)) ?? [],
+      deliver: async wanted => await deliverIds(ferret, wanted),
+    });
   /**
    * THE TEXT THE AGENT READS (today's `payload()`): the message, trimmed, and — when a FERRET sent it — the protocol's
    * peer banner first, naming the sender and its label. A ferret reads only the message text, so attribution must live
@@ -707,7 +727,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     } finally {
       // Every transport finished (or refused), tracked or not: the tracker looks once soon, and again only for a send
       // that is still open (a ferret with nothing in flight costs one ledger read).
-      if (request.liveLead !== true) tracker.track(ferret);
+      if (request.liveLead !== true && request.withNext !== true) tracker.track(ferret);
     }
   };
   /**
@@ -936,8 +956,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     );
   };
   const typeLocked = async (ferret: SessionId, request: TypedSend, resume?: MailboxResume): Promise<SendResult> => {
-    // A ferret that has stopped has no pane to type into: only the owner's own send starts it (see {@link reviveLocked}).
     const first = await readTarget(ferret);
+    // Also for a stopped ferret: it types nothing, and a note from before the stop must find the newer one beside it.
+    if (request.withNext === true)
+      return await keepForNext(ledger, ferret, request.sendId, payloadOf(request.message), kernel.clock.now());
+    // A ferret that has stopped has no pane to type into: only the owner's own send starts it (see {@link reviveLocked}).
     if (resume !== undefined && TERMINAL_SEND_STATUSES.has(first.status))
       return { ferret, disposition: 'queued', sendId: request.sendId, fate: 'accepted', waitReason: 'stopped' };
     if (TERMINAL_SEND_STATUSES.has(first.status)) {
@@ -982,7 +1005,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       return await passiveSend(ledger, bound, ferret, request.sendId, payloadOf(request.message), kernel.clock.now());
     const words = resume?.words ?? (await typedText(ferret, request));
     // Pending passive notices follow the sender's own words as one daemon-authored block; the row keeps its words apart.
-    const carry = resume?.carry ?? passiveBlock(await ledger.list(ferret));
+    const carry = resume?.carry ?? passiveBlock(await ledger.list(ferret), words.text);
     const text = words.text + carry.block;
     const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
@@ -1387,7 +1410,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * typed by the deliverer on its turn. A daemon notice to an interactive chat keeps the direct path (R3).
    */
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
-    if (request.liveLead === true) return await typeMessage(ferret, request);
+    if (request.liveLead === true || request.withNext === true) return await typeMessage(ferret, request);
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
     // Every message but the owner's own new send never starts a stopped ferret: refused before anything is kept.
     if (stopped && !mayReviveFor(request, true)) throw await neverRevives(ferret, request);

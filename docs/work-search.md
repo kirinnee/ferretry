@@ -132,7 +132,7 @@ one number per task id, so no two ids ever share a row.
   objects, so it answers as it did before topics existed). `--kind topic` is by the row's real kind: an old item used as a topic host is an
   `agenda` hit and is found by `--topic`. A hit still says `ask`. `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
-  window) and the paging below are the other filters. `--topic A12` finds the topic itself AND every agenda written on it
+  window) and the paging below are the other filters. `topic=A12` (`--topic T12` in the command) finds the topic itself AND every agenda written on it
   (`ask_objects.topic_id`); `lead/A12` also names the ferret whose board holds the topic.
   A bare id also finds the topic's tasks whatever ferret's key they name it under (the board seeks them by the ask id alone, then walks their children); a qualified key finds only the tasks naming that key.
   **What is indexed of the two objects:** a topic's title, premise, context and **every tab** (title and body, from its document,

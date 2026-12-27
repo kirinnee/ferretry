@@ -68,7 +68,8 @@ import {
   loopChange,
   OWNER_WANTS_LOOP,
 } from './loop-decisions.ts';
-import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
+import { neverTinyBeside } from './never-small.ts';
+import { besideUnread, heldToTheFour, neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
@@ -127,7 +128,18 @@ export type WorkPorts = Pick<
   readonly loops?: LoopDecisions;
   /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
   readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
+  /** What the owner wrote beside a "Build it" that may be about this task (`besideWarning`), from `since` on. Absent: nobody looks. A read that fails throws. */
+  readonly beside?: (task: Task, since?: string) => Promise<string | undefined>;
 };
+
+/** The task with the owner's words beside their press: what `neverTiny` has to read as well. Words that cannot be read are left out: only a TINY task is held then ({@link WorkService}). */
+export const withBeside = async (
+  task: Task,
+  ports: Pick<WorkPorts, 'beside'>,
+): Promise<Task & { readonly beside?: string | undefined }> => ({
+  ...task,
+  beside: await ports.beside?.(task).catch(() => undefined),
+});
 
 /** The stages of a make task in which loop or no loop may still be decided: every one before built. */
 const LOOP_STAGES: readonly string[] = ['triage', 'discovery', 'spec', 'plans', 'work', 'stalled'];
@@ -213,7 +225,12 @@ export class WorkService {
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
-        const never = neverTinyRefusal(task, record, this.ports.loops?.asked() === true, request.title);
+        const never = neverTinyRefusal(
+          await this.withBesideOf(task, record),
+          record,
+          this.ports.loops?.asked() === true,
+          request.title,
+        );
         if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
@@ -330,6 +347,30 @@ export class WorkService {
     return done.response;
   }
 
+  /** {@link withBeside} for a ferret that calls the task tiny: words that cannot be read refuse it, for nobody can say that they ask for nothing big. */
+  private async withBesideOf(task: Task, record: TriageRecord, since?: string) {
+    if (record.size !== 'tiny' || !heldToTheFour(task, record)) return await withBeside(task, this.ports);
+    try {
+      return { ...task, beside: await this.ports.beside?.(task, since) };
+    } catch (error) {
+      throw new BoardError('blocked-by', besideUnread(task, error));
+    }
+  }
+
+  /**
+   * A tiny task that did not go to work at its triage goes there now, with no plan and no yes: what the owner wrote beside "Build it" SINCE
+   * that triage was never looked at, so it is looked at here, with the same sentence. Older words were judged with the triage.
+   */
+  private async requireStillTiny(task: Task): Promise<void> {
+    const { triage, spec, stage } = task.work;
+    // Only from triage: a task parked or stalled began already, and the triage this asks for is written at triage alone.
+    if (triage?.size !== 'tiny' || spec !== undefined || stage !== 'triage') return;
+    const read = await this.withBesideOf(task, triage, task.history.findLast(event => event.type === 'triaged')?.at);
+    if (neverTinyBeside(read.beside ?? '') === undefined) return;
+    const never = neverTinyRefusal(read, triage, this.ports.loops?.asked() === true);
+    if (never !== undefined) throw new BoardError('invalid', never);
+  }
+
   /**
    * What the triage's loop answer comes to: the decision to write, a refusal, or `undefined` when nothing is asked (no port, a task that is not
    * a make task, Loops off). A make task is triaged WITH the answer unless it already has one; the owner's word stands against a ferret's.
@@ -345,19 +386,20 @@ export class WorkService {
       if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
       return { ok: true, decision: prior, changed: false } as const;
     }
-    const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
+    const change = await this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     return change;
   }
 
   /** {@link loopChange} for `task`, and no ferret says no loop by itself for what is always reviewed. A run the breaker stopped is on the task itself; any other is known since the boot. */
-  private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
+  private async loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
     const rounds = this.ports.rounds;
     const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
     const ran = !known && rounds?.settling() === true ? 'not-known' : known;
     const who = caller.kind === 'owner' ? 'owner' : 'ferret';
     const its = who === 'ferret' && answer.answer === 'no' && answer.said === undefined && prior?.by !== 'owner';
-    const never = its && this.ports.loops?.asked() === true ? neverTinyNoLoop(task) : undefined;
+    const never =
+      its && this.ports.loops?.asked() === true ? neverTinyNoLoop(await withBeside(task, this.ports)) : undefined;
     if (never !== undefined) return { ok: false, words: never } as const;
     return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
@@ -394,7 +436,7 @@ export class WorkService {
         'invalid',
         'the board file of the loop answers cannot be read, so nothing is written: ask the owner to look at state/board/loops.json',
       );
-    const change = this.loopChanged(task, prior, answer, caller);
+    const change = await this.loopChanged(task, prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     if (change.changed) {
       const write = async (): Promise<void> => await loops.decide(id, change.decision);
@@ -532,6 +574,8 @@ export class WorkService {
         requestId === undefined ? undefined : `${requestId}.built`,
       );
     const onHisWord = await this.beforeMove?.(id, request, caller);
+    if (caller.kind === 'ferret' && request.stage === 'work' && onHisWord === undefined)
+      await this.requireStillTiny(standing);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>

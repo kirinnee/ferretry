@@ -191,3 +191,8 @@
 .fy-deck__bar-when {
   flex: none;
 }
+/* No banner while the deck is open (samantha, 2026-12-27): a 180 px notice above the deck left a 320 x 344 screen 34 px of the item's words, so its sticky head
+   was pushed 15 px out at the end of a pull. The owner answers here; the banner stays on the Inbox list. */
+.fy-places.fy-page-fill:has(> .fy-deck) > .fy-slot {
+  display: none;
+}

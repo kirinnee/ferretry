@@ -18,7 +18,7 @@ import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
 import type { QuestionsView } from './use-questions.ts';
 import { RequestAbout, RequestFolds } from '../requests/request-parts.tsx';
-import { whoAsks } from '../requests/requests-who.ts';
+import { callsignWords, whoAsks } from '../requests/requests-who.ts';
 import type { RequestRowsView } from '../requests/use-request-rows.ts';
 
 const CONFIRM_LINE = 'This machine asks for your passkey before it shows what is waiting on you.';
@@ -31,6 +31,10 @@ const TWO_LINES = {
 
 /** The tinted ground Requests stand on, as in the Agenda's Inbox. */
 const GROUND = {
+  // The Agenda's group: pulled out by its own padding and border so the rows inside stand on the page's lines.
+  marginInline: 'calc(-1 * (var(--gap-sm) + 1px))',
+  gap: 'var(--gap-sm)',
+  padding: 'var(--gap-sm)',
   background: 'color-mix(in srgb, var(--accent) 9%, transparent)',
   border: '1px solid color-mix(in srgb, var(--accent) 28%, transparent)',
 } as const;
@@ -69,12 +73,12 @@ function Sign({ kind }: { readonly kind: keyof typeof SIGN_PATHS }) {
     <svg
       aria-hidden="true"
       fill="none"
-      height="20"
+      height="18"
       stroke="currentColor"
       strokeLinejoin="round"
       strokeWidth="1.7"
       viewBox="0 0 24 24"
-      width="20"
+      width="18"
     >
       <path d={SIGN_PATHS[kind]} />
     </svg>
@@ -87,14 +91,18 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
   const ago = agoOf(entry.at, now);
   return (
     <li className="kt-panel min-w-0" data-request={entry.ask} data-request-kind={entry.kind} data-request-row="">
-      <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 pl-3 pr-2">
-        <span aria-hidden="true" className="inline-flex text-fg-soft">
+      <div
+        className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center"
+        style={{ gap: 'var(--gap-xs)', paddingInlineStart: 'var(--gap-md)' }}
+      >
+        <span aria-hidden="true" className="inline-flex" style={{ color: 'var(--accent)' }}>
           <Sign kind={entry.kind} />
         </span>
         <button
           aria-expanded={open}
           className="flex min-w-0 flex-col gap-0.5 border-0 bg-transparent py-2 text-left text-fg"
           onClick={() => setOpen(was => !was)}
+          style={{ paddingInlineStart: 'var(--gap-xs)' }}
           type="button"
         >
           <span className="break-words text-cell font-medium" style={TWO_LINES}>
@@ -110,6 +118,7 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
           data-request-open=""
           onClick={() => (entry.onCard === undefined ? setOpen(was => !was) : entry.onCard())}
           size="sm"
+          style={{ marginInlineEnd: 'calc(-1 * var(--gap-xs))' }}
           type="button"
         >
           {open && entry.onCard === undefined ? 'Close' : WORDS[entry.kind]}
@@ -314,7 +323,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         at: ask.item.waitingSince,
         kind: control.kind === 'reply' ? 'secret' : control.kind === 'permission' ? 'permission' : 'question',
         title: headingOf(ask.item),
-        who: ask.ferret.name,
+        who: callsignWords(ask.ferret.name),
         card: <AskCard answer={asks.answer} ask={ask} ferretLink={ferretLink(ask)} />,
         onCard: onCard(ask.item.id),
       };
@@ -338,7 +347,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
           <Loading kind="page" compact label="Reading what waits on you" />
         ) : null
       ) : (
-        <section aria-label="Requests" className="flex min-w-0 flex-col gap-2 rounded-panel p-2" style={GROUND}>
+        <section aria-label="Requests" className="flex min-w-0 flex-col rounded-panel" style={GROUND}>
           <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
             {entries.map(entry => (
               <Row entry={entry} key={entry.key} now={now} />

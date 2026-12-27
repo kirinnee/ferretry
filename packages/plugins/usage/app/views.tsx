@@ -4,10 +4,11 @@
  * three Settings tabs (`budgets`, `model-pricing`, `performance`). Each takes the daemon's client the shell built the
  * half with; none reaches a daemon any other way.
  */
-import { useOptionalRouter } from '@ferretry/app';
+import { useOptionalRouter, viewerZoneName } from '@ferretry/app';
 import type { ComposerAccount } from '@ferretry/plugin-conversation/contract';
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactNode, useMemo } from 'react';
 import { GlobalAnalyticsPage } from './features/analytics/global-analytics-page.tsx';
+import { checkLoginOn, fetchLogins, StatusSection } from './features/status/status-section.tsx';
 import { SessionAnalyticsSurface } from './features/analytics/session-analytics-surface.tsx';
 import { BudgetsSettings } from './features/settings/budgets-settings.tsx';
 import { PerformanceSettings } from './features/settings/performance-settings.tsx';
@@ -33,6 +34,30 @@ export function InsightsScreen({ client, view }: { readonly client: UsageClient;
     <InsightsFrame current="insights" daemonId={connection.daemonId} onNavigate={to => navigate(to)}>
       <GlobalAnalyticsPage connection={connection} client={client} view={view} onNavigate={to => navigate(to)} />
     </InsightsFrame>
+  );
+}
+
+/** `status`: what is LEFT on this computer's logins (Insights is what was used). */
+export function StatusScreen({ client }: { readonly client: UsageClient }) {
+  const connection = useDaemonConnection();
+  const request = useMemo(() => () => fetchLogins(client), [client]);
+  const check = useMemo(() => (_connection: unknown, loginId: string) => checkLoginOn(client, loginId), [client]);
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto px-4 pb-8 pt-3 sm:px-5" data-screen="status">
+      <div className="grid w-full max-w-[760px] grid-cols-[minmax(0,1fr)] content-start gap-4">
+        <div className="grid gap-1">
+          <h1 className="m-0 font-display text-xl font-semibold text-fg">Status</h1>
+          <p className="m-0 text-meta text-muted">What do you have left? Insights shows what you used.</p>
+        </div>
+        <StatusSection
+          checkLogin={check}
+          connection={connection}
+          now={() => new Date()}
+          request={request}
+          timeZone={viewerZoneName()}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -92,13 +117,17 @@ export function ComposerQuotaPanel({
 }) {
   const connection = useDaemonConnection();
   const slice = useUsage(store, connection);
-  // Not answered yet: no read has succeeded or failed. A failed read is an answer ("No usage data" is then true).
+  // Not answered yet: no read has succeeded or failed. A failed read is an answer ("no usage data" is then true).
   const pending = slice.feed === null && slice.status !== 'error';
   const quota =
     account === undefined
       ? null
       : store.quotaFor(connection.daemonId, { state: account.usage ?? {}, config: { agent: account.agent } });
-  return createElement(ComposerQuota, { quota, pending });
+  return createElement(ComposerQuota, {
+    quota,
+    pending,
+    ...(account?.agent === undefined ? {} : { login: account.agent }),
+  });
 }
 
 export function BudgetsTab({ client }: { readonly client: UsageClient }): ReactNode {

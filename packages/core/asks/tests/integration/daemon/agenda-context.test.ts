@@ -60,6 +60,26 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     expect(await subFerretRefusal(ctx.subFerrets, 'owner-ferret', 'raise agenda items')).toBeNull();
   });
 
+  test('look: background and running as Ferrets says; a ferret nobody knows is undefined, and one that cannot be read is a rejection', async () => {
+    const known: Record<string, object> = {
+      helper: { background: true, live: true },
+      ended: { background: true, live: false },
+      // A record that says neither: not in the background, and running, so nothing of it is refused or lost on a guess.
+      bare: {},
+    };
+    const { look } = bind({
+      ferrets: {
+        ...ferrets,
+        get: async id => (id in known ? ({ id, mode: 'auto', updatedAt: '1', ...known[id] } as never) : undefined),
+      },
+    });
+    expect(await look('helper')).toEqual({ background: true, live: true });
+    expect(await look('ended')).toEqual({ background: true, live: false });
+    expect(await look('bare')).toEqual({ background: false, live: true });
+    expect(await look('ghost')).toBeUndefined();
+    await expect(bind({}).look('helper')).rejects.toThrow('the ferrets cannot be read');
+  });
+
   test('a focus task comes from Board; with Board off a ferret has none', async () => {
     expect(await bind({ board }).focus.focusOf('lead')).toEqual({ id: 'F12' });
     expect(await bind({ board }).focus.focusOf('child')).toBeNull();

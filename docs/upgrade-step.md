@@ -128,8 +128,11 @@ covered). The hash is **computed**, never typed:
   from a contract list is in the hash exactly as it is in the file.
 - **`json` / `jsonl` with a zod `schema`:** sha-256 of the canonical JSON Schema of the reader's input side (`.strict()`, enums,
   literals, defaults, `format` fields). There is no kernel hash for a document, so this is the one hash the check defines. The
-  conversation `*.jsonl` files carry no `schema` on their defs (a schema there would change the reader), so the check hashes the
-  line schema `LINE_SCHEMAS` names for each.
+  conversation `*.jsonl` files, and every document whose reader parses in `daemon/`, carry no `schema` on their defs (a schema there
+  would change the read), so the check hashes the schema `LINE_SCHEMAS` names for each: the export the reader really parses with
+  (`file` + `name`). Where the reader walks an envelope by hand (`restarts.json`: `{ queued: [entry] }`), the entry says `wrap` and the
+  check puts the envelope together over the entry schema; `store-schemas-writers.test.ts` proves what the REAL writer writes passes it,
+  strictly. A name that no longer imports is a gap that says so, red when the base had hashed it.
 
 The check says:
 
@@ -155,12 +158,48 @@ The check says:
 3. **A store the check cannot hash is a recorded gap, never silence.** Its row has kind `uncovered` and the reason; a NEW such
    store is red until the row is committed on purpose, a hashed store that stops being hashable (a worker module no longer
    readable) is red, and so is one the base had hashed. `bun scripts/validate/store-schemas.ts --list` prints them. **Declared
-   gap:** a change to the shape of an `uncovered` file is not caught. Giving its def a zod `schema` (or exporting it) closes it.
+   gap:** a change to the shape of an `uncovered` file is not caught. Naming its reader's schema in `LINE_SCHEMAS` (or giving its def a
+   zod `schema`) closes it. Five declared files are gaps today because no code parses them as a document (`NO_DOCUMENT` in the check
+   holds each reason): `advertisement.json`, `limits-applied.json`, `moves/*.json`, browsers `data.json`, and `monitor-tick.json` (rewritten
+   at every tick, nothing kept). The day a reader appears, its row turns into a hashed one in the same change.
    `sqlite-cache` (dropped and rebuilt), `secret` and `opaque` files carry nothing an upgrade could keep and have no row.
 
 **Declared gap, document hash:** the hash is of the JSON Schema, so a `.refine()`, `.superRefine()`, `.transform()` or
 `z.custom()` is invisible to it: a change to only such a check does not move the hash. A step is still needed when it narrows what
 old files hold; the check cannot see that.
+
+**JSON columns.** A worker-db column that holds a JSON document (`body_json`, `request_json`, a task's `body`…) is a stored form too:
+the CREATE text says TEXT, the zod schema is what the document must be. `scripts/validate/stored-columns.ts` lists every one (`COLUMNS`),
+and each is a row of its own in the record (`<store id>#<table>.<column>`, kind `column`, the store's `format`).
+
+- **Which schema.** The one the READER parses with. Where the reader only casts (`JSON.parse(x) as T`), the one the WRITER checks the
+  document with, put together in the check from the program's own exports (`read: 'cast'`): `body_json` is the agenda document
+  (`whereWeAre`, `rounds`, `links`, the item `page`) or a topic's, `content_json` a version row of either kind. Nothing is invented for
+  the program, and `stored-columns.test.ts` proves that what the REAL writer writes passes it, strictly (no key left over).
+- **What is red.** The same rule as for a file: the record must equal the code (`config/stored-columns/<id>.json` holds the JSON Schema
+  itself and is written by `--write`), and a change is judged against the base's file.
+- **What covers a change.** A column has no step of its own: the kernel refuses a step with no `ADD COLUMN`, and a step only goes up from
+  the format just before, so a computer that skipped one update could not open its asks. So a change is covered when the check PROVES from
+  the old and the new schema that every old document is still right (`widerProblem`): a new property that is not required, a new member of
+  an enum or a union, a looser limit, a requirement dropped. The row then says `wider`. Or when the store's own `format` moves up by one with
+  an `upgrade` that has a `backfill` (`step <from>→<format>`). **Red:** a property gone or renamed, one that became required, a type
+  changed, an enum or union member gone, a tighter limit, a `default` changed, and every keyword the comparison does not know. On a column
+  the reader only casts, a new property with a `default` is red too: a cast fills no default. There is no word a person can write to say "it is fine".
+- **A new column, or a column named `*_json` that is parsed as JSON, must be named.** `stored-columns.test.ts` reads every worker-db
+  store's tables and goes red on a column that ends in `_json`, or that its package parses with `JSON.parse` / `json_extract` / `json_each` /
+  `json_valid`, and is neither in `COLUMNS` (with its schema, or a gap with its reason) nor in `NOT_JSON` (with the reason it is no document).
+  **Declared limit:** a column parsed through a helper the scan cannot see is not found.
+- **Gaps** (no schema on either side, each with its reason in `COLUMNS`): `ask_objects.answering`, `rounds.checkpoint`,
+  `round_outbox.built`, `round_judged.needs`. The kernel's standard tables (`requests`, `outbox`, `changes`) are the kernel's own format.
+  The Tail host's two files (`tails.sqlite`, `launches.sqlite`) are not worker-db stores; their JSON text columns are not covered.
+- **The other databases.** Only a worker-db store keeps data a person made, so only those are rows. Every other SQLite file in the
+  repo is a `sqlite-cache`, dropped and built again by the kernel on a format change from other files, so a changed form costs nothing
+  and none has a row: the ferrets session index (`index.sqlite`, from the session folders), the conversation index (two files, from the
+  transcripts), the registry search index (`find-index.sqlite`, from the lists), the usage analytics (`analytics.sqlite`, the next
+  ingestion pass writes it again from the session documents) and the terminals call meter (`calls`: built from the ferrets' tool records;
+  only its last 30 days are lost, nothing the owner wrote). The lineage store is worker-db and a row of its own; its columns hold no JSON,
+  which the guard checks. If one of these ever stops being a cache, its def stops saying `sqlite-cache` and the check goes red for it.
+- **Declared gap, as for a file:** a `.refine()`, `.superRefine()`, `.transform()` or `z.custom()` is invisible to a JSON Schema.
 
 Way forward only: old data read by new code. Nothing checks that an old release can read a newer file; the product does not
 support that. The two sqlite files the Tail host keeps (`tails.sqlite`, `launches.sqlite`) are declared in the check itself because

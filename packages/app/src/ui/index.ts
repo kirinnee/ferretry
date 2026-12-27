@@ -43,6 +43,7 @@ export * from './hooks/use-dialog-focus.ts';
 // Named, not `export *`: the lazy ferret shares these two hook files, and Bun (the visual scenes' builder, 1.4.4) then drops their set-up
 // behind a star export, so React is undefined in every page that uses them.
 export { useDocumentVisible, whenBackOnScreen } from './hooks/use-document-visible.ts';
+export { ENTER_PAUSE_MS, useEnterPause } from './hooks/use-enter-pause.ts';
 export * from './hooks/use-fine-pointer.ts';
 export * from './hooks/use-fullscreen.ts';
 export * from './hooks/use-input-modality.ts';
@@ -71,11 +72,11 @@ export * from './context-list.tsx';
 export * from './side-pane-search.tsx';
 export * from './hooks/use-settled-busy.ts';
 export * from './hooks/use-touch-affected.ts';
-export * from './hooks/use-together-check.ts';
 export * from './change-apply-panel.tsx';
 export * from './change-authority.ts';
 export * from './login-usage.tsx';
-export * from './quota-together.tsx';
+export * from './agent-row.tsx';
+export * from './status-view.tsx';
 export * from './metric-chart.tsx';
 export * from './dialog.tsx';
 export * from './model-select.tsx';
@@ -107,3 +108,18 @@ export * from './timeline-chart.tsx';
 export * from './fold.tsx';
 export * from './fold-model.ts';
 export { forgetFoldStores } from './fold-store.ts';
+export { useButtonSettle } from '../compose/use-press-settle.ts';
+export { type OpenedWindow, SignInLine, type SignInLineProps, type WindowOpener } from './sign-in-line.tsx';
+export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './one-code.tsx';
+export type { PasteKind } from './paste-judge.ts';
+export * from './install-rows.tsx';
+export * from './install-rows-model.ts';
+export { InTitleBar } from './in-title-bar.tsx';
+export {
+  SEGMENTS,
+  type SegmentId,
+  type SegmentSpec,
+  SegmentSign,
+  segmentById,
+  segmentOfPart,
+} from './segments.tsx';

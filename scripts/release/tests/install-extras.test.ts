@@ -34,15 +34,34 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.code).toBe(0);
   });
 
-  test('tmux missing too: it is the SAME one question, tmux first, and the install still stops if tmux stays missing', async () => {
+  test('FY_INSTALL_EXTRAS=1 with a missing tmux on a FIRST install: one question for the recommended ones, tmux is not in it', async () => {
     const result = await run({ stubs: { ...root, tmux: null }, answers: 'y\n', env: EXTRAS });
     expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
-    expect(result.out).toContain('Install tmux, git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
-    // when something NEEDED is missing too, the line says how to be asked for only that
+    expect(result.out).toContain('Install git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
+    expect(result.out).not.toContain('Install tmux');
+    expect(result.out).not.toContain('asks only for what is needed');
+  });
+
+  test('FY_INSTALL_YES=1 with FY_INSTALL_EXTRAS=1: it is the SAME one question, tmux first, and the line says how to be asked for only what is needed', async () => {
+    const result = await run({
+      stubs: { ...root, tmux: null, id: 'echo 1000', sudo: 'exit 0' },
+      env: { ...EXTRAS, FY_INSTALL_YES: '1' },
+    });
+    expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
+    expect(result.out).toContain(
+      'Install tmux, git, Google Chrome, a sign-in window (Xvfb and x11vnc) now? yes (FY_INSTALL_YES=1)',
+    );
     expect(result.out).toContain('FY_INSTALL_EXTRAS=0 asks only for what is needed (tmux).');
-    // and when only recommended ones are missing there is nothing "needed" to name
-    const onlyExtras = await run({ stubs: { ...root }, answers: 'n\n', env: EXTRAS });
-    expect(onlyExtras.out).not.toContain('asks only for what is needed');
+  });
+
+  test('the recommended ones are named and never installed unless FY_INSTALL_EXTRAS=1 was given (unset reads as 0)', async () => {
+    for (const extras of ['', '0']) {
+      const result = await run({ stubs: { ...root }, answers: 'y\n', env: { FY_INSTALL_EXTRAS: extras } });
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain('Install ');
+      expect(extrasLog(result.home)).toBe('');
+      expect(result.out).toContain('Still missing: git, Google Chrome.');
+    }
   });
 
   test('tmux missing too: the commands for the recommended ones stand on the screen BEFORE the first sudo asks for anything (tmux’s own included)', async () => {
@@ -64,7 +83,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     const result = await run({ stubs: { ...root }, answers: 'n\n', env: EXTRAS });
     expect(result.code).toBe(0);
     expect(extrasLog(result.home)).toBe('');
-    expect(result.out).toContain('Google Chrome is optional');
+    expect(result.out).toContain('Still missing: git, Google Chrome.');
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
   });
 
@@ -73,7 +92,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.code).toBe(0);
     expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
-    expect(result.out).toContain('Google Chrome is optional');
+    expect(result.out).toContain('Still missing: git, Google Chrome.');
   });
 
   test('a Nix computer: nothing is installed behind its configuration, only the line is said', async () => {
@@ -85,7 +104,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.code).toBe(0);
     expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
-    expect(result.out).toContain('nix profile install nixpkgs#git');
+    expect(result.out).toContain('Still missing: git');
   });
 
   test('what is already in ~/.nix-profile/bin or ~/.local/bin is there: nothing is asked for it', async () => {
@@ -214,5 +233,18 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     });
     expect(result.out).toContain('Install git, Google Chrome now?');
     expect(extrasLog(result.home)).toBe(scriptFor('brew', ['git', 'chrome']) ?? 'NO-SCRIPT');
+  });
+
+  test('another root install of these tools runs (the text says @@busy): the line says so plainly and that nothing was changed, never "done"', async () => {
+    const busy = ["echo '@@begin'", "echo '@@busy'", "echo '@@end'"].join('\n');
+    const result = await run({ stubs: { ...root, 'stub-sh': busy }, answers: 'y\n', env: EXTRAS });
+    expect(result.out).toContain(
+      'Another install of these tools is running on this computer, so nothing was changed. Try again in a few minutes.',
+    );
+    // from the press to the end: no check mark for any of these tools, no "did not install" for them either, and what is still missing is
+    // said again by the hints that follow (never "done")
+    for (const id of ['git', 'chrome', 'x11', 'fonts']) expect(result.out).not.toContain('✅ ' + id);
+    expect(result.out).not.toContain('did not install');
+    expect(result.out).not.toContain('installed what was missing');
   });
 });

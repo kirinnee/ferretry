@@ -211,6 +211,25 @@ describe('Markdown references', () => {
     should(opened).deepEqual(['A3']);
   });
 
+  test('should draw a proved topic with its mark and hand it to its own opener, at the topic’s address', () => {
+    const opened: AgendaId[] = [];
+    const tree = render(
+      <Markdown
+        onTopicOpen={id => opened.push(id as AgendaId)}
+        text="see #T12"
+        topicHref={id => `/d/d1/ferrets/zoe/chat?topic=${id}`}
+        topicReferenceResolver={id => id === 'A12'}
+      />,
+    );
+    const [link] = anchorsOf(tree.root);
+    should(link?.props.href).equal('/d/d1/ferrets/zoe/chat?topic=A12');
+    should(link?.findAll(each => each.props['data-topic-mark'] !== undefined).length).be.above(0);
+    link?.props.onClick(primaryClick());
+    should(opened).deepEqual(['A12']);
+    // Not a topic here, or topics are off (nobody proves it): the words stay words.
+    should(anchorsOf(render(<Markdown onTopicOpen={() => undefined} text="see #T12" />).root)).have.length(0);
+  });
+
   test('should hand a proved surface reference to its opener, carrying daemon and session', () => {
     // Arrange
     const opened: ResolvedSurfaceReference[] = [];

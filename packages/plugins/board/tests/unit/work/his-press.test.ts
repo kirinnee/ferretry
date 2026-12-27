@@ -2,11 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { type Task, workSpecOf } from '../../../contract/index.ts';
 import {
   agreesToBuild,
+  besideWarning,
   decidedOnTheWay,
   type HisPress,
   hisPressFor,
+  missingFrom,
   pressNote,
   pressReason,
+  type SaidBeside,
   saysBuild,
   takesHisPress,
 } from '../../../daemon/lib/work/his-press.ts';
@@ -360,6 +363,98 @@ describe('which press it is', () => {
     const used = other({ owner: 'f7', assignee: 'f7', history: line });
     expect(found([press({ names: ['F1'], unchanged: true })], [used])).toBeUndefined();
     expect(found([press({ item: 'A22' })], [used])).toBe('A22');
+  });
+});
+
+describe('what he wrote beside the press', () => {
+  const wish = [{ code: 'owner-idea' }];
+
+  test.each(['with dots too', 'Please also a test', '👍'])('is part of a small plan: %s', beside => {
+    expect(takesHisPress(task(), 1, wish, press({ beside }))).toBe(true);
+  });
+
+  test.each([
+    'and delete the old accounts',
+    'drop the old table',
+    'and clear the list',
+    'put it online',
+    'and put it live',
+    'put the shop live tonight',
+    'for 5 dollars a month',
+    'the login too',
+    'with dots\nand wipe the notes',
+  ])('makes it a plan he is asked about: %s', beside => {
+    expect(takesHisPress(task(), 1, wish, press({ beside }))).toBe(false);
+  });
+
+  test('has to stand in the plan, whole; marks, case and lines around it do not matter', () => {
+    const his = press({ beside: 'With dots too,\nand a test!' });
+    expect(missingFrom('## Decisions\n- **with dots** too, and a test (owner)\n', his)).toBeUndefined();
+    expect(missingFrom('- with dots too and a tester (owner)', his)).toContain(
+      'on ^A2 and wrote beside it: "With dots too, and a test!"',
+    );
+    expect(missingFrom('- with dots', his)).toContain('ask him on ^A2 and do not guess');
+    const long = missingFrom('', press({ beside: 'dots '.repeat(600) }));
+    expect(long).toContain('…" (all of it: `fy agenda show A2`). That is part of the order');
+    for (const none of [press(), press({ beside: '👍' })]) expect(missingFrom('', none)).toBeUndefined();
+  });
+
+  test('is said in the history and to the ferret, after whose yes it is; very long words are cut with a mark there', () => {
+    expect(pressNote(press({ beside: 'with dots,\n  and a test' }), ['a'])).toBe(
+      'the owner\'s yes to this plan: "Build it" on ^A2, so he is not asked a second time. He wrote beside it: "with dots, and a test". Decided on the way: a. What he pressed: An option for underscores, dash stays the default.',
+    );
+    expect(pressReason({ id: 'F1' as never }, press({ beside: 'with dots' })).text).toContain(
+      'the owner said "Build it" on ^A2 and wrote beside it: "with dots" (part of the order). Show him the plan there',
+    );
+    const long = pressNote(press({ beside: 'dots '.repeat(600) }), ['the date is short']);
+    expect(long).toContain('…". Decided on the way: the date is short');
+  });
+});
+
+describe('which words beside a press warn: in doubt they count', () => {
+  const said = (over: Partial<SaidBeside> = {}): SaidBeside => ({
+    ...{ item: 'A2', ferret: 'f1', names: [], at: at(18), beside: 'and delete the old accounts' },
+    ...over,
+  });
+  const warned = (each: readonly SaidBeside[], cards: readonly Task[] = [], since?: string) =>
+    besideWarning(task(), each, [task(), ...cards], since);
+  const took = (id: string) =>
+    other({
+      id: id as never,
+      history: [{ seq: 1, at: at(19), type: 'note', text: pressNote(press()) }] as never,
+    });
+
+  test('the case that was seen: the item names no task, and another task of the ferret is open. It is no yes, and the words still warn', () => {
+    expect(found([press({ beside: 'and delete the old accounts' })], [other()])).toBeUndefined();
+    expect(warned([said()], [other()])).toBe('and delete the old accounts');
+  });
+
+  test('two presses: the words of both, each a sentence of its own', () => {
+    expect(warned([said({ beside: 'in blue, please' }), said({ item: 'A3' })])).toBe(
+      'in blue, please\n- and delete the old accounts',
+    );
+  });
+
+  test('pressed before the task was made: they count, until that ferret made another task in between', () => {
+    const early = said({ at: at(10) });
+    expect(warned([early])).toBeDefined();
+    expect(warned([early], [other({ createdAt: at(12) })])).toBeUndefined();
+    expect(warned([early], [other({ createdAt: at(12), owner: 'x', assignee: 'f1' })])).toBeUndefined();
+    for (const makes of [{ createdAt: at(9) }, { createdAt: at(20) }, { createdAt: at(12), owner: 'x', assignee: 'x' }])
+      expect(warned([early], [other(makes)])).toBeDefined();
+  });
+
+  test('clearly about another task: its item names that one, or it was the yes to its plan', () => {
+    expect(warned([said({ names: ['F2'] })])).toBeUndefined();
+    expect(warned([said({ names: ['F2', 'F1'] })])).toBeDefined();
+    expect(warned([said()], [took('F2')])).toBeUndefined();
+    expect(warned([said({ item: 'A20' })], [took('F2')])).toBeDefined();
+  });
+
+  test('from an instant on: what he pressed before it was judged already', () => {
+    expect(warned([said()], [], at(19))).toBeUndefined();
+    expect(warned([said()], [], at(18))).toBeDefined();
+    expect(warned([])).toBeUndefined();
   });
 });
 

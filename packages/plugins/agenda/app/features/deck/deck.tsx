@@ -288,12 +288,18 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     const now = shownNow.current;
     if (current === undefined || lockNow.current !== null || freshNow.current) return;
     if (now === null) return;
+    // Only for what the finger saw: the same item at the same version. Asked FIRST: a rewritten item has no Later while its notes are read again,
+    // and "Only Skip here" would then be the wrong reason.
+    if (held !== undefined && (held.id !== now.id || held.version !== now.version)) {
+      setNotice(CHANGED);
+      return;
+    }
     if (now.later === null) {
       setNotice(ONLY_SKIP);
       return;
     }
-    // Only for what the finger saw: the same item at the same version, and no version is no act.
-    if (held !== undefined && (held.id !== now.id || held.version !== now.version || now.version === '')) {
+    // No version is no act.
+    if (held !== undefined && now.version === '') {
       setNotice(CHANGED);
       return;
     }
@@ -395,7 +401,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   };
   return (
     <section
-      aria-label={`Sort quickly: ${place}`}
+      aria-label={`Answer quickly: ${place}`}
       className="fy-deck"
       data-deck=""
       data-place={place}
@@ -496,7 +502,6 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         </div>
       ) : (
         <SwipeCard
-          canRight={actions.right !== 'later' || canLater}
           capture={() =>
             shownNow.current === null || shownNow.current.version === ''
               ? null
@@ -505,7 +510,6 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           disabled={busy || fresh || !swipes}
           key={current}
           onCommit={act}
-          onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
           says={direction => sideOf(actions[direction])}
         >

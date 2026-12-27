@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
+import { CHANGED } from '../../../../app/features/deck/deck-words.ts';
 import {
   resetSortPreferencesStore,
   SORT_PREFERENCES_SLOT,
@@ -701,6 +702,43 @@ describe('the deck', () => {
       await key(root, 'ArrowRight');
       expect(root.querySelector('[data-deck-notice]')?.textContent).toBe('Only Skip here');
       expect(count(root)).toBe('1 of 2');
+      expect(posts(table)).toHaveLength(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it('let go of an item that was rewritten meanwhile says "This changed", also while its new notes are still being read', async () => {
+    const restore = touch();
+    try {
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      const at = (type: string, x: number) =>
+        interact(
+          () =>
+            void stage?.dispatchEvent(
+              Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                pointerType: 'touch',
+                pointerId: 1,
+                clientX: x,
+                clientY: 200,
+              }),
+            ),
+        );
+      await at('pointerdown', 200);
+      await at('pointermove', 700);
+      expect(root.querySelector('.fy-deck__pill')?.textContent).toBe('Later');
+      // The ferret rewrites it under the finger, and the notes of the new version do not come.
+      table.world.daemon.routes = { 'GET /v1/agenda/asks/:ask/:child': () => new Promise(() => undefined) };
+      table.world.daemon.asks['A1'] = choice(1, { version: 2 });
+      await interact(() => table.world.changed());
+      await spin();
+      expect(root.textContent).toContain('Reading the ferret’s notes');
+      await at('pointerup', 700);
+      await spin();
+      expect(root.querySelector('[data-deck-notice]')?.textContent).toBe(CHANGED);
+      expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
       expect(posts(table)).toHaveLength(0);
     } finally {
       restore();

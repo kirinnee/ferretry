@@ -21,3 +21,15 @@
     width: 100%;
   }
 }
+
+/* Settings › Updates on a computer older than the app (`updates-behind.tsx`): the command and its copy button, side by side. */
+.fy-updatesbehind__command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
+.fy-updatesbehind__command code {
+  overflow-wrap: anywhere;
+}

@@ -1,6 +1,6 @@
 /**
  * THE "SIGN IN" PAGE: shown only when a ticked tool has no login that works; Ready rows need nothing; Sign in opens THAT tool's own
- * flow; a login that comes from a token file or the environment offers no Sign in; Next is refused while a ticked tool has no login
+ * flow; a login that comes from a token file or the environment offers no Sign in; Next is refused while no ticked tool has a login
  * (Later is the shell's and never asks); the footer's Next is the one primary.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -87,10 +87,10 @@ interface Options {
 const opened: { row: string; way: string }[] = [];
 /** Whether the daemon drives Antigravity's sign-in (its plugin fills a panel): off, the page falls back to the terminal steps alone. */
 let drivenAgy = false;
-const flowOf: FlowOf = (row, way): ReactNode => {
+const flowOf: FlowOf = (row, way, _refresh, extra): ReactNode => {
   if (row.key === 'antigravity') return drivenAgy ? <div data-fake-driven="antigravity" /> : null;
   opened.push({ row: row.key, way });
-  return <div data-fake-flow={`${row.key}:${way}`} />;
+  return <div data-fake-flow={`${row.key}:${way}`}>{extra}</div>;
 };
 
 const subscribers = new Set<() => void>();
@@ -149,7 +149,7 @@ describe('when the page is shown', () => {
     expect(calls).toContain('ready');
     expect(calls).not.toContain('notNeeded');
     expect(row('claude-code')).toContain('Ready');
-    expect(row('codex')).toContain('Sign in');
+    expect(row('codex')).toContain('Codex');
   });
 
   it('draws no row for a tool that was not ticked', async () => {
@@ -168,69 +168,126 @@ describe('Ready rows', () => {
   });
 });
 
-describe('Sign in and Add key', () => {
-  it("opens THAT tool's own flow, and only on the press (nothing starts on its own)", async () => {
+describe('the open row is prepared (the button rule: nothing to press before the lines)', () => {
+  it("opens THAT tool's own sign-in as the page opens, once, and starts nothing for the other rows", async () => {
     await mountPage({ logins: () => loginList(ready('claude-code')) });
-    expect(opened).toEqual([]);
-    await press('sign-in');
-    expect(opened.at(-1)).toEqual({ row: 'codex', way: 'sign-in' });
+    expect(opened).toEqual([{ row: 'codex', way: 'sign-in' }]);
     expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
+    // The page draws no "Sign in" press of its own: the way to a key is the one quiet button.
+    expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')).toBeNull();
   });
 
-  it("Add key opens that tool's keys, not its sign-in", async () => {
+  it('"Use a key instead" opens that tool\'s keys, not its sign-in', async () => {
     await mountPage();
     await press('key');
     expect(opened.at(-1)).toEqual({ row: 'claude-code', way: 'key' });
+    expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')?.textContent).toBe('Sign in instead');
   });
 
-  it('a flow opened on one row never follows the selection on to the next row when the first is done', async () => {
+  it('the open row says only its name; the others are one low line: their name, and Ready where it is', async () => {
+    await mountPage({ logins: () => loginList(ready('claude-code')) });
+    expect(row('codex')).toBe('Codex');
+    expect(row('claude-code')).toContain('Ready');
+  });
+
+  it('a ready row names the account, never the login id', async () => {
+    const named = sampleLogin('claude-login', {
+      harness: 'claude-code',
+      harnesses: ['claude-code'],
+      email: 'anna@example.com',
+      sharedWithTerminal: false,
+    });
+    await mountPage({ logins: () => loginList(named) });
+    expect(row('claude-code')).toContain('Signed in as anna@example.com');
+    expect(row('claude-code')).not.toContain('claude-login');
+  });
+
+  it('a flow opened on one row never follows the selection on to the next row when the first is done; the next opens prepared, once', async () => {
     const { current } = await mountPage();
-    await press('sign-in');
-    expect(opened.at(-1)).toEqual({ row: 'claude-code', way: 'sign-in' });
+    expect(opened).toEqual([{ row: 'claude-code', way: 'sign-in' }]);
     opened.length = 0;
     current.read = () => loginList(ready('claude-code'));
     await interact(() => {
       for (const notify of subscribers) notify();
     });
     await settle();
-    // Codex is now the open row, with its two ways to choose from: nothing of it was started for the person.
-    expect(opened).toEqual([]);
-    expect(view?.container.querySelector('[data-fake-flow]')).toBeNull();
-    expect(view?.container.querySelectorAll('[data-sign-in-way]').length).toBe(2);
+    // Codex is now the open row and is prepared like the first (once per visit): nothing of Claude's is drawn again.
+    expect(opened.every(call => call.row === 'codex' && call.way === 'sign-in')).toBe(true);
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).toBeNull();
+    expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
   });
 
   it('choosing another row opens that row, never the previous flow', async () => {
     await mountPage();
-    await press('sign-in');
     await interact(() =>
       must(view?.container.querySelector<HTMLElement>('[data-choice="codex"] input'), 'codex').click(),
     );
-    expect(view?.container.querySelector('[data-fake-flow]')).toBeNull();
-    await press('sign-in');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).toBeNull();
     expect(opened.at(-1)).toEqual({ row: 'codex', way: 'sign-in' });
+  });
+
+  it('a row seen again in the same visit is not prepared a second time', async () => {
+    await mountPage();
+    const click = (key: string) =>
+      interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
+    await click('codex');
+    const count = opened.filter(call => call.row === 'claude-code').length;
+    await click('claude-code');
+    await click('codex');
+    await click('claude-code');
+    expect(opened.filter(call => call.row === 'claude-code').length).toBe(count);
+  });
+
+  it('more than three other tools stand behind one closed line, "N more"', async () => {
+    const others = ['a', 'b', 'c', 'd'].map(
+      key => ({ key: `tool-${key}`, label: `Tool ${key}`, install: { found: false } }) as HarnessView,
+    );
+    await mountPage({
+      tools: [CLAUDE, CODEX, ...others],
+      memory: { agentsOn: ['claude-code', 'codex', ...others.map(tool => tool.key)].join(',') },
+    });
+    const more = must(view?.container.querySelector<HTMLDetailsElement>('[data-sign-in-more]'), 'the N more line');
+    expect(more.querySelector('summary')?.textContent).toMatch(/^\d+ more$/);
+    expect(more.open).toBe(false);
   });
 });
 
 describe('a login that comes from a token file or the environment', () => {
-  it('says where it comes from and offers no Sign in; an API key is still offered', async () => {
+  it('says where it comes from and offers no Sign in; its keys open at once', async () => {
     await mountPage({ memory: { agentsOn: 'codex' }, logins: () => loginList(needs('codex', false)) });
     expect(row('codex')).toContain('This login comes from a token file.');
     expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')).toBeNull();
-    expect(view?.container.querySelector('[data-sign-in-way="key"]')).not.toBeNull();
+    expect(opened.at(-1)).toEqual({ row: 'codex', way: 'key' });
   });
 });
 
 describe('Next', () => {
+  it('is DARK (disabled) while a ticked tool has no login, and one short line near it says what is missing', async () => {
+    const { acts } = await mountPage();
+    const act = acts.findLast(spec => spec !== null);
+    expect(act?.label).toBe('Next');
+    expect(act?.disabled).toBe(true);
+    expect(view?.container.querySelector('[data-sign-in-missing]')?.textContent).toBe(
+      'Sign in to Claude Code and Codex.',
+    );
+  });
+
+  it("is the shell's own, lit, once every ticked tool has a login that works: the page hands nothing to the footer", async () => {
+    const { acts } = await mountPage({ logins: () => loginList(ready('claude-code'), ready('codex')) });
+    expect(acts.findLast(spec => spec !== null) ?? null).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-missing]')).toBeNull();
+  });
+
   it("is refused while a ticked tool has no login, with the tools named, and Later (the shell's) never asks", async () => {
     const { held } = await mountPage();
     expect(held.save).not.toBeNull();
     await expect(held.save?.()).rejects.toThrow('Sign in to Claude Code and Codex, or press Skip for now.');
   });
 
-  it('is released the moment every ticked tool has a login that works (the page stays: it was shown)', async () => {
-    const { held, calls, current } = await mountPage({ logins: () => loginList(ready('claude-code')) });
+  it('is lit the moment ONE ticked tool has a login that works: the other can be signed in later (the page stays: it was shown)', async () => {
+    const { held, calls, current, acts } = await mountPage();
     expect(held.save).not.toBeNull();
-    current.read = () => loginList(ready('claude-code'), ready('codex'));
+    current.read = () => loginList(ready('claude-code'));
     await interact(() => {
       for (const notify of subscribers) notify();
     });
@@ -238,7 +295,27 @@ describe('Next', () => {
     expect(held.save).toBeNull();
     expect(calls.at(-1)).toBe('commit:clear');
     expect(calls).not.toContain('notNeeded');
-    expect(row('codex')).toContain('Ready');
+    expect(acts.at(-1) ?? null).toBeNull();
+    expect(row('claude-code')).toContain('Ready');
+    expect(view?.container.querySelector('[data-sign-in-later]')?.textContent).toBe('Codex can wait.');
+    expect(view?.container.querySelector('[data-sign-in-missing]')).toBeNull();
+  });
+
+  it('one of two ready: Next is lit from the start, goes on when pressed, and nothing is made for the open one', async () => {
+    const { held, calls } = await mountPage({ logins: () => loginList(ready('claude-code')) });
+    expect(held.save).toBeNull();
+    expect(calls.filter(call => call !== 'ready' && !call.startsWith('commit'))).toEqual([]);
+    expect(row('codex')).not.toContain('Ready');
+  });
+
+  it('a Ready row nobody chose is marked for the green check, and is not announced as checked (aria checked stays the choice only)', async () => {
+    await mountPage({ logins: () => loginList(ready('claude-code')) });
+    expect(view?.container.querySelector('[data-ready-check]')).not.toBeNull();
+    const readyRow = view?.container.querySelector('[data-choice="claude-code"]');
+    expect(readyRow?.getAttribute('data-status')).toBe('ready');
+    expect(readyRow?.getAttribute('data-selected')).toBe('false');
+    expect(view?.container.querySelector<HTMLInputElement>('[data-choice="claude-code"] input')?.checked).toBe(false);
+    expect(view?.container.querySelector<HTMLInputElement>('[data-choice="codex"] input')?.checked).toBe(true);
   });
 
   it('is never held by a page that was passed over', async () => {
@@ -246,12 +323,12 @@ describe('Next', () => {
     expect(held.save).toBeNull();
   });
 
-  it('the page draws no button of its own that answers it: the only buttons are the two ways', async () => {
+  it('the page draws no button of its own that answers it: the only button is the quiet way to a key', async () => {
     await mountPage();
     const labels = [...(view?.container.querySelectorAll('button:not([role="radio"])') ?? [])].map(
       button => button.textContent,
     );
-    expect(labels).toEqual(['Sign in', 'Add key']);
+    expect(labels).toEqual(['Use a key instead']);
   });
 });
 
@@ -295,18 +372,17 @@ const AGY: HarnessView = {
 };
 
 describe('a tool that signs in through its own CLI on this machine', () => {
-  it('has a row with one button, Sign in; nothing is shown or started until the press', async () => {
-    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
-    expect(row('antigravity')).toContain('Ferretry stores nothing');
-    expect(row('antigravity')).toContain('Sign in');
+  it('has a row with no key button; the machine steps are shown as the row opens and no flow is started', async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
+    await settle();
+    expect(row('antigravity')).toBe('Antigravity');
     expect(view?.container.querySelector('[data-sign-in-way="key"]')).toBeNull();
-    expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-command]')).not.toBeNull();
     expect(opened).toEqual([]);
   });
 
-  it('on the press shows the short name with a Copy button, the steps and the phone note; no flow is opened', async () => {
+  it('as the row opens it shows the short name with a Copy button, the steps and the phone note; no flow is opened', async () => {
     await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
-    await press('sign-in');
     await settle();
     expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
     expect(view?.container.querySelector('[data-onboarding-copy]')).not.toBeNull();
@@ -324,7 +400,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
       commandOf: async () => PINNED,
       drivenAgy: true,
     });
-    await press('sign-in');
     await settle();
     const machine = must(view?.container.querySelector('[data-sign-in-machine]'), 'the machine sign-in');
     expect(machine.firstElementChild?.getAttribute('data-fake-driven')).toBe('antigravity');
@@ -337,7 +412,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 
   it("when Ferretry installed it, the path is only behind 'Show full command' and is the full command Copy puts on the clipboard", async () => {
     await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
-    await press('sign-in');
     await settle();
     const details = must(view?.container.querySelector('[data-sign-in-full]'), 'the disclosure');
     expect(details.querySelector('summary')?.textContent).toBe('Show full command');
@@ -353,7 +427,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 
   it('when the machine could not name a path, shows and copies the short name, and offers no full command', async () => {
     await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => undefined });
-    await press('sign-in');
     await settle();
     expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
     expect(view?.container.querySelector('[data-sign-in-full]')).toBeNull();
@@ -366,7 +439,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
       memory: { agentsOn: 'other-machine-tool' },
       commandOf: async () => undefined,
     });
-    await press('sign-in');
     await settle();
     expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
     expect(view?.container.textContent).toContain('by its own command');
@@ -375,7 +447,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   it('Check again reads the tools once more', async () => {
     const readCount = { tools: 0 };
     await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED, readCount });
-    await press('sign-in');
     await settle();
     const before = readCount.tools;
     await interact(() =>
@@ -409,12 +480,10 @@ describe('the built-in Ferretry row', () => {
   const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry Strict' };
   const memory = { agentsOn: 'ferretry-free,ferretry-strict' };
 
-  it('offers only an API key: no Sign in button, and the way it opens is the keys', async () => {
+  it('offers only an API key: no Sign in button, and its keys open as the row does', async () => {
     await mountPage({ tools: [FREE, STRICT], memory });
     expect(row('ferretry')).toContain('Ferretry Free and Strict');
     expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')).toBeNull();
-    expect(view?.container.querySelector('[data-sign-in-way="key"]')).not.toBeNull();
-    await press('key');
     expect(opened.at(-1)).toEqual({ row: 'ferretry', way: 'key' });
   });
 
@@ -512,7 +581,7 @@ describe('a missing tool whose card says it is here', () => {
           }}
           readLogins={async () => loginList()}
           subscribe={() => () => undefined}
-          flowOf={(row, _way, _onAct, check) => {
+          flowOf={(row, _way, check) => {
             if (row.state.kind === 'missing') refresh = check;
             return <div data-fake-flow={row.key} />;
           }}

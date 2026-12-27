@@ -76,7 +76,7 @@ describe('what is never tiny', () => {
     should(await stageOf(id)).equal('spec');
 
     // The item lies on the topic the Board gave the task.
-    const topic = (await workOf(id))?.topic?.id ?? '';
+    const topic = ((await workOf(id))?.topic?.id ?? '').replace(/^A/u, 'T');
     const list = await ran('owner', 'topic', 'items', topic);
     const ours = list.out.split('\n').filter(line => line.includes('Approve the plan'));
     expect(ours, list.out).toHaveLength(1);

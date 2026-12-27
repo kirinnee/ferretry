@@ -452,7 +452,7 @@ describe('DaemonUpdater — artifact binding', () => {
       should(h.report().message).containEql(
         kind === 'homebrew'
           ? 'brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@5 && fy daemon restart'
-          : 'nix profile rollback',
+          : 'nix --extra-experimental-features "nix-command flakes" profile rollback',
       );
     });
   }
@@ -485,7 +485,7 @@ describe('DaemonUpdater — major versions', () => {
     const stay = (message: string, _nix: string) => {
       if (kind === 'homebrew') should(message).containEql('brew install --cask kirinnee/ferretry/ferretry@5');
       else {
-        should(message).not.containEql('nix profile install');
+        should(message).not.containEql('profile install');
         should(message).not.containEql('To stay on');
       }
     };
@@ -847,7 +847,9 @@ describe('DaemonUpdater — nix profile', () => {
     h.packages.failures.add('nix-upgrade:ferretry');
     h.packages.nixProfileUpgrade = () => Promise.resolve({ code: 4, stdout: '', stderr: '' });
     await h.run();
-    should(h.report().message).equal('nix profile upgrade ferretry failed, and nothing changed: exit 4');
+    should(h.report().message).equal(
+      'nix --extra-experimental-features "nix-command flakes" profile upgrade ferretry failed, and nothing changed: exit 4',
+    );
   });
 
   it('upgrades a daemon that is not running without starting it', async () => {
@@ -1258,7 +1260,7 @@ describe('DaemonUpdater — which version it offers', () => {
     const h = harness('nix-profile', { latest: new FakeLatest(failed, tag('1.3.0')) });
     await h.run();
     should(h.report()).match({ outcome: 'failed' });
-    should(h.report().message).not.containEql('nix profile install');
+    should(h.report().message).not.containEql('profile install');
     should(h.report().message).containEql('Your daemon stays on 1.2.3.');
     should(h.host.trail).deepEqual([]);
     const none = harness('nix-profile', { latest: new FakeLatest(failed, failed) });
@@ -1289,7 +1291,7 @@ describe('DaemonUpdater — nix shell', () => {
     await h.run();
     should(h.host.trail).be.empty();
     should(h.report().message).match(
-      /temporary nix shell store path[\s\S]*nix profile install github:kirinnee\/ferretry[\s\S]*--switch-to-profile/u,
+      /temporary nix shell store path[\s\S]*profile install github:kirinnee\/ferretry[\s\S]*--switch-to-profile/u,
     );
     should(h.out.exitCode).equal(1);
   });
@@ -1472,7 +1474,7 @@ describe('DaemonUpdater — what it checks first', () => {
         await h.run();
         should(h.report().message).equal(`${SENTENCE} Your daemon stays on 1.2.3.`);
         should(h.report().message).not.containEql('could not learn');
-        should(h.report().message).not.containEql('nix profile install');
+        should(h.report().message).not.containEql('profile install');
         should(h.out.exitCode).equal(1);
       });
     }
