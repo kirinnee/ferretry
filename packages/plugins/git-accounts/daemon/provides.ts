@@ -1,5 +1,6 @@
 import type { GitAccountsApi } from '../contract/port.ts';
 import type { ProjectKeyService } from './features/project-keys/service.ts';
+import type { ReachService } from './features/reach/service.ts';
 import type { KeyAgents } from './lib/key-agents.ts';
 import type { GitAccountsService } from './lib/service.ts';
 
@@ -8,6 +9,7 @@ export function gitAccountsProvides(
   service: GitAccountsService,
   keyService: ProjectKeyService,
   agents: KeyAgents,
+  reach: ReachService,
 ): GitAccountsApi {
   return {
     list: () => service.list(),
@@ -19,5 +21,6 @@ export function gitAccountsProvides(
     recordKeys: (account, keys) => service.recordKeys(account, keys),
     agentSocket: (account, project) => keyService.agentSocket(account, project),
     knownHostsFile: () => agents.knownHostsFile(),
+    reach: repositories => reach.reach(repositories),
   };
 }
