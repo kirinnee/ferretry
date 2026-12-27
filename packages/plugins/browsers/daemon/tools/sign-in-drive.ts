@@ -51,11 +51,13 @@ export interface DriveTab {
 /**
  * One act on the tab by anyone but the Vault: the ferret's (`click` is a press; anything else that writes is `other`: a key,
  * a fill, a navigation, a script, an upload, a second tab it opened) or the owner's (they took the tab over). `label` is the
- * pressed button's accessible name, as the page says it: a claim, never trusted.
+ * pressed button's accessible name, as the page says it: a claim, never trusted. A press names its `selector` (the label is found in
+ * what the drive read before); an `other` that opened a page elsewhere names its `address`, and counts only when that is this run's site
+ * (the ferret's work in another tab stays free).
  */
 export type TabAct =
-  | { readonly by: 'ferret'; readonly what: 'click'; readonly label?: string }
-  | { readonly by: 'ferret'; readonly what: 'other' }
+  | { readonly by: 'ferret'; readonly what: 'click'; readonly selector?: string; readonly label?: string }
+  | { readonly by: 'ferret'; readonly what: 'other'; readonly address?: string }
   | { readonly by: 'owner' };
 
 export interface SignInDrivePorts {
@@ -68,8 +70,10 @@ export interface SignInDrivePorts {
   readonly ferretTab: boolean;
   /** The account names the reader marks on a chooser; none for a sign-in without a saved account. */
   readonly names: readonly string[];
-  /** Everything done to the tab by anyone but the Vault since the run began, in order; only ever grows. */
+  /** Everything done to the tab by anyone but the Vault since the run began, in order; only ever grows. A ferret's act counts from its START. */
   readonly acts: () => readonly TabAct[];
+  /** A ferret's act on this tab is still running: the landing waits for it. */
+  readonly busy?: () => boolean;
   /** The profile's login turn is still this run's. */
   readonly turn: () => boolean;
   readonly sleep: (ms: number) => Promise<void>;
@@ -144,7 +148,7 @@ type Look =
 
 /** What the drive remembers that changes how a page reads. */
 interface Context {
-  /** The look before this one was a step the Vault typed: a lone code box then is the next step of the same sign-in. */
+  /** A step was typed and the pages since were only presses or a person's step: a lone code box then is the next step of the same sign-in. */
   readonly prevWasStep: boolean;
 }
 const NOTHING_BEFORE: Context = { prevWasStep: false };
@@ -274,6 +278,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
   let prevWasStep = false;
   /** A person's step the machine asked for was just handed back: a password box after it is the site asking again. */
   let afterPerson = false;
+  /** The labels of the buttons seen on the pages read so far, by selector: a press names a selector, never its words. */
+  const buttonLabels = new Map<string, string>();
 
   const markNow = (): void => {
     seen = ports.acts().length;
@@ -290,6 +296,14 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
     const origin = originOf(look);
     let ferretWorked = false;
     for (const act of fresh) {
+      // A page the ferret opened on another site is its own work, not this tab's.
+      if (
+        act.by === 'ferret' &&
+        act.what === 'other' &&
+        act.address !== undefined &&
+        !sameSite(act.address, ports.began)
+      )
+        continue;
       if (act.by === 'ferret' && act.what === 'other') ferretWorked = true;
       if (!typedAny) continue;
       if (act.by === 'owner') spoiled ??= DRIVE_WORDS.ownerTook;
@@ -299,13 +313,18 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         if (!runOrigins.has(lastOrigin) || origin === undefined || !runOrigins.has(origin))
           spoiled ??= DRIVE_WORDS.tainted;
         pressedAfterTyped = true;
-        pressedLabel = act.label;
+        pressedLabel = act.label ?? (act.selector === undefined ? undefined : buttonLabels.get(act.selector));
       }
     }
     return ferretWorked;
   };
 
-  const read = async (): Promise<RecoverySnapshot | undefined> => await tab.read(ports.names).catch(() => undefined);
+  const read = async (): Promise<RecoverySnapshot | undefined> => {
+    const look = await tab.read(ports.names).catch(() => undefined);
+    for (const button of look?.facts.buttons ?? [])
+      if (buttonLabels.size < 200) buttonLabels.set(button.selector, button.label);
+    return look;
+  };
 
   /** After a typed step: wait until the page moves (a new document or address, or a changed shape), 20 seconds at most. */
   const untilChanged = async (before: RecoverySnapshot): Promise<void> => {
@@ -384,12 +403,15 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
     // (4) the address the run began for, the one it came from, or the same site
     const there = origin === ports.began || origin === ports.opener || sameSite(origin, ports.began);
     if (!moved || !there) return undefined;
+    // A ferret's act on this tab is still running: it may move the page, so nothing is judged until it is over.
+    if (ports.busy?.() === true) return undefined;
     // (3) two looks, and (5) nobody but the Vault acted, up to the second look
     const second = await settledClear(look);
     if (over) return 'done';
     if (second === 'not-clear') return undefined;
     absorb(second);
     if (spoiled !== undefined) return await end('unclear', { why: spoiled });
+    if (ports.busy?.() === true) return undefined;
     if (originOf(second) !== origin) return undefined;
     const detail: SignInEndDetail = {
       ...(pressedAfterTyped ? { pressed: pressedWords(pressedLabel) } : {}),
@@ -437,8 +459,9 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         changedAt = ports.nowMs();
       }
       const before: Context = { prevWasStep };
-      prevWasStep = false;
       const here = classify(look, before);
+      // A lone code box follows a typed step through presses and a person's step, but not through a page of the site itself.
+      if (here.kind === 'clear') prevWasStep = false;
       if (here.kind !== 'refused') lastOrigin = here.origin;
       // Only the pages a step was typed on, and the two the run began for, are this run's own addresses.
       if (here.kind === 'step') runOrigins.add(here.origin);
@@ -461,12 +484,13 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
           const quiet =
             ports.nowMs() - (look.document === baseline?.document ? Math.max(changedAt, typedAt) : changedAt);
           if (quiet < (look.document === baseline?.document ? AGAIN_AFTER_MS : SETTLED_MS)) {
-            prevWasStep = before.prevWasStep;
             await ports.sleep(POLL_MS);
             continue;
           }
         }
-        if (pressedAfterTyped) spoiled ??= DRIVE_WORDS.tainted;
+        // A press between the password and a code ("Text me a code") is the ferret's fair work; a password box AFTER one is not.
+        if (pressedAfterTyped && (here.step.kind === 'password' || here.step.kind === 'login'))
+          spoiled ??= DRIVE_WORDS.tainted;
         // A password box after a person's step the machine asked for is the site asking again: not certain.
         if (afterPerson && (here.step.kind === 'password' || here.step.kind === 'login'))
           spoiled ??= DRIVE_WORDS.notSure;
@@ -485,8 +509,11 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         // From this value on, only the Vault has acted: what was done before it does not count.
         baseline = { document: look.document, url: look.facts.url };
         typedAt = ports.nowMs();
-        pressedAfterTyped = false;
-        pressedLabel = undefined;
+        // The press stays named while a code follows; a password typed after it is a new beginning.
+        if (here.step.kind === 'password' || here.step.kind === 'login') {
+          pressedAfterTyped = false;
+          pressedLabel = undefined;
+        }
         clearSince = undefined;
         markNow();
         await untilChanged(look);
@@ -528,7 +555,14 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       }
       phoneSince = undefined;
 
-      if (here.kind === 'person') {
+      // The machine's own window has no ferret to give a press page to: before a value it is not a sign-in page the machine can start on;
+      // after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is not lost.
+      const machinePress = here.kind === 'press' && !ports.ferretTab;
+      if (machinePress && !typedAny) {
+        await end('stopped', { why: DRIVE_WORDS.notAStep });
+        return;
+      }
+      if (here.kind === 'person' || machinePress) {
         personCalls += 1;
         if (personCalls > PERSON_MAX) {
           await end('unclear', { why: DRIVE_WORDS.notSure });
@@ -554,10 +588,6 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       }
 
       // here.kind === 'press': a chooser, an error, "Continue with ...", "Stay signed in?": the ferret's to look at or press.
-      if (!ports.ferretTab) {
-        await end(typedAny ? 'unclear' : 'stopped', { why: typedAny ? DRIVE_WORDS.notSure : DRIVE_WORDS.notAStep });
-        return;
-      }
       if (ferretHas) {
         if (ports.nowMs() - openSince > YOURS_WAIT_MS) {
           await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooLong });

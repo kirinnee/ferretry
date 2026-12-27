@@ -82,7 +82,6 @@ type Page = { readonly origin: string; readonly path: string; readonly doc: stri
 export function snapshot(
   kind: 'username' | 'password' | 'login' | 'code' | 'home' | 'picker' | 'verify' | 'press' | 'consent',
   page: Partial<Page> & {
-    readonly hosts?: readonly string[] | 'unreadable';
     readonly passwordForm?: boolean;
     /** Whether the page has any sign-in evidence (a sign-in button, a password form, a chooser); default by kind. */
     readonly login?: boolean;
@@ -90,6 +89,8 @@ export function snapshot(
     readonly selector?: string;
     /** Words like "Sign in with a passkey" sit beside the boxes: the page reads `verify`, its boxes still read as this step. */
     readonly passkeyWords?: boolean;
+    /** The buttons the page shows: what a press names by its selector. */
+    readonly buttons?: readonly { readonly selector: string; readonly label: string }[];
   } = {},
 ): RecoverySnapshot {
   const origin = page.origin ?? LOGIN;
@@ -120,7 +121,7 @@ export function snapshot(
     host: new URL(origin).host,
     passwordForm: page.passwordForm ?? (kind === 'password' || kind === 'login'),
     fields,
-    buttons: [],
+    buttons: (page.buttons ?? []).map(button => ({ ...button, signIn: false, auth: false })),
     verify: kind === 'verify' || page.passkeyWords === true,
     login: page.login ?? (kind === 'press' || kind === 'username' || kind === 'password' || kind === 'login'),
     chooser: kind === 'picker',
@@ -132,7 +133,6 @@ export function snapshot(
     document: doc,
     names: [],
     top: origin,
-    ...(page.hosts === 'unreadable' ? {} : { hosts: page.hosts ?? [new URL(origin).host] }),
   };
 }
 
@@ -186,7 +186,7 @@ export interface DriveWorld {
 /** The drive's ports over fakes. `pages[0]` is where the run began. */
 export function driveWorld(
   pages: RecoverySnapshot[],
-  over: Partial<Pick<SignInDrivePorts, 'began' | 'opener' | 'ferretTab' | 'phone'>> = {},
+  over: Partial<Pick<SignInDrivePorts, 'began' | 'opener' | 'ferretTab' | 'phone' | 'busy'>> = {},
 ): DriveWorld {
   const run = new FakeRun();
   const tab = new FakeTab(pages);
@@ -211,6 +211,7 @@ export function driveWorld(
         sleep: clock.sleep,
         nowMs: clock.nowMs,
         ...(over.phone === undefined ? {} : { phone: over.phone }),
+        ...(over.busy === undefined ? {} : { busy: over.busy }),
       };
     },
   };

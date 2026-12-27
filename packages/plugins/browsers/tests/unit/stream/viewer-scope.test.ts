@@ -266,3 +266,47 @@ describe('the permission is asked again on a timer, for what raises no event', (
     should(timers).have.length(1);
   });
 });
+
+describe('a run that locks the page against the ferret acts', () => {
+  /** An act runner that refuses every `stream` act: a sign-in lock reads as a ferret on that page. */
+  const refusing = { act: async () => ({ ok: false as const, error: { refused: 'input_pending' } }) };
+
+  function viewerOf(delivery: Parameters<typeof heldViewerHost>[2]['delivery']) {
+    let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
+    const host = {
+      attachViewer: async (_session: string, onFrame: (frame: BrowserScreencastFrame) => void) => {
+        deliver = onFrame;
+        return { viewerId: 'v1', detach: () => undefined };
+      },
+    };
+    const viewer = heldViewerHost(refusing as never, host as never, { caller: 'admin', mayType: false, delivery });
+    const frames: unknown[] = [];
+    return {
+      frames,
+      attach: async () =>
+        await viewer.attachViewer(
+          'f1',
+          each => frames.push(each),
+          () => undefined,
+        ),
+      send: () => deliver?.(shot),
+    };
+  }
+
+  it('should still show a person the frame, and never ask the act runner for it', async () => {
+    const person = viewerOf(undefined);
+    await person.attach();
+    person.send();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(person.frames).eql([shot]);
+  });
+
+  it('should keep a ferret from the frame while the act runner refuses it', async () => {
+    const { scope } = scoped();
+    const agent = viewerOf(allOf([scopeDelivery(scope, 'f1')]));
+    await agent.attach();
+    agent.send();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(agent.frames).eql([]);
+  });
+});

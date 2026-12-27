@@ -48,17 +48,6 @@ describe('the drive of a sign-in run', () => {
     }
   });
 
-  it("should type into the page's own boxes though a frame from elsewhere sits on it (a captcha, a tag manager)", async () => {
-    const world = driveWorld([
-      snapshot('password', { doc: 'a', hosts: ['login.example.com', 'captcha.example.net'] }),
-      snapshot('home', { doc: 'b', hosts: ['login.example.com', 'captcha.example.net'] }),
-    ]);
-    walk(world);
-    await driveSignIn(world.ports);
-    should(kinds(world)).eql(['password']);
-    should(world.run.result).equal('worked');
-  });
-
   it('should call step again when the same step comes back, and never end as worked on it', async () => {
     const world = driveWorld([
       snapshot('password', { doc: 'a' }),
@@ -514,9 +503,10 @@ describe('the drive of a sign-in run', () => {
       snapshot('password', { doc: 'a' }),
       snapshot('verify', { doc: 'b' }),
       snapshot('password', { doc: 'c' }),
+      snapshot('home', { doc: 'd' }),
     ]);
     world.run.onStep = (_at, count) => {
-      world.tab.at = count === 1 ? 1 : 2;
+      world.tab.at = count === 1 ? 1 : 3;
       return 'typed';
     };
     world.tab.handOverWork = async () => {
@@ -526,5 +516,106 @@ describe('the drive of a sign-in run', () => {
     await driveSignIn(world.ports);
     should(world.run.persons).eql([{ kind: 'person' }]);
     should(world.run.result).equal('unclear');
+  });
+  it('should wait for an act of the ferret that is still running on the tab before it says the sign-in worked', async () => {
+    let running = true;
+    const world = driveWorld(flow('password', 'home'), { busy: () => running });
+    walk(world);
+    world.clock.onSleep = now => {
+      if (now >= 10_000) running = false;
+    };
+    await driveSignIn(world.ports);
+    should(world.run.result).equal('worked');
+    should(world.clock.t).be.aboveOrEqual(10_000);
+  });
+
+  it('should find the words of the button the ferret pressed from the selector it named, in what the page showed before', async () => {
+    const world = driveWorld([
+      snapshot('password', { doc: 'a' }),
+      snapshot('press', { doc: 'b', buttons: [{ selector: '#later', label: 'Not now' }] }),
+      snapshot('home', { doc: 'c' }),
+    ]);
+    walk(world);
+    world.tab.beforeRead = () => {
+      if (world.tab.at === 1 && world.run.yoursSaid.length === 1 && world.acts.length === 0) {
+        world.acts.push({ by: 'ferret', what: 'click', selector: '#later' });
+        world.tab.at = 2;
+      }
+    };
+    await driveSignIn(world.ports);
+    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Not now' } }]);
+  });
+
+  it('should not count a page the ferret opened on another site, and should count one on the same site', async () => {
+    const other = driveWorld(flow('password', 'home'));
+    walk(other);
+    other.tab.beforeRead = () => {
+      if (other.tab.at === 1 && other.acts.length === 0)
+        other.acts.push({ by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' });
+    };
+    await driveSignIn(other.ports);
+    should(other.run.result).equal('worked');
+    const same = driveWorld(flow('password', 'home'));
+    walk(same);
+    same.tab.beforeRead = () => {
+      if (same.tab.at === 1 && same.acts.length === 0)
+        same.acts.push({ by: 'ferret', what: 'other', address: 'https://app.example.com/inbox' });
+    };
+    await driveSignIn(same.ports);
+    should(same.run.result).equal('unclear');
+  });
+
+  it('should keep a press between the password and the code ("Text me a code") and name it when the code works', async () => {
+    const world = driveWorld([
+      snapshot('password', { doc: 'a' }),
+      snapshot('press', { doc: 'b', buttons: [{ selector: '#text', label: 'Text me a code' }] }),
+      snapshot('code', { doc: 'c' }),
+      snapshot('home', { doc: 'd' }),
+    ]);
+    world.run.onStep = (_at, count) => {
+      world.tab.at = count === 1 ? 1 : 3;
+      return 'typed';
+    };
+    world.tab.beforeRead = () => {
+      if (world.tab.at === 1 && world.run.yoursSaid.length === 1 && world.acts.length === 0) {
+        world.acts.push({ by: 'ferret', what: 'click', selector: '#text' });
+        world.tab.at = 2;
+      }
+    };
+    await driveSignIn(world.ports);
+    should(kinds(world)).eql(['password', 'code']);
+    should(world.run.ended).eql([{ how: 'worked', detail: { pressed: 'Text me a code' } }]);
+  });
+
+  it("should give a press page to the owner as a person's step after a value, in the machine's own window", async () => {
+    const world = driveWorld(flow('password', 'press', 'home'), { ferretTab: false });
+    walk(world);
+    world.tab.handOverWork = async () => {
+      world.tab.at = 2;
+      return 'answered';
+    };
+    await driveSignIn(world.ports);
+    should(world.run.persons).eql([{ kind: 'person' }]);
+    should(world.run.yoursSaid).eql([]);
+    should(world.run.result).equal('worked');
+  });
+
+  it('should read an approve-on-your-phone page with no number as a phone page too', async () => {
+    const world = driveWorld(
+      [snapshot('password', { doc: 'a' }), snapshot('verify', { doc: 'b' }), snapshot('home', { doc: 'c' })],
+      {
+        phone: async look => (look.facts.verify ? {} : undefined),
+      },
+    );
+    world.run.onStep = () => {
+      world.tab.at = 1;
+      return 'typed';
+    };
+    world.clock.onSleep = () => {
+      if (world.run.persons.length === 1 && world.tab.at === 1) world.tab.at = 2;
+    };
+    await driveSignIn(world.ports);
+    should(world.run.persons).eql([{ kind: 'phone' }]);
+    should(world.run.result).equal('worked');
   });
 });

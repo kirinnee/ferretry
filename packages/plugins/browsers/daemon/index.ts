@@ -56,6 +56,7 @@ import { changePageOf } from './tools/change-page.ts';
 import { machineChange, type MachineChangePorts, machineVerify } from './tools/machine-change.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
 import { SignInDoors, TabActs } from './tools/sign-in-doors.ts';
+import { signInReader } from './tools/sign-in-reader.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
@@ -589,13 +590,16 @@ export function buildBrowsers(
     tabOf: ({ ferret, page, identity }) =>
       new RecoveryPage(
         pages,
-        kernel.act,
+        signInReader,
         { sessionId: ferret, page, identity, from: '', origin: '' },
         tools.machineControl(ferret, page, pages.pageLifetime(page)),
       ),
     phone: async (ferret, page) => {
-      const number = (await target.adapter.pushNumber(ferret as FerretId, page))?.read.number?.value;
-      return number !== undefined && /^\d{1,3}$/u.test(number) ? { number } : undefined;
+      // A provider's "approve on your phone" view is a phone page with or without the number it shows (1 to 3 digits).
+      const read = (await target.adapter.pushNumber(ferret as FerretId, page))?.read;
+      if (read?.provider === undefined) return undefined;
+      const number = read.number?.value;
+      return number !== undefined && /^\d{1,3}$/u.test(number) ? { number } : {};
     },
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
     nowMs: () => kernel.clock.nowMs(),

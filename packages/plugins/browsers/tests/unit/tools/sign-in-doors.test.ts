@@ -222,3 +222,40 @@ describe('what is done to a tab while a run holds it', () => {
     should(DRIVE_WORDS.ownerTook).match(/owner took the tab over/);
   });
 });
+
+describe('an act that is still running on a tab', () => {
+  it('should be in flight from its start to its end, on this tab or on any the ferret has, and gone when taken back', () => {
+    const acts = new TabActs();
+    const busy = acts.busy('f1', 'p1', 'https://login.example.com');
+    should(busy()).equal(false);
+    const click = acts.begin('f1', 'p1', { by: 'ferret', what: 'click' });
+    should(busy()).equal(true);
+    click.end();
+    should(busy()).equal(false);
+    const open = acts.begin('f1', undefined, { by: 'ferret', what: 'other' });
+    should(busy()).equal(true);
+    open.cancel();
+    should(busy()).equal(false);
+    acts.begin('f1', 'p2', { by: 'ferret', what: 'other' });
+    acts.begin('f2', 'p1', { by: 'ferret', what: 'other' });
+    should(busy()).equal(false);
+  });
+
+  it('should not count a page the ferret opened on another site as running on this tab', () => {
+    const acts = new TabActs();
+    const busy = acts.busy('f1', 'p1', 'https://login.example.com');
+    acts.begin('f1', undefined, { by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' });
+    should(busy()).equal(false);
+    acts.begin('f1', undefined, { by: 'ferret', what: 'other', address: 'https://app.example.com/' });
+    should(busy()).equal(true);
+  });
+
+  it('should keep an act that began, ended or was taken back, in the order the run reads them', () => {
+    const acts = new TabActs();
+    const read = acts.since('f1', 'p1');
+    const first = acts.begin('f1', 'p1', { by: 'ferret', what: 'click', selector: '#a' });
+    acts.begin('f1', 'p1', { by: 'ferret', what: 'other' }).cancel();
+    first.end();
+    should(read()).eql([{ by: 'ferret', what: 'click', selector: '#a' }]);
+  });
+});

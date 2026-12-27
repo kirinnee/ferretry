@@ -52,6 +52,7 @@ import type { ResolvedSurface, ToolCaller } from './types.ts';
 import { maskedPageText } from '../masked-text.ts';
 import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
 import type { TabAct } from './sign-in-drive.ts';
+import { actOf, holdRefused } from './tab-act.ts';
 
 /**
  * THE BROWSER TOOLS: today's `AgentToolService`, its `browser.*` half, moved.
@@ -209,7 +210,10 @@ export interface BrowserToolPorts {
     landed(sessionId: string, keys: readonly string[]): Promise<void>;
   };
   /** What a ferret wrote to a tab, and a person's takeover of it: the evidence a sign-in run's "nobody but the Vault acted" is judged on. */
-  readonly tabActs?: { record(ferret: string, page: string | undefined, act: TabAct): void };
+  readonly tabActs?: {
+    record(ferret: string, page: string | undefined, act: TabAct): void;
+    begin(ferret: string, page: string | undefined, act: TabAct): { end(): void; cancel(): void };
+  };
   /** The tabs a sign-in run holds now: a refused call on one says so in the run's words. */
   readonly signInHolds?: { has(page: string): boolean };
 }
@@ -383,7 +387,14 @@ export class BrowserTools {
 
   private async callIn(caller: ToolCaller, call: BrowserToolCall): Promise<BrowserToolAnswer> {
     let note: { placed(page: ActedPage | undefined): void } | undefined;
-    const seen: { surface?: ResolvedSurface } = {};
+    const seen: { surface?: ResolvedSurface; start?: (surface: ResolvedSurface) => void } = {};
+    // A ferret's act on a page counts against a sign-in run from its START, also when it fails; only one the hold refused did not touch it.
+    let acting: { end(): void; cancel(): void } | undefined;
+    const begins = (page: string | undefined): void => {
+      if (caller.kind !== 'agent' || !actsOnPage(call) || acting !== undefined) return;
+      acting = this.ports.tabActs?.begin(caller.sessionId, page, actOf(call));
+    };
+    seen.start = surface => begins(surface.surface === 'browser' ? surface.id : undefined);
     try {
       // Every browser tool needs the Browsers switch, listing what is open included (today's `switchOf` maps every
       // `browser.*` tool to `'browser'`): a page's title and address are what the switch keeps from an agent.
@@ -403,19 +414,16 @@ export class BrowserTools {
       // ferret could have steered are not kept. Until the call ends it counts on every page (I100).
       if (caller.kind === 'agent' && actsOnPage(call))
         note = this.ports.pageActs?.acted(caller.sessionId, call.tool === 'browser.eval') ?? undefined;
+      // A page it opens is nobody's tab yet: it counts against every tab of this ferret that is on that site.
+      if (call.tool === 'browser.open') begins(undefined);
       // The page is known only once the call has run: dispatch resolves it.
       const answer = await this.dispatch(caller, call, seen);
-      // A write that went through counts against a sign-in run on that tab; a refused one touched nothing.
-      if (caller.kind === 'agent' && actsOnPage(call))
-        this.ports.tabActs?.record(
-          caller.sessionId,
-          call.tool === 'browser.open' || seen.surface?.surface !== 'browser' ? undefined : seen.surface.id,
-          call.tool === 'browser.click' ? { by: 'ferret', what: 'click' } : { by: 'ferret', what: 'other' },
-        );
       return await solveCheck(this.ports.captcha, caller, seen.surface, answer);
     } catch (error) {
+      if (holdRefused(error)) acting?.cancel();
       throw await this.withheld(caller, call, (await this.failure(error)) ?? error);
     } finally {
+      acting?.end();
       if (note !== undefined) note.placed(await this.actedPage(caller.sessionId, seen.surface));
     }
   }
@@ -796,7 +804,7 @@ export class BrowserTools {
   private async dispatch(
     caller: ToolCaller,
     call: BrowserToolCall,
-    seen: { surface?: ResolvedSurface } = {},
+    seen: { surface?: ResolvedSurface; start?: (surface: ResolvedSurface) => void } = {},
   ): Promise<BrowserToolAnswer> {
     const { sessionId } = caller;
     switch (call.tool) {
@@ -853,6 +861,7 @@ export class BrowserTools {
           await this.assertAgentMay(sessionId, surface);
           await this.assertSealedOpen(caller, call.tool, surface, undefined, call);
         }
+        seen.start?.(surface);
         const result = await this.onSurface(caller, call, surface);
         await this.drove(caller, call, surface);
         return result;

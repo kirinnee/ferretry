@@ -1,4 +1,5 @@
-import type { FerretId, VaultApi } from '@ferretry/core-vault/contract';
+import type { VaultApi } from '@ferretry/core-vault/contract';
+import type { FerretId } from '@ferretry/kernel/contract';
 import type { BrowserIdentityGuide, BrowserMachineSignInAnswer } from '../../contract/port.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts } from './machine-window.ts';
 import type { RecoverySnapshot } from './recovery-page.ts';
@@ -10,6 +11,7 @@ import {
   type SignInDrivePorts,
   type TabAct,
 } from './sign-in-drive.ts';
+import { sameSite } from './same-site.ts';
 
 /**
  * THE TWO DOORS INTO A SIGN-IN RUN (docs/input-requests.md, "A sign-in is one request"). Both end in the same drive
@@ -57,19 +59,55 @@ export interface SignInDoorDeps {
  * write with no page (a tab the ferret opened) counts against every tab of that ferret.
  */
 export class TabActs {
-  private readonly all: {
+  private all: {
     readonly n: number;
     readonly ferret: string;
     readonly page: string | undefined;
     readonly act: TabAct;
+    open: boolean;
   }[] = [];
   private next = 0;
   private static readonly MAX = 4_096;
 
   record(ferret: string, page: string | undefined, act: TabAct): void {
-    this.all.push({ n: this.next++, ferret, page, act });
+    this.begin(ferret, page, act).end();
+  }
+
+  /**
+   * A ferret's act counts from its START, also when it fails (a failed act may have moved the page), and it is "in flight" until
+   * `end`. Only an act the hold refused never touched the page: `cancel` takes it back.
+   */
+  begin(ferret: string, page: string | undefined, act: TabAct): { end(): void; cancel(): void } {
+    const entry = { n: this.next++, ferret, page, act, open: true };
+    this.all.push(entry);
     // A run only reads what came after it began; a long-lived daemon keeps the newest entries.
     if (this.all.length > TabActs.MAX) this.all.splice(0, this.all.length - TabActs.MAX);
+    return {
+      end: () => {
+        entry.open = false;
+      },
+      cancel: () => {
+        entry.open = false;
+        this.all = this.all.filter(each => each !== entry);
+      },
+    };
+  }
+
+  /** Whether an act of this ferret on this page (or on any, when it names none) is still running; one that opened another site is not. */
+  busy(ferret: string, page: string, began: string): () => boolean {
+    return () =>
+      this.all.some(
+        entry =>
+          entry.open &&
+          entry.ferret === ferret &&
+          (entry.page === undefined || entry.page === page) &&
+          !(
+            entry.act.by === 'ferret' &&
+            entry.act.what === 'other' &&
+            entry.act.address !== undefined &&
+            !sameSite(entry.act.address, began)
+          ),
+      );
   }
 
   /** What was done to this ferret's page from now on, read through the function this answers. */
@@ -274,6 +312,7 @@ export class SignInDoors {
         ferretTab: run.ferretTab,
         names: [],
         acts: this.deps.acts.since(run.ferret, run.page),
+        busy: this.deps.acts.busy(run.ferret, run.page, run.origin),
         turn: run.turn,
         sleep: this.deps.sleep,
         nowMs: this.deps.nowMs,

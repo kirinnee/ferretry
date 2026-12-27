@@ -12,8 +12,6 @@ export interface RecoverySnapshot {
   readonly names: readonly string[];
   /** The page's top-level origin as the browser said it in the same read (W1-15); absent when it could not say. */
   readonly top?: string;
-  /** The hosts of the top frame and every frame in it, as the browser said it in the same read; absent when it could not say (a sign-in run then types nothing). */
-  readonly hosts?: readonly string[];
 }
 export interface RecoveryControl {
   readonly lifetime: PageLifetime | undefined;
@@ -63,14 +61,12 @@ export class RecoveryPage {
       let document: string | undefined;
       let facts: BrowserLoginFacts | undefined;
       let top: string | undefined;
-      let hosts: readonly string[] | undefined;
       await this.browser.actOnPage(this.ask.sessionId, this.ask.page, { action: 'read' }, async page => {
         const after = await this.guard(page);
         document = await page.document();
         if (document === undefined) throw new Error('Sign-in recovery cannot verify the live document.');
         facts = await page.login?.(names);
         top = await page.origin?.();
-        hosts = await page.hosts?.();
         return async now => {
           await after?.(now);
           await this.live();
@@ -84,7 +80,6 @@ export class RecoveryPage {
           document,
           names,
           ...(top === undefined ? {} : { top }),
-          ...(hosts === undefined ? {} : { hosts }),
         };
       return { kind: 'content' };
     });
