@@ -31,8 +31,17 @@ export function SaidBefore({
   const body = useId();
   const list = useRef<HTMLDivElement>(null);
   // A press that opens the list on a phone would show nothing (the list opens below the buttons and the message box): the first answer comes into view.
+  // Only the page's own scrolling box moves: scrollIntoView would also move the boxes that must never scroll (the fixed shell, the column).
   useEffect(() => {
-    if (open) list.current?.firstElementChild?.scrollIntoView?.({ block: 'start' });
+    const first = open ? list.current?.firstElementChild : undefined;
+    if (first === undefined || first === null) return;
+    for (let node = first.parentElement; node !== null; node = node.parentElement) {
+      const overflow = getComputedStyle(node).overflowY;
+      if (overflow !== 'auto' && overflow !== 'scroll') continue;
+      const delta = first.getBoundingClientRect().top - node.getBoundingClientRect().top - 12;
+      if (delta > 0) node.scrollTop += delta;
+      return;
+    }
   }, [open]);
   if (earlier.length === 0) return null;
   return (

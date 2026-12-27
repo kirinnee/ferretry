@@ -87,7 +87,7 @@ describe('Said before', () => {
     };
     const toggle = root.querySelector('[data-said-before-toggle]') as HTMLButtonElement;
     expect(toggle.textContent).toBe('Said before, 3');
-    expect(scrolled, 'nothing scrolls while it is shut').toHaveLength(0);
+
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(root.querySelector('[data-said-before-list]')).toBeNull();
     toggle.click();
@@ -97,9 +97,8 @@ describe('Said before', () => {
       card => card.querySelector('[data-ask-given-line]')?.textContent,
     );
     expect(given).toEqual(['Not now', 'Not now', 'Merge it']);
-    // The press is seen to have done something: the first answer is scrolled into view.
-    expect(scrolled).toHaveLength(1);
-    expect(scrolled[0]?.getAttribute('data-ask-part')).toBe('yours');
+    // It never uses scrollIntoView: that also moves the boxes that must never scroll. The page's own scrolling box moves (the Chrome row reads it).
+    expect(scrolled, 'scrollIntoView is not used').toHaveLength(0);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 });
