@@ -278,11 +278,11 @@ describe('the real Git, through the reads the manifest declares', () => {
     expect((await w.read(join(w.project, 'src'), 'a.txt')).content).toBe('hello');
   });
 
-  test('an ignored file stays closed, and the reason is the rule Git matched', async () => {
+  test('an ignored file stays closed, and the reason says Git ignores it without a line of the ignore file', async () => {
     const w = await realGitWorld();
     await asRepository(w.project);
     const log = await w.read(w.project, 'run.log');
-    expect([log.ignored, log.content, log.rule]).toEqual([true, undefined, 'Git ignores it (.gitignore:1: *.log)']);
+    expect([log.ignored, log.content, log.rule]).toEqual([true, undefined, 'Git ignores it']);
     const inside = await w.read(w.project, 'build/NOTES.md');
     expect([inside.ignored, inside.content]).toEqual([true, undefined]);
   });

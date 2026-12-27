@@ -91,15 +91,14 @@ export const WORKTREE_GIT_READS = [
 
 /**
  * What the file reader asks Git before it serves ONE file on a read-only root: is this a repository, has it a commit, and does Git
- * ignore this name (and by which rule). The names travel on stdin, so no shape has an operand a caller could fill. Never added to a list
- * another plugin takes: `check-ignore -v` answers with the text of the matching ignore line.
+ * ignore this name. The names travel on stdin, so no shape has an operand a caller could fill. `check-ignore -v` is left out on purpose:
+ * it prints a line of the ignore file, which a repository's own settings may place anywhere; a refusal then says only that Git ignores it.
  */
 export const FILE_GIT_READS = shapes([
   ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix'],
   ['rev-parse', '--verify', '--quiet', 'HEAD'],
   ['check-ignore', '-z', '--stdin'],
   ['check-ignore', '-z', '--stdin', '--no-index'],
-  ['check-ignore', '-v', '-z', '--stdin'],
 ]);
 
 /** Source relocation reads only. bundle's destination is literally stdout; diff operands follow a literal --. */
