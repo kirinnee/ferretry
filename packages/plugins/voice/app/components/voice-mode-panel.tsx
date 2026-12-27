@@ -54,7 +54,7 @@ import { closeSentence, gaveUpSentence, refusalSentence, tooManyConnections } fr
 import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { RetryNote, type RetryWait } from './retry-note.tsx';
-import { SpeechInstallNotice } from './speech-install-offer.tsx';
+import { TalkNotices } from './talk-notices.tsx';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { LineOutcome, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
@@ -81,8 +81,7 @@ import { useCall, useCallName } from '../features/call/use-call.ts';
 import { CallViewAnchor } from '../features/call/call-view.tsx';
 import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
 import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
-import { ResumeFerretButton } from './resume-ferret-button.tsx';
-import { RetryTalkButton } from './retry-talk-button.tsx';
+import { speakerStart } from '../features/speaker-lock/lock-level.ts';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
 import { lateMs } from '../lib/voice-mode/playback-late.ts';
@@ -182,42 +181,14 @@ export function VoiceModeSlot({
   const startsItself = (): boolean => state.offer?.stale?.() !== true && call?.board.live() === undefined;
   return (
     <>
-      {state.notice !== null && state.offer !== undefined && client.call !== undefined ? (
-        <SpeechInstallNotice
-          client={{ call: client.call, socket: client.socket }}
-          offer={state.offer}
-          onDismiss={() => store.dismiss(ferretId)}
-          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here), unless they have moved on.
-          onReady={() => {
-            if (startsItself()) store.start(ferretId, state.offer?.machine ?? state.machine);
-          }}
-          startsItself={startsItself}
-          sentence={state.notice}
-        />
-      ) : state.notice === null ? null : (
-        <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
-          <span>{state.notice}</span>
-          {state.stopped === true && client.call !== undefined ? (
-            <ResumeFerretButton
-              client={{ call: client.call, socket: client.socket }}
-              createPlayer={createPlayer}
-              ferretId={ferretId}
-              store={store}
-            />
-          ) : null}
-          {state.retry === true && client.call !== undefined ? (
-            <RetryTalkButton
-              client={{ call: client.call, socket: client.socket }}
-              createPlayer={createPlayer}
-              ferretId={ferretId}
-              store={store}
-            />
-          ) : null}
-          <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
-            Dismiss
-          </button>
-        </p>
-      )}
+      <TalkNotices
+        board={board}
+        client={client}
+        createPlayer={createPlayer}
+        ferretId={ferretId}
+        startsItself={startsItself}
+        store={store}
+      />
       {state.active && callClient !== undefined ? (
         // The first Talk with the slow voice: ONE notice with ONE press for both parts (nothing is downloaded without it).
         <FastVoiceNotice client={callClient} />
@@ -662,7 +633,7 @@ export function VoiceModeSession({
         ferretId,
         session,
         style: voicePicks.current.pauseStyle,
-        speaker: voicePicks.current.lockToMyVoice ? 'on' : 'off',
+        ...speakerStart(voicePicks.current),
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
       mic,

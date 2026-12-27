@@ -7,7 +7,7 @@ import {
   AskDocumentSchema,
   MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
-import { documentYaml, readConfigText } from '@ferretry/std/yaml';
+import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
 import { type BriefFile, composeAddRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
 import { resolveCardFlag } from './card-flag.ts';
@@ -129,6 +129,8 @@ export class AsksController {
       throw new Error(
         `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
       );
+    const lost = lostWordsIn(written);
+    if (lost !== undefined) throw new Error(`${path}, ${lost}`);
     const parsed = AskDocumentSchema.safeParse(read.read.value);
     if (!parsed.success)
       throw new Error(

@@ -16,7 +16,15 @@ import { Fragment, type ReactNode, useId, useState } from 'react';
 import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
-import { PageTabs, PanelSlot, pagePanelId, pageTabId, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
+import {
+  PageTabs,
+  PanelSlot,
+  pagePanelId,
+  pageTabId,
+  TopicMark,
+  useSlotHasUsablePanels,
+  WorkProse,
+} from '../../../shell.ts';
 import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { ItemSections } from './item-sections.tsx';
@@ -238,7 +246,11 @@ export function ItemParts({
         onPick={setShown}
         tabs={[
           ...(onlyTabs ? [] : [{ key: NOW, title: 'Now' }]),
-          ...tabs.map(each => ({ key: each.id, title: titleOf(each, topicTabTitle) })),
+          ...tabs.map(each => ({
+            key: each.id,
+            title: titleOf(each, topicTabTitle),
+            ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
+          })),
         ]}
       />
       {/* One tab alone has no strip to be named by. */}

@@ -31,6 +31,7 @@ function world(harness = 'claude-code', available = true) {
   };
   const trace: string[] = [];
   const notices: Array<{ readonly sender: string; readonly sendId: string; readonly dedupeId?: string }> = [];
+  const corrections: typeof notices = [];
   const patches: SendSettlement[] = [];
   const ledger = {
     list: async () => [row],
@@ -55,6 +56,9 @@ function world(harness = 'claude-code', available = true) {
     notify: async (sender, _recipient, record, dedupeId) => {
       trace.push(`notice ${sender} ${record.sendId}`);
       notices.push({ sender, sendId: record.sendId, ...(dedupeId === undefined ? {} : { dedupeId }) });
+    },
+    arrived: async (sender, _recipient, record, dedupeId) => {
+      corrections.push({ sender, sendId: record.sendId, ...(dedupeId === undefined ? {} : { dedupeId }) });
     },
   });
   const entry = (
@@ -82,6 +86,7 @@ function world(harness = 'claude-code', available = true) {
     trace,
     patches,
     notices,
+    corrections,
     row: () => row,
     change: (patch: Partial<LedgerRecord>) => {
       row = { ...row, ...patch };
@@ -159,4 +164,17 @@ test('a retried batch keeps its attribution but each notice names the new child 
   ]);
   await w.publisher.project(w.ferret, w.entry('unconfirmed'), w.context);
   expect(w.notices).toHaveLength(2);
+  // It arrived after all: each is corrected under the very names its failure notice had.
+  await w.publisher.project(w.ferret, w.entry('proven'), w.context);
+  expect(w.corrections).toEqual(w.notices);
+});
+
+test('a batch that arrived after all corrects each sender under its own message id', async () => {
+  const w = world();
+  await w.publisher.project(w.ferret, w.entry('unconfirmed'), w.context);
+  await w.publisher.project(w.ferret, w.entry('proven'), w.context);
+  expect(w.corrections).toEqual([
+    { sender: 'invented-sender', sendId: 'invented-first' },
+    { sender: 'invented-other', sendId: 'invented-second' },
+  ]);
 });

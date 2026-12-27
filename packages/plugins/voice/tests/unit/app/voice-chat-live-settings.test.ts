@@ -34,6 +34,7 @@ describe('defaults', () => {
       pauseStyle: 'quick',
       replyRoute: 'direct',
       lockToMyVoice: false,
+      lockLevel: 'normal',
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -80,6 +81,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       pauseStyle: 'thinker',
       replyRoute: 'loopback',
       lockToMyVoice: true,
+      lockLevel: 'strict',
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
   });
@@ -160,6 +162,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(Object.keys(parsed).sort()).toEqual([
       'autoRead',
       'format',
+      'lockLevel',
       'lockToMyVoice',
       'maxSeconds',
       'pauseStyle',

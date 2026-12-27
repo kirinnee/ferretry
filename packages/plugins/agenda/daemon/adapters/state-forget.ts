@@ -1,9 +1,11 @@
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import {
   MODES,
+  NOTICES,
   NUDGES,
   REST_NUDGES,
   type ModesFile,
+  type NoticesFile,
   type NudgesFile,
   type RestNudgesFile,
   SEEN,
@@ -39,8 +41,12 @@ function withoutInner<V>(
 export class StateForgetter {
   constructor(private readonly state: StatePort) {}
 
-  /** The seen mark and the rest-nudge counters of one ask. */
+  /** The seen marks and the rest-nudge counters of one ask. */
   async ask(ferret: string, ask: string): Promise<void> {
+    // An ask's id is the machine's, so its notice mark needs no ferret, and an archived ferret leaves none behind.
+    await this.rewrite(NOTICES, (file?: NoticesFile) =>
+      file === undefined || !(ask in file.seen) ? undefined : { ...file, seen: without(file.seen, ask) },
+    );
     await this.rewrite(SEEN, (file?: SeenFile) => {
       if (file === undefined) return undefined;
       const seen = withoutInner(file.seen, ferret, ask);

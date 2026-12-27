@@ -1676,6 +1676,67 @@ button.fy-receipt {
 .fy-composer-agenda:empty {
   display: none;
 }
+/* THE SIGN OF AN ITEM'S BOX (item-sign.tsx). It takes no height; the field's first line starts behind it, and every other line has the whole width. */
+.fy-composer-input-layer[data-sign] {
+  --sign-line: 22px;
+  --sign-w: 22px;
+}
+.fy-composer-input-layer[data-sign='words'] {
+  --sign-w: 50px;
+}
+.fy-composer[data-composer-layout='phone'] .fy-composer-input-layer[data-sign] {
+  --sign-line: 24px;
+}
+.fy-composer-sign {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  height: 0;
+  overflow: visible;
+  position: relative;
+  z-index: 1;
+  color: var(--fy-accent);
+  font-size: 12px;
+  line-height: var(--sign-line);
+  pointer-events: none;
+}
+.fy-composer-sign > svg {
+  flex: none;
+  margin-top: calc((var(--sign-line) - 16px) / 2);
+}
+/* A long answer scrolls inside the field: the sign goes with its first line. */
+.fy-composer-input-layer[data-scrolled] .fy-composer-sign {
+  visibility: hidden;
+}
+.fy-composer-input-layer[data-sign] textarea,
+.fy-composer-input-layer[data-sign] .fy-live-editor > :first-child {
+  text-indent: var(--sign-w);
+}
+.fy-composer-input-layer[data-sign] .fy-live-editor > :first-child > * {
+  text-indent: 0;
+}
+.fy-composer-input-layer[data-sign] .fy-live-editor[data-empty]::before {
+  left: var(--sign-w);
+  max-width: calc(100% - var(--sign-w));
+}
+/* "Draft": something unsent waits in the chat under the item. The word on a big screen, the pencil on a phone. */
+.fy-composer-waits {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 0 var(--gap-xs);
+  border: 0;
+  background: none;
+  color: var(--fy-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.fy-composer:not([data-composer-layout='phone']) .fy-composer-waits > svg,
+.fy-composer[data-composer-layout='phone'] .fy-composer-waits > span {
+  display: none;
+}
 /* The composer's readouts (model, effort, context, quota) lay out as items of the status line. */
 .fy-composer-status-chrome {
   display: contents;

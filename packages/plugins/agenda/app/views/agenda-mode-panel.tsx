@@ -1,7 +1,7 @@
 /**
  * The `conversation.modes` panel `ferret-agenda-mode` (the ferret's Modes menu): the "Agenda mode" switch for one ferret (today's Actions-menu
  * entry), read and set through Agenda's own `GET|PATCH /v1/ferrets/:ferretId/agenda-mode`. The daemon decides who may
- * set it: the daemon's note ("takes effect at the next launch") and a refusal are the page's own line.
+ * set it: the daemon's note ("from your next message on") and a refusal are the page's own line.
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';

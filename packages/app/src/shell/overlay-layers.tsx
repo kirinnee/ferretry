@@ -30,10 +30,12 @@ import { DeadComputerBar } from './dead-computer.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
+import { PageStripPlace } from './page-strip.tsx';
 import { ScreenView } from './views.tsx';
 
 /** The least height (px) the sheet needs under the chat's head to stand over its messages only. */
-const MIN_OWN_CHAT_ROOM = 360;
+// A phone of 844 px with its keyboard up leaves about 370 under the chat's head: too little for an item, its answers and its box.
+const MIN_OWN_CHAT_ROOM = 420;
 
 /**
  * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
@@ -104,6 +106,7 @@ export const useOverlayOwnChat = (): string | null | undefined => useContext(Own
 const PageCovered = createContext(false);
 /** For a harness that draws a covered page without the frame. */
 export const PageCoveredProvider = PageCovered.Provider;
+export const OverlayOwnChatProvider = OwnChat.Provider;
 /**
  * For what a page shows elsewhere once it is out of sight: under an overlay it stays mounted, but nobody can see or press it. A voice
  * call's controls move to the call bar then, as they do on every other page.
@@ -302,6 +305,8 @@ export function OverlayFrame({
                   </button>
                 </div>
               )}
+              {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
+              <PageStripPlace />
               {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
       box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
               {stop === undefined && routeDaemon(under.route) !== over.daemon ? (

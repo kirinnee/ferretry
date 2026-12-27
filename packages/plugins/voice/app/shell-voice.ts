@@ -34,12 +34,16 @@ export {
   BottomSheet,
   Button,
   cn,
+  ContextMenu,
+  type ContextMenuItem,
   isKeyboardCaptured,
+  type MenuAnchor,
   SecretInput,
   SelectBox,
   Textarea,
   trustedWorkerUrl,
   useDocumentVisible,
+  useInputModality,
   useSecretField,
 } from '@ferretry/app/ui';
 export {
@@ -54,6 +58,8 @@ export {
   SettingSwitch,
   type Reference,
   usePageCovered,
+  useOverlayOwnChat,
+  usePageStripPlace,
 } from '@ferretry/app';
 
 // ─── the daemon this half talks to ────────────────────────────────────────────────────────────────────────────────

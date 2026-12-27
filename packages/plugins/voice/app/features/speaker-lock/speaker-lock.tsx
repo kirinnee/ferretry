@@ -12,7 +12,7 @@
  */
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { ReplyState, SpeakerAnswer, SpeakerSnapshot } from '../../../contract/index.ts';
+import type { ReplyState, SpeakerAnswer, SpeakerLevel, SpeakerSnapshot } from '../../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { type PanelSlotProps, voiceModeSettingsRows, voiceModeSlots } from '../../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
@@ -20,6 +20,7 @@ import { Button, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import './speaker-lock.css';
 import { attachClaimSender } from './claim.ts';
 import { setLockMark } from './lock-mark.tsx';
+import { StrictnessRow } from './strictness-row.tsx';
 import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
 
 /** "Only my voice": this device's choice, kept in this browser. OFF by default (owner 2026-12-25); read when a voice-mode stream starts. */
@@ -83,6 +84,16 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
       if (snapshot.speaker?.lock === 'unavailable') setNote(current => (current === 'idle' ? 'shown' : current));
     });
   }, [stream]);
+
+  // A change of the level during the call (Settings, or the small lock) goes to the machine, which counts it at once.
+  // The stream's own start record carried the level it began with, so only a later change is sent.
+  const level = settings.lockLevel;
+  const levelSeen = useRef<{ readonly stream: unknown; readonly level: SpeakerLevel } | null>(null);
+  useEffect(() => {
+    const before = levelSeen.current;
+    levelSeen.current = stream === null ? null : { stream, level };
+    if (stream !== null && before?.stream === stream && before.level !== level) stream.lockLevel(level);
+  }, [stream, level]);
 
   // "That was me" on a greyed bubble (drawn in the chat, not here) reaches this stream through this registration.
   useEffect(
@@ -152,6 +163,7 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
 /** Puts the Speaker lock row in Settings and the status, note and question in the voice-mode panel. Returns the call that takes them out again. */
 export function registerSpeakerLock(store: VoiceModeStore): () => void {
   const offRow = voiceModeSettingsRows.register('speaker-lock', () => <SpeakerLockRow />, 120);
+  const offStrict = voiceModeSettingsRows.register('speaker-strictness', () => <StrictnessRow />, 121);
   const offPanel = voiceModeSlots.banner.register(
     'speaker-lock',
     props => <SpeakerLockPanel {...props} store={store} />,
@@ -159,6 +171,7 @@ export function registerSpeakerLock(store: VoiceModeStore): () => void {
   );
   return () => {
     offRow();
+    offStrict();
     offPanel();
   };
 }

@@ -12,6 +12,7 @@
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { ferretOf } from '../../lib/ask-answer.ts';
 import { countLabel, type InboxFilter } from '../../lib/places.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
@@ -56,7 +57,7 @@ export function RequestsPlace({
           <span className="fy-ask-row__title">{row.title}</span>
           <span className="fy-ask-row__meta">
             <span className="fy-ask-row__age" data-request-clock="">
-              {quiet(ferretLabel(names, row.from), line)}
+              {quiet(ferretLabel(names, ferretOf(row)), line)}
             </span>
           </span>
         </button>
