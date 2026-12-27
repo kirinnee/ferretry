@@ -590,4 +590,41 @@ describe('a change of the model on a held agent, and a restart', () => {
     expect(await w.runner.setOptions(FERRET, { model: 'm2' })).toEqual({ kind: 'busy' });
     expect(await w.methods()).not.toContain('session/set_config_option');
   });
+
+  test('a ferret whose join is not proved is busy for quiet() and for a change, never gone and never unavailable', async () => {
+    const { w, pipes } = await open();
+    const handle = await started(w, echo);
+    await w.runner.shutdown();
+    pipes.unreadable = true;
+    const next = w.restarted();
+    next.boot();
+    expect(await next.quiet?.(handle, FERRET)).toBe('busy');
+    expect(await next.setOptions(FERRET, {})).toEqual({ kind: 'busy' });
+    expect(await next.setOptions(FERRET, { model: 'm2' })).toEqual({ kind: 'busy' });
+    expect(await next.gone(FERRET)).toBe(false);
+    pipes.unreadable = false;
+  });
+
+  test('a list of runs that cannot be read is busy for quiet() and for a change, never gone and never unavailable', async () => {
+    const journals = new MemoryRunJournals();
+    const { w } = await open(journals);
+    const handle = await started(w, echo);
+    await w.runner.shutdown();
+    journals.listFails = true;
+    const next = w.restarted();
+    next.boot();
+    expect(await next.quiet?.(handle, FERRET)).toBe('busy');
+    expect(await next.setOptions(FERRET, {})).toEqual({ kind: 'busy' });
+    journals.listFails = false;
+  });
+
+  test('a change on its way when the daemon lets go is busy, never refused: no stop reaches the agent', async () => {
+    const { w, pipes } = await open();
+    await started(w, { setAnswer: 'echo' as const, setDelayMs: 600 });
+    const changing = w.runner.setOptions(FERRET, { model: 'm2' });
+    await until(async () => (await w.methods()).includes('session/set_config_option'));
+    await w.runner.shutdown();
+    expect(await changing).toEqual({ kind: 'busy' });
+    expect(await pipes.alive(FERRET)).toBe(true);
+  });
 });

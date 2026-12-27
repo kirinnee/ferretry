@@ -14,6 +14,8 @@ export class MemoryRunJournals implements RunJournals {
   readonly secrets = new Map<FerretId, readonly string[]>();
   /** What `open` answers instead of the run: `unreadable`, `closed`, `torn`. */
   readonly outcome = new Map<FerretId, 'unreadable' | 'closed' | 'torn'>();
+  /** The folder of runs cannot be listed while this is set. */
+  listFails = false;
   /** Creating a run answers `unavailable` while this is set. */
   unavailable = false;
   /** While set, a commit does not resolve until it is released. */
@@ -38,6 +40,7 @@ export class MemoryRunJournals implements RunJournals {
   }
 
   async list(): Promise<readonly FerretId[]> {
+    if (this.listFails) throw new Error('the folder of runs cannot be read');
     return [...this.runs.keys()];
   }
 

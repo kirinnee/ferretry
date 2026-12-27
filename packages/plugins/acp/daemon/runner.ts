@@ -1201,6 +1201,8 @@ export class AcpRunner implements Runner, AcpApi {
     if (this.#closing) return { kind: 'busy' };
     const live = this.#byFerret.get(ferret as FerretId);
     const child = live?.child;
+    if (live === undefined && (this.#held.stuck.has(ferret as FerretId) || this.#held.unlisted))
+      return { kind: 'busy' };
     if (live === undefined || child === undefined || live.sessionId === undefined || live.view.phase === 'exited')
       return { kind: 'unavailable' };
     if (this.#occupied(live)) return { kind: 'busy' };
@@ -1215,6 +1217,9 @@ export class AcpRunner implements Runner, AcpApi {
           milliseconds(SET_OPTION_DEADLINE_MS),
         );
         if (!answered.ok) {
+          // The daemon is letting go while the agent had not answered: not a refusal (Ferrets would restart the ferret with the new
+          // model in a daemon that is just going, and end the very agent that should outlive it).
+          if (this.#closing) return { kind: 'busy' };
           this.deps.log.warn('an ACP agent did not take a live config option', { ferret, configId });
           // What it did take before this one still counts (a model taken, a level refused): the caller records it, never loses it.
           if (Object.keys(confirmed).length > 0) break;
@@ -1439,7 +1444,9 @@ export class AcpRunner implements Runner, AcpApi {
   async quiet(handle: RunnerHandle, ferret: FerretId): Promise<'idle' | 'busy' | undefined> {
     await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
-    if (live === undefined) return undefined;
+    // An agent whose join or stop is not proved, or a run folder that cannot be read, is NEVER "gone" (undefined): a second agent
+    // could be started beside a living one.
+    if (live === undefined) return this.#held.stuck.has(ferret) || this.#held.unlisted ? 'busy' : undefined;
     return this.#occupied(live) ? 'busy' : 'idle';
   }
 

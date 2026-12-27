@@ -28,6 +28,8 @@ export class FakeHeldPipes implements HeldPipesApi {
   refuse: 'unsupported' | 'no-erase' | undefined;
   /** A write whose text matches this is refused (the writer says busy or gone): a row for an answer that was not given. */
   failWriteMatching: RegExp | undefined;
+  /** A reattach answers `unreadable` (the holder cannot be read now): the join of that ferret is not proved. */
+  unreadable = false;
   #generations = 0;
   /** How many agents were started in a holder (a launch that was refused is not one). */
   launched = 0;
@@ -65,6 +67,7 @@ export class FakeHeldPipes implements HeldPipesApi {
     ferret: FerretId,
     at: 'start' | { readonly generation: string; readonly offset: number },
   ): Promise<Result<HeldReattached | undefined, 'unreadable'>> {
+    if (this.unreadable) return err('unreadable');
     const run = this.#runs.get(ferret);
     if (run === undefined || (at !== 'start' && at.generation !== run.generation)) return ok(undefined);
     return ok(this.#pipe(run, at === 'start' ? 0 : at.offset));

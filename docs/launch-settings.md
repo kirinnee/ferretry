@@ -466,7 +466,7 @@ whose answer was on its way and whose tool then said nothing comes back saying "
 sends nothing by itself. Whether a question may be allowed is judged by the settings of that moment ("allow once", grants), never by
 what was saved. An answer counts as given only when it was written to the agent: when it was not (a restart is letting go) nothing is committed and the line is read again at the join. Declared gap: "written" means taken into the writer's queue, not in the pipe, so an answer queued but never sent when the daemon lets go (`detach` reports unsent > 0) is settled while the agent still waits; only with a full pipe, and Stop frees the agent.
 
-**Declared gap of a held agent (later, not built):** an agent of another format whose output never rests holds that ferret's doors until a stop.
+**Declared gap of a held agent (later, not built):** an agent of another format whose output never rests holds that ferret's doors until a stop. A restart in the seconds between "set the model" and the agent's answer leaves the model unknown after the join: the agent may run the new model while Ferretry still says the old one, until the next change or restart of that ferret.
 
 ## Restart only when it is needed
 
