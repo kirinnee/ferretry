@@ -413,6 +413,7 @@ export function buildConnectionsApp(
                   () => tunnelSwitch.set({ daemonId }, true),
                   () => tunnelSwitch.refresh({ daemonId }),
                   {
+                    daemon: daemonId,
                     useNow:
                       moves && measurements.rewalk !== undefined ? () => measurements.rewalk?.(daemonId) : undefined,
                     arrived: cameUp ? (onTunnel ? 'in-use' : 'on') : undefined,
