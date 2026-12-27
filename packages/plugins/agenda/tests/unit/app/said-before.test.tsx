@@ -28,7 +28,7 @@ const CHOICE = {
 const answered = (choice: string) => ({
   action: CHOICE,
   after: 'x',
-  reply: { at: AT, by: 'owner', answer: { effect: 'choose', choice } },
+  reply: { at: AT, by: 'host', answer: { effect: 'choose', choice } },
 });
 const thread = (rounds: readonly unknown[], over: object = {}) =>
   ({ id: 'A9', action: CHOICE, agenda: { rounds }, ...over }) as never;
@@ -45,7 +45,7 @@ describe('Said before', () => {
 
   it('does not count a round he put away, and keeps every answer when the whole item was dismissed or withdrawn later', async () => {
     const open = { action: CHOICE, after: 'x' };
-    const away = { action: CHOICE, after: 'x', reply: { at: AT, by: 'owner', answer: { effect: 'dismiss' } } };
+    const away = { action: CHOICE, after: 'x', reply: { at: AT, by: 'host', answer: { effect: 'dismiss' } } };
     expect(earlierRounds(thread([away, answered('wait'), open]))).toHaveLength(1);
     mounted = await mountShell(
       <SaidBefore
