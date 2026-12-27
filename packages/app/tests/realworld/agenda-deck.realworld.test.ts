@@ -1145,14 +1145,19 @@ test('An item over the chat stands over the chat column only; its unsent words s
 // PHONE: an item opened over a ferret's chat covers the whole page and is modal, as before (no side panel on a phone, so no chat column to stand over).
 // The way a finger goes: the agenda number under the box opens the LIST that grows out of the box's foot; a press on an item opens the sheet.
 test('On a phone an item opened over the chat covers the whole page and is modal, as before', async () => {
-  await raiseOlder('ph', 'Phone item over the chat');
+  await raise(
+    'ph',
+    'Which colour for the phone case',
+    opts('Green', 'Blue'),
+    asking('Which colour should the phone case be?', 'Green', 'it is calm.'),
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
   await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await page.locator('.fy-agenda-number').first().click();
-  const row = page.locator('[data-ask]', { hasText: 'Phone item over the chat' }).first();
+  const row = page.locator('[data-ask]', { hasText: 'Which colour for the phone case' }).first();
   await row.waitFor({ timeout: 30_000 });
   await row.click();
   await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
