@@ -120,9 +120,9 @@ describe('the root lock is held by the text alone, never by what the text starts
   );
 
   test.skipIf(!HAS_FLOCK)('while the text itself still runs, a second run IS busy and changes nothing', () => {
-    const w = world('#!/bin/sh\nsleep 3\nexit 0\n');
+    const w = world('#!/bin/sh\nsleep 2\nexit 0\n');
     const first = Bun.spawn([SH, '-c', w.text], { stdin: 'ignore', stdout: 'pipe' });
-    Bun.sleepSync(1000);
+    Bun.sleepSync(600);
     const out = Bun.spawnSync([SH, '-c', w.text], { stdin: 'ignore' });
     expect(out.stdout.toString()).toContain('@@busy');
     expect(out.stdout.toString()).not.toContain('@@start');
