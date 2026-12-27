@@ -88,9 +88,11 @@ describe('InputHolds under one sign-in as one request, on the real service and t
     it(`I110 should read freely before the first value, refuse every act after it, and answer the first call after the end: ${name}`, async () => {
       const w = signInWorld();
       const run = await open(w);
-      for (const op of ['read', 'picture', 'script', 'stream'] as const)
+      for (const op of ['read', 'picture', 'stream'] as const)
         should(w.holds.decide(PAGE, op, 'ferret')).equal('allow', `before the first value: ${op}`);
-      should(w.holds.decide(PAGE, 'type', 'ferret')).deepEqual({ refused: 'input_pending' });
+      // As under any card, an act that writes (a script among them) is refused from the moment the card is up.
+      for (const op of ['type', 'script'] as const)
+        should(w.holds.decide(PAGE, op, 'ferret')).deepEqual({ refused: 'input_pending' });
 
       const pending = run.step(step('login'));
       await flush();
