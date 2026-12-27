@@ -13,6 +13,7 @@ import type { PullsClient } from '../../lib/client.ts';
 import { useFerretPull } from '../ferret-pr/use-ferret-pull.ts';
 import { ProjectPulls } from '../list/project-section.tsx';
 import { PullPageView } from '../pr-page/pr-page.tsx';
+import { escapeClosesPr } from './escape.ts';
 import { usePanelShown } from './panel-shown.ts';
 import { addressOfLink, setOpenPull, useOpenPull } from './open-pr.ts';
 
@@ -37,9 +38,7 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
     const shown = usePanelShown(frame);
     useBackDismiss(open !== undefined && byPress && shown, close);
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented || open === undefined) return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target !== null && (target.isContentEditable || /^(input|textarea|select)$/iu.test(target.tagName))) return;
+      if (open === undefined || !escapeClosesPr(event)) return;
       event.preventDefault();
       close();
     };

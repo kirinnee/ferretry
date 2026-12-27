@@ -225,7 +225,7 @@ export function ComposeDock({
       )}
       {chatNote !== undefined && (
         <p
-          className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted"
+          className="sticky bottom-0 z-10 m-0 flex flex-wrap items-center gap-xs bg-bg py-xs text-meta text-muted"
           data-quote-chat={chatNote.kind}
           role="status"
         >

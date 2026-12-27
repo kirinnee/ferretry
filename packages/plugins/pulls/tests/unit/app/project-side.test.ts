@@ -68,3 +68,20 @@ describe('Back and a restored PR', () => {
     expect(window.localStorage.getItem(openPrKey('studio', 'f1'))).toBeNull();
   });
 });
+
+describe('Escape beside the chat', () => {
+  it('is the panel’s only when nothing used it and the person is not in a field or a menu', async () => {
+    const { escapeClosesPr } = await import('../../../app/features/project-side/escape.ts');
+    const field = document.createElement('textarea');
+    const button = document.createElement('button');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('span');
+    menu.append(item);
+    expect(escapeClosesPr({ key: 'Escape', defaultPrevented: false, target: button })).toBe(true);
+    expect(escapeClosesPr({ key: 'Escape', defaultPrevented: true, target: button })).toBe(false);
+    expect(escapeClosesPr({ key: 'Escape', defaultPrevented: false, target: field })).toBe(false);
+    expect(escapeClosesPr({ key: 'Escape', defaultPrevented: false, target: item })).toBe(false);
+    expect(escapeClosesPr({ key: 'Enter', defaultPrevented: false, target: button })).toBe(false);
+  });
+});
