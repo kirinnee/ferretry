@@ -138,6 +138,29 @@ describe('the New ferret page and the message box slot', () => {
     expect(h.navigated.at(-1)).toContain('new-ferret');
   });
 
+  it('a start whose id the daemon says is over goes once more under ANOTHER request id, with its file', async () => {
+    const failed = new Set<string>();
+    const h = open({
+      start: (init?: { readonly headers?: Readonly<Record<string, string>> }) => {
+        const id = init?.headers?.['x-fy-request-id'] ?? '';
+        if (failed.has(id))
+          throw Object.assign(new Error('use a new request id'), { status: 503, code: 'start_never_ran' });
+        if (failed.size === 0) {
+          failed.add(id);
+          throw Object.assign(new Error('failed'), { status: 503, code: 'failed' });
+        }
+        return { id: 'new-ferret' };
+      },
+    });
+    ready(h);
+    expect(await rejection([file('a.txt', 'abc')])).toBeInstanceOf(Error);
+    await runAsync(async () => await box().onSend([file('a.txt', 'abc')]));
+    const ids = posts(h).map(call => call.headers?.['x-fy-request-id']);
+    expect(ids).toHaveLength(3);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(h.navigated.at(-1)).toContain('new-ferret');
+  });
+
   it('a refusal is said by the page beside Start, and a refusal about the folder also at Folder', async () => {
     const refused = Object.assign(new Error('That folder cannot hold a ferret.'), { status: 400, code: 'folder' });
     const h = open({ start: refused });

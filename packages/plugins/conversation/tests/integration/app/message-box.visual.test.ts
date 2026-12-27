@@ -145,6 +145,13 @@ describe('New ferret: the shared message box', () => {
             await tab.fill(BOX, 'Look at the notes');
             await addFile(tab, 'notes.txt', 'abc');
             await tab.waitForSelector('text=notes.txt');
+            await tab.getByRole('button', { name: 'Start ferret' }).waitFor({ state: 'visible' });
+            // The picture is taken when Start can be pressed (a pale, disabled Start is not the look).
+            await tab.waitForFunction(() =>
+              [...document.querySelectorAll('button')].some(
+                b => b.textContent?.trim() === 'Start ferret' && !b.disabled,
+              ),
+            );
             await shot(tab, `box-with-file-${look.name}`, variant, scheme);
             // Enter makes a new line and starts nothing.
             await tab.focus(BOX);

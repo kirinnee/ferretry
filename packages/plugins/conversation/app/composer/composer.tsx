@@ -1497,7 +1497,8 @@ export function Composer({
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={compact ? 'phone' : undefined}
       data-composer-roomy={roomy ? '' : undefined}
-      data-composer-size={size}
+      // A first message is the Large shape (the words over the whole width, the keys in a row of their own under them), whatever size the reader chose for the chat.
+      data-composer-size={roomy ? 'large' : size}
       data-composer-tall={tall ? '' : undefined}
       data-composer-style={editorStyle}
       onDragLeave={() => setDropping(false)}
