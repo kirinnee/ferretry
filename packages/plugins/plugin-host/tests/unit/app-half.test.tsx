@@ -7,7 +7,7 @@ import manifest from '../../manifest.ts';
 
 describe("Plugin Host's app half", () => {
   test('the manifest has NO settings tab of its own (the list is gone) and offers two parts of the kernel\u2019s Plugins page', () => {
-    expect(manifest.ui?.settings).toBeUndefined();
+    expect((manifest.ui as { readonly settings?: unknown } | undefined)?.settings).toBeUndefined();
     expect(manifest.ui?.panels).toEqual([
       { slot: 'plugins.more', id: 'added-by-you', order: 10 },
       { slot: 'plugins.notice', id: 'list-notice', order: 10 },
