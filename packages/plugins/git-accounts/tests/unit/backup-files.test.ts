@@ -173,7 +173,7 @@ describe('the secret-shape scan', () => {
     // never sent to be refused in the middle of the commit.
     const door = buildBackup(
       [
-        { project: project({ repos: many(500, 'x'.repeat(250)) }), settings: undefined },
+        { project: project({ repos: many(500, 'x'.repeat(700)) }), settings: undefined },
         { project: project({ id: '33333333-3333-4333-8333-333333333333', name: 'fine' }), settings: undefined },
       ],
       HOME,
