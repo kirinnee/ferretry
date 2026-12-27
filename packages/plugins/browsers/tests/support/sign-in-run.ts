@@ -24,6 +24,9 @@ export class FakeRun implements SignInRun {
   /** The call that waits for the owner (`wait`): answered by a test, or `moved` when a later call takes its place. */
   waiting: ((answer: 'typed' | 'moved' | 'by_hand' | 'over') => void) | undefined;
   onPerson: () => 'noted' | 'over' = () => 'noted';
+  /** How many times a waiting step was taken back, and what its answer is then (a slow write that had begun is `typed`). */
+  withdrawn = 0;
+  onWithdraw: () => 'typed' | 'moved' = () => 'moved';
   yoursAnswers: ('open' | 'closed' | 'over')[] = [];
   readonly over: Promise<void>;
   private settle: () => void = () => undefined;
@@ -48,6 +51,13 @@ export class FakeRun implements SignInRun {
     return await new Promise(resolve => {
       this.waiting = resolve;
     });
+  }
+
+  async withdraw(): Promise<void> {
+    this.withdrawn += 1;
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    waiting?.(this.onWithdraw());
   }
 
   async person(at: {
@@ -186,7 +196,7 @@ export interface DriveWorld {
 /** The drive's ports over fakes. `pages[0]` is where the run began. */
 export function driveWorld(
   pages: RecoverySnapshot[],
-  over: Partial<Pick<SignInDrivePorts, 'began' | 'opener' | 'ferretTab' | 'phone' | 'busy'>> = {},
+  over: Partial<Pick<SignInDrivePorts, 'began' | 'opener' | 'ferretTab' | 'phone' | 'busy' | 'acts'>> = {},
 ): DriveWorld {
   const run = new FakeRun();
   const tab = new FakeTab(pages);
@@ -206,7 +216,7 @@ export function driveWorld(
         opener: over.opener ?? over.began ?? LOGIN,
         ferretTab: over.ferretTab ?? true,
         names: [],
-        acts: () => acts,
+        acts: over.acts ?? ((after: number) => ({ list: acts.slice(after), newest: acts.length })),
         turn: () => world.turn,
         sleep: clock.sleep,
         nowMs: clock.nowMs,
@@ -216,4 +226,20 @@ export function driveWorld(
     },
   };
   return world;
+}
+
+/** What a run watching the tab would read from this list since now, as the list of acts after a mark taken here. */
+export function actsSince(
+  acts: {
+    since(
+      ferret: string,
+      page: string,
+    ): (after: number) => { readonly list: readonly TabAct[]; readonly newest: number };
+  },
+  ferret: string,
+  page: string,
+): () => readonly TabAct[] {
+  const read = acts.since(ferret, page);
+  const mark = read(Number.POSITIVE_INFINITY).newest;
+  return () => read(mark).list;
 }

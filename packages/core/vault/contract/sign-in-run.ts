@@ -146,6 +146,12 @@ export interface SignInRun {
    * sign-in goes on: the caller hands this step to the owner on the tab, as a person's step.
    */
   step(at: SignInPageStep): Promise<'typed' | 'moved' | 'by_hand' | 'over'>;
+  /**
+   * Takes back a {@link step} that still waits, because the page shows something else now. It settles once that call has its
+   * answer: `typed` when its write had begun (the page moved BECAUSE of it), else `moved`. The caller reads that answer before it
+   * judges the new page, so a value that went in is never forgotten. With nothing waiting it does nothing.
+   */
+  withdraw(): Promise<void>;
   /** The tab is at something only a person can do. Nothing is typed; the card says it. */
   person(at: SignInPersonStep): Promise<'noted' | 'over'>;
   /**
