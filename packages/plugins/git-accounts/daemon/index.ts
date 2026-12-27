@@ -12,6 +12,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
+import { ghActsRoutes } from './lib/gh-acts-page.ts';
 import { ghRulesFrom } from './lib/gh-rules.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
@@ -328,6 +329,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
           ...ghRunRoutes(gh),
+          ...ghActsRoutes(kernel.config),
           ...gitSshRoutes(ssh),
           ...merge.routes,
           ...mergeConsentRoutes({
