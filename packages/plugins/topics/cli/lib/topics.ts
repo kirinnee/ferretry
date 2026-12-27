@@ -143,7 +143,10 @@ export class TopicsController {
 
   /** The owner closes a topic; the daemon says who may. */
   async closeTopic(id: string, why: string | undefined): Promise<void> {
-    if (!this.owner) throw new Error("Closing a topic is the owner's; a ferret may not close it.");
+    if (!this.owner)
+      throw new Error(
+        "Closing a topic is the owner's, not a ferret's yet. Write what is left in the status tab and stop: the owner closes it.",
+      );
     const done = (await this.#send('POST /v1/topics/:id/close', why === undefined ? {} : { why }, { id })) as {
       closed?: boolean;
     };
