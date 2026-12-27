@@ -131,6 +131,18 @@ test('the program’s plan to approve is an agenda about the machine that names 
   expect((await pairs()).filter(pair => pair.id === id)).toEqual([]);
 });
 
+test("a helper's Request that names a task is not a question to its lead: it waits for the owner, a plain item of the helper still rests on its lead", async () => {
+  const plain = await ask(['F5904'], 'helper-b', 'later');
+  const request = await ask(['F5905'], 'helper-b', 'later');
+  await change(
+    "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'x', '2099-01-01T00:00:00.000Z', 'k')",
+    request,
+  );
+  const found = await pairs();
+  expect(found.find(pair => pair.id === plain)).toMatchObject({ byAgent: true });
+  expect(found.find(pair => pair.id === request)).toMatchObject({ byAgent: false });
+});
+
 test('a plain Got it about a task is no question by either half, and one that also names the task in its links is still one pair', async () => {
   const [told, both] = [await ask([], 'ferret-a', 'got-it'), await ask(['F5903'], 'ferret-a', 'later')];
   await change("UPDATE asks SET about_kind = 'task', about_ref = 'F5903' WHERE id IN (?, ?)", told, both);
