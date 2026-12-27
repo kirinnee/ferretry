@@ -22,11 +22,11 @@ const mixOf = (pattern: RegExp): string => {
 const INK = mixOf(/color:\s*color-mix\(in srgb, var\(--seg\) (\d+)%, var\(--fg\)\)/u);
 const GROUND = mixOf(/background:\s*color-mix\(in srgb, var\(--seg\) (\d+)%, var\(--surface\)\)/u);
 
-const mapOf = (mode: ThemeMode): Map<string, string> =>
+const mapOf = (mode: ThemeMode, id: string = palette): Map<string, string> =>
   new Map(
     tokenMap(
-      { baseStyle, basePalette, palette: readPaletteCss(palette), style: readStylePackCss(DEFAULT_STYLE) },
-      { mode, palette, style: DEFAULT_STYLE },
+      { baseStyle, basePalette, palette: readPaletteCss(id), style: readStylePackCss(DEFAULT_STYLE) },
+      { mode, palette: id, style: DEFAULT_STYLE },
     ),
   );
 
@@ -37,16 +37,32 @@ describe('the four segments', () => {
     for (const each of SEGMENTS) expect(basePalette).toContain(`${each.token}:`);
   });
 
+  it('"Based on" is plum: #a8437f in the light mode and #d58ac0 in the dark one, never the patch tone that reads as an error', () => {
+    expect(mapOf('light').get('seg-based')).toBe('#a8437f');
+    expect(mapOf('dark').get('seg-based')).toBe('#d58ac0');
+  });
+
+  it('draws the name into the first line of a narrow segment, in a 142 px column of its own on a wide one, 8 px apart', () => {
+    expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*float: inline-start/u);
+    expect(css).toMatch(/@container \(min-width: 640px\) \{[^@]*grid-template-columns: 142px minmax\(0, 1fr\)/u);
+    expect(css).toMatch(/\.fy-ask-part\[data-seg\] \{[^}]*container-type: inline-size/u);
+    // Words that begin with a list, a table or a heading start under the name.
+    expect(css).toMatch(/:has\(:is\(ul, ol, table, pre, h1[^)]*\):first-child\) \{\s*clear: inline-start/u);
+    expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 8px/u);
+  });
+
   for (const mode of ['light', 'dark'] as const)
     for (const each of SEGMENTS)
-      it(`${each.name}: its name reads 4.5 : 1 on its ground (${mode})`, () => {
-        const map = mapOf(mode);
-        map.set('seg-ink', `color-mix(in srgb, var(${each.token}) ${INK}%, var(--fg))`);
-        map.set('seg-ground', `color-mix(in srgb, var(${each.token}) ${GROUND}%, var(--surface))`);
-        const ink = resolveColour(map, 'seg-ink');
-        const ground = resolveColour(map, 'seg-ground');
-        const page = resolveColour(map, 'bg');
-        if (!ink.ok || !ground.ok || !page.ok) throw new Error(JSON.stringify({ ink, ground, page }));
-        expect(ratioOf(ink.colour, ground.colour, page.colour)).toBeGreaterThanOrEqual(4.5);
+      it(`${each.name}: its name reads 4.5 : 1 on its ground (${mode}, every palette)`, () => {
+        for (const entry of PALETTES) {
+          const map = mapOf(mode, entry.id);
+          map.set('seg-ink', `color-mix(in srgb, var(${each.token}) ${INK}%, var(--fg))`);
+          map.set('seg-ground', `color-mix(in srgb, var(${each.token}) ${GROUND}%, var(--surface))`);
+          const ink = resolveColour(map, 'seg-ink');
+          const ground = resolveColour(map, 'seg-ground');
+          const page = resolveColour(map, 'bg');
+          if (!ink.ok || !ground.ok || !page.ok) throw new Error(JSON.stringify({ ink, ground, page }));
+          expect(ratioOf(ink.colour, ground.colour, page.colour), `${entry.id}`).toBeGreaterThanOrEqual(4.5);
+        }
       });
 });

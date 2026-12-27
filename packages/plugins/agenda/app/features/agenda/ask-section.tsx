@@ -80,13 +80,8 @@ export function AskSection({
   }, [cut, words]);
   // A segment with no words is not drawn: no name, no gap.
   if (segment !== undefined && words.trim() === '') return null;
-  return (
-    <section
-      aria-label={name}
-      className="fy-ask-part"
-      data-ask-part={part}
-      {...(segment === undefined ? {} : { 'data-seg': segment.id })}
-    >
+  const inner = (
+    <>
       <div className={unnamed ? undefined : 'fy-ask-part__head'}>
         <h2 className={unnamed ? 'sr-only' : 'fy-ask-part__label'}>
           {segment !== undefined && !unnamed ? (
@@ -126,6 +121,17 @@ export function AskSection({
           {whole ? 'Less' : 'More'}
         </button>
       ) : null}
+    </>
+  );
+  return (
+    <section
+      aria-label={name}
+      className="fy-ask-part"
+      data-ask-part={part}
+      {...(segment === undefined ? {} : { 'data-seg': segment.id })}
+    >
+      {/* A segment's name runs into its first line on a narrow box and stands in a column of its own on a wide one (a container query on the segment). */}
+      {segment === undefined ? inner : <div className="fy-ask-part__box">{inner}</div>}
     </section>
   );
 }

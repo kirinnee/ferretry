@@ -336,6 +336,34 @@ describe('parts left out', () => {
   });
 });
 
+describe('the segments an item with a page draws', () => {
+  const withPage = (page: Record<string, unknown>) => {
+    const read = roundOf(page, { type: 'got-it' });
+    (read.agenda as { whereWeAre: string }).whereWeAre = 'Two chores are left.';
+    return read;
+  };
+  it('draws Around it, then Where we are, from the new optional parts; one that is not written is not drawn', async () => {
+    mounted = await mountShell(
+      <Rest round={withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.' })} />,
+    );
+    const order = [...mounted.container.querySelectorAll('[data-seg]')].map(each => each.getAttribute('data-seg'));
+    expect(order).toEqual(['around', 'where']);
+    expect(mounted.container.querySelector('[data-ask-part="around"]')?.textContent).toContain(
+      'The shed is next door.',
+    );
+  });
+
+  it('reads basis, around and idea from the page, and none of them from an item without them', () => {
+    const words = roundWords(
+      withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
+      undefined,
+    );
+    expect([words.basis, words.around, words.idea]).toEqual(['A note.', 'Beside.', true]);
+    const old = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [] }), undefined);
+    expect([old.basis, old.around, old.idea]).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe('the card of a task\u2019s result', () => {
   const long = `nova says: ${'A long report of the work. '.repeat(30)}The old rows are deleted and cannot come back.`;
   const resultRound = (tasks: string[]) => {
