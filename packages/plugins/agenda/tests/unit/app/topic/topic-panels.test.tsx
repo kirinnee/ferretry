@@ -134,7 +134,10 @@ describe('Decisions', () => {
     world.agendas = { A2: openAgenda(2) };
     world.asks = { A2: null };
     const root = await draw(world, { tab: 'decisions' });
-    const labels = () => [...root.querySelectorAll('[data-agenda="A2"] button')].map(each => each.textContent);
+    const labels = () =>
+      [...root.querySelectorAll('[data-agenda="A2"] button')].map(
+        each => each.getAttribute('aria-label') ?? each.textContent,
+      );
     expect(labels()).toEqual(['Try again']);
     world.asks = { A2: { raiser: 'board' } };
     await click(root, { text: 'Try again' });

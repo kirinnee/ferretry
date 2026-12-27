@@ -565,7 +565,7 @@ for (const [width, panel, gap, padding, stacked] of [
         await settled(page);
         const look = await topicLook(page);
         expect(look.gap, 'the parts are this far apart').toBe(gap);
-        expect(look.padding, 'the room round the page').toEqual(padding);
+        expect(look.padding, 'the room round the page').toEqual([...padding]);
         expect(look.cardPadding, 'inside a card').toBe(stacked ? 14 : 16);
         expect(look.cardGap, 'between two cards').toBe(14);
         expect(look.count).toBe(3);
