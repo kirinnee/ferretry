@@ -36,8 +36,8 @@ describe('managerFor', () => {
 });
 
 describe('toolsFor', () => {
-  test('Xvfb, x11vnc and the fonts are Linux only; cloudflared is a Mac tool (on Linux it is a link to a website); the rest apply everywhere', () => {
-    expect(toolsFor('linux')).toEqual(TOOL_IDS.filter(id => id !== 'cloudflared'));
+  test('Xvfb, x11vnc and the fonts are Linux only; the rest, the tunnel program too, apply everywhere', () => {
+    expect(toolsFor('linux')).toEqual([...TOOL_IDS]);
     expect(toolsFor('darwin')).toEqual(TOOL_IDS.filter(id => id !== 'x11' && id !== 'fonts'));
   });
 });

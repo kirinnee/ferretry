@@ -3769,12 +3769,19 @@ partial one. The operator runbook is
   serialised. `fy daemon tunnel on|off|status` is the host's door to the
   same route, and `fy daemon status` prints its sentence. The contract is
   `packages/protocol/src/lib/tunnel.ts`.
-- **`cloudflared` is a dependency, not a download.** The Nix package names the store's own binary
+- **`cloudflared` is never fetched by itself.** The Nix package names the store's own binary
   through `FY_CLOUDFLARED` (a `--set-default` wrapper, so an operator's own value wins and agents'
   `PATH` is untouched); the Homebrew cask depends on the `cloudflared` formula; the deb and rpm
-  packages _recommend_ it (neither distribution ships it by default); a standalone install requires it
-  on `PATH` or at `FY_CLOUDFLARED`. `FY_CLOUDFLARED` wins and does not fall back to `PATH` when it
-  names nothing runnable. Ferretry never fetches a binary itself. Without one the carrier is off, and
+  packages _recommend_ it (neither distribution ships it by default). `FY_CLOUDFLARED` wins and does not
+  fall back when it names nothing runnable; then `PATH`; last, Ferretry's own copy. **That copy is put
+  there only by a person's press** (Onboarding's "Computer tools" route: `fleet.configure`,
+  passkey, one job, security log): one release file at a fixed address, its size and SHA-256 compiled
+  into this Ferretry and judged on the closed file before it may run, into the plugin's own folder as
+  the person, never as root. The download may go through one redirect, to the exact hosts named beside
+  the pin. Before **each start** the copy's kind, owner, mode and size are looked at; the whole sum is
+  taken when it is put there and when a person asks, because a program that runs as the same user
+  could rewrite the file between any look and the start. A copy that was changed is not started. An
+  install never starts the tunnel. Without a `cloudflared` the carrier is off, and
   `fyd --check` and the boot trail say so with the remedy, in one line. The service is asked only
   when there is a `cloudflared` to run, so a daemon without one makes no tunnel request at all.
 - **The connector token stays in memory.** The daemon passes it to `cloudflared tunnel

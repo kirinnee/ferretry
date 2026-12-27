@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, describe, it } from 'bun:test';
 import type { TunnelRequestSigner as DaemonIdentity } from '../../../daemon/lib/tunnel/provisioning.ts';
 import should from 'should';
 import { DaemonTunnelCarrierSchema } from '../../../daemon/lib/tunnel/entry.ts';
+import { CLOUDFLARED_CHANGED } from '../../../daemon/lib/tunnel/connector.ts';
 import {
   CLOUDFLARED_NOT_ON_PATH,
   type CloudflaredLocation,
@@ -784,5 +785,35 @@ describe('the tunnel posture', () => {
       'tunnel       off — this build carries no hosted service to ask',
     );
     should(posture({ availability: undefined })).equal('tunnel       off — the hosted service was not asked');
+  });
+});
+
+describe('Ferretry’s own copy of the program', () => {
+  it('should turn the tunnel off, with the reason and no listener left, when the copy was changed after it was found', async () => {
+    // Arrange — found at the first look, changed by the look right before the start.
+    let looks = 0;
+    const subject = carrier({
+      cloudflared: {
+        locate: async (): Promise<CloudflaredLocation> => {
+          looks += 1;
+          return looks === 1
+            ? { kind: 'found', path: '/own/cloudflared', via: 'ferretry' }
+            : { kind: 'absent', reason: CLOUDFLARED_CHANGED };
+        },
+      },
+    });
+
+    // Act
+    subject.start();
+    for (let round = 0; round < 5; round += 1) {
+      await subject.idle();
+      await settle();
+    }
+
+    // Assert
+    should(world.processes.spawned.length).equal(0);
+    should(subject.published).equal(undefined);
+    should([world.listener.opened, world.listener.closed]).deepEqual([1, 1]);
+    should(world.notices.all).containEql(CLOUDFLARED_CHANGED);
   });
 });

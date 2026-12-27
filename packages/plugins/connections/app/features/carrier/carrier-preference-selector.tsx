@@ -34,11 +34,13 @@ import {
   TUNNEL_APPROVE_IN_APP,
   TUNNEL_HELD_DETAIL,
   TUNNEL_HELD_TITLE,
+  TUNNEL_PROGRAM_CHANGED,
   TUNNEL_PROGRAM_MISSING,
   type TunnelStatusView,
 } from '../../../contract/index.ts';
 type TunnelSwitchState = { readonly kind: 'unknown' } | { readonly kind: 'known'; readonly view: TunnelStatusView };
 import { Button } from '../../shell/primitives.tsx';
+import { TunnelProgram } from './tunnel-program.tsx';
 
 /** What each preference does, in one line. WebRTC's says the relay only introduces — §15's own words. */
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
@@ -74,6 +76,8 @@ export interface CarrierPreferenceAvailability {
 interface TunnelSwitchOffer {
   /** The daemon's one line about its tunnel — "Tunnel: off (opt-in) — turn on with …" when it is off. */
   readonly sentence: string;
+  /** The machine, for the press that installs a missing program there; absent where the page cannot say. */
+  readonly daemon?: string | undefined;
   /** Whether the tunnel is switched off for this machine, which is the opt-in default. */
   readonly off: boolean;
   /** Where the machine says its tunnel is. */
@@ -96,7 +100,7 @@ export const tunnelSwitchOffer = (
   state: TunnelSwitchState | undefined,
   turnOn: () => Promise<{ readonly kind: 'applied' | 'held' }>,
   recheck: () => Promise<TunnelSwitchState | undefined>,
-  page: Pick<TunnelSwitchOffer, 'useNow' | 'arrived'> = {},
+  page: Pick<TunnelSwitchOffer, 'useNow' | 'arrived' | 'daemon'> = {},
 ): TunnelSwitchOffer | undefined =>
   state?.kind === 'known'
     ? {
@@ -132,10 +136,11 @@ const TUNNEL_COMING_DETAIL = 'This page changes over to it by itself.';
 const HELD_ASK_MS = 5_000;
 const TUNNEL_CANNOT_RUN_TITLE = 'The tunnel cannot start on this machine';
 const TUNNEL_PROGRAM_TITLE = 'cloudflared was not found on this machine';
-const TUNNEL_PROGRAM_DETAIL =
-  'The tunnel needs Cloudflare’s program cloudflared, and Ferretry never installs it for you. Install it at the machine, then press Try again.';
+const TUNNEL_PROGRAM_CHANGED_TITLE = 'Ferretry’s cloudflared was changed on this machine';
+const TUNNEL_PROGRAM_CHANGED_DETAIL = 'It is not the file Ferretry put there, so it was not started. Install it again.';
+const TUNNEL_PROGRAM_DETAIL = 'The tunnel needs Cloudflare’s program cloudflared.';
 const TUNNEL_PROGRAM_ELSEWHERE =
-  'Installed already? Then the daemon does not see it: set FY_CLOUDFLARED to its full path and restart the daemon.';
+  'Got it another way? Press Try again. If it is still not found, set FY_CLOUDFLARED to its full path and restart the daemon.';
 const CLOUDFLARED_DOWNLOADS =
   'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/';
 const TUNNEL_ARRIVED_TITLE = {
@@ -315,7 +320,8 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
 function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
   const [error, setError] = useState<string | undefined>(undefined);
   if (offer.state === 'unavailable') {
-    const missing = offer.sentence.includes(TUNNEL_PROGRAM_MISSING);
+    const changed = offer.sentence.includes(TUNNEL_PROGRAM_CHANGED);
+    const missing = changed || offer.sentence.includes(TUNNEL_PROGRAM_MISSING);
     const again = async (): Promise<void> => {
       setError(undefined);
       try {
@@ -327,11 +333,14 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
     return (
       <section className={FOLLOWS} data-tunnel-state="unavailable">
         <p role="alert" className="m-0 text-ui font-semibold text-err">
-          {missing ? TUNNEL_PROGRAM_TITLE : TUNNEL_CANNOT_RUN_TITLE}
+          {changed ? TUNNEL_PROGRAM_CHANGED_TITLE : missing ? TUNNEL_PROGRAM_TITLE : TUNNEL_CANNOT_RUN_TITLE}
         </p>
         <p className="m-0 text-meta leading-tight text-fg [overflow-wrap:anywhere]" data-tunnel-remedy="">
-          {missing ? TUNNEL_PROGRAM_DETAIL : cannotRunReason(offer.sentence)}
+          {changed ? TUNNEL_PROGRAM_CHANGED_DETAIL : missing ? TUNNEL_PROGRAM_DETAIL : cannotRunReason(offer.sentence)}
         </p>
+        {missing && offer.daemon !== undefined ? (
+          <TunnelProgram daemon={offer.daemon} onInstalled={() => void again()} />
+        ) : null}
         {missing ? (
           <p className="m-0 text-meta leading-tight text-fg">
             With Homebrew: <code className="font-mono">brew install cloudflared</code>.{' '}
@@ -354,7 +363,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
         <div className="mt-1">
           <ActionButton
             type="button"
-            variant="primary"
+            variant={missing ? 'secondary' : 'primary'}
             size="sm"
             className="min-h-[44px]"
             busyLabel="Trying…"

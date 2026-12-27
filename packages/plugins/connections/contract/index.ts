@@ -6,6 +6,8 @@ export * from './words.ts';
 export * from './advertisement.ts';
 export * from './hosted-directory.ts';
 
+export * from './slots.ts';
+export * from './tunnel-program.ts';
 export * from './tunnel-service.ts';
 export * from './daemon-path.ts';
 export * from './link-mode.ts';

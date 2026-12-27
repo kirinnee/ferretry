@@ -179,7 +179,7 @@ async function cloudflaredRow(probe: HostProbe): Promise<HostToolRow> {
     'The tunnel carrier needs cloudflared, and it is not on this machine. Relay works without it.',
     probe.platform === 'darwin'
       ? 'Install it with `brew install cloudflared`, or leave it: nothing else changes.'
-      : 'Install cloudflared from the Cloudflare downloads page, or leave it: nothing else changes.',
+      : 'Settings, Computer tools installs it ("Cloudflare tunnel"), or leave it: nothing else changes.',
     row,
   );
 }

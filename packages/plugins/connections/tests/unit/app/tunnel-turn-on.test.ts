@@ -11,6 +11,7 @@ import {
   mount,
   must,
   noteClientDaemon,
+  WithSlotPanels,
 } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
@@ -22,7 +23,13 @@ import { type ConnectionMeasurements, buildConnectionsApp } from '../../../app/i
 import { type CarrierPreference, CarrierPreferenceStore } from '../../../app/lib/carrier-preference.ts';
 import type { ConnectionChoice, ConnectionMethod } from '../../../app/lib/connection.ts';
 import { TunnelSwitchStore } from '../../../app/lib/tunnel-switch.ts';
-import { TUNNEL_OFF_SENTENCE, TUNNEL_PROGRAM_MISSING, type TunnelStatusView } from '../../../contract/index.ts';
+import {
+  TUNNEL_OFF_SENTENCE,
+  TUNNEL_PROGRAM_CHANGED,
+  TUNNEL_PROGRAM_MISSING,
+  TUNNEL_PROGRAM_SLOT,
+  type TunnelStatusView,
+} from '../../../contract/index.ts';
 import { cloudflaredRemedy } from '../../../daemon/lib/tunnel/connector.ts';
 import manifest from '../../../manifest.ts';
 
@@ -103,6 +110,69 @@ test('a machine without cloudflared says what is missing and how to get it, and 
   expect(text(mounted)).toContain('FY_CLOUDFLARED');
   expect(mounted.container.querySelector('a[href*="cloudflare-tunnel/downloads"]')).not.toBeNull();
   expect(buttonIn(mounted, 'Try again')).toBeDefined();
+  await mounted.unmount();
+});
+
+test('the card offers the press where it is placed, and an install tries the tunnel again once', async () => {
+  let turnedOn = 0;
+  let handed: { onInstalled?: () => void } = {};
+  const card = (daemon: string | undefined) =>
+    createElement(
+      WithSlotPanels,
+      {
+        slots: {
+          [TUNNEL_PROGRAM_SLOT]: [
+            {
+              plugin: 'onboarding',
+              id: 'tunnel-program',
+              view: (props: object) => {
+                handed = props;
+                return createElement('p', { 'data-fake-press': '' });
+              },
+            },
+          ],
+        },
+      } as Parameters<typeof WithSlotPanels>[0],
+      createElement(CarrierPreferenceSelector, {
+        legend: 'Connection preference',
+        value: 'default',
+        onChange: () => undefined,
+        availability: {
+          webrtc: true,
+          tunnelPublished: false,
+          tunnel: tunnelSwitchOffer(
+            { kind: 'known', view: MISSING },
+            async () => {
+              turnedOn += 1;
+              return { kind: 'applied' };
+            },
+            async () => undefined,
+            { daemon },
+          ),
+        },
+      }),
+    );
+  const mounted = await mount(card(DAEMON));
+  expect(mounted.container.querySelector('[data-fake-press]')).not.toBeNull();
+  expect(turnedOn).toBe(0);
+  await interact(async () => handed.onInstalled?.());
+  expect(turnedOn).toBe(1);
+  await mounted.unmount();
+  // Where the page cannot say which machine: the sentence and the link stand alone.
+  const without = await mount(card(undefined));
+  expect(without.container.querySelector('[data-fake-press]')).toBeNull();
+  expect(without.container.querySelector('a[href*="cloudflare-tunnel/downloads"]')).not.toBeNull();
+  await without.unmount();
+});
+
+test('a copy that was changed is said as that, not as "not found"', async () => {
+  const mounted = await mount(
+    selector(
+      'default',
+      view('unavailable', `Tunnel: on, but unavailable — ${cloudflaredRemedy(TUNNEL_PROGRAM_CHANGED)}`),
+    ),
+  );
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('was changed on this machine');
   await mounted.unmount();
 });
 

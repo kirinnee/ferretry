@@ -176,24 +176,30 @@ for it ([docs/relay-protocol.md](docs/relay-protocol.md) §15). **The tunnel is 
 daemon runs none until you turn it on, with `fy daemon tunnel on` or in the app under Settings ›
 Connection. It applies at once, without a restart; `fy daemon tunnel off` turns it off and releases it,
 and `fy daemon tunnel status` (or `fy daemon status`) shows where it is. The daemon runs
-**`cloudflared`** for that, and `cloudflared` is a **dependency, never a download**: Ferretry never
-fetches a binary itself.
+**`cloudflared`** for that. Ferretry never fetches it by itself: it comes with some installs, and
+otherwise a person presses for it.
+
+**By a press:** Settings › Computer tools › Extras › Cloudflare tunnel, or the button on the Connection card when the tunnel is on
+and the program is missing. Ferretry then loads one release file from Cloudflare's GitHub releases, checks its size and SHA-256
+against the numbers built into Ferretry, and puts it in its own folder. It needs no password and no package manager. On a Mac with
+Homebrew the press uses Homebrew. Your own `cloudflared` is always used first and never changed.
 
 | Install route      | How `cloudflared` arrives                                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask kirinnee/ferretry/ferretry@5` installs it.                                                  |
 | Nix                | The `fyd` package names the store's own `cloudflared` through `FY_CLOUDFLARED`; nothing to install.                                                                |
 | deb / rpm          | Recommended, not required: neither distribution ships it by default. Add [Cloudflare's package repository](https://pkg.cloudflare.com/) and install `cloudflared`. |
-| One-line installer | Install `cloudflared` yourself (your package manager, or Cloudflare's releases) so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                  |
+| One-line installer | By the press above; or install it yourself so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                                                       |
 
 The daemon looks at `FY_CLOUDFLARED` first (an absolute path to the binary, in the daemon's own
-environment — for a service, the unit's or plist's environment) and otherwise searches its `PATH`. A
+environment — for a service, the unit's or plist's environment), then searches its `PATH`, and last uses the copy Ferretry
+installed by a press. A
 `FY_CLOUDFLARED` that names nothing runnable is reported as such; the daemon does not fall back to
 `PATH` behind your back. Without `cloudflared` the tunnel carrier is simply off — direct and relay
 sessions are unaffected — and both the boot log and `fyd --check` say so in one line with the remedy:
 
 ```text
-tunnel       off — cloudflared is not on this daemon’s PATH, so this daemon has no tunnel carrier — install cloudflared (…) or set FY_CLOUDFLARED to its path, then restart. Ferretry never downloads it itself.
+tunnel       off — cloudflared is not on this daemon’s PATH, so this daemon has no tunnel carrier — install it in the app (Settings › Connection, or Computer tools), …
 ```
 
 `fy daemon tunnel on|off` writes `{ "kind": "tunnel", "source": "discovery", "enabled": true|false }`

@@ -446,6 +446,7 @@
       "version": "5.0.0",
       "dependencies": {
         "@ferretry/app": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/std": "workspace:*",
@@ -791,6 +792,7 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-ferretry-harness": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/plugin-mcp": "workspace:*",

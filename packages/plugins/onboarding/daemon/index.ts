@@ -33,6 +33,8 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       events: kernel.events,
     });
+    // The tunnel's program is Connections' alone to find and to load; this plugin holds the press, the right and the job.
+    const tunnel = async () => await uses.tunnelProgram.current()?.read();
     const gear = nixGear({
       spawn: kernel.spawn,
       paths: kernel.paths,
@@ -47,6 +49,7 @@ export default implementDaemon(manifest, {
       spawn: kernel.spawn,
       counters: kernel.selfCounters,
       dataHome: gear.dataHome,
+      tunnel,
     });
     const system = toolsSystem({ spawn: kernel.spawn, home: () => kernel.paths.home() });
     // Every question to sudo leaves a line in the security log (and may mail root): kept ten minutes, asked anew at a press, never during a job.
@@ -64,6 +67,7 @@ export default implementDaemon(manifest, {
         privilege: privilege.get,
         who: system.who,
         fonts: system.fonts,
+        tunnel,
         // While a job runs the page reads once a second: Nix is not asked again then, the last answer (at most a minute old) stands.
         nix: async chromeMissing => {
           const running = installer.current()?.state === 'running';
@@ -80,6 +84,7 @@ export default implementDaemon(manifest, {
       });
     const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,
+      load: async id => (id === 'cloudflared' ? await uses.tunnelProgram.current()?.install() : undefined),
       now: () => kernel.clock.now(),
       read: readNow,
       nix: {

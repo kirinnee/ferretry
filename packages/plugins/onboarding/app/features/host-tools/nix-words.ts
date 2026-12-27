@@ -9,6 +9,7 @@ import type { NixLook, ToolRow, ToolSource, ToolWay } from '../../../contract/in
 const SOURCE_WORDS: Readonly<Record<ToolSource, string>> = {
   nix: 'Nix',
   google: 'Google',
+  cloudflare: 'Cloudflare',
   apt: 'apt',
   dnf: 'dnf',
   brew: 'Homebrew',

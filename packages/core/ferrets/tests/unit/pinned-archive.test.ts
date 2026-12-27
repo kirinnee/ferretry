@@ -215,14 +215,10 @@ describe('the pinned-archive install any plugin can use', () => {
     });
   });
 
-  test('a bare program (the download is the program itself) never meets tar, and only a yes of the check installs it', async () => {
+  test('a bare program (the download is the program itself) never meets tar', async () => {
     const w = await world(() => new Response(body as unknown as BodyInit));
     const pin = { ...w.pin, bare: true as const };
-    const place = '/downloads/tool/1.0/candidate/tool' as FencedPath;
-    const gate = (answer: boolean) => ({ path: place, refusal: 'refused', accept: async () => answer });
-    expect(await installPinnedArchive(w.kernel, { ...options(w), pin, candidate: gate(true) })).toEqual({
-      installed: true,
-    });
+    expect(await installPinnedArchive(w.kernel, { ...options(w), pin })).toEqual({ installed: true });
     expect(w.tar).toEqual([]);
     expect(text(w.files.get(DESTINATION))).toBe('synthetic archive bytes');
   });
