@@ -205,6 +205,27 @@ describe('applyServerFrame', () => {
     expect(applyLocalText(more.state, 'Hello', next)).toMatchObject({ send: [], state: { text: 'Hello' } });
   });
 
+  test('a file put beside a text too long for the machine goes at once, and the text still waits', () => {
+    const photo = (id: string) => ({ kind: 'attachment' as const, id, name: 'a.png', mime: 'image/png', bytes: 4 });
+    const next = counter('a');
+    const met = applyServerFrame(initialSharedDraftState(''), snapshot('Hello', 3, 1), next).state;
+    const long = `Hello${'x'.repeat(16_000)}`;
+    const step = applyLocalItems(applyLocalText(met, long, next).state, { add: [photo('a')] }, next);
+    expect(step.send).toEqual([
+      { kind: 'edit', id: 'a1', edit: { generation: G, epoch: 1, base: 3, text: [5], add: [photo('a')] } },
+    ]);
+    const met2 = applyServerFrame(
+      step.state,
+      { kind: 'ack', id: 'a1', applied: { ...applied([5], 4, 1), add: [photo('a')] }, epoch: 1, rev: 4 },
+      next,
+    );
+    expect(met2.send).toEqual([]);
+    expect(met2.state).toMatchObject({ text: long, items: [photo('a')] });
+    // The send takes both out.
+    const sent = applyLocalText(met2.state, '', next, true);
+    expect(sent.send[0]).toMatchObject({ edit: { text: [-5], sent: true } });
+  });
+
   test('another device’s words go into a text that waits here for being too long', () => {
     const next = counter('a');
     const met = applyServerFrame(initialSharedDraftState(''), snapshot('Hello', 3, 1), next).state;

@@ -38,6 +38,7 @@ import {
   draftFrameBytes,
   type TextOp,
   textOpBaseLength,
+  textOpTargetLength,
   transformTextOps,
 } from '../../contract/index.ts';
 
@@ -234,20 +235,14 @@ export const splitTextOp = (op: TextOp, budget: number): readonly [TextOp, TextO
 const insertedChars = (op: TextOp): number =>
   op.reduce<number>((total, component) => total + (typeof component === 'string' ? component.length : 0), 0);
 
-/** How long the text is once `op` is applied. */
-const lengthAfter = (op: TextOp): number =>
-  op.reduce<number>(
-    (total, component) => total + (typeof component === 'string' ? component.length : Math.max(component, 0)),
-    0,
-  );
-
 /**
  * Puts `pending` in flight when nothing is, and answers the frame that carries it. An edit too big for
  * one frame on the wire (`DRAFT_EDIT_BUDGET`) is sent in parts: the first goes now, the rest waits
  * as the buffered edit behind it — a big paste arrives in a few edits instead of wedging the stream.
  *
  * A text longer than the machine's draft can be is not sent at all: it would be refused, the draft read again and the same
- * edit refused again, for as long as the text stands there. It waits as the buffered edit until it is short enough.
+ * edit refused again, for as long as the text stands there. It waits as the buffered edit until it is short enough. The files
+ * and places added with it do not wait: only the machine keeps those over a reload.
  */
 const launch = (
   state: SharedDraftSyncState,
@@ -255,8 +250,13 @@ const launch = (
   ids: SharedDraftIdSource,
 ): { state: SharedDraftSyncState; send: DraftClientFrame[] } => {
   const position = state.position;
-  if (position === undefined || state.resyncing || lengthAfter(pending.op) > DRAFT_MAX_CHARS)
-    return { state: { ...state, buffer: pending }, send: [] };
+  if (position === undefined || state.resyncing) return { state: { ...state, buffer: pending }, send: [] };
+  if (textOpTargetLength(pending.op) > DRAFT_MAX_CHARS) {
+    const { add, remove } = pending;
+    if (add.length === 0 && remove.length === 0) return { state: { ...state, buffer: pending }, send: [] };
+    const items = launch(state, { op: normalizeTextOp([textOpBaseLength(pending.op)]), add, remove, sent: false }, ids);
+    return { ...items, state: { ...items.state, buffer: { ...pending, add: [], remove: [] } } };
+  }
   const { buffer: _buffer, ...rest } = state;
   let first = pending;
   let remainder: PendingEdit | undefined;
