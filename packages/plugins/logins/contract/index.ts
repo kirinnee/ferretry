@@ -50,6 +50,7 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
+  QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
@@ -378,6 +379,15 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   store: 'json',
   format: 1,
   schema: PassiveAssignmentsStateSchema,
+});
+
+/** What the daemon keeps of each login's week so the Status page can say how fast it is spent (ids, instants and percentages only). */
+export const LOGINS_QUOTA_HISTORY = defineState({
+  name: 'quota-history',
+  path: 'quota-history.json',
+  store: 'json',
+  format: 1,
+  schema: QuotaHistoryStateSchema,
 });
 
 /**

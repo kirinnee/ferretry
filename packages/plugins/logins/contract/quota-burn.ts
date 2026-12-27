@@ -77,8 +77,6 @@ export interface BurnBars {
   readonly hours: readonly number[];
   /** The same for the last 14 days (the viewer's days); the last is today so far. */
   readonly days: readonly number[];
-  /** Logins whose plan size is not known: they add nothing, and the page says so. */
-  readonly unknownSize: readonly string[];
 }
 
 /** The offset of a zone from UTC at an instant, in ms (Intl, so daylight time is the zone's own). */
@@ -113,29 +111,47 @@ const hourStart = (at: number, zone: string | undefined): number => {
   return local - (((local % HOUR_MS) + HOUR_MS) % HOUR_MS) - offset;
 };
 
-export function burnBars(logins: readonly BurnLogin[], now: number, zone?: string): BurnBars {
-  const hours = new Array<number>(24).fill(0);
-  const days = new Array<number>(14).fill(0);
+/** How far back the daemon keeps climbs for the bars: the 14 days, with a day's margin for the viewer's zone. */
+export const BURN_KEEP_MS = 15 * DAY_MS;
+
+/** The end of the double quota (3 Jan 2027, 4 PM Pacific): the bars draw one thin mark there. */
+export const DOUBLE_QUOTA_ENDS = Date.parse('2027-01-03T16:00:00-08:00');
+
+/** Every login's climbs, weighed to one Ultra week and kept for the last {@link BURN_KEEP_MS}; a login of unknown size is named, not counted. */
+export function weightedRises(
+  logins: readonly BurnLogin[],
+  now: number,
+): { readonly rises: readonly Rise[]; readonly unknownSize: readonly string[] } {
+  const rises: Rise[] = [];
   const unknown: string[] = [];
-  const thisHour = hourStart(now, zone);
-  // Days are counted back from the start of today by noon of each day, so a day that is 23 or 25 hours long is still one day.
-  const today = dayStart(now, zone);
-  const starts = Array.from({ length: 14 }, (_, back) => dayStart(today + DAY_MS / 2 - back * DAY_MS, zone)).reverse();
   for (const login of logins) {
     if (login.size === undefined || login.size <= 0) {
       unknown.push(login.id);
       continue;
     }
     const weight = login.size / ULTRA_SIZE;
-    for (const rise of risesOf(login.samples)) {
-      if (rise.at > now) continue;
-      const hourBack = Math.round((thisHour - hourStart(rise.at, zone)) / HOUR_MS);
-      if (hourBack >= 0 && hourBack < 24) hours[23 - hourBack] = (hours[23 - hourBack] ?? 0) + rise.points * weight;
-      const dayAt = starts.findLastIndex(start => start <= rise.at);
-      if (dayAt >= 0 && rise.at < today + DAY_MS) days[dayAt] = (days[dayAt] ?? 0) + rise.points * weight;
-    }
+    for (const rise of risesOf(login.samples))
+      if (rise.at <= now && rise.at > now - BURN_KEEP_MS) rises.push({ at: rise.at, points: rise.points * weight });
   }
-  return { hours, days, unknownSize: unknown };
+  return { rises, unknownSize: unknown };
+}
+
+/** The last 24 hours and the last 14 days of weighed climbs, in the viewer's zone, oldest first; the last bar is now's hour / today. */
+export function barsOf(rises: readonly Rise[], now: number, zone?: string): Pick<BurnBars, 'hours' | 'days'> {
+  const hours = new Array<number>(24).fill(0);
+  const days = new Array<number>(14).fill(0);
+  const thisHour = hourStart(now, zone);
+  // Days are counted back from the start of today by noon of each day, so a day that is 23 or 25 hours long is still one day.
+  const today = dayStart(now, zone);
+  const starts = Array.from({ length: 14 }, (_, back) => dayStart(today + DAY_MS / 2 - back * DAY_MS, zone)).reverse();
+  for (const rise of rises) {
+    if (rise.at > now) continue;
+    const hourBack = Math.round((thisHour - hourStart(rise.at, zone)) / HOUR_MS);
+    if (hourBack >= 0 && hourBack < 24) hours[23 - hourBack] = (hours[23 - hourBack] ?? 0) + rise.points;
+    const dayAt = starts.findLastIndex(start => start <= rise.at);
+    if (dayAt >= 0) days[dayAt] = (days[dayAt] ?? 0) + rise.points;
+  }
+  return { hours, days };
 }
 
 /** "At this speed the week needs N Ultras, you have M": the days' mean times 7 over one Ultra week, against the Ultra weeks you hold. */
