@@ -2,6 +2,7 @@
  * Connect a GitHub account: the button, then the consent words, then the code card, then the answer. Many accounts are
  * allowed, so the button is always there when nothing is in flight.
  */
+import { ExternalLink } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
 import { wrongLoginWords } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
@@ -9,6 +10,9 @@ import { CodeCard } from './code-card.tsx';
 import { ConsentCard } from './consent-card.tsx';
 import { TokenForm } from './token-form.tsx';
 import { useDeviceFlow } from './use-device-flow.ts';
+
+/** For a person with no GitHub account at all: GitHub itself makes it; Ferretry never does. */
+const GITHUB_SIGNUP_URL = 'https://github.com/signup';
 
 export interface ConnectPanelProps {
   readonly client: GitAccountsClient;
@@ -109,6 +113,15 @@ export function ConnectPanel({
               : 'Connect another GitHub account'}
         </button>
       </div>
+      {connected === 0 && state.step === 'idle' ? (
+        <p className="m-0 text-meta text-muted" data-testid="git-signup">
+          No GitHub account at all?{' '}
+          <ExternalLink href={GITHUB_SIGNUP_URL} className="text-accent underline">
+            Create one on GitHub
+          </ExternalLink>
+          , then come back and connect it.
+        </p>
+      ) : null}
       {typingToken ? (
         <TokenForm
           client={client}
