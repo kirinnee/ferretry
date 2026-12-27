@@ -9,21 +9,24 @@ export const SPEED_CODES: Readonly<Record<SpeedStep, string>> = {
 };
 
 const POLITE = '(?:(?:please|can you|could you|uh|um|okay|ok) )*';
-const VERB = '(?:(?:speak|talk|read|go) )?';
-const STEP = new RegExp(`^${POLITE}${VERB}(?:a (?:bit|little) |much |even )?(faster|slower)(?: please)?$`, 'u');
-const NORMAL = new RegExp(`^${POLITE}${VERB}(?:at |back to )?normal speed(?: please)?$`, 'u');
+const VERB = '(?:speak|talk|read) ';
+const HOW_MUCH = '(?:a (?:bit|little) |much |even )?';
+const TOLD = new RegExp(`^${POLITE}${VERB}${HOW_MUCH}(faster|slower)(?: please)?$`, 'u');
+const BARE = new RegExp(`^${POLITE}${HOW_MUCH}(faster|slower)(?: please)?$`, 'u');
+const NORMAL = new RegExp(`^${POLITE}(?:${VERB})?(?:at |back to )?normal speed(?: please)?$`, 'u');
 
 /**
- * The wish when the WHOLE turn is one ("Faster.", "Can you speak a bit slower?", "Normal speed"), else `undefined`: "make the build
- * faster" is a message for the ferret and is sent.
+ * The wish when the WHOLE turn is one ("Can you speak a bit slower?", "Normal speed"), else `undefined`: "make the build faster" is a
+ * message for the ferret and is sent. A bare "Faster." is a wish only when it was said `over` the reply: after it, it may be the answer to
+ * what the ferret asked.
  */
-export function speedAsked(text: string): SpeedStep | undefined {
+export function speedAsked(text: string, over: boolean): SpeedStep | undefined {
   const words = text
     .toLowerCase()
     .replace(/[^a-z ]+/gu, ' ')
     .trim()
     .replace(/ +/gu, ' ');
   if (NORMAL.test(words)) return 'normal';
-  const step = STEP.exec(words)?.[1];
+  const step = (TOLD.exec(words) ?? (over ? BARE.exec(words) : null))?.[1];
   return step === 'faster' || step === 'slower' ? step : undefined;
 }

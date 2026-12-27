@@ -68,14 +68,14 @@ const open = async (client: VoicePluginClient, device = new LiveVoiceSettingsSto
       return () => undefined;
     },
   } as unknown as VoiceStreamHandle;
-  undo.push(registerReplySpeed(client));
+  undo.push(registerReplySpeed());
   // Another suite of this process may have put its own listeners in the same place: only this one is drawn.
   const mine = voiceModeSlots.banner.entries().filter(entry => entry.id === 'reply-speed');
   mounted = await mount(
     <LiveVoiceSettingsProvider store={device}>
       <ReplySpeedButton client={client} />
       <SlotOutlet
-        props={{ ferretId: 'f1', machine: 'desk', state: 'listening', stream, end: () => undefined }}
+        props={{ ferretId: 'f1', machine: 'desk', state: 'listening', stream, end: () => undefined, client }}
         registry={{ ...voiceModeSlots.banner, entries: () => mine }}
       />
     </LiveVoiceSettingsProvider>,
@@ -176,7 +176,7 @@ describe('the spoken words', () => {
     const m = machine('replyVoice:\n  provider: elevenlabs\n');
     const call = await open(m.client);
     await call.say(1, 'speed_faster');
-    expect(call.note()).toBe('The speed of this voice cannot be changed here.');
+    expect(call.note()).toBe('The speed of this voice cannot be changed here. Not sent to the ferret.');
     expect(m.state.writes).toBe(0);
   });
 
@@ -186,13 +186,36 @@ describe('the spoken words', () => {
     await call.say(4, 'speed_faster');
     await call.say(4, 'speed_faster');
     expect(readReplySpeed(m.state.file)).toBe(1.2);
+    expect(call.note()).toBe('Reply speed 1.2×. Not sent to the ferret.');
     await call.say(5, 'speed_faster');
     expect(readReplySpeed(m.state.file)).toBe(1.5);
+    expect(call.note()).toBe('Reply speed 1.5×. Not sent to the ferret.');
     await call.say(6, 'speed_slower');
     expect(readReplySpeed(m.state.file)).toBe(1.2);
+    await interact(() => replySpeedOf(m.client).quiet());
     await call.say(7, 'stop_word');
+    expect(call.note()).toBeNull();
     expect(readReplySpeed(m.state.file)).toBe(1.2);
     await call.say(8, 'speed_normal');
     expect(readReplySpeed(m.state.file)).toBe(1);
+  });
+
+  test('whatever comes of it, the line also says that the words did not go to the ferret', async () => {
+    const slow = await open(machine('replyVoice:\n  speed: 3\n', { keepsUpTo: 2.1 }).client);
+    await slow.say(1, 'speed_faster');
+    expect(slow.note()).toBe('desk keeps up to 2.1× without holes, so it speaks at that. Not sent to the ferret.');
+    await mounted?.unmount();
+    const refused = await open(machine('', { refuse: true }).client);
+    await refused.say(1, 'speed_faster');
+    expect(refused.note()).toMatch(/The machine refused the change\..* Not sent to the ferret\.$/u);
+    await mounted?.unmount();
+    const device = new LiveVoiceSettingsStore(memory());
+    device.update({ replyOnPhone: true, rate: 2 });
+    const m = machine('');
+    const here = await open(m.client, device);
+    await here.say(1, 'speed_faster');
+    expect(device.get().rate).toBe(2.5);
+    expect(here.note()).toBe('Reply speed 2.5×. Not sent to the ferret.');
+    expect(m.state.writes).toBe(0);
   });
 });

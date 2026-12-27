@@ -644,8 +644,8 @@ export class VoiceStream implements SocketHandler {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
-    // "Faster." alone is a wish about the voice, no message: the page changes the speed, with its own rights. After words that wait it is their end.
-    const pace = this.start?.purpose === 'chat' && !this.held.active ? speedAsked(text) : undefined;
+    // "Speak faster.", or "Faster." over the reply, is a wish about the voice, no message: the page changes the speed, with its own rights. After words that wait it is their end.
+    const pace = this.start?.purpose === 'chat' && !this.held.active ? speedAsked(text, this.overReply) : undefined;
     if (pace !== undefined) return this.settle({ turn, outcome: 'dropped', code: SPEED_CODES[pace] });
     if (this.held.short && isStopWordOnly(text)) this.expireShort(false); // a bare stop the lock let through is never held or joined: the held words are dropped first
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message

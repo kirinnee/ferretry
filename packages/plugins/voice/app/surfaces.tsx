@@ -70,7 +70,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   const call = { board, daemon: daemonOfClient(client as never) ?? '' };
   registerEarcons(voiceMode);
   registerReplyRoute();
-  registerReplySpeed(client);
+  registerReplySpeed();
   registerSpeakerLock(voiceMode);
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;

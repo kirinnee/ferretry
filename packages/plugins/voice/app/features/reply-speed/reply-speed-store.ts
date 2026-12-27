@@ -18,8 +18,11 @@ interface ReplySpeedState {
 export interface ReplySpeedStore {
   get(): ReplySpeedState;
   subscribe(listener: () => void): () => void;
-  /** Sets the speed of the computer's voice. Presses made while one is being saved end in the last one. */
-  set(speed: number): Promise<void>;
+  /**
+   * Sets the speed of the computer's voice. Presses made while one is being saved end in the last one. `aloud`: it was said, not pressed, so
+   * one line answers it and says that the words did not go to the ferret.
+   */
+  set(speed: number, aloud?: boolean): Promise<void>;
   /** Says one sentence for a while. */
   say(note: string): void;
   /** The sentence was read long enough. */
@@ -28,11 +31,17 @@ export interface ReplySpeedStore {
 
 export const speedText = (speed: number): string => `${Number(speed.toFixed(1))}×`;
 
+/** Ends every line that answers spoken words, so a person whose words were meant for the ferret sees that they did not go. */
+export const NOT_SENT = 'Not sent to the ferret.';
+export const heardWish = (speed: number): string => `Reply speed ${speedText(speed)}. ${NOT_SENT}`;
+
 export function createReplySpeedStore(client: VoiceEngineClient): ReplySpeedStore {
   let state: ReplySpeedState = { speed: null, note: null };
   const listeners = new Set<() => void>();
   let unlisten: (() => void) | undefined;
   let wanted: number | undefined;
+  /** Whether the last wish was said aloud. */
+  let said = false;
   let saving = false;
   const put = (next: Partial<ReplySpeedState>): void => {
     state = { ...state, ...next };
@@ -70,9 +79,10 @@ export function createReplySpeedStore(client: VoiceEngineClient): ReplySpeedStor
       };
     },
     say: note => put({ note }),
-    async set(speed) {
+    async set(speed, aloud = false) {
       wanted = speed;
-      put({ speed, note: null });
+      said = aloud;
+      put({ speed, note: aloud ? heardWish(speed) : null });
       if (saving) return;
       saving = true;
       let note: string | null = null;
@@ -88,7 +98,8 @@ export function createReplySpeedStore(client: VoiceEngineClient): ReplySpeedStor
       } finally {
         saving = false;
       }
-      put({ note });
+      // A wish that went well keeps the line it has; any other end is said in its place.
+      if (note !== null) put({ note: said ? `${note} ${NOT_SENT}` : note });
       await look();
     },
     quiet: () => {

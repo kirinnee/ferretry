@@ -7,14 +7,14 @@ import { SPEED_CODES, type SpeedStep } from '../../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { type PanelSlotProps, voiceModeSlots } from '../../lib/voice-mode/slots.tsx';
 import { apiClientOver, Button, type VoicePluginClient } from '../../shell-voice.ts';
-import { createReplySpeedStore, type ReplySpeedStore, speedText } from './reply-speed-store.ts';
+import { createReplySpeedStore, heardWish, NOT_SENT, type ReplySpeedStore, speedText } from './reply-speed-store.ts';
 import { nextSpeed, steppedSpeed } from './speed-steps.ts';
 
 /** How long the line under the controls stays. */
 const NOTE_MS = 8_000;
 
 /** Said when a person asks for another speed and the voice in use has none to change. */
-const NO_SPEED = 'The speed of this voice cannot be changed here.';
+const NO_SPEED = `The speed of this voice cannot be changed here. ${NOT_SENT}`;
 
 const stores = new WeakMap<object, ReplySpeedStore>();
 /** One store for one client, so the button and the spoken words move the same speed. */
@@ -26,17 +26,23 @@ export function replySpeedOf(client: VoicePluginClient): ReplySpeedStore {
   return made;
 }
 
-/** The speed that is heard now, whoever speaks, and how to change it. `null`: nothing here has a speed to change. */
+/** The speed that is heard now, whoever speaks, and how to change it (`aloud`: it was said, so a line answers it). `null`: nothing here has a speed to change. */
 function useHeardSpeed(client: VoicePluginClient): {
   readonly speed: number | null;
-  readonly set: (to: number) => void;
+  readonly set: (to: number, aloud?: boolean) => void;
 } {
   const store = replySpeedOf(client);
   const machine = useSyncExternalStore(store.subscribe, store.get, store.get);
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   return device.settings.replyOnPhone
-    ? { speed: device.settings.rate, set: rate => device.update({ rate }) }
-    : { speed: machine.speed, set: speed => void store.set(speed) };
+    ? {
+        speed: device.settings.rate,
+        set: (rate, aloud) => {
+          device.update({ rate });
+          if (aloud === true) store.say(heardWish(rate));
+        },
+      }
+    : { speed: machine.speed, set: (speed, aloud) => void store.set(speed, aloud) };
 }
 
 export function ReplySpeedButton({ client }: { readonly client: VoicePluginClient }) {
@@ -79,7 +85,7 @@ function SpokenSpeed({ client, stream }: Pick<PanelSlotProps, 'stream'> & { read
       done = last.turn;
       const { speed, set } = live.current;
       if (speed === null) store.say(NO_SPEED);
-      else set(steppedSpeed(speed, step));
+      else set(steppedSpeed(speed, step), true);
     });
   }, [stream, store]);
   useEffect(() => {
@@ -94,11 +100,11 @@ function SpokenSpeed({ client, stream }: Pick<PanelSlotProps, 'stream'> & { read
   );
 }
 
-/** Puts the listener and its line in the voice-mode panel. Returns the call that takes it out again. */
-export function registerReplySpeed(client: VoicePluginClient): () => void {
+/** Puts the listener and its line in the voice-mode panel, over the client of the call it is drawn for. Returns the call that takes it out again. */
+export function registerReplySpeed(): () => void {
   return voiceModeSlots.banner.register(
     'reply-speed',
-    ({ stream }) => <SpokenSpeed client={client} stream={stream} />,
+    ({ client, stream }) => (client === undefined ? null : <SpokenSpeed client={client} stream={stream} />),
     110,
   );
 }
