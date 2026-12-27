@@ -86,7 +86,7 @@ export interface DrawnWords extends PageWords {
  *
  * WHAT I NEED FROM YOU IS NEVER LEFT OUT while the item is open: where its words say what the title says, the card is there and says them; where they
  * say what the about part says, the ABOUT part goes (the need is the strongest, so it stays and the other line gives way); and an item with no need of its
- * own (the question stands in the about words) takes its title for the need. A closed item (`asks: false`) has none.
+ * own (the question stands in the about words) takes its title for the need. An item that asks nothing (`asks: false`: a notice, a topic) has none; a CLOSED item keeps its question until "Your answer" says it (a later piece).
  */
 export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>

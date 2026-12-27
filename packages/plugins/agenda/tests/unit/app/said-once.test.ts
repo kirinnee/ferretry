@@ -56,9 +56,9 @@ describe('saidOnce (the parts of an open ask)', () => {
     it('need said as the about part says it: the ABOUT goes and the need stays', () => {
       const once = saidOnce(TITLE, { about: 'Pick a day.', need: 'Pick a day.' });
       expect([once.about, once.need]).toEqual([undefined, 'Pick a day.']);
-      // The same in the other direction: a cut beginning of the about words is the same words.
-      const cut = saidOnce(TITLE, { about: 'Pick a day.', need: 'Pick a day.' });
-      expect(cut.need).toBe('Pick a day.');
+      // A cut beginning of the about words is the same words: the about part goes, the need (as cut as it is) stays.
+      const cut = saidOnce(TITLE, { about: 'Pick a day for the party.', need: 'Pick a day for th...' });
+      expect([cut.about, cut.need]).toEqual([undefined, 'Pick a day for th...']);
     });
 
     it('a question in the about words with no need of its own: the title is the need', () => {
@@ -72,7 +72,7 @@ describe('saidOnce (the parts of an open ask)', () => {
       expect(saidOnce(TITLE, { about: TITLE })).toMatchObject({ need: TITLE, about: undefined, inTitle: true });
     });
 
-    it('a closed item has no need card, and its other parts are as before', () => {
+    it('an item that asks nothing (a notice, a topic: asks false) has no need card, and its other parts are as before', () => {
       expect(saidOnce(TITLE, { asks: false, need: 'Pick a day.', about: 'The disk is full.' })).toMatchObject({
         need: undefined,
         about: 'The disk is full.',

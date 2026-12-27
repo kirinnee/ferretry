@@ -808,9 +808,23 @@ describe('the composer under an open ask', () => {
     });
   });
 
-  it('says no "What I need from you" once the ask is closed: its answer stands first (Kirin 10:06 PM, natalie’s drawing)', async () => {
+  it('still says what was asked once the ask is closed', async () => {
     const { root } = await open({ type: 'reply', state: 'answered', howToResolve: 'What should it be called?' });
-    expect(root.querySelector('[data-ask-part="needed"]')).toBeNull();
+    expect(root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('What should it be called?');
+  });
+
+  it('a closed choice, and a closed item with a short title and a long question, still say what was asked (until "Your answer" says it)', async () => {
+    const choice = await open({ ...CHOICE, state: 'answered' });
+    expect(choice.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Pick one place.');
+    await mounted?.unmount();
+    const long = await open({
+      type: 'reply',
+      state: 'answered',
+      title: 'Naming',
+      howToResolve:
+        'Which of the three names should the garden app wear in the store, and who decides the final spelling?',
+    });
+    expect(long.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Which of the three names');
   });
 
   it('never answers past a file in the box: it says so, and nothing is sent', async () => {

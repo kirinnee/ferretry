@@ -981,11 +981,16 @@ export function AskPage({
   /** Every part once: words that stand in the title or in a part above are not drawn again (`saidOnce`). */
   const title = plainTitle(subject.title);
   const askWords = owned ? undefined : need;
+  /**
+   * Whether the item has a "What I need from you" card at all: every item that asks something does (its words, else its title); a notice asks nothing and a
+   * topic only stands there. A CLOSED item keeps its question until "Your answer" says it (a later piece): without it nothing would say what was asked.
+   */
+  const asks = shown?.type !== 'notice' && shown?.type !== 'topic';
   const once = saidOnce(
     title,
     readyRound !== undefined
-      ? { ...roundWords(readyRound, askWords), asks: open }
-      : { about: shown?.why, need: askWords, where: where[0]?.body, background, asks: open },
+      ? { ...roundWords(readyRound, askWords), asks }
+      : { about: shown?.why, need: askWords, where: where[0]?.body, background, asks },
   );
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
   const given = tabs.tabs.filter(isLinksTab);
@@ -1125,6 +1130,8 @@ export function AskPage({
       owned ||
       choices.length > 0 ||
       need !== undefined ||
+      // The title is the need of an older item answered in words; but only once the item is read whole, or the title flashes up and the real words replace it.
+      (once.need !== undefined && read.kind === 'ready') ||
       after !== undefined ||
       recommended.why !== undefined ||
       shown.type === 'input' ||
@@ -1568,9 +1575,7 @@ export function AskPage({
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 asWords={inDock}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-                titled={
-                  itemPage === undefined || (!itemAnswers && partShown(itemPage, 'need') && itemPage.need !== undefined)
-                }
+                titled={itemPage === undefined || (!itemAnswers && once.need !== undefined)}
                 closing={
                   sure
                     ? {
