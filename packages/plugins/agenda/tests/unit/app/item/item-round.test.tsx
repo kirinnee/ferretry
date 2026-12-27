@@ -164,7 +164,7 @@ describe('an item on the ask page', () => {
   it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
     const { root } = await open(saying(choicePage(), {}));
     expect(order(root).slice(0, 5)).toEqual([
-      'What this is about',
+      'What you wanted',
       'What I need from you',
       'answers',
       'Where we are',
