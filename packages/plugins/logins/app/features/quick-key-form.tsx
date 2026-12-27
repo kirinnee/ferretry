@@ -14,7 +14,6 @@
 
 import { useId, useRef, useState } from 'react';
 import type { ProviderPresetView } from '../../contract/index.ts';
-import { harnessWords } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { readLogins } from '../lib/logins-api.ts';
@@ -168,7 +167,7 @@ export function QuickKeyForm({
   const harnesses = quickHarnesses(preset, variable);
   /** Locked to ONE CLI: only its variables and its half. Otherwise every half that reads the key goes into one login. */
   const lockedTool = lock !== undefined && spenderTool !== true && harnesses.includes(lock);
-  /** An address other than the maker's own: the login is made for ONE tool, and a line says so. */
+  /** The person's own endpoint has one tool's half: the login is made for that tool. */
   const ownEndpoint = addresses.length > 0;
   const oneTool = lockedTool || ownEndpoint;
   const harness: HarnessKind = lockedTool ? lock : (harnesses[0] ?? preset.harness);
@@ -290,11 +289,6 @@ export function QuickKeyForm({
           )}
         </label>
       ))}
-      {ownEndpoint ? (
-        <p className="m-0 text-meta leading-base text-muted" data-quick-key-one-tool="">
-          This login is for {harnessWords(harness)?.name ?? harness} only.
-        </p>
-      ) : null}
       {filed ? (
         <p role="status" className="m-0 text-cell leading-base text-muted" data-quick-key-filed="">
           Your key is in the secret store as <span className="font-mono">{name}</span>; it needs no typing again.

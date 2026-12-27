@@ -155,6 +155,22 @@ function PresetForm({
     variable => variable.kind === 'plain' && /(BASE_URL|_RESOURCE)$/u.test(variable.name) && variable.required,
   );
 
+  /**
+   * The tool a typed ANOTHER address belongs to: the maker's own address was replaced, so the other tools would still send
+   * this key to the maker's own address. `undefined` when every address is the maker's own (or the preset has none).
+   */
+  const addressTool = ((): HarnessKind | undefined => {
+    for (const variable of preset.variables) {
+      const own = (variable.value ?? '').trim();
+      const typedValue = (env[variable.name] ?? '').trim();
+      if (variable.kind !== 'plain' || !/BASE_URL$/u.test(variable.name) || own === '') continue;
+      if (typedValue !== '' && typedValue !== own && variable.harnesses.length > 0) return variable.harnesses[0];
+    }
+    return undefined;
+  })();
+  /** The tool's half alone: nothing of another tool's goes with an address that is not the maker's. */
+  const addressOnly: HarnessKind | undefined = preset.halves.length > 1 ? addressTool : undefined;
+
   /** Adds the login with these slot values (the keys, if any, are in the Vault by now). */
   const addWith = async (slots: Readonly<Record<string, string>>): Promise<void> => {
     let taken: ReadonlySet<string>;
@@ -167,8 +183,11 @@ function PresetForm({
     const id = suggestLoginId(loginKindOf(harness, preset), label.trim() === '' ? preset.id : label, taken);
     // A variable the preset leaves empty on purpose is sent as its `''`; any other empty one is left out.
     const kept = new Set(preset.variables.filter(variable => variable.allowEmpty).map(variable => variable.name));
+    const theirs = (name: string): boolean =>
+      addressOnly === undefined ||
+      (preset.variables.find(variable => variable.name === name)?.harnesses ?? []).includes(addressOnly);
     const given = Object.fromEntries(
-      Object.entries(slots).filter(([name, value]) => value.trim() !== '' || kept.has(name)),
+      Object.entries(slots).filter(([name, value]) => theirs(name) && (value.trim() !== '' || kept.has(name))),
     );
     const result = await changes.apply({
       kind: 'login.add',
@@ -177,7 +196,11 @@ function PresetForm({
       store: 'environment',
       preset: preset.id,
       // Locked to one tool: the login drives that tool's half alone (absent, the daemon enables every half it offers).
-      ...(lock === undefined || spenderTool === true ? {} : { halves: [harness] }),
+      ...(addressOnly !== undefined
+        ? { halves: [addressOnly] }
+        : lock === undefined || spenderTool === true
+          ? {}
+          : { halves: [harness] }),
       env: given,
       ...(label.trim() === '' ? {} : { label: label.trim() }),
       ...(cloud.trim() === '' ? {} : { cloudCredential: cloud.trim() }),
@@ -277,6 +300,11 @@ function PresetForm({
       )}
       {harnesses.length > 1 && lock === undefined && spenderTool !== true ? (
         <HarnessChoice label="Listed under" harnesses={harnesses} value={harness} onChange={setHarness} />
+      ) : null}
+      {addressOnly !== undefined ? (
+        <p className="m-0 text-cell leading-base text-muted" data-add-login-another-address="">
+          Another address: this login works with {harnessWords(addressOnly)?.name ?? addressOnly} only.
+        </p>
       ) : null}
       <div className="fy-lg-fields">
         {preset.variables.map(variable => (

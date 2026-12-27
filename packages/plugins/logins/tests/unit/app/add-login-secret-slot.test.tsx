@@ -223,3 +223,76 @@ describe('the full form’s secret slot', () => {
     await view.unmount();
   });
 });
+
+describe('another address than the maker’s own', () => {
+  const BOTH_TOOLS = {
+    ...NEEDY,
+    variables: [
+      {
+        name: 'ANTHROPIC_BASE_URL',
+        kind: 'plain',
+        value: 'https://api.z.ai/api/anthropic',
+        required: true,
+        allowEmpty: false,
+        harnesses: ['claude-code'],
+      },
+      {
+        name: 'OPENAI_BASE_URL',
+        kind: 'plain',
+        value: 'https://api.z.ai/api/v1',
+        required: true,
+        allowEmpty: false,
+        harnesses: ['codex'],
+      },
+      { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
+      {
+        name: 'ZAI_KEY_CLAUDE',
+        kind: 'secret',
+        secret: 'ZAI_API_KEY',
+        required: true,
+        allowEmpty: false,
+        harnesses: ['claude-code'],
+      },
+      {
+        name: 'ZAI_KEY_CODEX',
+        kind: 'secret',
+        secret: 'ZAI_API_KEY',
+        required: true,
+        allowEmpty: false,
+        harnesses: ['codex'],
+      },
+    ],
+    halves: [
+      { harness: 'claude-code', offered: { available: true }, models: [] },
+      { harness: 'codex', offered: { available: true }, models: [] },
+    ],
+  } as ProviderPresetView;
+
+  it('makes the login for the one tool the address belongs to, and one line says so', async () => {
+    const calls: Call[] = [];
+    const { view, c, field } = await openForm(calls, NONE_HELD, BOTH_TOOLS);
+    expect(c.querySelector('[data-add-login-another-address]')).toBeNull();
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
+    await typeInto(field('ANTHROPIC_BASE_URL'), 'https://proxy.example.test/anthropic');
+    await until(() => c.querySelector('[data-add-login-another-address]') !== null, 'the line');
+    expect(c.querySelector('[data-add-login-another-address]')?.textContent).toBe(
+      'Another address: this login works with Claude Code only.',
+    );
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => calls.some(call => call.route === STAGE), 'the staging request');
+    const body = calls.find(call => call.route === STAGE)?.body as { halves: string[]; env: Record<string, string> };
+    expect(body.halves).toEqual(['claude-code']);
+    expect(Object.keys(body.env).sort()).toEqual(['ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ZAI_KEY_CLAUDE']);
+    await view.unmount();
+  });
+
+  it('keeps every half while every address is the maker’s own', async () => {
+    const calls: Call[] = [];
+    const { view, c, field } = await openForm(calls, NONE_HELD, BOTH_TOOLS);
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => calls.some(call => call.route === STAGE), 'the staging request');
+    expect(calls.find(call => call.route === STAGE)?.body).not.toHaveProperty('halves');
+    await view.unmount();
+  });
+});

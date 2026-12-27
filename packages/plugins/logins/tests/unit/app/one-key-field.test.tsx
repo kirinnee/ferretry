@@ -269,7 +269,6 @@ describe('an endpoint of their own: an Address and a Key, and nothing else', () 
     const c = view.container;
     expect(c.querySelectorAll('input')).toHaveLength(2);
     expect(c.textContent).toContain('Address');
-    expect(c.querySelector('[data-quick-key-one-tool]')?.textContent).toBe('This login is for Claude Code only.');
     expect(c.textContent).not.toMatch(/ANTHROPIC_|GATEWAY_API_KEY|\$\{secret/u);
     await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
     expect((c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled).toBe(true);
