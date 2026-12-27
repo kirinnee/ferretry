@@ -118,7 +118,10 @@ describe('the routes', () => {
       nowMs: () => Date.parse(AT),
       watched: async () => {
         reads.push(true);
-        return { projects: [{ project: PROJECT, watch: true, repos: [watched('web')], needsAccount: [] }] } as never;
+        const other = { project: '22222222-2222-4222-8222-222222222222', watch: false, repos: [], needsAccount: [] };
+        return {
+          projects: [other, { project: PROJECT, watch: true, repos: [watched('web')], needsAccount: [] }],
+        } as never;
       },
     });
   const call = (query: Record<string, string>, ferretId = 'f1', caller?: string) =>
