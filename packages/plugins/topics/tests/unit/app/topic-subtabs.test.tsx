@@ -186,11 +186,14 @@ describe('a group of pages', () => {
         toJSON: () => ({}),
       });
       document.body.append(tab);
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await interact(() => {
+        for (const run of frames.splice(0)) run(0);
+      });
       expect(list.style.top).toBe('106px');
       expect(list.style.left).toBe('40px');
       tab.remove();
     } finally {
+      globalThis.requestAnimationFrame = realFrame;
       await shown.unmount();
     }
   });
