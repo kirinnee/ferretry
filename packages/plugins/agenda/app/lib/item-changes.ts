@@ -218,11 +218,11 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
       ? []
       : part('whose', 'Whose idea', wantedName(before), wantedName(after))),
   ];
-  const tail = [
+  const answers = [
     ...answersChange(lastAction(before), lastAction(after)),
     ...part('after', 'After your answer', afterText(before), afterText(after)),
-    ...part('links', 'Links', linksText(before.agenda.links), linksText(after.agenda.links)),
   ];
+  const tail = [...part('links', 'Links', linksText(before.agenda.links), linksText(after.agenda.links))];
   const wanted = wantedName(after);
   const listed: readonly ItemChange[] =
     was === undefined || now === undefined
@@ -231,6 +231,7 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
           ...part('premise', wanted, words(before.agenda.premise), words(after.agenda.premise)),
           ...part('around', name('around'), words(before.agenda.context), words(after.agenda.context)),
           ...part('where-we-are', name('where'), words(before.agenda.whereWeAre), words(after.agenda.whereWeAre)),
+          ...answers,
           ...tail,
         ]
       : [
@@ -246,6 +247,7 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
             const next = now.sections.find(section => section.id === id);
             return part(`section:${id}`, (next ?? old)?.title ?? id, old?.body, next?.body);
           }),
+          ...answers,
           ...[...new Set([...now.tabs, ...was.tabs].map(tab => tab.id))].flatMap(id => {
             const old = was.tabs.find(tab => tab.id === id);
             const next = now.tabs.find(tab => tab.id === id);

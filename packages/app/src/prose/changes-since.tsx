@@ -45,6 +45,12 @@ const since = (at: string): string => {
   return day(new Date(at)) === day(new Date()) ? time : written(at);
 };
 
+/** "at 7:51 PM" for a version written today, "on Dec 26, 7:51 PM" for an older one. */
+const sinceIn = (at: string): string => {
+  const text = since(at);
+  return text.includes(',') ? `on ${text}` : `at ${text}`;
+};
+
 type Stamp = { readonly kind: 'reading' } | { readonly kind: 'none' } | { readonly kind: 'has'; readonly at: string };
 type Opened =
   | { readonly kind: 'closed' }
@@ -242,7 +248,7 @@ export function ChangesSince({
         {opened.kind === 'ready' ? (
           <>
             <p className="fy-changes__since" data-changes-since="">
-              Compared with the version before the last rewrite, written {written(opened.read.at)}.
+              How it was {sinceIn(opened.read.at)}, and how it is now.
             </p>
             {opened.read.changes.length === 0 ? (
               <p className="fy-changes__empty">Nothing in its words differs.</p>
