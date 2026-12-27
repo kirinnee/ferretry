@@ -15,6 +15,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idNumber, waitingOf } from '../store/rows.ts';
+import { TOLD_SQL } from '../../find/plans.ts';
 import { markOf } from '../../../contract/v2/index.ts';
 import { clipAtWord } from './clip-at-word.ts';
 import type { TopicsContext } from './context.ts';
@@ -53,11 +54,11 @@ interface LineDb {
  * to the group's columns; SQL only counts.
  */
 const openItems = (now: string): Plan => ({
-  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed, (o.action = 'got-it' AND NOT EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.steps') st WHERE json_extract(o.body_json, '$.page.type') = 'todo' AND json_extract(st.value, '$.id') NOT IN (SELECT key FROM json_each(o.body_json, '$.page.ticks.done')))) AS told, a.raiser AS raiser,
+  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed, ${TOLD_SQL} AS told, COALESCE(a.from_ferret, a.raiser) AS raiser,
           count(*) AS n, max(o.updated_at) AS changed_at
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
         WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'
-        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), told, a.raiser`,
+        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), told, COALESCE(a.from_ferret, a.raiser)`,
   params: [now, now],
 });
 /** The items the OWNER's answer closed, counted by topic: not dismissed, not a Got it, not a notice read. */

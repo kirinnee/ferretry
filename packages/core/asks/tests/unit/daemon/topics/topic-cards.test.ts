@@ -159,12 +159,12 @@ describe('what waits for the owner, and the decisions', () => {
       JSON.stringify({ type: 'todo', steps: [{ id: 'one', text: 'Restart' }], ticks: { round: 1, done } });
     await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.page', json(?)) WHERE ask_id = ?", [
       page({}),
-      Number(String(job.id).slice(1)),
+      Number(String(job).slice(1)),
     ]);
     expect(await waitingNow()).toBe(1);
     await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.page', json(?)) WHERE ask_id = ?", [
       page({ one: 'x' }),
-      Number(String(job.id).slice(1)),
+      Number(String(job).slice(1)),
     ]);
     expect(await waitingNow()).toBe(0);
   });
