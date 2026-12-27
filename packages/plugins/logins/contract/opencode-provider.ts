@@ -48,51 +48,134 @@ export function opencodeEnvIssues(env: Readonly<Record<string, string>>): readon
  * variable and OpenCode's provider variable are the same provider key: the preset's own claim, never a guess from a name. It is a
  * table, not a rule: a preset joins it only when its file declares the same `secretName` for both variables.
  */
-const PRESET_NATIVE_KEY: Readonly<Record<string, { readonly variable: string; readonly from: readonly string[] }>> = {
-  'zai-glm': { variable: 'ZHIPU_API_KEY', from: ['ANTHROPIC_AUTH_TOKEN', 'ZAI_API_KEY'] },
+interface NativeKeyRow {
+  readonly variable: string;
+  readonly from: readonly string[];
+  /** How a sentence names the maker. */
+  readonly maker: string;
+  /**
+   * The origin(s) of the maker's OWN address, the one OpenCode talks to (its half carries no address, so it always uses the maker's
+   * default). OpenCode is offered for a login at that address.
+   */
+  readonly hosts: readonly string[];
+}
+const PRESET_NATIVE_KEY: Readonly<Record<string, NativeKeyRow>> = {
+  'zai-glm': {
+    variable: 'ZHIPU_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'ZAI_API_KEY'],
+    maker: 'Z.ai',
+    hosts: ['api.z.ai'],
+  },
   'qwen-coding-plan': {
     variable: 'ALIBABA_CODING_PLAN_API_KEY',
     from: ['ALIBABA_CODING_PLAN_API_KEY', 'DASHSCOPE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+    maker: 'Alibaba Cloud',
+    hosts: ['coding-intl.dashscope.aliyuncs.com'],
   },
 };
+
+/**
+ * The whole origin of an address (scheme, host and port, a default port left out), or `undefined` when it is not one (a reference, an
+ * empty value, text). The WHOLE host, never a part of the text: `api.deepseek.com.example` is another host.
+ */
+const originOf = (address: string): string | undefined => {
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Whether an address a login holds is at `own` (the preset's own address). An empty or absent value is the preset's own; a value that is
+ * not an address (a `${secret:…}` reference, text) is NOT, because nobody can say where it points.
+ */
+export function atOwnAddress(given: string | undefined, own: string | undefined): boolean {
+  if (given === undefined || given.length === 0) return true;
+  const origin = originOf(given);
+  const ownOrigin = own === undefined ? undefined : originOf(own);
+  return origin !== undefined && ownOrigin !== undefined && origin === ownOrigin;
+}
 
 /** The fields of a login this module reads (a login file, or the template Runtimes and OpenCode read). */
 export interface OpencodeLoginShape {
   readonly preset?: string | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
   readonly claude?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
-  readonly codex?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
+  readonly codex?:
+    | {
+        readonly env?: Readonly<Record<string, string>> | undefined;
+        readonly codexProvider?: { readonly baseUrl?: string | undefined } | undefined;
+      }
+    | undefined;
   readonly opencode?: { readonly env?: Readonly<Record<string, string>> | undefined } | undefined;
 }
 
 /**
- * Whether a login made for a preset that spends ONE provider key on several tools gives OpenCode none: no `opencode:` half and no
- * whole `${secret:NAME}` reference its preset maps. A launch is refused for it (and its model list is empty) rather than started
- * with nothing to sign in with, and the sentence says what to do.
+ * Whether a login made from a preset in the table stands at its preset's OWN address: the plain `ANTHROPIC_BASE_URL` it holds, and the
+ * base address of its Codex provider, are each absent or at one of the maker's own hosts. A login of a preset outside the table makes
+ * no such claim (`true`). Pure.
  */
-export function opencodeKeyMissing(login: OpencodeLoginShape): boolean {
+export function standsAtPresetAddress(login: OpencodeLoginShape): boolean {
+  const row = login.preset === undefined ? undefined : PRESET_NATIVE_KEY[login.preset];
+  if (row === undefined) return true;
+  const own = (address: string | undefined): boolean =>
+    address === undefined || address.length === 0 || row.hosts.some(host => atOwnAddress(address, `https://${host}`));
   return (
-    login.opencode === undefined &&
-    login.preset !== undefined &&
-    PRESET_NATIVE_KEY[login.preset] !== undefined &&
-    opencodeNativeEnv(login) === undefined
+    own(login.claude?.env?.ANTHROPIC_BASE_URL ?? login.env?.ANTHROPIC_BASE_URL) &&
+    own(login.codex?.codexProvider?.baseUrl)
   );
 }
 
 /**
- * The provider variables OpenCode is given by a login: its own `opencode:` half, else — for a login made before that half — the one
- * key variable its preset maps (the provider's own native variable if the login already holds it as a whole reference, else a sibling's) from a whole `${secret:NAME}` reference the login already holds (never a raw value, never a partial
- * reference). `undefined` when the login gives OpenCode no native provider key, so a model list and a launch agree on the same fact.
+ * THE ONE ANSWER to "what does this login give OpenCode?" — asked by the launch, the model list and the key rule, so they never differ.
+ * Three answers besides "not mapped": a KEY (the login's own `opencode:` half — written by hand, the person's choice, address or no
+ * address — or, for a login made before that half, the one key its preset maps), NO KEY (a mapped preset, nothing to take over), and
+ * OTHER ADDRESS (a mapped preset, no half of its own, and the login stands at another address than its preset's: OpenCode's half carries
+ * no address, it always talks to the maker's own). The address rule holds for EVERY key the table takes over, also one held under the
+ * provider's own variable name.
  */
-export function opencodeNativeEnv(login: OpencodeLoginShape): Readonly<Record<string, string>> | undefined {
-  if (login.opencode !== undefined) return login.opencode.env ?? {};
+export type OpencodeKeyAnswer =
+  | { readonly kind: 'key'; readonly env: Readonly<Record<string, string>> }
+  | { readonly kind: 'no-key' }
+  | { readonly kind: 'other-address' }
+  | { readonly kind: 'unmapped' };
+
+export function opencodeKeyAnswer(login: OpencodeLoginShape): OpencodeKeyAnswer {
+  if (login.opencode !== undefined) return { kind: 'key', env: login.opencode.env ?? {} };
   const mapped = login.preset === undefined ? undefined : PRESET_NATIVE_KEY[login.preset];
-  if (mapped === undefined) return undefined;
+  if (mapped === undefined) return { kind: 'unmapped' };
+  if (!standsAtPresetAddress(login)) return { kind: 'other-address' };
   // The explicit native reference comes FIRST (a login that already holds `ZHIPU_API_KEY` spends that one), then each sibling in order.
   for (const name of new Set([mapped.variable, ...mapped.from])) {
     const value = login.claude?.env?.[name] ?? login.env?.[name] ?? login.codex?.env?.[name];
     if (value !== undefined && keyReferenceIssue(mapped.variable, value, OPENCODE_HALF_KEY) === undefined)
-      return { [mapped.variable]: value };
+      return { kind: 'key', env: { [mapped.variable]: value } };
   }
-  return undefined;
+  return { kind: 'no-key' };
+}
+
+/** Whether a mapped login stands at another address than its preset's, with no half of its own to say otherwise. */
+export const opencodeAddressChanged = (login: OpencodeLoginShape): boolean =>
+  opencodeKeyAnswer(login).kind === 'other-address';
+
+/** The one sentence a launch says for such a login. */
+export const opencodeAddressSentence = (login: OpencodeLoginShape): string =>
+  `OpenCode uses ${PRESET_NATIVE_KEY[login.preset ?? '']?.maker ?? 'the maker'}'s own address, this login uses another one. To use its key with OpenCode anyway, write an opencode part for this login.`;
+
+/**
+ * Whether a login made for a preset that spends ONE provider key on several tools gives OpenCode none: no `opencode:` half and no
+ * whole `${secret:NAME}` reference its preset maps (at the preset's own address; another address has its own answer and sentence). A
+ * launch is refused for it (and its model list is empty) rather than started with nothing to sign in with.
+ */
+export const opencodeKeyMissing = (login: OpencodeLoginShape): boolean => opencodeKeyAnswer(login).kind === 'no-key';
+
+/**
+ * The provider variables OpenCode is given by a login: see {@link opencodeKeyAnswer}. `undefined` when the login gives OpenCode no
+ * native provider key (no key, another address, or a preset the table does not map), so a model list and a launch agree on one fact.
+ */
+export function opencodeNativeEnv(login: OpencodeLoginShape): Readonly<Record<string, string>> | undefined {
+  const answer = opencodeKeyAnswer(login);
+  return answer.kind === 'key' ? answer.env : undefined;
 }
