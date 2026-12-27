@@ -272,7 +272,7 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
         title: each.title,
         state: 'open',
         waiting: 'owner',
-        action: 'choice',
+        action: each.single === true ? 'got-it' : 'choice',
         urgency: 1,
         at: ago(30),
       })),
