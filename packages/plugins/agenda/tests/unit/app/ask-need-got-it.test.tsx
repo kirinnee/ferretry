@@ -73,7 +73,10 @@ describe('Got it as the answer', () => {
     expect(css, 'the focus ring is left alone').toMatch(/:not\(\s*:focus-visible\s*\)/u);
     // A button that is OFF (disabled, aria-disabled, busy) keeps the look's own off state: the ground and the plain rules are only for one that is on,
     // and they weigh more than the looks' filled button (Paint's 6 and 8 class-weights), as dock-answers.css "PLAIN in every look" does.
-    const ground = css.split('}').find(block => block.includes('background-color: var(--accent)')) ?? '';
+    const ground = (css.split('}').find(block => block.includes('background-color: var(--accent)')) ?? '').replace(
+      /\s+/gu,
+      ' ',
+    );
     for (const off of [':not(:disabled)', ":not([aria-disabled='true'])", ":not([aria-busy='true'])"])
       expect(ground, `the ground only when not off: ${off}`).toContain(off);
     expect(ground, 'weighs more than the looks').toContain('.fy-ask-page__answers .kt-btn.fy-ask-choice[data-got-it]');
