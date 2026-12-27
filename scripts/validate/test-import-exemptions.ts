@@ -24,6 +24,7 @@ import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
+import { agendaCoreInboxExemption } from './agenda-core-inbox-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 
 /**
@@ -456,6 +457,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
   ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
+  ({ edge }) => agendaCoreInboxExemption(edge), // the Agenda's Inbox scene draws core's Inbox page beside its own to measure one set of lines
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
