@@ -40,7 +40,7 @@ export function EmptyProjectQuestion({
   const [phase, setPhase] = useState<'idle' | 'working' | 'added'>('idle');
   const track = (working: boolean, anyHere: boolean): void => {
     setPhase(now => (working ? 'working' : now === 'working' ? (anyHere ? 'added' : 'idle') : now));
-    onWorking(working);
+    onWorking(working, anyHere);
   };
   // Looked at once, and only while the project has no repository yet.
   const [looked, setLooked] = useState(hasRepository);

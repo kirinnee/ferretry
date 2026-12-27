@@ -191,7 +191,7 @@ export function ChooseFromGithub({
                     if (!goneIds.has(row.id)) return row;
                     const folder = shownPaths.current.get(row.id);
                     if (holdsRepository(inProject, row, folder))
-                      return { ...row, state: { kind: 'here' as const, folder } };
+                      return { ...row, state: { kind: 'here' as const, folder: folder ?? project.path } };
                     return {
                       ...row,
                       state: {
