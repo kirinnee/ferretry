@@ -24,6 +24,8 @@ export interface AccountUsesProps {
   readonly name: string;
   /** The harness keys the daemon says can use this account. */
   readonly harnesses: readonly string[];
+  /** The line a maker's plan asks under an agent it does not list, by agent key (`planWarnings`). */
+  readonly planLines?: Readonly<Record<string, string>> | undefined;
 }
 
 /** The model an agent would start with on this account, in words, or `undefined`. */
@@ -49,7 +51,7 @@ const addHref = (daemon: string, harness: string, loginId: string): string =>
 const openHref = (daemon: string, runtime: string): string =>
   `${daemonSettingsHref(daemon, 'runtimes', 'runtimes')}#machines/${encodeURIComponent(daemon)}/runtimes/${encodeURIComponent(runtime)}`;
 
-export function AccountUses({ machine, runtimes, loginId, name, harnesses }: AccountUsesProps): ReactNode {
+export function AccountUses({ machine, runtimes, loginId, name, harnesses, planLines }: AccountUsesProps): ReactNode {
   const daemon = currentDaemon();
   const tools = inToolOrder(machine?.tools ?? [], tool => tool.harness);
   const label = (harness: string): string => tools.find(tool => tool.harness === harness)?.label ?? harness;
@@ -101,27 +103,33 @@ export function AccountUses({ machine, runtimes, loginId, name, harnesses }: Acc
         ) : (
           <div className="kt-panel flex min-w-0 flex-col overflow-hidden p-0">
             {offered.map(tool => (
-              <AgentHead
-                key={tool.harness}
-                agentKey={tool.harness}
-                letter={tool.label}
-                name={tool.label}
-                about={[startModel(machine, loginId, tool.harness), tool.installed ? undefined : 'Not installed']
-                  .filter(part => part !== undefined)
-                  .join(' · ')}
-                action={
-                  daemon === null ? undefined : (
-                    <a
-                      className={button}
-                      href={addHref(daemon, tool.harness, loginId)}
-                      aria-label={`Add ${tool.label} with this account`}
-                      onClick={followInApp}
-                    >
-                      Add
-                    </a>
-                  )
-                }
-              />
+              <div key={tool.harness} className="flex min-w-0 flex-col" data-login-use-it-with-agent={tool.harness}>
+                <AgentHead
+                  agentKey={tool.harness}
+                  letter={tool.label}
+                  name={tool.label}
+                  about={[startModel(machine, loginId, tool.harness), tool.installed ? undefined : 'Not installed']
+                    .filter(part => part !== undefined)
+                    .join(' · ')}
+                  action={
+                    daemon === null ? undefined : (
+                      <a
+                        className={button}
+                        href={addHref(daemon, tool.harness, loginId)}
+                        aria-label={`Add ${tool.label} with this account`}
+                        onClick={followInApp}
+                      >
+                        Add
+                      </a>
+                    )
+                  }
+                />
+                {planLines?.[tool.harness] === undefined ? null : (
+                  <p className="m-0 px-panel pb-3 text-meta leading-base text-warn" data-plan-warning="">
+                    {planLines[tool.harness]}
+                  </p>
+                )}
+              </div>
             ))}
           </div>
         )}

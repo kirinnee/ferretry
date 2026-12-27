@@ -25,6 +25,9 @@ import { numberOf, type StoredAgenda } from './service-parts.ts';
 import { objectOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
 
+/** Words beside a Got it or a form that a part of the machine asked for, or on a Request. */
+const WORDS_BESIDE_REFUSED =
+  'nobody would read the words in the message box here: send it without them, they stay yours';
 /** Typed words on what only a press answers: a part of the machine, or a Request (a yes to money, a sign-in, something deleted). */
 const WORDS_ARE_NO_ANSWER = 'words do not answer this one: press one of its buttons';
 
@@ -70,6 +73,13 @@ export async function answerAgenda(
       throw new AskRefusedError(`this round asks for ${asked.type}; the reply is later`, 'invalid');
     if (parsed.reply.type === 'words' && (row.raised_by !== 'agent' || request !== undefined))
       throw new AskRefusedError(WORDS_ARE_NO_ANSWER, 'invalid');
+    // Words beside a Got it or a form reach a FERRET only: what a part of the machine asked reads its fields, and would drop them unseen.
+    if (
+      (parsed.reply.type === 'got-it' || parsed.reply.type === 'form') &&
+      parsed.reply.text !== undefined &&
+      (row.raised_by !== 'agent' || request !== undefined)
+    )
+      throw new AskRefusedError(WORDS_BESIDE_REFUSED, 'invalid');
     const problem = replyProblem(asked, parsed.reply);
     if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
     // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.

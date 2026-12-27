@@ -27,6 +27,17 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
     expect(sent).toEqual([[FERRET, { kind: 'owner', feature: 'Asks' }, { message: 'yes, go', sendId: 'send-1' }]]);
   });
 
+  test("another ferret's words go as that ferret's message, never as the owner's", async () => {
+    const { api, sent } = apiOf();
+    await askDeliveryOf(api, undefined, async () => ({ state: 'running' })).send(FERRET, 'the gate?', 'send-1', {
+      mayStart: false,
+      from: 'helper01',
+    });
+    expect(sent).toEqual([
+      [FERRET, { kind: 'ferret', ferret: 'helper01' }, { message: 'the gate?', sendId: 'send-1', label: 'action' }],
+    ]);
+  });
+
   test('a draft in the way, or a ferret still starting, is "not typed, retry"', async () => {
     for (const code of ['composer_occupied', 'session_launching']) {
       const { api } = apiOf({ send: async () => err({ code, message: 'busy' }) });

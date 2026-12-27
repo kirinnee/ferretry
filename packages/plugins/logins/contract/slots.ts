@@ -95,17 +95,23 @@ export interface WorksWithSlotProps {
   readonly name?: string;
   /** The agents to OFFER newly (the daemon's `offeredFor`, narrower than `harnesses`); absent: `harnesses` is what is offered. */
   readonly offeredFor?: readonly string[];
+  /** The one plain line to say under an agent whose use of this account the maker's plan does not allow (`planWarnings`); absent: none. */
+  readonly planWarnings?: Readonly<Record<string, string>>;
 }
 
 export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harnesses, loginId, name, offeredFor } = props as Record<string, unknown>;
+  const { harnesses, loginId, name, offeredFor, planWarnings } = props as Record<string, unknown>;
   return (
     Array.isArray(harnesses) &&
     harnesses.every(each => typeof each === 'string') &&
     (loginId === undefined || typeof loginId === 'string') &&
     (name === undefined || typeof name === 'string') &&
-    (offeredFor === undefined || (Array.isArray(offeredFor) && offeredFor.every(each => typeof each === 'string')))
+    (offeredFor === undefined || (Array.isArray(offeredFor) && offeredFor.every(each => typeof each === 'string'))) &&
+    (planWarnings === undefined ||
+      (typeof planWarnings === 'object' &&
+        planWarnings !== null &&
+        Object.values(planWarnings).every(each => typeof each === 'string')))
   );
 }
 

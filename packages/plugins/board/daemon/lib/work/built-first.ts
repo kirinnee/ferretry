@@ -12,7 +12,7 @@ import { posix } from 'node:path';
 import { formatTaskRef, type Task, tinyAndClear } from '../../../contract/index.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { commandOf, EDIT_TOOLS, type Turn } from '../board/turn-check.ts';
-import type { HisPress } from './his-press.ts';
+import { type HisPress, wroteBeside } from './his-press.ts';
 import { needsRounds } from './needs-rounds.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy } from './review-gate.ts';
 
@@ -123,7 +123,7 @@ export interface CaseFacts {
   /** The ferret stopped, so it could not be sent back: the owner is asked at once. */
   readonly stopped?: true;
   /** His "Build it" on an item, when it is the yes to a small plan of exactly that. */
-  readonly press?: Pick<HisPress, 'item' | 'words'>;
+  readonly press?: Pick<HisPress, 'item' | 'words' | 'beside'>;
 }
 
 /** Why no review runs here, in a few words. */
@@ -151,7 +151,13 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
     press === undefined
       ? ''
       : ` He said "${press.words}" on ^${press.item}: a small plan of what that item showed him needs no second yes. So end each line under Decisions with its mark: (owner) for what stood on the item, (new) for a detail you settled yourself. He is told of it, not asked, unless it is about money, sign-in, stored data, going live or hard to undo. What his wish did not ask for is no (new): leave it out and tell him.`;
-  return [
+  // Before the steps, for a tiny task skips them all.
+  const beside = press === undefined ? undefined : wroteBeside(press);
+  const order =
+    beside === undefined
+      ? ''
+      : `The owner pressed "${press?.words ?? ''}" on ^${press?.item ?? ''} and wrote beside it: ${beside}. That is part of the order: do what it says, and put his words whole into the plan, as a line under Decisions that ends in (owner). If they go against what you built, or you are not sure what they mean, ask him on that item and do not guess.\n`;
+  const steps = [
     ...(task.work.triage === undefined
       ? [
           `\`fy task triage ${task.id} --kind make --size small --risk low${facts.noRounds === 'off' ? '' : ' --loop yes|no --loop-why "<one line>"'} --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low${facts.noRounds === 'off' ? '' : '; and whether a mistake here hurts: loop yes, else no'}). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then tell the owner the result.`,
@@ -170,6 +176,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   ]
     .map((words, index) => step(index, words))
     .join('\n');
+  return `${order}${steps}`;
 };
 
 const roundSteps = (facts: CaseFacts): string =>

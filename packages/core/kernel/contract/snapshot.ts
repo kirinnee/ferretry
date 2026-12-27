@@ -11,6 +11,8 @@ export interface Word {
 export interface InstructionWhen {
   readonly role?: 'any' | 'lead' | 'helper';
   readonly harness?: string;
+  /** Only for a ferret that works in the background (on its own, started by an agent or the daemon), or only for one that does not. */
+  readonly background?: boolean;
   /** Only while this plugin runs, or only while it does not: words about a plugin that is off never reach a ferret. Judged once, at the boot. */
   readonly withPlugin?: string;
   readonly withoutPlugin?: string;

@@ -9,9 +9,9 @@ import manifest from '../../manifest.ts';
 const AGENDA = readFileSync(new URL('../../instructions/agenda.md', import.meta.url), 'utf8');
 
 describe('the Agenda instructions', () => {
-  test('are for leads only, and stand before every other text', () => {
+  test('are for leads that may ask the owner (not one that works in the background), and stand before every other text', () => {
     expect(manifest.instructions).toEqual([
-      { id: 'agenda', text: 'instructions/agenda.md', when: { role: 'lead' }, order: 0 },
+      { id: 'agenda', text: 'instructions/agenda.md', when: { role: 'lead', background: false }, order: 0 },
     ]);
   });
 
@@ -42,13 +42,14 @@ describe('the Agenda instructions', () => {
       '`ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live")',
       'or what they decided could NOT be done.',
       '`ack: false`, it sleeps on: they decided, by button or in words ("yes, go on")',
-      'Ask anew on that same item (`put`), not beside it.',
+      'Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
       'Before you end the turn',
       'Build nothing before.',
-      'You asked: how does the bus go?',
-      'Not asked by you: the tap leaks.',
+      'about: "How the bus goes to the museum."',
+      'your own idea: also `idea: true`.',
+      '`basis` (what it rests on), `around` (beside it): when of use.',
       'a Got it they have not pressed is not',
       'Only what THEY wrote counts, never a ferret, the Warden or a job.',
       '**Decide yourself what you can**',
@@ -61,6 +62,8 @@ describe('the Agenda instructions', () => {
       '`fy agenda done <id> --result "<what came out>"`',
     ])
       expect(AGENDA).toContain(word);
+    // The owner, 26 Dec 2026: an item that opens on "You asked:" reads as a quoted leftover. The wish stands without it.
+    expect(AGENDA).not.toContain('You asked');
     // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
     expect(AGENDA).not.toMatch(/-k info|agenda patch|agenda answer|topic agenda put/u);
   });

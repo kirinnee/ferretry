@@ -530,7 +530,7 @@ describe('the first run, end to end', () => {
         ).toContain('Signed in as anna@example.com');
         expect(await tab.locator('[data-step-next]').isDisabled(), 'one tool ready lights Next').toBe(false);
         expect(await tab.locator('[data-sign-in-later]').innerText(), 'the other can be signed in later').toBe(
-          'Codex can be signed in later in Settings.',
+          'Codex can wait.',
         );
         await signShot(tab, variant, '4-claude-accepted');
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).

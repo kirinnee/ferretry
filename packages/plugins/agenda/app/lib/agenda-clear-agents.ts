@@ -28,7 +28,7 @@ export interface ClearPort {
 }
 
 /** A machine that answered "not from this device", in its own words. */
-export interface Refused {
+interface Refused {
   readonly kind: 'refused';
   readonly name: string;
   readonly said: string;

@@ -3,8 +3,8 @@
  * must, then the search icon, "…" and the X of the sheet it stands in. The page draws no title of its own and the sheet no bar over it.
  */
 
-import { Search, X } from 'lucide-react';
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { Search, X, Zap } from 'lucide-react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { countLabel, INBOX_FILTER_LABELS, INBOX_FILTERS, type InboxFilter } from '../../lib/places.ts';
 import { Button, useCloseOverlay, useOwnOverlayHead } from '../../shell.ts';
 
@@ -15,7 +15,7 @@ export function InboxHead({
   cut,
   searching,
   onSearch,
-  menu,
+  answerQuickly,
 }: {
   readonly filter: InboxFilter;
   readonly onFilter: (filter: InboxFilter) => void;
@@ -24,8 +24,8 @@ export function InboxHead({
   readonly cut: boolean;
   readonly searching: boolean;
   readonly onSearch: () => void;
-  /** "…": the rare things. */
-  readonly menu: ReactNode;
+  /** "Answer quickly" (v4's name): a button in sight, only while something waits to be answered; it goes across ferrets. */
+  readonly answerQuickly?: { readonly rows: number; readonly count: number; readonly onPress: () => void } | undefined;
 }) {
   useOwnOverlayHead();
   const close = useCloseOverlay();
@@ -82,7 +82,19 @@ export function InboxHead({
       >
         <Search aria-hidden="true" size={20} />
       </button>
-      {menu}
+      {answerQuickly === undefined || answerQuickly.rows === 0 ? null : (
+        <Button
+          className="fy-inbox-head__quick"
+          data-answer-quickly="head"
+          onClick={answerQuickly.onPress}
+          type="button"
+          variant="primary"
+        >
+          <Zap aria-hidden="true" size={18} />
+          Answer quickly
+          {answerQuickly.count > 0 ? <span className="fy-inbox-head__n">{answerQuickly.count}</span> : null}
+        </Button>
+      )}
       {close === undefined ? null : (
         <Button
           aria-label="Close"
@@ -96,5 +108,32 @@ export function InboxHead({
         </Button>
       )}
     </header>
+  );
+}
+
+/** "Answer quickly" on a phone: the first line of the list, 44 px, as wide as it; it scrolls away with the list (the head keeps the words for a wide screen). */
+export function AnswerQuicklyLine({
+  rows,
+  count,
+  onPress,
+}: {
+  readonly rows: number;
+  /** The rows the deck really opens, under every tab (version 4 said "Answer quickly 3"). */
+  readonly count: number;
+  readonly onPress: () => void;
+}) {
+  if (rows === 0) return null;
+  return (
+    <Button
+      className="fy-inbox-quick-line"
+      data-answer-quickly="line"
+      onClick={onPress}
+      type="button"
+      variant="primary"
+    >
+      <Zap aria-hidden="true" size={18} />
+      Answer quickly
+      {count > 0 ? <span className="fy-inbox-head__n">{count}</span> : null}
+    </Button>
   );
 }

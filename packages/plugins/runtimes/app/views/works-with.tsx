@@ -65,6 +65,7 @@ export function createWorksWithPanel(client: LiveRuntimesClient): AppComponent<P
         loginId={props.loginId}
         name={props.name ?? props.loginId}
         harnesses={props.offeredFor ?? props.harnesses}
+        planLines={props.planWarnings}
       />
     );
   };

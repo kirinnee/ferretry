@@ -119,6 +119,7 @@ interface AgendaReadShape {
           readonly choice?: string;
           readonly text?: string;
           readonly values?: Readonly<Record<string, string | readonly string[]>>;
+          readonly fromBefore?: readonly string[];
         };
       };
     }[];
@@ -200,6 +201,7 @@ const sayAnswer = (reply: NonNullable<AgendaReadShape['agenda']['rounds'][number
     ...Object.entries(reply.values ?? {}).map(
       ([field, value]) => `${field}=${typeof value === 'string' ? value : value.join('/')}`,
     ),
+    ...(reply.fromBefore === undefined ? [] : [`(from an earlier round: ${reply.fromBefore.join(', ')})`]),
   ];
   return plain(parts.join(' '), 200);
 };

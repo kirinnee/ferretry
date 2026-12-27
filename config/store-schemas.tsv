@@ -26,12 +26,12 @@ agenda:nudges.json	json	1	0	c08e4d145d733e62e7ba14a7224dcb7f1842b3dfddce9a7644d6
 agenda:rest-nudges.json	json	1	0	b08ec641ae8370009a01c8154e97c3a38123cec287bb1c64c52f34f90b54ce04	initial
 agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7fa1a7a9f24	initial
 asks:asks.sqlite	sqlite	1	39	f3f25a8419af4bd0f4be18c79f12085cbcad5bf24b3bcb2fbb35cd6d432db713	initial
-asks:asks.sqlite#ask_acts.answer_json	column	1	0	202ea72dfaecf9b1b6c2b9ef08c75715dc64c22a0a8aaea9057be8fe4fac02d6	initial
+asks:asks.sqlite#ask_acts.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#ask_objects.answering	uncovered	0	0	-	an interface only (PendingAnswer): no schema on either side
-asks:asks.sqlite#ask_objects.body_json	column	1	0	2f3c8509cb905e8dcd543b82b8d6c8a20c07b31f8a46c76bcc418c63cc77eca5	initial
+asks:asks.sqlite#ask_objects.body_json	column	1	0	6a72c66f86d11889c94730e5c25b52a99685e83894d14ab1fa76ae3b63a3d244	wider
 asks:asks.sqlite#ask_requests.request_json	column	1	0	f9961bf0dd1c8bb0cee57325e974a059a2303b16dd04d83b7864ebafed45c0b4	initial
-asks:asks.sqlite#ask_versions.content_json	column	1	0	f6312c1e470a7f408c66b32e0dd104b5062baff8d3cd040c48b041b0c91e2910	initial
-asks:asks.sqlite#asks.answer_json	column	1	0	202ea72dfaecf9b1b6c2b9ef08c75715dc64c22a0a8aaea9057be8fe4fac02d6	initial
+asks:asks.sqlite#ask_versions.content_json	column	1	0	00eb90d6c894df21396dc4d9f71527e650a5dfe1124459808c344d63bd3aaaed	wider
+asks:asks.sqlite#asks.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#asks.fields_json	column	1	0	1578e3d702ab84501093f066dc172b59ea468bd1c3214301394c673e29b31ff4	initial
 asks:asks.sqlite#asks.options_json	column	1	0	6fae93d1b891211698c7b87990e22c89a49b0c87d7bb0f426de87374f5026563	initial
 asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef0f0af3fe600	initial
@@ -167,6 +167,7 @@ mcp:oauth.json	json	1	0	aac2b75e88e458809d877a5f81c76cccd4b3ec991a03caa62848e0c1
 mcp:sign-in-asks.json	json	1	0	6cd2f81497c82f3eac38e0a4cd5a0a9bd1aa86ff12682c56d450c8663de42719	initial
 mcp:token-bindings.json	json	2	0	35910316e4e11c4e450ac897efaadb83df74b84def840a2931d1ce1fc20e4f0c	initial
 mcp:wrapper-grants.json	json	1	0	9c3ae554567328e6c67310386c7370f07bd4bc691d156bda6bd7fba957f17e78	initial
+onboarding:nix.json	json	1	0	719d2695ec768650f5039d902379a23b69fa945eabc84417ac63a8a233467fe8	initial
 onboarding:progress.json	json	1	0	54df39950b26f4ffea5bdcd1ff0a842ddd0533862baef182aae31ab1019dd892	initial
 opencode:bindings/*.json	json	1	0	3305f3fc810c7c0d757f8eea53adce62d14191372251c19a2de0859e152ecc0a	initial
 packs:replaced.json	json	1	0	7f67225443d67cff1d960cfa69b5b20742a3d9b22806e39c1b21cc581d85f3e3	initial

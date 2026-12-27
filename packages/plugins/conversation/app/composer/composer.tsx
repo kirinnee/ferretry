@@ -33,7 +33,8 @@ import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
-import { useAppDraftNote } from './app-draft-note.tsx';
+import { useAnswerExtras } from './answer-extras.ts';
+import { type FormFields, useAppDraftNote } from './app-draft-note.tsx';
 import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
@@ -85,6 +86,7 @@ import {
   waitingMessages,
 } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { keepWords, useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { useViewerImages } from './use-viewer-images.ts';
@@ -166,6 +168,8 @@ export interface ComposerProps {
    * may throw the one sentence the box shows. The host empties the box itself when the answer goes.
    */
   readonly onFormSend?: (() => void) | undefined;
+  /** The item's own fields: `filled` or `before` (nothing touched yet) wakes Send with an empty box; `before` sends by a press, not by Enter. */
+  readonly formFields?: FormFields | undefined;
   /** A count the host bumps when the thing an error was about changed: the error line goes away with it. */
   readonly clearErrorOn?: number;
   readonly placeholder?: string;
@@ -433,6 +437,7 @@ export function Composer({
   busy = false,
   disabled = false,
   onFormSend,
+  formFields,
   clearErrorOn,
   placeholder: placeholderProp,
   draftStore = documentDraftStore,
@@ -671,6 +676,7 @@ export function Composer({
       };
     },
   });
+  useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
   const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
@@ -712,10 +718,9 @@ export function Composer({
   // Read through a ref, so the registration below survives every keystroke.
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const holdsMore = useRef(false);
   // Every file the box shows, the ones another of the owner's devices put in it included.
-  holdsMore.current = sharedItems.entries.length > 0 || location !== null;
-  useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || holdsMore.current));
+  const extras = useAnswerExtras(sharedItems, location, setLocation);
+  useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
 
@@ -727,7 +732,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            holdsMore: () => holdsMore.current,
+            ...extras.target,
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
@@ -752,7 +757,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around],
+    [scope, setDraft, isDetached, appNote.around, extras.target],
   );
 
   useEffect(() => {
@@ -862,6 +867,7 @@ export function Composer({
     !attachments.uploading &&
     attachments.failed.length === 0 &&
     (canSubmitComposer(draft, disabled, sending) ||
+      (onFormSend !== undefined && formFields !== undefined && formFields !== 'empty' && !disabled && !sending) ||
       (!isDetached &&
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
         !disabled &&
@@ -890,8 +896,9 @@ export function Composer({
     if (left === '') draftStore.clear(sentScope);
   };
 
-  const submit = async (interrupt = false) => {
-    if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
+  const submit = async (interrupt = false, byKey = false) => {
+    if (!canSubmit || submitLock.current || (onFormSend === undefined && sentFrom.current === draft)) return;
+    if (byKey && onFormSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
@@ -1236,7 +1243,7 @@ export function Composer({
     // "send now", which interrupts the running turn.
     if (modified) {
       event.preventDefault();
-      void submit(event.shiftKey);
+      void submit(event.shiftKey, true);
       return;
     }
     if (formatting && !event.shiftKey) {
@@ -1250,7 +1257,7 @@ export function Composer({
     }
     if (!sendsOnEnter(event)) return;
     event.preventDefault();
-    void submit();
+    void submit(false, true);
   };
 
   /** What the field's editing events share, whichever editor style is drawing it. */
@@ -1371,15 +1378,23 @@ export function Composer({
       ...(readConversation === undefined ? {} : { readConversation }),
       ferretId,
       composerRef: elementRef,
+      keepWords: (words: string) => void keepWords(draftStore, scope, words),
       disabled: fieldDisabled,
     }),
-    [applyDictation, draft, ferretId, fieldDisabled, readConversation],
+    [applyDictation, draft, draftStore, ferretId, fieldDisabled, readConversation, scope],
   );
   const slotProps = account === undefined ? {} : { props: { account } satisfies ComposerToolsProps };
   const placeTools = (include: (panel: { readonly plugin: string; readonly id: string }) => boolean) => (
     <ComposerDraftProvider binding={draftBinding}>
       <ComposerAttachContext.Provider value={attachButton}>
-        <PanelSlot daemon={daemon.daemonId} include={include} slot="composer.tools" subject={ferretId} {...slotProps} />
+        <PanelSlot
+          daemon={daemon.daemonId}
+          include={include}
+          quietWhenOff
+          slot="composer.tools"
+          subject={ferretId}
+          {...slotProps}
+        />
       </ComposerAttachContext.Provider>
     </ComposerDraftProvider>
   );

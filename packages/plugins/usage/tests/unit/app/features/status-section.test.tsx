@@ -98,9 +98,32 @@ describe('Status: what is left, over all logins', () => {
     expect(text).not.toContain('@');
   });
 
-  it('says what refills next over every login', async () => {
+  it('says what refills next over every login, and the number after it', async () => {
     const text = await mount(async () => list(claude('ada', 60)));
-    expect(text).toContain('Next: +60 % at');
+    expect(text).toContain('Next refresh:');
+    expect(text).toContain('then 40% becomes 100%');
+    expect(text).toContain('Average of 1 login. Plans differ in size, so it is a guide.');
+  });
+
+  it('says "not known yet" when no login has a refresh time, never nothing', async () => {
+    const bare = sampleLogin('ada', {
+      store: 'ferretry',
+      label: 'ada',
+      usage: { fiveHour: {}, weekly: { usedPercent: 60 } },
+    });
+    const text = await mount(async () => list(bare));
+    expect(text).toContain('Next refresh: not known yet');
+    expect(text).not.toContain('nothing more to give back');
+  });
+
+  it('says "not known yet" for one login at 40% with no time beside a full one with a time, and "All full" when all are full', async () => {
+    const bare = (id: string, used: number) =>
+      sampleLogin(id, { store: 'ferretry', label: id, usage: { fiveHour: {}, weekly: { usedPercent: used } } });
+    const mixed = await mount(async () => list(bare('ada', 60), claude('bea', 0)));
+    expect(mixed).toContain('Next refresh: not known yet');
+    expect(mixed).not.toContain('nothing more to give back');
+    const full = await mount(async () => list(claude('ada', 0, {}, undefined)));
+    expect(full).toContain('All full, nothing to refresh.');
   });
 
   it('draws no "Check now" when nothing is waiting to be read, and one when something is', async () => {

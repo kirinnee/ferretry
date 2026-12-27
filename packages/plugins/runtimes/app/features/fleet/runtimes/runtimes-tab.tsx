@@ -61,7 +61,7 @@ import { LoginFileNotices } from './login-file-notices.tsx';
 import { RepliesSection } from './replies-section.tsx';
 import { SkippedLine } from './skipped-line.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
-import { keyRefused } from '@ferretry/plugin-logins/contract';
+import { keyRefused, planWarning } from '@ferretry/plugin-logins/contract';
 
 /** The status shape a runtime shows: its login's. */
 const runtimeWord = (runtime: RuntimeView) => runtime.credential.status ?? 'checking';
@@ -162,6 +162,8 @@ function RuntimePage({
   const isKey = runtime.credential.store === 'environment';
   const login = data.credentials.logins.find(item => item.id === runtime.credential.id);
   const refused = login !== undefined && keyRefused(login);
+  // The maker's plan does not list this agent: one plain line under the account (plan-rules.ts owns the rule).
+  const planLine = login === undefined ? undefined : planWarning(login, runtime.harness);
   const profile = data.profiles.profiles.find(item => item.name === runtime.profile);
   const layers = profile === undefined ? [] : layerRows(profile, data.components, runtime.harness);
   const models = modelRows(runtime);
@@ -337,6 +339,11 @@ function RuntimePage({
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
         </a>
+        {planLine === undefined ? null : (
+          <p className="m-0 mt-2 text-ui leading-base text-warn" data-plan-warning="">
+            {planLine}
+          </p>
+        )}
       </Section>
 
       <Fold id="runtime-parts" level={3} title="Details">

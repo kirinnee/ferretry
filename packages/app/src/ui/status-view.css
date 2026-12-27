@@ -135,6 +135,28 @@
 .fy-status__plans .fy-status__track {
   height: 10px;
 }
+/* A narrow card (measured by the file's own container, never the window): the name and its percent on the first line, the bar the
+   full width UNDER them, so it can say something; a plan with no number keeps its words on one readable line under the name. */
+@container fy-status (max-width: 460px) {
+  .fy-status__plan {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name num' 'bar bar';
+    gap: 6px 12px;
+  }
+  .fy-status__plan-name {
+    grid-area: name;
+  }
+  .fy-status__plan-num {
+    grid-area: num;
+  }
+  .fy-status__plan > .fy-status__track {
+    grid-area: bar;
+  }
+  .fy-status__plan-none {
+    grid-area: bar;
+    grid-column: 1 / -1;
+  }
+}
 .fy-status__login {
   display: grid;
   gap: 8px;
@@ -197,6 +219,11 @@
 .fy-status__win b {
   color: var(--fg);
   text-align: end;
+}
+.fy-status__win .fy-status__when {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
 }
 .fy-status__win .fy-status__track {
   height: 8px;

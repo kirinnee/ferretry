@@ -144,8 +144,10 @@ export interface StatusRow {
   readonly counts: boolean;
   readonly week?: number;
   readonly five?: number;
-  /** "refills Sun 10:00 AM". */
+  /** "fresh again Thu 3:00 PM". */
   readonly resets?: string;
+  /** "fresh again 4:10 PM": when the five hours are full again, where that is known. */
+  readonly fiveResets?: string;
   /** Why it does not count, in words ("signed out", "does not tell us"). */
   readonly words?: string;
   readonly reason?: LeftOutReason;
@@ -172,6 +174,8 @@ export interface TotalTogether {
     readonly points: number;
     /** How many logins refill then. */
     readonly logins: number;
+    /** The number after it: the total's percent plus `points`, made here and never in the drawing. */
+    readonly after: number;
   };
   /** Weeks that filled again today and are not read since: how many logins, and what the number gains once they are. */
   readonly back?: { readonly logins: number; readonly points: number };
@@ -187,8 +191,21 @@ export interface TotalTogether {
 }
 
 /** How the total is made, said once, in plain words. Plans differ in size, so it is never given as an exact amount. */
-export const TOTAL_LINE =
-  'The mean of every login that tells us, each counted the same. Plans differ in size, so this is a guide, not an exact amount.';
+export const TOTAL_LINE = 'Plans differ in size, so it is a guide.';
+
+/** "Average of 2 logins." or, with some not counted, "Average of 4 of 7 logins." */
+export const averageWords = (counted: number, of: number): string =>
+  `Average of ${counted === of ? String(counted) : `${String(counted)} of ${String(of)}`} login${(counted === of ? counted : of) === 1 ? '' : 's'}.`;
+
+/**
+ * When a window is fresh again: the time alone if it is today, the short day and time otherwise. The space before AM or PM does not
+ * break (U+00A0), so a narrow line breaks as "fresh again Sat Jan 2 / 10:00 AM", never before the AM or PM.
+ */
+const freshWords = (at: number, now: number, zone: string | undefined): string => {
+  const today = at < startOfDay(now, zone) + DAY_MS;
+  const when = today ? quotaWhen(at, now, zone, 'short').replace(/^\S+ /u, '') : quotaWhen(at, now, zone, 'short');
+  return `fresh again ${when.replace(/ (AM|PM)$/u, '\u00a0$1')}`;
+};
 
 export interface QuotaTogether {
   readonly total: TotalTogether;
@@ -493,9 +510,10 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         counts: why === undefined,
         ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
         ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),
-        ...(why !== undefined || facts.resetsAt === undefined
+        ...(why !== undefined || facts.resetsAt === undefined ? {} : { resets: freshWords(facts.resetsAt, now, zone) }),
+        ...(why !== undefined || facts.fiveResetsAt === undefined
           ? {}
-          : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
+          : { fiveResets: freshWords(facts.fiveResetsAt, now, zone) }),
         ...(why === undefined ? {} : { words: why.words, reason: why.reason }),
         ...(why?.needs === undefined ? {} : { needs: why.needs }),
         ...(login.budget !== undefined && login.budget.level !== 'ok' && why === undefined
@@ -688,10 +706,11 @@ function totalOf(
                 : next.whenShort,
             points: next.points,
             logins: next.names.length,
+            after: (percent ?? 0) + next.points,
           },
         }),
     ...(back === undefined ? {} : { back }),
-    line: TOTAL_LINE,
+    line: `${averageWords(every.length, of)} ${TOTAL_LINE}`,
     ...(oldestReadAt === undefined ? {} : { oldestReadAt }),
     checkIds,
   };

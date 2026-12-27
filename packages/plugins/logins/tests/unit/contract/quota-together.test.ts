@@ -806,7 +806,7 @@ describe('the one total (Status)', () => {
     );
     // 63 now; ada back to 100: (100 + 55) / 2 = 77.5, which rounds to 78
     expect(total.percent).toBe(63);
-    expect(total.next).toEqual({ at: NOW + 2 * HOUR, when: '12:00 PM', points: 15, logins: 1 });
+    expect(total.next).toEqual({ at: NOW + 2 * HOUR, when: '12:00 PM', points: 15, logins: 1, after: 78 });
   });
 
   it('says a refresh on another day with its weekday', () => {
@@ -893,6 +893,99 @@ describe('the one total (Status)', () => {
     );
     expect(rows[0]?.size).toBe('Plus');
     expect(rows[1]?.size).toBeUndefined();
+  });
+});
+
+describe('the next refresh and the sentence under the total', () => {
+  const week = (used: number, reset?: number, five?: { used: number; reset?: number }): Week => ({
+    used,
+    ...(reset === undefined ? {} : { reset }),
+    ...(five === undefined ? {} : { five: five.used, ...(five.reset === undefined ? {} : { fiveReset: five.reset }) }),
+  });
+
+  it('says the number after the refresh: the percent plus the points, made here', () => {
+    const { total } = quotaTogether(
+      [claude('ada', 'ada', week(29, NOW + 2 * DAY)), codex('bea', 'bea', week(45, NOW + 3 * DAY))],
+      NOW,
+      ZONE,
+    );
+    expect(total.percent).toBe(63);
+    expect(total.next).toMatchObject({ when: 'Tue 10:00 AM', points: 15, after: 78, logins: 1 });
+  });
+
+  it('puts two weeks that refill in the same minute into one step, and the after-number counts both', () => {
+    const { total } = quotaTogether(
+      [
+        claude('ada', 'ada', week(40, NOW + DAY)),
+        claude('bea', 'bea', week(60, NOW + DAY + 20_000)),
+        claude('cy', 'cy', week(0, NOW + 5 * DAY)),
+      ],
+      NOW,
+      ZONE,
+    );
+    // 60, 40, 100: the mean is 67; both refilled: (100 + 100 + 100) / 3 = 100
+    expect(total.percent).toBe(67);
+    expect(total.next).toMatchObject({ points: 33, after: 100, logins: 2 });
+  });
+
+  it('has no next step where no login below 100% has a time, and where every login is full', () => {
+    const none = quotaTogether([claude('ada', 'ada', week(40))], NOW, ZONE).total;
+    expect(none.next).toBeUndefined();
+    expect(none.percent).toBe(60);
+    const mixed = quotaTogether(
+      [claude('ada', 'ada', week(60)), claude('bea', 'bea', week(0, NOW + DAY))],
+      NOW,
+      ZONE,
+    ).total;
+    expect(mixed.next).toBeUndefined();
+    expect(mixed.percent).toBe(70);
+    const full = quotaTogether(
+      [claude('ada', 'ada', week(0)), claude('bea', 'bea', week(0, NOW + DAY))],
+      NOW,
+      ZONE,
+    ).total;
+    expect(full.next).toBeUndefined();
+    expect(full.percent).toBe(100);
+  });
+
+  it('gives the five hours their own time in the row, today as a time and another day with its weekday; a window with no time has none', () => {
+    const { rows } = quotaTogether(
+      [
+        claude('ada', 'ada', week(20, NOW + 2 * DAY, { used: 60, reset: NOW + 2 * HOUR })),
+        claude('bea', 'bea', week(20, undefined, { used: 60 })),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(rows[0]).toMatchObject({
+      five: 40,
+      week: 80,
+      fiveResets: 'fresh again 12:00\u00a0PM',
+      resets: 'fresh again Tue 10:00\u00a0AM',
+    });
+    expect(rows[1]?.fiveResets).toBeUndefined();
+    expect(rows[1]?.resets).toBeUndefined();
+  });
+
+  it('keeps the time together: the space before AM or PM is a non-breaking one, also with a date more than six days ahead', () => {
+    const { rows } = quotaTogether([claude('ada', 'ada', week(20, NOW + 8 * DAY))], NOW, ZONE);
+    expect(rows[0]?.resets).toMatch(/^fresh again [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2}\u00a0(AM|PM)$/u);
+  });
+
+  it('says the average of every login that counts, and "4 of 7" with some missing', () => {
+    const all = quotaTogether([claude('ada', 'ada', week(40)), claude('bea', 'bea', week(60))], NOW, ZONE).total;
+    expect(all.line).toBe('Average of 2 logins. Plans differ in size, so it is a guide.');
+    const some = quotaTogether(
+      [
+        claude('ada', 'ada', week(40)),
+        claude('bea', 'bea', week(60)),
+        claude('cy', 'cy', week(0), { status: SIGNED_OUT }),
+      ],
+      NOW,
+      ZONE,
+    ).total;
+    expect(some.line).toBe('Average of 2 of 3 logins. Plans differ in size, so it is a guide.');
+    expect(some.missing).toBe('1 signed out');
   });
 });
 

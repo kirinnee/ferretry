@@ -17,16 +17,14 @@ import type { HostPlatform, ToolId, ToolManager, ToolNeed } from '../../contract
 import { TOOL_IDS } from '../../contract/index.ts';
 
 /** The programs whose presence on the daemon's search path picks the manager (looked up by name; nothing is run). */
-export const MANAGER_PROGRAMS = ['apt-get', 'dnf', 'brew', 'nix'] as const;
+export const MANAGER_PROGRAMS = ['apt-get', 'dnf', 'brew'] as const;
 
 /**
- * Which manager gets tools on this machine. Nix first (it installs nothing behind the configuration's back, so it only names a
- * line), then apt-get, then dnf; Homebrew counts only on a Mac. zypper, pacman and apk are not supported: `none`.
+ * Which SYSTEM manager gets tools on this machine: apt-get, then dnf; Homebrew counts only on a Mac. zypper, pacman and apk are not
+ * supported: `none`. Nix is not a manager here: it is a WAY a press can ask for (`nix-recipes.ts`), beside the system manager.
  */
 export function managerFor(platform: HostPlatform, there: ReadonlySet<string>): ToolManager {
-  // NIX WINS, on Linux and on a Mac, before apt, dnf and Homebrew: on a computer with Nix nothing goes in behind the configuration's back.
   if (platform !== 'linux' && platform !== 'darwin') return 'none';
-  if (there.has('nix')) return 'nix';
   if (platform === 'darwin') return there.has('brew') ? 'brew' : 'none';
   if (there.has('apt-get')) return 'apt';
   return there.has('dnf') ? 'dnf' : 'none';
@@ -70,6 +68,16 @@ export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
       (TOOL_INFO[id].darwinOnly !== true || platform === 'darwin'),
   );
 
+/**
+ * ONE ROOT RUN AT A TIME ON THE COMPUTER: a lock (flock) in a root-owned folder, asked for without waiting and held for the whole run
+ * (fd 9 stays open to its end). Busy = the run says so (`@@busy`) and changes nothing.
+ */
+const ROOT_LOCK = [
+  'install -d -m 0700 /var/lib/ferretry && chmod 0700 /var/lib/ferretry',
+  'exec 9>>/var/lib/ferretry/tools.lock',
+  "flock -n 9 || { echo '@@busy'; echo '@@end'; exit 0; }",
+];
+
 // ─── apt (Debian, Ubuntu) ─────────────────────────────────────────────────────────────────────────────────────────
 
 const APT_PRELUDE = [
@@ -77,6 +85,7 @@ const APT_PRELUDE = [
   "trap '' PIPE",
   "echo '@@begin'",
   'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+  ...ROOT_LOCK,
   'apt="apt-get -o DPkg::Lock::Timeout=300"',
   '$apt update >/dev/null 2>&1',
   'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
@@ -118,6 +127,7 @@ const DNF_PRELUDE = [
   "trap '' PIPE",
   "echo '@@begin'",
   'export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+  ...ROOT_LOCK,
   'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
@@ -215,6 +225,10 @@ const PRELUDE: Readonly<Record<'apt' | 'dnf' | 'brew', readonly string[]>> = {
 function recipeOf(manager: ToolManager, id: ToolId): Recipe | undefined {
   return manager === 'apt' || manager === 'dnf' || manager === 'brew' ? TABLE[manager][id] : undefined;
 }
+
+/** The shell lines of one tool on a system manager, exactly as they run; `undefined` when it has no recipe there. */
+export const recipeLinesOf = (manager: ToolManager, id: ToolId): readonly string[] | undefined =>
+  recipeOf(manager, id)?.lines;
 
 /** The commands Ferretry would run for one tool, as the page shows them, and where it comes from. */
 export function commandOf(

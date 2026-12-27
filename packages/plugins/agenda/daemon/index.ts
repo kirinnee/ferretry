@@ -10,6 +10,7 @@ import {
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
 } from '@ferretry/core-asks/contract/v2';
+import { isBackground } from '@ferretry/core-ferrets/contract';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { RequestReminderSchema } from '@ferretry/plugin-logins/contract';
@@ -108,9 +109,11 @@ export default implementDaemon(manifest, {
     const reads = new AskReads(asks, async rows => await notices.place(rows));
     const clearer = new AgendaAgentClearer(
       {
-        // v4's rule (`config.mode === 'auto'`, the set the app's Agents filter lists): a ferret that is not interactive.
+        // A ferret that works on its own, but for one a person started: the New ferret page starts there by default, and its items are the owner's to answer.
         agentFerrets: async () =>
-          (await ferrets.list()).filter(ferret => ferret.mode === 'auto').map(ferret => ferret.id),
+          (await ferrets.list())
+            .filter(ferret => ferret.mode === 'auto' && ferret.birth !== 'person')
+            .map(ferret => ferret.id),
       },
       asks,
     );
@@ -225,7 +228,8 @@ export default implementDaemon(manifest, {
           return {
             parent: summary.parent !== undefined,
             mode: summary.mode === 'auto' ? 'auto' : 'interactive',
-            agenda: (await modeStore.recorded(ferret)) ?? config().agendaMode,
+            // One that works in the background may raise nothing, so it is never told to.
+            agenda: !isBackground(summary) && ((await modeStore.recorded(ferret)) ?? config().agendaMode),
           };
         },
         tail: async (ferret, limit) => {
