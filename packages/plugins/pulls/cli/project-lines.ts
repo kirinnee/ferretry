@@ -25,14 +25,20 @@ export function mainLine(status: FerretRepoStatus): string {
       : status.lookedAt === undefined
         ? ''
         : `, looked at ${minute(status.lookedAt)}`;
-  return `${status.branch ?? 'main'}: ${status.word}${where}${since}`;
+  return `${status.branch ?? 'default branch'}: ${status.word}${where}${since}`;
 }
+
+/** A branch name goes into a command only when a shell reads it as one plain word: git allows `$(…)`, `;` and `&` in a name. */
+export const plainBranch = (name: string): string | undefined =>
+  /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/u.test(name) ? name : undefined;
+
+const branchFlag = (name = 'main'): string => (plainBranch(name) === undefined ? '' : ` --branch ${name}`);
 
 /** What to run when the default branch is red. */
 export const redMainCommands = (status: FerretRepoStatus): readonly string[] =>
   status.ci === 'failing'
     ? [
-        `next: gh run list --branch ${status.branch ?? 'main'} -R ${nameOf(status)}   (the red run's id)`,
+        `next: gh run list${branchFlag(status.branch)} -R ${nameOf(status)}   (the red run's id)`,
         `      gh run view <id> --log-failed -R ${nameOf(status)}`,
       ]
     : [];
