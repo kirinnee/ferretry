@@ -210,6 +210,17 @@ export class CopyDisk {
     }
   }
 
+  /**
+   * A copy that ended "here" takes away the EMPTY part folders of earlier, cut-short copies that lie beside its repository (their git
+   * cleaned them out when it ended): else every restart reads "cut short" for a whole copy. `rmdir` takes only an empty folder, so nothing
+   * of a person can go, and a part folder that still holds something stays and is named by the restart look.
+   */
+  async #oldParts(base: HeldRoot, run: CopyRun): Promise<void> {
+    const found = await this.names(run).catch(() => undefined);
+    for (const name of found ?? [])
+      if (/^\.fy-copy-[0-9a-f-]{36}$/u.test(name)) await this.sh(base, 'rmdir', ['--', name], run).catch(() => null);
+  }
+
   /** Makes the part folder by ONE exclusive `mkdir`, holds it, and proves the held object is the folder that was made. */
   private async makePart(base: HeldRoot, run: CopyRun, part: string): Promise<Held | undefined> {
     if ((await this.sh(base, 'mkdir', ['-m', '700', '--', part], run)) !== 0) return undefined;
@@ -398,6 +409,7 @@ export class CopyDisk {
         await held.root.close();
         held = undefined;
         await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
+        await this.#oldParts(base, run);
         return { kind: 'here', path: place, words: `${GIT_COPY_WORDS.here} It is empty.` };
       }
       if (head.code !== 0)
@@ -442,7 +454,9 @@ export class CopyDisk {
       await held.root.close();
       held = undefined;
       await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
-      return this.#own(await this.settle(base, run, place, run.signal.aborted), movedId);
+      const ended = this.#own(await this.settle(base, run, place, run.signal.aborted), movedId);
+      if (ended.kind === 'here') await this.#oldParts(base, run);
+      return ended;
     } catch {
       return moved
         ? {

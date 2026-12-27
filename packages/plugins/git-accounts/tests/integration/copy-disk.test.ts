@@ -184,6 +184,14 @@ describe('straight in', () => {
     expect(w.calls.filter(call => call.program === 'git').some(call => call.args.includes('-f'))).toBe(false);
     expect(w.calls.filter(call => call.program === 'git').some(call => call.args[0] === 'checkout')).toBe(false);
   });
+  test('an old EMPTY part folder of a cut-short copy is taken away when a new copy ends here; a part folder with something in it stays', async () => {
+    const { w, base } = await emptyHome();
+    const old = join(base, `.fy-copy-${crypto.randomUUID()}`);
+    mkdirSync(old);
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+    expect(end).toMatchObject({ kind: 'here', path: base });
+    expect(parts(base)).toEqual([]);
+  });
   test('an empty repository is "it is empty": done, no error', async () => {
     const w = await make({ commit: false });
     const base = join(w.user, 'home-manager');
