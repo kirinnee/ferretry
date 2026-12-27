@@ -160,8 +160,17 @@ describe('an outcome the owner caused elsewhere', () => {
       expect(withRound.querySelector('h2')?.textContent).toBe(word);
       await mounted?.unmount();
     }
-    const withdrawn = await draw({ ask: { id: 'A2', closeReason: 'withdrawn' } as never, closeReason: 'withdrawn' });
-    expect(withdrawn.querySelector('h2')?.textContent).toBe('Closed without an answer');
+    // Closed by the program with another reason (he may have answered in the ferret's own chat): only "Closed", never that he gave no answer.
+    for (const reason of ['withdrawn', 'superseded']) {
+      const other = await draw({ ask: { id: 'A2', closeReason: reason } as never, closeReason: reason });
+      expect(other.querySelector('h2')?.textContent).toBe('Closed');
+      await mounted?.unmount();
+    }
+    for (const reason of ['dismissed', 'expired']) {
+      const away = await draw({ ask: { id: 'A3', closeReason: reason } as never, closeReason: reason });
+      expect(away.querySelector('h2')?.textContent).toBe('Closed without an answer');
+      await mounted?.unmount();
+    }
   });
 });
 

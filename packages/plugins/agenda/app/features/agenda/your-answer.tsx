@@ -130,7 +130,11 @@ export function YourAnswer({ round, ask, lead, closeReason, question, facts }: Y
   const name = !answered
     ? outcome
       ? closedWord({ state: 'dismissed', closeReason: reason })
-      : 'Closed without an answer'
+      : // Only an item that was put away or ran out says he gave no answer. One closed for another reason (withdrawn: the program closes it so when he answered in the
+        // ferret's own chat; superseded, ...) may have been answered elsewhere, so it says only what is true: "Closed".
+        reason === undefined || reason === 'dismissed' || reason === 'expired'
+        ? 'Closed without an answer'
+        : 'Closed'
     : ownerAnswered
       ? 'Your answer'
       : 'The answer';
