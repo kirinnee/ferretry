@@ -60,6 +60,10 @@ export const GitCopyJobSchema = z.strictObject({
 });
 export type GitCopyJob = z.infer<typeof GitCopyJobSchema>;
 
+/**
+ * A GET answers `jobs: []` with `words` when nothing is running or kept for the project. A press whose placement changed is
+ * refused with 409 (code `GIT_COPY_CODES.placementChanged`) and the new `GitPlacement` is in `extra.placement`.
+ */
 export const GitCopyAnswerSchema = z.strictObject({
   project: z.string().min(1).max(200),
   jobs: z.array(GitCopyJobSchema).max(GIT_COPY_MAX_QUEUED),
@@ -82,9 +86,9 @@ export const GitCopyEndpoints = endpoints({
     maxBytes: 1024 * 1024,
     names: { id: 'account id' },
   }),
-  read: endpoint('GET /v1/git-accounts/:id/repositories/copy', {
+  read: endpoint('GET /v1/git-accounts/:id/repositories/copy-state/:project', {
     response: GitCopyAnswerSchema,
-    names: { id: 'account id' },
+    names: { id: 'account id', project: 'project id' },
   }),
   cancel: endpoint('DELETE /v1/git-accounts/:id/repositories/copy/:job', {
     response: GitCopyJobSchema,
