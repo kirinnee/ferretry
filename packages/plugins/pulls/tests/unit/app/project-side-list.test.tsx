@@ -63,7 +63,7 @@ describe('the project panel beside a chat', () => {
     );
     const needs = must(mounted.container.querySelector('[data-project-side-needs]'), 'the needs box');
     expect(needs.textContent).toContain('demo: CI fails on main');
-    expect(needs.textContent).toContain('#1 needs your Yes');
+    expect(needs.textContent).toContain('Add the export button (#1) needs your Yes');
     expect(mounted.container.querySelector('[data-overview-part="repositories"]')).not.toBeNull();
     expect(text(mounted)).toContain('Add the export button');
     // a press on a thing that needs the person goes where its address says (a PR opens in place through the caller)
