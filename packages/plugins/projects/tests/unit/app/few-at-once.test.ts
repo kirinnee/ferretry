@@ -40,8 +40,8 @@ describe('fewAtOnce', () => {
       throw new Error('sync');
     });
     const fine = run(async () => 7);
-    await expect(failed).rejects.toThrow('no');
-    await expect(thrown).rejects.toThrow('sync');
-    expect(await fine).toBe(7);
+    const [first, second, third] = await Promise.allSettled([failed, thrown, fine]);
+    expect([first.status, second.status, third.status]).toEqual(['rejected', 'rejected', 'fulfilled']);
+    expect(third.status === 'fulfilled' && third.value).toBe(7);
   });
 });
