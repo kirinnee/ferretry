@@ -44,6 +44,8 @@ describe('the number on the ferret row', () => {
   // come LEFT of it on hover; nothing lies over the number. A long title is cut at the number's place; a short one has room.
   for (const cell of [
     { name: 'three-digit number', asks: 100, title: 'Tide notes' },
+    { name: 'pinned row', asks: 3, title: 'Tide notes', zoe: 'pinned' },
+    { name: 'row with sub-ferrets', asks: 3, title: 'Tide notes', zoe: 'helpers' },
     {
       name: 'LONG title',
       asks: 3,
@@ -53,7 +55,7 @@ describe('the number on the ferret row', () => {
   ])
     it(`1280 px, mouse over a row with a ${cell.name}: the number stays where it was, the pin and the menu stand left of it, the menu opens from its button, the number opens the item`, () =>
       scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
-        await run.goto(`/d/ws/ferrets/zoe/chat?asks=${cell.asks}&title=${encodeURIComponent(cell.title)}`);
+        await run.goto(`/d/ws/ferrets/zoe/chat?asks=${cell.asks}&title=${encodeURIComponent(cell.title)}${'zoe' in cell ? `&zoe=${cell.zoe}` : ''}`);
         const row = page.locator('[data-sbar-row="zoe"]').first();
         const link = row.locator('[data-sbar-number-link]').first();
         await link.waitFor({ timeout: 60_000 });
@@ -107,4 +109,40 @@ describe('the number on the ferret row', () => {
         expect(new URL(page.url()).pathname, 'a press on the number opens the item').toMatch(/\/agenda\/zoe\/A\d+$/u);
         expect(run.errors).toEqual([]);
       }));
+
+  // Pictures for the look (FY_NUMBERROW_SHOTS_DIR), dark and light, at 1280 (rest, mouse on the row) and 390; and with a finger-sized pointer the
+  // number's target grows to the LEFT only: its right edge is the badge's right edge, so it never lies over the next button.
+  const variants = [
+    { name: 'long', query: 'asks=3&title=' + encodeURIComponent('Prepare the whole harbour timetable for the autumn season and check every ferry crossing twice') },
+    { name: '99plus', query: 'asks=100&title=Tide%20notes' },
+    { name: 'pinned', query: 'asks=3&title=Tide%20notes&zoe=pinned' },
+    { name: 'helpers', query: 'asks=3&title=Tide%20notes&zoe=helpers' },
+  ];
+  for (const scheme of ['dark', 'light'] as const)
+    for (const width of [1280, 390])
+      it(`pictures, ${scheme}, ${width} px`, () =>
+        scene.open({ width, height: 844, scheme }, async (page, run) => {
+          for (const v of variants) {
+            await run.goto(width === 1280 ? `/d/ws/ferrets/zoe/chat?${v.query}` : `/d/ws/ferrets?${v.query}`);
+            const row = page.locator('[data-sbar-row="zoe"]').first();
+            const link = row.locator('[data-sbar-number-link]').first();
+            await link.waitFor({ timeout: 60_000 });
+            await page.mouse.move(width - 5, 700);
+            await settled(page, { within: 30_000 });
+            await run.shot(page, `${scheme}-${width}-${v.name}-rest`);
+            if (width === 1280) {
+              await row.hover();
+              await settled(page, { within: 5_000 });
+              await run.shot(page, `${scheme}-${width}-${v.name}-hover`);
+            }
+            if (width === 390) {
+              const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+              const target = await link.boundingBox();
+              const badge = await row.locator('[data-sbar-unread]').first().boundingBox();
+              if (coarse && target !== null && badge !== null)
+                expect(Math.abs(target.x + target.width - (badge.x + badge.width)), 'the finger target ends at the badge’s right edge').toBeLessThanOrEqual(1);
+            }
+          }
+          expect(run.errors).toEqual([]);
+        }));
 });

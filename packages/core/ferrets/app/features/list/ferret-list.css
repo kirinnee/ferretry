@@ -688,6 +688,12 @@
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   box-shadow: 0 0 0 1.5px var(--accent);
 }
+/* Under a finger the number's target (44px) grows to the LEFT only: its right edge is the badge's right edge, so it never lies over the next button. */
+@media (pointer: coarse) {
+  .fy-sbar__number-link {
+    transform: translate(calc(-100% + var(--nb-half, 0px)), -50%);
+  }
+}
 .fy-sbar__number-link:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent));
   outline-offset: 1px;
