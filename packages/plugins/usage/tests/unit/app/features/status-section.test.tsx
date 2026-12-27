@@ -1,7 +1,7 @@
 import type { Instant } from '@ferretry/std';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { readAgoWords } from '@ferretry/app/ui';
-import { render, runAsync } from '@ferretry/app/testing';
+import { ensureDom, render, runAsync } from '@ferretry/app/testing';
 import type { LoginList, LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
@@ -22,6 +22,10 @@ const claude = (id: string, used: number, extra: Partial<LoginView> = {}): Login
     ...extra,
   });
 const list = (...logins: LoginView[]): LoginList => ({ format: 1, machine: 'x', logins }) as LoginList;
+
+beforeAll(() => {
+  ensureDom();
+});
 
 const renderers: ReactTestRenderer[] = [];
 afterEach(() => {
