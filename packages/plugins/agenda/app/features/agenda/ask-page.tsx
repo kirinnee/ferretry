@@ -939,8 +939,6 @@ export function AskPage({
   // An item page decides who draws the answers by its TYPE, never by the round's action: a to-do and a long form are answered by their own
   // parts (ticks and Mark all as done, sections and Send), so this page draws no choice and no round form for them.
   const itemPage = readyRound === undefined ? undefined : itemPageOf(readyRound);
-  /** The four coloured segments belong to a ferret's own item with a page, and to nothing else (no Request, merge or push question, sign-in, permission, notice or program item). */
-  const segmented = itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined;
   const itemAnswers = itemPage?.type === 'todo' || itemPage?.type === 'long-form';
   const match = readyRound === undefined ? undefined : roundMatch(readyRound);
   /** What the owner ALLOWS with a press (a permission, a Request's yes, a yes with a word to type) is never behind "More" while the press is in sight. */
@@ -1488,36 +1486,6 @@ export function AskPage({
                 </Button>
               </div>
             ) : null}
-            {once.about === undefined && once.basis === undefined ? null : (
-              <div data-ask-why="">
-                {once.about === undefined ? null : (
-                  <AskSection
-                    allows={allows}
-                    brief={once.needStands && !allows}
-                    idea={once.idea === true}
-                    segment={segmented}
-                    unnamed={!segmented}
-                    docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
-                    label="What this is about"
-                    part="about"
-                    // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
-                    // an option, an answer or the record of what was approved is drawn exactly as written).
-                    postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
-                    text={once.about}
-                  />
-                )}
-                {once.basis === undefined ? null : (
-                  <AskSection
-                    allows={allows}
-                    docKey={`agenda:${id}:basis`}
-                    label="Based on"
-                    part="basis"
-                    segment={segmented}
-                    text={once.basis}
-                  />
-                )}
-              </div>
-            )}
             {agenda && round.kind === 'ready' && round.lost === true ? (
               <p className="fy-ask-page__error" data-round-lost="" role="alert">
                 Couldn’t read this agenda again, so this may be out of date.{' '}
@@ -1564,6 +1532,7 @@ export function AskPage({
                   <AskSection
                     docKey={`agenda:${id}:need`}
                     label="What I needed from you"
+                    ownName
                     part="needed"
                     text={once.need}
                   />
@@ -1673,6 +1642,33 @@ export function AskPage({
                 )}
               </AskNeed>
             )}
+            {once.about === undefined && once.basis === undefined ? null : (
+              <div data-ask-why="">
+                {once.about === undefined ? null : (
+                  <AskSection
+                    allows={allows}
+                    brief={once.needStands && !allows}
+                    idea={once.idea === true}
+                    docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+                    label="What this is about"
+                    part="about"
+                    // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
+                    // an option, an answer or the record of what was approved is drawn exactly as written).
+                    postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
+                    text={once.about}
+                  />
+                )}
+                {once.basis === undefined ? null : (
+                  <AskSection
+                    allows={allows}
+                    docKey={`agenda:${id}:basis`}
+                    label="Based on"
+                    part="basis"
+                    text={once.basis}
+                  />
+                )}
+              </div>
+            )}
             {readyRound === undefined ? null : (
               <ItemRound
                 onlyTabs={nothingToLookUp(readyRound, once)}
@@ -1680,7 +1676,7 @@ export function AskPage({
                 read={readyRound}
                 runtime={runtime}
               >
-                <AgendaRoundRest daemon={daemon} id={id} round={readyRound} segmented={segmented} words={once} />
+                <AgendaRoundRest daemon={daemon} id={id} round={readyRound} words={once} />
               </ItemRound>
             )}
             {(readyRound === undefined
@@ -1693,7 +1689,6 @@ export function AskPage({
                 key={tab.name}
                 label="Where we are"
                 part="where"
-                segment={segmented}
                 text={tab.body}
               />
             ))}
@@ -1703,7 +1698,6 @@ export function AskPage({
                 docKey={`agenda:${id}:context`}
                 label="Background"
                 part="background"
-                shut={isLong(once.background)}
                 text={once.background}
               />
             )}

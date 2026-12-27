@@ -31,7 +31,7 @@ export interface SegmentSpec {
 
 /** The segments in the one order every item draws them. */
 export const SEGMENTS: readonly SegmentSpec[] = [
-  { id: 'need', name: 'What I need from you', token: '--seg-need', parts: ['need'], Sign: CircleHelp },
+  { id: 'need', name: 'What I need from you', token: '--seg-need', parts: ['need', 'needed'], Sign: CircleHelp },
   { id: 'choices', name: 'Your choices', token: '--seg-choices', parts: ['choices'], Sign: ListChecks },
   {
     id: 'wanted',

@@ -181,7 +181,7 @@ export function ItemAsk({
         <AskSection
           docKey={`agenda:${read.id}:need`}
           label={open ? 'What I need from you' : 'What I needed from you'}
-          unnamed={open}
+          ownName={!open}
           part="need"
           text={need}
         />

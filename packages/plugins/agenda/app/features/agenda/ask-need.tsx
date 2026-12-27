@@ -8,7 +8,7 @@
 
 import { Fragment, type ReactNode, useId } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
-import { Button } from '../../shell.ts';
+import { Button, SegmentSign, segmentById } from '../../shell.ts';
 
 /** One answer the owner can press. */
 export interface AskChoice {
@@ -68,12 +68,52 @@ export interface AskNeedProps {
   readonly asksNothing?: boolean;
 }
 
-/** What follows the answer, in one quiet line under the answers: the question and its answers belong together (the owner's side, 2026-12-26). */
-export const AfterLine = ({ words }: { readonly words: string }) => (
-  <p className="fy-ask-page__line" data-agenda-after="">
-    {words}
-  </p>
-);
+/** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */
+export const AfterLine = ({ words }: { readonly words: string }) => {
+  const segment = segmentById('after');
+  return (
+    <section aria-label={segment.name} className="fy-ask-part" data-ask-part="after" data-seg="after">
+      <div className="fy-ask-part__box">
+        <div className="fy-ask-part__text">
+          <div className="fy-ask-part__head">
+            <h2 className="fy-ask-part__label">
+              <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="after">
+                <SegmentSign segment={segment} />
+              </span>
+              {segment.name}
+            </h2>
+          </div>
+          <div className="fy-ask-part__prose">
+            <p className="fy-ask-page__line" data-agenda-after="">
+              {words.replace(/^Then: /u, '')}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+/** The need's card: its name and sign over (or beside, from 640 px) its words and its answers. Without a card (a notice, a part that is titled elsewhere) there is no frame at all. */
+function NeedFrame({ card, children }: { readonly card: boolean; readonly children: ReactNode }) {
+  if (!card) return <>{children}</>;
+  const need = segmentById('need');
+  return (
+    <div className="fy-ask-part__box">
+      <div className="fy-ask-part__text">
+        <div className="fy-ask-part__head">
+          <h2 className="fy-ask-part__label">
+            <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="need">
+              <SegmentSign segment={need} />
+            </span>
+            {need.name}
+          </h2>
+        </div>
+        <div className="fy-ask-need__body">{children}</div>
+      </div>
+    </div>
+  );
+}
 
 export function AskNeed({
   children,
@@ -110,14 +150,17 @@ export function AskNeed({
       ? undefined
       : reason;
   const picked = whyLabel === 'Why:' && why !== undefined ? recommended : undefined;
+  const card = titled && !asksNothing;
   return (
+    <>
     <section
       aria-label={asksNothing ? 'Got it' : titled ? 'What I need from you' : 'Answers'}
       className="fy-ask-need"
       data-ask-answer=""
       data-asks-nothing={asksNothing ? '' : undefined}
+      {...(card ? { 'data-seg': 'need' } : {})}
     >
-      {titled && !asksNothing ? <h2 className="sr-only">What I need from you</h2> : null}
+      <NeedFrame card={card}>
       {children}
       {owned}
       {said ? (
@@ -205,7 +248,6 @@ export function AskNeed({
           <strong>{picked.label}</strong>, because {because(why)}
         </p>
       )}
-      {after === undefined ? null : <AfterLine words={after} />}
       {note}
       {closing === undefined ? null : (
         <div className="fy-ask-page__tools" data-ask-closing="">
@@ -220,6 +262,9 @@ export function AskNeed({
           </Button>
         </div>
       )}
+      </NeedFrame>
     </section>
+    {after === undefined ? null : <AfterLine words={after} />}
+    </>
   );
 }
