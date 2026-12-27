@@ -103,4 +103,41 @@ describe('the project panel beside a chat', () => {
     );
     await mounted.unmount();
   });
+
+  it('with no repository in the answer says why, in the words the PR list uses, and not a bare "No open PRs"', async () => {
+    const cases: readonly [string, WatchOverview, string, string][] = [
+      [
+        'no account',
+        overview(view({ watch: false, watchedBy: 'default', repos: [] })),
+        'no-reader',
+        'No GitHub account linked to this project.',
+      ],
+      [
+        'watch off',
+        overview(view({ watch: false, watchedBy: 'you', repos: [] })),
+        'watch-off',
+        'You stopped watching this project.',
+      ],
+      [
+        'not read yet',
+        overview(view({ repos: [] })),
+        'no-results',
+        'No results yet. Ferretry has not read this project’s pull requests so far.',
+      ],
+    ];
+    for (const [, answer, reason, words] of cases) {
+      const mounted = await mount(list(fake(answer), []));
+      await settleUntil(
+        () => mounted.container.querySelector('[data-project-side-empty]') !== null,
+        'the reason',
+        interact,
+      );
+      expect(
+        mounted.container.querySelector('[data-project-side-empty]')?.getAttribute('data-project-side-empty'),
+      ).toBe(reason);
+      expect(text(mounted)).toBe(words);
+      expect(mounted.container.querySelector('[data-overview-part]')).toBeNull();
+      await mounted.unmount();
+    }
+  });
 });

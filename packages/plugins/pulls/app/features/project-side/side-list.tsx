@@ -7,9 +7,11 @@ import { useScreenHref } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 import { AlertCircle, ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
+import type { WatchProjectView } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { projectPagePath } from '../../lib/paths.ts';
+import { EMPTY_WORDS, emptyReason } from '../list/model.ts';
 import { useStoredOverview } from '../list/use-stored-overview.ts';
 import { needsOf } from '../overview/overview-model.ts';
 import { OverviewOpenPulls, OverviewRepositories } from '../overview/overview-parts.tsx';
@@ -18,23 +20,17 @@ import { OverviewOpenPulls, OverviewRepositories } from '../overview/overview-pa
 const NEEDS_SHOWN = 4;
 
 function PanelNeeds({
-  client,
   daemon,
   project,
-  shown,
+  view,
   onNavigate,
 }: {
-  readonly client: PullsClient;
   readonly daemon: string;
   readonly project: string;
-  readonly shown: boolean;
+  readonly view: WatchProjectView | undefined;
   readonly onNavigate: (to: string) => void;
 }) {
-  // The panel on show is a screen the watch should know about; a hidden one reads what is kept.
-  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive');
   const hrefOf = useScreenHref();
-  const view =
-    reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   const rows = useMemo(
     () =>
       view === undefined
@@ -99,9 +95,21 @@ export function ProjectSideList({
   readonly onNavigate: (to: string) => void;
 }) {
   const part = { client, daemon, project, layout: 'narrow', onNavigate } as const;
+  // The panel on show is a screen the watch should know about; a hidden one reads what is kept.
+  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive');
+  const view =
+    reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
+  // With no repository in the answer the two parts would say only "No open PRs": the reason is the true sentence (no account, watch off, not read yet).
+  const reason = view !== undefined && view.repos.length === 0 ? emptyReason(view, [], 'all', false) : undefined;
+  if (reason !== undefined)
+    return (
+      <p className="m-panel text-meta text-muted" data-project-side-empty={reason} role="status">
+        {EMPTY_WORDS[reason]}
+      </p>
+    );
   return (
     <>
-      <PanelNeeds client={client} daemon={daemon} onNavigate={onNavigate} project={project} shown={shown} />
+      <PanelNeeds daemon={daemon} onNavigate={onNavigate} project={project} view={view} />
       <OverviewRepositories {...part} />
       <OverviewOpenPulls {...part} />
     </>
