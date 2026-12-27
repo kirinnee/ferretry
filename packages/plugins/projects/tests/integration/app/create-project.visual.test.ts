@@ -89,6 +89,7 @@ const barIsClean = async (tab: Page, label: string): Promise<void> => {
         const b = crumbs[j] as { left: number; right: number };
         overlap = Math.max(overlap, Math.min(a.right, b.right) - Math.max(a.left, b.left));
       }
+    const narrowest = Math.min(...crumbs.map(c => c.right - c.left));
     const bar = document.querySelector('[data-explorer-bar-mode]')?.getBoundingClientRect();
     const make = [...document.querySelectorAll('button')]
       .find(b => (b.textContent ?? '').trim() === 'New folder')
@@ -101,13 +102,15 @@ const barIsClean = async (tab: Page, label: string): Promise<void> => {
     );
     return {
       overlap,
+      narrowest,
       barH: Math.round(bar?.height ?? 0),
       makeH: Math.round(make?.height ?? 0),
       lines: tops.size,
       count: crumbs.length,
     };
   });
-  expect(m.count, label + ': crumbs are drawn').toBeGreaterThan(1);
+  expect(m.count, label + ': crumbs are drawn').toBeGreaterThanOrEqual(1);
+  expect(m.narrowest, label + ': every shown name is at least 48 px wide').toBeGreaterThanOrEqual(48);
   expect(m.overlap, label + ': no two crumbs overlap').toBeLessThanOrEqual(0.5);
   expect(m.lines, label + ': one line').toBe(1);
   expect(m.makeH, label + ': New folder is as high as the bar').toBe(m.barH);
