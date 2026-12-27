@@ -146,10 +146,9 @@ take_kept_programs() {
 }
 
 update_programs() {
-  # The installer needs both, also for files that are here: it would ask for them, and for a password, after the stop.
-  for tool in curl tmux; do
-    command -v "${tool}" >/dev/null || fail "${tool} is not installed. Install it (on Ubuntu and Debian: sudo apt install ${tool}), then run this line again"
-  done
+  # The installer needs curl, also for files that are here: it would ask for it, and for a password, after the stop. tmux is NOT asked for:
+  # without it no ferret runs here, so there is nothing to end, and an update must not need what only ferrets need.
+  command -v curl >/dev/null || fail "curl is not installed. Install it (on Ubuntu and Debian: sudo apt install curl), then run this line again"
   copy="${home}-before-${stamp}"
   echo "📝 This Ferretry was installed with the install line."
   echo "📝 1. It downloads the newest version while Ferretry goes on running."
@@ -190,7 +189,7 @@ update_programs() {
   said="The installer did not finish. Your data is not lost: a copy of it from before is at ${copy}. Run this line again"
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
   VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${named}" \
-    FY_UPDATE_KEEPS_PROGRAMS=1 FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
+    FY_UPDATE_KEEPS_PROGRAMS=1 FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 FY_INSTALL_YES=0 bash "${files}/install.sh" 9<&-
   said="Ferretry is updated. The copy from before is at ${copy}. Now press Reload in the app"
 }
 
