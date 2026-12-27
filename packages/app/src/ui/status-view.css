@@ -258,3 +258,29 @@
   display: grid;
   gap: 8px;
 }
+
+/* How a plan's number is made: one grey line under the plan, behind a small (i) unless a plan is not known. */
+.fy-status__plan-how {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+  line-height: 1.45;
+}
+.fy-status__plan-how[hidden] {
+  display: none;
+}
+.fy-status__info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+  font-style: italic;
+  font-weight: var(--weight-strong);
+}
