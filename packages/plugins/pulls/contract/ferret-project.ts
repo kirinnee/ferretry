@@ -48,14 +48,13 @@ const keyOf = (repo: { readonly owner: string; readonly name: string }): string 
 
 export function ferretRepoStatus(watched: WatchedRepo, folder?: string): FerretRepoStatus {
   const facts = repoFacts(watched);
-  // The commit the word is about: with "CI fails, 1 commit ago" the newest one is not the red one.
-  const about = watched.main?.commits[facts.ci.commitsAgo ?? 0];
   const failing = watched.pulls.filter(pull => pull.ci === 'failing').map(pull => pull.number);
   return {
     repo: watched.repo,
     ...(folder === undefined ? {} : { folder }),
     ...(facts.branch === undefined ? {} : { branch: facts.branch }),
-    ...(about === undefined ? {} : { sha: about.sha }),
+    // The commit the word is about: with "CI fails, 1 commit ago" the newest one is not the red one.
+    ...(facts.ci.sha === undefined ? {} : { sha: facts.ci.sha }),
     ci: facts.ci.code,
     word: facts.mainState === 'empty' ? NO_COMMITS_WORD : facts.ci.word,
     pulls: {
