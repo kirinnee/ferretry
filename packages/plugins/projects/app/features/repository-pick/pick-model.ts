@@ -107,9 +107,17 @@ export const buttonLabel = (count: number, where: 'project' | 'setup'): string =
 };
 
 /** The foot under the list. */
-export const footLine = (list: RepositoryList, shown: number, hiddenTicks: number, searching: boolean): string => {
-  if (searching)
-    return hiddenTicks > 0 ? `${shown} found, ${hiddenTicks} more chosen` : `${shown} found, what this account can see`;
+export const footLine = (
+  list: RepositoryList,
+  shown: number,
+  hiddenTicks: number,
+  searching: boolean,
+  searchFailed = false,
+): string => {
+  if (searching) {
+    const found = hiddenTicks > 0 ? `${shown} found, ${hiddenTicks} more chosen` : `${shown} found`;
+    return searchFailed ? `${found}. GitHub could not be asked, so only the list here was searched.` : found;
+  }
   const count = list.repositories.length;
   if (!list.complete && list.incompleteBecause === 'limit')
     return `The newest ${list.limit.toLocaleString('en-US')}, search finds more`;
@@ -117,20 +125,44 @@ export const footLine = (list: RepositoryList, shown: number, hiddenTicks: numbe
   return list.skipped > 0 ? `${base}. ${list.skipped} could not be shown.` : base;
 };
 
-/** The words in the place of the rows when the list could not be read: never an empty list for a failure. */
-export const problemWords = (
-  problem: RepositoryProblem,
-  now: number,
-): { readonly words: string; readonly action: 'sign-in' | 'retry' | 'none' } => {
-  if (problem.kind === 'limit-used-up') {
-    const until =
-      problem.until === undefined
-        ? ''
-        : ` The list is back at ${new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' }).format(new Date(Math.max(Date.parse(problem.until), now)))} PST.`;
-    return { words: `GitHub's limit is used up.${until}`, action: 'none' };
-  }
+/** A clock time in the PERSON's own zone (this is a public program: no zone is named, the browser's own is used). */
+const clockTime = (at: number): string =>
+  new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(at));
+
+export interface ProblemWords {
+  readonly words: string;
+  readonly action: 'sign-in' | 'retry' | 'none';
+}
+
+const limitWords = (until: string | undefined, now: number): string =>
+  `GitHub's limit is used up.${until === undefined || Number.isNaN(Date.parse(until)) ? '' : ` The list is back at ${clockTime(Math.max(Date.parse(until), now))}.`}`;
+
+/** The words in the place of the rows when the list came with a problem (never an empty list for a failure). */
+export const problemWords = (problem: RepositoryProblem, now: number): ProblemWords => {
+  if (problem.kind === 'limit-used-up') return { words: limitWords(problem.until, now), action: 'none' };
   if (problem.kind === 'signed-out') return { words: problem.words, action: 'sign-in' };
   return { words: problem.words, action: 'retry' };
+};
+
+/** The `until` an error may carry (its body's `details.until` or `until`), when it is a time. */
+const untilOf = (cause: unknown): string | undefined => {
+  const body = (cause as { body?: unknown } | null)?.body;
+  if (typeof body !== 'object' || body === null) return undefined;
+  const direct = (body as { until?: unknown }).until;
+  const nested = (body as { details?: { until?: unknown } }).details?.until;
+  const until = typeof nested === 'string' ? nested : direct;
+  return typeof until === 'string' ? until : undefined;
+};
+
+/**
+ * A read that FAILS WHOLLY comes as an error (never as a list with a problem): 401 = signed out, 429 = the limit with the time it
+ * opens, anything else = the plain sentence it carries and Try again.
+ */
+export const failureWords = (cause: unknown, login: string, now: number, plain: string): ProblemWords => {
+  const status = (cause as { status?: unknown } | null)?.status;
+  if (status === 401) return { words: `@${login} is signed out.`, action: 'sign-in' };
+  if (status === 429) return { words: limitWords(untilOf(cause), now), action: 'none' };
+  return { words: plain, action: 'retry' };
 };
 
 /** Where a copy will lie, as the DAEMON says it before the press (the page never works a path out itself). */
@@ -139,12 +171,14 @@ export type Placement =
   | { readonly kind: 'straight'; readonly path: string };
 
 /** The one grey text under the list, before the press: where, then the key (gone when the key is there already). */
-export const beforePress = (placement: Placement, login: string, keyThere: boolean): string => {
+export const beforePress = (placement: Placement, logins: readonly string[], keyThere: boolean): string => {
   const where =
     placement.kind === 'straight'
       ? `It goes straight into ${placement.path}. Do not work in this folder until the copy is done.`
       : `Each gets its own folder in ${placement.folder}.`;
-  return keyThere ? where : `${where} This adds a key to @${login} at GitHub, used by all ferrets of this project.`;
+  const named = logins.map(login => `@${login}`);
+  const who = named.length <= 1 ? (named[0] ?? '') : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
+  return keyThere ? where : `${where} This adds a key to ${who} at GitHub, used by all ferrets of this project.`;
 };
 
 /** Toggles one id; the set is the page's truth and survives search, account change and reload (the picker keeps it). */

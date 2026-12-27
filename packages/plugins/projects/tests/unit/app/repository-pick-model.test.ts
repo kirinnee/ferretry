@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   beforePress,
   buttonLabel,
+  failureWords,
   footLine,
   matching,
   problemWords,
@@ -85,18 +86,27 @@ describe('the button, the foot and the words before the press', () => {
   });
   it('says where it lies and the key used by all ferrets; the key sentence goes when the key is there', () => {
     const own = { kind: 'folder', folder: '~/work/evening-boats' } as const;
-    expect(beforePress(own, 'anna', false)).toBe(
+    expect(beforePress(own, ['anna'], false)).toBe(
       'Each gets its own folder in ~/work/evening-boats. This adds a key to @anna at GitHub, used by all ferrets of this project.',
     );
-    expect(beforePress(own, 'anna', true)).toBe('Each gets its own folder in ~/work/evening-boats.');
-    expect(beforePress({ kind: 'straight', path: '~/work/evening-boats' }, 'anna', true)).toBe(
+    expect(beforePress(own, ['anna'], true)).toBe('Each gets its own folder in ~/work/evening-boats.');
+    expect(beforePress({ kind: 'straight', path: '~/work/evening-boats' }, ['anna'], true)).toBe(
       'It goes straight into ~/work/evening-boats. Do not work in this folder until the copy is done.',
+    );
+  });
+  it('names every account ticked in the key sentence', () => {
+    const own = { kind: 'folder', folder: '~/work/evening-boats' } as const;
+    expect(beforePress(own, ['anna', 'harbour-bot'], false)).toBe(
+      'Each gets its own folder in ~/work/evening-boats. This adds a key to @anna and @harbour-bot at GitHub, used by all ferrets of this project.',
     );
   });
   it('says what a search and a limit mean in the foot', () => {
     const list = parseRepositoryList(listAnswer([row(1, 'anna', 'a'), row(2, 'anna', 'b')]));
     expect(footLine(list, 2, 0, false)).toBe('2 repositories, newest first');
     expect(footLine(list, 2, 1, true)).toBe('2 found, 1 more chosen');
+    expect(footLine(list, 2, 0, true, true)).toBe(
+      '2 found. GitHub could not be asked, so only the list here was searched.',
+    );
     const cut = parseRepositoryList({
       ...listAnswer([row(1, 'anna', 'a')]),
       complete: false,
@@ -114,12 +124,13 @@ describe('the button, the foot and the words before the press', () => {
 });
 
 describe('a list that could not be read is never an empty list', () => {
-  it('names the limit and when it opens (PST), the sign-out, and the others', () => {
+  it("names the limit and when it opens (in the person's own zone), the sign-out, and the others", () => {
     const limit = problemWords(
       { kind: 'limit-used-up', words: 'x', until: '2026-12-27T05:40:00.000Z' },
       NOW - 3_600_000 * 20,
     );
-    expect(limit.words).toBe("GitHub's limit is used up. The list is back at 9:40 PM PST.");
+    expect(limit.words).toMatch(/^GitHub's limit is used up\. The list is back at \d{1,2}:\d{2}/u);
+    expect(limit.words).not.toContain('PST');
     expect(problemWords({ kind: 'signed-out', words: '@anna is signed out.' }, NOW).action).toBe('sign-in');
     expect(problemWords({ kind: 'unreachable', words: 'GitHub cannot be reached.' }, NOW)).toEqual({
       words: 'GitHub cannot be reached.',
@@ -137,6 +148,31 @@ const listAnswer = (repositories: unknown[]) => ({
   search: false,
   readAt: '2026-12-27T10:00:00.000Z',
   organisations: [],
+});
+
+describe('a read that fails wholly comes as an error', () => {
+  const error = (status: number, body?: unknown) => Object.assign(new Error('plain'), { status, body });
+  it('401 is signed out with the way to sign in again', () => {
+    expect(failureWords(error(401), 'anna', NOW, 'plain')).toEqual({
+      words: '@anna is signed out.',
+      action: 'sign-in',
+    });
+  });
+  it('429 names the time it opens, from details.until or until', () => {
+    const nested = failureWords(error(429, { details: { until: '2026-12-27T11:40:00.000Z' } }), 'anna', NOW, 'plain');
+    expect(nested.words).toMatch(/^GitHub's limit is used up\. The list is back at /u);
+    expect(nested.action).toBe('none');
+    expect(failureWords(error(429, { until: '2026-12-27T11:40:00.000Z' }), 'anna', NOW, 'plain').words).toContain(
+      'back at',
+    );
+    expect(failureWords(error(429), 'anna', NOW, 'plain').words).toBe("GitHub's limit is used up.");
+  });
+  it('anything else is the plain sentence with Try again', () => {
+    expect(failureWords(error(502), 'anna', NOW, 'GitHub cannot be reached.')).toEqual({
+      words: 'GitHub cannot be reached.',
+      action: 'retry',
+    });
+  });
 });
 
 describe('one odd row does not kill the list', () => {

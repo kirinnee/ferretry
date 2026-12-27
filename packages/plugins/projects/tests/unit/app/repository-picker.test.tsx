@@ -170,13 +170,8 @@ describe('the repository picker', () => {
     );
     await settled(mounted, c => c.querySelector('[data-choice="1"]') !== null, 'the first list');
     await tick(mounted, 1);
-    const second = must(
-      [...mounted.container.querySelectorAll('[role="radio"]')].find(node =>
-        (node.textContent ?? '').includes('@harbour'),
-      ),
-      'the second account',
-    );
-    await press(second);
+    await press(must(mounted.container.querySelector('[data-repo-account]'), 'the account menu'));
+    await press(must(mounted.container.querySelector('[data-repo-account-option="github-2"]'), 'the second account'));
     await settled(mounted, c => c.querySelector('[data-choice="101"]') !== null, 'the second list');
     expect(must(mounted.container.querySelector('[data-repo-add]'), 'the button').textContent).toContain(
       'Add 1 repository',
@@ -194,7 +189,7 @@ describe('the repository picker', () => {
     await settled(first.mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
     await tick(first.mounted, 2);
     await first.mounted.unmount();
-    expect(window.sessionStorage.getItem('fy.repopick.new-project')).toBe('[2]');
+    expect(window.sessionStorage.getItem('fy.repopick.new-project')).toBe('[[2,"github-1"]]');
     const again = await open({ [READ]: answer('github-1', 'anna', many(3)) }, undefined, [], 'new-project');
     await settled(again.mounted, c => c.querySelector('[data-choice]') !== null, 'the rows again');
     expect(must(again.mounted.container.querySelector('[data-repo-add]'), 'the button').textContent).toContain(
@@ -234,7 +229,6 @@ describe('the repository picker', () => {
     });
     await settled(limit.mounted, c => c.querySelector('[data-repo-problem]') !== null, 'the limit words');
     expect(text(limit.mounted)).toContain("GitHub's limit is used up.");
-    expect(text(limit.mounted)).toContain('PST');
     expect(text(limit.mounted)).not.toContain('No repositories are shown');
     await limit.mounted.unmount();
     const down = await open({ [READ]: new Error('GitHub cannot be reached.') });
@@ -242,6 +236,120 @@ describe('the repository picker', () => {
     expect(text(down.mounted)).toContain('GitHub cannot be reached.');
     expect(down.mounted.container.querySelector('[data-repo-retry]')).not.toBeNull();
     await down.mounted.unmount();
+  });
+
+  it('a late answer of the other account never stands under the newest one', async () => {
+    let releaseAnna: (value: unknown) => void = () => undefined;
+    const { mounted } = await open(
+      {
+        [READ]: (call: Call) =>
+          call.params?.id === 'github-1'
+            ? new Promise(resolve => {
+                releaseAnna = resolve;
+              })
+            : answer('github-2', 'harbour', [repo(101, 'harbour', 'harbour-one')]),
+      },
+      [
+        { id: 'github-1', login: 'anna' },
+        { id: 'github-2', login: 'harbour' },
+      ],
+    );
+    await press(must(mounted.container.querySelector('[data-repo-account]'), 'the account menu'));
+    await press(must(mounted.container.querySelector('[data-repo-account-option="github-2"]'), 'the second account'));
+    await settled(mounted, c => c.querySelector('[data-choice="101"]') !== null, 'the second list');
+    await interact(async () => releaseAnna(answer('github-1', 'anna', many(2))));
+    expect(mounted.container.querySelector('[data-choice="1"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-choice="101"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('filters what is here at once, asks GitHub only when the list is not whole, and says when that failed', async () => {
+    const rows = [repo(1, 'anna', 'winter-boats'), repo(2, 'anna', 'tide')];
+    const whole = await open({ [READ]: answer('github-1', 'anna', rows) });
+    await settled(whole.mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
+    await type(whole.mounted, 'winter');
+    expect(whole.mounted.container.querySelectorAll('[data-choice]')).toHaveLength(1);
+    expect(whole.calls.some(call => call.route === SEARCH)).toBe(false);
+    await whole.mounted.unmount();
+    const cut = await open({
+      [READ]: answer('github-1', 'anna', rows, { complete: false, incompleteBecause: 'limit' }),
+      [SEARCH]: new Error('GitHub did not answer'),
+    });
+    await settled(cut.mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
+    await type(cut.mounted, 'winter');
+    // At once: only the matching row stands there, not the whole list as "found".
+    expect(cut.mounted.container.querySelectorAll('[data-choice]')).toHaveLength(1);
+    await settled(cut.mounted, () => cut.calls.some(call => call.route === SEARCH), 'the search');
+    await settled(
+      cut.mounted,
+      c => (c.textContent ?? '').includes('GitHub could not be asked'),
+      'the failure in the foot',
+    );
+    expect(cut.mounted.container.querySelectorAll('[data-choice]')).toHaveLength(1);
+    await cut.mounted.unmount();
+  });
+
+  it('says a half-read list in one quiet line at the foot, with the daemon words', async () => {
+    const { mounted } = await open({
+      [READ]: answer('github-1', 'anna', many(2), {
+        problem: { kind: 'partial', words: 'The first 200 were read; GitHub did not answer after that.' },
+      }),
+    });
+    await settled(mounted, c => c.querySelector('[data-repo-partial]') !== null, 'the partial line');
+    expect(text(mounted)).toContain('The first 200 were read; GitHub did not answer after that.');
+    expect(mounted.container.querySelectorAll('[data-choice]')).toHaveLength(2);
+    await mounted.unmount();
+  });
+
+  it('a read that fails with 401 says signed out; 429 says when the limit opens and offers no retry', async () => {
+    const out = await open({ [READ]: Object.assign(new Error('x'), { status: 401 }) });
+    await settled(out.mounted, c => c.querySelector('[data-repo-problem]') !== null, 'the words');
+    expect(text(out.mounted)).toContain('@anna is signed out.');
+    await out.mounted.unmount();
+    const limit = await open({
+      [READ]: Object.assign(new Error('x'), { status: 429, body: { details: { until: '2026-12-27T11:40:00.000Z' } } }),
+    });
+    await settled(limit.mounted, c => c.querySelector('[data-repo-problem]') !== null, 'the words');
+    expect(text(limit.mounted)).toMatch(/GitHub's limit is used up\. The list is back at /u);
+    expect(limit.mounted.container.querySelector('[data-repo-retry]')).toBeNull();
+    await limit.mounted.unmount();
+  });
+
+  it('counts a tick of another account (after a reload) on the button and in the key words, and the press reads that account first', async () => {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem('fy.repopick.two', JSON.stringify([[101, 'github-2']]));
+    const added: PickedRepository[][] = [];
+    const { mounted } = await open(
+      {
+        [READ]: (call: Call) =>
+          call.params?.id === 'github-2'
+            ? answer('github-2', 'harbour', [repo(101, 'harbour', 'harbour-one')])
+            : answer('github-1', 'anna', many(2)),
+      },
+      [
+        { id: 'github-1', login: 'anna' },
+        { id: 'github-2', login: 'harbour' },
+      ],
+      added,
+      'two',
+    );
+    await settled(mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
+    const add = must(mounted.container.querySelector<HTMLButtonElement>('[data-repo-add]'), 'the button');
+    expect(add.textContent).toContain('Add 1 repository');
+    expect(text(mounted)).toContain('@harbour at GitHub');
+    await press(add);
+    await settled(mounted, () => added.length === 1, 'the press');
+    expect(added[0]?.map(one => one.repository.name)).toEqual(['harbour-one']);
+    window.sessionStorage.clear();
+    await mounted.unmount();
+  });
+
+  it('has Connect another account inside the account menu', async () => {
+    const { mounted } = await open({ [READ]: answer('github-1', 'anna', many(1)) });
+    await settled(mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
+    await press(must(mounted.container.querySelector('[data-repo-account]'), 'the account menu'));
+    expect(mounted.container.querySelector('[data-repo-connect-another]')).not.toBeNull();
+    await mounted.unmount();
   });
 
   it('names an organisation that shows nothing, at the end of the list', async () => {
@@ -313,5 +421,15 @@ describe('the rows of the copying', () => {
     );
     expect(none.container.querySelector('[data-repo-take-off]')).not.toBeNull();
     await none.unmount();
+    const done = await mount(
+      <RepositoryCopies
+        login="anna"
+        rows={[{ id: 1, owner: 'anna', name: 'one', state: { kind: 'here', folder: '~/work/one' } }]}
+        onCancel={() => undefined}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(done.container.querySelector('[data-repo-go-on]')).toBeNull();
+    await done.unmount();
   });
 });

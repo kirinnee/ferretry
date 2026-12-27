@@ -63,7 +63,7 @@ export function RepositoryCopies({ rows, login, onCancel, onRetry, onTakeOff }: 
           {onTakeOff === undefined ? null : (
             <button
               type="button"
-              className="m-0 border-0 bg-transparent p-0 text-accent underline"
+              className="m-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline"
               onClick={onTakeOff}
               data-repo-take-off=""
             >
@@ -71,11 +71,11 @@ export function RepositoryCopies({ rows, login, onCancel, onRetry, onTakeOff }: 
             </button>
           )}
         </p>
-      ) : (
+      ) : rows.some(row => row.state.kind === 'copying' || row.state.kind === 'next') ? (
         <p className="m-0 text-meta text-muted" data-repo-go-on="">
           You can go on. This runs by itself.
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

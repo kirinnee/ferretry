@@ -1,28 +1,34 @@
 /**
  * REPOSITORY PICKER: choose repositories from a list instead of pasting links. One piece, placed by whoever owns the page (the empty
  * project's question, the project's repositories under More, the setup's "Which repositories?"): account on top, search, the rows, one
- * button that counts, and the two quiet links. It owns no tab and no page.
+ * button that counts, and the quiet links. It owns no tab and no page.
  *
  * - The accounts are the connected ones (`useGitAccounts`); none = the place of the list holds "Connect GitHub" (Git accounts' own card),
- *   and when it connects, the list stands there by itself.
- * - The list is the daemon's (`repositories-api.ts`), newest push first; a failure is said in the place of the rows and is NEVER an empty list.
- * - The ticks are a set of GitHub ids. They stay over a search, another account and a reload (ids only, in this tab's session memory).
+ *   and when it connects, the list stands there by itself. The account is a small menu; "Connect another account" is in it.
+ * - The list is the daemon's (`repositories-api.ts`), newest push first. The NEWEST question wins: a late answer of another account
+ *   (or of an earlier read) is thrown away. A read that fails wholly arrives as an ERROR and is said in the place of the rows with its
+ *   plain sentence (401 signed out, 429 the limit and when it opens, else the sentence it carries) and Try again, NEVER as an empty list.
+ * - A search filters what is HERE at once; one word is then asked of GitHub only when the list is not whole, and its hits are added
+ *   after. A search that fails says so in the foot.
+ * - The ticks are GitHub ids with the account each came from (ids only, in this tab's session memory), so they stay over a search,
+ *   another account and a reload, and the button and the foot count the same number.
  *   NOTHING stands between the search and the first row: room for a first "Choose all" row later, not built.
- * - Before the press, one grey text says where each copy will lie (the daemon's word, passed in) and that the key is used by all ferrets.
+ * - Before the press, one grey text says where each copy will lie (the daemon's word, passed in) and the key (naming every account ticked).
  * - The press hands the ticked repositories (with their account) to `onAdd`; the copy and its rows are `RepositoryCopies`.
  */
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
-import { Button, SegmentedChoice } from '@ferretry/app/ui';
-import { Lock } from 'lucide-react';
+import { Button } from '@ferretry/app/ui';
+import { ChevronDown, Lock } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectsConnectAccount } from '../../../contract/index.ts';
-import { reasonOf, type ProjectsClient } from '../../lib/client.ts';
+import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import type { GitAccountRow } from '../create-project/accounts-api.ts';
 import { ConnectCard } from '../create-project/connect-card.tsx';
 import type { GitAccountsState } from '../create-project/use-git-accounts.ts';
 import {
   beforePress,
   buttonLabel,
+  failureWords,
   footLine,
   matching,
   type PickContext,
@@ -31,7 +37,6 @@ import {
   searchPlan,
   sincePush,
   smallWord,
-  toggled,
 } from './pick-model.ts';
 import {
   type PickableRepository,
@@ -71,33 +76,108 @@ export interface RepositoryPickerProps {
   readonly wait?: (ms: number) => Promise<void>;
 }
 
-type Read =
-  | { readonly phase: 'reading' }
-  | { readonly phase: 'ready'; readonly list: RepositoryList }
-  | { readonly phase: 'failed'; readonly words: string };
-
 /** How long the person stops typing before one word is sent to GitHub. */
 const SEARCH_PAUSE_MS = 300;
+/** A finger needs 44 px. */
+const TEXT_BUTTON = 'm-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline';
 
-const readMemory = (key: string | undefined): readonly number[] => {
-  if (key === undefined) return [];
+/** Ticked ids, each with the account it came from. */
+type Ticks = ReadonlyMap<number, string>;
+
+type Read =
+  | { readonly phase: 'reading' }
+  | { readonly phase: 'ready'; readonly list: RepositoryList; readonly refreshing: boolean }
+  | { readonly phase: 'failed'; readonly cause: unknown };
+
+const readMemory = (key: string | undefined): Ticks => {
+  const none = new Map<number, string>();
+  if (key === undefined) return none;
   try {
     const raw = window.sessionStorage.getItem(`fy.repopick.${key}`);
     const parsed: unknown = raw === null ? [] : JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((id): id is number => Number.isInteger(id)) : [];
+    if (!Array.isArray(parsed)) return none;
+    for (const entry of parsed)
+      if (Array.isArray(entry) && Number.isInteger(entry[0]) && typeof entry[1] === 'string')
+        none.set(entry[0] as number, entry[1]);
+    return none;
   } catch {
-    return [];
+    return none;
   }
 };
 
-const writeMemory = (key: string | undefined, ids: ReadonlySet<number>): void => {
+const writeMemory = (key: string | undefined, ticks: Ticks): void => {
   if (key === undefined) return;
   try {
-    window.sessionStorage.setItem(`fy.repopick.${key}`, JSON.stringify([...ids]));
+    window.sessionStorage.setItem(`fy.repopick.${key}`, JSON.stringify([...ticks]));
   } catch {
     // A tab that cannot keep it keeps the ticks for as long as the page lives.
   }
 };
+
+/** The account on top: a small menu, with the others and "Connect another account" inside it. */
+function AccountMenu({
+  rows,
+  current,
+  onPick,
+  onConnectAnother,
+}: {
+  readonly rows: readonly GitAccountRow[];
+  readonly current: GitAccountRow;
+  readonly onPick: (id: string) => void;
+  readonly onConnectAnother: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="grid gap-xs" data-repo-account-menu="">
+      <button
+        type="button"
+        className="kt-btn justify-between"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+        data-repo-account=""
+      >
+        <span>
+          @{current.login} <span className="text-muted">· GitHub</span>
+        </span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div role="menu" aria-label="GitHub account" className="grid gap-xs rounded-md border border-border-soft p-1">
+          {rows
+            .filter(row => row.id !== current.id)
+            .map(row => (
+              <button
+                type="button"
+                role="menuitem"
+                key={row.id}
+                className="kt-btn kt-btn--sm min-h-[44px] justify-start"
+                onClick={() => {
+                  setOpen(false);
+                  onPick(row.id);
+                }}
+                data-repo-account-option={row.id}
+              >
+                @{row.login}
+              </button>
+            ))}
+          <button
+            type="button"
+            role="menuitem"
+            className="kt-btn kt-btn--sm min-h-[44px] justify-start"
+            onClick={() => {
+              setOpen(false);
+              onConnectAnother();
+            }}
+            data-repo-connect-another=""
+          >
+            Connect another account
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export function RepositoryPicker({
   client,
@@ -120,25 +200,39 @@ export function RepositoryPicker({
   const [read, setRead] = useState<Read>({ phase: 'reading' });
   const [text, setText] = useState('');
   const [hits, setHits] = useState<RepositoryList | undefined>(undefined);
-  const [ticks, setTicks] = useState<ReadonlySet<number>>(() => new Set(readMemory(memoryKey)));
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [ticks, setTicks] = useState<Ticks>(() => readMemory(memoryKey));
+  const [gone, setGone] = useState(0);
+  const [pressing, setPressing] = useState(false);
   // Every repository seen, by id, with the account it came from: the ticks outlive the list on screen.
   const seen = useRef(new Map<number, PickedRepository>());
+  // The newest question wins: a late answer of an older read (another account, an earlier Refresh) is thrown away.
+  const newest = useRef(0);
 
   const take = useCallback((list: RepositoryList, owner: GitAccountRow): void => {
     for (const repository of list.repositories) seen.current.set(repository.id, { account: owner, repository });
   }, []);
 
   const load = useCallback(
-    (how: 'read' | 'refresh', owner: GitAccountRow): void => {
-      setRead({ phase: 'reading' });
+    (how: 'read' | 'refresh', owner: GitAccountRow, keepRows = false): void => {
+      newest.current += 1;
+      const mine = newest.current;
       setHits(undefined);
+      setSearchFailed(false);
+      setRead(previous =>
+        keepRows && previous.phase === 'ready' ? { ...previous, refreshing: true } : { phase: 'reading' },
+      );
       const call = how === 'read' ? readRepositories : refreshRepositories;
       void call(client, owner.id).then(
         list => {
+          if (mine !== newest.current) return;
           take(list, owner);
-          setRead({ phase: 'ready', list });
+          setRead({ phase: 'ready', list, refreshing: false });
         },
-        (cause: unknown) => setRead({ phase: 'failed', words: reasonOf(cause) }),
+        (cause: unknown) => {
+          if (mine === newest.current) setRead({ phase: 'failed', cause });
+        },
       );
     },
     [client, take],
@@ -152,10 +246,14 @@ export function RepositoryPicker({
 
   useEffect(() => writeMemory(memoryKey, ticks), [memoryKey, ticks]);
 
-  // A search: one word asks GitHub for more than the list holds (after a pause); two words filter what is here.
+  const list = read.phase === 'ready' ? read.list : undefined;
   const plan = useMemo(() => searchPlan(text), [text]);
+  // GitHub is asked one word only when the list here is not whole; what is here is filtered at once, whatever GitHub says.
+  const askGithub = plan.kind === 'word' && list !== undefined && !list.complete;
+  const planWord = plan.kind === 'word' ? plan.word : undefined;
   useEffect(() => {
-    if (plan.kind !== 'word' || account === undefined) {
+    setSearchFailed(false);
+    if (!askGithub || account === undefined || planWord === undefined) {
       setHits(undefined);
       return undefined;
     }
@@ -163,13 +261,17 @@ export function RepositoryPicker({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = (): void => {
       if (!live) return;
-      void searchRepositories(client, account.id, plan.word).then(
-        list => {
+      void searchRepositories(client, account.id, planWord).then(
+        found => {
           if (!live) return;
-          take(list, account);
-          setHits(list);
+          take(found, account);
+          setHits(found);
         },
-        () => live && setHits(undefined),
+        () => {
+          if (!live) return;
+          setHits(undefined);
+          setSearchFailed(true);
+        },
       );
     };
     if (wait === undefined) timer = setTimeout(ask, SEARCH_PAUSE_MS);
@@ -178,7 +280,7 @@ export function RepositoryPicker({
       live = false;
       clearTimeout(timer);
     };
-  }, [plan, account, client, take, wait]);
+  }, [askGithub, planWord, account, client, take, wait]);
 
   if (accounts.accounts !== null && rows.length === 0)
     return (
@@ -193,19 +295,17 @@ export function RepositoryPicker({
       </p>
     );
 
-  const list = read.phase === 'ready' ? read.list : undefined;
-  const base = hits ?? list;
-  const shownRows =
-    base === undefined ? [] : plan.kind === 'filter' ? matching(base.repositories, plan.words) : base.repositories;
-  const shownIds = new Set(shownRows.map(row => row.id));
-  const hiddenTicks = [...ticks].filter(id => !shownIds.has(id)).length;
   const searching = plan.kind !== 'none';
-  const picked = [...ticks].flatMap(id => {
-    const one = seen.current.get(id);
-    return one === undefined ? [] : [one];
-  });
-  const options: readonly ChoiceListOption[] = shownRows.map(row => {
-    const word = smallWord(row, ticks, shownRows, context);
+  const base = list === undefined ? [] : list.repositories;
+  const here =
+    plan.kind === 'filter' ? matching(base, plan.words) : plan.kind === 'word' ? matching(base, [plan.word]) : base;
+  const known = new Set(here.map(row => row.id));
+  // The filter is at once; GitHub's hits come after it, never in place of it.
+  const shownRows = [...here, ...(hits?.repositories ?? []).filter(row => !known.has(row.id))];
+  const shownIds = new Set(shownRows.map(row => row.id));
+  const hiddenTicks = [...ticks.keys()].filter(id => !shownIds.has(id)).length;
+  const optionsList: readonly ChoiceListOption[] = shownRows.map(row => {
+    const word = smallWord(row, new Set(ticks.keys()), shownRows, context);
     return {
       id: String(row.id),
       title: row.name,
@@ -214,25 +314,53 @@ export function RepositoryPicker({
     };
   });
   const problem = list?.problem;
-  const unreadable =
-    read.phase === 'failed' || (problem !== undefined && problem.kind !== 'partial' && shownRows.length === 0);
-  const words = read.phase === 'failed' ? undefined : problem === undefined ? undefined : problemWords(problem, now());
+  const partial = problem !== undefined && problem.kind === 'partial' ? problem : undefined;
+  const listProblem =
+    problem !== undefined && problem.kind !== 'partial' && list !== undefined && list.repositories.length === 0
+      ? problemWords(problem, now())
+      : undefined;
+  const failure =
+    read.phase === 'failed' ? failureWords(read.cause, account.login, now(), reasonOf(read.cause)) : listProblem;
+  const logins = [...new Set([...ticks.values()].map(id => rows.find(row => row.id === id)?.login ?? account.login))];
+
+  const press = async (): Promise<void> => {
+    setPressing(true);
+    // A tick from another account after a reload is not in memory yet: read that account's list first.
+    const missing = [...new Set([...ticks].filter(([id]) => !seen.current.has(id)).map(([, owner]) => owner))];
+    for (const id of missing) {
+      const owner = rows.find(row => row.id === id);
+      if (owner === undefined) continue;
+      try {
+        take(await readRepositories(client, owner.id), owner);
+      } catch {
+        // Said below: what could not be found is counted, never dropped in silence.
+      }
+    }
+    const picked = [...ticks.keys()].flatMap(id => {
+      const one = seen.current.get(id);
+      return one === undefined ? [] : [one];
+    });
+    setGone(ticks.size - picked.length);
+    setPressing(false);
+    if (picked.length > 0) onAdd(picked);
+  };
 
   return (
     <div className="grid gap-md" data-repo-picker="list">
-      {rows.length > 1 ? (
-        <SegmentedChoice
-          label="GitHub account"
-          layout="fit"
-          options={rows.map(row => ({ value: row.id, label: `@${row.login}` }))}
-          value={account.id}
-          onChange={setAccountId}
-        />
-      ) : (
-        <p className="m-0 text-ui" data-repo-account="">
-          @{account.login} <span className="text-muted">· GitHub</span>
-        </p>
-      )}
+      <AccountMenu rows={rows} current={account} onPick={setAccountId} onConnectAnother={() => setConnecting(true)} />
+      {connecting ? (
+        <div data-repo-connect="">
+          <ConnectCard
+            provided={connectAccount}
+            connected={rows.length}
+            onConnected={id => {
+              setConnecting(false);
+              setAccountId(id);
+              accounts.reload();
+            }}
+          />
+        </div>
+      ) : null}
       <input
         className="kt-input min-h-control w-full"
         type="search"
@@ -246,12 +374,14 @@ export function RepositoryPicker({
         <p className="m-0 text-ui text-muted" role="status" data-repo-reading="">
           Reading @{account.login}&apos;s repositories…
         </p>
-      ) : unreadable ? (
-        <div className="grid gap-xs" data-repo-problem={problem?.kind ?? 'failed'} role="alert">
-          <p className="m-0 text-ui text-warn">
-            {words === undefined ? (read.phase === 'failed' ? read.words : '') : words.words}
-          </p>
-          {words?.action === 'sign-in' ? (
+      ) : failure !== undefined ? (
+        <div
+          className="grid gap-xs"
+          data-repo-problem={read.phase === 'failed' ? 'failed' : (problem?.kind ?? 'failed')}
+          role="alert"
+        >
+          <p className="m-0 text-ui text-warn">{failure.words}</p>
+          {failure.action === 'sign-in' ? (
             <div>
               <ConnectCard
                 provided={connectAccount}
@@ -259,13 +389,13 @@ export function RepositoryPicker({
                 onConnected={() => load('refresh', account)}
               />
             </div>
-          ) : (
+          ) : failure.action === 'retry' ? (
             <div>
-              <Button size="sm" onClick={() => load('refresh', account)} data-repo-retry="">
+              <Button size="sm" className="min-h-[44px]" onClick={() => load('refresh', account)} data-repo-retry="">
                 Try again
               </Button>
             </div>
-          )}
+          ) : null}
         </div>
       ) : shownRows.length === 0 ? (
         <p className="m-0 text-ui text-muted" data-repo-none="">
@@ -276,14 +406,18 @@ export function RepositoryPicker({
           <ChoiceList
             mode="many"
             label="Repositories"
-            groups={[{ id: 'repos', label: 'Repositories', options }]}
-            value={[...ticks].filter(id => shownIds.has(id)).map(String)}
+            groups={[{ id: 'repos', label: 'Repositories', options: optionsList }]}
+            value={[...ticks.keys()].filter(id => shownIds.has(id)).map(String)}
             onChange={ids => {
               // The set of ids is the page's truth: a row toggled here is added or removed; hidden ticks stay.
-              const here = new Set(ids.map(Number));
+              const ticked = new Set(ids.map(Number));
               setTicks(current => {
-                let next = current;
-                for (const id of shownIds) if (here.has(id) !== next.has(id)) next = toggled(next, id);
+                const next = new Map(current);
+                for (const row of shownRows) {
+                  if (ticked.has(row.id) && !next.has(row.id))
+                    next.set(row.id, seen.current.get(row.id)?.account.id ?? account.id);
+                  if (!ticked.has(row.id) && next.has(row.id)) next.delete(row.id);
+                }
                 return next;
               });
             }}
@@ -292,15 +426,24 @@ export function RepositoryPicker({
       )}
       {list === undefined ? null : (
         <p className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted" data-repo-foot="">
-          <span>{footLine(base ?? list, shownRows.length, hiddenTicks, searching)}</span>
+          <span>
+            {read.phase === 'ready' && read.refreshing
+              ? 'Reading again…'
+              : footLine(list, shownRows.length, hiddenTicks, searching, searchFailed)}
+          </span>
           <button
             type="button"
-            className="m-0 border-0 bg-transparent p-0 text-accent underline"
-            onClick={() => load('refresh', account)}
+            className={TEXT_BUTTON}
+            onClick={() => load('refresh', account, true)}
             data-repo-refresh=""
           >
             Refresh
           </button>
+        </p>
+      )}
+      {partial === undefined ? null : (
+        <p className="m-0 text-meta text-muted" data-repo-partial="">
+          {partial.words}
         </p>
       )}
       {list?.organisations
@@ -310,28 +453,30 @@ export function RepositoryPicker({
             {org.words}
           </p>
         ))}
+      {gone > 0 ? (
+        <p className="m-0 text-meta text-warn" role="status" data-repo-gone="">
+          {gone === 1
+            ? '1 chosen repository could not be found any more.'
+            : `${gone} chosen repositories could not be found any more.`}
+        </p>
+      ) : null}
       <p className="m-0 text-meta text-muted" data-repo-before="">
-        {beforePress(placement, account.login, keyThere)}
+        {beforePress(placement, logins.length === 0 ? [account.login] : logins, keyThere)}
       </p>
       <div>
         <Button
           variant="primary"
-          disabled={picked.length === 0}
-          busy={busy}
-          onClick={() => onAdd(picked)}
+          disabled={ticks.size === 0}
+          busy={busy || pressing}
+          onClick={() => void press()}
           data-repo-add=""
         >
-          {buttonLabel(picked.length, where)}
+          {buttonLabel(ticks.size, where)}
         </Button>
       </div>
       {onPasteLink === undefined ? null : (
         <p className="m-0 text-meta">
-          <button
-            type="button"
-            className="m-0 border-0 bg-transparent p-0 text-accent underline"
-            onClick={onPasteLink}
-            data-repo-paste=""
-          >
+          <button type="button" className={TEXT_BUTTON} onClick={onPasteLink} data-repo-paste="">
             Paste a link
           </button>
         </p>
