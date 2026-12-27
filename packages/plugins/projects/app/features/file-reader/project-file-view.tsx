@@ -11,7 +11,7 @@ import { AskFerretMenu } from './ask-ferret-menu.tsx';
 import { type FileAddress, fileHref } from './file-address.ts';
 
 /** Said where the viewer is not offered: no second reader is drawn by this plugin. */
-export const NO_VIEWER_WORDS = 'Files cannot be opened here: this machine has no file viewer.';
+const NO_VIEWER_WORDS = 'Files cannot be opened here: this machine has no file viewer.';
 
 /** The repository a file lies in, when the project holds more than one: the deepest repository folder that contains it. */
 export const repositoryOf = (project: Pick<ProjectInfo, 'repos'>, path: string): string | undefined => {

@@ -146,7 +146,7 @@ function MarkLines({
   );
 }
 
-export function ProjectFileReaderView({
+function ProjectFileReaderView({
   client,
   projectId,
   path,
