@@ -1,5 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { padInputValue, type PageFacts, type SignInPageStep } from '../../../../contract/index.ts';
+import { SavedLoginsThroughHook } from '../../../../daemon/adapters/inputs/saved-logins.ts';
+import type { SavedLoginsProvider } from '../../../../contract/index.ts';
 import { InputHoldsOverService } from '../../../../daemon/adapters/inputs/holds.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
@@ -21,17 +23,21 @@ export const flush = async (): Promise<void> => {
   for (let tick = 0; tick < 30; tick += 1) await Promise.resolve();
 };
 
-export function pageFacts(roles: readonly ('username' | 'password' | 'code')[], pageId = 'page-1'): PageFacts {
+export function pageFacts(
+  roles: readonly ('username' | 'password' | 'code')[],
+  pageId = 'page-1',
+  origin = ORIGIN,
+): PageFacts {
   return {
     kind: 'page',
     pageId,
     pageLifetime: 'life-1',
-    origin: ORIGIN,
+    origin,
     secure: true,
     navigationId: 'nav-1',
     fields: roles.map((role, index) => ({
       fieldId: role,
-      frameOrigin: ORIGIN,
+      frameOrigin: origin,
       frameId: 'frame-1',
       backendNodeId: index + 1,
       field:
@@ -46,9 +52,9 @@ export function pageFacts(roles: readonly ('username' | 'password' | 'code')[], 
   };
 }
 
-export const step = (kind: 'username' | 'password' | 'login' | 'code'): SignInPageStep => ({
+export const step = (kind: 'username' | 'password' | 'login' | 'code', origin = ORIGIN): SignInPageStep => ({
   kind,
-  origin: ORIGIN,
+  origin,
   fields: (kind === 'login' ? (['username', 'password'] as const) : ([kind] as const)).map(role => ({
     role,
     selector: `#${role}`,
@@ -58,7 +64,21 @@ export const step = (kind: 'username' | 'password' | 'login' | 'code'): SignInPa
 export const ASK = { page: 'page-1', start: ORIGIN, first: step('login') };
 
 export function build(
-  options: { logins?: boolean; signIns?: readonly unknown[]; scripts?: { running?: boolean } } = {},
+  options: {
+    logins?: boolean;
+    signIns?: readonly unknown[];
+    accounts?: readonly unknown[];
+    scripts?: { running?: boolean };
+    /**
+     * Put the REAL hook adapter in front of a provider that answers the way members (kept ways are recorded in `kept`), so a row
+     * proves the way reaches Accounts' provider and not a stand-in. `way`: what the provider answers when asked for a way.
+     */
+    hook?: { way?: 'kept' | 'broken' | 'none' | 'other'; keepWay?: boolean };
+    /** The second `save` of one Save answer throws (the username's own address cannot be added). */
+    failSecondSave?: boolean;
+    /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
+    journal?: InputRequestServiceDependencies['journal'];
+  } = {},
 ) {
   const clock = { ms: Date.parse('2026-12-27T10:00:00.000Z') };
   const values = new EphemeralValues({ now: () => clock.ms });
@@ -72,6 +92,9 @@ export function build(
   const events: unknown[] = [];
   const audits: unknown[] = [];
   const closed: string[] = [];
+  /** What the saved logins were asked to keep: the id, label, host, the fields and the mode. Test-only: a real store is never this open. */
+  const keptWays: unknown[] = [];
+  const saves: { id: string; label: string; match: string | undefined; fields: unknown; mode: unknown }[] = [];
   let card = 1;
   let id = 1;
   const deps: InputRequestServiceDependencies = {
@@ -96,7 +119,7 @@ export function build(
       promptOf: async () => 'a prompt',
     },
     notifier: { tell: async (_session, _agenda, message) => void tells.push(message) },
-    journal: {
+    journal: options.journal ?? {
       // What the real journal keeps of a request: its target, prompt and the fields' labels, never the card.
       publish: async (_session, event, request) =>
         void events.push({
@@ -119,18 +142,53 @@ export function build(
     sessions: { ended: async session => !world.live.has(session), all: async () => [FERRET, OTHER] },
     values,
     redact: async text => values.scrubAll(text),
-    ...(options.logins === false
+    ...(options.logins !== false && options.hook !== undefined
+      ? {
+          logins: new SavedLoginsThroughHook(
+            () =>
+              ({
+                listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
+                save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) =>
+                  void saves.push({ id, label, match, fields, mode }),
+                choice: async () => ({}),
+                observeSignIn: async () => undefined,
+                checkedByUse: async () => undefined,
+                ...(options.hook?.way === 'none'
+                  ? {}
+                  : {
+                      way: async (start: string) =>
+                        options.hook?.way === 'broken'
+                          ? { start, steps: 'nope' }
+                          : options.hook?.way === 'other'
+                            ? {
+                                start: 'https://other.example.com',
+                                steps: [{ origin: 'https://other.example.com', kind: 'code', codeFrom: 'app' }],
+                              }
+                            : [...keptWays].reverse().find(way => (way as { start: string }).start === start),
+                    }),
+                ...(options.hook?.keepWay === false
+                  ? {}
+                  : { keepWay: async (way: unknown) => void keptWays.push(way) }),
+              }) as unknown as SavedLoginsProvider,
+          ),
+        }
+      : {}),
+    ...(options.logins === false || options.hook !== undefined
       ? {}
       : {
           logins: {
-            listing: async () => ({ accounts: [], signIns: options.signIns ?? [] }),
+            listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
+            save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) => {
+              saves.push({ id, label, match, fields, mode });
+              if (options.failSecondSave === true && saves.length === 2) throw new Error('the store broke off');
+            },
           } as unknown as NonNullable<InputRequestServiceDependencies['logins']>,
         }),
     scripts: { scriptedOrigins: () => ({ hosts: new Map<string, number>(), ...options.scripts }) },
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
-  return { service, holds, world, typed, tells, events, audits, closed, clock, values };
+  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, keptWays };
 }
 
 export type Built = ReturnType<typeof build>;

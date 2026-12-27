@@ -8,6 +8,7 @@ import { InputRequestService, type InputRequestServiceDependencies } from '../..
 import {
   ASK,
   build,
+  type Built,
   FERRET,
   flush,
   HOST,
@@ -326,5 +327,216 @@ describe('SignInRuns: the typed values are in nothing that is kept or shown', ()
     should(owner.includes(ONE_TIME)).equal(false);
     should(owner.includes(NAME)).equal(true);
     should(t.values.scrubAll(`${SECRET} ${ONE_TIME}`).includes(SECRET)).equal(false);
+  });
+});
+
+describe('SignInRuns: the Save question', () => {
+  const saveBody = (choice: 'save' | 'not_now') => ({ choice }) as const;
+  const worked = async (t: Built, texts = { username: NAME, password: SECRET }) => {
+    const run = await open(t);
+    const pending = run.step(step('login'));
+    await flush();
+    await press(t, FERRET, run, texts);
+    await pending;
+    await run.end('worked');
+    const [request] = await t.service.list(HOST, FERRET);
+    return { run, id: request?.id as string };
+  };
+
+  it('should keep a new account at the password address once, say so, end the request and open the tab', async () => {
+    const t = build();
+    const { id } = await worked(t);
+    const result = await t.service.saveSignIn(FERRET, id, saveBody('save'), HOST);
+
+    should(result.saved).equal(true);
+    should(t.saves.length).equal(1);
+    should(t.saves[0]?.match).equal('login.example.com');
+    should(t.saves[0]?.mode).equal('new');
+    should(t.saves[0]?.fields).eql({ password: SECRET, username: NAME });
+    should(await t.service.list(HOST, FERRET)).eql([]);
+    should(t.holds.decide(ARGS, 'read', 'ferret')).equal('allow');
+    // Kept as a change to the secret store: names and fields only.
+    should(JSON.stringify(t.audits).includes(SECRET)).equal(false);
+    should(t.audits.length).be.aboveOrEqual(2);
+  });
+
+  it('should refuse a second Save, and a Save after the time, and keep nothing twice', async () => {
+    const t = build();
+    const { id } = await worked(t);
+    await t.service.saveSignIn(FERRET, id, saveBody('save'), HOST);
+    let again: unknown;
+    try {
+      await t.service.saveSignIn(FERRET, id, saveBody('save'), HOST);
+    } catch (error) {
+      again = error;
+    }
+    should(again).be.ok();
+    should(t.saves.length).equal(1);
+
+    const late = build();
+    const second = await worked(late);
+    late.clock.ms += 31 * 60 * 1000;
+    await late.service.sweep();
+    let after: unknown;
+    try {
+      await late.service.saveSignIn(FERRET, second.id, saveBody('save'), HOST);
+    } catch (error) {
+      after = error;
+    }
+    should(after).be.ok();
+    should(late.saves).eql([]);
+  });
+
+  it('should keep the account once when the owner presses Save twice at the same moment', async () => {
+    const t = build();
+    const { id } = await worked(t);
+    const both = await Promise.allSettled([
+      t.service.saveSignIn(FERRET, id, saveBody('save'), HOST),
+      t.service.saveSignIn(FERRET, id, saveBody('save'), HOST),
+    ]);
+
+    should(both.map(each => each.status).sort()).eql(['fulfilled', 'rejected']);
+    should(t.saves.length).equal(1);
+  });
+
+  it('should keep nothing for not now and say so', async () => {
+    const t = build();
+    const { id } = await worked(t);
+    const result = await t.service.saveSignIn(FERRET, id, saveBody('not_now'), HOST);
+
+    should(result).eql({ saved: false, sentence: 'Nothing was saved.' });
+    should(t.saves).eql([]);
+    should(await t.service.list(HOST, FERRET)).eql([]);
+  });
+
+  it('should not offer a password shorter than the minimum, and keep nothing', async () => {
+    const t = build();
+    const run = await open(t);
+    const pending = run.step(step('login'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME, password: 'short1' });
+    await pending;
+    await run.end('worked');
+
+    should(await t.service.list(HOST, FERRET)).eql([]);
+    should(t.saves).eql([]);
+  });
+
+  it('should update the account of that username that already signs in at the password address, and add the username address', async () => {
+    const accounts = [
+      { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+    ];
+    const signIns = [
+      { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: ['accounts.example.com'], match: [] } },
+    ];
+    const t = build({ accounts, signIns });
+    const run = await open(t);
+    const first = run.step(step('username'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME });
+    await first;
+    t.world.facts = pageFacts(['password'], 'page-1', 'https://accounts.example.com');
+    const second = run.step(step('password', 'https://accounts.example.com'));
+    await flush();
+    await press(t, FERRET, run, { password: SECRET });
+    await second;
+    await run.end('worked');
+    const [request] = await t.service.list(HOST, FERRET);
+    const result = await t.service.saveSignIn(FERRET, request?.id as string, saveBody('save'), HOST);
+
+    should(result.saved).equal(true);
+    should(t.saves.map(save => [save.id, save.match, save.mode])).eql([
+      ['WORK_SAM', 'accounts.example.com', 'update'],
+      ['WORK_SAM', 'login.example.com', 'update'],
+    ]);
+    should(t.saves[1]?.fields).eql({});
+  });
+});
+
+describe('SignInRuns: the way reaches Accounts through the real hook', () => {
+  const codeStepAfterLogin = async (t: Built) => {
+    const run = await open(t);
+    const login = run.step(step('login'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME, password: SECRET });
+    await login;
+    t.world.facts = pageFacts(['code']);
+    const code = run.step(step('code'));
+    await flush();
+    await press(t, FERRET, run, { code: ONE_TIME });
+    await code;
+    return run;
+  };
+
+  it('should hand the provider the start, the addresses and the kinds of a sign-in that worked, and nothing else', async () => {
+    const t = build({ hook: { way: 'none' } });
+    const run = await signedIn(t);
+    await run.end('worked');
+
+    should(t.keptWays).eql([{ start: ORIGIN, steps: [{ origin: ORIGIN, kind: 'login' }] }]);
+    const sent = JSON.stringify(t.keptWays);
+    for (const value of [NAME, SECRET, ONE_TIME]) should(sent.includes(value)).equal(false);
+  });
+
+  it('should keep where a code comes from, from the Save answer, with the way the provider holds', async () => {
+    const t = build({ hook: { way: 'kept' } });
+    const run = await codeStepAfterLogin(t);
+    await run.end('worked');
+    const [request] = await t.service.list(HOST, FERRET);
+    should(request?.signIn?.save?.askCodeFrom).equal(true);
+    await t.service.saveSignIn(FERRET, request?.id as string, { choice: 'not_now', codeFrom: 'app' }, HOST);
+
+    const last = t.keptWays.at(-1) as { steps: { kind: string; codeFrom?: string }[] };
+    should(last.steps.map(each => [each.kind, each.codeFrom])).eql([
+      ['login', undefined],
+      ['code', 'app'],
+    ]);
+  });
+
+  it('should read a way the provider answers for another start as no way', async () => {
+    const t = build({ hook: { way: 'other' } });
+    const run = await codeStepAfterLogin(t);
+    await run.end('worked');
+    const [request] = await t.service.list(HOST, FERRET);
+
+    // The other site's way says where its code comes from; it is not this site's, so this site's code is still asked about.
+    should(request?.signIn?.save?.askCodeFrom).equal(true);
+  });
+
+  it('should end a sign-in that worked without a way when the provider has none or answers something unreadable', async () => {
+    for (const hook of [{ way: 'broken' as const }, { way: 'none' as const, keepWay: false }]) {
+      const t = build({ hook });
+      const run = await signedIn(t);
+      await run.end('worked');
+      const [request] = await t.service.list(HOST, FERRET);
+
+      should(request?.signIn?.phase).equal('save');
+    }
+  });
+
+  it('should say saved but only for the password address when the username address cannot be added', async () => {
+    const accounts = [
+      { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+    ];
+    const signIns = [
+      { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: ['accounts.example.com'], match: [] } },
+    ];
+    const t = build({ accounts, signIns, failSecondSave: true });
+    const run = await open(t);
+    const first = run.step(step('username'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME });
+    await first;
+    t.world.facts = pageFacts(['password'], 'page-1', 'https://accounts.example.com');
+    const second = run.step(step('password', 'https://accounts.example.com'));
+    await flush();
+    await press(t, FERRET, run, { password: SECRET });
+    await second;
+    await run.end('worked');
+    const [request] = await t.service.list(HOST, FERRET);
+    const result = await t.service.saveSignIn(FERRET, request?.id as string, { choice: 'save' }, HOST);
+
+    should(result).eql({ saved: true, sentence: 'Saved, but only for accounts.example.com.' });
+    should(t.audits.length).be.aboveOrEqual(2);
   });
 });

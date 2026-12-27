@@ -8,8 +8,11 @@ import {
   type InputTarget,
   type SignInRun,
   type SignInRunAsk,
+  type SignInSaveBody,
+  type SignInSaveResult,
 } from '../../../contract/index.ts';
-import { matchedSignIns, type PlaceKey } from '../inputs/borrowed.ts';
+import { matchedSignIns, suggestedNewAccount, type PlaceKey } from '../inputs/borrowed.ts';
+import { someoneElse } from '../inputs/saved-logins.ts';
 import { scriptedSince } from '../inputs/borrowed-grants.ts';
 import { InputRequestError } from '../inputs/errors.ts';
 import type { SetHost } from '../inputs/secret-set.ts';
@@ -24,7 +27,7 @@ import {
   type InputDeliverResult,
   type InputRequest,
 } from '../inputs/wire.ts';
-import { SignInHolder } from './holder.ts';
+import { SignInHolder, type KeptAccount } from './holder.ts';
 import { boxIdsOf, fitOf, RUN_SENTENCES, VaultSignInRun, type RunSettle } from './run.ts';
 
 /**
@@ -53,6 +56,14 @@ export const OPEN_REFUSALS = {
   savedHere: 'A saved account signs in here, so the sign-in was not started as one request.',
   cannotLook: 'Ferretry could not look at the page, so the sign-in was not started.',
   cannotRecord: 'Ferretry could not record the request, so it did not ask the owner.',
+} as const;
+
+/** What the Save answer says: fixed sentences and the account's own name; never a value. */
+export const SAVE_SENTENCES = {
+  nothing: 'Nothing was saved.',
+  saved: 'Saved. Ferretry will ask you before it signs in with it.',
+  failed: 'Ferretry could not save it, so nothing was saved.',
+  noQuestion: 'There is no question about saving open now.',
 } as const;
 
 const NOT_ASKING = 'The sign-in is not asking for anything now. Look at the request again.';
@@ -238,6 +249,11 @@ export class SignInRuns {
         clear: async job => (await deps.target.clear?.(sessionId, pageTarget, job)) ?? 'unknown',
         scripted: origin => this.#scriptedAt(origin),
       },
+      // The way of a site is Accounts' (`input.saved`): none kept, or a provider without it, is simply no way.
+      ways: {
+        get: async start => await deps.logins?.way?.(start),
+        keep: async way => await deps.logins?.keepWay?.(way),
+      },
       board: {
         show: async view => {
           held.request = this.#shown(held.request, view);
@@ -329,6 +345,77 @@ export class SignInRuns {
       .after(Math.max(0, deadline - this.host.deps.clock.now()))
       .then(async () => await active.run.abort('time'))
       .catch(() => undefined);
+  }
+
+  // ─── the Save question ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The owner's answer to the question at the end. `save` hands the typed values to the daemon's own save ONCE (the holder
+   * runs it; nothing here reads a value), `not_now` keeps nothing; either closes the request. A second answer, one after the
+   * time or one on a closed card finds no question: nothing is saved twice and nothing after the end.
+   */
+  async save(sessionId: string, requestId: string, body: SignInSaveBody, by: InputActor): Promise<SignInSaveResult> {
+    const active = this.#active.get(requestId);
+    if (active === undefined || active.sessionId !== sessionId || !active.run.saving)
+      throw new InputRequestError('conflict', SAVE_SENTENCES.noQuestion, INPUT_ERROR_CODES.gone);
+    // Where a code comes from is said once and kept with the way, whether or not the account is saved.
+    if (body.codeFrom !== undefined) await active.run.chooseCodeFrom(body.codeFrom);
+    if (body.choice === 'not_now') {
+      await active.run.closeSave();
+      return { saved: false, sentence: SAVE_SENTENCES.nothing };
+    }
+    let result: SignInSaveResult = { saved: false, sentence: SAVE_SENTENCES.nothing };
+    await active.run.keepAccount(async account => {
+      result = await this.#keep(active, account, body, by);
+    });
+    return result;
+  }
+
+  /**
+   * Keeps the account: a NEW one, or an UPDATE of the one with this username that already signs in at the password's address.
+   * A saved value is used ONLY at the address it was typed at: the account signs in at the password's address, and at the
+   * username's address too when the username was typed at another (a second `update` that adds the place and no value). The
+   * store matches by host and port; the scheme is not part of what it keeps (https, or http on this machine only).
+   */
+  async #keep(active: Active, account: KeptAccount, body: SignInSaveBody, by: InputActor): Promise<SignInSaveResult> {
+    const { deps } = this.host;
+    const failed: SignInSaveResult = { saved: false, sentence: SAVE_SENTENCES.failed };
+    const logins = deps.logins;
+    if (logins === undefined) return failed;
+    const listing = await logins.listing().catch(() => undefined);
+    if (listing === undefined) return failed;
+    const here = new URL(account.password.origin).host;
+    const username = account.username?.value;
+    const signedInHere = listing.signIns.filter(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
+    const existing =
+      username === undefined
+        ? undefined
+        : listing.accounts.find(
+            each => signedInHere.some(place => place.account === each.id) && !someoneElse(username, each),
+          );
+    const id = existing?.id ?? suggestedNewAccount(here, username, new Set(listing.accounts.map(each => each.id))).id;
+    const label = existing?.label ?? body.name ?? suggestedNewAccount(here, username, new Set()).label;
+    const mode = existing === undefined ? 'new' : 'update';
+    const fields = { password: account.password.value, ...(username === undefined ? {} : { username }) };
+    try {
+      await logins.save(id, label, here, fields, mode, username);
+    } catch {
+      return failed;
+    }
+    // The account IS saved from here on. If the username's own address cannot be added, it is saved for the password's alone.
+    let onlyHere = false;
+    const nameHere = account.username === undefined ? undefined : new URL(account.username.origin).host;
+    if (nameHere !== undefined && nameHere !== here)
+      await logins.save(id, label, nameHere, {}, 'update', username).catch(() => {
+        onlyHere = true;
+      });
+    for (const field of ['username', 'password'] as const) {
+      if (field === 'username' && username === undefined) continue;
+      await deps.audit
+        .saved({ sessionId: active.sessionId, requestId: active.held.request.id, actor: by, entry: id, field })
+        .catch(() => undefined);
+    }
+    return { saved: true, sentence: onlyHere ? `Saved, but only for ${here}.` : SAVE_SENTENCES.saved };
   }
 
   // ─── the Vault ends it ───────────────────────────────────────────────────────────────────────────────────────────
