@@ -201,7 +201,9 @@ describe('the full form’s secret slot', () => {
       // The slot goes back to its reference at once: the page holds no copy of what was typed, in its HTML or its field.
       expect(field('ANTHROPIC_AUTH_TOKEN').value).toBe('${secret:ZAI_API_KEY}');
       expect(field('ANTHROPIC_AUTH_TOKEN').type).toBe('text');
-      expect(c.innerHTML).not.toContain(wrong);
+      // No field of the page carries it (its name stands in labels, so the check is on a value attribute).
+      expect(c.innerHTML).not.toContain(`value="${wrong}"`);
+      if (wrong === RAW) expect(c.innerHTML).not.toContain(RAW);
       await view.unmount();
     }
   });
