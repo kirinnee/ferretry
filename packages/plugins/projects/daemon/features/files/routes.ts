@@ -16,6 +16,8 @@ import {
   ProjectIdSchema,
   type ProjectInfo,
 } from '../../../contract/index.ts';
+import { join } from 'node:path';
+import type { FolderPins } from './pins.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { belowHome } from '../folders/fence.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
@@ -141,12 +143,39 @@ export const filesRoute =
     return jsonResponse(answer);
   };
 
+/** A control character (NUL, a line break, DEL) or a backslash: never part of a name served. */
+const hasUnusableCharacter = (text: string): boolean =>
+  [...text].some(character => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f || character === '\\';
+  });
+
 /** What a path below a project folder may look like before anything is opened: relative, no NUL, no `..` segment. */
 function contentPathOf(raw: string | undefined): string {
   const bad = new ApiError(400, 'that path is not usable', 'invalid_path');
-  if (raw === undefined || raw === '' || raw.length > 4096 || raw.includes('\0') || raw.startsWith('/')) throw bad;
+  if (raw === undefined || raw === '' || raw.length > 4096 || raw.startsWith('/') || hasUnusableCharacter(raw))
+    throw bad;
   if (raw.split('/').some(segment => segment === '..' || segment === '')) throw bad;
   return raw;
+}
+
+/**
+ * The list's own privacy verdict, asked again for what a read would open (without building an index): the project folder
+ * (it must be the registered place and not private), then EVERY folder on the way to the file. A private one is refused
+ * with the list's words; one that could not be judged is not opened. The folder is held only for the look and closed again.
+ */
+async function mayShow(pins: FolderPins, folder: string, path: string): Promise<void> {
+  const held = await pins.project(folder);
+  if (!held.ok) throw new ProjectFolderRefused(held.reason === 'private' ? 'private' : 'unavailable');
+  const base = held.root.rootReal;
+  await held.root.close().catch(() => undefined);
+  let real = base;
+  for (const name of path.split('/').slice(0, -1)) {
+    real = join(real, name);
+    const verdict = await pins.descendant(real);
+    if (verdict === 'private') throw new ProjectFolderRefused('private');
+    if (verdict !== undefined) throw new ProjectFolderRefused('unavailable');
+  }
 }
 
 /**
@@ -163,6 +192,7 @@ export const fileContentRoute =
     cache: ProjectIndexCache,
     place: FilePlace,
     ferrets: () => Pick<FerretsApi, 'readProjectFileAsPerson'> | undefined,
+    pins: () => Promise<FolderPins>,
   ): RouteHandler =>
   async call => {
     for (const [name] of call.request.query) {
@@ -181,7 +211,8 @@ export const fileContentRoute =
         'file_reader_unavailable',
       );
     await admit(call, cache, project, place).catch(refusal);
-    return jsonResponse(await read(project.path, path));
+    await mayShow(await pins(), project.path, path).catch(refusal);
+    return jsonResponse(await read(project.path, path, isFerretCall(call)));
   };
 
 /** `GET /v1/projects/:id/files/status`: the coverage block alone, never waiting for a build, for a badge. */

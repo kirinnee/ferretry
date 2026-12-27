@@ -229,11 +229,15 @@ export interface ReadsApi {
    * NEEDER `projects` ALONE: any other plugin's port has no such member. `folder` is the registered folder AFTER
    * Projects' own gate (Ferrets cannot tell a registered folder from any other string, so it pins what it is given the
    * way it pins a ferret's folder: through the same pinner, fence and path policy as `fs/file`). It is a person's read
-   * only, so a call a ferret made (`caller`) is refused `403`, and the answer never offers an edit, a version or a write.
+   * only, so a call a ferret made (`byFerret`) is refused `403`, and the answer never offers an edit, a version or a write.
    * The answer is the file view `GET /v1/ferrets/:ferretId/fs/file` serves: secret values masked, flag-only for a denied,
    * ignored, too-large or binary file. Read only.
    */
-  readProjectFileAsPerson?(folder: string, path: string, caller?: FerretId): Promise<Readonly<Record<string, unknown>>>;
+  readProjectFileAsPerson?(
+    folder: string,
+    path: string,
+    byFerret?: boolean,
+  ): Promise<Readonly<Record<string, unknown>>>;
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   /**
    * What a finished ferret handed back with `signal done`: its `summary.md` as it wrote it (today's session
