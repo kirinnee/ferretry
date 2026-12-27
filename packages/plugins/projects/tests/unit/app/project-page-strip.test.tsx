@@ -215,4 +215,24 @@ describe('a source that says the same thing again', () => {
     expect(mounted.container.querySelector('[data-project-need="asks-count"]')?.textContent).toBe('5 asks');
     await mounted.unmount();
   });
+
+  it('on a wide screen the last odd row takes both columns, so a lone "1 ask" has its arrow at the strip’s end', async () => {
+    const lone = await mount(page({ [PROJECTS_NEEDS_ASKS_HOOK]: source(ready(1, '/a')) }));
+    await shown(lone);
+    const only = must(lone.container.querySelector('[data-project-need="asks-count"]'), 'the row');
+    expect(only.className).toContain('md:col-span-2');
+    await lone.unmount();
+
+    const pair = await mount(
+      page({
+        [PROJECTS_NEEDS_ASKS_HOOK]: source(ready(1, '/a')),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source(ready(3, '/c')),
+      }),
+    );
+    await shown(pair);
+    for (const row of pair.container.querySelectorAll('[data-project-need]')) {
+      expect(row.className).not.toContain('md:col-span-2');
+    }
+    await pair.unmount();
+  });
 });
