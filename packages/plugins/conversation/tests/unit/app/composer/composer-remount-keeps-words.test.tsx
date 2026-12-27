@@ -564,4 +564,26 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     await box.unmount();
     outbox.stop();
   });
+
+  test('words typed in a weak signal that never reached the machine are not lost beside the said words: they are in the box or in the note', async () => {
+    // Arrange — the machine holds only "Please"; "Please add a list" was typed here and never reached it; the box goes; the said words land in the dark.
+    const machine = new Machine();
+    machine.text = 'Please';
+    machine.rev = 2;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'Please add a list');
+    keepWords(drafts, scope, 'and the second form');
+
+    // Act — the box is drawn and the machine greets it with its older words.
+    const box = await draw();
+    await settle();
+
+    // Assert — the typed words stand in the box or are offered back, and the said words stand once.
+    const everything = box.shown() + ' ' + (box.offered() ? 'OFFERED' : '');
+    expect(box.shown()).toContain('and the second form');
+    expect(box.shown().split('and the second form').length).toBe(2);
+    expect(box.shown().includes('Please add a list') || box.offered(), everything).toBe(true);
+    await box.unmount();
+    outbox.stop();
+  });
 });

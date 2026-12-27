@@ -18,7 +18,7 @@
  * The stream reconnects on its own with a growing wait. GAP(app-shell): a reconnect reads the whole draft, since the
  * client socket cannot say where this copy stood (`./seam-drafts.ts`).
  */
-import { hasLateWords } from './keep-words.ts';
+import { textBeforeLateWords } from './keep-words.ts';
 import {
   applyTextOp,
   composeTextOps,
@@ -48,6 +48,12 @@ import {
   type SharedDraftStep,
   type SharedDraftSyncState,
 } from './shared-draft-sync.ts';
+
+/** The text of a box that kept words (`keep-words.ts`) added to, with what stood there before them; none when no words were kept. */
+const explainedBy = (key: string, all: string): { readonly all: string; readonly before: string } | undefined => {
+  const before = textBeforeLateWords(key);
+  return before === undefined ? undefined : { all, before };
+};
 
 /** How long a device's "typing" lasts after its last report, before the hint lets it go. */
 const SHARED_DRAFT_TYPING_SHOWN_MS = 5_000;
@@ -430,7 +436,7 @@ export function useSharedDraft({
     state.current =
       left !== undefined && left.text === textNow.current
         ? left
-        : initialSharedDraftState(textNow.current, [], hasLateWords(copyKey) ? textNow.current : undefined);
+        : initialSharedDraftState(textNow.current, [], explainedBy(copyKey, textNow.current));
     // A send pressed in the ferret before is not this ferret's: its mark goes with it, and a send
     // waiting to name its clear stops waiting now.
     marked.current = null;

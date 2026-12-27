@@ -31,13 +31,15 @@ export const endsWithWords = (text: string, words: string): boolean => {
 /** The words kept for a scope until its box is greeted, and the text of the box when they were put there (what is not the person's yet). */
 interface Late {
   words: string;
+  /** What stood in the scope's unsent words before the first of the kept words was put behind it. */
+  before: string;
   /** The text the box showed with the words in it, once known: a different text before the machine's answer is the person's edit. */
   shown: string | undefined;
 }
 const late = new Map<string, Late>();
 
-/** Whether words were kept for this scope and its box has not had its first answer yet (the box's text is then partly those words). */
-export const hasLateWords = (key: string): boolean => late.has(key);
+/** What stood in the scope's unsent words before the words kept for it, while its box has not had its first answer yet (undefined: none kept). */
+export const textBeforeLateWords = (key: string): string | undefined => late.get(key)?.before;
 
 /** Puts `words` at the end of the unsent words of `scope`; returns the new text. */
 export const keepWords = (
@@ -47,12 +49,17 @@ export const keepWords = (
 ): string => {
   if (words.trim() === '') return store.load(scope);
   const box = shownBoxFor(scope);
-  const text = appendedWords(box?.read() ?? store.load(scope), words);
+  const now = box?.read() ?? store.load(scope);
+  const text = appendedWords(now, words);
   store.save(scope, text);
   box?.write(text);
   const key = daemonFerretKey(scope);
   const before = late.get(key);
-  late.set(key, { words: appendedWords(before?.words ?? '', words), shown: box === undefined ? undefined : text });
+  late.set(key, {
+    words: appendedWords(before?.words ?? '', words),
+    before: before?.before ?? now,
+    shown: box === undefined ? undefined : text,
+  });
   return text;
 };
 
