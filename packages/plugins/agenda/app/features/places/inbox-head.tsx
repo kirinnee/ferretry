@@ -118,7 +118,7 @@ export function AnswerQuicklyLine({
   onPress,
 }: {
   readonly rows: number;
-  /** The same count as Needs you (version 4 said "Answer quickly 3"). */
+  /** The rows the deck really opens, under every tab (version 4 said "Answer quickly 3"). */
   readonly count: number;
   readonly onPress: () => void;
 }) {

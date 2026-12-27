@@ -212,7 +212,8 @@ for (const [width, mode] of [
         expect(seen.headTop, 'the line is at the very top').toBe(0);
         expect(seen.headHeight, 'the line is one line').toBeLessThanOrEqual(50);
         // On a phone "Answer quickly" is the first line of the list (44 px, natalie's drawing), so the first row stands 44 px lower there.
-        const most = width < 640 ? 72 + 44 : 72;
+        // The page is 32 px narrower than the window, so the words reach the head from a window of 672 px.
+        const most = width < 672 ? 72 + 44 : 72;
         expect(seen.firstRow ?? 999, `the first row is within ${most} px of the top`).toBeLessThanOrEqual(most);
         expect(seen.rows.length, 'rows with a one-line title were measured').toBeGreaterThan(0);
         if (width >= 1280)

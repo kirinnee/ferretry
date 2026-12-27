@@ -123,14 +123,22 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
           counts={counts}
           cut={cut}
           filter={filter}
-          answerQuickly={{ rows: sortable?.length ?? 0, count: counts.needs, onPress: () => openDeck(sortable ?? []) }}
+          answerQuickly={{
+            rows: sortable?.length ?? 0,
+            count: sortable?.length ?? 0,
+            onPress: () => openDeck(sortable ?? []),
+          }}
           onFilter={setFilter}
           onSearch={() => setSearchOpen(open => !open)}
           searching={searchOpen}
         />
       )}
       {deck !== null ? null : (
-        <AnswerQuicklyLine count={counts.needs} onPress={() => openDeck(sortable ?? [])} rows={sortable?.length ?? 0} />
+        <AnswerQuicklyLine
+          count={sortable?.length ?? 0}
+          onPress={() => openDeck(sortable ?? [])}
+          rows={sortable?.length ?? 0}
+        />
       )}
       {banner}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
