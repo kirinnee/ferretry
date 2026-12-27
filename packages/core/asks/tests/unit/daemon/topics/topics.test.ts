@@ -310,6 +310,75 @@ describe('an agenda', () => {
     ).toBe(200);
   });
 
+  test('one send takes the fields and the words of the message box: both are stored, and the ferret reads both', async () => {
+    const topic = await makeTopic();
+    const form = {
+      type: 'form',
+      fields: [
+        { id: 'region', type: 'text', label: 'Region' },
+        { id: 'size', type: 'text', label: 'Size' },
+        { id: 'colour', type: 'text', label: 'Colour' },
+      ],
+    };
+    const made = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
+    const reply = {
+      type: 'form',
+      values: { region: 'eu', size: 'small' },
+      fromBefore: ['size'],
+      text: 'Ask me before Friday.',
+    };
+    // a field called "from before" that holds nothing is refused, and so is one the form does not have
+    for (const fromBefore of [['colour'], ['weight']])
+      expect(
+        (
+          await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+            etag: made.etag,
+            reply: { ...reply, fromBefore },
+          })
+        ).status,
+      ).toBe(400);
+    expect((await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: made.etag, reply })).status).toBe(200);
+    expect((await readAgenda(made.id)).agenda.rounds[0].reply.answer).toMatchObject({
+      effect: 'done',
+      values: { region: 'eu', size: 'small' },
+      fromBefore: ['size'],
+      text: 'Ask me before Friday.',
+    });
+    const queued = await rig
+      .db()
+      .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' LIMIT 50");
+    const told = (queued.ok ? queued.value : [])
+      .map(row => (JSON.parse(row.payload) as { text: string }).text)
+      .find(text => text.includes(`^${made.id} `));
+    expect(told?.split('\n').slice(1)).toEqual([
+      '1. Region: eu',
+      '2. Size: small',
+      '3. Colour: (skipped)',
+      'From an earlier round, not touched now: Size',
+      'In the message box: Ask me before Friday.',
+    ]);
+  });
+
+  test('words beside a form or a Got it that a part of the machine asked are refused, never dropped unseen', async () => {
+    const topic = await makeTopic();
+    const form = { type: 'form', fields: [{ id: 'region', type: 'text', label: 'Region' }] };
+    for (const [action, reply] of [
+      [form, { type: 'form', values: { region: 'eu' } }],
+      [{ type: 'got-it' }, { type: 'got-it' }],
+    ] as const) {
+      const made = await makeAgenda(topic.id, [{ action, after: 'It goes on.' }]);
+      await rig.db().mutate({
+        request: { caller: 'test', requestId: `by-the-machine-${made.id}`, digest: 'x', result: '{}' },
+        statements: [{ sql: "UPDATE asks SET raised_by = 'daemon' WHERE id = ?", params: [Number(made.id.slice(1))] }],
+      });
+      const answer = async (body: object) =>
+        await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: made.etag, reply: body });
+      const refused = await answer({ ...reply, text: 'And this.' });
+      expect([refused.status, JSON.stringify(refused.body)]).toEqual([400, expect.stringContaining('send it without')]);
+      expect((await answer(reply)).status).toBe(200);
+    }
+  });
+
   test('a later round is the snooze: it parks the agenda until then', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: { type: 'later' }, after: 'It comes back then.' }]);

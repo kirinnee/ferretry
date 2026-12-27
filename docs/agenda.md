@@ -1203,10 +1203,30 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
-What `about` says is also fixed by the start text, not by the program: one short line on **whose wish it is**, "You asked: …" when it is
-the owner's own wish (in their own words) and "Not asked by you: …" when it is the ferret's own idea. Only what the owner wrote counts as a
+**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Around it**, `where` is
+**Where we are**. `basis` and `around` (1 to 320 characters, or `not-needed`) are optional: not written, there is no key in the store and nothing is
+drawn, so an item from before has the parts it has. In the store `about` stays `premise`; `basis`, `around` and `idea` are three optional keys of
+`page`, and the plain version carries the first two in its `context` under their headings. `--still-true` knows them by these names. `done --result`
+drops `basis` and `around` (the result is one line) and keeps `idea`.
+
+What `about` says is also fixed by the start text, not by the program: one short line, **the owner's wish** as it is (nothing before it: "You
+asked: …" is no longer taught, 26 December 2026). When it is the ferret's own idea the item says `idea: true`, a fact and never a way to begin a
+sentence; an item from before may still begin with "Not asked by you: …". Only what the owner wrote counts as a
 wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
 line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
+
+### One send takes everything
+
+A `form` reply (a to-do and a long form are forms) and a `got-it` reply may carry `text`, the words that stood in the message box, exactly as
+a `choice` always could; the etag, the round and the answer are one. The ferret is told two marked parts: the fields (`(skipped)` for one left
+empty, or the steps done and open), then `In the message box: …`. `fromBefore` names the fields that were filled in from an earlier round and
+sent untouched: each must hold a value in `values`, it is kept with the answer, and the ferret reads `From an earlier round, not touched now: …`.
+Words alone are a `words` reply, never an empty form: no field counts as answered and no option as picked, and the ferret is told
+`(The form is not filled in: these words are the whole answer.)`. On an item a part of the machine raised, and on a Request, `text` beside a form
+or a Got it is refused: that part reads its fields only, so the words would be dropped unseen.
+
+After the owner answered, a ferret's `put` whose `where` AND `need` are word for word the ones they read before is sent back with one sentence,
+unless `--still-true` names one of them.
 
 ### Finished is a Got it
 
