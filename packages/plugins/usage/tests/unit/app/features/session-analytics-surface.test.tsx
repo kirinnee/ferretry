@@ -125,7 +125,7 @@ describe('SessionAnalyticsSurface', () => {
     expect(output).toContain('This session$43.51');
     expect(output).toContain('10.8M tokens');
     expect(output).toContain('With childrenAt least $85.91');
-    expect(output).toContain('1 unpriced');
+    expect(output).toContain('1 without a list price');
     expect(output).toContain('3+ children');
     expect(output).toContain('Context at 62% · 41 turns · cache reads 16%');
     expect(output).not.toContain('sum by');
@@ -156,7 +156,7 @@ describe('SessionAnalyticsSurface', () => {
     );
     await settle();
     const output = text(renderer);
-    expect(output).toContain('This sessionUnpriced');
+    expect(output).toContain('This sessionNo list price');
     expect(output).toContain('Tokens not counted');
     expect(output).not.toContain('0+ children');
     expect(output).not.toContain('Context at');

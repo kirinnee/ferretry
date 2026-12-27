@@ -109,7 +109,7 @@ describe('AnalyticsResponseView', () => {
 
     expect(renderer.root.findAllByType('p')[0]?.children.join('')).toContain('1 of 2 sessions matched');
     expect(text).toContain('session-one');
-    expect(text).toContain('Unpriced');
+    expect(text).toContain('No list price');
     expect(text).not.toContain('$0.00');
   });
 

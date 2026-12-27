@@ -236,9 +236,9 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
       const shown = text(view.container);
       expect(shown).toContain('Not reported yet');
       expect(shown).toContain('unknown');
-      expect(shown).toContain('usage unknown — no pricing for this model');
+      expect(shown).toContain('No list price for');
       expect(shown).toContain('Login quota · Other');
-      expect(shown).toContain('usage unknown');
+      expect(shown).toContain('No list price for');
     } finally {
       await view.unmount();
     }
@@ -250,20 +250,52 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
       feedOf(),
     );
     try {
-      expect(text(view.container)).toContain('usage unknown — transcript not found');
-      expect(text(view.container)).not.toContain('no pricing for this model');
+      expect(text(view.container)).toContain('Its transcript was not found');
+      expect(text(view.container)).not.toContain('No list price for');
     } finally {
       await view.unmount();
     }
   });
 
   it('usage#0 says a priced cost is this ferret’s, and links to the machine’s Insights', async () => {
-    const view = await panel([rawRow({ id: 'f1', equivalentApiCostUsdMicros: 2_000_000 })], feedOf());
+    const view = await panel([rawRow({ id: 'f1', equivalentApiCostUsdMicros: 2_000_000 })], feedOf({ billing: 'key' }));
     try {
       expect(text(view.container)).toContain('$2.00this ferret');
       const link = view.container.querySelector('[data-info-open-insights]');
       expect(link?.textContent).toBe('Open Insights');
       expect(link?.getAttribute('href') ?? '').toContain('insights');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  // One row for each way the login can be known: what it IS decides the words, never whether a quota window was read.
+  it.each([
+    [
+      'a plan login shows the list price as a value',
+      { billing: 'plan' as const },
+      'worth $2.00 at list pricethis ferret',
+    ],
+    ['a key paid by use shows the plain amount, windows or not', { billing: 'key' as const }, '$2.00this ferret'],
+    ['a login not known shows the amount with "at list price", never as a bill', {}, '$2.00 at list pricethis ferret'],
+  ])('usage#0 %s', async (_name, extra, expected) => {
+    const view = await panel([rawRow({ id: 'f1', equivalentApiCostUsdMicros: 2_000_000 })], feedOf(extra));
+    try {
+      const shown = text(view.container);
+      expect(shown).toContain(expected);
+      if ((extra as { billing?: string }).billing === 'key') expect(shown).not.toContain('worth');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('usage#0 says what Copilot counts, whatever the login is', async () => {
+    const view = await panel(
+      [rawRow({ id: 'f1', equivalentApiCostUsdMicros: 2_000_000, harness: 'copilot' })],
+      feedOf({ billing: 'key' }),
+    );
+    try {
+      expect(text(view.container)).toContain('worth $2.00 at list price. Copilot counts premium requests.');
     } finally {
       await view.unmount();
     }
