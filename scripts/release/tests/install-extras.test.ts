@@ -239,9 +239,12 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     const busy = ["echo '@@begin'", "echo '@@busy'", "echo '@@end'"].join('\n');
     const result = await run({ stubs: { ...root, 'stub-sh': busy }, answers: 'y\n', env: EXTRAS });
     expect(result.out).toContain(
-      'Another install of these tools runs on this computer right now, so nothing was changed. Try again in a few minutes.',
+      'Another install of these tools is running on this computer, so nothing was changed. Try again in a few minutes.',
     );
-    expect(result.out).not.toContain('✅');
+    // from the press to the end: no check mark for any of these tools, no "did not install" for them either, and what is still missing is
+    // said again by the hints that follow (never "done")
+    for (const id of ['git', 'chrome', 'x11', 'fonts']) expect(result.out).not.toContain('✅ ' + id);
     expect(result.out).not.toContain('did not install');
+    expect(result.out).not.toContain('installed what was missing');
   });
 });

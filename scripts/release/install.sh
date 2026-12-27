@@ -359,7 +359,7 @@ tools_progress() {
     "@@start "*) echo "   installing ${progress_line#@@start } ..." ;;
     "@@ok "*) echo "   ✅ ${progress_line#@@ok }" ;;
     "@@failed "*) echo "   ❌ ${progress_line#@@failed } did not install" ;;
-    "@@busy"*) echo "   Another install of these tools runs on this computer right now, so nothing was changed. Try again in a few minutes." ;;
+    "@@busy"*) echo "   Another install of these tools is running on this computer, so nothing was changed. Try again in a few minutes." ;;
     esac
   done
 }
