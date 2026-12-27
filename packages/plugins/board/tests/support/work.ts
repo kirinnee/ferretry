@@ -77,6 +77,10 @@ export const workWorld = (
     readonly loops?: MemoryLoopDecisions;
     /** The owner is answering the open plan item just now, so it cannot be taken back. */
     readonly answeringNow?: true;
+    /** What happens on the board while a plan is just being asked about. */
+    readonly whileAsking?: () => void;
+    /** A line in the story of another task cannot be written. */
+    readonly noteFails?: true;
     /** Asking about the same version of a plan again fails with this message. */
     readonly askedAnewFails?: string;
     /** Whoever takes part in a task beside its own ferret (`board.course`); absent: nobody. */
@@ -98,6 +102,7 @@ export const workWorld = (
   const loopNotes: string[] = [];
   /** The lines said on the tasks that waited on one that went back. */
   const waitingNotes: { task: TaskId; text: string }[] = [];
+  const warned: string[] = [];
   const workPorts = {
     store,
     clock: ports.clock,
@@ -112,8 +117,10 @@ export const workWorld = (
     ...(options.course === undefined ? {} : { course: options.course }),
     rounds: roundRuns,
     note: async (task: TaskId, text: string) => {
+      if (options.noteFails === true) throw new Error('the disk is full');
       waitingNotes.push({ task, text });
     },
+    warn: (message: string) => void warned.push(message),
     ...(options.beside === undefined ? {} : { beside: options.beside }),
     ...(options.loops === undefined
       ? {}
@@ -154,6 +161,7 @@ export const workWorld = (
         )
       )
         raised.approvals.push(draft);
+      options.whileAsking?.();
     },
     autonomy: async draft => {
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
@@ -243,7 +251,21 @@ export const workWorld = (
       arrived: (id, caller) => spec.arrived(id, caller),
     },
   );
-  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, loopNotes, waitingNotes };
+  return {
+    store,
+    ports,
+    board,
+    work,
+    prove,
+    rounds,
+    spec,
+    raised,
+    reviews,
+    roundRuns,
+    loopNotes,
+    waitingNotes,
+    warned,
+  };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */

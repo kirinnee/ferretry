@@ -42,7 +42,7 @@ const walk = (task: Story): Walk => {
     // A change of mind (`fy task supersede`) returns the task to its plan, whatever stage it had.
     if (event.type !== 'staged' && event.type !== 'superseded') continue;
     const to = event.type === 'staged' ? event.to : 'spec';
-    const before = event.from !== null && isPhase(event.from) ? event.from : stands;
+    const before: CardPhase = event.from !== null && isPhase(event.from) ? event.from : stands;
     if (isPhase(to) && isFinished(before) && !isFinished(to))
       back = {
         seq: event.seq,
