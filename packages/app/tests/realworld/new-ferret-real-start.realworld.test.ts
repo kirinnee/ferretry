@@ -42,7 +42,10 @@ const newPage = `/d/`;
 
 const fillAndAttach = async (words: string, name: string, content: string): Promise<void> => {
   const box = page.locator('[data-new-ferret-composer] textarea');
-  await box.waitFor({ timeout: 90_000 });
+  await box.waitFor({ timeout: 40_000 }).catch(async (error: unknown) => {
+    const text = await page.evaluate(() => document.body.innerText.replace(/\s+/gu, ' ').slice(0, 400));
+    throw new Error(`the box did not come at ${page.url().split('#')[0]}: ${text} (${String(error).slice(0, 80)})`);
+  });
   const talk = (await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}`)).text;
   const folder = (JSON.parse(talk) as { folder?: string }).folder ?? '';
   const folderField = page.locator('#fy-new-ferret-folder');
