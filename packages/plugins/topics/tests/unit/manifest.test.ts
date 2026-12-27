@@ -68,9 +68,9 @@ describe('the Topics manifest', () => {
     expect(manifest.actions.routes.filter(route => route.capability !== undefined).map(route => route.key)).toEqual([
       'PATCH /v1/ferrets/:ferretId/topics-mode',
       'POST /v1/topics',
+      'PUT /v1/topics/:id',
       'POST /v1/topics/:id/close',
       'POST /v1/topics/:id/open',
-      'PUT /v1/topics/:id',
     ]);
     for (const route of manifest.actions.routes)
       if (route.capability !== undefined)
