@@ -127,6 +127,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
     async (typed: string | null, mode: 'choose' | 'go'): Promise<CommitResult> => {
       if (openPath === null) return { ok: false, sentence: 'The folder list has not been read yet.' };
       if (reading.current || (mode === 'choose' && Date.now() < latchedUntil.current)) return stale;
+      // The list on screen is not the folder that was asked for yet (a tap or Enter is still loading): never take the old one.
+      if (mode === 'choose' && typed === null && loading) return stale;
       reading.current = true;
       setCommitting(true);
       epoch.current += 1;
@@ -153,7 +155,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
         setCommitting(false);
       }
     },
-    [openPath, openSpelled, onResolveTyped, onOpen],
+    [openPath, openSpelled, onResolveTyped, onOpen, loading],
   );
   const commit = useCallback((): Promise<CommitResult> => run(pending, 'choose'), [run, pending]);
   const go = useCallback(
@@ -345,7 +347,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
             type="button"
             variant="primary"
             className="min-h-[44px] max-sm:w-full"
-            busy={committing}
+            busy={committing || loading}
             aria-label={`${props.chooseLabel ?? 'Use this folder'}, ${listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}`}
             onClick={() => {
               void commit().then(answer => {

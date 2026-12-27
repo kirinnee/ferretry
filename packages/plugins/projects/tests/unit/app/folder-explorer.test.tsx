@@ -646,6 +646,24 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('Use this folder never takes the old folder while the next one is still loading', async () => {
+    const slow = slowFor(new Set(['/home/k/work']));
+    const chosen: string[] = [];
+    const mounted = await open([], slow.extra, path => chosen.push(path));
+    await toText(mounted);
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen).toEqual([]);
+    await interact(async () => slow.release());
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'the folder');
+    await settle();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen).toEqual(['/home/k/work']);
+    await mounted.unmount();
+  });
+
   it('a late answer does nothing: another folder opened, typing on, Back or Escape while it was read', async () => {
     for (const change of ['open', 'type', 'back', 'escape'] as const) {
       const slow = slowFor(new Set(['~/work']));
