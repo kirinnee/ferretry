@@ -1,2 +1,0 @@
-run a | b |
-(mode type, newline key C-j, width 80)

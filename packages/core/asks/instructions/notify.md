@@ -1,1 +1,0 @@
-Notify: a notice is a tap on the shoulder, beside what you wrote for the owner, never instead of it. When they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`. Add `--buzz` only when it must reach their phone now. Never notify progress.

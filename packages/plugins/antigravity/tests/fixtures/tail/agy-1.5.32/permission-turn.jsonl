@@ -1,7 +1,0 @@
-{"dir":"out","message":{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s-1","prompt":[{"type":"text","text":"Create notes.md"}]}}}
-{"dir":"in","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"step-1","content":{"type":"text","text":"Creating it."}}}}}
-{"dir":"in","message":{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"s-1","toolCall":{"toolCallId":"call-2","title":"Create notes.md"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"always","name":"Always","kind":"allow_always"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}}
-{"dir":"out","message":{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}}
-{"dir":"in","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-2","title":"Create notes.md","status":"in_progress"}}}}
-{"dir":"in","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"failed","rawOutput":{"error":"disk full"}}}}}
-{"dir":"in","message":{"jsonrpc":"2.0","id":9,"result":{"stopReason":"end_turn"}}}

@@ -1,4 +1,0 @@
-| name | size |
-| --- | --- |
-| ant | 3 |
-(mode lines, newline key C-j, width 80)

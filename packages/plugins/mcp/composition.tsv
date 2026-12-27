@@ -1,8 +1,0 @@
-kind	path	limit	expires	reason
-oversize	app/views/server-row.tsx	700	2027-01-29	the MCP server row every row action edits (6 of the last 80 merges); split by action when W1c/W1d land
-oversize	contract/wire.ts	632	2027-01-31	the MCP wire seam is hot (6 of the last 80 merges); Registry moves provenance into contract/installed-from.ts and keeps only its import and re-export here
-oversize	daemon/index.ts	700	2027-01-29	the plugin composition root; every MCP wave adds a source or a route here (6 of the last 80 merges); split by feature when W1c/W1d land
-oversize	daemon/lib/catalog/service.ts	700	2027-01-29	one catalog service with one write queue; every MCP wave adds a method (9 of the last 80 merges); split by feature when W1c/W1d land
-oversize	daemon/lib/inventory/approve.ts	220	2026-12-31	the approve ask: hot (6 of the last 80 merges) while the registry lane changes what the ask says; split when the lane ends
-oversize	daemon/lib/launch-parts.ts	430	2026-12-31	the MCP launch parts: hot (7 of the last 80 merges) while the registry lane lands the neutral launch and the sign-in wrappers on the same compose; split by feature when the lane ends
-oversize	manifest.ts	600	2027-01-29	the MCP composition root is hot (7 of the last 80 merges); screen and adopt behaviour lives in manifest/ and features/, only descriptors and wiring here

@@ -1,4 +1,0 @@
-{
-  "entry": [],
-  "project": ["**/*.{ts,tsx}", "!tests/**"]
-}

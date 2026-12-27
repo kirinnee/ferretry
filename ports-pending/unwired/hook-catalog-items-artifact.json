@@ -1,5 +1,0 @@
-{
-  "seam": "hook:registry.items:artifact",
-  "card": "&F1787",
-  "why": "Publishing or installing a shared artifact answers 503 catalog_kind_unavailable."
-}

@@ -1,1 +1,0 @@
-**Items and topics.** An item is what the owner needs now. A topic asks nothing, is no item. Every item file names its topic: `topic: T12`, or `newTopic: "<title>"`. None fits: `newTopic: "Small questions"`, later its id. What they decided, and what you do not finish, stands on its topic too.
