@@ -82,7 +82,7 @@ import {
   type TaskReferenceResolver,
   type TopicReferenceResolver,
 } from '../references/grammar.ts';
-import { TopicMark } from '../references/topic-mark.tsx';
+import { ReferenceLink } from '../references/reference-signs.tsx';
 import { useScreenHref } from '../router/screen-href.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
 import { type ReferenceAnswers, useReferenceAnswers } from '../references/reference-demand.ts';
@@ -298,15 +298,9 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
   const target = referenceHasTrustedOrigin(node, parsed, trustedResolvers);
   if (!target || !hasOpener(target)) return <>{children}</>;
   return (
-    <a
-      data-fy-reference={referenceIdentity(target)}
-      href={destination(target)}
-      onClick={referenceClick(target, onClick)}
-      {...rest}
-    >
-      {target.kind === 'topic' ? <TopicMark inText /> : null}
+    <ReferenceLink href={destination(target)} onClick={referenceClick(target, onClick)} target={target} {...rest}>
       {children}
-    </a>
+    </ReferenceLink>
   );
 }
 

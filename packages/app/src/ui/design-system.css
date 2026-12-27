@@ -365,6 +365,18 @@
 .md a:hover {
   text-decoration-color: var(--accent);
 }
+/* THE SIGN BEFORE A REFERENCE (`references/reference-signs.tsx`): the link's own colour, 0.95 em, a little room before the words, never a
+   line taller, no underline under it. The sign and the first part of the name stand in one run that does not break. */
+.kt-ref-sign {
+  display: inline-block;
+  flex: none;
+  margin-inline-end: 0.22em;
+  vertical-align: -0.125em;
+  text-decoration: none;
+}
+.kt-ref-lead {
+  white-space: nowrap;
+}
 /* A reference inside code — inline span or fence — keeps the CODE's colour,
    including whichever highlight token it landed in. The accent colour that
    marks a prose link would repaint a keyword or a string and quietly undo the

@@ -416,6 +416,7 @@ export * from './references/listed-proof.ts';
 export * from './references/asked-proof.ts';
 export * from './references/reference-demand.ts';
 export { TopicMark } from './references/topic-mark.tsx';
+export { REFERENCE_SIGNS, ReferenceLink, referenceSignKey } from './references/reference-signs.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
 export { type CodeDecorationRequest, type CodeNode, decoratedCodeNodes } from './references/code-spans.ts';

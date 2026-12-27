@@ -1,11 +1,8 @@
 import {
-  REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_CLOSED_ATTRIBUTE,
   type ReferenceResolvers,
+  ReferenceLink,
   type ResolvedReference,
-  referenceIdentity,
-  referenceTitle,
-  TopicMark,
   remarkReferences,
   resolveReference,
   revalidateReference,
@@ -49,16 +46,13 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
   if (target === null || !proof.hasOpener(target)) return <>{text}</>;
   const stillProved = (t: ResolvedReference): boolean => revalidateReference(t, proof.trusted) !== null;
   return (
-    <a
-      data-fy-reference={referenceIdentity(target)}
-      {...(target.kind === 'project' && target.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {})}
+    <ReferenceLink
       href={proof.destination(target)}
       onClick={referenceClick(proof, target, stillProved)}
-      title={referenceTitle(target)}
+      target={target}
     >
-      {target.kind === 'topic' ? <TopicMark inText /> : null}
-      {target.kind === 'surface' && target.label !== undefined ? target.label : text}
-    </a>
+      {text}
+    </ReferenceLink>
   );
 }
 
