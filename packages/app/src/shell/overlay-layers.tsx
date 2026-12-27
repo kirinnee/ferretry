@@ -30,6 +30,7 @@ import { DeadComputerBar } from './dead-computer.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
+import { sideExpand } from './side-expand.ts';
 import { PageStripPlace } from './page-strip.tsx';
 import { ScreenView } from './views.tsx';
 
@@ -234,6 +235,14 @@ export function OverlayFrame({
   // OVER ITS OWN CHAT: the sheet takes the rectangle of the chat's message area (below the chat's head and tabs, as wide as the messages,
   // down to the foot where the chat's own box stands, which the item's box row then lies over). Measured from the chat, kept up to date.
   const frame = useRef<HTMLDivElement | null>(null);
+  // THE SIDE COLUMN EXPANDED over the whole row hides the chat (no width); the item is part of the chat's column, so it goes out of sight WITH it:
+  // still mounted (its unsent words and scroll place stay), hidden and inert, no scrim, nothing modal. "Back to size" shows both as they were.
+  const [columnHidden, setColumnHidden] = useState(false);
+  // AN ITEM OPENED (or another one, or Back to one) while the panel is expanded takes "expanded" back: the person asked to see it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `overKey` is the trigger (each item the person opens is a new entry), nothing in the body reads it
+  useLayoutEffect(() => {
+    sideExpand.set(false);
+  }, [overKey]);
   const [chatRect, setChatRect] = useState<{
     readonly top: number;
     readonly left: number;
@@ -244,6 +253,7 @@ export function OverlayFrame({
     const sheet = frame.current;
     if (chatKey === null || sheet === null) {
       setChatRect(null);
+      setColumnHidden(false);
       return undefined;
     }
     let watch: ResizeObserver | undefined;
@@ -255,6 +265,7 @@ export function OverlayFrame({
       const phone = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767.98px)').matches;
       if (chat === null || (ownChat === null && phone)) {
         setChatRect(null);
+        setColumnHidden(false);
         return;
       }
       if (chat !== watched && typeof ResizeObserver !== 'undefined') {
@@ -272,16 +283,20 @@ export function OverlayFrame({
       const box = chat.getBoundingClientRect();
       // Too little height left under the chat's head (a phone's keyboard is open): the whole sheet again, so the item's X and its box stay in
       // sight. (No layout at all, height 0, is not "too little".)
-      const room = columns.bottom - box.top;
+      // (The room is the chat's own height: the sheet ends at the chat's foot, which on a narrow window is above the side panel below it.)
+      const room = box.height;
       if (room > 0 && room < MIN_OWN_CHAT_ROOM) {
         setChatRect(null);
+        setColumnHidden(false);
         return;
       }
-      // No width at all: the chat is not drawn (the side column was given the whole row), so there is no chat column to stand over.
+      // No width at all: the chat is not drawn (the side column was given the whole row): the item goes with it, hidden, not over the panel.
       if (box.width <= 0) {
         setChatRect(null);
+        setColumnHidden(true);
         return;
       }
+      setColumnHidden(false);
       const next = {
         top: Math.max(0, Math.round(box.top - columns.top)),
         left: Math.max(0, Math.round(box.left - columns.left)),
@@ -307,8 +322,18 @@ export function OverlayFrame({
   }, [chatKey, ownChat]);
   // NOT MODAL over a chat's column on a wide screen: the side panel beside it is in sight and is used while the item stays open, so Tab may leave
   // and come back, nothing claims the rest of the page unreachable, and Escape typed in the side panel (a terminal, vim) is that panel's own.
-  const modal = chatRect === null;
-  const { onKeyDown } = useDialogFocus(true, panel, close, { trap: modal, escapeNotFrom: '.fy-ferret-side' });
+  // A phone keeps the sheet and its trap as they were.
+  const [phoneWidth, setPhoneWidth] = useState(false);
+  useLayoutEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia('(max-width: 767.98px)');
+    const read = (): void => setPhoneWidth(query.matches);
+    read();
+    query.addEventListener('change', read);
+    return () => query.removeEventListener('change', read);
+  }, []);
+  const modal = chatRect === null || phoneWidth;
+  const { onKeyDown } = useDialogFocus(!columnHidden, panel, close, { trap: modal, escapeNotFrom: '.fy-ferret-side' });
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
   // device away, else a thin bar over what it drew. The head and its X stay above both, so the overlay can always be closed.
@@ -325,15 +350,18 @@ export function OverlayFrame({
             className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
             data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
             ref={frame}
+            inert={columnHidden}
             style={
-              chatRect === null
-                ? undefined
-                : ({
-                    '--fy-chat-top': `${chatRect.top}px`,
-                    '--fy-chat-left': `${chatRect.left}px`,
-                    '--fy-chat-width': `${chatRect.width}px`,
-                    '--fy-chat-bottom': `${chatRect.bottom}px`,
-                  } as CSSProperties)
+              columnHidden
+                ? { display: 'none' }
+                : chatRect === null
+                  ? undefined
+                  : ({
+                      '--fy-chat-top': `${chatRect.top}px`,
+                      '--fy-chat-left': `${chatRect.left}px`,
+                      '--fy-chat-width': `${chatRect.width}px`,
+                      '--fy-chat-bottom': `${chatRect.bottom}px`,
+                    } as CSSProperties)
             }
           >
             <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
