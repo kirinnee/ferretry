@@ -33,8 +33,11 @@ import { fakeClient } from '../../../support/app/fake-client.ts';
 import { writeMdComposePref } from '@ferretry/app';
 import { MemoryOutboxBackend, SendOutbox } from '../../../../app/composer/send-outbox.ts';
 import { SendOutboxProvider } from '../../../../app/composer/send-outbox-wiring.ts';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
 import { runAsync } from '@ferretry/app/testing';
+
+// Before any fake clock: the first page of a process puts its own real timers back over it, so the first row waited for real.
+ensureDom();
 
 beforeEach(() => writeMdComposePref('on'));
 afterEach(() => {

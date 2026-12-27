@@ -75,7 +75,7 @@ export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
 const ROOT_LOCK = [
   'install -d -m 0700 /var/lib/ferretry && chmod 0700 /var/lib/ferretry',
   'exec 9>>/var/lib/ferretry/tools.lock',
-  "flock -n 9 || { echo '@@busy'; echo '@@end'; exit 0; }",
+  "! command -v flock >/dev/null 2>&1 || flock -n 9 || { echo '@@busy'; echo '@@end'; exit 0; }",
 ];
 
 // ─── apt (Debian, Ubuntu) ─────────────────────────────────────────────────────────────────────────────────────────
@@ -87,8 +87,8 @@ const APT_PRELUDE = [
   'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
   ...ROOT_LOCK,
   'apt="apt-get -o DPkg::Lock::Timeout=300"',
-  '$apt update >/dev/null 2>&1',
-  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
+  '$apt update >/dev/null 2>&1 9>&-',
+  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1 9>&-; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
 const APT_CHROME = [
@@ -128,7 +128,7 @@ const DNF_PRELUDE = [
   "echo '@@begin'",
   'export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
   ...ROOT_LOCK,
-  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
+  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1 9>&-; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
 const DNF_CHROME = [
