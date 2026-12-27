@@ -3,8 +3,9 @@
  * §15, §16; today's `DaemonCarrierRouter.#introduce`).
  *
  * The carrier choice sits BELOW the shell's sealed session, so the router cannot send a request itself: the shell's
- * generated client does, and Connections' own half is handed that client for each paired daemon (the background view
- * that refreshes the stored carrier set). This registry keeps it. A request made through it is one of the three
+ * generated client does, and Connections' own half is handed that client for each paired daemon as soon as there is one
+ * (the shell's `introducer` hook), before the machine's plugin list is read: the list may be waiting for the very carrier
+ * this client introduces. This registry keeps it. A request made through it is one of the three
  * routes below, and every one of them is a path the carrier names as CARRIER CONTROL (`CONTROL_PATHS`), so the shell
  * sends it over the daemon's own address or a rendezvous, never over the tunnel or WebRTC it is about to help dial:
  *
@@ -112,7 +113,7 @@ export interface IntroducerLock {
 export class IntroducerRegistry {
   readonly #pairings = new Map<string, Pairing>();
 
-  /** This machine's pairing now, begun by whichever comes first: the transport's lanes or the view's client. */
+  /** This machine's pairing now, begun by whichever comes first: the transport's lanes or the client. */
   #pairing(daemonId: string): Pairing {
     const current = this.#pairings.get(daemonId);
     if (current !== undefined) return current;
@@ -122,13 +123,13 @@ export class IntroducerRegistry {
   }
 
   /**
-   * Holds `client` for this pairing, until another is attached or the pairing ends ({@link clearDaemon}). NOT until the
-   * view that attached it unmounts: the shell unmounts it while the plugin list cannot be read, which is exactly when the
-   * way to the machine has to be introduced. A client judges every call itself, and refuses them all once it is stopped.
+   * Holds `client` for this pairing, until another is attached or the pairing ends ({@link clearDaemon}), also while the
+   * plugin list cannot be read: that is exactly when the way to the machine has to be introduced. A client judges every
+   * call itself, and refuses them all once it is stopped.
    */
   attach(daemonId: string, client: PluginClient): void {
     const pairing = this.#pairing(daemonId);
-    // The same client mounted again is the same client: what the machine's lock said still holds.
+    // The same client handed over again is the same client: what the machine's lock said still holds.
     if (pairing.held?.client !== client) pairing.held = { client, lock: { held: false } };
   }
 
