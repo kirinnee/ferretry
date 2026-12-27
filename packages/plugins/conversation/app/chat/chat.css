@@ -2529,9 +2529,6 @@ button.fy-context-ring::after {
   flex-wrap: nowrap;
   gap: 0 0.4em;
 }
-.fy-system-text:has(> .fy-system-details) > :not(.fy-system-line) {
-  flex: none;
-}
 .fy-system-text:has(> .fy-system-details) > .fy-system-line {
   flex: 0 1 auto;
   min-width: 0;
