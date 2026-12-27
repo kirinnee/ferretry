@@ -126,10 +126,16 @@ const addFile = async (tab: Page, name: string, content: string): Promise<void> 
   await picker.setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
 };
 
+/** The whole matrix (both looks, both widths, light and dark) runs only when pictures are asked for; the checks run one phone/light and one desktop/dark corner. */
+const runs = (variant: Variant, scheme: string, look: (typeof LOOKS)[number]): boolean =>
+  SHOTS !== undefined ||
+  (variant.name === '390' && scheme === 'light' && look.name === 'studio') ||
+  (variant.name === '1280' && scheme === 'dark' && look.name === 'paint');
+
 describe('New ferret: the shared message box', () => {
   for (const variant of VARIANTS) {
     for (const scheme of ['light', 'dark'] as const)
-      for (const look of LOOKS) {
+      for (const look of LOOKS.filter(each => runs(variant, scheme, each))) {
         it(`${look.name} ${variant.name} ${scheme}: one box and one Start; a file is a chip; Enter is a new line; the send starts one ferret with the file inline`, () =>
           withPage(variant, scheme, look.query(scheme), async tab => {
             expect(
