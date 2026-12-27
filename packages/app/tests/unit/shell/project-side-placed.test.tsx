@@ -9,7 +9,7 @@ import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { type Mounted } from '../../support/dom.ts';
-import { bootApp, entryOf, manifestOf } from './frame-fixtures.tsx';
+import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /**
  * THE STRIP TAKES A PRESS ONLY WHERE THE WORKSPACE HAS THE PROJECT PANEL. The question the strip asks is
@@ -84,7 +84,7 @@ const shows = async (id: 'default' | 'compact', phone: boolean): Promise<string 
     ...(phone ? { viewport: 'phone' as const } : {}),
   });
   view = app.view;
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await settle();
   return app.view.container.querySelector('[data-testid="shows"]')?.textContent;
 };
 
