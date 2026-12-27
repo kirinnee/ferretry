@@ -24,6 +24,9 @@ export class FakeRun implements SignInRun {
   /** The call that waits for the owner (`wait`): answered by a test, or `moved` when a later call takes its place. */
   waiting: ((answer: 'typed' | 'moved' | 'by_hand' | 'over') => void) | undefined;
   onPerson: () => 'noted' | 'over' = () => 'noted';
+  /** How many times a waiting step was taken back, and what its answer is then (a slow write that had begun is `typed`). */
+  withdrawn = 0;
+  onWithdraw: () => 'typed' | 'moved' = () => 'moved';
   yoursAnswers: ('open' | 'closed' | 'over')[] = [];
   readonly over: Promise<void>;
   private settle: () => void = () => undefined;
@@ -48,6 +51,13 @@ export class FakeRun implements SignInRun {
     return await new Promise(resolve => {
       this.waiting = resolve;
     });
+  }
+
+  async withdraw(): Promise<void> {
+    this.withdrawn += 1;
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    waiting?.(this.onWithdraw());
   }
 
   async person(at: {

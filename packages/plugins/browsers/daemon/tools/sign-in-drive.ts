@@ -350,7 +350,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
   const stepAnswer = async (
     at: SignInPageStep,
     from: RecoverySnapshot,
-  ): Promise<'typed' | 'moved' | 'by_hand' | 'over' | 'page-moved' | 'ferret-worked'> => {
+  ): Promise<'typed' | 'moved' | 'by_hand' | 'over' | 'ferret-worked'> => {
     let answer: 'typed' | 'moved' | 'by_hand' | 'over' | undefined;
     let landed: () => void = () => undefined;
     const signal = new Promise<void>(resolve => {
@@ -382,8 +382,12 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
       if (absorb(now)) return 'ferret-worked';
       const here = keyOf(now);
       if (here === key) candidate = undefined;
-      else if (here === candidate) return 'page-moved';
-      else candidate = here;
+      else if (here === candidate) {
+        // The page moved on while the step still waits. Take the call back and read ITS answer: a write that had begun is typed.
+        await run.withdraw().catch(() => undefined);
+        for (let turn = 0; turn < 10 && answer === undefined; turn += 1) await Promise.resolve();
+        return answer ?? 'moved';
+      } else candidate = here;
     }
   };
 
@@ -544,7 +548,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
             await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
             return;
           }
-          if (answer === 'moved' || answer === 'page-moved') {
+          if (answer === 'moved') {
             // A page that is still loading must not burn the steps: this call is not counted, but a page that never settles is given up.
             stepCalls -= 1;
             movedRow += 1;

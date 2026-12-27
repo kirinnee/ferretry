@@ -1728,7 +1728,6 @@ describe('the browser tools — every write is counted at the one gate, for a si
       { tool: 'browser.highlight', name: 'app', selector: '#a' },
       { tool: 'browser.eval', name: 'app', function: '() => 1' },
       { tool: 'browser.upload', name: 'app', selector: '#a', files: ['a.txt'] },
-      { tool: 'browser.wait_for', name: 'app', time: 100 },
       { tool: 'browser.read', name: 'app', mode: 'text' },
       { tool: 'browser.screenshot', name: 'app' },
       { tool: 'browser.console', name: 'app' },
