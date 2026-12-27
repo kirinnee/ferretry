@@ -28,7 +28,7 @@ const moveBetweenRows = (event: KeyboardEvent<HTMLElement>): void => {
 };
 import { RouteLink } from '@ferretry/app/ui';
 import { formatTaskRef } from '../../contract/index.ts';
-import type { BoardModel } from '../lib/board-model.ts';
+import { type BoardModel, DESKTOP_PAGE, PHONE_PAGE } from '../lib/board-model.ts';
 import { type ListGroup, listGroups } from '../lib/board-list.ts';
 import { type BoardListFolds, boardListFolds } from '../lib/board-list-folds.ts';
 import { ageLabel, peopleLabel, taskSegments } from '../lib/board-present.ts';
@@ -223,6 +223,7 @@ export function BoardList({
                         }
                         key={`${more.group.key}/${more.laneId}`}
                         onMore={() => env.loadMore?.(more.group, more.laneId)}
+                        page={env.touch === true ? PHONE_PAGE : DESKTOP_PAGE}
                         variant="secondary"
                         what=""
                       />

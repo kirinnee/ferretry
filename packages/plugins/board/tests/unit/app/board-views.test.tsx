@@ -7,6 +7,7 @@ import {
   TreeView,
 } from '../../../app/views/board-views.tsx';
 import { BoardList } from '../../../app/views/board-list.tsx';
+import { ShowMore } from '../../../app/views/board-views.tsx';
 import { BoardListFolds } from '../../../app/lib/board-list-folds.ts';
 import type { BoardModel } from '../../../app/lib/board-model.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -393,7 +394,7 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(shown(root)).toEqual(['F1']);
     const labels = [...root.querySelectorAll('button')].map(button => button.textContent);
     // The number still to read is said: 60 in the stage, 1 read. (Done starts folded, so it has no button yet.)
-    expect(labels).toContain('Show 59 more');
+    expect(labels).toContain('Show 50 more, 59 left');
     // Folded, the number is the same.
     await interact(() => must(root.querySelector<HTMLElement>('[data-fold="doing"]'), 'fold').click());
     expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
@@ -573,5 +574,39 @@ describe('S-0032 ArchiveView', () => {
   it('shows the last page’s remainder, not a full page', async () => {
     view = await mount(<ArchiveView {...(await props({ remaining: 3, total: 28 }))} />);
     expect(view.container.querySelector('.fy-board-archive__more')?.textContent).toBe('Show 3 more · 3 left of 28');
+  });
+});
+
+describe('the words of Show more', () => {
+  it.each([
+    { count: 8, page: 50, says: 'Show 8 more' },
+    { count: 50, page: 50, says: 'Show 50 more' },
+    { count: 250, page: 50, says: 'Show 50 more, 250 left' },
+    { count: 20, page: 25, says: 'Show 20 more' },
+    { count: 60, page: 25, says: 'Show 25 more, 60 left' },
+  ])('says "$says" when $count are left and one press reads $page', async ({ count, page, says }) => {
+    const shown = await mount(
+      <ul>
+        <ShowMore count={count} onMore={() => undefined} page={page} what="" />
+      </ul>,
+    );
+    try {
+      expect(shown.container.querySelector('button')?.textContent).toBe(says);
+    } finally {
+      await shown.unmount();
+    }
+  });
+
+  it('says plain "Show more" when the number left is not known', async () => {
+    const shown = await mount(
+      <ul>
+        <ShowMore onMore={() => undefined} page={50} what="" />
+      </ul>,
+    );
+    try {
+      expect(shown.container.querySelector('button')?.textContent).toBe('Show more');
+    } finally {
+      await shown.unmount();
+    }
   });
 });
