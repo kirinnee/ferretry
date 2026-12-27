@@ -154,7 +154,7 @@ describe('going back moves the Ferretry home away: the link and the program stil
     const data = join(home, '.local/share/ferretry/nix');
     const a = profile(data, 'pin', ['tmux', 'git']);
     const now = join(data, 'now');
-    expect(link(join(a, ''), now, home).exitCode).toBe(0);
+    expect(link(join(a, ''), now, home, `${now}/bin:/usr/bin:/bin`).exitCode).toBe(0);
     // going back: the Ferretry home is moved away and an older copy put in its place
     renameSync(join(home, '.ferretry'), join(home, '.ferretry-newer-1'));
     mkdirSync(join(home, '.ferretry'));
