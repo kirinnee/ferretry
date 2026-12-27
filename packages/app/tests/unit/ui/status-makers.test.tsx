@@ -150,6 +150,8 @@ describe('the spending bars of a maker', () => {
     days,
     unit: 'one Ultra week',
     unknown: [],
+    hourFrom: 0,
+    dayFrom: 0,
     ...over,
   });
   const drawBurn = (view: StatusBurnView | undefined, id = 'claude') =>
@@ -167,7 +169,8 @@ describe('the spending bars of a maker', () => {
     expect(markup).toContain('Last 24 hours: 6% of one Ultra week');
     expect(markup).toContain('Last 14 days: 60% of one Ultra week');
     expect(markup).toContain('At this speed the week needs 0.6 Ultras; you have 3.');
-    expect(markup).not.toContain('data-status-burn-mark');
+    expect(markup).not.toContain('data-unread');
+    expect(markup).not.toContain('Double quota');
   });
   it('a maker with no spending view draws no bars', () => {
     expect(drawBurn(undefined)).not.toContain('data-status-spend');
@@ -179,10 +182,18 @@ describe('the spending bars of a maker', () => {
     expect(markup).toContain('Plan not known for one, two: not counted.');
     expect(markup).toContain('height:0%');
   });
-  it('draws the thin mark and its words on the day the double quota ends', () => {
-    const markup = drawBurn(burn({ dayMark: 5 }));
-    expect(markup).toContain('data-mark=""');
-    expect(markup).toContain('Double quota ends');
+  it('bars before the first reading are drawn as not read, never as nothing used, and the total counts only what was read', () => {
+    const markup = drawBurn(burn({ dayFrom: 12, hourFrom: 20 }));
+    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(20 + 12);
+    // Day bar 12 (20) and 13 (40) are read; the 12 before are not.
+    expect(markup).toContain('Last 14 days: 60% of one Ultra week');
+    // The hour bar of 6 is bar 20, the first one read.
+    expect(markup).toContain('Last 24 hours: 6% of one Ultra week');
+  });
+  it('nothing read at all: every bar is drawn as not read and the row says nothing used', () => {
+    const markup = drawBurn(burn({ dayFrom: 14, hourFrom: 24 }));
+    expect((markup.match(/data-unread=""/gu) ?? []).length).toBe(38);
+    expect(markup).toContain('Last 24 hours: nothing used');
   });
   it('spentWords: a decimal below 10, whole above, and "<0.1%" for something that moved', () => {
     expect([spentWords(0.04), spentWords(3.26), spentWords(9.99), spentWords(10.4), spentWords(106)]).toEqual([

@@ -11,10 +11,9 @@ import { ActionButton, readAgoWords, type StatusBurnView, StatusMakers } from '@
 import {
   barsOf,
   checkTogetherKind,
-  DOUBLE_QUOTA_ENDS,
+  firstRead,
   type LoginBurn,
   LoginBurnSchema,
-  markIndexes,
   ultrasNeeded,
   type LoginList,
   LoginListSchema,
@@ -43,26 +42,31 @@ export function burnViews(burn: LoginBurn, now: number, zone?: string): Readonly
   const views = new Map<string, StatusBurnView>();
   for (const maker of burn.makers) {
     const { hours, days } = barsOf(maker.rises, now, zone);
-    // The double quota is Claude's: only its bars carry the mark.
-    const marks = maker.kind === 'claude' ? markIndexes(DOUBLE_QUOTA_ENDS, now, zone) : {};
     const claude = maker.kind === 'claude';
-    const speed = ultrasNeeded({ days }, maker.held);
+    // Nothing was read before `since`: those bars are drawn as not read, and the speed waits for 7 whole days that were read.
+    const read = firstRead(maker.since, now, zone);
+    const speed = ultrasNeeded(days, maker.held, read.day);
     const needed = speed === undefined ? undefined : Math.round(speed.needed * 10) / 10;
-    // The page calls the OpenAI block by its account's name.
-    views.set(maker.kind === 'codex' ? 'chatgpt' : maker.kind, {
+    const sinceWords =
+      maker.since === undefined
+        ? 'Counting starts with the next reading.'
+        : `Counted since ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...(zone === undefined ? {} : { timeZone: zone }) }).format(maker.since)}. The speed comes after 7 days.`;
+    const line =
+      needed === undefined
+        ? sinceWords
+        : needed === 0 || maker.held <= 0
+          ? undefined
+          : claude
+            ? `At this speed the week needs ${String(needed)} ${needed === 1 ? 'Ultra' : 'Ultras'}; you have ${String(Math.round(maker.held * 10) / 10)}.`
+            : `At this speed the week needs ${String(needed)} ${needed === 1 ? 'week' : 'weeks'}; you have ${String(maker.held)}.`;
+    views.set(maker.kind, {
       hours,
       days,
+      hourFrom: read.hour,
+      dayFrom: read.day,
       unit: claude ? 'one Ultra week' : 'one week',
       unknown: maker.unknownSize,
-      ...(needed === undefined || needed === 0 || maker.held <= 0
-        ? {}
-        : {
-            line: claude
-              ? `At this speed the week needs ${String(needed)} ${needed === 1 ? 'Ultra' : 'Ultras'}; you have ${String(Math.round(maker.held * 10) / 10)}.`
-              : `At this speed the week needs ${String(needed)} ${needed === 1 ? 'week' : 'weeks'}; you have ${String(maker.held)}.`,
-          }),
-      ...(marks.hour === undefined ? {} : { hourMark: marks.hour }),
-      ...(marks.day === undefined ? {} : { dayMark: marks.day }),
+      ...(line === undefined ? {} : { line }),
     });
   }
   return views;
@@ -168,9 +172,14 @@ export function StatusSection({ connection, request, checkLogin, readBurn, now, 
     if (fresh !== undefined) {
       const at = now().getTime();
       setRead({ status: 'answered', list: fresh, leftAt: at });
+      // The week may have moved: the spending is read once more, and a failed read keeps the bars that were.
+      readBurn?.(connection).then(
+        value => setBurn(value),
+        () => undefined,
+      );
     }
     if (result.kind !== 'number') setSaid(result.words);
-  }, [checkIds, checkLogin, connection, now, request, signedOut]);
+  }, [checkIds, checkLogin, connection, now, readBurn, request, signedOut]);
 
   if (read.status === 'reading')
     return (

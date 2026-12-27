@@ -1,22 +1,24 @@
 import { type BurnLogin, weightedRises } from '../../../contract/quota-burn.ts';
-import { byHarness, type HarnessKind, supportedKindOfKey } from '../shared/harness.ts';
-import { CLAUDE_PLAN_SIZES } from '../../../contract/quota-together.ts';
+import type { BurnRow } from '../../../contract/quota-together.ts';
 import type { LoginBurn, QuotaHistoryState } from '../../../contract/wire.ts';
 
-/** Readings of one login are kept this long, and at most this many (the schema's own bound). */
-const KEEP_MS = 60 * 24 * 60 * 60 * 1000;
-const KEEP_COUNT = 6000;
-/** A maker with no size table: each login's week counts as one week of its own (an Ultra week is the unit, so 10). */
-const OWN_WEEK_SIZE = 10;
+/** Readings are kept this long: the bars need 15 days (14 and a day for the viewer's zone), one more is margin. */
+const KEEP_MS = 16 * 24 * 60 * 60 * 1000;
+/**
+ * At most this many readings of one login (the schema's own bound), and no two closer than `MIN_GAP_MS`: at that spacing 16 days
+ * is 1536 readings, so the count never cuts the days. A reading is about 75 bytes as the file is written, so twenty logins at their
+ * most are about 2.3 MB, under a state document's 4 MB.
+ */
+const KEEP_COUNT = 2000;
+const MIN_GAP_MS = 15 * 60 * 1000;
+/** Sources round a reset time differently (host sign-in says the same: `SAME_HOST_WINDOW_MS`): within a minute is the same reset. */
+const SAME_RESET_MS = 60_000;
 /** An Ultra week is 10 times a Pro week: what `size` is measured against (`quota-burn.ts`). */
 const ULTRA_SIZE = 10;
 
-/** One login's week as the list shows it, and its maker. */
+/** One login's week as the list shows it. */
 export interface WeekRow {
   readonly id: string;
-  readonly harness: string;
-  /** Claude's plan in our word (`pro`, `max`, `ultra`); absent where not known. */
-  readonly planType?: string;
   readonly usedPercent?: number;
   readonly resetsAt?: string;
   /** When the reading was taken (the usage's own `at`). */
@@ -28,6 +30,9 @@ const instant = (value: string | undefined): number | undefined => {
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 };
+
+const sameReset = (before: number, after: number): boolean =>
+  before === after || (before !== 0 && after !== 0 && Math.abs(before - after) < SAME_RESET_MS);
 
 /** The history after these readings, or nothing when no login's week changed (so nothing is written). */
 export function recordWeeks(
@@ -41,9 +46,13 @@ export function recordWeeks(
     const kept = history.logins[row.id] ?? [];
     const last = kept.at(-1);
     const resetsAt = instant(row.resetsAt) ?? 0;
+    const at = Math.max(instant(row.at) ?? now, last?.[0] ?? 0);
     let next = kept;
-    if (row.usedPercent !== undefined && (last === undefined || last[1] !== row.usedPercent || last[2] !== resetsAt)) {
-      const at = Math.max(instant(row.at) ?? now, last?.[0] ?? 0);
+    if (
+      row.usedPercent !== undefined &&
+      (last === undefined ||
+        (at - last[0] >= MIN_GAP_MS && (last[1] !== row.usedPercent || !sameReset(last[2], resetsAt))))
+    ) {
       next = [...kept, [at, row.usedPercent, resetsAt]];
       changed = true;
     }
@@ -56,15 +65,14 @@ export function recordWeeks(
   return changed ? { format: 1, logins } : undefined;
 }
 
-/** What the Status page draws its bars from: the climbs of each maker's logins, weighed, and the logins whose size is not known. */
-export function burnOf(history: QuotaHistoryState, rows: readonly WeekRow[], now: number): LoginBurn {
+/** What the Status page draws its bars from: the climbs of each block's counted logins, weighed, and those whose size is not known. */
+export function burnOf(history: QuotaHistoryState, rows: readonly BurnRow[], now: number): LoginBurn {
   const makers: LoginBurn['makers'][number][] = [];
-  const kinds = [...new Set(rows.flatMap(row => supportedKindOfKey(row.harness) ?? []))].sort();
-  for (const kind of kinds) {
-    const mine = rows.filter(row => supportedKindOfKey(row.harness) === kind);
+  for (const kind of [...new Set(rows.map(row => row.kindId))].sort()) {
+    const mine = rows.filter(row => row.kindId === kind);
     const logins: BurnLogin[] = mine.map(row => ({
-      id: row.id,
-      ...sizeOf(kind, row),
+      id: row.name,
+      ...(row.size === undefined ? {} : { size: row.size }),
       samples: (history.logins[row.id] ?? []).map(([at, used, resetsAt]) => ({
         at,
         used,
@@ -72,21 +80,16 @@ export function burnOf(history: QuotaHistoryState, rows: readonly WeekRow[], now
       })),
     }));
     const { rises, unknownSize } = weightedRises(logins, now);
-    const held = logins.reduce((sum, login) => sum + (login.size === undefined ? 0 : login.size / ULTRA_SIZE), 0);
-    makers.push({ kind, rises: rises.map(rise => ({ at: rise.at, points: rise.points })), unknownSize, held });
+    const held = mine.reduce((sum, row) => sum + (row.size === undefined ? 0 : row.size / ULTRA_SIZE), 0);
+    // The bars are read from the moment ALL the counted logins were being read: the latest of their first readings.
+    const firsts = mine.flatMap(row => history.logins[row.id]?.[0]?.[0] ?? []);
+    makers.push({
+      kind,
+      rises: rises.map(rise => ({ at: rise.at, points: rise.points })),
+      unknownSize,
+      held,
+      ...(firsts.length === 0 ? {} : { since: Math.max(...firsts) }),
+    });
   }
   return { format: 1, makers };
 }
-
-/** Claude's size is its plan's (unknown where the plan is not); a maker with no plan table counts each login's week as one week of its own. */
-const sizeOf = (kind: HarnessKind, row: WeekRow): { readonly size?: number } =>
-  byHarness(kind, {
-    claude: () => {
-      const size =
-        row.planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, row.planType)
-          ? CLAUDE_PLAN_SIZES[row.planType]
-          : undefined;
-      return size === undefined ? {} : { size };
-    },
-    codex: () => ({ size: OWN_WEEK_SIZE }),
-  });

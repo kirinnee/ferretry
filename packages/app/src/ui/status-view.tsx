@@ -81,9 +81,9 @@ export interface StatusBurnView {
   readonly unknown: readonly string[];
   /** "At this speed the week needs 1.4 Ultras, you have 3." Absent where it cannot be said. */
   readonly line?: string;
-  /** The bar where the double quota ends, when it is within the bars. */
-  readonly hourMark?: number;
-  readonly dayMark?: number;
+  /** The first bar that was read: the ones before it are drawn as not read, never as nothing used. */
+  readonly hourFrom: number;
+  readonly dayFrom: number;
 }
 
 /** A spent amount in words: one decimal below 10%, whole numbers above; never "0%" for something that moved. */
@@ -95,18 +95,19 @@ function Bars({
   title,
   values,
   unit,
-  mark,
+  firstRead,
   from,
   to,
 }: {
   readonly title: string;
   readonly values: readonly number[];
   readonly unit: string;
-  readonly mark?: number;
+  /** The first bar that was read. */
+  readonly firstRead: number;
   readonly from: string;
   readonly to: string;
 }) {
-  const total = values.reduce((sum, value) => sum + value, 0);
+  const total = values.reduce((sum, value, index) => (index < firstRead ? sum : sum + value), 0);
   const tallest = Math.max(...values, 1);
   return (
     <div className="fy-status__burn" data-status-burn="">
@@ -123,17 +124,18 @@ function Bars({
         {values.map((value, index) => (
           <span
             className="fy-status__bar"
-            data-mark={index === mark ? '' : undefined}
+            data-unread={index < firstRead ? '' : undefined}
             // biome-ignore lint/suspicious/noArrayIndexKey: the bars are a fixed row in time order
             key={index}
           >
-            <i style={{ height: `${String(value <= 0 ? 0 : Math.max(4, Math.round((value / tallest) * 100)))}%` }} />
+            {index < firstRead ? null : (
+              <i style={{ height: `${String(value <= 0 ? 0 : Math.max(4, Math.round((value / tallest) * 100)))}%` }} />
+            )}
           </span>
         ))}
       </div>
       <p className="fy-status__burn-axis">
         <span>{from}</span>
-        {mark === undefined ? null : <span data-status-burn-mark="">Double quota ends</span>}
         <span>{to}</span>
       </p>
     </div>
@@ -146,16 +148,16 @@ function Burn({ burn }: { readonly burn: StatusBurnView }) {
     <div className="fy-status__spend" data-status-spend="">
       <h3 className="fy-status__sub">Used</h3>
       <Bars
+        firstRead={burn.hourFrom}
         from="24 hours ago"
-        mark={burn.hourMark}
         title="Last 24 hours"
         to="Now"
         unit={burn.unit}
         values={burn.hours}
       />
       <Bars
+        firstRead={burn.dayFrom}
         from="14 days ago"
-        mark={burn.dayMark}
         title="Last 14 days"
         to="Today"
         unit={burn.unit}

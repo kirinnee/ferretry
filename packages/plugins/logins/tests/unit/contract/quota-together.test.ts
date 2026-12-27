@@ -5,7 +5,7 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
-import { PAUSED_COUNTED, QUOTA_TOGETHER_NOTE, quotaTogether } from '../../../contract/quota-together.ts';
+import { burnRowsOf, PAUSED_COUNTED, QUOTA_TOGETHER_NOTE, quotaTogether } from '../../../contract/quota-together.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
 /** Sunday 2026-11-01, 10:00 AM in Los Angeles is 17:00 UTC (daylight time ended that morning, so PST: 18:00 UTC). */
@@ -1005,5 +1005,46 @@ describe('the age of the total', () => {
     );
     expect(unknown.total.oldestReadAt).toBeUndefined();
     expect(quotaTogether([], NOW, ZONE).total.oldestReadAt).toBeUndefined();
+  });
+});
+
+describe('the logins the spending bars add up (one owner: the page’s own blocks)', () => {
+  const ultra = (id: string, label: string, extra: Partial<LoginView> = {}): LoginView => {
+    const base = claude(id, label, { used: 40, reset: NOW + DAY }, extra);
+    return { ...base, status: { ...base.status, planType: 'ultra' } };
+  };
+
+  it('a Claude login counts with its plan’s size; a plan that is not known counts with none', () => {
+    const rows = burnRowsOf([ultra('ada', 'ada'), claude('bea', 'bea', { used: 10, reset: NOW + DAY })], NOW);
+    expect(rows.map(row => [row.id, row.kindId, row.size])).toEqual([
+      ['ada', 'claude', 10],
+      ['bea', 'claude', undefined],
+    ]);
+  });
+  it('a key of another maker run in claude-code or in Codex is in no Claude or ChatGPT line', () => {
+    const glm = envLogin('glm-one', 'Z.AI GLM', 'zai-coding-plan', [{ label: 'week', usedPercent: 20 }]);
+    const mini = envLogin('mm-one', 'MiniMax', 'minimax-token-plan', [{ label: 'week', usedPercent: 30 }], {
+      harness: 'codex',
+      harnesses: ['codex'],
+    });
+    expect(burnRowsOf([ultra('ada', 'ada'), glm, mini], NOW).map(row => row.id)).toEqual(['ada']);
+  });
+  it('a signed-out and a switched-off login are not there, so "you have" never holds them', () => {
+    const out = claude('out', 'out', { used: 0, reset: NOW + DAY }, { status: SIGNED_OUT });
+    const off = claude('off', 'off', { used: 0, reset: NOW + DAY }, { disabled: { source: 'login' } });
+    expect(burnRowsOf([ultra('ada', 'ada'), out, off], NOW).map(row => row.id)).toEqual(['ada']);
+  });
+  it('two host logins of one tool are one sign-in and count once', () => {
+    const host = (id: string) =>
+      sampleLogin(id, { store: 'host', label: id, usage: usage({ used: 50, reset: NOW + DAY }) });
+    expect(burnRowsOf([host('main'), host('copy')], NOW)).toHaveLength(1);
+  });
+  it('a ChatGPT login is one week of its own, in the unit of an Ultra week', () => {
+    const rows = burnRowsOf([codex('cx', 'cx', { used: 30, reset: NOW + DAY })], NOW);
+    expect(rows.map(row => [row.kindId, row.size])).toEqual([['chatgpt', 10]]);
+  });
+  it('the name is the page’s own', () => {
+    const rows = burnRowsOf([ultra('ada', 'Ada Studio')], NOW);
+    expect(rows[0]?.name).toBe('Ada Studio');
   });
 });

@@ -285,12 +285,9 @@
   border-radius: 2px;
   background: var(--accent);
 }
-.fy-status__bar[data-mark]::after {
-  content: '';
-  position: absolute;
-  inset: -3px auto -3px 50%;
-  width: 1px;
-  background: var(--fg);
+.fy-status__bar[data-unread] {
+  background: transparent;
+  border: 1px dashed var(--border-soft);
 }
 .fy-status__burn-axis {
   display: flex;

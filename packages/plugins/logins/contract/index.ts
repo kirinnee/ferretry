@@ -71,7 +71,7 @@ export * from './renewal-words.ts';
 export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';
-export { barsOf, DOUBLE_QUOTA_ENDS, markIndexes, ultrasNeeded } from './quota-burn.ts';
+export { barsOf, firstRead, ultrasNeeded } from './quota-burn.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
 export * from './plan-rules.ts';
@@ -388,6 +388,9 @@ export const LOGINS_QUOTA_HISTORY = defineState({
   path: 'quota-history.json',
   store: 'json',
   format: 1,
+  onDamaged: {
+    narrower: 'a damaged history reads as none held, so the spending bars start again; the next write replaces it',
+  },
   schema: QuotaHistoryStateSchema,
 });
 
