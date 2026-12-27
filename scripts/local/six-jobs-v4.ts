@@ -262,25 +262,47 @@ async function main(): Promise<void> {
         `[...document.querySelectorAll('a,button,[role=button],[role=tab]')].find(e=>(e.innerText||'').includes(${JSON.stringify(text)}))?.click()`,
       );
     };
-    for (const width of [390, 1280]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await Bun.sleep(2_000);
+    // A small remote control: a script dropped at /tmp/six-cmd/in.js runs with the page and helpers; its result lands in out.txt.
+    const control = '/tmp/six-cmd';
+    await mkdir(control, { recursive: true });
+    const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (
+      ...names: string[]
+    ) => (...args: unknown[]) => Promise<unknown>;
+    const noPasskey = async (): Promise<void> => {
       await page.evaluate(`document.querySelector('[aria-label="Cancel the passkey confirmation"]')?.click()`);
-      await clickText('Inbox');
-      await Bun.sleep(2_500);
-      await snap('inbox2', width);
-      await clickText('All 3 sessions');
-      await Bun.sleep(1_500);
-      await clickText('Garden planner');
-      await snap('chat', width);
-      await clickText('Inbox');
-      await Bun.sleep(2_000);
-      await clickText('Where the holiday photos live');
-      await snap('item-choice', width);
-      await page.goBack();
-      await Bun.sleep(1_500);
-      await clickText('Answer quickly');
-      await snap('quick', width);
+    };
+    log('control loop ready');
+    for (;;) {
+      if (await Bun.file(join(control, 'quit')).exists()) break;
+      const code = Bun.file(join(control, 'in.js'));
+      if (await code.exists()) {
+        const text = await code.text();
+        await Bun.write(join(control, 'in.js.done'), text);
+        await Bun.file(join(control, 'in.js')).delete();
+        let result: string;
+        try {
+          const run = new AsyncFunction(
+            'page',
+            'snap',
+            'clickText',
+            'sleep',
+            'OUT',
+            'log',
+            'noPasskey',
+            'attention',
+            'ids',
+            text,
+          );
+          result = String(
+            await run(page, snap, clickText, Bun.sleep, OUT, log, noPasskey, attention, { garden, picnic, budget }),
+          );
+        } catch (error) {
+          result = `ERROR ${String(error)}`;
+        }
+        await Bun.write(join(control, 'out.txt'), result);
+        await Bun.write(join(control, 'out.ready'), String(Date.now()));
+      }
+      await Bun.sleep(300);
     }
     log(`discovery2 done`);
     log(`done; files in ${OUT}`);
