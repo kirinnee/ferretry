@@ -10,6 +10,7 @@ import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { parseInstructionsUpdate } from '../transcript/instructions-update.ts';
 import { handedOverDraft, isFerretryNoticeSend, isOwnSend, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant } from '@ferretry/app';
+import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { SendReceipt } from './send-receipt-model.ts';
@@ -517,7 +518,7 @@ function OwnWords({
   readonly text: string;
   readonly onItsWay?: boolean;
 }) {
-  return <RowBodySlot fallback={<p>{stripFraming(text).body}</p>} id={id} onItsWay={onItsWay} text={text} />;
+  return <RowBodySlot fallback={<OwnText body={stripFraming(text).body} />} id={id} onItsWay={onItsWay} text={text} />;
 }
 
 /**

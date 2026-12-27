@@ -4,6 +4,8 @@ import {
   type ReferenceProof,
   type ReferenceProofView,
   referenceProofHookName,
+  composeAttachmentReferences,
+  useAttachmentReferences,
   useProjectReferences,
   useReferenceProof,
 } from '../../../src/index.ts';
@@ -73,6 +75,7 @@ describe('the kinds, one owner each', () => {
       'skill',
       'terminal',
       'browser',
+      'attachment',
     ]);
     expect(referenceProofHookName('terminal')).toBe('conversation.reference-proof.terminal');
     expect(referenceProofHookName('browser')).toBe('conversation.reference-proof.browser');
@@ -233,5 +236,94 @@ describe('useProjectReferences', () => {
       </WithAppHooks>,
     );
     expect(props).toEqual({});
+  });
+});
+
+describe('useAttachmentReferences (a page that is not the chat: the Agenda)', () => {
+  const ATTACHMENT_HOOK = referenceProofHookName('attachment');
+  let props: ReturnType<typeof useAttachmentReferences> = {};
+  const opened: string[] = [];
+  function Props({ ferret }: { readonly ferret: string | undefined }) {
+    props = useAttachmentReferences('d1', ferret);
+    return null;
+  }
+  const key = `att_${'ab'.repeat(32)}/clip.mov`;
+  const proof = (): ReferenceProof => ({
+    scope: 'ferret',
+    subscribe: () => () => undefined,
+    watch: () => () => undefined,
+    prove: wanted => (wanted === key ? { key, state: 'open', title: 'My clip.mov' } : { key: wanted, state: 'closed' }),
+    open: wanted => void opened.push(wanted),
+  });
+
+  test('a held file proves open under its own name, a missing one is closed, and a press opens it', async () => {
+    view = await mount(
+      <WithAppHooks provided={{ [ATTACHMENT_HOOK]: proof() }}>
+        <Props ferret="f1" />
+      </WithAppHooks>,
+    );
+    expect(props.surfaceReferenceResolver?.({ kind: 'surface', surface: 'attachment', key })).toEqual({
+      state: 'open',
+      daemonId: 'd1',
+      sessionId: 'f1',
+      surface: 'attachment',
+      key,
+      label: 'My clip.mov',
+    });
+    expect(props.surfaceReferenceResolver?.({ kind: 'surface', surface: 'attachment', key: 'att_x/none.bin' })).toEqual(
+      {
+        state: 'closed',
+      },
+    );
+    expect(props.surfaceReferenceResolver?.({ kind: 'surface', surface: 'terminal', key: 'dev' })).toBeUndefined();
+    props.onSurfaceOpen?.({ state: 'open', daemonId: 'd1', sessionId: 'f1', surface: 'attachment', key } as never);
+    expect(opened).toEqual([key]);
+  });
+
+  test('no ferret, or no provider: no props, the token stays prose', async () => {
+    view = await mount(
+      <WithAppHooks provided={{ [ATTACHMENT_HOOK]: proof() }}>
+        <Props ferret={undefined} />
+      </WithAppHooks>,
+    );
+    expect(props).toEqual({});
+  });
+});
+
+describe('composeAttachmentReferences (an Agenda item from ferret X over the chat of ferret Y)', () => {
+  const key = `att_${'ab'.repeat(32)}/clip.mov`;
+  const mine = {
+    surfaceReferenceResolver: () =>
+      ({ state: 'open', daemonId: 'd1', sessionId: 'X', surface: 'attachment', key }) as never,
+    onSurfaceOpen: () => void opened.push('mine'),
+  };
+  const opened: string[] = [];
+  const outer = {
+    // Y's own resolver: it would strike X's file through.
+    surfaceReferenceResolver: (lookup: { surface: string }) =>
+      lookup.surface === 'attachment'
+        ? ({ state: 'closed' } as const)
+        : ({ state: 'open', surface: lookup.surface } as never),
+    onSurfaceOpen: () => void opened.push('outer'),
+  };
+
+  test('the item’s own ferret decides for an attachment; everything else goes to the outer surface', () => {
+    const composed = composeAttachmentReferences(mine, outer);
+    expect(composed.surfaceReferenceResolver?.({ kind: 'surface', surface: 'attachment', key })).toMatchObject({
+      state: 'open',
+      sessionId: 'X',
+    });
+    expect(composed.surfaceReferenceResolver?.({ kind: 'surface', surface: 'terminal', key: 'dev' })).toMatchObject({
+      state: 'open',
+      surface: 'terminal',
+    });
+    opened.length = 0;
+    composed.onSurfaceOpen?.({ surface: 'attachment', key } as never);
+    composed.onSurfaceOpen?.({ surface: 'terminal', key: 'dev' } as never);
+    expect(opened).toEqual(['mine', 'outer']);
+  });
+
+  test('an item with no ferret of its own leaves the outer surface as it was', () => {
+    expect(composeAttachmentReferences({}, outer)).toEqual({});
   });
 });

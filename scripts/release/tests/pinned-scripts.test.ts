@@ -46,3 +46,15 @@ test('docs/updating.md gives exactly these lines', () => {
   for (const line of [UPDATE_LINE, `${UPDATE_LINE} back`, nixUpdateWithCopy('v5'), nixBackToCopy('v5')])
     expect(doc).toContain(line);
 });
+
+test('the helpers for large files are the same word for word in both update scripts', () => {
+  const helpers = (name: string): string => {
+    const script = readFileSync(join(root, 'scripts/release', name), 'utf8');
+    const start = script.indexOf('# Large files a person sent and unfinished uploads never go into a copy');
+    const end = script.indexOf('# Room for one more copy');
+    expect(start, `${name} holds them`).toBeGreaterThan(-1);
+    expect(end, `${name} asks for room after them`).toBeGreaterThan(start);
+    return script.slice(start, end);
+  };
+  expect(helpers('update.sh')).toBe(helpers('nix-update.sh'));
+});

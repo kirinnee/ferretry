@@ -177,6 +177,7 @@
   margin: 0;
   overflow: hidden;
   font-size: calc(var(--fy-text-scale, 1) * 1rem);
+  font-family: var(--font-display);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -564,7 +565,7 @@
 /* The count on the closed side column's toggle: the asks that wait on the owner behind it. Sits on the button's corner. */
 .fy-side-toggle__count {
   position: absolute;
-  top: -6px;
+  top: 0;
   /* -3, not -6: on the chat page the toggle is at the window's own edge (its button ends 3.5px short of it), so -4 ran 0.5px past the screen. */
   right: -3px;
   min-width: 1.25em;
@@ -818,6 +819,7 @@
   overflow: hidden;
   color: var(--chrome-fg);
   font-size: calc(var(--fy-text-scale, 1) * 1rem);
+  font-family: var(--font-display);
   font-weight: 600;
   text-decoration: none;
   text-overflow: ellipsis;

@@ -34,7 +34,16 @@ import { useAppHook } from '../shell/app-hooks.ts';
 import type { ReferenceSurface } from './reference-surface.tsx';
 
 /** The kinds a proof may be offered for. The reference grammar owns what each token looks like. */
-export const REFERENCE_PROOF_KINDS = ['project', 'task', 'attention', 'topic', 'skill', 'terminal', 'browser'] as const;
+export const REFERENCE_PROOF_KINDS = [
+  'project',
+  'task',
+  'attention',
+  'topic',
+  'skill',
+  'terminal',
+  'browser',
+  'attachment',
+] as const;
 export type ReferenceProofKind = (typeof REFERENCE_PROOF_KINDS)[number];
 
 /** The app-hook name of a kind's proof (Conversation offers it; the owner of the kind provides it). */
@@ -199,4 +208,65 @@ export function useProjectReferences(
 ): ProjectReferenceProps {
   const view = useReferenceProof(daemon, 'project', ferret);
   return useMemo(() => projectReferenceProps(view, onNavigate), [view, onNavigate]);
+}
+
+/** The two props that prove and open a `%attachment:` token; a reader spreads them into its `ReferenceSurface`. */
+export type AttachmentReferenceProps = Pick<ReferenceSurface, 'surfaceReferenceResolver' | 'onSurfaceOpen'>;
+
+const NO_ATTACHMENT_PROPS: AttachmentReferenceProps = {};
+
+/**
+ * `%attachment:` props for one machine and ferret, for a page (the Agenda's own) that is not the chat: a file the ferret holds
+ * links by its own name and opens beside the page; one it does not hold is struck through; nothing provided, or no ferret, the
+ * token stays prose.
+ */
+export function useAttachmentReferences(
+  daemon: string | undefined,
+  ferret: string | undefined,
+): AttachmentReferenceProps {
+  const view = useReferenceProof(daemon, 'attachment', ferret);
+  return useMemo(() => {
+    if (view === undefined || ferret === undefined) return NO_ATTACHMENT_PROPS;
+    return {
+      surfaceReferenceResolver: lookup => {
+        if (lookup.surface !== 'attachment') return undefined;
+        const answer = view.prove(lookup.key);
+        if (answer === undefined) return undefined;
+        if (answer.state === 'closed') return { state: 'closed' };
+        return {
+          state: 'open',
+          daemonId: daemon ?? '',
+          sessionId: ferret,
+          surface: 'attachment',
+          key: answer.key,
+          ...(answer.title === undefined ? {} : { label: answer.title }),
+        };
+      },
+      onSurfaceOpen: (target, opener) => {
+        if (target.surface === 'attachment') view.open(target.key, opener);
+      },
+    };
+  }, [view, daemon, ferret]);
+}
+
+/**
+ * A page that sits over ANOTHER ferret's chat (an Agenda item from ferret X over the chat of ferret Y) already has a surface
+ * resolver, and that one proves against Y: a file of X would be struck through, which is untrue. So for `%attachment:` the item's
+ * OWN ferret decides (`own`); every other surface kind, and the opening of every other kind, goes to `outer` as before.
+ */
+export function composeAttachmentReferences(
+  own: AttachmentReferenceProps,
+  outer: AttachmentReferenceProps,
+): AttachmentReferenceProps {
+  const { surfaceReferenceResolver: mine, onSurfaceOpen: opens } = own;
+  // No ferret of its own: nothing to add, the surface it sits in stays exactly as it is.
+  if (mine === undefined) return NO_ATTACHMENT_PROPS;
+  return {
+    surfaceReferenceResolver: lookup =>
+      lookup.surface === 'attachment' ? mine(lookup) : outer.surfaceReferenceResolver?.(lookup),
+    onSurfaceOpen: (target, opener) => {
+      if (target.surface === 'attachment') opens?.(target, opener);
+      else outer.onSurfaceOpen?.(target, opener);
+    },
+  };
 }

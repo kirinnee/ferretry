@@ -46,8 +46,7 @@ export const proofTokenOf = (
     case 'project':
       return { kind: 'project', key: reference.handle };
     case 'surface':
-      // An attachment is proved by nobody: no listing of a session's stored files exists.
-      return reference.surface === 'attachment' ? undefined : { kind: reference.surface, key: reference.key };
+      return { kind: reference.surface, key: reference.key };
     default:
       return undefined;
   }

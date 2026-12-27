@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Log, RootHandle, RootsPort } from '@ferretry/kernel/contract';
+import { fileDoor } from '../../contract/file-door.ts';
 import { FERRET_READABLE_FOLDERS, FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
 import type { FerretTurnAuthor, FerretTurnWritten } from '../../contract/port.ts';
 import { type Duration, type Instant, milliseconds } from '@ferretry/std';
@@ -88,6 +89,8 @@ export interface SessionFilesDeps {
    */
   readonly seed?: (ferret: SessionId) => Omit<SessionDocumentSeed, 'turn'> | undefined;
   readonly log: Pick<Log, 'warn'>;
+  /** The bytes a writer could still put on the disk of this absolute folder (the kernel's host fact), or `undefined`. */
+  readonly diskFreeBytes?: (folder: string) => Promise<number | undefined>;
 }
 
 /** The folder of a ferret's own session folder its opening attachments are written to (one of `FERRET_READABLE_FOLDERS`). */
@@ -313,16 +316,30 @@ export class SessionFiles {
         if (!named.ok) throw new Error('the attachments folder of this ferret could not be named');
         return named.value;
       },
+      // The room is read on the ferret's own session folder, which exists while the ferret does.
+      fileDoor: async ferret => {
+        const id = parseSessionId(ferret);
+        const folder = this.root(id).resolve('.');
+        if (!folder.ok) throw new Error('the session folder of this ferret could not be named');
+        return fileDoor(this.root(id), async () => await this.deps.diskFreeBytes?.(folder.value));
+      },
       attachmentFile: async (ferret, attachmentId, filename) => {
         if (!/^[\w-]+$/u.test(attachmentId) || !/^[\w.-]+$/u.test(filename) || filename === '.' || filename === '..')
           return undefined;
         try {
           const root = this.attachmentsRoot(parseSessionId(ferret));
-          const named = root.resolve(`${attachmentId}/${filename}`);
-          if (!named.ok) return undefined;
-          // Open through the attachment scope's no-follow descriptor descent, including the leaf.
-          await root.readBytes(named.value, 1, { allowTruncated: true });
-          return named.value;
+          // A file above 32 MiB lies at `large/<id>/<name>`, one that is smaller at `<id>/<name>`.
+          for (const place of [`${attachmentId}/${filename}`, `large/${attachmentId}/${filename}`]) {
+            const named = root.resolve(place);
+            if (!named.ok) continue;
+            // Open through the attachment scope's no-follow descriptor descent, including the leaf.
+            const found = await root.readBytes(named.value, 1, { allowTruncated: true }).then(
+              () => true,
+              () => false,
+            );
+            if (found) return named.value;
+          }
+          return undefined;
         } catch {
           return undefined;
         }
