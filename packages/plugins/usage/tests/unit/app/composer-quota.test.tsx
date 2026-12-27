@@ -65,6 +65,24 @@ describe('the composer quota: three rings', () => {
     expect(JSON.stringify(tree.toJSON())).not.toContain('no usage data');
   });
 
+  test('the sheet says how old the login own reading is, in the words of Logins, and nothing when unknown', () => {
+    const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+    const read = (readAt?: string) =>
+      JSON.stringify(
+        render(
+          <ComposerQuota
+            login="work"
+            now={NOW}
+            quota={{ fiveHourPercent: 3, ...(readAt === undefined ? {} : { readAt }) }}
+          />,
+        ).toJSON(),
+      );
+    expect(read(hoursAgo(3))).toContain('work · Read 3 hours ago');
+    expect(read(hoursAgo(50))).toContain('Read 2 days ago');
+    expect(read(hoursAgo(0))).not.toContain('Read');
+    expect(read(undefined)).not.toContain('Read');
+  });
+
   test('when it is free again and how old the reading is', () => {
     expect(ringFreeWords(NOW + 130 * 60_000, NOW)).toBe('free in 2 h 10 min');
     expect(ringFreeWords(NOW + 20 * 60_000, NOW)).toBe('free in 20 min');
