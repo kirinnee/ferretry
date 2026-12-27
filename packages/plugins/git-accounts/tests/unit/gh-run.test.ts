@@ -467,6 +467,16 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
       }
     });
 
+    test('a list cut short: said from above, and inside a listed repository it goes', async () => {
+      const { world, ran } = await above([row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] })]);
+      try {
+        expect(await ran(['pr', 'list'], '/w')).toContain('cut short. Listed are: acme/app as @octo-fake');
+        expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
     test('ten are named, the rest are counted', async () => {
       const { world, ran } = await above(Array.from({ length: 12 }, (_, at) => row(`r${String(at)}`)));
       try {

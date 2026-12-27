@@ -3683,11 +3683,16 @@ in one of them: same key, same `gh`, same check of every push, the same question
 
 - Only the repositories **below that folder** count, and one that another project owns does not. None below: as before.
 - They must all have **one** account. If they differ, the ferret starts, Git is given **no identity** (what Git gets is fixed at the
-  start, and Ferretry does not guess), and one sentence names the repositories and says to start the ferret in the repository's own
-  folder. `gh` is decided anew at every call, so it works inside one of them. The same when the project's list of checkouts was cut short.
-- A push over ssh to **another host** is answered as from inside a linked repository: only the account's host goes through the helper.
+  start, and Ferretry does not guess): `git push`, `git pull`, `git fetch` and `git clone` over GitHub **do not work from there**, a public
+  repository included. One sentence says so, names the repositories and says to start the ferret in the repository's own folder. `gh` is
+  decided anew at every call, so it works inside one of them. The same when the project's list of checkouts was cut short.
+- Git over ssh to **another host** is refused as from inside a linked repository: only the account's host goes through the helper. A
+  ferret above a GitHub and a GitLab repository can therefore no longer reach GitLab over ssh.
 - **Not** for a project with no linked account, nor for the home project (the owner's home folder or above): their ferrets keep the
   person's own Git setup.
+- **Not reached yet**, and answered as before: a folder with none of the project's repositories below it (a notes folder, an empty
+  project folder, a project whose repositories are only attached from elsewhere), and one whose repositories below all belong to other
+  projects. A ferret there pushes with the person's own Git setup, also into a linked repository it walks to.
 - A ferret that runs already keeps what it was given. Restart it to get the account.
 
 - **What the pane gets** (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read

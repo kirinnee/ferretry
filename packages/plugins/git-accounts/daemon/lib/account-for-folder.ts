@@ -30,6 +30,8 @@ export interface FolderConflict {
  */
 export interface FolderUnlisted {
   readonly unlisted: ProjectInfo;
+  /** Not empty when the folder is no clone itself but stands above these, one of them cut short (table line 8a). */
+  readonly below: readonly RepoBelow[];
 }
 
 /**
@@ -73,7 +75,7 @@ export async function decideAccountForFolder(
     return {
       conflict: (decided.claimants.length > 0 ? decided.claimants : [project]).flatMap(each => each?.name ?? []),
     };
-  if (account.kind === 'unlisted') return { unlisted: account.project };
+  if (account.kind === 'unlisted') return { unlisted: account.project, below: decided.below };
   if (account.kind === 'several') return { several: account.project, below: decided.below };
   if (account.kind === 'none' || project === undefined) return undefined;
   const named = decided.below.filter(each => each.repo.remote !== undefined);

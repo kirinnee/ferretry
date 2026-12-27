@@ -90,7 +90,9 @@ export class GitSshCheck {
     const { account, project, accounts } = resolved;
     const invocation = gitSshInvocation(request.argv, account.host);
     if (invocation === undefined)
-      return { refused: 'Refused: only a Git remote command on the connected account’s host is allowed.' };
+      return {
+        refused: `Refused: from this ferret, Git over ssh reaches only ${account.host}, as the connected account. A repository on another host is pushed and pulled outside this project’s ferrets: tell the person.`,
+      };
     if (invocation.command.write) {
       const refused = projectWriteRefusal(invocation.command.repository, project, account, accounts);
       if (refused !== undefined) return { refused };

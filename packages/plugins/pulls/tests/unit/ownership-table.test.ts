@@ -97,6 +97,10 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
   'beside a nested project’s repository, its own one still counts, and alone': { ok: false, why: 'no-repo' },
   'a row cut at its cap below the folder is not "all of them"': { ok: false, why: 'no-account' },
   'a project with no linked account gives its folder nothing (owner Q7)': { ok: false, why: 'no-account' },
+  'a repository nobody names yet, with a named one inside it, is not a folder above': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-new-lib' } },
+  },
   'the home project gives no plain folder its account, whatever it holds below': {
     ok: true,
     scope: { project: 'home', account: 'acc-h', repo: { provider: 'github', owner: 'o', name: 'home-code-app' } },

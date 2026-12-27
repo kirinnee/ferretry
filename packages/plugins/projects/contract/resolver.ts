@@ -33,6 +33,9 @@ import type { ProjectInfo } from './wire.ts';
  * | 8  | nobody names C (or there is no C): a project holds the folder by path (its named worktree folder, else the deepest folder or attached repository) | it (`path`) | none |
  * | 9  | nothing holds it                                                             | none (`none`)                   | none                                     |
  *
+ * What line 8a does not reach yet: a folder with none of the project's repositories below it (its notes, an EMPTY project folder), and
+ * one whose repositories below all belong to other projects. Those are line 8 or 9 and get none.
+ *
  * "None" for an account is owner Q7: the ferret pushes on the owner's own Git setup, unchecked, exactly as outside Ferretry. Only
  * lines 7 and 8a (several, or a row cut at its cap) withhold every identity: what Git gets is fixed at the start, so a ferret above
  * repositories with different accounts starts, and pushes nothing from there. Line 7 only when NO project names the repository: a known owner with no account is line 1-6 and
