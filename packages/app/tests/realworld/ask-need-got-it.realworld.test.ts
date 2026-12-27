@@ -1,5 +1,5 @@
 /**
- * "GOT IT" AS THE ANSWER, in a real browser with the real `AskNeed` and the agenda's own stylesheets (`fixtures/ask-need-scene.tsx`), in the looks
+ * "GOT IT" AS THE ANSWER, in a real browser over the app's own style entry (`fixtures/ask-need-scene.tsx`), in the looks
  * Kirin uses (Paint, dark and light) at 390 and 1280: the ONE "Got it" is plain (no brush marks, 12px corners, no inner shade), 44px high, 15px
  * words, and at 1280 it stands at the start, 160 to 240px wide; a choice and an answer that ALLOWS something are not touched.
  */
@@ -8,7 +8,7 @@ import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 const scene = visualScene({
-  entry: new URL('../../../plugins/agenda/tests/integration/app/fixtures/ask-need-scene.tsx', import.meta.url).pathname,
+  entry: new URL('../integration/fixtures/ask-need-scene.tsx', import.meta.url).pathname,
   shots: 'GOTIT',
 });
 const LOOKS = [
