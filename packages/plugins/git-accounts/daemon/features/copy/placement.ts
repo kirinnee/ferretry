@@ -194,7 +194,7 @@ export async function placementOf(
     base,
     mode: straightIn ? 'straight-in' : 'own-folder',
     facts: {
-      taken: facts.names,
+      taken: [...facts.names],
       ...(facts.more ? { takenMore: true } : {}),
       inProject: inProject.slice(0, 2000),
       ...(inProject.length > 2000 ? { inProjectMore: true } : {}),

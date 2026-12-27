@@ -430,7 +430,7 @@ export class CopyDisk {
     if (after.length === 0 && code === 0) return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
     const missing = after.filter(entry => entry.code === ' D').map(entry => entry.name);
     const other = after.filter(entry => entry.code !== ' D').map(entry => entry.name);
-    const parts = [GIT_COPY_WORDS.incomplete];
+    const parts: string[] = [GIT_COPY_WORDS.incomplete];
     if (missing.length > 0) parts.push(`Missing: ${first(missing)}.`);
     if (other.length > 0) parts.push(`Not as in the repository: ${first(other)}.`);
     if (cancelled) parts.unshift(GIT_COPY_WORDS.cancelled);
