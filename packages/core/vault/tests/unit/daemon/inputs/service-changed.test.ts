@@ -24,6 +24,25 @@ describe('the wake-up that the list of requests moved', () => {
     should(order).eql(['ask raised', 'journal written']);
   });
 
+  it('comes again when a Send does not go through, with the request waiting again in the list', async () => {
+    const w = world();
+    await w.service.raise(SESSION, SUDO_RAISE);
+    const [request] = await w.service.list(OWNER, SESSION);
+    if (request === undefined) throw new Error('no request');
+    const last = async () => (await Promise.all(w.moves)).at(-1)?.map(each => each.state);
+    // A look that is out of date: refused before anything is typed.
+    await w.service
+      .deliver(SESSION, request.id, w.send(request, { observedDigest: 'f'.repeat(64) }), OWNER)
+      .catch(() => undefined);
+    should(await last()).eql(['pending']);
+    const before = w.moves.length;
+    // The target changed under the write: nothing was typed, the request waits again.
+    w.state.typed = 'target_changed';
+    await w.service.deliver(SESSION, request.id, w.send(request), OWNER).catch(() => undefined);
+    should(w.moves.length).be.above(before);
+    should(await last()).eql(['pending']);
+  });
+
   it('comes again when a request ends, so a bar never stays for one already answered', async () => {
     const w = world();
     await w.service.raise(SESSION, SUDO_RAISE);
