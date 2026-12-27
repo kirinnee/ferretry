@@ -325,7 +325,7 @@ export class WorkController {
     }).catch((error: unknown) => withNextCommand(error, ref.id, this.deps.binary));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(
-      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})`,
+      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})${response.next === undefined ? '' : `\n${response.next}`}`,
     );
   }
 }

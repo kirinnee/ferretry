@@ -39,8 +39,8 @@ const valuesOf = (values: Readonly<Record<string, string | readonly string[]>> |
 export class OwnerAnswers {
   constructor(private readonly asks: Asks) {}
 
-  /** His words since `task` was made, on the items of this ferret and of this task, where the item names no other task or topic. */
-  async to(ferret: string, task: Task): Promise<readonly string[]> {
+  /** His words since `task` was made (or since `from`), on the items of this ferret and of this task, where the item names no other task or topic. */
+  async to(ferret: string, task: Task, from?: string): Promise<readonly string[]> {
     const pages = await Promise.all(
       [`ferret:${ferret}` as const, `task:${task.id}` as const].map(
         async scope =>
@@ -54,7 +54,7 @@ export class OwnerAnswers {
     );
     const ids = new Set(pages.flatMap(page => page.rows.map(row => row.id)));
     const found: string[] = [];
-    for (const id of ids) found.push(...(await this.wordsOn(id, task)));
+    for (const id of ids) found.push(...(await this.wordsOn(id, task, from)));
     return found;
   }
 
@@ -142,10 +142,10 @@ export class OwnerAnswers {
     ];
   }
 
-  private async wordsOn(id: Item, task: Task): Promise<readonly string[]> {
+  private async wordsOn(id: Item, task: Task, from?: string): Promise<readonly string[]> {
     const [ask, agenda] = await Promise.all([this.asks.show(id), this.asks.readAgenda?.(id)]);
     if (ask === undefined || !isAbout(task, ask.about, agenda)) return [];
-    const since = Date.parse(task.createdAt);
+    const since = Date.parse(from ?? task.createdAt);
     const his = (by: string | undefined, at: string | undefined): boolean =>
       by !== undefined && isOwner(by) && Date.parse(at ?? '') >= since;
 

@@ -7,10 +7,7 @@
  * It replaces the plan and its yes, never the look of somebody else: the task stands at work with no plan, so no round can run and the
  * review gate asks the owner at the end (`no-review-service.ts`). Pure: the messages are handed in.
  */
-import { type BoardResult, boardErr, formatTaskRef, type Task, type WorkSpec } from '../../../contract/index.ts';
-import type { Waiting } from './dependencies.ts';
-import type { Holds } from './holds.ts';
-import { stagedWork, type StageChange, type WorkRefusal } from './stage-rules.ts';
+import { formatTaskRef, type Task } from '../../../contract/index.ts';
 
 /** The quotes in a reason: what stands between double quotes, straight or curly. */
 export const quotesIn = (reason: string): readonly string[] =>
@@ -101,7 +98,10 @@ export const leaveIn = (quote: string, message: string): string | undefined => {
   return undefined;
 };
 
-const BEFORE_WORK: ReadonlySet<string> = new Set(['triage', 'discovery', 'spec']);
+export const BEFORE_WORK: ReadonlySet<string> = new Set(['triage', 'discovery', 'spec']);
+
+/** The words in the reason of a move that say "no plan". */
+export const goIn = (reason: string | null | undefined): string | undefined => quotesIn(reason ?? '').find(saysGo);
 
 /** The words a move to work claims as his leave to begin without a plan; `undefined` when it claims none, or needs none. */
 export const claimedGo = (task: Task, stage: string, reason: string | undefined): string | undefined =>
@@ -110,7 +110,7 @@ export const claimedGo = (task: Task, stage: string, reason: string | undefined)
   (task.work.kind === 'make' || task.work.kind === 'act') &&
   BEFORE_WORK.has(task.work.stage) &&
   task.work.spec?.approved === undefined
-    ? quotesIn(reason ?? '').find(saysGo)
+    ? goIn(reason)
     : undefined;
 
 /** The refusal when the words are not his. */
@@ -122,35 +122,3 @@ const MAX_LEAVE = 1_000;
 /** The line in the task's history once it has begun on his word: his sentence as he wrote it, so he sees what was taken for his leave. */
 export const leaveNote = (leave: string): string =>
   `the owner's own words, taken as his leave to begin without a plan: "${leave.slice(0, MAX_LEAVE)}"`;
-
-/** The move to work on his word: every other rule of a move into `spec` and out of it still holds (discovery, waits, holds). */
-export const startedOnHisWord = (
-  task: Task,
-  reason: string | undefined,
-  now: string,
-  waiting: readonly Waiting[],
-  holds: Holds,
-): BoardResult<StageChange, WorkRefusal> => {
-  const from = task.work.stage;
-  let at = task;
-  if (from !== 'spec') {
-    const planned = stagedWork(task, { stage: 'spec', reason }, now, waiting, holds);
-    if (!planned.ok) return boardErr(planned.error);
-    at = { ...task, work: planned.value.work };
-  }
-  const { spec: written, ...unwritten } = at.work;
-  const yes: WorkSpec = { version: 1, bytes: 0, approved: { via: 'owner', at: now, by: 'owner' } };
-  const begun = stagedWork(
-    { ...at, work: { ...unwritten, spec: yes } },
-    { stage: 'work', reason },
-    now,
-    waiting,
-    holds,
-  );
-  if (!begun.ok) return begun;
-  const { spec: _yes, ...work } = begun.value.work;
-  return {
-    ok: true,
-    value: { ...begun.value, from, work: written === undefined ? work : { ...work, spec: written } },
-  };
-};
