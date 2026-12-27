@@ -28,6 +28,8 @@ async function page(
     readonly peer?: ScriptedHost;
     readonly tunnel?: ScriptedHost;
     readonly offers?: () => Promise<Response>;
+    /** How long the relay's last ping took. */
+    readonly relayMs?: number;
   } = {},
 ) {
   const clock = { at: 1_000 };
@@ -75,6 +77,9 @@ async function page(
       return {
         now: () => clock.at,
         seen: () => screen.seen,
+        ...(options.relayMs === undefined
+          ? {}
+          : { machineRtt: { last: () => options.relayMs, record: () => undefined } }),
         webrtc: holder.script.dialer,
         introduce: () => async () => {
           offers += 1;
@@ -116,6 +121,15 @@ async function page(
   return {
     r,
     hosts,
+    /** A host that answers a ping after `ms`. */
+    answersIn: (carrier: 'tunnel' | 'webrtc', ms: number): ScriptedHost => ({
+      kind: 'carries',
+      carrier,
+      pongs: true,
+      onPing: () => {
+        clock.at += ms;
+      },
+    }),
     screen,
     chosen,
     names,
@@ -276,6 +290,26 @@ describe('Auto with a tunnel published', () => {
     expect(q.offers()).toBe(offers);
     expect(q.held(RELAY_HOST)).toBe(0);
     q.r.fx.layer.close();
+  });
+
+  test('a way that answers clearly slower than the relay is no better one: the page stays, says why, and moves to one that is not', async () => {
+    const p = await page({ tunnel: { kind: 'dead' }, peer: { kind: 'dead' }, relayMs: 200 });
+    expect(await p.ask()).toBe(200);
+    await settle();
+    p.hosts[TUNNEL_HOST] = p.answersIn('tunnel', 3_000);
+    p.hosts[PEER_HOST] = p.answersIn('webrtc', 401);
+    await p.passes(LOOK_AGAIN_MS[0]);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay']);
+    expect(p.reason()).toContain('slower than the relay');
+    expect(p.held(TUNNEL_HOST)).toBe(0);
+
+    // A little slower is no reason to stay on a relay.
+    p.hosts[PEER_HOST] = p.answersIn('webrtc', 400);
+    await p.passes(LOOK_AGAIN_MS[1] ?? 0);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    p.r.fx.layer.close();
   });
 
   test('a page on a living tunnel looks for nothing', async () => {

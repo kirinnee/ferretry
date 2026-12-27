@@ -3506,7 +3506,8 @@ one is looked for beside it, and the page moves to it when it stands. A page on 
 looks for nothing and makes no offer.
 
 1. **A look** asks the machine's tunnel when it published one, and where there is none (or it says nothing) makes one
-   WebRTC offer (§16). A way counts only once the machine itself said `ready` on it **and** answered one ping, within 5 s. No byte of
+   WebRTC offer (§16). A way counts only once the machine itself said `ready` on it **and** answered one ping, within 5 s, and
+   not when that answer took clearly longer than the relay's last one (more than 1.5 times it and 0.1 s). No byte of
    any session crosses it before that, and the relay carries everything meanwhile.
 2. **The move.** Every session opened from then on takes the better way. The page's requests open their next session there
    **first**; what is under way on the old one is answered on the old one, which ends with its last request, so nothing is
