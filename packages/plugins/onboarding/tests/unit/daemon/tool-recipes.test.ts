@@ -120,7 +120,7 @@ describe('what a person runs by hand', () => {
   });
   test('Nix gets a nix profile line and nothing is run for it', () => {
     expect(byHandOf('nix', 'tmux')).toBe(
-      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     );
     expect(commandOf('nix', 'tmux')).toBeUndefined();
   });
@@ -130,7 +130,7 @@ describe('what a person runs by hand', () => {
     expect(byHandOf('apt', 'fonts')).toBe('sudo apt-get install -y fonts-liberation');
     expect(byHandOf('dnf', 'fonts')).toBe('sudo dnf install -y liberation-fonts');
     expect(byHandOf('nix', 'fonts')).toBe(
-      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix',
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#liberation_ttf" && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix',
     );
   });
   test('every tool has a non-empty line on every manager', () => {

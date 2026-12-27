@@ -11,6 +11,8 @@
  * all give version 4: no line here may use them.
  */
 
+import { nixLine } from './package-managers.ts';
+
 /**
  * The Homebrew cask of the 5.x line, by its FULL name (tap and cask). Homebrew 7 refuses the short name (`ferretry@5`) from a tap
  * a person has not trusted ("Refusing to load cask ... from untrusted tap") and installs nothing; the full name trusts this one
@@ -40,7 +42,7 @@ export const nixFlake = (tag: string | undefined): string =>
 export const nixPackage = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined ? 'v5' : 'default';
 export const nixProfileInstall = (tag: string | undefined): string =>
-  `nix profile install ${nixFlake(tag)}${releaseVersionOfTag(tag) === undefined ? '#v5' : ''}`;
+  nixLine(`profile install ${releaseVersionOfTag(tag) === undefined ? `"${nixFlake(tag)}#v5"` : nixFlake(tag)}`);
 
 /**
  * The Quick start of `rebuild/preview` still gives version 4 lines, so a preview build links its own part of the file:
@@ -58,7 +60,7 @@ const installationUrl = (tag: string | undefined): string =>
  *
  * It is the one place that names the commit.
  */
-export const NIX_UPDATE_SCRIPT_COMMIT = '881d52c32f0e6058e6b944e0380fbf0d2c06d59f';
+export const NIX_UPDATE_SCRIPT_COMMIT = 'cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3';
 
 /** The script's address at that commit, on the repository the other lines of this file already name. */
 const nixUpdateScript = (): string =>
@@ -88,7 +90,7 @@ export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('updat
 export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
 
 /** The commit of `scripts/release/update.sh` that {@link UPDATE_LINE} runs, as {@link NIX_UPDATE_SCRIPT_COMMIT} is for the Nix script. */
-export const UPDATE_SCRIPT_COMMIT = 'e3ebe48fea3397cc1464566ab658c7ea6a73efe9';
+export const UPDATE_SCRIPT_COMMIT = 'eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7';
 
 /**
  * THE ONE LINE that updates a Ferretry 5 on Linux, whichever way it was installed: the script finds the way itself, keeps a copy of the

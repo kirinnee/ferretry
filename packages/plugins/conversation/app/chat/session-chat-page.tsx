@@ -30,9 +30,10 @@ import {
   useAppHook,
   useReferenceProofs,
   useLiveActivity,
+  usePageCovered,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
-import { cn } from '@ferretry/app/ui';
+import { cn, useEnterPause } from '@ferretry/app/ui';
 import {
   FERRETS_FILE_OPEN_HOOK,
   FERRETS_PLUGIN,
@@ -318,6 +319,10 @@ export function SessionChatPage({
   // follows again even if they had scrolled up to re-read while composing.
   const [pinSignal, setPinSignal] = useState(0);
   const askId = ask?.id;
+  // Under an overlay (an agenda item over this chat) the chat's own box goes on living, but out of reach: no focus, no Tab, no shortcut.
+  // Never taken out of the tree, which would end its call and drop its uploads. What runs in it is shown over the item (usePageStripPlace).
+  const covered = usePageCovered();
+  const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
   const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
   // The chip on the box says a message is about the item; taken off, the next message is plain chat, and the chip is back after it.
@@ -580,7 +585,13 @@ export function SessionChatPage({
           </div>
         </div>
       )}
-      <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
+      <div
+        className="fy-chat-input"
+        data-safe-bottom=""
+        data-session-input=""
+        inert={covered}
+        onKeyDownCapture={pauseEnter}
+      >
         <div className="fy-chat-input__column">
           {/* Where a dialog that could not load says so (the fork form): a row in the flow, so it covers no control. */}
           <LazyNoticeHost ferret={ferretId} />
@@ -685,7 +696,6 @@ export function SessionChatPage({
                   {...(askId === undefined ? {} : { draftSlot: askId })}
                   {...(forForm
                     ? {
-                        allowEmptySend: true,
                         // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
                         onFormSend: answerForm,
                         ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
@@ -696,9 +706,11 @@ export function SessionChatPage({
                   // Said in the shut box itself, so nothing moves when the first read answers.
                   {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
                   {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
-                  // Under an item the box says whom the reply goes to (version 4: "Reply to Nova…").
+                  // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
                   {...(askId !== undefined && !undecided && !shutUnderAsk
-                    ? { placeholder: `Reply to ${agentName}…` }
+                    ? aboutAsk
+                      ? { placeholder: 'Answer this item', answering: ask?.topic ?? 'this item' }
+                      : { placeholder: `Reply to ${agentName}…` }
                     : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}

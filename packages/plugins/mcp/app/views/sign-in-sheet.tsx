@@ -184,6 +184,7 @@ export function McpSignInSheet({
       setPasteOpen(false);
       setRefusal(null);
       setFlow(next);
+      setLinkOpened(false);
       setPhase('waiting');
     } catch (error) {
       if (!live.current) return;
@@ -348,7 +349,6 @@ export function McpSignInSheet({
                   tool={issuer}
                   words={`Open the sign-in page at ${issuer}.`}
                   url={flow.authorizeUrl}
-                  expired={phase === 'expired'}
                   opened={linkOpened}
                   onOpened={() => setLinkOpened(true)}
                   renew={async () => undefined}

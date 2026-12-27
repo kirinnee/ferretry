@@ -18,6 +18,7 @@ import {
   type ResolvedSurfaceReference,
   referenceHref,
   referenceIdentity,
+  referenceTitle,
   remarkReferences,
   resolveReference,
   revalidateReference,
@@ -57,6 +58,7 @@ describe('parseReferenceToken', () => {
     ['&F12', { kind: 'task', id: 'F12' }],
     ['&f12', { kind: 'task', id: 'F12' }],
     ['^A3', { kind: 'attention', id: 'A3' }],
+    ['#T12', { kind: 'topic', id: 'A12' }],
     ['/office-ops', { kind: 'skill', name: 'office-ops' }],
     ['$office-ops', { kind: 'skill', name: 'office-ops' }],
   ];
@@ -322,6 +324,7 @@ describe('referenceHref and parseReferenceHref', () => {
     { kind: 'file', path: 'src/api.ts', line: 12, endLine: 20 },
     { kind: 'task', id: 'F12' },
     { kind: 'attention', id: 'A3' as AgendaId },
+    { kind: 'topic', id: 'A12' as AgendaId },
     { kind: 'skill', name: 'summary' },
   ];
 
@@ -1078,5 +1081,54 @@ describe('the composer-facing half of the grammar', () => {
       should(parseReferenceToken('&f12')).deepEqual({ kind: 'task', id: 'F12' });
       should(parseReferenceToken('$Summary')).be.null();
     });
+  });
+});
+
+describe('a topic, #T12', () => {
+  const found = (text: string) => findReferences(text).map(each => [each.raw, each.reference]);
+
+  test('should be found in prose, and its number is the one it is kept under', () => {
+    should(found('See #T12, (#T3) and ^A12.')).deepEqual([
+      ['#T12', { kind: 'topic', id: 'A12' }],
+      ['#T3', { kind: 'topic', id: 'A3' }],
+      ['^A12', { kind: 'attention', id: 'A12' }],
+    ]);
+  });
+
+  test('should not be read into a heading, a GitHub number, a colour, small letters, a bare T12 or a word', () => {
+    for (const text of [
+      '# T12',
+      '#12',
+      '#F12',
+      '#t12',
+      '#T0',
+      '#T012',
+      '#T',
+      'T12',
+      'x#T12',
+      '#T12x',
+      '\\#T12',
+      '#Tab1',
+    ])
+      should(found(text)).deepEqual([]);
+  });
+
+  test('should be proved by a topic alone: an item’s proof says nothing for it', () => {
+    const topic = { kind: 'topic', id: 'A12' as AgendaId } as const;
+    should(resolveReference(topic, { attention: () => true })).be.null();
+    should(resolveReference(topic, { topic: () => false })).be.null();
+    should(resolveReference(topic, { topic: id => id === 'A12' })).deepEqual(topic);
+    should(revalidateReference(topic, { topic: () => true })).deepEqual(topic);
+    should(revalidateReference(topic, {})).be.null();
+  });
+
+  test('should be written, named and told apart as a topic', () => {
+    const topic = { kind: 'topic', id: 'A12' as AgendaId } as const;
+    should(formatReference(topic)).equal('#T12');
+    should(referenceTitle(topic)).equal('Open topic #T12');
+    should(referenceIdentity(topic)).equal('topic:A12');
+    should(() => formatReference({ kind: 'topic', id: 'A0' as AgendaId })).throw(TypeError);
+    should(() => referenceHref({ kind: 'topic', id: 'A0' as AgendaId })).throw(TypeError);
+    should(parseReferenceHref('#fy-reference?kind=topic&id=A0')).be.null();
   });
 });

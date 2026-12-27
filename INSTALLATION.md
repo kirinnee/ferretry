@@ -29,9 +29,11 @@ fy setup
 nix profile (macOS or Linux):
 
 ```bash
-nix profile install github:kirinnee/ferretry
+nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry
 fy setup
 ```
+
+These lines name the two features they need, so they also work on a Nix where they are switched off.
 
 Home Manager or nix-darwin: add the flake input and the package to your configuration (pass `inputs`
 to Home Manager through `extraSpecialArgs` if you have not already), then rebuild:
@@ -119,13 +121,13 @@ Use the full name, as above: Homebrew refuses the short name from a tap you have
 The default flake package installs both executables:
 
 ```bash
-nix profile install github:kirinnee/ferretry
+nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry
 ```
 
 Running straight from an ephemeral shell is also supported:
 
 ```bash
-nix shell github:kirinnee/ferretry
+nix --extra-experimental-features "nix-command flakes" shell github:kirinnee/ferretry
 ```
 
 A `nix shell` leaves the executables in the Nix store with nothing holding them, and a user service
@@ -372,10 +374,10 @@ The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. 
 Not tried: a small ARM computer of a person, and the Mac (`aarch64-darwin`): both are defined, not tried, until somebody has seen them work.
 
 ```bash
-nix profile install github:kirinnee/ferretry/rebuild/preview#v5
+nix --extra-experimental-features "nix-command flakes" profile install "github:kirinnee/ferretry/rebuild/preview#v5"
 ```
 
-- Nix needs its `nix-command` and `flakes` features switched on for this line to work.
+- The line names the two Nix features it needs (`nix-command` and `flakes`), so it works on a Nix where they are switched off.
 - Use the branch `rebuild/preview`, not `rebuild/5.0-after`: the live app is built from this branch, a few minutes after each move of it, and
   the app refuses a daemon whose plugin contracts differ, so a daemon built from any other commit may not be able to talk to it.
 

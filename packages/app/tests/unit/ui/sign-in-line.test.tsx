@@ -52,7 +52,9 @@ function stage(options: { refuseWindow?: boolean; refuseCopy?: boolean; renewTo?
 
 const named = (container: HTMLElement, label: string): HTMLElement =>
   must(
-    [...container.querySelectorAll('button, a[data-sign-in-open]')].find(button => button.textContent?.includes(label)),
+    [...container.querySelectorAll<HTMLElement>('button, a[data-sign-in-open]')].find(button =>
+      button.textContent?.includes(label),
+    ),
     `the button ${label}`,
   );
 

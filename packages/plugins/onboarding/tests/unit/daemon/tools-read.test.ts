@@ -55,7 +55,7 @@ describe('readTools: the password field', () => {
     const nix = await read({ platform: 'linux', commands: { nix: '/x' }, privilege: 'asks' });
     expect(nix.view.password).toBeUndefined();
     expect(row(nix.view, 'tmux')?.get).toEqual({
-      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     });
   });
 });
@@ -102,7 +102,7 @@ describe('readTools', () => {
     expect(asked).toEqual([]);
     expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
     expect(view.tools.find(entry => entry.id === 'tmux')?.get).toEqual({
-      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     });
     expect(view.prelude).toEqual([]);
   });
@@ -189,7 +189,7 @@ describe('readTools', () => {
     expect(mac.view.tools.some(entry => entry.id === 'x11' || entry.id === 'fonts')).toBe(false);
     expect(mac.asked).toEqual([]);
     expect(row(mac.view, 'tmux')?.get).toEqual({
-      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     });
     const bare = await read({ platform: 'linux' });
     const line = row(bare.view, 'tmux')?.get;

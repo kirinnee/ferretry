@@ -14,8 +14,11 @@ const BY_REASON: Readonly<Record<string, string>> = {
 export const closedWord = (ask: {
   readonly state: string;
   readonly type?: string | undefined;
+  readonly told?: true | undefined;
   readonly closeReason?: string | undefined;
 }): string => {
+  // It only told, so there was nothing to acknowledge.
+  if (ask.state === 'answered' && ask.told === true) return 'Seen';
   if (ask.state === 'answered') return ask.type === 'notice' ? 'Acknowledged' : 'Answered';
   if (ask.closeReason !== undefined) return BY_REASON[ask.closeReason] ?? 'Closed';
   // Dismissed with no reason read yet (a row, before the full item): plain Closed, true in every case.

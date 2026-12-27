@@ -33,6 +33,9 @@ import {
   type YAMLSeq,
 } from 'yaml';
 
+/** Apart from the readers below, which never ask it: only `fy` does, for a document a ferret wrote. */
+export { lostWordsIn } from './lost-words.ts';
+
 /**
  * A text as a YAML key or plain value, quoted when it would not read back as the same string (`001`, `0x10`, `1e5`, `true`, `null`):
  * the library decides, never a list of ours.

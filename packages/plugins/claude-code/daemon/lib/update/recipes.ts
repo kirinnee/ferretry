@@ -8,7 +8,7 @@
  * this plugin needs no other. The contract and its reasons are `docs/updating.md` › "Updating Claude Code
  * and Codex".
  */
-import { nixInstallLine } from '@ferretry/std';
+import { NIX_FEATURE_ARGS, nixUnfreeInstallLine, shellWord } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type HarnessInstallMethod,
@@ -282,11 +282,16 @@ type UpdateProgram = 'npm' | 'pnpm' | 'bun' | 'volta' | 'brew' | 'nix' | 'harnes
 export interface UpdateCommand {
   readonly program: UpdateProgram;
   readonly args: readonly string[];
+  /** Variables added to the child's environment for this one command (Claude Code is unfree in nixpkgs). */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** A command as a person types it. */
 export function commandLine(command: UpdateCommand): string {
-  return [command.program === 'harness' ? 'claude' : command.program, ...command.args].join(' ');
+  const assigned = Object.entries(command.env ?? {}).map(([name, value]) => `${name}=${value}`);
+  return [...assigned, command.program === 'harness' ? 'claude' : command.program, ...command.args.map(shellWord)].join(
+    ' ',
+  );
 }
 
 /** What updating takes for one install method. */
@@ -393,9 +398,15 @@ export function updateRecipe(method: HarnessInstallMethod, target: string | unde
     case 'nix-profile':
       return {
         kind: 'self',
-        run: [{ program: 'nix', args: ['profile', 'upgrade', '--refresh', method.element] }],
+        run: [
+          {
+            program: 'nix',
+            args: [...NIX_FEATURE_ARGS, 'profile', 'upgrade', '--impure', '--refresh', method.element],
+            env: { NIXPKGS_ALLOW_UNFREE: '1' },
+          },
+        ],
         pinsVersion: false,
-        rollback: () => [{ program: 'nix', args: ['profile', 'rollback'] }],
+        rollback: () => [{ program: 'nix', args: [...NIX_FEATURE_ARGS, 'profile', 'rollback'] }],
       };
     case 'native-installer':
       return {
@@ -416,7 +427,7 @@ export function updateRecipe(method: HarnessInstallMethod, target: string | unde
       return {
         kind: 'manual',
         explanation: `${CLAUDE_CODE_LABEL} here runs from a temporary nix shell store path, which never updates and which garbage collection can delete. Install it into your nix profile, and every later update is one click.`,
-        steps: [{ command: nixInstallLine(CLAUDE_CODE_PACKAGES.nixpkgs) }],
+        steps: [{ command: nixUnfreeInstallLine(CLAUDE_CODE_PACKAGES.nixpkgs) }],
       };
     case 'standalone':
       return {

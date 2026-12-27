@@ -428,6 +428,12 @@ describe('tabs', () => {
     expect(root.querySelector('[data-topic-tab="garden"]')).not.toBeNull();
   });
 
+  it('marks the tab of a topic’s page with the topic’s mark, and no other tab', async () => {
+    const { root } = await draw(withTabs(TABS));
+    const marked = [...root.querySelectorAll('[role="tab"]')].filter(tab => tab.querySelector('[data-topic-mark]'));
+    expect(marked.map(tab => tab.getAttribute('data-item-tab'))).toEqual(['plants']);
+  });
+
   it('gives each topic tab its own key: a pick made inside one page is not carried to the next', async () => {
     const Counter = ({ id }: { readonly id: string }) => {
       const [picked, setPicked] = useState(false);

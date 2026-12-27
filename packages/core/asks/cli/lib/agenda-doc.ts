@@ -12,8 +12,10 @@ import {
   MAX_OBJECT_FILE_BYTES,
   agendaChanges,
   changesText,
+  requireTopicId,
+  topicReference,
 } from '@ferretry/core-asks/contract/v2';
-import { documentYaml, readConfigText } from '@ferretry/std/yaml';
+import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 
 const ChangeReadSchema = z.object({
@@ -81,7 +83,7 @@ export class AgendaDocController {
   }
 
   async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
-    const document = await this.#document(file, `${this.agendaVerb} new --file <path | ->`);
+    const document = withTopicId(await this.#document(file, `${this.agendaVerb} new --file <path | ->`));
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different agenda>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
@@ -99,7 +101,7 @@ export class AgendaDocController {
     };
     this.io.success(
       yaml
-        ? documentYaml({ etag: read.etag, agenda: read.agenda as Record<string, unknown> }, [
+        ? documentYaml({ etag: read.etag, agenda: withTopicWord(read.agenda as object) }, [
             `${id} as one document: edit it, then \`fy ${this.agendaVerb} put ${id} --file <this file>\`.`,
             'An agenda is written whole. Keep the rounds already answered as they are; rewrite the last in place, or add one after a reply.',
           ])
@@ -108,7 +110,7 @@ export class AgendaDocController {
   }
 
   async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
-    const document = await this.#document(file, `${this.agendaVerb} put ${id} --file <path | ->`);
+    const document = withTopicId(await this.#document(file, `${this.agendaVerb} put ${id} --file <path | ->`));
     needsEtag(document, this.agendaVerb, id);
     const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
     const body =
@@ -171,7 +173,7 @@ export class AgendaDocController {
 
   /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
   async addItem(file: string | undefined, distinct = false, reason?: string): Promise<void> {
-    const document = await this.#document(file, 'agenda add --file <path | ->');
+    const document = withTopicId(await this.#document(file, 'agenda add --file <path | ->'));
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different question>"');
     if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
@@ -180,13 +182,13 @@ export class AgendaDocController {
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
     const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
-    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${made.topic}` : '';
+    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
   async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
-    const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    const document = withTopicId(await this.#document(file, `agenda put ${id} --file <path | ->`));
     needsEtag(document, 'agenda', id);
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
@@ -229,7 +231,7 @@ export class AgendaDocController {
     if (read?.page === undefined) return false;
     const item = itemOfRead({ id, topic: read.topic, agenda: read.agenda, page: read.page });
     this.io.success(
-      documentYaml({ etag: read.etag, ...(item as Record<string, unknown>) }, [
+      documentYaml({ etag: read.etag, ...withTopicWord(item) }, [
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
         `Say every part every time. A part that is not useful this time: write ${NOT_NEEDED}. The first sentence of need is always in view: keep it under 45 characters.`,
         ...ticksComment(read.page),
@@ -270,6 +272,8 @@ export class AgendaDocController {
       throw new Error(
         `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
       );
+    const lost = lostWordsIn(written);
+    if (lost !== undefined) throw new Error(`${path}, ${lost}`);
     return read.read.value;
   }
 
@@ -299,6 +303,23 @@ export class AgendaDocController {
     this.io.success(result.changed === true ? `${id} written (${result.etag ?? ''})` : `${id}: no change`);
   }
 }
+
+/** `topic: T12` (or `"#T12"`) of a file, or of its `agenda:`, as the id the topic is kept under. */
+function withTopicId(document: unknown): unknown {
+  if (document === null || typeof document !== 'object' || Array.isArray(document)) return document;
+  const held = document as Record<string, unknown>;
+  return {
+    ...held,
+    ...(typeof held.topic === 'string' ? { topic: requireTopicId(held.topic) } : {}),
+    ...(typeof held.agenda === 'object' ? { agenda: withTopicId(held.agenda) } : {}),
+  };
+}
+
+/** A document as its file is printed: its topic as a file names it (`T12`), so `put` takes the file back. */
+const withTopicWord = (document: object): Record<string, unknown> => {
+  const held = document as Record<string, unknown>;
+  return typeof held.topic === 'string' ? { ...held, topic: topicReference(held.topic).slice(1) } : held;
+};
 
 /** A rewrite stands on the version it was read at: a file made by hand has none, so the refusal names the way that works, in one line to run. */
 function needsEtag(document: unknown, verb: 'agenda' | AgendaVerbWords, id: string): void {

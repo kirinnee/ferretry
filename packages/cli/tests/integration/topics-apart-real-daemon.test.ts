@@ -26,6 +26,8 @@ const file = async (name: string, text: string): Promise<string> => {
   return path;
 };
 const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
+/** A topic as a command and a file name it: `T12` of `#T12`. */
+const topicOf = (out: string): string => /#(T[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
 
 const ITEM = (extra: string) => `type: got-it
 ${extra}title: "Where to park the car"
@@ -56,7 +58,7 @@ describe('topics on', () => {
       ),
     ]);
     expect([t.code, t.err]).toEqual([0, '']);
-    const topic = idOf(t.out);
+    const topic = topicOf(t.out);
     const added = await daemon.fy('ta-lead', [
       'agenda',
       'add',
@@ -97,8 +99,8 @@ describe('topics off', () => {
     for (const args of [
       ['topic', 'ls'],
       ['topic', 'new', '--file', made],
-      ['topic', 'items', 'A1'],
-      ['topic', 'show', 'A1'],
+      ['topic', 'items', 'T1'],
+      ['topic', 'show', 'T1'],
     ]) {
       const ran = await daemon.fy('tb-lead', args);
       expect(ran.code, args.join(' ')).not.toBe(0);

@@ -15,6 +15,7 @@ import { CloseManyAsk } from './close-many-ask.tsx';
 import { CHAT_TAB, type NewTabChoice, nextTab, type PhoneTab, phoneChipId, tabNote } from './ferret-workspace-model.ts';
 import { InstanceTabGrid } from './instance-tab-grid.tsx';
 import { PanelGlyph, statusOf, statusWord, TabLeading, TabStatus } from './tab-glyphs.tsx';
+import { usePageCovered } from './overlay-layers.tsx';
 import { type CloseScope, closeTargets, splitForQuestion } from './tab-close-plan.ts';
 import { type OpenedBy, useSwallowLiftClick, useTabMenuGesture } from './tab-menu-gesture.ts';
 import { arrowScrollBy, scrollEdges, wheelScrollDelta } from './tab-row-scroll.ts';
@@ -78,6 +79,8 @@ export function SideTabRow({
   orientation = 'horizontal',
 }: SideTabRowProps) {
   const vertical = orientation === 'vertical';
+  // An item lies over the chat: what is in sight is not the chat, so its tab is not lit until the item closes.
+  const covered = usePageCovered();
   const chips = useRef(new Map<string, HTMLButtonElement>());
   const pills = useRef(new Map<string, HTMLDivElement>());
   const row = useRef<HTMLDivElement | null>(null);
@@ -353,7 +356,7 @@ export function SideTabRow({
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={tab.key === active}
+                    aria-selected={tab.key === active && !(covered && tab.key === CHAT_TAB)}
                     id={phoneChipId(rowId, tab.key)}
                     data-phone-chip={tab.key}
                     className={`kt-tab select-none [-webkit-touch-callout:none] ${vertical ? 'min-w-0 flex-1 justify-start' : 'max-w-[14rem] shrink-0'} ${tab.key === active && closable ? '!rounded-r-none' : ''}`}

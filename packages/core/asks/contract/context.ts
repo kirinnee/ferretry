@@ -109,6 +109,21 @@ export interface TopicsLiveSource {
   readonly live: true;
 }
 
+/**
+ * Whether agenda mode is on for ONE ferret, asked of the Agenda plugin at each raise of a ferret. Off: that ferret's new item is refused and
+ * it says it in its chat. While no one answers (the plugin is off) nothing is refused.
+ */
+export interface AgendaModesSource {
+  on(ferret: string): Promise<boolean>;
+}
+
+export const AgendaModes = defineHook('agenda.modes', {
+  mode: 'provide',
+  key: z.literal('agenda'),
+  value: z.custom<AgendaModesSource>(),
+  takers: ['agenda'],
+});
+
 export const TopicsLive = defineHook('topics.live', {
   mode: 'provide',
   key: z.literal('topics'),

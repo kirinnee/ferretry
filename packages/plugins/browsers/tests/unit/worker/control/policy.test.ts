@@ -122,7 +122,7 @@ describe('browser control policy', () => {
     should(chromeInstallCommand('linux', has('pacman'))).equal('sudo pacman -S --noconfirm chromium');
     should(chromeInstallCommand('linux', has('zypper'))).equal('sudo zypper install -y chromium');
     should(chromeInstallCommand('linux', has('nix'))).equal(
-      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#chromium',
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#chromium"',
     );
     should(chromeInstallCommand('linux', has())).be.undefined();
   });
@@ -401,7 +401,7 @@ describe('browser control policy', () => {
     should(xvfbInstallCommand(has('pacman'))).equal('sudo pacman -S --noconfirm xorg-server-xvfb');
     should(xvfbInstallCommand(has('zypper'))).equal('sudo zypper install -y xvfb-run');
     should(xvfbInstallCommand(has('nix'))).equal(
-      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#xvfb',
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#xvfb"',
     );
     should(xvfbInstallCommand(has())).be.undefined();
     should(xvfbMissingMessage(has('apt-get'))).equal(

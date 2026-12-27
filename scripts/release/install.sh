@@ -61,7 +61,7 @@ package_line() {
     if command -v brew >/dev/null 2>&1; then
       echo "brew install $1"
     elif command -v nix >/dev/null 2>&1; then
-      echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+      echo "nix --extra-experimental-features \"nix-command flakes\" profile install \"nixpkgs#$1\""
     else
       echo "brew install $1   (Homebrew itself is at https://brew.sh)"
     fi
@@ -80,7 +80,7 @@ package_line() {
   elif command -v brew >/dev/null 2>&1; then
     echo "brew install $1"
   elif command -v nix >/dev/null 2>&1; then
-    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install \"nixpkgs#$1\""
   else
     echo "install $1 with your package manager"
   fi
@@ -251,7 +251,7 @@ has_nix() {
 # work behind its configuration's back); package_line itself keeps its order, pinned to packages/std/src/package-managers.ts.
 tool_line() {
   if has_nix; then
-    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install \"nixpkgs#$1\""
   else
     package_line "$1"
   fi
@@ -1024,6 +1024,29 @@ same_programs() {
   [ "${same_count}" -ge 2 ]
 }
 
+# An updater from before Dec 26, 2026 puts the programs that ran beside its copy of the data (<copy>.programs), runs this installer and
+# deletes them when all ended well: no way back from that one update. So they get a second name here, which takes no room, and the next
+# run of update.sh, back or not, gives them the good one. Newer updaters keep them themselves and say so (FY_UPDATE_KEEPS_PROGRAMS).
+# Whatever fails here, the install goes on.
+keep_old_programs() {
+  if [ "${FY_UPDATE_KEEPS_PROGRAMS:-0}" = 1 ] || [ "${VERSION}" != "${PREVIEW_TAG}" ] || [ "${os}" != linux ]; then return 0; fi
+  case "${RELEASES_URL}" in file://*) ;; *) return 0 ;; esac
+  keep_home="$(readlink -f "${fy_home}")" || return 0
+  old_programs=""
+  for candidate in "${keep_home}"-before-[0-9]*[0-9].programs; do old_programs="${candidate}"; done
+  if [ -L "${old_programs}" ] || [ ! -f "${old_programs}/fy" ] || [ ! -f "${old_programs%.programs}/home.json" ]; then return 0; fi
+  # The ones that are replaced now, and not the new ones once more, after a run that did not end well.
+  if ! cmp -s "${old_programs}/${DAEMON}" "${BIN_DIR}/${DAEMON}" || same_programs "${contents}"; then return 0; fi
+  kept="${old_programs}.kept"
+  [ ! -e "${kept}" ] || return 0
+  rm -rf "${kept}.part"
+  if cp -al "${old_programs}" "${kept}.part" 2>/dev/null || { rm -rf "${kept}.part" && cp -a "${old_programs}" "${kept}.part"; }; then
+    mv "${kept}.part" "${kept}"
+  else
+    rm -rf "${kept}.part"
+  fi
+}
+
 # Whether the user service runs the daemon file $1 as it stands on disk now, starts by itself after the next login, and the daemon
 # answers. Linux only: a process whose file was replaced after it started reads "(deleted)" there. Anywhere else, and on any doubt, no:
 # the service is then installed again.
@@ -1208,6 +1231,7 @@ main() {
     return 0
   fi
 
+  keep_old_programs || true
   echo "📦 installing to ${BIN_DIR} ..."
   # A cut-short `fy update` leaves its record (.update-transaction.json) and staged (.new) and backup (.previous) files in this
   # folder. A whole new set makes that plan void: left here, the next `fy update` would refuse for ever ("staged ... is gone") or

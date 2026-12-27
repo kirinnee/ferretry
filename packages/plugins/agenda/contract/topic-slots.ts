@@ -49,6 +49,8 @@ export interface ItemTopicPageSlotProps {
   readonly tabs: readonly PageTab[];
   /** What the words are remembered by (folds, the place in them). */
   readonly docKey: string;
+  /** The ferret that leads the topic: beside its chat the whole topic opens. The topic itself is the slot's `subject`. */
+  readonly lead?: string | undefined;
 }
 
 const fields = (props: unknown): Record<string, unknown> | undefined =>

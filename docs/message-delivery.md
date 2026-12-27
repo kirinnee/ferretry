@@ -248,8 +248,10 @@ interrupt, which go at once.
   and each member is crossed off only after its notice was sent. A crash after the fate, or mid-loop, leaves
   the row owing exactly the members not yet crossed off; the next look — the boot walk included — pays them
   under the existing per-member key `send-failed:<recipient>:<sendId>`, so a notice sent but not yet crossed
-  off is attempted again and lands once. A notice that throws stays owed. A send later proven `delivered`
-  drops its debt, and a final row owing nothing stays quiet.
+  off is attempted again and lands once. A notice that throws stays owed. A final row owing nothing stays quiet.
+- **A sender told "could not confirm" is told when the message did arrive** — a send proven `delivered` after such a
+  fate drops the failure debt and owes the correction in the same line (`send-arrived:<recipient>:<sendId>`). It goes only
+  to a sender whose own ledger or queue holds the failure notice of that send, and never to one that has ended.
 - **A debt that could not be paid schedules its own retry** — a look that leaves any notice unsent (the notifier
   threw, or the crossing-off would not write) schedules another look for that session after 60 s, then 2×, 4× …
   the wait before it, at most 6 in a row; the earlier of that and the sends' own next look wins, since one look
@@ -503,6 +505,14 @@ the hold ceiling still ends a read that never finishes. A step that stops at its
 `source-truncated`, and that is paging: the next step reads on from there, so a window read to its end saw
 every record. Counting it as blind meant no send to a transcript longer than one step could ever be proven
 absent — an 11 MB conversation's sends all read "transcript unreadable".
+
+**Each send is judged by its own time.** A harness may return only the newest part of a long conversation (Claude: 8 MiB).
+The reading then says from when on it is whole (`readableFrom`), and a send accepted after that is judged as in a full read;
+only an older one is unprovable. One old send still watched never makes a newer one "unreadable".
+
+**Held is asked before "could not confirm".** When the transcript cannot prove a send absent, a running harness that still
+holds it (its own queue record, its screen, or the busy turn it was typed behind) means WAIT, until the hold ceiling. A
+dialog on the screen, a transcript that was never proven, and an ended ferret are said at once, as before.
 
 The incident: one `fy send` to a mid-turn Claude ferret was not recognised as held, so at each deadline
 (15 s, 30 s, 60 s) the tracker called it absent and typed it again — **four copies in one queue**, and
@@ -1224,3 +1234,20 @@ its receipt and never reaches the outbox, so it never flushes a reply queued sin
   the row to `native-file` and queues the pointer (it used to be withheld for ever above 1,000 characters).
 - **Rows older than the two-hour ceiling are not re-examined.** A row stuck before this fix stays stuck
   until a person cancels it — which is what Cancel and Clear stuck messages are for.
+
+## A note that goes with the next message
+
+A switch pressed for a running ferret must reach it, and it is not worth one of its turns. So the Agenda may leave a **note** (`{ kind: 'agenda',
+delivery: 'with-next' }`): it is written to the send ledger as a passive receipt (as the Warden's notice to a lead is), typed by nobody, and stands
+under the next message to that ferret in the same delivery, whoever sends it.
+
+- `From Ferretry, not from the owner: Agenda is OFF for you. …`: one line under the words. The row keeps the sender's own words in `message` and the
+  note in `passiveBlock`, so it is never recorded as theirs; the app takes it off the bubble (`withoutCarriedNotes`, one place for both ends).
+- **Only the known sentences** (`AGENDA_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+  same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
+- It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
+- Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped
+  ferret too (it starts nobody), or a note from before the stop would be the newest.
+- A message that starts with `/` or `!` is a command the harness reads itself: it carries nothing, and the note goes on waiting.
+- A delivery that was withdrawn or never landed did not tell it: the note stands under the next one.
+- A build from before this rule types a waiting note once under the Warden's heading. Nothing else of the row is new.

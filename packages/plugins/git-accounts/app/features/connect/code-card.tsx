@@ -35,7 +35,8 @@ type CopyState = 'idle' | 'copied' | 'failed';
 export function CodeCard({ flow, slow, needsStepUp, onConfirmStepUp, onCancel, now = Date.now }: CodeCardProps) {
   const left = remainingMs(flow.expiresAt, useSecondClock(now));
   const [copy, setCopy] = useState<CopyState>('idle');
-  const [opened, setOpened] = useState(false);
+  // Opened belongs to THIS code: a new flow (a new code) starts unopened.
+  const [openedFor, setOpenedFor] = useState<string | undefined>(undefined);
   const link = safeVerificationUri(flow.verificationUri);
   const write = browserClipboardWriter();
 
@@ -94,8 +95,8 @@ export function CodeCard({ flow, slow, needsStepUp, onConfirmStepUp, onCancel, n
           tool="GitHub"
           words="Open github.com/login/device, then type the code above."
           url={link}
-          opened={opened}
-          onOpened={() => setOpened(true)}
+          opened={openedFor === flow.userCode}
+          onOpened={() => setOpenedFor(flow.userCode)}
           renew={async () => link}
         />
       )}

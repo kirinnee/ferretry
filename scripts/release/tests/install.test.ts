@@ -371,6 +371,60 @@ describe('install.sh preflight', () => {
   });
 });
 
+describe('run by an updater that deletes the programs from before when all ended well', () => {
+  const COPY = '.ferretry-before-20260102-030405';
+  /** What such an updater has made when it runs the installer: the copy of the data, and beside it the programs that are installed. */
+  const beside =
+    (made: { readonly data?: boolean; readonly fyd?: string } = {}) =>
+    (home: string): void => {
+      mkdirSync(join(home, `${COPY}.programs`), { recursive: true });
+      mkdirSync(join(home, COPY));
+      if (made.data !== false) writeFileSync(join(home, COPY, 'home.json'), '{}');
+      for (const name of ['fy', 'fyd'])
+        writeFileSync(
+          join(home, `${COPY}.programs`, name),
+          (name === 'fyd' ? made.fyd : undefined) ?? readFileSync(join(home, '.local/bin', name), 'utf8'),
+        );
+    };
+  const update = async (over: Parameters<typeof run>[0] = {}) => {
+    const result = await run({
+      releases: [['v5-preview', true]],
+      already: 'older',
+      prepareHome: beside(),
+      ...over,
+      env: { CHANNEL: 'preview', ...over.env },
+    });
+    expect(result.code).toBe(0);
+    return { ...result, kept: join(result.home, `${COPY}.programs.kept`) };
+  };
+
+  test('they get a second name before anything is replaced', async () => {
+    const { kept, binDir } = await update();
+    expect(readFileSync(join(kept, 'fyd'), 'utf8')).toContain('exit 9');
+    expect(readFileSync(join(kept, 'fy'), 'utf8')).toContain('exit 9');
+    expect(readFileSync(join(binDir, 'fyd'), 'utf8')).not.toContain('exit 9');
+  });
+
+  test('nothing is kept: the updater keeps them itself, there is no copy of the data, or they are not the ones replaced now', async () => {
+    for (const over of [
+      { env: { FY_UPDATE_KEEPS_PROGRAMS: '1' } },
+      { prepareHome: beside({ data: false }) },
+      { prepareHome: beside({ fyd: 'another build' }) },
+      { already: 'same' as const },
+    ])
+      expect(existsSync((await update(over)).kept)).toBe(false);
+  });
+
+  test('a disk that knows no second name gets a real copy; one that cannot copy either still gets its install', async () => {
+    const cp = Bun.which('cp') ?? '/bin/cp';
+    const { kept } = await update({ stubs: { cp: `[ "$1" != -al ] || exit 1; exec '${cp}' "$@"` } });
+    expect(readFileSync(join(kept, 'fyd'), 'utf8')).toContain('exit 9');
+    const none = await update({ stubs: { cp: 'exit 1' } });
+    expect([existsSync(none.kept), existsSync(`${none.kept}.part`)]).toEqual([false, false]);
+    expect(readFileSync(join(none.binDir, 'fyd'), 'utf8')).not.toContain('exit 9');
+  });
+});
+
 describe('install.sh channel and version', () => {
   test('CHANNEL=preview installs the rolling v5-preview build, says it is unsigned and prints its commit', async () => {
     const result = await run({
@@ -1642,7 +1696,7 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
       env: NIX,
     });
     expect(result.out).toContain(
-      'ℹ️  Still missing: tmux, git, Google Chrome. Ferrets need at least:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      'ℹ️  Still missing: tmux, git, Google Chrome. Ferrets need at least:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     );
     expect(result.out).not.toContain('apt');
     expect(result.out).not.toContain('The setup in the app');
@@ -1661,14 +1715,14 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
     // No manager to install with: the stop prints the line, and on a Nix computer it is the Nix line.
     const stopped = await runUpdate({ stubs: { tmux: null }, env: NIX });
     expect(stopped.err).toContain(
-      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     );
     const hint = await runUpdate({
       stubs: { tmux: null, ...manager('apt-get') },
       env: { ...NIX, FY_INSTALL_SKIP_PREFLIGHT: '1' },
     });
     expect(hint.out).toContain(
-      'To get it:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      'To get it:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     );
     expect(hint.out).not.toContain('sudo apt install tmux');
   });
@@ -1680,7 +1734,7 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
     const result = await runUpdate({ stubs: { tmux: null, ...APT_AND_SUDO }, env: NIX, answers: 'y\n' });
     expect(result.code).toBe(1);
     expect(result.err).toContain(
-      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     );
     expect(result.out + result.err).not.toContain('now?');
     expect(result.out + result.err).not.toContain('apt');
@@ -1694,7 +1748,7 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
     });
     expect(result.code).toBe(1);
     expect(result.err).toContain(
-      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
     );
     expect(result.out + result.err).not.toContain('apt');
     expect(result.calls).toEqual([]);
@@ -1703,7 +1757,7 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
   test('Nix + apt there, curl missing: the Nix line for curl', async () => {
     const result = await runUpdate({ stubs: { curl: null, ...APT_AND_SUDO }, env: NIX });
     expect(result.err).toContain(
-      'Install curl:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#curl',
+      'Install curl:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#curl"',
     );
     expect(result.out + result.err).not.toContain('apt');
     expect(result.calls).toEqual([]);

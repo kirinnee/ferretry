@@ -395,7 +395,7 @@ describe('the words of each page', () => {
       const [installer, nix] = trouble?.ways ?? [];
       // The copy comes before the line that makes none, and before the upgrade.
       expect(installer?.note).toStartWith('This makes no copy of your data. To keep one, first run fy daemon stop');
-      expect(nix?.note.indexOf('copy the folder')).toBeLessThan(nix?.note.indexOf('nix profile upgrade') ?? -1);
+      expect(nix?.note.indexOf('copy the folder')).toBeLessThan(nix?.note.indexOf('profile upgrade') ?? -1);
     }
   });
 
