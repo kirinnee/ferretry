@@ -66,6 +66,19 @@ describe('Added by you', () => {
     expect(reading).not.toContain('Added by you');
   });
 
+  test('a waiting plugin with no ask known says Waiting for your yes once, not twice', async () => {
+    const { client } = clientOf();
+    mounted = await mount(
+      createElement(AddedGroup, {
+        view: view([facts('draft', { state: 'pending-approval' })]),
+        asks: new Map(),
+        client,
+        rowSlot: none,
+      }),
+    );
+    expect(mounted.container.textContent?.match(/Waiting for your yes/gu)).toHaveLength(1);
+  });
+
   test('lists each added plugin by name with its state in words, and no switch', () => {
     const { client } = clientOf();
     const markup = renderToStaticMarkup(
@@ -111,6 +124,7 @@ describe('Added by you', () => {
     );
     const waiting = must(mounted.container.querySelector('[data-added-pending]'), 'the waiting line');
     expect(waiting.textContent).toContain('A12');
+    expect(mounted.container.textContent?.match(/Waiting for your yes/gu)).toHaveLength(1);
     expect(
       [...mounted.container.querySelectorAll('button')].some(button => /approve|yes/iu.test(button.textContent ?? '')),
     ).toBe(false);
@@ -186,6 +200,20 @@ describe('Added by you', () => {
     expect(mounted.container.textContent).toContain('Removed');
   });
 
+  test('a refused Logs press says why and changes nothing', async () => {
+    const { client } = clientOf({ 'GET /v1/plugins/added/:id/logs': new Error('this device may not read logs') });
+    mounted = await mount(
+      createElement(AddedGroup, { view: view([facts('hello')]), asks: new Map(), client, rowSlot: none }),
+    );
+    await press(mounted.container, 'Details');
+    await press(mounted.container, 'Logs');
+    expect(must(mounted.container.querySelector('[role="alert"]'), 'the problem').textContent).toBe(
+      'this device may not read logs',
+    );
+    expect(mounted.container.querySelector('[data-added-logs]')).toBeNull();
+    expect(mounted.container.querySelector('[data-added-plugin="hello"]')).not.toBeNull();
+  });
+
   test('a refused Remove says why and the plugin stays', async () => {
     const { client } = clientOf({ 'DELETE /v1/plugins/added/:id': new Error('the passkey was not given') });
     mounted = await mount(
@@ -218,6 +246,12 @@ describe('the notice at the top of the Plugins page', () => {
 
   test('a parked plugin is said at the top too, never only inside its details', () => {
     expect(draw(view([facts('crashy', { state: 'parked' })]))).toContain('Parked: crashy');
+  });
+
+  test('an old list and a parked plugin can both be true at once: both are said', () => {
+    const markup = draw(view([facts('crashy', { state: 'parked' })], { why: 'the machine did not answer' }));
+    expect(markup).toContain('Showing the last list this app read (the machine did not answer).');
+    expect(markup).toContain('Parked: crashy');
   });
 
   test('a fine list says nothing', () => {

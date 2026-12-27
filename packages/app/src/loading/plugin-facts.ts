@@ -85,7 +85,7 @@ export function factsOf(plugin: LoadedPlugin): PluginFacts {
 /** What the loader read of `daemon`'s list: `unread` before the first read, and without a shell (a bare test) too. */
 export function usePluginFacts(daemon: string): PluginFactsView {
   const hub = useOptionalShell()?.runtime.loading;
-  useSyncExternalStore(hub?.subscribe ?? NEVER, hub?.version ?? ZERO);
+  useSyncExternalStore(hub?.subscribe ?? NEVER, hub?.version ?? ZERO, hub?.version ?? ZERO);
   const snapshot = hub?.loaderOf(daemon)?.snapshot;
   if (snapshot === undefined) return { status: 'unread', plugins: [] };
   return {

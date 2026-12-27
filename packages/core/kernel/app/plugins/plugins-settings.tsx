@@ -235,7 +235,7 @@ export function PluginsSettingsView({
         // The parts that cannot be turned off have no switch to draw, not a dead one: a group of their own, folded.
         <details className="min-w-0" data-plugins-always-on="">
           <summary className="flex min-h-[44px] cursor-pointer items-center px-1 text-ui font-semibold text-fg">
-            Always on
+            Show the parts that are always on
           </summary>
           <SettingGroup label="Always on">
             {core.map(row => (

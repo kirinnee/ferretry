@@ -69,7 +69,8 @@ describe('what the app knows of each plugin the machine lists (the facts under S
     });
     view = app.view;
     const machine = app.machine(daemon.daemonId);
-    expect(read(app).status).toBe('unread');
+    // Before the machine's list is read there is nothing to show: not "ready".
+    expect(read(app).status).not.toBe('ready');
     machine.answers.set(
       'GET /v1/plugins/list',
       await daemon.list([

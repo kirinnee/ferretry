@@ -13,20 +13,24 @@ export function ListNotice({ view }: { readonly view: PluginFactsView }) {
         This machine&rsquo;s plugin list was not trusted, so nothing it serves runs here: {view.why}.
       </p>
     );
-  if (view.status === 'ready' && view.why !== undefined)
-    return (
-      <p className="m-0 px-1 text-cell text-muted" data-plugins-old-list="" role="status">
-        Showing the last list this app read ({view.why}).
-      </p>
-    );
-  const parked = view.plugins.filter(plugin => plugin.state === 'parked');
-  if (view.status === 'ready' && parked.length > 0)
-    return (
-      <p className="m-0 px-1 text-cell text-muted" data-plugins-parked="" role="status">
-        Parked: {parked.map(plugin => plugin.id).join(', ')}.
-      </p>
-    );
-  return null;
+  // An old list and a parked plugin can both be true at once: each is said.
+  const parked = view.status === 'ready' ? view.plugins.filter(plugin => plugin.state === 'parked') : [];
+  const old = view.status === 'ready' && view.why !== undefined;
+  if (!old && parked.length === 0) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {old ? (
+        <p className="m-0 px-1 text-cell text-muted" data-plugins-old-list="" role="status">
+          Showing the last list this app read ({view.why}).
+        </p>
+      ) : null}
+      {parked.length === 0 ? null : (
+        <p className="m-0 px-1 text-cell text-muted" data-plugins-parked="" role="status">
+          Parked: {parked.map(plugin => plugin.id).join(', ')}.
+        </p>
+      )}
+    </div>
+  );
 }
 
 export const ListNoticePanel: AppComponent<PanelProps> = function ListNoticePanel() {
