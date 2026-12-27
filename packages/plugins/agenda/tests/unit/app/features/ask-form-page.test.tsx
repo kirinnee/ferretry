@@ -303,7 +303,7 @@ describe('answering a form in the app', () => {
       expect(texts[1]).toContain('Yes');
     });
 
-    it('a NEW ROUND shows what was half typed for the round before, and Remove takes it away', async () => {
+    it('a NEW ROUND with the same questions holds what was half answered for the round before, marked, and no box quotes it', async () => {
       const table = setup();
       let root = await open(table);
       await pick(root, 'region', 'EU');
@@ -313,18 +313,15 @@ describe('answering a form in the app', () => {
       next.agenda.rounds = [next.agenda.rounds[0], next.agenda.rounds[0]] as never;
       table.world.daemon.agendas.A9 = next;
       root = await open(table);
-      const earlier = root.querySelector('[data-earlier-words]');
-      expect(earlier?.textContent).toContain('You had typed for an earlier question:');
-      expect(earlier?.textContent).toContain('Which region?');
-      expect(earlier?.textContent).toContain('EU');
-      expect(root.querySelector('[data-form-count]')?.textContent).toContain('0 of 5 answered');
-      await click(root, '[data-earlier-words] [data-left-remove]');
-      await spin();
-      // The words are gone from the page; the one line left is the way back (until the page is closed).
-      expect(root.querySelector('[data-earlier-round]')).toBeNull();
-      expect(root.querySelector('[data-left-undo]')).not.toBeNull();
+      expect(root.textContent).not.toContain('You had typed for');
+      expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 5 answered');
+      expect(field(root, 'region').querySelector('[data-from-before]')?.textContent).toBe('from before');
+      // Touched now: it is his answer of this round.
+      await pick(root, 'region', 'US');
+      expect(root.querySelector('[data-from-before]')).toBeNull();
       root = await reload(table);
-      expect(root.querySelector('[data-earlier-words]')).toBeNull();
+      expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 5 answered');
+      expect(root.querySelector('[data-from-before]')).toBeNull();
     });
   });
 

@@ -153,6 +153,7 @@ export class AgendaAnswers {
         ? await agendaCall(client, MACHINE_AGENDA_ACT, { body, headers, signal })
         : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
     } catch (failure) {
+      if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
       throw await inWords(client, request.route === 'round' ? id : undefined, failure);
     }
   }
@@ -241,6 +242,22 @@ export class AgendaAnswers {
     }
   }
 }
+
+/** The words for a computer that takes a form's fields but not the words beside them: an app is often newer than a computer. */
+export const TOO_OLD =
+  'Nothing was sent: this computer needs an update before it takes words together with a form. Your fields and your words are still here.';
+
+/** Whether the machine refused the SHAPE of an answer that carries what only a newer one knows. */
+const tooOld = (body: unknown, failure: unknown): boolean => {
+  const reply = (body as { readonly reply?: AgendaRoundReply } | null)?.reply;
+  return (
+    failure instanceof DaemonResponseError &&
+    failure.status === 400 &&
+    failure.code === 'invalid_request' &&
+    ((reply?.type === 'form' && (reply.text !== undefined || reply.fromBefore !== undefined)) ||
+      (reply?.type === 'got-it' && reply.text !== undefined))
+  );
+};
 
 /** A refused reply in words of the owner's: who answered it first, or that it was rewritten. Every other failure as it came. */
 const inWords = async (client: AgendaCall, round: string | undefined, failure: unknown): Promise<unknown> => {

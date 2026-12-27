@@ -1121,29 +1121,31 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     await spin();
   };
   const WORDS = 'The first week was long, and the third day was the best one.';
+  /** A reworded question keeps his words in its own field (Kirin, 2026-12-26: "why do we need to quote that?"), and says they are from before. */
+  const inField = (root: ParentNode) => ({
+    words: root.querySelector<HTMLTextAreaElement>('[data-section="story"] textarea')?.value,
+    marked: root.querySelector('[data-section="story"] [data-from-before]') !== null,
+    quoted: root.querySelector('[data-item-wrote]') !== null,
+  });
+  const STAYS = { words: WORDS, marked: true, quoted: false };
 
-  it('a changed BODY: the text is shown under its question, not counted, with Copy', async () => {
+  it('a changed BODY: the text stays in its field, marked, counted, and nothing says it is gone', async () => {
     const owner = {};
     const { root } = await draw(story('How was the first week?', 'Tell it.'), { owner });
     await write(root, WORDS);
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
     await rerender(parts(story('How was the first week?', 'Tell it in a few lines.'), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
-    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
-    expect(root.querySelector('[data-item-wrote] button')?.textContent).toBe('Copy');
-    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
-    // His words stand below, so the sentence says they are kept (and not that they are gone).
-    expect(text(root, '[data-item-questions-changed]')).toContain('What you wrote is kept below');
-    expect(text(root, '[data-item-questions-changed]')).not.toContain('gone');
+    expect(inField(root)).toEqual(STAYS);
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    expect(root.querySelector('[data-item-questions-changed]')).toBeNull();
   });
 
-  it('a changed TITLE (a typo fixed): the text is kept, and the question is named', async () => {
+  it('a changed TITLE (a typo fixed): the text stays in its field, marked', async () => {
     const owner = {};
     const { root } = await draw(story('How was the first wek?', 'Tell it.'), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it.'), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
-    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
+    expect(inField(root)).toEqual(STAYS);
   });
 
   it('after another tab and back, the text is still there', async () => {
@@ -1152,11 +1154,10 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     const { root } = await draw(story('How was the first week?', 'Tell it.', tabs), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it again.', tabs), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(root)).toEqual(STAYS);
     await click(root, '[data-item-tab="notes"]');
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
     await click(root, '[data-item-tab=":now"]');
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(root)).toEqual(STAYS);
   });
 
   it('a question taken out: the text is shown at the end with the old title', async () => {
@@ -1176,7 +1177,7 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     flushKept();
     await mounted?.unmount();
     const again = await draw(story('How was the first week?', 'Tell it differently.'), { owner: {} });
-    expect(text(again.root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(again.root)).toEqual(STAYS);
   });
 });
 

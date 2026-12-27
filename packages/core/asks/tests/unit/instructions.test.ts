@@ -20,7 +20,8 @@ describe('the Asks instructions', () => {
     ).toEqual([
       ['asks', 'chat.md', { role: 'lead', withoutPlugin: 'agenda' }],
       ['writing', 'writing.md', { role: 'lead' }],
-      ['notify', 'notify.md', { role: 'lead', withoutPlugin: 'agenda' }],
+      ['notify', 'notify.md', { role: 'lead', background: false, withoutPlugin: 'agenda' }],
+      ['background', 'background.md', { role: 'lead', background: true }],
     ]);
   });
 

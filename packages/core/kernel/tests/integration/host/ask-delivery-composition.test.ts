@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { AsksPortV2 } from '../../../../asks/contract/v2/index.ts';
-import { Harnesses, Runners, StartDecide } from '../../../../ferrets/contract/index.ts';
+import { DAEMON_ORIGIN, FerretsPort, Harnesses, Runners, StartDecide } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
@@ -108,7 +108,7 @@ const open = async (options: { readonly conversation?: boolean } = {}) => {
 };
 
 describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board', () => {
-  test('a sub-ferret’s add is a 403 naming its lead’s callsign, and creates no item', async () => {
+  test('a sub-ferret’s add is a 403 naming its lead’s callsign, creates no item, and reaches the lead once as its own message', async () => {
     const w = await open();
     const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
     const child = await w.start({ folder: '/work/lead', parent: lead.id, prompt: 'Help the lead.' });
@@ -121,12 +121,89 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
 
     expect(refused.status).toBe(403);
     expect(refused.body).toContain('You are a sub-ferret');
-    expect(refused.body).toContain(`fy send ${lead.address}`);
+    expect(refused.body).toContain(`hands your words on to your lead ${lead.address}`);
+    // Tried again under another id, and a notice: the lead reads the first once, and the notice.
+    for (const body of [ASK, { ...ASK, notice: true, subject: 'The pond leaks', title: undefined, ask: undefined }])
+      await w.h.request('POST', `/v1/ferrets/${child.id}/agenda`, {
+        body,
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      });
+    w.as('owner');
+    // What waits for the lead, or was typed: words of several lines reach the pane as a file to read, so the mailbox is read, not the pane.
+    const read = async () => {
+      const at = `/v1/ferrets/${lead.id}`;
+      const { messages } = (await w.h.request('GET', `${at}/queue`)).json<{
+        messages: { text: string; sender: string; from?: string; by?: { kind: string } }[];
+      }>();
+      return messages.filter(message => message.text.includes('before the owner'));
+    };
+    let handed = await read();
+    for (let i = 0; i < 100 && !handed.some(message => message.text.includes('The pond leaks')); i += 1) {
+      await w.h.runJob('asks-drain');
+      await w.h.settle();
+      await Bun.sleep(20);
+      handed = await read();
+    }
+    const text = handed.map(message => message.text).join('\n');
+    expect(text.split('I tried to put this item before the owner').length - 1).toBe(1);
+    expect(text.split('I tried to put this notice before the owner').length - 1).toBe(1);
+    // Never the owner's: the mailbox names the sub-ferret as who sent it.
+    expect(handed.map(({ sender, from, by }) => [sender, from, by?.kind])).toEqual(
+      handed.map(() => ['agent', child.id, 'ferret']),
+    );
+    expect(text).toContain('Ship it?');
     const listed = await w.h.request('GET', `/v1/ferrets/${child.id}/agenda`);
     expect(listed.json<{ items: unknown[] }>().items).toHaveLength(0);
     expect((await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ items: unknown[] }>().items).toHaveLength(
       0,
     );
+  });
+
+  test('a sub-ferret whose lead has ended is told to say it in its own result, and nothing is typed anywhere', async () => {
+    const w = await open();
+    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
+    const child = await w.start({ folder: '/work/lead', parent: lead.id, prompt: 'Help the lead.' });
+    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/stop`, { body: {} })).status).toBeLessThan(300);
+    await w.h.settle();
+    w.as(child.id);
+    const refused = await w.h.request('POST', `/v1/ferrets/${child.id}/agenda`, {
+      body: ASK,
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toContain(`your lead ${lead.address} has ended`);
+    await w.h.runJob('asks-drain');
+    await w.h.settle();
+    expect(w.runner.deliveries.filter(({ delivery }) => delivery.text.includes('before the owner'))).toEqual([]);
+  });
+
+  test('`auto` alone refuses nobody: the owner’s ferret from the page’s defaults may ask, a job of the daemon may not', async () => {
+    const w = await open();
+    const own = await w.start({ folder: '/work/lead', prompt: 'Lead the work.', mode: 'auto' });
+    const job = await w.h
+      .provided(FerretsPort, 'board')
+      .start(
+        { folder: '/work/lead', prompt: 'Sweep.', by: 'owner', role: 'lead', options: { mode: 'auto' } } as never,
+        DAEMON_ORIGIN,
+      );
+    if (!job.ok) throw new Error('the job did not start');
+    await w.h.settle();
+    const raise = async (id: string) => {
+      w.as(id);
+      return await w.h.request('POST', `/v1/ferrets/${id}/agenda`, {
+        body: ASK,
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      });
+    };
+    expect((await raise(own.id)).status).toBe(200);
+    const refused = await raise(job.value);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain('You work in the background');
+    w.as('owner');
+    const open_ = async (id: string) =>
+      (await w.h.request('GET', `/v1/ferrets/${id}/agenda`)).json<{ items: { subject: string }[] }>().items;
+    expect((await open_(own.id)).map(({ subject }) => subject)).toEqual(['Release unblock']);
+    expect(await open_(job.value)).toEqual([]);
   });
 
   test('a lead’s add is accepted and carries the card Board says it focuses on', async () => {
