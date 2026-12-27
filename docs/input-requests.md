@@ -2306,17 +2306,38 @@ Browsers **reads the tab, drives it and decides whether it worked**; it holds no
 (`RecoveryPage`: its guard, its page lifetime and its document check, so a read of a page that changed under it fails instead of
 being believed):
 
-| The page is at                                                                                | The drive                                                                                                                                                                      |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| a username, password, login (both) or code step the reader is sure of                         | `run.step(...)` with the boxes the reader proved; the Vault types and submits. Then it waits up to 20 seconds for the page to change. The same step again: `step` again.       |
-| "is it you", a consent screen, a box it cannot tell, an app access, a phone number            | the owner's: `run.person(...)` and the tab is handed over as `browser_ask_owner` does; when it comes back the page is read again. Nothing is pressed or typed.                 |
-| a provider's "approve on your phone" view                                                     | `run.person({ kind: 'phone', number })` with the number the push reader found (1 to 3 digits). The sign-in's own card shows it; **no separate phone card is raised** in a run. |
-| an account chooser, an error, "Continue with ...", "Stay signed in?"                          | the ferret's: after the page settles, `run.yours(...)` gives the tab back, only once no typed secret stands in it. The next readable step takes it again.                      |
-| a frame from another site on the page, an address a value may not go to, a page it can't read | nothing is typed; the run ends (`stopped` before a value, `unclear` after).                                                                                                    |
+| The page is at                                                                     | The drive                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a username, password, login (both) or code step the reader is sure of              | `run.step(...)` with the boxes the reader proved; the Vault types and submits. Then it waits up to 20 seconds for the page to change. The same step again: `step` again.       |
+| "is it you", a consent screen, a box it cannot tell, an app access, a phone number | the owner's: `run.person(...)` and the tab is handed over as `browser_ask_owner` does; when it comes back the page is read again. Nothing is pressed or typed.                 |
+| a provider's "approve on your phone" view                                          | `run.person({ kind: 'phone', number })` with the number the push reader found (1 to 3 digits). The sign-in's own card shows it; **no separate phone card is raised** in a run. |
+| an account chooser, an error, "Continue with ...", "Stay signed in?"               | the ferret's: after the page settles, `run.yours(...)` gives the tab back, only once no typed secret stands in it. The next readable step takes it again.                      |
+| an address a value may not go to, a page it can't read                             | nothing is typed; the run ends (`stopped` before a value, `unclear` after).                                                                                                    |
 
 What the ferret is told when it has the tab back: "This page needs a press. If it asks to stay signed in or to trust this browser,
 choose No or Not now unless the owner said otherwise. Then wait again with `input_wait`." If the Vault says `closed` twice (a typed
 secret may still stand there) the run ends `unclear`.
+
+**What counts as a step** is the reader's boxes, judged by the drive: a passkey link beside the boxes ("Sign in with a passkey") does not turn a
+confident step into a verification (`boxesStep`; the saved-account recovery keeps its own reading); an email box counts as a sign-in only with
+evidence of one (a sign-in button, a password form, a chooser or a sign-in address), else the page is just the site (a newsletter box); a
+lone code box only on a sign-in address or when it follows a step the drive typed, through presses and a person's step but not through a page
+of the site. A **frame from another site** (a captcha, a tag manager) does not stop a run: the reader looks at the boxes of the main frame and
+the Vault compares the frame of the very box before it types. The same step in the **same document** counts as asked again only after 6
+quiet seconds (the page may still be working); a new document counts at once, once it stood still.
+
+**A person's step may take minutes**, and the page may move meanwhile: while `run.step` waits the drive reads the page every 2 seconds, and a
+page that settled on something else (two looks) takes the place of the waiting call (`moved`: read again, no refusal).
+
+**The ferret is never held up.** The tab it is given back ends the run at once at its first act that is no press (`unclear`, or `stopped` before a
+value), and after 3 minutes; the sentence ends "If you are signed in already, go on with your work; this ends by itself." A phone page is asked of
+the push reader before it is given to the ferret or to the owner, and counts with or without the number it shows. The machine's own window has
+no ferret: a page that needs a press after a value is the owner's there, as a person's step.
+
+**The drive reads through its own act runner** (`sign-in-reader.ts`), not `kernel.act`: the kernel stamps what runs outside a call as the
+ferret's, and the Vault's lock refuses the ferret on the tab from the first typed value. The drive's runner allows a `read` and refuses every other
+op, so "it presses and types nothing" is true by construction. A person's live view of the page asks no act runner for its frames, for the
+same reason.
 
 ### The five facts of "it worked"
 
@@ -2325,14 +2346,16 @@ The drive ends a run `worked` **only with all five**, and one missing is `unclea
 1. The Vault typed and submitted the last step.
 2. A new document or a new address after it (a single-page site that only changes its address counts; a page that changes in place does not).
 3. Two looks, 2 seconds apart, with no sign-in step, no account chooser, no verification, no password form and not a sign-in address (`loginAddress`).
-4. The tab is on the origin the run began for, or, when the sign-in lives on another site than the page that opened it (a provider), back on the origin that opened it. Another subdomain or port is another origin.
-5. Nobody but the Vault acted on the tab since the **last typed value**. A press or a person's step **before** it is fine. The owner taking the tab over and finishing by hand is not (no Save question).
+4. The tab is on the address the run began for, the one the tab came from (a provider's sign-in), or another page of **the same site** (`daemon/tools/same-site.ts`: `https` only, http only on this machine; the same last two parts of the name, three where the ending has two parts such as `co.uk`; a numeric address, `localhost` or a name without a dot only the very same address; where strangers live side by side (`pages.dev`, `github.io`, `vercel.app` and the like) the part before the ending is the name; another port is another site). When it is not the address it began for, the end says where it landed (`landed`).
+5. Nobody but the Vault acted on the tab since the **last typed value**. A press or a person's step **before** it is fine. The owner taking the tab over and finishing by hand is not (no Save question). A ferret's act counts from its **start**, also when it fails (a failed act may have moved the page), and while one is still running the landing waits; one the hold refused touched nothing and is taken back. A page the ferret opened on another site is its own work, not this tab's.
 
 One exception is allowed after the last value: a ferret that **only pressed buttons** (`click`, nothing else: no key, fill, navigation,
-script, upload or second tab of its own) on this run's own addresses, as told ("Stay signed in?" → Not now). The two looks then count
-from its last press, and the end carries what it pressed (`pressed`): the button's own words as the page says them (a claim, so cut to
-40 characters and shown as plain text), or "a button" when it has none. A value asked for again after such a press, or any other act,
-is `unclear`, never `worked`.
+script, upload or second tab of its own) on this run's own addresses, as told ("Stay signed in?" → Not now; "Text me a code" before the code). The two looks then count
+from its last press, and the end carries what it pressed (`pressed`): the button's own words as the page says them (found from the selector it
+pressed in what the drive read before; a claim, so cut to 40 characters and shown as plain text), or "a button" when it has none. A press between the
+password and a code stays named when the code works; a password box asked for again after such a press, or any other act, is `unclear`, never `worked`.
+A person's step the machine ASKED for (`run.person`, the tab handed over and given back) is fine too: the looks start from the hand-back, and a
+password box after it is the site asking again, so not certain.
 
 **The limit.** "It worked" is what the **browser saw**, never what the ferret said. A false page that takes any password and then
 shows a quiet page on the same address looks the same, so a Save question can be shown for it. The save is bound to its exact address,
@@ -2353,7 +2376,7 @@ Both ends in the same drive; **the ferret never decides that a page is a sign-in
    the ferret gave (`fresh-url.ts`: a URL keeps its path, `https` only; a bare host opens its front page) and runs the drive there. The
    answer is `waiting` on the one request. A page with no sign-in step is `stopped`, with one sentence that asks for the address of the
    login page itself. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
-   in this window: it ends `stopped` (before a value) or `unclear`.
+   in this window: before a value it ends `stopped`; after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is kept.
 
 While a run holds a tab, a ferret's call on it is refused at once with "The owner is signing in on this tab (…); it is closed to you until
 the sign-in ends", from the first typed value until the end. The profile's sign-in turn (`beginSignIn`) is taken as for a recovery; if it
