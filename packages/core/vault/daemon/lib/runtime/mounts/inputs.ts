@@ -16,7 +16,7 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import type { z } from 'zod';
-import type { InputShot } from '../../../../contract/index.ts';
+import { type InputShot, SignInSaveBodySchema } from '../../../../contract/index.ts';
 import { InputRequestError } from '../../inputs/errors.ts';
 import type { InputCaller } from '../../inputs/ports.ts';
 import type { InputRequestService } from '../../inputs/service.ts';
@@ -219,7 +219,7 @@ export function inputRequestRoutes(service: InputRequestService) {
             call,
             target === 'secrets' ? 'save secrets into the secret store' : 'allow a paste into the secret store',
           )
-        : target === 'page'
+        : target === 'page' || target === 'sign-in'
           ? refusedPageInput(call)
           : undefined;
       if (refused !== undefined) return refused;
@@ -231,6 +231,17 @@ export function inputRequestRoutes(service: InputRequestService) {
       if (accounts !== undefined) return accounts;
       const result = await service.deliver(ferretOf(call), requestOf(call), body, caller).catch(answered);
       if (intoStore || body.save !== undefined) spentSecretWrite(call);
+      return jsonResponse(result);
+    },
+    // The owner's answer to a sign-in's Save question: keeping a typed value in Accounts needs `secrets.configure`, as the
+    // deliver's `save` does; "not now" keeps nothing and needs no more than the card.
+    'POST /v1/ferrets/:ferretId/input-requests/:requestId/save': async call => {
+      const caller = ownerOf(call);
+      const body = await parseBody(call, SignInSaveBodySchema);
+      const refused = body.choice === 'save' ? refusedSecretWrite(call, 'save a sign-in to Accounts') : undefined;
+      if (refused !== undefined) return refused;
+      const result = await service.saveSignIn(ferretOf(call), requestOf(call), body, caller).catch(answered);
+      if (body.choice === 'save') spentSecretWrite(call);
       return jsonResponse(result);
     },
     'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel': async call => {

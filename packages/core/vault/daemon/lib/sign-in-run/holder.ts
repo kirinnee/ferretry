@@ -4,6 +4,8 @@ import {
   SIGN_IN_APP_CODE_SECONDS,
   SIGN_IN_HOLD_SECONDS,
   isSignInOrigin,
+  LOGIN_PASSWORD_MIN_LENGTH,
+  LOGIN_USERNAME_MAX_LENGTH,
   type CodeSource,
 } from '../../../contract/index.ts';
 import type { EphemeralValues } from '../inputs/ephemeral-values.ts';
@@ -271,11 +273,19 @@ export class SignInHolder {
     return !this.#ended && slot !== undefined && !slot.used && slot.text !== '' && !this.#codeIsOld(role, slot);
   }
 
-  /** Whether a password was typed and could still be saved. */
+  /**
+   * Whether a password was typed and could still be saved, by the rules every save holds to: a password of at least the
+   * minimum length (so it can be masked safely) and a typed username that is one line of a sane length. Anything less is
+   * never offered, and nothing of it is kept.
+   */
   canKeep(): boolean {
     this.#expire();
     const slot = this.#slots.get('password');
-    return !this.#ended && slot !== undefined && slot.used && slot.text !== '';
+    if (this.#ended || slot === undefined || !slot.used || slot.text === '') return false;
+    if ([...slot.text].length < LOGIN_PASSWORD_MIN_LENGTH) return false;
+    const name = this.#slots.get('username');
+    if (name === undefined || !name.used || name.text === '') return true;
+    return name.text.trim() !== '' && name.text.length <= LOGIN_USERNAME_MAX_LENGTH && !/\p{Cc}/u.test(name.text);
   }
 
   /** Whether the holder is over (dropped, kept or timed out). */

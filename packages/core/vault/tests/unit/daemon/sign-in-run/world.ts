@@ -21,17 +21,21 @@ export const flush = async (): Promise<void> => {
   for (let tick = 0; tick < 30; tick += 1) await Promise.resolve();
 };
 
-export function pageFacts(roles: readonly ('username' | 'password' | 'code')[], pageId = 'page-1'): PageFacts {
+export function pageFacts(
+  roles: readonly ('username' | 'password' | 'code')[],
+  pageId = 'page-1',
+  origin = ORIGIN,
+): PageFacts {
   return {
     kind: 'page',
     pageId,
     pageLifetime: 'life-1',
-    origin: ORIGIN,
+    origin,
     secure: true,
     navigationId: 'nav-1',
     fields: roles.map((role, index) => ({
       fieldId: role,
-      frameOrigin: ORIGIN,
+      frameOrigin: origin,
       frameId: 'frame-1',
       backendNodeId: index + 1,
       field:
@@ -46,9 +50,9 @@ export function pageFacts(roles: readonly ('username' | 'password' | 'code')[], 
   };
 }
 
-export const step = (kind: 'username' | 'password' | 'login' | 'code'): SignInPageStep => ({
+export const step = (kind: 'username' | 'password' | 'login' | 'code', origin = ORIGIN): SignInPageStep => ({
   kind,
-  origin: ORIGIN,
+  origin,
   fields: (kind === 'login' ? (['username', 'password'] as const) : ([kind] as const)).map(role => ({
     role,
     selector: `#${role}`,
@@ -58,7 +62,12 @@ export const step = (kind: 'username' | 'password' | 'login' | 'code'): SignInPa
 export const ASK = { page: 'page-1', start: ORIGIN, first: step('login') };
 
 export function build(
-  options: { logins?: boolean; signIns?: readonly unknown[]; scripts?: { running?: boolean } } = {},
+  options: {
+    logins?: boolean;
+    signIns?: readonly unknown[];
+    accounts?: readonly unknown[];
+    scripts?: { running?: boolean };
+  } = {},
 ) {
   const clock = { ms: Date.parse('2026-12-27T10:00:00.000Z') };
   const values = new EphemeralValues({ now: () => clock.ms });
@@ -72,6 +81,8 @@ export function build(
   const events: unknown[] = [];
   const audits: unknown[] = [];
   const closed: string[] = [];
+  /** What the saved logins were asked to keep: the id, label, host, the fields and the mode. Test-only: a real store is never this open. */
+  const saves: { id: string; label: string; match: string | undefined; fields: unknown; mode: unknown }[] = [];
   let card = 1;
   let id = 1;
   const deps: InputRequestServiceDependencies = {
@@ -123,14 +134,16 @@ export function build(
       ? {}
       : {
           logins: {
-            listing: async () => ({ accounts: [], signIns: options.signIns ?? [] }),
+            listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
+            save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) =>
+              void saves.push({ id, label, match, fields, mode }),
           } as unknown as NonNullable<InputRequestServiceDependencies['logins']>,
         }),
     scripts: { scriptedOrigins: () => ({ hosts: new Map<string, number>(), ...options.scripts }) },
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
-  return { service, holds, world, typed, tells, events, audits, closed, clock, values };
+  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves };
 }
 
 export type Built = ReturnType<typeof build>;

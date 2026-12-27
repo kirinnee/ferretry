@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { LOGIN_PASSWORD_MIN_LENGTH, LoginEntryError } from '../../../../daemon/lib/inputs/borrowed.ts';
 import { identityOf } from '../../../../daemon/lib/inputs/login-observer.ts';
+import { NEVER_SAVED_SENTENCE } from '../../../../daemon/lib/inputs/save-refusals.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import { account, page, pageField, grant, SESSION, SIGN_IN, site, terminal } from './grant-fixtures.ts';
 import { AGENT, OWNER, PAGE_LOGIN, PASSWORD, ruleLine, refusal, SUDO_RAISE, USERNAME, world } from './world.ts';
@@ -686,23 +687,26 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
     should(once.message).containEql('a one-time code is not saved');
   });
 
-  it('should keep a username sent beside the password on a card that types no username', async () => {
+  it('should refuse to keep a sudo password from a card, say so in a fixed sentence and type nothing', async () => {
     const w = world({ facts: terminal() });
     await w.service.raise(SESSION, SUDO_RAISE);
     const request = await w.pending();
 
-    const result = await w.service.deliver(
-      SESSION,
-      request.id,
-      w.send(request, {
-        padded: padInputValue('a-long-enough-password'),
-        save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box', username: 'kirin' },
-      }),
-      OWNER,
+    const error = await refusal(
+      w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, {
+          padded: padInputValue('a-long-enough-password'),
+          save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box', username: 'kirin' },
+        }),
+        OWNER,
+      ),
     );
 
-    should(result.saved).match({ entry: 'SUDO_KIRIN_BOX', ok: true });
-    should((w.saves[0] as unknown[])[3]).match({ username: 'kirin', password: 'a-long-enough-password' });
+    should(error.message).equal(NEVER_SAVED_SENTENCE);
+    should(w.saves).eql([]);
+    should(w.writes).eql([]);
   });
 
   it('should update the account the card offers to update when the owner chose Update', async () => {

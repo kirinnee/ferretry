@@ -91,6 +91,7 @@ function build() {
     typeResult: 'typed' as TypeResult,
     clearResult: 'moved' as ClearOutcome,
     typeGate: undefined as Promise<void> | undefined,
+    typeThrows: false,
     scriptedFrom: undefined as number | undefined,
     scriptedCalls: 0,
   };
@@ -99,6 +100,7 @@ function build() {
   const settled: { end: RunSettle; final: boolean }[] = [];
   const tab = { opened: 0, closed: 0, frozen: 0, last: 'frozen' as 'closed' | 'frozen' | 'open' };
   const yoursNotes: (string | undefined)[] = [];
+  const cleared = { count: 0 };
   const kept: unknown[] = [];
   const run = new VaultSignInRun({
     request: 'req-1' as never,
@@ -111,9 +113,13 @@ function build() {
       type: async (list, _expected, proceed) => {
         if (world.typeGate !== undefined) await world.typeGate;
         typed.push({ values: list, proceeded: proceed() });
+        if (world.typeThrows) throw new Error('the write broke off');
         return world.typeResult;
       },
-      clear: async (_job: ClearJob) => world.clearResult,
+      clear: async (_job: ClearJob) => {
+        cleared.count += 1;
+        return world.clearResult;
+      },
       scripted: () => {
         world.scriptedCalls += 1;
         return world.scriptedFrom !== undefined && world.scriptedCalls >= world.scriptedFrom;
@@ -143,7 +149,7 @@ function build() {
       keep: async way => void kept.push(way),
     },
   });
-  return { run, holder, world, typed, shown, settled, tab, kept, values, clock, yoursNotes };
+  return { run, holder, world, typed, shown, settled, tab, kept, values, clock, yoursNotes, cleared };
 }
 
 /** Drives one step to the ask, answers it, and returns the step's answer. */
@@ -881,5 +887,72 @@ describe('VaultSignInRun: a page script on any address of the sign-in', () => {
     should(await t.run.step(stepOf('password'))).equal('over');
     should(t.typed).eql([]);
     should(t.settled.at(-1)).eql({ end: { how: 'stopped', why: RUN_SENTENCES.scripted }, final: true });
+  });
+});
+
+describe('VaultSignInRun: a waiting step taken back, a write that broke off, and the tab handed back', () => {
+  it('should answer typed to a waiting step whose write had begun, and settle the withdraw only after it', async () => {
+    const t = build();
+    t.world.facts = page(['username', 'password']);
+    let release: () => void = () => undefined;
+    t.world.typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const waiting = t.run.step(stepOf('login'));
+    await flush();
+    t.run.answer(
+      new Map([
+        ['username', NAME],
+        ['password', SECRET],
+      ]),
+    );
+    await flush();
+    let withdrawn = false;
+    const taken = t.run.withdraw().then(() => {
+      withdrawn = true;
+    });
+    await flush();
+
+    should(withdrawn).equal(false);
+    release();
+    should(await waiting).equal('typed');
+    await taken;
+    should(withdrawn).equal(true);
+    await t.run.end('worked');
+    should(t.shown.some(view => view.card.phase === 'save')).equal(true);
+  });
+
+  it('should answer moved to a step still waiting for the owner, and settle the withdraw', async () => {
+    const t = build();
+    const waiting = t.run.step(stepOf('username'));
+    await flush();
+    await t.run.withdraw();
+
+    should(await waiting).equal('moved');
+    should(t.typed).eql([]);
+    should(t.holder.has('username')).equal(false);
+  });
+
+  it('should treat a write that threw as typed for the tab, never for the way or the Save', async () => {
+    const t = build();
+    t.world.facts = page(['password']);
+    t.world.typeThrows = true;
+
+    should(await answerStep(t, stepOf('password'), { password: SECRET })).equal('moved');
+    should(t.tab.last).equal('closed');
+    should(await t.run.yours('The page needs a press.')).equal('open');
+    // What may stand half typed in the page is emptied before the tab goes back to the ferret.
+    should(t.cleared.count).equal(1);
+    await t.run.end('worked');
+    should(t.shown.some(view => view.card.phase === 'save')).equal(false);
+    should(t.kept).eql([]);
+  });
+
+  it('should let go of what is held and not yet typed when the tab goes back to the ferret', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+
+    should(await t.run.yours('The page needs a press.')).equal('open');
+    should(t.holder.has('password')).equal(false);
   });
 });

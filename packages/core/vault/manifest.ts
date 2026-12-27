@@ -113,6 +113,13 @@ export default definePlugin({
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
       }),
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/save', {
+        naturallyIdempotent:
+          'a second answer finds no question open and is refused; the typed values are kept at most once and are gone after the first',
+        ...INPUT_PERSON,
+        capability: INPUT_USE_TERMINAL,
+        audit: INPUT_BY_SERVICE,
+      }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel', {
         naturallyIdempotent: 'a request that is already final is refused and changes nothing',
         ...INPUT_PERSON,

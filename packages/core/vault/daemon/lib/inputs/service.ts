@@ -64,12 +64,13 @@ import {
   worstRisk,
 } from './wire.ts';
 import { LoginEntryError, type LoginFieldValues } from './borrowed.ts';
-import type { ClearJob, ClearOutcome } from '../../../contract/index.ts';
+import type { ClearJob, ClearOutcome, SignInSaveBody, SignInSaveResult } from '../../../contract/index.ts';
 import { clearJobOf } from './borrowed-grants.ts';
 import type { GrantReservation } from './borrowed-grants.ts';
 import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant } from './borrowed-grants.ts';
 import { GrantMissed, GrantUnchecked, type GrantMiss, type GrantWrite } from './grant-write.ts';
 import { SignInRuns } from '../sign-in-run/runs.ts';
+import { NEVER_SAVED_SENTENCE, neverSaved } from './save-refusals.ts';
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
@@ -1353,6 +1354,18 @@ export class InputRequestService {
    * this refuses any caller that is not the host or a paired device. A retry of a `deliveryId` returns the
    * first outcome and writes nothing.
    */
+  /** The owner's answer to a sign-in's Save question (`POST …/save`): what is kept, or "Nothing was saved". */
+  async saveSignIn(
+    sessionId: string,
+    requestId: string,
+    body: SignInSaveBody,
+    caller: InputCaller,
+  ): Promise<SignInSaveResult> {
+    const owner = requireOwner(caller);
+    await this.sweep();
+    return await this.signIns.save(sessionId, requestId, body, owner);
+  }
+
   async deliver(
     sessionId: string,
     requestId: string,
@@ -2266,6 +2279,7 @@ export class InputRequestService {
     const { request } = held;
     if (this.deps.logins === undefined)
       throw new InputRequestError('bad_request', 'this daemon keeps no accounts; send without saving');
+    if (neverSaved(held)) throw new InputRequestError('bad_request', NEVER_SAVED_SENTENCE);
     if (loginFields(held).some(field => field.barred))
       throw new InputRequestError(
         'bad_request',

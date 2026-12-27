@@ -20,7 +20,7 @@ import { digestValue } from '../inputs/digest.ts';
 import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled } from '../inputs/field-kinds.ts';
 import type { InputFieldValue, TypeResult } from '../inputs/ports.ts';
 import type { InputFieldElement } from '../inputs/wire.ts';
-import type { HeldRole, SignInHolder } from './holder.ts';
+import type { HeldRole, KeepOutcome, KeptAccount, SignInHolder } from './holder.ts';
 
 /**
  * ONE SIGN-IN UNDER WAY, from the Vault's side (docs/input-requests.md, "A sign-in is one request"): the part of
@@ -166,6 +166,8 @@ export class VaultSignInRun implements SignInRun {
   #closed = false;
   #everTyped = false;
   #refusals = 0;
+  /** The Save question was answered "Save": a second press finds nothing open. */
+  #saveTaken = false;
   /**
    * The steps that were typed, in order. A step (address and kind) that comes AGAIN means the site began again: what was typed
    * from there on is refused, and the card and the way are cut back to it.
@@ -179,6 +181,8 @@ export class VaultSignInRun implements SignInRun {
   }[] = [];
   /** A write that has begun: a later call waits for it to be written down. */
   #writing: Promise<void> | undefined;
+  /** The latest `step` call and its answer to come: what `withdraw` waits for. */
+  #walking: Promise<unknown> | undefined;
   /** How many boxes a code is typed into, when the page shows one for each character. */
   #codeLength: number | undefined;
   /** The typed secret fields of the last write, for the clear that gives the tab back. */
@@ -202,6 +206,27 @@ export class VaultSignInRun implements SignInRun {
   // ─── what the drive calls ────────────────────────────────────────────────────────────────────────────────────────
 
   async step(at: SignInPageStep): Promise<'typed' | 'over' | 'moved' | 'by_hand'> {
+    const call = this.#walk(at);
+    this.#walking = call;
+    try {
+      return await call;
+    } finally {
+      if (this.#walking === call) this.#walking = undefined;
+    }
+  }
+
+  /**
+   * Takes back a waiting {@link step}: the turn is taken, a write that has begun is finished and written down, and this settles
+   * when the waiting call has its answer (`typed` when its write had begun, else `moved`). So a page that moved while a slow
+   * site was still typing never ends a sign-in that worked as one that did not.
+   */
+  async withdraw(): Promise<void> {
+    this.#takeTurn();
+    await this.#writing;
+    await this.#walking?.catch(() => undefined);
+  }
+
+  async #walk(at: SignInPageStep): Promise<'typed' | 'over' | 'moved' | 'by_hand'> {
     if (await this.#timedOut()) return 'over';
     const epoch = this.#takeTurn();
     // A write that has begun is finished and written down first.
@@ -287,6 +312,8 @@ export class VaultSignInRun implements SignInRun {
     this.#takeTurn();
     await this.#writing;
     if (this.#ended) return 'over';
+    // The tab goes back to the ferret: nothing held and not yet typed is typed any more without asking anew.
+    this.#deps.holder.letGoUnused();
     // Only once no typed secret stands in the tab: the page is asked to empty the nodes this run typed into.
     if (this.#closed && this.#stands !== undefined) {
       const outcome = await this.#deps.surface.clear(this.#stands).catch((): ClearOutcome => 'unknown');
@@ -373,9 +400,35 @@ export class VaultSignInRun implements SignInRun {
     return this.#codeLength;
   }
 
-  /** Whether a Save question is open, and its card. */
+  /** Whether a Save question is open and not yet answered, and its card. */
   get saving(): boolean {
-    return this.#phase === 'save' && this.#saveOffer !== undefined;
+    return this.#phase === 'save' && this.#saveOffer !== undefined && !this.#saveTaken;
+  }
+
+  /**
+   * The owner answered "Save": the holder hands the typed values to `write` ONCE and everything is gone, kept or not, and the
+   * request ends. `none`: no question is open (answered already, closed, or the time is over), so nothing is kept twice.
+   */
+  async keepAccount(write: (account: KeptAccount) => Promise<void>): Promise<KeepOutcome | 'none'> {
+    if (!this.saving) return 'none';
+    // Taken before the first await: a second press at the same moment finds no question.
+    this.#saveTaken = true;
+    const outcome = await this.#deps.holder.keep(write);
+    await this.closeSave();
+    return outcome;
+  }
+
+  /** The owner said where a code comes from: the way kept for this start learns it for its typed code steps. */
+  async chooseCodeFrom(source: CodeSource): Promise<void> {
+    if (!this.saving || this.#saveOffer?.askCodeFrom !== true) return;
+    const ways = this.#deps.ways;
+    if (ways === undefined) return;
+    const known = await ways.get(this.#deps.start).catch(() => undefined);
+    if (known === undefined) return;
+    const steps = known.steps.map(step =>
+      step.kind === 'code' && step.codeFrom === undefined ? { ...step, codeFrom: source } : step,
+    );
+    await ways.keep({ ...known, steps }).catch(() => undefined);
   }
 
   /**
@@ -514,6 +567,15 @@ export class VaultSignInRun implements SignInRun {
       begun();
       this.#writing = undefined;
       return 'over';
+    }
+    // A write that threw may have left a value half typed in the page: for the TAB it counts as typed (closed, and its nodes
+    // cleared before the tab goes back), not for the way and not for the Save.
+    if (outcome === 'failed') {
+      this.#everTyped = true;
+      this.#stands = secretJob(
+        facts,
+        boxes.map(box => box.id),
+      );
     }
     // A write that began is written down whatever was called meanwhile: it typed, so it counts, and it is answered `typed`.
     if (outcome === 'typed') {
