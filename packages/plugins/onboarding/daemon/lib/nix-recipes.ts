@@ -24,8 +24,6 @@ export const NIX_PACKAGES: Readonly<Partial<Record<ToolId, readonly string[]>>> 
   jq: ['jq'],
 };
 
-/** Chrome stays Google's own; where Google has none, Chromium from Nix is OFFERED (never ticked by itself). */
-const NIX_CHROMIUM = ['chromium'] as const;
 /** About how big, in megabytes: Chromium through our pin (measured 1450, 2900 with the pin: said as "about 2 GB"). */
 export const NIX_CHROMIUM_MB = 2000;
 
