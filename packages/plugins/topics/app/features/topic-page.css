@@ -4,8 +4,8 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
-  padding: var(--gap-md);
+  gap: 18px;
+  padding: 20px 24px 28px;
   max-width: 52rem;
   margin: 0 auto;
   min-width: 0;
@@ -16,7 +16,8 @@
   gap: var(--gap-xs);
 }
 .fy-topic__title {
-  font-size: var(--text-lg);
+  font-size: calc(var(--text-lg) * 1.15);
+  line-height: 1.25;
   font-weight: var(--weight-strong);
   margin: 0;
   overflow-wrap: anywhere;
@@ -32,13 +33,13 @@
 .fy-topic__panel {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 14px;
   min-width: 0;
 }
 .fy-topic__now {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 14px;
 }
 /* A panel another plugin draws in a tab stands in the page's own column, as if it were drawn here: the slot's two boxes are no boxes. */
 .fy-topic__panel > .fy-slot:is([data-slot='topics.decisions'], [data-slot='topics.log']),
@@ -125,4 +126,52 @@
   flex-direction: column;
   gap: var(--gap-sm);
   min-width: 0;
+}
+/* A phone, or a narrow panel beside a chat: it follows ITS OWN width, never the window's. */
+@container topic (max-width: 520px) {
+  .fy-topic {
+    gap: 14px;
+    padding: 14px 14px 24px;
+  }
+}
+/* THE SEGMENTS: the same four as an item has, each with its colour edge, faint ground, sign and name. */
+.fy-topic__section[data-seg] {
+  gap: 2px;
+  padding: 8px 14px 10px 13px;
+  border-inline-start: 3px solid var(--seg);
+  border-radius: 6px 10px 10px 6px;
+  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+}
+.fy-topic__section[data-seg] .fy-topic__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+  font-size: 13px;
+  line-height: 18px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.fy-topic__label svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+/* The page's own width is what the air follows: the wrapper is the container, the page is what it measures. */
+.fy-topic-box {
+  container: topic / inline-size;
+  min-width: 0;
+  width: 100%;
+}
+.fy-topic__section[data-seg='wanted'] {
+  --seg: var(--seg-wanted);
+}
+.fy-topic__section[data-seg='based'] {
+  --seg: var(--seg-based);
+}
+.fy-topic__section[data-seg='around'] {
+  --seg: var(--seg-around);
+}
+.fy-topic__section[data-seg='where'] {
+  --seg: var(--seg-where);
 }

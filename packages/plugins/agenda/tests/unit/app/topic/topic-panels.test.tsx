@@ -64,7 +64,9 @@ describe('Decisions', () => {
     const first = root.querySelector('[data-agenda="A2"]') as HTMLElement;
     expect(first.textContent).toContain('Where we are on 2.');
     expect(first.querySelector('[data-why]')?.textContent).toBe('Recommended: Yes. It is cheaper.');
-    expect([...first.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Yes', 'No', 'Later']);
+    expect(
+      [...first.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+    ).toEqual(['Later', 'Yes', 'No']);
     expect(first.querySelector('button[data-recommended]')?.textContent).toBe('Yes');
   });
 
@@ -75,10 +77,14 @@ describe('Decisions', () => {
     world.asks = { A2: { raiser: 'kernel', raiseKey: 'config-held:0a1b2c' }, A3: { raiser: 'board' } };
     const root = await draw(world, { tab: 'decisions' });
     const held = root.querySelector('[data-agenda="A2"]') as HTMLElement;
-    expect([...held.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Open in Settings']);
+    expect(
+      [...held.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+    ).toEqual(['Open in Settings']);
     expect(held.querySelector('[data-why]')).toBeNull();
     const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
-    expect([...other.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Yes', 'No', 'Later']);
+    expect(
+      [...other.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+    ).toEqual(['Later', 'Yes', 'No']);
   });
 
   it('does not offer a yes that needs a typed word: it links the page that has the field, and keeps the other answers', async () => {
@@ -87,7 +93,9 @@ describe('Decisions', () => {
     world.agendas = { A2: openAgenda(2, { request: { match: { yes: 'yes', text: 'garden-plan' } } }) };
     const root = await draw(world, { tab: 'decisions' });
     const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
-    expect([...item.querySelectorAll('button')].map(each => each.textContent)).toEqual(['No', 'Later']);
+    expect(
+      [...item.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+    ).toEqual(['Later', 'No']);
     expect(item.querySelector('[data-needs-word]')?.textContent).toBe('“Yes” needs a word typed first. Open it');
     await click(item, '[data-open-page]');
     expect(window.location.pathname).toContain('agenda');
@@ -107,19 +115,14 @@ describe('Decisions', () => {
     world.asks = { A2: { raiser: 'board', raiseKey: 'board.spec:F1:v1' }, A3: { raiser: 'mcp' } };
     const root = await draw(world, { tab: 'decisions' });
     const board = root.querySelector('[data-agenda="A2"]') as HTMLElement;
-    expect([...board.querySelectorAll('button')].map(each => each.textContent)).toEqual([
-      'Approve',
-      'Not now',
-      'Later',
-    ]);
+    expect(
+      [...board.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+    ).toEqual(['Later', 'Approve', 'Not now']);
     expect(board.querySelector('[data-needs-words]')?.textContent).toBe('“Change” needs your words. Open it');
     const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
-    expect([...other.querySelectorAll('button')].map(each => each.textContent)).toEqual([
-      'Approve',
-      'Change',
-      'Not now',
-      'Later',
-    ]);
+    expect(
+      [...other.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+    ).toEqual(['Later', 'Approve', 'Change', 'Not now']);
     expect(other.querySelector('[data-needs-words]')).toBeNull();
     await click(board, '[data-open-page]');
     expect(world.asked.some(each => each.route === 'POST /v1/agendas/:id/answer')).toBe(false);
@@ -136,7 +139,7 @@ describe('Decisions', () => {
     world.asks = { A2: { raiser: 'board' } };
     await click(root, { text: 'Try again' });
     await spin();
-    expect(labels()).toEqual(['Yes', 'No', 'Later']);
+    expect(labels()).toEqual(['Later', 'Yes', 'No']);
   });
 
   it('sends the pressed option with the etag it read, says Sent and reads the topic again', async () => {
@@ -160,7 +163,7 @@ describe('Decisions', () => {
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2) };
     const root = await draw(world, { tab: 'decisions' });
-    await click(root, { text: 'Later' });
+    await click(root, '[data-decision-later]');
     expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.init).toMatchObject({
       body: { reply: { type: 'later' } },
     });
@@ -206,8 +209,10 @@ describe('Decisions', () => {
       'fy topic agenda answer A2',
     );
     expect(
-      [...(root.querySelector('[data-agenda="A3"]') as HTMLElement).querySelectorAll('button')].map(b => b.textContent),
-    ).toEqual(['Got it', 'Later']);
+      [...(root.querySelector('[data-agenda="A3"]') as HTMLElement).querySelectorAll('button')].map(
+        b => b.getAttribute('aria-label') ?? b.textContent,
+      ),
+    ).toEqual(['Later', 'Got it']);
   });
 
   it('draws the agenda with no buttons while it cannot be read', async () => {
