@@ -332,6 +332,11 @@ export interface UseDictationOptions {
    * this instead of fetching history from the daemon.
    */
   readonly readConversation?: () => readonly string[];
+  /**
+   * Where the words of a take go when the box that began it goes away while the microphone is open (or its words wait in review): the host's own
+   * `keepWords`, bound to the box's scope when the take BEGAN. Without it a box that goes takes the take with it, as before.
+   */
+  readonly keepWords?: (words: string) => void;
   readonly disabled?: boolean;
 }
 
@@ -401,6 +406,9 @@ export function useMachineVoice(daemonName: string | undefined): MachineVoice | 
   );
 }
 
+/** A departing take's engine has this long to give its words before they are taken as heard and the engine is ended. */
+export const DEPART_GUARD_MS = 1000;
+
 export function useDictation(options: UseDictationOptions): DictationHandle {
   const disabled = Boolean(options.disabled || !options.settings.enabled);
   const ambientRecognition = useMemo(() => browserRecognitionProvider(), []);
@@ -468,6 +476,17 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   const machineTakeRef = useRef(-1);
   const liveSessionRef = useRef<BrowserRecognitionSessionLike | null>(null);
   const finishingSessionRef = useRef<BrowserRecognitionSessionLike | null>(null);
+  /** Where this take's words go if its box goes (bound when it began), and the state a departing box reads: refs, since an unmount reads no render. */
+  const keeperRef = useRef<((words: string) => void) | undefined>(undefined);
+  const phaseRef = useRef<DictationPhase>('idle');
+  phaseRef.current = phase;
+  const reviewRef = useRef<DictationReview | null>(null);
+  reviewRef.current = review;
+  const liveWordsRef = useRef<LiveWords>(NO_LIVE_WORDS);
+  liveWordsRef.current = live;
+  /** The take's words as the engine gave them, once it did, and the take that was left by its box while the engine was still working. */
+  const rawRef = useRef<{ readonly token: number; readonly raw: string } | null>(null);
+  const departedRef = useRef<((words: string) => void) | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const optionsRef = useRef(options);
   const recognitionRef = useRef(recognition);
@@ -542,8 +561,84 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
     return generationRef.current;
   }, [releaseMeter]);
 
-  // Unmount releases the browser microphone and suppresses every continuation.
-  useEffect(() => () => void invalidate(), [invalidate]);
+  /**
+   * THE BOX GOES while a take runs (a sign pressed, X, Back, another page): the words said so far are never thrown away. The microphone
+   * closes in this very call (the session is finished, its meter released); the words land by the keeper the take was begun with, as the engine
+   * gave them (no clean-up request from a box that is gone). A take still asking for the microphone has no words and is cancelled. Only
+   * `cancel()` (the panel's Cancel, Discard) throws words away.
+   */
+  const depart = useCallback((): void => {
+    const keep = keeperRef.current;
+    const heard = (): string =>
+      [liveWordsRef.current.text, liveWordsRef.current.interim]
+        .map(part => part.trim())
+        .filter(part => part !== '')
+        .join(' ');
+    if (keep === undefined) {
+      invalidate();
+      return;
+    }
+    let landed = false;
+    const land = (words: string): void => {
+      if (landed) return;
+      landed = true;
+      const spoken = words.trim();
+      if (spoken !== '') keep(spoken);
+    };
+    const phaseNow = phaseRef.current;
+    const reviewing = reviewRef.current;
+    if (phaseNow === 'review' && reviewing !== null) {
+      land(reviewing.raw);
+      invalidate();
+      return;
+    }
+    const recording = liveSessionRef.current;
+    if (phaseNow === 'recording' && recording !== null) {
+      // Finish the take by itself: the engine gives its words (its microphone closes in finish), a guard ends one that does not answer
+      // within DEPART_GUARD_MS and lands what had been heard.
+      liveSessionRef.current = null;
+      releaseMeter();
+      generationRef.current += 1;
+      const wordsSoFar = heard();
+      const provider = recognitionRef.current;
+      const guard = provider.setTimeout(() => {
+        land(wordsSoFar);
+        try {
+          recording.cancel();
+        } catch {
+          // Already ended.
+        }
+      }, DEPART_GUARD_MS);
+      recording.finish().then(
+        raw => {
+          provider.clearTimeout(guard);
+          land(raw.trim() === '' ? wordsSoFar : raw);
+        },
+        () => {
+          provider.clearTimeout(guard);
+          land(wordsSoFar);
+        },
+      );
+      return;
+    }
+    const finishing = finishingSessionRef.current;
+    if (phaseNow === 'transcribing' && finishing !== null) {
+      const known = rawRef.current;
+      if (known !== null && known.token === generationRef.current) {
+        // The engine has answered and only the clean-up is running: the words as heard land, the request is dropped.
+        land(known.raw);
+        invalidate();
+        return;
+      }
+      // The engine is still working: finish() goes on by itself and lands its words by the keeper.
+      departedRef.current = land;
+      return;
+    }
+    invalidate();
+  }, [invalidate, releaseMeter]);
+
+  // Unmount: the take departs with its words, or ends, and every other continuation is suppressed.
+  useEffect(() => () => depart(), [depart]);
 
   useEffect(() => {
     if (!disabled) return;
@@ -741,6 +836,14 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
       try {
         const raw = await timeline.measure('speech', () => session.finish());
         if (!isCurrent(token)) return;
+        rawRef.current = { token, raw };
+        if (departedRef.current !== null) {
+          // Its box went while the engine worked: the words as given land, nothing is shown, nothing is asked of the clean-up.
+          departedRef.current(
+            raw.trim() === '' ? [liveWordsRef.current.text, liveWordsRef.current.interim].join(' ') : raw,
+          );
+          return;
+        }
         if (raw.trim().length === 0) {
           setLive(NO_LIVE_WORDS);
           setPhase('idle');
@@ -817,6 +920,11 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
         setPhase('review');
       } catch (failure) {
         if (!isCurrent(token)) return;
+        if (departedRef.current !== null) {
+          // A failure after its box went: the words that had been shown still land.
+          departedRef.current([liveWordsRef.current.text, liveWordsRef.current.interim].join(' '));
+          return;
+        }
         const recognitionFailure = browserRecognitionErrorFrom(failure);
         if (recognitionFailure.code === 'aborted') {
           setLive(NO_LIVE_WORDS);
@@ -843,6 +951,9 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
 
     const provider = recognitionRef.current;
     const token = invalidate();
+    keeperRef.current = optionsRef.current.keepWords;
+    departedRef.current = null;
+    rawRef.current = null;
     settleLog('discarded');
     setLive(NO_LIVE_WORDS);
     setError(null);
