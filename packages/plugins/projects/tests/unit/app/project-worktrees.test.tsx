@@ -49,6 +49,31 @@ const ready = async (mounted: Mounted): Promise<void> =>
   );
 
 describe('the project page: Branches & worktrees (F-120, F-121)', () => {
+  it('asks for the ferret list first: no worktree list is read until it has answered, then every repository at once', async () => {
+    const calls: Call[] = [];
+    let release: (() => void) | undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const mounted = await open(
+      page(
+        {
+          'GET /v1/ferrets': async () => {
+            await held;
+            return [];
+          },
+        },
+        calls,
+      ),
+    );
+    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+    expect(calls.filter(call => call.route === LIST)).toHaveLength(0);
+    release?.();
+    await ready(mounted);
+    expect(calls.filter(call => call.route === LIST)).toHaveLength(2);
+    await mounted.unmount();
+  });
+
   it('F-120: lists the branches and worktrees of every repository the project holds', async () => {
     const calls: Call[] = [];
     const mounted = await open(page({}, calls));

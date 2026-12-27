@@ -89,7 +89,7 @@ export function FerretsTab({
       <section className="kt-panel grid gap-sm p-panel" aria-label="Branches & worktrees">
         <h2 className="m-0 text-title font-semibold text-fg">Branches & worktrees</h2>
         {/* Keyed by project: same-daemon navigation reuses this tree. */}
-        <ProjectWorktrees key={project.id} client={client} project={project} />
+        <ProjectWorktrees key={project.id} client={client} project={project} start={phase !== 'unread'} />
       </section>
     </>
   );
