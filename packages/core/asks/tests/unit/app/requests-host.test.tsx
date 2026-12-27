@@ -601,7 +601,7 @@ describe('the Requests modal', () => {
         await click(document.body.querySelector('[data-fake-done]'));
         await click(document.body.querySelector('[data-requests-next]'));
         await settle();
-        expect(shown()).toBe(others[1]);
+        expect(shown()).toBe(others[1] ?? null);
       } finally {
         release?.();
         await mounted.unmount();

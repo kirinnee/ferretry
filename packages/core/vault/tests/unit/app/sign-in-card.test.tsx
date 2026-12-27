@@ -847,7 +847,10 @@ describe('the sign-in card: one card walked from the first step to the Save ques
   });
 
   it('should leave its box empty and take no focus when a window opens over an input the owner is typing in', async () => {
-    const elsewhere = document.createElement('input');
+    // An editor of another kind than a plain input (a chat composer, a code editor): the owner is typing in it.
+    const elsewhere = document.createElement('div');
+    elsewhere.setAttribute('contenteditable', 'true');
+    elsewhere.setAttribute('tabindex', '0');
     elsewhere.setAttribute('data-elsewhere', '');
     document.body.append(elsewhere);
     try {
