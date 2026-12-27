@@ -150,11 +150,17 @@ describe('the published document keeps old daemons reading what they always read
       .containEql('opencode')
       .and.containEql('claude');
     should(Object.keys(document.catalogsV2).sort()).eql([
+      'deepseek',
       'github-copilot',
       'google-gemini',
+      'kimi',
       'kiro',
+      'minimax',
       'mistral',
+      'mistral-codex',
       'mixed',
+      'openrouter',
+      'qwen',
       'xai',
       'zai',
     ]);

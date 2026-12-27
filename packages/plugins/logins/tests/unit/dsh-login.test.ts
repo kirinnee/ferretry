@@ -174,7 +174,7 @@ test('a login dsh cannot spend is refused in one plain sentence, before anything
   await expect(kinds['api-key'].env('copilot', 'dsh')).rejects.toThrow('Login copilot cannot be spent by dsh');
 });
 
-test('the table names the variable the DeepSeek preset really carries, and the preset view lists dsh beside Claude Code and Codex only', () => {
+test('the table names the variable the DeepSeek preset really carries, and the preset view lists dsh beside Claude Code, Codex and OpenCode only', () => {
   const preset = builtInPresets().find(item => item.id === 'deepseek');
   expect(preset).toBeDefined();
   const [tool] = KEY_TOOLS;
@@ -182,7 +182,7 @@ test('the table names the variable the DeepSeek preset really carries, and the p
   expect(JSON.stringify(preset?.halves.codex?.env[tool?.variable ?? ''])).toContain(tool?.variable ?? 'missing');
   const halves = (id: string) =>
     presetView(builtInPresets().find(item => item.id === id)!).halves.map(half => half.harness);
-  expect(halves('deepseek')).toEqual(['claude-code', 'codex', 'dsh']);
+  expect(halves('deepseek')).toEqual(['claude-code', 'codex', 'dsh', 'opencode']);
   expect(halves('anthropic-api-key')).not.toContain('dsh');
 });
 

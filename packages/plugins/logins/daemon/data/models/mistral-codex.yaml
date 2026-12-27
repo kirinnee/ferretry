@@ -1,4 +1,4 @@
-# Mistral AI models for Codex (Mistral's Responses API, https://api.mistral.ai/v1). The OpenCode list is mistral.yaml.
+# Mistral AI models for Codex (Mistral's Responses API, https://api.mistral.ai/v1) and for OpenCode (the same two models on its `mistral` provider). A login with no preset lists the larger OpenCode list in mistral.yaml.
 label: Mistral (Codex)
 docs: https://docs.mistral.ai/models
 verified: '2026-11-27'
@@ -16,6 +16,19 @@ codex:
       context: 1048576
       efforts: [low, medium, high]
       defaultEffort: high
+      default: true
+    - id: mistral-small-2603
+      label: Mistral Small 4
+      tier: fast
+      context: 262144
+      reasoning: true
+opencode:
+  models:
+    - id: mistral-large-4
+      label: Mistral Large 4
+      tier: best
+      context: 1048576
+      reasoning: true
       default: true
     - id: mistral-small-2603
       label: Mistral Small 4

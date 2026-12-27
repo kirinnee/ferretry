@@ -588,3 +588,118 @@ test('a key ID is never a credential by itself, for any provider without an expl
   ]);
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
 });
+
+/**
+ * THE SIX MAKERS' KEYS IN OPENCODE: each preset starts on ITS shop's models (models.dev's provider id), with the shop's name in front,
+ * and never on another shop the same variable would also open (one MINIMAX_API_KEY opens `minimax` and `minimax-coding-plan`, the first
+ * bills by use). Names read from models.dev and from the OpenCode release Ferretry installs (2.4.5) on 2026-12-27.
+ */
+const SHOPS = [
+  { preset: 'deepseek', catalog: 'deepseek', variable: 'DEEPSEEK_API_KEY', shop: 'deepseek', model: 'deepseek-flash' },
+  {
+    preset: 'minimax',
+    catalog: 'minimax',
+    variable: 'MINIMAX_API_KEY',
+    shop: 'minimax-coding-plan',
+    model: 'MiniMax-M4',
+  },
+  { preset: 'kimi', catalog: 'kimi', variable: 'MOONSHOT_API_KEY', shop: 'moonshotai', model: 'kimi-k3' },
+  {
+    preset: 'openrouter',
+    catalog: 'openrouter',
+    variable: 'OPENROUTER_API_KEY',
+    shop: 'openrouter',
+    model: '~anthropic/claude-sonnet-latest',
+  },
+  {
+    preset: 'qwen-coding-plan',
+    catalog: 'qwen',
+    variable: 'ALIBABA_CODING_PLAN_API_KEY',
+    shop: 'alibaba-coding-plan',
+    model: 'qwen3.7-plus',
+  },
+  {
+    preset: 'mistral',
+    catalog: 'mistral-codex',
+    variable: 'MISTRAL_API_KEY',
+    shop: 'mistral',
+    model: 'mistral-large-4',
+  },
+] as const;
+
+for (const maker of SHOPS) {
+  test(`${maker.preset}: with no discovery read, OpenCode starts on ${maker.shop}/${maker.model} and lists nothing from another shop`, async () => {
+    const logins = fakeLogins();
+    logins.setTemplates([
+      {
+        id: 'key',
+        kind: 'templates',
+        harness: HarnessKeySchema.parse('opencode'),
+        preset: maker.preset,
+        opencode: { env: { [maker.variable]: '${secret:MADE_UP_KEY}' } },
+      },
+    ]);
+    logins.setModelSources(
+      ModelCatalogSourcesSchema.parse({
+        catalogs: {
+          [maker.catalog]: {
+            id: maker.catalog,
+            origin: 'built-in',
+            label: maker.preset,
+            docs: 'https://example.test/models',
+            verified: '2026-12-27',
+            opencode: {
+              models: [{ id: maker.model, label: maker.model, tier: 'balanced', default: true, efforts: [] }],
+            },
+          },
+        },
+        presets: [{ id: maker.preset, catalog: maker.catalog, variables: {} }],
+      }),
+    );
+    expect(await opencodeModels(logins, 'key', now)).toEqual({
+      choices: [{ id: `${maker.shop}/${maker.model}`, label: maker.model }],
+      default: `${maker.shop}/${maker.model}`,
+    });
+  });
+}
+
+test('MiniMax: when models.dev is read, the plan key lists the plan’s shop only, never the pay-by-use shop that the same variable opens', async () => {
+  const logins = fakeLogins();
+  logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'minimax',
+      opencode: { env: { MINIMAX_API_KEY: '${secret:MADE_UP_KEY}' } },
+    },
+  ]);
+  logins.setModelSources(
+    ModelCatalogSourcesSchema.parse({
+      catalogs: {},
+      presets: [{ id: 'minimax', catalog: 'minimax', variables: {} }],
+      discovery: {
+        providers: {
+          minimax: {
+            name: 'MiniMax',
+            env: ['MINIMAX_API_KEY'],
+            models: { 'MiniMax-M4': { name: 'M4 by use', tool_call: true } },
+          },
+          'minimax-coding-plan': {
+            name: 'MiniMax Token Plan',
+            env: ['MINIMAX_API_KEY'],
+            models: {
+              'MiniMax-M4': { name: 'M4 plan', tool_call: true },
+              'MiniMax-M3.1-Flash': { name: 'M3.1 Flash', tool_call: true },
+            },
+          },
+        },
+      },
+    }),
+  );
+  const listed = await opencodeModels(logins, 'key', now);
+  expect(listed.choices.map(choice => choice.id)).toEqual([
+    'minimax-coding-plan/MiniMax-M4',
+    'minimax-coding-plan/MiniMax-M3.1-Flash',
+  ]);
+});
