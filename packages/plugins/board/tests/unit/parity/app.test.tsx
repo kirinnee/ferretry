@@ -400,15 +400,15 @@ describe('the board page and its views', () => {
     expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('New');
   });
 
-  it('S-0266 TableView S-0263 SummaryRowView: ?view=list draws the summary rows', async () => {
+  it('S-0266 BoardList: ?view=list draws the List, one line a task, grouped by stage', async () => {
     await at('/d/studio/board?view=list');
     const root = await draw<ScreenProps>(
       half?.screens.board,
       { params: {} },
-      node => node.querySelector('.fy-board-summary__row') !== null,
-      'the summary rows',
+      node => node.querySelector('.fy-board-list__row') !== null,
+      'the list rows',
     );
-    expect(root.querySelector('.fy-board-summary__head')).not.toBeNull();
+    expect(root.querySelector('.fy-board-list__head')).not.toBeNull();
   });
 
   it('S-0273 TreeView: ?view=tree indents a child under its lead', async () => {

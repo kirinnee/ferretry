@@ -39,6 +39,7 @@ import { withKnownProjects } from '../lib/board-known-projects.ts';
 import { mayClaimNoPublicTasks } from '../lib/private-offer.ts';
 import { readableLane } from '../lib/board-phone.ts';
 import {
+  activeFilterCount,
   archivePage,
   archiveRows,
   type BoardGroupOf,
@@ -49,13 +50,12 @@ import {
 } from '../lib/board-view.ts';
 import { boardTaskPath } from '../lib/paths.ts';
 import { BoardCountsBar } from './board-counts.tsx';
-import { DEFAULT_SUMMARY_WINDOW, parseSummaryWindow, type SummaryWindow } from '../lib/board-summary.ts';
 import { BoardFilterPanel, BoardFilterSheet, BoardFilterToggle } from './board-filters.tsx';
 import { BoardNotice } from './board-notice.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
 import { PhoneKanban } from './board-phone.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
-import { TableView } from './board-table.tsx';
+import { BoardList } from './board-list.tsx';
 import { ArchiveView, type BoardTaskEnv, DependenciesView, KanbanView, TreeView } from './board-views.tsx';
 
 export interface BoardPageProps {
@@ -155,7 +155,6 @@ export function BoardPage({
   // An address that names a view wins and changes nothing that is remembered; else this device's last choice; else the List on a phone.
   const remembered = useSyncExternalStore(viewMemory.subscribe, viewMemory.snapshot, viewMemory.snapshot);
   const view = boardViewIn({ asked: askedBoardView(params.get('view')), remembered, phone });
-  const window = parseSummaryWindow(params.get('window'));
   const archive = view === 'archive';
 
   const writeParams = useCallback(
@@ -167,7 +166,7 @@ export function BoardPage({
   const writeFilters = useCallback(
     (filterSearch: string) => {
       const next = new URLSearchParams(filterSearch);
-      for (const key of ['view', 'window', 'at']) {
+      for (const key of ['view', 'at']) {
         const kept = params.get(key);
         if (kept !== null) next.set(key, kept);
       }
@@ -200,12 +199,6 @@ export function BoardPage({
   const setLane = (laneId: string): void => {
     const nextParams = new URLSearchParams(params);
     nextParams.set('at', laneId);
-    writeParams(nextParams);
-  };
-  const setWindow = (next: SummaryWindow): void => {
-    const nextParams = new URLSearchParams(params);
-    if (next === DEFAULT_SUMMARY_WINDOW) nextParams.delete('window');
-    else nextParams.set('window', next);
     writeParams(nextParams);
   };
 
@@ -612,13 +605,14 @@ export function BoardPage({
           </>
         )
       ) : view === 'list' ? (
-        <TableView
+        <BoardList
+          boardKey={pinProject ?? 'all'}
           closed={closed.model}
           env={env}
+          filtered={activeFilterCount(filters) > 0}
           loading={closed.status === 'loading'}
           model={model}
-          onWindow={setWindow}
-          window={window}
+          onClearFilter={() => setFilters(NO_BOARD_FILTERS)}
         />
       ) : view === 'tree' ? (
         <TreeView env={env} model={model} />

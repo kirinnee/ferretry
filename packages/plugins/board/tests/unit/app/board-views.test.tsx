@@ -6,12 +6,13 @@ import {
   KanbanView,
   TreeView,
 } from '../../../app/views/board-views.tsx';
-import { TableView } from '../../../app/views/board-table.tsx';
-import { type BoardModel, NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
+import { BoardList } from '../../../app/views/board-list.tsx';
+import { BoardListFolds } from '../../../app/lib/board-list-folds.ts';
+import type { BoardModel } from '../../../app/lib/board-model.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { taskPlaces } from '../../../app/lib/board-view.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { boardModelOf, boardTask, OTHER_PROJECT, originTask } from './board-support.ts';
+import { boardModelOf, boardTask, OTHER_PROJECT } from './board-support.ts';
 
 const NOW = Date.parse('2026-08-01T10:04:00.000Z');
 
@@ -153,156 +154,156 @@ describe('S-0124 KanbanView', () => {
   });
 });
 
-describe('S-0266 TableView, S-0263 SummaryRowView', () => {
-  const SHIPPED = { version: '4.110.0', tag: 'v4.110.0', at: '2026-08-01T09:00:00.000Z' };
-  const OLD_RELEASE = { version: '4.109.0', tag: 'v4.109.0', at: '2026-07-30T09:00:00.000Z' };
-  const tasks = [
-    boardTask('F1', {
-      laneId: 'proving',
-      lane: 'proving',
-      shippedIn: SHIPPED,
-      title: 'Title that must wrap whole',
-      summary: 'Short summary',
-    }),
-    boardTask('F2', { laneId: 'doing', lane: 'doing', activity: 'active' }),
-    boardTask('F3', { laneId: 'doing', lane: 'doing', activity: 'idle', lastTouchedAt: '2026-08-01T07:00:00.000Z' }),
-    boardTask('F4', { laneId: 'built', lane: 'built', lastTouchedAt: '2026-08-01T09:30:00.000Z' }),
-    boardTask('F5', { laneId: 'built', lane: 'built', lastTouchedAt: '2026-07-01T09:30:00.000Z' }),
-    boardTask('F6', { laneId: 'built', lane: 'built', shippedIn: OLD_RELEASE }),
-    boardTask('F7', { laneId: 'new', lane: 'new' }),
-  ];
-  const table = (model: BoardModel, props: Partial<Parameters<typeof TableView>[0]> = {}) => (
-    <TableView env={envOf(model)} model={model} onWindow={() => undefined} window="7d" {...props} />
+describe('the List: one line a task, grouped by stage, folds', () => {
+  const STAGES = ['new', 'discovery', 'spec', 'ready', 'doing', 'built', 'proving', 'done', 'parked'] as const;
+  const every = STAGES.map((lane, at) =>
+    boardTask(`F${String(at + 1)}`, { laneId: lane, lane, title: `Task at ${lane}`, activity: 'idle' }),
   );
-  const rowIds = (root: HTMLElement, section?: string) =>
-    ids(root, section === undefined ? '.fy-board-summary__row' : `[data-section="${section}"] .fy-board-summary__row`);
+  const list = (model: BoardModel, props: Partial<Parameters<typeof BoardList>[0]> = {}) => (
+    <BoardList boardKey="all" env={envOf(model)} folds={new BoardListFolds(noStorage())} model={model} {...props} />
+  );
+  const noStorage = () => ({ getItem: () => null, setItem: () => undefined });
+  const shown = (root: HTMLElement) =>
+    [...root.querySelectorAll('[data-task]')].map(node => node.getAttribute('data-task'));
+  const heads = (root: HTMLElement) =>
+    [...root.querySelectorAll('.fy-board-list__fold')].map(
+      node =>
+        `${node.querySelector('.fy-board-list__group-name')?.textContent}:${node.querySelector('.fy-board-list__count')?.textContent}`,
+    );
 
-  it('leads with what waits on the owner, then what is worked on, then merged and released', async () => {
-    const model = await boardModelOf(tasks);
-    view = await mount(table(model));
+  it('holds a task of EVERY stage: what the board read is drawn or folded, never left out', async () => {
+    const model = await boardModelOf(every);
+    view = await mount(list(model));
     const root = view.container;
-    expect([...root.querySelectorAll('.fy-board-summary__head')].map(node => node.firstChild?.textContent)).toEqual([
-      'To test',
-      'Working now',
-      'Merged, not released',
-      'Released recently',
+    // Waits for you first (the stage the owner tests in), the stages in the board's order, Done folded with its number.
+    expect(heads(root)).toEqual([
+      'Waits for you:1',
+      'New:1',
+      'Discovery:1',
+      'Spec:1',
+      'Ready:1',
+      'Doing:1',
+      'Built:1',
+      'Done:1',
+      'Parked:1',
     ]);
-    expect(rowIds(root)).toEqual(['F1', 'F2', 'F3', 'F4', 'F6']);
-    expect(rowIds(root, 'working')).toEqual(['F2', 'F3']);
+    expect(shown(root)).toEqual(['F7', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F9']);
+    expect(root.querySelector('[data-group="done"]')?.hasAttribute('data-folded')).toBe(true);
+    expect(root.querySelector('[data-group="waits"]')?.hasAttribute('data-folded')).toBe(false);
   });
 
-  it('shows the title, summary, lane pill and when, and no who or PR columns', async () => {
-    const model = await boardModelOf(tasks);
-    view = await mount(table(model));
-    const root = view.container;
-    expect(root.querySelector('[data-task="F1"] .fy-board-table__title')?.textContent).toContain(
-      'Title that must wrap whole',
-    );
-    expect(root.querySelector('[data-task="F1"] .fy-board-table__summary-text')?.textContent).toBe('Short summary');
-    expect(root.querySelector('[data-task="F2"] .fy-board-table__summary')).toBeNull();
-    expect(root.querySelector('[data-task="F1"] .fy-board-pill')).toBeNull();
-    expect(root.querySelector('[data-task="F4"] .fy-board-pill')?.textContent).toBe('Built');
-    expect(root.querySelector('[data-task="F1"] .fy-board-summary__when')?.textContent).toBe(
-      'released in 4.110.0 \u00B7 1h ago',
-    );
-    expect(root.querySelector('[data-task="F4"] .fy-board-summary__when')?.textContent).toBe('merged 34m ago');
-    expect(root.querySelector('[data-task="F2"] .fy-board-summary__when')?.textContent).toBe('working now');
-    expect(root.querySelector('[data-col="people"], [data-col="pr"]')).toBeNull();
-    expect(root.querySelector('[data-task="F1"] .fy-board-table__title')?.getAttribute('href')).toBe(
-      '/d/laptop/board/F1',
-    );
-  });
-
-  it('draws no owner button on any row: no Done, no Not good, no Reopen, and no Done column', async () => {
-    const model = await boardModelOf(tasks);
-    view = await mount(table(model));
-    const root = view.container;
-    expect(root.querySelector('.fy-board-done, .fy-board-card__verdict, [data-verdict]')).toBeNull();
-    expect(root.querySelector('.fy-board-summary__act, [data-col="done"]')).toBeNull();
-    expect(root.textContent).not.toMatch(/Not good|Reopen/u);
-    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Done');
-  });
-
-  it('draws the information rows lighter than the action rows', async () => {
-    const model = await boardModelOf(tasks);
-    view = await mount(table(model));
-    const root = view.container;
-    expect(root.querySelector('[data-task="F1"]')?.hasAttribute('data-action')).toBe(true);
-    expect(root.querySelector('[data-task="F4"]')?.hasAttribute('data-action')).toBe(false);
-  });
-
-  it('narrows merged and released to the window, but never to-test or working now', async () => {
-    const model = await boardModelOf(tasks);
-    const windows: string[] = [];
-    view = await mount(table(model, { window: 'today', onWindow: next => void windows.push(next) }));
-    const root = view.container;
-    expect(rowIds(root)).toEqual(['F1', 'F2', 'F3', 'F4']);
-    expect(root.querySelector('[data-window="today"]')?.getAttribute('aria-pressed')).toBe('true');
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-window="7d"]'), '7 days').click());
-    expect(windows).toEqual(['7d']);
-  });
-
-  it('lists a closed card that shipped inside the window under released recently', async () => {
-    const open = await boardModelOf(tasks);
-    const closed = await boardModelOf([boardTask('F8', { laneId: 'done', lane: 'done', shippedIn: SHIPPED })]);
-    view = await mount(table(open, { closed }));
-    expect(rowIds(view.container, 'released')).toEqual(['F8', 'F6']);
-  });
-
-  it('draws an agent card right under the human card it serves', async () => {
-    const model = await boardModelOf(
-      [originTask('F2', 'human'), originTask('F9', 'human'), originTask('F10', 'agent', { id: 'F2' })],
-      { ...NO_BOARD_FILTERS, agents: true },
-    );
-    view = await mount(table(model, { env: envOf(model) }));
-    const root = view.container;
-    expect(rowIds(root, 'working')).toEqual(['F2', 'F10', 'F9']);
-    expect(root.querySelector('[data-task="F10"]')?.hasAttribute('data-under')).toBe(true);
-    expect(root.querySelector('[data-task="F10"] .fy-board-summary__under')).not.toBeNull();
-  });
-
-  it('shows the blocked and sub-task marks beside the title', async () => {
+  it('a stage nobody knows stands under Other, and is drawn', async () => {
     const model = await boardModelOf([
-      boardTask('F3', {
-        blockedBy: [{ id: 'F9' }],
-        rollup: {
-          children: 2,
-          byCategory: { backlog: 0, active: 1, shipped: 0, verify: 0, closed: 1 },
-          active: 1,
-          lastTouchedAt: null,
-        },
-        shippedIn: { version: '4.110.0', tag: 'v4.110.0', at: '2026-08-01T09:00:00.000Z' },
-      }),
+      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
+      boardTask('F2', { laneId: 'mystery' as never, lane: 'mystery' as never }),
     ]);
-    view = await mount(table(model));
-    const extras = view.container.querySelectorAll('[data-task="F3"] .fy-board-table__extras [data-seg]');
-    expect([...extras].map(node => node.getAttribute('data-seg'))).toEqual(['blocked', 'subs']);
+    view = await mount(list(model));
+    const root = view.container;
+    expect(heads(root).at(-1)).toBe('Other:1');
+    expect(shown(root)).toContain('F2');
   });
 
-  it('offers "more" only when the summary is really cut', async () => {
-    const heights = { scroll: 80, client: 40 };
-    const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
-    const client = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
-    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => heights.scroll });
-    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => heights.client });
-    try {
-      const model = await boardModelOf([boardTask('F4', { summary: 'A summary that runs past two lines' })]);
-      view = await mount(table(model));
-      const more = view.container.querySelector('[data-task="F4"] .fy-board-table__more');
-      expect(more?.textContent).toBe('more');
-      expect(more?.getAttribute('href')).toBe('/d/laptop/board/F4');
-    } finally {
-      if (scroll !== undefined) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', scroll);
-      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
-      if (client !== undefined) Object.defineProperty(HTMLElement.prototype, 'clientHeight', client);
-      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
-    }
+  it('the stage tag stands only in Waits for you, and a blocked or helper word is the one small word', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'proving', lane: 'proving' }),
+      boardTask('F2', { laneId: 'doing', lane: 'doing', blockedBy: [{ id: 'F9' }] }),
+    ]);
+    view = await mount(list(model));
+    const root = view.container;
+    expect(root.querySelector('[data-task="F1"] .fy-board-list__tag')?.textContent).toBe('Proving');
+    expect(root.querySelector('[data-task="F2"] .fy-board-list__tag')).toBeNull();
+    expect(root.querySelector('[data-task="F2"] .fy-board-list__word')?.textContent).toBe('blocked');
   });
 
-  it('says so when nothing is to show', async () => {
-    const model = await boardModelOf([]);
-    view = await mount(table(model));
-    expect(view.container.querySelector('.fy-board-empty')?.textContent).toBe('Nothing to show for this window.');
+  it('a row opens the task, says what it is in one spoken line, and has no button that moves a task', async () => {
+    const model = await boardModelOf([boardTask('F1', { laneId: 'doing', lane: 'doing', title: 'Prices for groups' })]);
+    view = await mount(list(model));
+    const root = view.container;
+    const link = must(root.querySelector('[data-task="F1"] a'), 'the row link');
+    expect(link.getAttribute('href')).toBe('/d/laptop/board/F1');
+    expect(link.getAttribute('aria-label')).toContain('Prices for groups');
+    expect([...root.querySelectorAll('[data-task] button')]).toHaveLength(0);
+    expect(root.textContent).not.toMatch(/Not good|Reopen|Mark done/u);
+  });
+
+  it('a group folds and opens, its number counts the folded rows, and the choice is kept for that board only', async () => {
+    const stored = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    };
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
+      boardTask('F2', { laneId: 'doing', lane: 'doing' }),
+    ]);
+    view = await mount(list(model, { folds: new BoardListFolds(storage), boardKey: 'proj-a' }));
+    const root = view.container;
+    expect(shown(root)).toEqual(['F1', 'F2']);
+    await interact(() => must(root.querySelector<HTMLElement>('[data-fold="doing"]'), 'fold').click());
+    expect(shown(root)).toEqual([]);
+    expect(heads(root)).toEqual(['Doing:2']);
+    expect(root.querySelector('[data-fold="doing"]')?.getAttribute('aria-expanded')).toBe('false');
+    await view.unmount();
+    view = await mount(list(model, { folds: new BoardListFolds(storage), boardKey: 'proj-a' }));
+    expect(shown(view.container)).toEqual([]);
+    await view.unmount();
+    view = await mount(list(model, { folds: new BoardListFolds(storage), boardKey: 'proj-b' }));
+    expect(shown(view.container)).toEqual(['F1', 'F2']);
+  });
+
+  it('Done is folded at the start and opens on a press; a closed task read separately lands in it once', async () => {
+    const open = await boardModelOf([boardTask('F1', { laneId: 'doing', lane: 'doing' })]);
+    const closed = await boardModelOf([boardTask('F8', { laneId: 'done', lane: 'done' })]);
+    view = await mount(list(open, { closed }));
+    const root = view.container;
+    expect(heads(root)).toEqual(['Doing:1', 'Done:1']);
+    expect(shown(root)).toEqual(['F1']);
+    await interact(() => must(root.querySelector<HTMLElement>('[data-fold="done"]'), 'Done').click());
+    expect(shown(root)).toEqual(['F1', 'F8']);
+  });
+
+  it('what waits for the owner stays on top whatever the other stages hold', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
+      boardTask('F2', { laneId: 'proving', lane: 'proving' }),
+    ]);
+    view = await mount(list(model));
+    expect(heads(view.container)[0]).toBe('Waits for you:1');
+  });
+
+  it('with nothing to show it says so, and with a filter on it offers to clear it', async () => {
+    const empty = await boardModelOf([]);
+    view = await mount(list(empty));
+    expect(view.container.querySelector('.fy-board-empty')?.textContent).toBe('No tasks match.');
+    await view.unmount();
+    let cleared = 0;
+    view = await mount(
+      list(empty, {
+        filtered: true,
+        onClearFilter: () => {
+          cleared += 1;
+        },
+      }),
+    );
+    expect(view.container.querySelector('.fy-board-empty')?.textContent).toContain('No task fits');
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('.fy-board-empty button'), 'Clear the filter').click(),
+    );
+    expect(cleared).toBe(1);
+  });
+
+  it('arrow keys move the focus from one row to the next', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
+      boardTask('F2', { laneId: 'doing', lane: 'doing' }),
+    ]);
+    view = await mount(list(model));
+    const links = [...view.container.querySelectorAll<HTMLElement>('[data-list-link]')];
+    await interact(() => links[0]?.focus());
+    await interact(() =>
+      links[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })),
+    );
+    expect(document.activeElement).toBe(links[1] ?? null);
   });
 });
 
