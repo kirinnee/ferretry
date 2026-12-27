@@ -39,6 +39,13 @@ export interface WardenOwnerHoldPorts {
  */
 export interface WardenOwnerHoldKind {
   readonly loginEnded?: boolean;
+  /**
+   * What a browser page the ferret has open means to the hold (read by `ladderHeld`, after everything else of the owner's).
+   * ABSENT is `'any'`, exactly today's rule: any page holds. `'with-owner'`: only a page the ferret handed to the owner (asked) or
+   * the owner took over holds, and a read that cannot be made holds. `'ignored'`: no page question at all (an owner's Yes). Only
+   * a MOVE ever asks for anything but `'any'`; stops, restarts, the loop detector, the fix ladder and the wait list stay on it.
+   */
+  readonly pages?: 'any' | 'with-owner' | 'ignored';
 }
 
 export async function ownerHoldReason(

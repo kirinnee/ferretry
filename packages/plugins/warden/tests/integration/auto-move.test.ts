@@ -64,7 +64,14 @@ function world(
     readonly logins?: () => LoginFactsApi | undefined;
     /** The ferret has a live autonomous lead (`boss`), who is told why it was not moved. */
     readonly lead?: boolean;
-    readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail' | 'terminals-off';
+    readonly surfaces?:
+      | 'viewed'
+      | 'page'
+      | 'owner-page'
+      | 'owner-read-fails'
+      | 'terminals-fail'
+      | 'browsers-fail'
+      | 'terminals-off';
     /** A real, composed Ferrets launch-facts port over session documents. */
     readonly live?: Pick<FerretsApi, 'launchFacts'>;
   } = {},
@@ -102,6 +109,7 @@ function world(
   const asked: string[] = [];
   const { store, asks } = wardenAsks();
   let surfaces = options.surfaces;
+  let held = options.held;
   const terminals = fakeTerminals();
   const of = terminals.of.bind(terminals);
   terminals.of = async id => {
@@ -122,24 +130,31 @@ function world(
         options.logins ??
         (() => ({ list: async () => ({ logins: [credential('claude-a-login'), credential('claude-b-login')] }) })),
       ...(options.surfaces === 'terminals-off' ? {} : { terminals: () => terminals }),
-      ...(options.surfaces === 'page' || options.surfaces === 'browsers-fail'
-        ? {
-            browsers: () =>
-              ({
-                pagesOf: async () => {
-                  if (options.surfaces === 'browsers-fail') throw new Error('browsers unreadable');
-                  return [{ id: 'held-page' }];
-                },
-              }) as never,
-          }
-        : {}),
+      // The Browsers port as the composed plugin answers: `pagesOf` lists every page, `pagesWithOwner` only the ones the owner has a hand in.
+      browsers: () =>
+        surfaces === 'page' ||
+        surfaces === 'owner-page' ||
+        surfaces === 'owner-read-fails' ||
+        surfaces === 'browsers-fail'
+          ? ({
+              pagesOf: async () => {
+                if (surfaces === 'browsers-fail') throw new Error('browsers unreadable');
+                return [{ id: 'held-page' }];
+              },
+              pagesWithOwner: async () => {
+                if (surfaces === 'browsers-fail' || surfaces === 'owner-read-fails')
+                  throw new Error('browsers unreadable');
+                return surfaces === 'owner-page' ? [{ id: 'held-page' }] : [];
+              },
+            } as never)
+          : undefined,
       ...(options.accounts === false
         ? {}
         : {
             accounts: () => ({
               ownerHold: (ferret: string) => {
                 asked.push(ferret);
-                return options.held === true;
+                return held === true;
               },
             }),
           }),
@@ -153,6 +168,10 @@ function world(
     asked,
     setSurfaces: (next: typeof surfaces) => {
       surfaces = next;
+    },
+    /** A card of the owner's opens (or closes) on the ferret. */
+    setHeld: (next: boolean) => {
+      held = next;
     },
     /** The approvals the Warden is waiting on: Move-this-ferret asks, open on the owner's board. */
     proposals: async () =>
@@ -806,7 +825,7 @@ describe('the warden waiting for a limit to reset, with nowhere to move to', () 
 });
 
 describe('owner-held surfaces protecting moves', () => {
-  for (const surfaces of ['viewed', 'page', 'terminals-fail', 'browsers-fail', 'terminals-off'] as const) {
+  for (const surfaces of ['viewed', 'terminals-fail', 'browsers-fail', 'terminals-off'] as const) {
     it(`should leave the ferret and its requests untouched with ${surfaces}`, async () => {
       const w = world({ held: false, surfaces });
       await w.sweep();
@@ -1007,5 +1026,119 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     should((await w.stops().list()).map(stop => stop.state)).eql(['settled']);
     // the one line of information, never the question
     should(await w.typedTo('top')).have.length(1);
+  });
+});
+
+const marked = () => ({
+  list: async () => ({
+    logins: ['a', 'b', 'c'].map(id =>
+      credential('claude-' + id + '-login', {
+        allowAutoMove: true,
+        usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent: 5 }, weekly: {} },
+      }),
+    ),
+  }),
+});
+const markedRuntimes = () => {
+  const only = (efforts: readonly string[]) => ({
+    catalogId: 'anthropic',
+    choices: [{ id: 'exact-model', label: 'Exact', available: true, efforts }],
+  });
+  return [runtime('claude-a'), runtime('claude-b', only(['low'])), runtime('claude-c', only(['high']))];
+};
+const markedWorld = (surfaces: 'page' | 'owner-page' | 'owner-read-fails') =>
+  world({
+    runtimes: markedRuntimes(),
+    logins: marked,
+    surfaces,
+    live: { launchFacts: async () => ({ model: 'exact-model', effort: 'high' }) },
+  });
+
+describe('a browser page and the owner’s Approve, on the composed Warden', () => {
+  it('should ask, and move on the Approve, when the ferret has a page it never handed to anyone', async () => {
+    const w = world({ held: false, surfaces: 'page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    await w.approve(proposal!.ref);
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should move on the Approve when the page was opened AFTER the question was asked', async () => {
+    const w = world({ held: false });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setSurfaces('page');
+    await w.approve(proposal!.ref);
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should ask about an unmarked pair although a page stands with the owner, and move it on the Approve', async () => {
+    const w = world({ held: false, surfaces: 'owner-page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    should(w.ferrets.moves).be.empty();
+    await w.approve(proposal!.ref);
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should never move a marked pair by itself while a page stands with the owner, ask nothing, and move it once it is given back', async () => {
+    const w = markedWorld('owner-page');
+    await w.sweep();
+    await w.sweep();
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).be.empty();
+    w.setSurfaces('page');
+    await w.clock.advance(10 * 60_000);
+    await w.sweep();
+    should(w.ferrets.moves).have.length(1);
+    should(await w.proposals()).be.empty();
+  });
+
+  it('should hold a marked pair, move nothing and ask nothing, when the Browsers read fails', async () => {
+    const w = markedWorld('owner-read-fails');
+    await w.sweep();
+    await w.sweep();
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).be.empty();
+  });
+
+  it('should refuse the Approve with a card on a ferret that also has a page with the owner, in plain words, and keep the question open', async () => {
+    const w = world({ held: false, surfaces: 'owner-page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setHeld(true);
+    const answer = await w.approve(proposal!.ref).then(
+      () => undefined,
+      error => error,
+    );
+    should(answer).be.instanceOf(Error);
+    should(String((answer as Error).message)).containEql('Not moved yet:');
+    should(String((answer as Error).message)).containEql('press Approve again');
+    should(String((answer as Error).message)).not.containEql('cannot be proved');
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
+    w.setHeld(false);
+    await w.approve(proposal!.ref, 'approve-after-card');
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should refuse the Approve with a terminal in view on a ferret that also has a page, and keep the question open', async () => {
+    const w = world({ held: false, surfaces: 'page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setSurfaces('viewed');
+    const answer = await w.approve(proposal!.ref).then(
+      () => undefined,
+      error => error,
+    );
+    should(answer).be.instanceOf(Error);
+    should(String((answer as Error).message)).containEql('Not moved yet:');
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
   });
 });

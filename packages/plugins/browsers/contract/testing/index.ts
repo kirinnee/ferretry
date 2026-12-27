@@ -20,6 +20,7 @@ export function fakeBrowsers(
   pages: Readonly<Record<string, readonly BrowserPageRef[]>> = {},
   state: BrowserStateView = { state: 'stopped' },
   leftovers: Readonly<Record<string, LeftoverBrowsersClosed>> = {},
+  withOwner: Readonly<Record<string, readonly BrowserPageRef[]>> = {},
 ): FakeBrowsers {
   const view = BrowserStateViewSchema.parse(state);
   const closed: FerretId[] = [];
@@ -27,6 +28,8 @@ export function fakeBrowsers(
     closed,
     state: async () => view,
     pagesOf: async (ferret: FerretId) => [...(pages[ferret] ?? [])],
+    // The fake's pages are the ferret's own: none stands with the owner unless a test gives them (`withOwner`).
+    pagesWithOwner: async (ferret: FerretId) => [...(withOwner[ferret] ?? [])],
     // The fake's own pages carry no address, so it has none to give; the gated read is the daemon's (see its tests).
     pageAddressOf: async () => undefined,
     closeLeftoverBrowsers: async (ferret: FerretId) => {
