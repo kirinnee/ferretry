@@ -23,6 +23,8 @@ interface Options {
   /** Looks that fail: the n-th look of the boxes (1 = the ferret's) answers nothing. */
   readonly failLook?: number;
   readonly navigations?: readonly [string, string];
+  /** The page's lifetime in the ferret's look and in the reader's look. */
+  readonly lifetimes?: readonly [string, string];
 }
 
 const PASSWORD = [snapshot('password', { doc: 'a' })];
@@ -81,7 +83,7 @@ function world(options: Options = {}) {
       log.looks.push(named);
       if (options.failLook === looked) return undefined;
       return {
-        lifetime: 'life',
+        lifetime: options.lifetimes?.[looked - 1] ?? 'life',
         navigationId: options.navigations?.[looked - 1] ?? 'n1',
         boxes: named.map(box => {
           const name = box.kind === 'ref' ? `ref:${box.ref}` : box.selector;
@@ -217,6 +219,8 @@ describe("door 1: browser_request_input on a ferret's page", () => {
   it('should open no run when the two looks are of another document, or one of them fails, or one box is named twice', async () => {
     const moved = world({ navigations: ['n1', 'n2'] });
     should(await moved.doors.offer(ask())).equal(undefined);
+    const reborn = world({ lifetimes: ['life-1', 'life-2'] });
+    should(await reborn.doors.offer(ask())).equal(undefined);
     for (const failLook of [1, 2]) {
       const w = world({ failLook });
       should(await w.doors.offer(ask())).equal(undefined);
