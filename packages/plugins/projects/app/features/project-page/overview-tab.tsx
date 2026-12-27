@@ -3,7 +3,10 @@ import { RouteLink, useLayoutMode } from '@ferretry/app/ui';
 import { AlertCircle, CircleDashed, Moon } from 'lucide-react';
 import { createElement, useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  isProjectsFerretPr,
   isProjectsOverviewParts,
+  type ProjectsFerretPr,
+  PROJECTS_FERRET_PR_HOOK,
   type ProjectInfo,
   type ProjectNeedItem,
   PROJECTS_OVERVIEW_PARTS_HOOK,
@@ -131,7 +134,11 @@ function OverviewFerrets({
 }) {
   const doing = doingProvider(useAppHook(daemon, FERRETS_DOING_NAME));
   const shown = askingFerrets(active, needing, OVERVIEW_FERRETS);
-  const lines = useDoingLines(doing, shown.map(each => each.ferret.id).join(' '));
+  const given = useAppHook(daemon, PROJECTS_FERRET_PR_HOOK);
+  const pr = isProjectsFerretPr(given) ? given : undefined;
+  const ids = shown.map(each => each.ferret.id).join(' ');
+  const lines = useLines(doing, readDoing, ids);
+  const prLines = useLines(pr, readPr, ids, pr?.subscribe);
   return (
     <section aria-label="Ferrets" className="grid min-w-0 gap-[8px]" data-overview-part="ferrets">
       <div className="flex h-[24px] min-w-0 items-center justify-between gap-sm">
@@ -181,6 +188,11 @@ function OverviewFerrets({
                   {lines.get(ferret.id) !== undefined && (
                     <span className="min-w-0 truncate text-meta text-muted">{lines.get(ferret.id)}</span>
                   )}
+                  {prLines.get(ferret.id) !== undefined && (
+                    <span className="min-w-0 truncate text-meta text-muted" data-overview-ferret-pr={ferret.id}>
+                      {prLines.get(ferret.id)}
+                    </span>
+                  )}
                 </span>
                 {asks !== undefined && <span className="shrink-0 text-meta text-warn">asks you</span>}
               </RouteLink>
@@ -204,20 +216,32 @@ function useNeedsYou(provider: NeedsYouProvider | undefined) {
   );
 }
 
-/** One line of "what it does now" per ferret shown, asked once per set of ferrets; a ferret with nothing worth a line has none. */
-function useDoingLines(provider: DoingProvider | undefined, ids: string): ReadonlyMap<string, string> {
+const readDoing = (provider: DoingProvider, ferret: string) => provider.doing(ferret);
+const readPr = (provider: ProjectsFerretPr, ferret: string) => provider.pr(ferret);
+
+/** One line per ferret shown (what it does now, its PR), asked once per set of ferrets; a ferret with nothing worth a line has none. */
+function useLines<Provider>(
+  provider: Provider | undefined,
+  read: (provider: Provider, ferret: string) => Promise<string | undefined>,
+  ids: string,
+  subscribe?: (listener: () => void) => () => void,
+): ReadonlyMap<string, string> {
   const [lines, setLines] = useState<ReadonlyMap<string, string>>(new Map());
+  // A change the provider hears makes the same ferrets be asked once more (what is drawn stays until the answer comes).
+  const [round, setRound] = useState(0);
+  useEffect(() => subscribe?.(() => setRound(each => each + 1)), [subscribe]);
   useEffect(() => {
+    void round;
     if (provider === undefined || ids === '') return undefined;
     let stale = false;
     void Promise.all(
-      ids.split(' ').map(async id => [id, await provider.doing(id).catch(() => undefined)] as const),
+      ids.split(' ').map(async id => [id, await read(provider, id).catch(() => undefined)] as const),
     ).then(pairs => {
       if (!stale) setLines(new Map(pairs.flatMap(([id, line]) => (line === undefined ? [] : [[id, line] as const]))));
     });
     return () => {
       stale = true;
     };
-  }, [provider, ids]);
+  }, [provider, read, ids, round]);
   return lines;
 }
