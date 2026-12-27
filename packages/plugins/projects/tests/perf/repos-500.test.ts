@@ -7,8 +7,6 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { KernelPorts, SpawnPort } from '@ferretry/kernel/contract';
-import type { Instant } from '@ferretry/std';
-import { callProblems, describeCalls, P90_CALLS, timeCalls } from '@ferretry/std/testing/gaps';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { platformRootPinner } from '../../../../core/kernel/host/adapters/pinned/index.ts';
 import { restrictSpawn } from '../../../../core/kernel/host/permissions.ts';
@@ -16,61 +14,8 @@ import { PinRegistry } from '../../../../core/kernel/host/pins.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { kernelBrowser } from '../../daemon/features/folders/adapter.ts';
 import { isAtOrUnder } from '../../daemon/features/folders/fence.ts';
-import type { FolderBrowser, HeldFolder } from '../../daemon/features/folders/port.ts';
+import type { FolderBrowser } from '../../daemon/features/folders/port.ts';
 import { scanRepos } from '../../daemon/features/repos/scan.ts';
-
-const FOLDERS = 1000;
-const BUDGET_MS = 2000;
-/**
- * The disk walk's fixture and its file-call bound. Measured through the roots port: 24 calls per folder + 39 fixed (lstat,
- * realPath, stat, pin, open, list, close; see the header). The bound is that, with 61 calls of slack on the fixed part and none
- * per folder, so one extra call per folder (the old bug made ~60 more) fails. A change that really needs more calls raises
- * these two numbers on purpose.
- */
-const DISK_FOLDERS = 200;
-const CALLS_PER_FOLDER = 24;
-const FIXED_CALLS = 100;
-/** Walks per test: a call is tens of ms to seconds, so 11 and a p90 (`sorted[floor(11 * 0.9)]` drops the worst one). */
-const CALLS = P90_CALLS;
-const AT = '2026-11-19T00:00:00.000Z' as Instant;
-
-/** A project folder holding `FOLDERS` plain child folders, each with one folder below it, held in memory: the walk's own work. */
-function memoryBrowser(project: string): FolderBrowser {
-  const children = Array.from({ length: FOLDERS / 2 }, (_, i) => `d${i}`);
-  const names = (real: string): readonly string[] =>
-    real === project
-      ? children
-      : real.startsWith(`${project}/`) && real.split('/').length === project.split('/').length + 1
-        ? ['sub']
-        : [];
-  return {
-    home: async () => '/home/me',
-    holdsSignIn: async path => {
-      // What a look costs is its width: the project folder is as wide as the walk, and every child's own look reads its names.
-      for (const _name of names(path)) await Promise.resolve();
-      return false;
-    },
-    leaf: async () => 'present',
-    realPaths: async paths => paths,
-    open: async (path, verdict) => {
-      if ((await verdict(path)) !== undefined) return { ok: false, reason: 'refused' };
-      const folder: HeldFolder = {
-        real: path,
-        entries: async () => ({
-          entries: names(path).map(name => ({ name, kind: 'directory' as const, modified: AT })),
-          more: false,
-        }),
-        lookup: async () => 'missing',
-        readText: async () => undefined,
-        hasGit: async () => false,
-        device: async () => 'd1',
-        makeLeaf: async () => ({ kind: 'failed' }),
-        close: async () => undefined,
-      };
-      return { ok: true, folder };
-    },
-  };
-}
 
 const noSpawn: SpawnPort = {
   run: async () => {

@@ -93,7 +93,7 @@ export function MergingSection({
             ))}
           </ul>
         )}
-        {round.answer !== null && round.answer.notListed !== undefined && (
+        {round.phase === 'ready' && round.answer !== null && round.answer.notListed !== undefined && (
           <p className="m-0 text-meta text-muted" data-merging-not-listed="">
             {`${String(round.answer.notListed)} more ${round.answer.notListed === 1 ? 'repository is' : 'repositories are'} not listed here.`}
           </p>

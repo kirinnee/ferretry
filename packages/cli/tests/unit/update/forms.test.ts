@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { PROJECTS_STATE } from '@ferretry/plugin-projects/contract';
+import { PROJECTS_STATE } from '../../../../plugins/projects/contract/state-def.ts';
 import should from 'should';
 import { compareForms, compareLooks, type FormEntry, type FormsLook } from '../../../src/lib/update/forms.ts';
 
