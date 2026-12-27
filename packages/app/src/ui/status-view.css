@@ -124,7 +124,7 @@
 }
 .fy-status__plan {
   display: grid;
-  grid-template-columns: minmax(92px, 150px) minmax(0, 1fr) 52px;
+  grid-template-columns: minmax(92px, 196px) minmax(0, 1fr) 52px;
   align-items: center;
   gap: 12px;
   font-size: max(14px, var(--text-md));
