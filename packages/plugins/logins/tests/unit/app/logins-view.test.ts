@@ -4,6 +4,7 @@ import {
   hasSharedEmails,
   loginExplanation,
   loginGroups,
+  loginScreenTitles,
   loginUse,
   loginUsedBy,
   signedInSentence,
@@ -139,5 +140,25 @@ describe('how a login is worded', () => {
     ]);
     expect(hasSharedEmails(list)).toBe(false);
     expect(hasSharedEmails(loginList(login({ id: 'a' }), login({ id: 'b' })))).toBe(true);
+  });
+});
+
+describe('what a screen of a person calls each login', () => {
+  const list = loginList(
+    login({ id: 'claude-a', email: 'a@example.test', label: 'work' }),
+    login({ id: 'claude-b', email: undefined }),
+    login({ id: 'codex-a', harness: 'codex', harnesses: ['codex'], email: 'c@example.test', label: undefined }),
+  );
+
+  it("is the email where the daemon sent one, with the person's own word beside it, else the plain name", () => {
+    const titles = loginScreenTitles(list);
+    expect(titles.get('claude-a')).toBe('a@example.test · work');
+    expect(titles.get('claude-b')).toBe('Claude');
+    expect(titles.get('codex-a')).toBe('c@example.test');
+  });
+
+  it('falls back to the plain name for everyone when the daemon left the email out', () => {
+    const left = loginList(...list.logins.map(item => ({ ...item, email: undefined })));
+    expect([...loginScreenTitles(left).values()].join(' ')).not.toContain('@');
   });
 });

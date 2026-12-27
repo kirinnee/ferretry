@@ -54,6 +54,16 @@
         "page": {
           "additionalProperties": false,
           "properties": {
+            "around": {
+              "type": "string"
+            },
+            "basis": {
+              "type": "string"
+            },
+            "idea": {
+              "const": true,
+              "type": "boolean"
+            },
             "leftOut": {
               "items": {
                 "enum": ["about", "where", "need", "tabs"],

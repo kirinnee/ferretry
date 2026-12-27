@@ -36,6 +36,13 @@ export const PHRASE_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * One screen's own label that carries a banned word on purpose, by place ("<package> screen <id>") → the exact label. The word stays
+ * banned everywhere else. `usage screen status`: the page named Status says what is LEFT on the logins (owner, 2026-12-26: "insights and
+ * status are two different things"); it is not a ferret's whole status, which stays a sitrep.
+ */
+export const PLACE_EXCEPTIONS: ReadonlyMap<string, string> = new Map([['usage screen status', 'Status']]);
+
+/**
  * "Instead of" words that are COUNTED by the `vocabulary` check and not refused here: an only-down ratchet, not a
  * ban, until every package has reached zero (O18, owner !A539). old word → the word that replaces it. The last unit
  * of O18 empties this map, and the word is then as strict as every other one. Every other word stays strict now.
@@ -96,8 +103,11 @@ export const check: Check = {
     const findings: Finding[] = [];
     for (const s of model.loaded) {
       if (ctx.packageId !== undefined && s.id !== ctx.packageId) continue;
-      for (const { where, text } of ownerTexts(s.manifest))
-        findings.push(...glossaryFindings(`${s.id} ${where}`, text, index));
+      for (const { where, text } of ownerTexts(s.manifest)) {
+        const place = `${s.id} ${where}`;
+        if (PLACE_EXCEPTIONS.get(place) === text) continue;
+        findings.push(...glossaryFindings(place, text, index));
+      }
       for (const rel of new Bun.Glob('instructions/**/*.md').scanSync({ cwd: s.pkg.dir, onlyFiles: true })) {
         const file = join(s.pkg.dir, rel);
         const lines = readFileSync(file, 'utf8').split('\n');

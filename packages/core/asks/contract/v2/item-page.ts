@@ -55,8 +55,8 @@ const oneLine = (max: number) =>
 
 const prose = (max: number) => z.string().trim().min(1).max(max).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
-/** `about`, `where`, `need`: 1 to 320 characters or the word; each refusal names the field and the word to write. */
-const part = (name: 'about' | 'where' | 'need') =>
+/** `about`, `where`, `need`, `basis`, `around`: 1 to 320 characters or the word; each refusal names the field and the word to write. */
+const part = (name: 'about' | 'where' | 'need' | 'basis' | 'around') =>
   z
     .string({ error: () => `${name} is missing: write 1 to 3 sentences, or the word ${NOT_NEEDED}` })
     .trim()
@@ -141,7 +141,13 @@ const ItemShape = {
   newTopic: oneLine(MAX_TITLE).optional(),
   title: oneLine(MAX_TITLE),
   type: ItemTypeSchema,
+  /** What the owner wanted ("What you wanted"), or with `idea` the ferret's own idea. */
   about: part('about'),
+  /** Two more parts, each written only when it says something: what this rests on ("Based on") and what lies beside it ("Context"). */
+  basis: part('basis').optional(),
+  around: part('around').optional(),
+  /** The owner did not ask for this: it is the ferret's own idea. A fact, so no reader guesses it from how `about` begins. */
+  idea: z.literal(true, { error: 'idea is true (your own idea), or left out (they asked for it)' }).optional(),
   where: part('where'),
   need: part('need'),
   tabs: z.union(
@@ -311,6 +317,10 @@ export const ItemPageBodySchema = z.strictObject({
   /** The words of `need`, verbatim (the plain version holds them inside Markdown). Absent when `need` is left out. */
   need: z.string().optional(),
   leftOut: z.array(z.enum(LEFT_OUT_PARTS)),
+  /** `basis`, `around` and `idea` as the item says them; a part not written has no key here (never named in `leftOut`, which older builds read). */
+  basis: z.string().optional(),
+  around: z.string().optional(),
+  idea: z.literal(true).optional(),
   tabs: z.array(StoredTabSchema),
   steps: z.array(ItemStepSchema).optional(),
   sections: z.array(ItemSectionSchema).optional(),
@@ -373,10 +383,15 @@ const sectionField = (section: ItemSection) => {
   };
 };
 
+/** Whether an optional part says something: written, and not the word for "of no use now". */
+const said = (words: string | undefined): words is string => words !== undefined && words !== NOT_NEEDED;
+
 /** The Markdown of the plain version's `context`: everything he must be able to read after going back, in one fixed order. */
 export function plainContext(item: ItemDocument, projection: ProjectionContext): string {
   const blocks: string[] = [];
   if (item.need !== NOT_NEEDED) blocks.push(`**What I need from you:** ${item.need}`);
+  if (said(item.basis)) blocks.push(`**Based on:** ${item.basis}`);
+  if (said(item.around)) blocks.push(`**Context:** ${item.around}`);
   if (item.steps !== undefined)
     blocks.push(
       [
@@ -500,6 +515,9 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
       v: 1,
       type: item.type,
       ...(item.need === NOT_NEEDED ? {} : { need: item.need }),
+      ...(said(item.basis) ? { basis: item.basis } : {}),
+      ...(said(item.around) ? { around: item.around } : {}),
+      ...(item.idea === undefined ? {} : { idea: item.idea }),
       leftOut,
       tabs: item.tabs === NOT_NEEDED ? [] : item.tabs.map(tab => storedTab(tab)),
       ...(steps === undefined ? {} : { steps }),
@@ -531,6 +549,9 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
     title: agenda.title,
     type: page.type,
     about: out('about') ? NOT_NEEDED : agenda.premise,
+    ...(page.idea === undefined ? {} : { idea: page.idea }),
+    ...(page.basis === undefined ? {} : { basis: page.basis }),
+    ...(page.around === undefined ? {} : { around: page.around }),
     where: out('where') ? NOT_NEEDED : agenda.whereWeAre,
     need: page.need ?? NOT_NEEDED,
     tabs: page.leftOut.includes('tabs') ? NOT_NEEDED : page.tabs.map(tab => itemTab(tab)),

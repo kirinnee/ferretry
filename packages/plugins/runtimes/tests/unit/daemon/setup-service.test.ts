@@ -1768,7 +1768,7 @@ describe('the clone.import executor', () => {
 
     // Assert
     should(description).containEql('from work-mac');
-    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: you@example.com.');
+    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: work.');
     const config = configTextOf(applied[0]?.documents ?? []);
     should(config).containEql('"clonedFrom": "work-mac"');
     should(config).containEql('"store": "ferretry"');
@@ -1823,7 +1823,7 @@ describe('the clone.import executor', () => {
     const summary = await service.executors.clone.execute(change);
 
     // Assert
-    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: you@example.com.');
+    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: work.');
   });
 
   it('should leave out what the person skipped and record the source daemon the browser verified', async () => {

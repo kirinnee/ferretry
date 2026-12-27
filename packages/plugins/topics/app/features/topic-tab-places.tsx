@@ -20,7 +20,7 @@ import {
 } from '../../contract/index.ts';
 import { TOPIC_TABS, type TopicTabId } from '../lib/topic-model.ts';
 import { TopicReferences } from './topic-references.tsx';
-import { PanelSlot, usePluginOff, useSlotHasUsablePanels, WorkProse } from '../shell.ts';
+import { PanelSlot, SegmentSign, segmentById, usePluginOff, useSlotHasUsablePanels, WorkProse } from '../shell.ts';
 
 /** What a tab of a topic is given: the topic as it was read, the items open on it, and the one thing a body may ask the page to do. */
 export interface TopicTabPlaceProps {
@@ -70,19 +70,28 @@ function SlotTab({
   );
 }
 
+const wanted = segmentById('wanted');
+const around = segmentById('around');
+
 function NowBody({ daemon, client, read }: TopicTabPlaceProps) {
   const { topic } = read;
   // The tab every topic opens on: its words get the chat's readers too, scoped to the topic's lead (the same wrapper as a page tab).
   return (
     <TopicReferences client={client} daemon={daemon} lead={read.lead}>
       <div className="fy-topic__now" data-now="">
-        <section className="fy-topic__section">
-          <h2 className="fy-topic__label">What is wanted</h2>
+        <section className="fy-topic__section" data-seg={wanted.id}>
+          <h2 className="fy-topic__label">
+            <SegmentSign segment={wanted} />
+            {wanted.name}
+          </h2>
           <WorkProse docKey={`topic:${read.id}:premise`} text={topic.premise} />
         </section>
         {topic.context === '' ? null : (
-          <section className="fy-topic__section">
-            <h2 className="fy-topic__label">Context</h2>
+          <section className="fy-topic__section" data-seg={around.id}>
+            <h2 className="fy-topic__label">
+              <SegmentSign segment={around} />
+              {around.name}
+            </h2>
             <WorkProse docKey={`topic:${read.id}:context`} text={topic.context} />
           </section>
         )}

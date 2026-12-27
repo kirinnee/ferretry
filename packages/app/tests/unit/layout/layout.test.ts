@@ -176,7 +176,7 @@ describe('the layout item', () => {
       side: 'bottom',
       style: 'dock',
       labels: 'icons',
-      items: ['ferrets', 'agenda', 'projects', 'insights', 'settings'],
+      items: ['ferrets', 'agenda', 'projects', 'status', 'insights', 'settings'],
     });
     // The ferret list is the first bottom-nav item on a phone (S-0231: no Ferrets drawer).
     const bottom = planFrame(phone, views).nav.entries[0];

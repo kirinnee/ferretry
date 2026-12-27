@@ -517,6 +517,24 @@ describe('FleetCredentialsService — listing', () => {
     ]);
   });
 
+  it('should say the address in its own field only: no sentence made here holds it (a proposal is read later by ferrets)', async () => {
+    const found = files({ one: { harness: 'claude-code', label: 'Studio' }, two: { harness: 'claude-code' } });
+    const { service } = serviceOf({ email: async () => 'ada@studio.example' }, {}, found);
+    const list = await service.list();
+    should(list.logins.map(login => login.email)).eql(['ada@studio.example', 'ada@studio.example']);
+    should(list.logins.map(login => login.signOut.sentence).join(' ')).not.containEql('ada@studio.example');
+    should(list.logins.find(login => login.id === 'one')?.signOut.sentence).startWith('Sign out of Studio?');
+    should(list.logins.find(login => login.id === 'two')?.signOut.sentence).startWith('Sign out of two?');
+  });
+
+  it('should not name a login by a label that is the address (an older copy made one of it)', async () => {
+    const found = files({ one: { harness: 'claude-code', label: 'Ada@Studio.example' } });
+    const { service } = serviceOf({ email: async () => 'ada@studio.example' }, {}, found);
+    const [one] = (await service.list()).logins;
+    should(one?.signOut.sentence).startWith('Sign out of one?');
+    should(one?.signOut.sentence).not.match(/studio\.example/iu);
+  });
+
   it('should carry where a clone came from, a disabled block and a budget it was stood against', async () => {
     const special = files({
       cloned: {
