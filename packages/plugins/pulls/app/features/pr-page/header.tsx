@@ -86,15 +86,15 @@ export function PullHeaderCompact({
           <SquareArrowOutUpRight aria-hidden="true" size={16} />
         </RouteLink>
       </div>
-      <p className="m-0 text-meta text-muted" data-pull-where="">
-        {pull.repo.name} · #{pull.number} · <bdi>{pull.author.login}</bdi> · {agoLabel(now, pull.updatedAt)}
-        {state === '' ? '' : ` · ${state}`}
-      </p>
-      <div className="flex flex-wrap items-center gap-xs">
-        <Badge data-pull-ci={pull.ci} tone={CI_TONE[pull.ci]}>
-          {CI_WORDS[pull.ci]}
-        </Badge>
-        <span className="ml-auto flex items-center gap-xs">{actions}</span>
+      <div className="flex items-center gap-xs">
+        <p className="m-0 min-w-0 flex-1 text-meta text-muted" data-pull-where="">
+          <Badge data-pull-ci={pull.ci} tone={CI_TONE[pull.ci]}>
+            {CI_WORDS[pull.ci]}
+          </Badge>{' '}
+          {pull.repo.name} · #{pull.number} · <bdi>{pull.author.login}</bdi> · {agoLabel(now, pull.updatedAt)}
+          {state === '' ? '' : ` · ${state}`}
+        </p>
+        <span className="flex shrink-0 items-center gap-xs">{actions}</span>
       </div>
     </header>
   );
