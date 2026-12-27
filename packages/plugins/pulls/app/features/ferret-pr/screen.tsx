@@ -15,5 +15,5 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
     const answer = useFerretPull(client, subject);
     const place = useViewPlace();
     if (answer === undefined || answer.outcome !== 'pull') return null;
-    return <FerretPrStrip daemon={place?.daemon} pull={answer} />;
+    return <FerretPrStrip daemon={place?.daemon} ferret={subject} pull={answer} />;
   };

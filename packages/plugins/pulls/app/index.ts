@@ -16,6 +16,7 @@ const loadCiRun = (): Promise<Record<string, unknown>> => import(`./features/ci-
 const loadList = (): Promise<Record<string, unknown>> => import(`./features/list/${'screen'}.tsx`);
 const loadIssue = (): Promise<Record<string, unknown>> => import(`./features/issues/${'screen'}.tsx`);
 const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/ferret-pr/${'screen'}.tsx`);
+const loadProjectSide = (): Promise<Record<string, unknown>> => import(`./features/project-side/${'screen'}.tsx`);
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 
@@ -95,6 +96,9 @@ export default provideToShell(
       panels: {
         'ferret-pr': lazyComponent<PanelProps>(async () =>
           ((await loadFerretPr()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
+        ),
+        'project-side': lazyComponent<PanelProps>(async () =>
+          ((await loadProjectSide()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
         ),
       },
     }),

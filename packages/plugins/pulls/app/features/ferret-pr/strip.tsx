@@ -5,14 +5,16 @@
  * jobs, each cut with an ellipsis, then "+N more" (a link to the PR's CI tab); the whole strip has a height cap and scrolls
  * inside it, so a red main never pushes the conversation or the composer off a phone.
  */
-import { useScreenHref } from '@ferretry/app';
+import { hasSidePanelListener, requestSidePanel, useScreenHref } from '@ferretry/app';
 import { Badge, RouteLink } from '@ferretry/app/ui';
 import type { BadgeTone } from '@ferretry/app/ui';
 import { GitPullRequest } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import type { CiState, FerretPull } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { CiStatus } from '../../../contract/wire.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
+import { setOpenPull } from '../project-side/open-pr.ts';
 import { CI_ROW_WORDS } from '../list/model.ts';
 import { REVIEW_WORDS } from '../pr-page/format.ts';
 
@@ -38,12 +40,14 @@ const REVIEW_TONE: Readonly<Record<Pull['review'], BadgeTone>> = {
 const STATE_TONE: Readonly<Record<Pull['state'], BadgeTone>> = { open: 'accent', merged: 'ok', closed: 'pend' };
 
 export interface FerretPrStripProps {
+  /** The ferret the strip stands in: with it (and a side panel listening) a press opens the PR beside the chat. */
+  readonly ferret?: string | undefined;
   readonly daemon: string | undefined;
   readonly pull: Pull;
   readonly onOpen?: (to: string) => void;
 }
 
-export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
+export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripProps) {
   const hrefOf = useScreenHref();
   const to =
     daemon === undefined
@@ -65,6 +69,21 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
   const { checks } = pull;
   /** Red jobs the line does not name: past the first {@link SHOWN_RED}, and past the ones the answer carried. */
   const unnamed = Math.max(checks.failed, pull.failedJobs.length) - Math.min(pull.failedJobs.length, SHOWN_RED);
+  /**
+   * A plain press opens the PR beside the chat, where a side panel (or the phone's sheet) listens. A new-tab press, a middle
+   * press, a copied address, or a page with no side panel stays the link it is and goes to the whole page.
+   */
+  const openBeside = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (daemon === undefined || ferret === undefined || !hasSidePanelListener(daemon, ferret)) return;
+    event.preventDefault();
+    setOpenPull(daemon, ferret, {
+      project: pull.project,
+      owner: pull.repo.owner,
+      name: pull.repo.name,
+      number: pull.number,
+    });
+    requestSidePanel({ daemon, ferret, panelId: 'project-side' });
+  };
   const label = (
     <>
       <GitPullRequest aria-hidden="true" size={14} />
@@ -82,7 +101,7 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
       ) : (
         <RouteLink
           className="inline-flex items-center gap-1 text-fg no-underline hover:underline"
-          onNavigate={onOpen ?? (() => undefined)}
+          {...(onOpen === undefined ? { onClick: openBeside } : { onNavigate: onOpen })}
           to={to}
         >
           {label}
@@ -125,12 +144,7 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
             (ciTab === undefined ? (
               <span data-ferret-pr-more="">+{unnamed} more</span>
             ) : (
-              <RouteLink
-                className="text-err underline"
-                data-ferret-pr-more=""
-                onNavigate={onOpen ?? (() => undefined)}
-                to={ciTab}
-              >
+              <RouteLink className="text-err underline" data-ferret-pr-more="" onNavigate={onOpen} to={ciTab}>
                 +{unnamed} more
               </RouteLink>
             ))}

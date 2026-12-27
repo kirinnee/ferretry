@@ -1,7 +1,8 @@
+import type { DaemonFerretScope } from '@ferretry/app';
 import { Loading, UnderlineTabs } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { useRead } from '@ferretry/app';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
 import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
 import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
@@ -11,6 +12,7 @@ import { useEnqueueSend } from '../../lib/enqueue-send.ts';
 import { ComposeDock, ReviewButton } from '../compose/index.ts';
 import { CiTab } from './ci-tab.tsx';
 import { Conversation } from './conversation.tsx';
+import { NarrowFrame } from '../diff/use-wide.ts';
 import { FilesTab } from './files-tab.tsx';
 import { localTime } from './format.ts';
 import { PullHeader } from './header.tsx';
@@ -85,7 +87,9 @@ function Body({
   refresh,
   changes,
   tab: openTab,
+  chat,
 }: {
+  readonly chat?: DaemonFerretScope | undefined;
   readonly tab: PullTab;
   readonly page: PullPage;
   readonly client: PullsClient;
@@ -103,6 +107,7 @@ function Body({
       author={pull.author.login}
       client={client}
       enqueueSend={enqueueSend}
+      chat={chat}
       headSha={pull.headSha}
       onChanged={refresh}
       pullUrl={pull.url}
@@ -145,7 +150,13 @@ export function PullPageView({
   address,
   onNavigate,
   tab = 'conversation',
+  side,
 }: {
+  /**
+   * Beside a ferret's chat: the same page, narrow, `Quote` goes into THAT chat's message box, and the way back goes to the
+   * list the panel came from instead of the project page. `whole` is the address of the whole page.
+   */
+  readonly side?: { readonly chat: DaemonFerretScope; readonly onBack: () => void; readonly whole: string } | undefined;
   readonly tab?: PullTab;
   readonly client: PullsClient;
   readonly daemon: string;
@@ -154,22 +165,30 @@ export function PullPageView({
 }) {
   const { reading, refresh, changes } = useReading(client, address);
   const page = reading.status === 'ready' ? reading.page : reading.status === 'paused' ? reading.page : undefined;
-  return (
+  const frame = (node: ReactNode) => (side === undefined ? node : <NarrowFrame>{node}</NarrowFrame>);
+  return frame(
     <main
-      className="h-full min-h-0 overflow-y-auto p-panel"
+      className={`h-full min-h-0 overflow-y-auto ${side === undefined ? 'p-panel' : 'p-xs'}`}
       data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
+      data-pull-side={side === undefined ? undefined : ''}
     >
       <div
-        className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+        className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
       >
         <div className="flex items-center justify-between gap-md">
           <button
             className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
             type="button"
-            onClick={() => onNavigate(projectPagePath(daemon, address.project))}
+            data-pull-back={side === undefined ? 'project' : 'list'}
+            onClick={() => (side === undefined ? onNavigate(projectPagePath(daemon, address.project)) : side.onBack())}
           >
-            <ArrowLeft size={14} aria-hidden="true" /> Back to project
+            <ArrowLeft size={14} aria-hidden="true" /> {side === undefined ? 'Back to project' : 'Pull requests'}
           </button>
+          {side !== undefined && (
+            <a className="text-meta text-muted hover:text-fg" data-pull-whole="" href={side.whole}>
+              Open the whole page
+            </a>
+          )}
           <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
             Refresh
           </button>
@@ -195,9 +214,10 @@ export function PullPageView({
             page={page}
             refresh={refresh}
             tab={tab}
+            chat={side?.chat}
           />
         )}
       </div>
-    </main>
+    </main>,
   );
 }

@@ -15,6 +15,7 @@ panels:
       ferret-agenda,
       queue,
       cards-of-ferret,
+      project-side,
       terminals,
       console,
       processes,

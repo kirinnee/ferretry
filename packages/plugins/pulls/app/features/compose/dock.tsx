@@ -1,3 +1,4 @@
+import { composerQuoteTarget, type DaemonFerretScope } from '@ferretry/app';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import type { PendingComment } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
@@ -34,6 +35,7 @@ export function ComposeDock({
   headSha,
   author = '',
   enqueueSend,
+  chat,
   onChanged,
   children,
 }: {
@@ -45,6 +47,12 @@ export function ComposeDock({
   readonly author?: string | undefined;
   /** The machine's door to a ferret's message box, when it has one; without it a quote cannot be sent to a ferret. */
   readonly enqueueSend?: ConversationEnqueueSend['enqueueSend'] | undefined;
+  /**
+   * Beside a ferret's chat (the Project panel): "Quote" puts the text in THAT chat's message box instead of a PR comment, and
+   * "Send to ferret" is not offered (the box is right there). Read at the moment of the press, so a ferret that changed
+   * meanwhile is the new one.
+   */
+  readonly chat?: DaemonFerretScope | undefined;
   readonly onChanged: () => void;
   readonly children: ReactNode;
 }) {
@@ -95,6 +103,25 @@ export function ComposeDock({
     [enqueueSend, repoName, address.number, pullUrl],
   );
 
+  const [chatNote, setChatNote] = useState<{ readonly kind: 'in-box' | 'no-box'; readonly text: string } | undefined>(
+    undefined,
+  );
+  const quoteToChat = useCallback(
+    (selected: string, range?: DiffRange) => {
+      if (chat === undefined) return;
+      const text = quoteOf(selected, range, `${repoName}#${String(address.number)}`);
+      if (text === '') return;
+      const target = composerQuoteTarget(chat);
+      if (target === null) {
+        setChatNote({ kind: 'no-box', text });
+        return;
+      }
+      // After what is there already; nothing is sent, and the draft is never replaced by the quote alone.
+      target.replaceDraft(withQuote(target.draft(), text));
+      setChatNote({ kind: 'in-box', text });
+    },
+    [chat, repoName, address.number],
+  );
   const quote = useCallback((selected: string, range?: DiffRange) => {
     const text = quoteOf(selected, range);
     if (text === '') return;
@@ -136,7 +163,7 @@ export function ComposeDock({
       changed: onChanged,
       reloadThreads,
       threadsReload,
-      quote,
+      quote: chat === undefined ? quote : quoteToChat,
       commentOnLines,
       openComment,
       author,
@@ -144,7 +171,7 @@ export function ComposeDock({
       addPending,
       removePending,
       openReview,
-      sendToFerret,
+      sendToFerret: chat === undefined ? sendToFerret : undefined,
       enqueueSend,
     }),
     [
@@ -158,6 +185,8 @@ export function ComposeDock({
       reloadThreads,
       threadsReload,
       quote,
+      quoteToChat,
+      chat,
       commentOnLines,
       openComment,
       author,
@@ -192,6 +221,28 @@ export function ComposeDock({
       {done !== undefined && (
         <p className="m-0 text-meta font-semibold text-ok" data-review-done="" role="status">
           {done}
+        </p>
+      )}
+      {chatNote !== undefined && (
+        <p
+          className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted"
+          data-quote-chat={chatNote.kind}
+          role="status"
+        >
+          {chatNote.kind === 'in-box' ? (
+            'In the message box'
+          ) : (
+            <>
+              This ferret has no message box open right now. Nothing was lost.
+              <button
+                className="kt-btn kt-btn--sm"
+                onClick={() => void navigator.clipboard?.writeText(chatNote.text)}
+                type="button"
+              >
+                Copy
+              </button>
+            </>
+          )}
         </p>
       )}
       {notice !== undefined && (
