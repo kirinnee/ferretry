@@ -1,7 +1,7 @@
 import { ApiError, type CallContext, errorResponse, jsonResponse } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import type { GitAccount } from '@ferretry/plugin-git-accounts/contract';
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import { ProjectIdSchema, type ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
   PULLS_CODES,
   settingsOf,
@@ -15,16 +15,24 @@ import { hasReader } from './repos.ts';
 import type { WatchService } from './service.ts';
 
 /**
- * `?passive=1`: read the status without counting as a screen that is open (the default read, no query, still does, so the PR
- * screens keep their faster look). The only parameter the route knows, and only that value.
+ * The status read's two parameters. `?passive=1`: read without counting as a screen that is open (the default read, no query, still
+ * does, so the PR screens keep their faster look). `?project=<id>`: the project this screen shows, so its repositories are
+ * looked at first; it speeds nothing up by itself. Nothing else is known, and nothing but these values.
  */
-const passiveRead = (call: CallContext): boolean => {
+const readOptions = (call: CallContext): { readonly passive: boolean; readonly project?: string } => {
   const query = call.request.query;
-  if (query.size === 0) return false;
-  const values = query.get('passive');
-  if (query.size !== 1 || values === undefined || values.length !== 1 || values[0] !== '1')
-    throw new ApiError(400, 'the only parameter is passive=1', 'unknown_parameter');
-  return true;
+  if (query.size === 0) return { passive: false };
+  const refuse = (): never => {
+    throw new ApiError(400, 'the only parameters are passive=1 and project=<id>', 'unknown_parameter');
+  };
+  if ([...query.keys()].some(key => key !== 'passive' && key !== 'project')) return refuse();
+  const passive = query.get('passive');
+  const project = query.get('project');
+  if (passive !== undefined && (passive.length !== 1 || passive[0] !== '1')) return refuse();
+  if (project !== undefined && project.length !== 1) return refuse();
+  const named = project === undefined ? undefined : ProjectIdSchema.safeParse(project[0]);
+  if (named !== undefined && !named.success) return refuse();
+  return { passive: passive !== undefined, ...(named?.success ? { project: named.data } : {}) };
 };
 
 export interface WatchRouteDeps {
@@ -42,7 +50,7 @@ export interface WatchRouteDeps {
  */
 export function watchRoutes(deps: WatchRouteDeps) {
   return serveEndpoints(WatchEndpoints, {
-    overview: async ({ call }) => await deps.service.overview({ passive: passiveRead(call) }),
+    overview: async ({ call }) => await deps.service.overview(readOptions(call)),
 
     patch: async ({ params, body: patch }) => {
       const id = WatchProjectIdSchema.safeParse(params.project);

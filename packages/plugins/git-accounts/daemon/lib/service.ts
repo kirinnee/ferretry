@@ -22,6 +22,7 @@ import {
   type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
+  GITHUB_DOOR_BODY_MAX_CHARS,
   type GhRules,
   START_RULES,
 } from '../../contract/index.ts';
@@ -35,7 +36,7 @@ import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
 import { fitLeftOnProvider } from './left-on-provider.ts';
 
-const MAX_BODY_BYTES = 256 * 1024;
+const MAX_BODY_BYTES = GITHUB_DOOR_BODY_MAX_CHARS;
 
 /** The provider an id names (`github-1` is GitHub's): all a stranded token has to say where it came from. */
 const providerOfId = (id: GitAccountId): GitProvider => {

@@ -11,6 +11,7 @@ import {
   type RetiringHook,
   WEBHOOK_PATH,
   WEBHOOK_SCOPES,
+  MAX_WEBHOOK_REPOS,
   WEBHOOK_STATE,
   WEBHOOK_SUBSCRIBED,
   type WebhookFile,
@@ -100,10 +101,12 @@ export class WebhookService {
           });
         else repos.push({ ...base, state: 'off', message: 'Instant updates are off; polling still works.' });
       }
+    const listed = repos.slice(0, MAX_WEBHOOK_REPOS);
     return {
       reachable,
       message: reachable ? 'Instant updates can be turned on per repository.' : NO_TUNNEL_SENTENCE,
-      repos,
+      repos: listed,
+      ...(repos.length > listed.length ? { notListed: repos.length - listed.length } : {}),
     };
   }
 

@@ -179,12 +179,12 @@ packs:switches.json	json	1	0	8003e5b9e6fa994872b17fc6af5f9d79743be559cb37e813fa6
 plugin-host:plugin-host/approved.json	json	1	0	eae2f5045cf463f2043f3ca12b5fd2d31aa8d08502cbb8ada49adb2940f90ee8	initial
 plugin-host:plugin-host/holds.json	json	1	0	a56358a5280a0238ebab85318f3dd25104a454d87b5e63423a73935dfccbf2e9	initial
 plugin-host:plugin-host/registry-origins.json	json	1	0	1b056746d18215c701f42c48691c9ef7473da6fc272f7848ec900dbb42aa12c9	initial
-projects:projects.json	json	1	0	a2846898dd0c0ca7d78e3e67583f8234bfb70dd095a19f345e7bec79f4e8a91c	initial
+projects:projects.json	json	2	0	7571405781d636001294e2663ecafd5d10e272bfc181e358742e735073b0fd6f	step 1→2
 projects:settings-proposals.json	json	1	0	fee3c9b70a3fd97a3052f312ef455d47af1f2005945537d94be45b1ba2430455	initial
 projects:suggestions.json	json	1	0	0509e55f7c55e625d87c66c2df46def1503c0a112fa2580ab84fd1ddd6194515	initial
 proxies:filings.json	json	1	0	d151adeb57b1f3892ba0ceee36999a0446405682289b27fad02b6062dbb1edd2	initial
 proxies:forwarder.json	json	1	0	04e948fb635bbf19a23f9adaa179d71dd78d0ce63efd3abbb8fd0082b30fec15	initial
-pulls:watch/*.json	json	2	0	f03b91ada3ff90d07430a40f110905350436bede7934c95f5bfe6e9099bb753c	step 1→2
+pulls:watch/*.json	json	3	0	bb912a883a986098c1322dfdc528070c4f5ab8becbb50cbf8499ff3089dcf935	step 2→3
 pulls:webhooks.json	json	1	0	194f3798ac2e4c9662abdb6773d9357b79f87c00987caad4ef4861fff1a6b4aa	initial
 registry-mcp:cache-head.json	json	1	0	1a0efa385304629dbdb3565297f30a4c3699f5e2173c27685bfaaf0e994d03a6	initial
 registry-mcp:cache/*.json	json	1	0	d2ccab417e2e9a579aadecf7add29a9ca863b138ae11806b11a7ece66b2af666	initial

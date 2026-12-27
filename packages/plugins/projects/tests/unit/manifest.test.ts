@@ -49,9 +49,9 @@ describe('projects manifest', () => {
     ])
       expect(caller(key)).toBe('person');
   });
-  test('owns exactly three state files, format 1, and needs nothing', () => {
+  test('owns exactly three state files, format 2 for the registry, and needs nothing', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
-      ['projects.json', 1],
+      ['projects.json', 2],
       ['suggestions.json', 1],
       ['settings-proposals.json', 1],
     ]);

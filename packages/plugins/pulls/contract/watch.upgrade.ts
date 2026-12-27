@@ -1,10 +1,13 @@
 /**
- * Format 1 to 2 of the watch snapshot (`state/pulls/watch/<project>.json`): a repository gained the optional parts `runs`
- * (`runsAt`, `runsProblem`, `runsFull`), `main` and `release`, and `morePulls`. Every one is optional, so a format 1 body is
- * already a valid format 2 body: the step only checks what it reads and hands it on. Pure (imports only `zod`).
+ * Format 2 to 3 of the watch snapshot (`state/pulls/watch/<project>.json`). Pure (imports only `zod`).
  */
 import { z } from 'zod';
 
-const FormatOne = z.looseObject({ repos: z.array(z.unknown()) });
+const FormatTwo = z.looseObject({ repos: z.array(z.unknown()) });
 
-export const addMainRunsRelease = (old: unknown): unknown => FormatOne.parse(old);
+/**
+ * Format 2 to 3: the snapshot may hold up to 1000 repositories (it held 50) and a repository may carry `bytesCut` (the daemon cut its
+ * pull requests to fit the size line). Both only widen what is allowed, so a format 2 body is already a valid format 3 body: the step
+ * checks what it reads and hands it on. An older program refuses a format 3 file as a newer Ferretry's and leaves it as it was.
+ */
+export const widenWatchLimits = (old: unknown): unknown => FormatTwo.parse(old);
