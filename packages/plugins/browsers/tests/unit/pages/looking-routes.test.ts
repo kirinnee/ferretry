@@ -28,11 +28,22 @@ function rig(actor: 'owner-viewer' | 'ferret') {
   const kernel = browserKernel({ actor }).kernel as unknown as KernelPorts;
   const acts = new TabActs();
   const counted = withCountedActs(kernel, acts);
+  // A whole running status, as the wire schema reads it.
   const status = {
+    sessionId: 's1',
     state: 'running',
-    activePageId: 'p1',
     url: 'https://login.example.com/',
+    title: 'Sign in',
     pages: [{ id: 'p1', url: 'https://login.example.com/', title: 'Sign in' }],
+    activePageId: 'p1',
+    canGoBack: false,
+    canGoForward: false,
+    pageState: 'ready',
+    viewport: { width: 640, height: 480 },
+    viewers: 1,
+    persistentProfile: true,
+    idleTimeoutSeconds: 900,
+    capacity: { running: 1, maximum: 3 },
   };
   const browser = {
     status: async () => status,
