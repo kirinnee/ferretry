@@ -2163,6 +2163,871 @@
       },
       "id": "mistral",
       "origin": "built-in"
+    },
+    "baseten": {
+      "label": "Baseten",
+      "docs": "https://docs.baseten.co/inference/model-apis/overview",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "Baseten writes contexts as '1048k' and '1000k'; they are taken as 1,048,000 and 1,000,000.",
+        "Baseten's fast variants (own slugs and prices) are not listed."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.4",
+          "sonnet": "zai-org/GLM-5.4",
+          "haiku": "zai-org/GLM-5.3-Flash",
+          "subagent": "zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM 5.4",
+            "tier": "best",
+            "context": 1048000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://www.baseten.co/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1048000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM 5.3 Flash",
+            "tier": "fast",
+            "context": 1048000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://www.baseten.co/pricing",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "baseten",
+      "origin": "built-in"
+    },
+    "deepinfra": {
+      "label": "DeepInfra",
+      "docs": "https://docs.deepinfra.com/integrations/anthropic",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "DeepInfra's own Claude Code page says to add [1m] to the 1M models so Claude Code does not compact at 200K; the suffix is set on the Claude Code side only."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.4[1m]",
+          "sonnet": "deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]",
+          "haiku": "zai-org/GLM-5.3-Flash[1m]",
+          "subagent": "deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]"
+        },
+        "models": [
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "suffix": "[1m]",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "moonshotai/Kimi-K3",
+            "label": "Kimi K3",
+            "tier": "best",
+            "suffix": "[1m]",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2.85,
+              "output": 14.25,
+              "cacheRead": 0.285,
+              "cacheWrite": 2.85,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "suffix": "[1m]",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "moonshotai/Kimi-K3",
+            "label": "Kimi K3",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2.85,
+              "output": 14.25,
+              "cacheRead": 0.285,
+              "cacheWrite": 2.85,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://api.deepinfra.com/v1/openai/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "deepinfra",
+      "origin": "built-in"
+    },
+    "fireworks": {
+      "label": "Fireworks",
+      "docs": "https://docs.fireworks.ai/serverless/pricing",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "Fireworks' price page lists Standard prices; Priority, Spot, Flex and Ultra-fast modes cost differently and are not used.",
+        "The GLM 5.3 Flash page read gave no context window, so none is shown."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "accounts/fireworks/models/glm-5p4",
+          "sonnet": "accounts/fireworks/models/glm-5p4",
+          "haiku": "accounts/fireworks/models/glm-5p3-flash",
+          "subagent": "accounts/fireworks/models/glm-5p3-flash"
+        },
+        "models": [
+          {
+            "id": "accounts/fireworks/models/glm-5p4",
+            "label": "GLM 5.4",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/kimi-k3p1-pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.15,
+              "output": 0.6,
+              "cacheRead": 0.003,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/glm-5p3-flash",
+            "label": "GLM 5.3 Flash",
+            "tier": "fast",
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "accounts/fireworks/models/glm-5p4",
+            "label": "GLM 5.4",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/kimi-k3p1-pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.15,
+              "output": 0.6,
+              "cacheRead": 0.003,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "accounts/fireworks/models/glm-5p3-flash",
+            "label": "GLM 5.3 Flash",
+            "tier": "fast",
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.fireworks.ai/serverless/pricing",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "fireworks",
+      "origin": "built-in"
+    },
+    "friendli": {
+      "label": "Friendli",
+      "docs": "https://friendli.ai/docs/guides/model-apis/pricing",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "GLM-5.3 is left out of Friendli's list: its docs page and its live model list show two different prices.",
+        "Friendli's contexts are the 1,048,576 its model pages state; the maker's Claude Code and Codex pages name no suffix."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.4",
+          "sonnet": "zai-org/GLM-5.4",
+          "haiku": "zai-org/GLM-5.3-Flash",
+          "subagent": "zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.2",
+            "label": "GLM-5.2",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-2/overview",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-3-flash/overview",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "zai-org/GLM-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "zai-org/GLM-5.2",
+            "label": "GLM-5.2",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-2/overview",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://friendli.ai/docs/examples/models/zai-glm-5-3-flash/overview",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "friendli",
+      "origin": "built-in"
+    },
+    "novita": {
+      "label": "Novita",
+      "docs": "https://docs.novita.ai/guides/llm-recommended",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Novita's list states a cache-write price only for Kimi K3.1 Pro (2.00); for the others a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "moonshotai/kimi-k3.1-pro",
+          "sonnet": "moonshotai/kimi-k3.1-pro",
+          "haiku": "deepseek/deepseek-v4.1-flash-1214",
+          "subagent": "deepseek/deepseek-v4.1-flash-1214"
+        },
+        "models": [
+          {
+            "id": "moonshotai/kimi-k3.1-pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://api.novita.ai/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/glm-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "noPrice": "Makers sell this model under the same name at different prices, so no one price is taken for it."
+          },
+          {
+            "id": "deepseek/deepseek-v4.1-flash-1214",
+            "label": "DeepSeek V4.1 Flash 1214",
+            "tier": "balanced",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006,
+              "cacheWrite": 0.3,
+              "source": "https://api.novita.ai/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/glm-5.3-flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://api.novita.ai/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "novita",
+      "origin": "built-in"
+    },
+    "synthetic": {
+      "label": "Synthetic",
+      "docs": "https://dev.synthetic.new/docs/api/models",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Prices are the usage-based prices of Synthetic's own model list; a plan spends its credits on them at a discount, and its list shows 0 for a cache write, so a written token is charged as input here.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "Synthetic says pinning model names risks 404 errors when it rotates models (it recommends its syn: aliases, which move); these are pinned names."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "sonnet": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "haiku": "hf:zai-org/GLM-5.3-Flash",
+          "subagent": "hf:zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "label": "DeepSeek V4.1 Flash 12/14",
+            "tier": "balanced",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.6,
+              "output": 1.2,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.6,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "hf:moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "hf:zai-org/GLM-5.3",
+            "label": "GLM-5.3 (beta)",
+            "tier": "best",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "hf:zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 524288,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.04,
+              "cacheWrite": 0.15,
+              "source": "https://api.synthetic.new/openai/v1/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "synthetic",
+      "origin": "built-in"
+    },
+    "together": {
+      "label": "Together AI",
+      "docs": "https://docs.together.ai/docs/serverless/models",
+      "verified": "2026-12-26",
+      "unverified": [
+        "This maker's pages read list no cache-write price: a written token is charged as input.",
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "GLM-5.3 here costs 1.26 / 3.96 on its own pages; no other list in this build carries that model."
+      ],
+      "customIds": false,
+      "claude": {
+        "tiers": {
+          "opus": "zai-org/GLM-5.3",
+          "sonnet": "zai-org/GLM-5.3",
+          "haiku": "zai-org/GLM-5.3-Flash",
+          "subagent": "zai-org/GLM-5.3-Flash"
+        },
+        "models": [
+          {
+            "id": "zai-org/GLM-5.3",
+            "label": "GLM-5.3",
+            "tier": "best",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.26,
+              "output": 3.96,
+              "cacheRead": 0.234,
+              "cacheWrite": 1.26,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "label": "DeepSeek V4.1 Flash 1017",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006,
+              "cacheWrite": 0.3,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3 Flash",
+            "tier": "fast",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "codex": {
+        "models": [
+          {
+            "id": "zai-org/GLM-5.3",
+            "label": "GLM-5.3",
+            "tier": "best",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.26,
+              "output": 3.96,
+              "cacheRead": 0.234,
+              "cacheWrite": 1.26,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "moonshotai/Kimi-K3.1-Pro",
+            "label": "Kimi K3.1 Pro",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "moonshot",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.2,
+              "cacheWrite": 2,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "label": "DeepSeek V4.1 Flash 1017",
+            "tier": "balanced",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006,
+              "cacheWrite": 0.3,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          },
+          {
+            "id": "zai-org/GLM-5.3-Flash",
+            "label": "GLM-5.3 Flash",
+            "tier": "fast",
+            "context": 1048575,
+            "reasoning": true,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "zai",
+              "input": 0.15,
+              "output": 0.5,
+              "cacheRead": 0.03,
+              "cacheWrite": 0.15,
+              "source": "https://docs.together.ai/docs/serverless/models",
+              "verified": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "id": "together",
+      "origin": "built-in"
     }
   },
   "presets": [
@@ -3892,6 +4757,691 @@
       "detect": {
         "hosts": [],
         "variables": ["KIRO_API_KEY"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "baseten",
+      "origin": "built-in",
+      "label": "Baseten",
+      "summary": "Claude Code and OpenCode on open models with one Baseten key.",
+      "docs": "https://docs.baseten.co/reference/inference-api/messages",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Baseten accepts the key only as a bearer token, so Claude Code sends it that way.",
+        "No Codex: Baseten's Responses side refuses previous_response_id (HTTP 501) and nobody has tried Codex on it.",
+        "Baseten's own Claude Code route is a local gateway (Baseten Switch); this login sends Claude Code straight to the Messages address its reference gives. No real Claude Code run was made.",
+        "OpenCode's own Baseten entry (models.dev) uses the same address, https://inference.baseten.co/v1."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://inference.baseten.co",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "BASETEN_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://docs.baseten.co/inference/model-apis/coding-agents",
+        "env": {
+          "BASETEN_API_KEY": {
+            "secretName": "BASETEN_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://inference.baseten.co",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "BASETEN_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.baseten.co/v1/model_apis/zai-org/GLM-5.4",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads one model's rate limits for your key. Sends no tokens."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Baseten shows spend in its console; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "baseten",
+      "detect": {
+        "hosts": ["inference.baseten.co", "api.baseten.co"],
+        "variables": ["BASETEN_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "deepinfra",
+      "origin": "built-in",
+      "label": "DeepInfra",
+      "summary": "Claude Code and Codex on open models with one DeepInfra key.",
+      "docs": "https://docs.deepinfra.com/integrations/anthropic",
+      "verified": "2026-12-26",
+      "unverified": [
+        "DeepInfra also resells Claude models at /anthropic: a Claude Code slot left empty would run one. Every slot (opus, sonnet, haiku, the small model, the helpers) is set to a DeepInfra open model here.",
+        "DeepInfra's Responses side takes function tools only and is stateless. No real Claude Code or Codex run was made against DeepInfra.",
+        "DeepInfra keys have scopes: make this one an inference-only key.",
+        "OpenCode is not offered: models.dev gives DeepInfra's entry no address to compare."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.deepinfra.com/anthropic",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "DEEPINFRA_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a resold Claude"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://docs.deepinfra.com/apis/responses",
+          "env": {
+            "DEEPINFRA_API_KEY": {
+              "secretName": "DEEPINFRA_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "deepinfra",
+            "name": "DeepInfra",
+            "baseUrl": "https://api.deepinfra.com/v1/openai",
+            "keyVariable": "DEEPINFRA_API_KEY",
+            "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+          },
+          "models": []
+        }
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.deepinfra.com/anthropic",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "DEEPINFRA_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a resold Claude"
+        },
+        "DEEPINFRA_API_KEY": {
+          "secretName": "DEEPINFRA_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "deepinfra",
+        "name": "DeepInfra",
+        "baseUrl": "https://api.deepinfra.com/v1/openai",
+        "keyVariable": "DEEPINFRA_API_KEY",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+      },
+      "models": [],
+      "test": {
+        "kind": "none",
+        "reason": "DeepInfra's model lists answer without a key, so they cannot show that a key works, and no read that asks for the key and spends nothing is documented. Add the login, then try a message."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "DeepInfra shows its balance in its dashboard only; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "deepinfra",
+      "detect": {
+        "hosts": ["api.deepinfra.com"],
+        "variables": ["DEEPINFRA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "fireworks",
+      "origin": "built-in",
+      "label": "Fireworks",
+      "summary": "Claude Code, Codex and OpenCode on open models with one Fireworks key. A Fire Pass key does not work in Codex.",
+      "docs": "https://docs.fireworks.ai/tools-sdks/anthropic-compatibility",
+      "verified": "2026-12-26",
+      "unverified": [
+        "A Fire Pass key does not work in Codex: Fireworks says the Responses API is not supported with Fire Pass keys. This login takes a Fireworks platform key.",
+        "A Nexus account has its own keys and plan; its key is not a platform key. This login is for the platform's pay-per-token key.",
+        "No real Claude Code, Codex or OpenCode run was made against Fireworks when this was written.",
+        "OpenCode's own Fireworks entry (models.dev) uses the same address, https://api.fireworks.ai/inference/v1."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.fireworks.ai/inference",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "FIREWORKS_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "accounts/fireworks/models/glm-5p3-flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://docs.fireworks.ai/nexus/harnesses/codex",
+          "env": {
+            "FIREWORKS_API_KEY": {
+              "secretName": "FIREWORKS_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "fireworks",
+            "name": "Fireworks",
+            "baseUrl": "https://api.fireworks.ai/inference/v1",
+            "keyVariable": "FIREWORKS_API_KEY",
+            "model": "accounts/fireworks/models/glm-5p4"
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "FIREWORKS_API_KEY": {
+            "secretName": "FIREWORKS_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.fireworks.ai/inference",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "FIREWORKS_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "accounts/fireworks/models/glm-5p3-flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        },
+        "FIREWORKS_API_KEY": {
+          "secretName": "FIREWORKS_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "fireworks",
+        "name": "Fireworks",
+        "baseUrl": "https://api.fireworks.ai/inference/v1",
+        "keyVariable": "FIREWORKS_API_KEY",
+        "model": "accounts/fireworks/models/glm-5p4"
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.fireworks.ai/v1/serverless/models?use_cases=coding",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Lists the coding models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Fireworks shows credits in its console; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "fireworks",
+      "detect": {
+        "hosts": ["api.fireworks.ai"],
+        "variables": ["FIREWORKS_*"],
+        "keyPrefixes": ["fw_"]
+      }
+    },
+    {
+      "id": "friendli",
+      "origin": "built-in",
+      "label": "Friendli",
+      "summary": "Claude Code and Codex on GLM models with one Friendli key. The Messages and Responses routes are in beta.",
+      "docs": "https://friendli.ai/docs/examples/agents/claude-code",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Friendli's own pages call its Messages and Responses routes Beta and say they may not be supported by every model; no real Claude Code or Codex run was made against them.",
+        "GLM-5.3 is left out: its docs page and its live model list show two different prices.",
+        "OpenCode is not offered: its own Friendli entry names the key in a form this build's OpenCode half does not take."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.friendli.ai/serverless",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "FRIENDLIAI_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://friendli.ai/docs/examples/agents/codex",
+          "env": {
+            "FRIENDLIAI_API_KEY": {
+              "secretName": "FRIENDLIAI_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "friendliai",
+            "name": "FriendliAI",
+            "baseUrl": "https://api.friendli.ai/serverless/v1",
+            "keyVariable": "FRIENDLIAI_API_KEY",
+            "model": "zai-org/GLM-5.4"
+          },
+          "models": []
+        }
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.friendli.ai/serverless",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "FRIENDLIAI_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        },
+        "FRIENDLIAI_API_KEY": {
+          "secretName": "FRIENDLIAI_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "friendliai",
+        "name": "FriendliAI",
+        "baseUrl": "https://api.friendli.ai/serverless/v1",
+        "keyVariable": "FRIENDLIAI_API_KEY",
+        "model": "zai-org/GLM-5.4"
+      },
+      "models": [],
+      "test": {
+        "kind": "none",
+        "reason": "Friendli's model list answers without a key, so it cannot show that a key works, and its only key-checking reads (cost and usage) need a date range. Add the login, then try a message."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Friendli shows credits in its console only; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "friendli",
+      "detect": {
+        "hosts": ["api.friendli.ai"],
+        "variables": ["FRIENDLIAI_*"],
+        "keyPrefixes": ["flp_"]
+      }
+    },
+    {
+      "id": "novita",
+      "origin": "built-in",
+      "label": "Novita",
+      "summary": "Claude Code and OpenCode on open models with one Novita key.",
+      "docs": "https://docs.novita.ai/guides/claude-code",
+      "verified": "2026-12-26",
+      "unverified": [
+        "No Codex: Novita's model list marks a Responses route but no page gives its address.",
+        "Novita's own page writes its OpenAI-compatible address as https://api.novita.ai/openai/v1; models.dev (OpenCode) writes https://api.novita.ai/openai. Both answered the same way when read without a key (the model list byte for byte, and a chat request refused for the key on both), so they are one place: OpenCode is offered.",
+        "No real Claude Code or OpenCode run was made against Novita when this was written."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.novita.ai/anthropic",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "NOVITA_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "deepseek/deepseek-v4.1-flash-1214",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "NOVITA_API_KEY": {
+            "secretName": "NOVITA_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.novita.ai/anthropic",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "NOVITA_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "deepseek/deepseek-v4.1-flash-1214",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.novita.ai/openapi/v1/billing/balance/detail",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads your account balance. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Novita reports a balance but this build does not read it yet; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "novita",
+      "detect": {
+        "hosts": ["api.novita.ai"],
+        "variables": ["NOVITA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "synthetic",
+      "origin": "built-in",
+      "label": "Synthetic",
+      "summary": "Claude Code and OpenCode on open models with one Synthetic key. A monthly subscription with weekly credits.",
+      "docs": "https://dev.synthetic.new/docs/guides/claude-code",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Synthetic is a subscription (plans from $9 a month, credits that come back over the week), with extra use billed at API prices. The prices shown here are its API prices; a plan uses them at a discount.",
+        "No Codex: Synthetic has no Responses page.",
+        "How much of the weekly credit is left (its /v2/quotas read) is not shown yet.",
+        "OpenCode's own Synthetic entry (models.dev) uses the same address, https://api.synthetic.new/openai/v1.",
+        "No real Claude Code or OpenCode run was made against Synthetic when this was written."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.synthetic.new/anthropic",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "SYNTHETIC_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "hf:zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        }
+      },
+      "opencode": {
+        "docs": "https://dev.synthetic.new/docs/guides/opencode",
+        "env": {
+          "SYNTHETIC_API_KEY": {
+            "secretName": "SYNTHETIC_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.synthetic.new/anthropic",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "SYNTHETIC_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "hf:zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        }
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.synthetic.new/v2/quotas",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Reads your subscription's quota. Synthetic says this read does not count against the limits."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Synthetic's quota read is not used yet; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "synthetic",
+      "detect": {
+        "hosts": ["api.synthetic.new"],
+        "variables": ["SYNTHETIC_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "together",
+      "origin": "built-in",
+      "label": "Together AI",
+      "summary": "Claude Code and Codex on open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.",
+      "docs": "https://docs.together.ai/docs/inference/messages-api",
+      "verified": "2026-12-26",
+      "unverified": [
+        "Together gives out no key until a first credit purchase of at least $15 (free promo credit does not count).",
+        "Together supports Messages and Responses for five named models only (GLM-5.2, GLM-5.3, GLM-5.3 Flash, DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro); this login offers four of them. Other models 'may return malformed output'.",
+        "Together's Responses side is stateless (no stored responses). No real Claude Code or Codex run was made against Together.",
+        "OpenCode is not offered: models.dev gives Together's entry no address to compare."
+      ],
+      "halves": {
+        "claude": {
+          "env": {
+            "ANTHROPIC_BASE_URL": {
+              "value": "https://api.together.ai",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_AUTH_TOKEN": {
+              "secretName": "TOGETHER_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            },
+            "ANTHROPIC_SMALL_FAST_MODEL": {
+              "value": "zai-org/GLM-5.3-Flash",
+              "required": false,
+              "allowEmpty": false,
+              "description": "the small model, set so no request falls back to a model of another maker"
+            }
+          },
+          "models": []
+        },
+        "codex": {
+          "docs": "https://docs.together.ai/docs/inference/responses-api",
+          "env": {
+            "TOGETHER_API_KEY": {
+              "secretName": "TOGETHER_API_KEY",
+              "required": true,
+              "allowEmpty": false
+            }
+          },
+          "codexProvider": {
+            "id": "together",
+            "name": "Together AI",
+            "baseUrl": "https://api.together.ai/v1",
+            "keyVariable": "TOGETHER_API_KEY",
+            "model": "zai-org/GLM-5.3"
+          },
+          "models": []
+        }
+      },
+      "harness": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": {
+          "value": "https://api.together.ai",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_AUTH_TOKEN": {
+          "secretName": "TOGETHER_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        },
+        "ANTHROPIC_SMALL_FAST_MODEL": {
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker"
+        },
+        "TOGETHER_API_KEY": {
+          "secretName": "TOGETHER_API_KEY",
+          "required": true,
+          "allowEmpty": false
+        }
+      },
+      "codexProvider": {
+        "id": "together",
+        "name": "Together AI",
+        "baseUrl": "https://api.together.ai/v1",
+        "keyVariable": "TOGETHER_API_KEY",
+        "model": "zai-org/GLM-5.3"
+      },
+      "models": [],
+      "test": {
+        "kind": "request",
+        "url": "https://api.together.ai/v1/models",
+        "keyVariable": "ANTHROPIC_AUTH_TOKEN",
+        "header": "authorization",
+        "scheme": "Bearer",
+        "headers": {},
+        "note": "Lists the models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Together shows credits in its console only; cost is counted from the transcript where the model has a price."
+      },
+      "catalog": "together",
+      "detect": {
+        "hosts": ["api.together.ai", "api.together.xyz"],
+        "variables": ["TOGETHER_*"],
         "keyPrefixes": []
       }
     }

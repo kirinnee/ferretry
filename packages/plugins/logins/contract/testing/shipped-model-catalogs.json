@@ -611,5 +611,347 @@
   {
     "id": "mistral",
     "label": "Mistral"
+  },
+  {
+    "id": "baseten",
+    "label": "Baseten",
+    "claude": [
+      {
+        "id": "zai-org/GLM-5.4",
+        "label": "GLM 5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048000
+      },
+      {
+        "id": "moonshotai/Kimi-K3.1-Pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "label": "DeepSeek V4.1 Flash 1214",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1048000
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash",
+        "label": "GLM 5.3 Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048000
+      }
+    ]
+  },
+  {
+    "id": "deepinfra",
+    "label": "DeepInfra",
+    "claude": [
+      {
+        "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214[1m]",
+        "label": "DeepSeek V4.1 Flash 1214",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.4[1m]",
+        "label": "GLM-5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "moonshotai/Kimi-K3[1m]",
+        "label": "Kimi K3",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash[1m]",
+        "label": "GLM-5.3-Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048576
+      }
+    ],
+    "codex": [
+      {
+        "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "label": "DeepSeek V4.1 Flash 1214",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.4",
+        "label": "GLM-5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "moonshotai/Kimi-K3",
+        "label": "Kimi K3",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash",
+        "label": "GLM-5.3-Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048576
+      }
+    ]
+  },
+  {
+    "id": "fireworks",
+    "label": "Fireworks",
+    "claude": [
+      {
+        "id": "accounts/fireworks/models/glm-5p4",
+        "label": "GLM 5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "accounts/fireworks/models/kimi-k3p1-pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        "label": "DeepSeek V4.1 Flash 1214",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "accounts/fireworks/models/glm-5p3-flash",
+        "label": "GLM 5.3 Flash",
+        "tier": "fast",
+        "efforts": []
+      }
+    ],
+    "codex": [
+      {
+        "id": "accounts/fireworks/models/glm-5p4",
+        "label": "GLM 5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "accounts/fireworks/models/kimi-k3p1-pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        "label": "DeepSeek V4.1 Flash 1214",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "accounts/fireworks/models/glm-5p3-flash",
+        "label": "GLM 5.3 Flash",
+        "tier": "fast",
+        "efforts": []
+      }
+    ]
+  },
+  {
+    "id": "friendli",
+    "label": "Friendli",
+    "claude": [
+      {
+        "id": "zai-org/GLM-5.4",
+        "label": "GLM-5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.2",
+        "label": "GLM-5.2",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash",
+        "label": "GLM-5.3-Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048576
+      }
+    ],
+    "codex": [
+      {
+        "id": "zai-org/GLM-5.4",
+        "label": "GLM-5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.2",
+        "label": "GLM-5.2",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash",
+        "label": "GLM-5.3-Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048576
+      }
+    ]
+  },
+  {
+    "id": "novita",
+    "label": "Novita",
+    "claude": [
+      {
+        "id": "moonshotai/kimi-k3.1-pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/glm-5.4",
+        "label": "GLM-5.4",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "deepseek/deepseek-v4.1-flash-1214",
+        "label": "DeepSeek V4.1 Flash 1214",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "zai-org/glm-5.3-flash",
+        "label": "GLM-5.3-Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048576
+      }
+    ]
+  },
+  {
+    "id": "synthetic",
+    "label": "Synthetic",
+    "claude": [
+      {
+        "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "label": "DeepSeek V4.1 Flash 12/14",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 524288
+      },
+      {
+        "id": "hf:moonshotai/Kimi-K3.1-Pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 524288
+      },
+      {
+        "id": "hf:zai-org/GLM-5.3",
+        "label": "GLM-5.3 (beta)",
+        "tier": "best",
+        "efforts": [],
+        "context": 524288
+      },
+      {
+        "id": "hf:zai-org/GLM-5.3-Flash",
+        "label": "GLM-5.3-Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 524288
+      }
+    ]
+  },
+  {
+    "id": "together",
+    "label": "Together AI",
+    "claude": [
+      {
+        "id": "zai-org/GLM-5.3",
+        "label": "GLM-5.3",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048575
+      },
+      {
+        "id": "moonshotai/Kimi-K3.1-Pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "label": "DeepSeek V4.1 Flash 1017",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash",
+        "label": "GLM-5.3 Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048575
+      }
+    ],
+    "codex": [
+      {
+        "id": "zai-org/GLM-5.3",
+        "label": "GLM-5.3",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048575
+      },
+      {
+        "id": "moonshotai/Kimi-K3.1-Pro",
+        "label": "Kimi K3.1 Pro",
+        "tier": "best",
+        "efforts": [],
+        "context": 1048576
+      },
+      {
+        "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "label": "DeepSeek V4.1 Flash 1017",
+        "tier": "balanced",
+        "efforts": [],
+        "context": 1000000
+      },
+      {
+        "id": "zai-org/GLM-5.3-Flash",
+        "label": "GLM-5.3 Flash",
+        "tier": "fast",
+        "efforts": [],
+        "context": 1048575
+      }
+    ]
   }
 ]
