@@ -13,9 +13,9 @@
 import { type AttachmentView, AttachmentViewSchema } from '../../contract/index.ts';
 import { DEVICE_WAIT_BYTES, normalizeAttachmentMime, ONE_REQUEST_BYTES } from './attachments.ts';
 import { bytesToBase64 } from './bytes-base64.ts';
-import { type ConversationCaller, DaemonCallError, type DaemonFerretScope } from './seam.ts';
+import { DaemonCallError, type DaemonFerretScope } from './seam.ts';
 import { assertClientDaemon } from './seam-attachments.ts';
-import { type PieceFile, type UploadHooks, uploadInPieces } from './upload-pieces.ts';
+import { type PieceFile, type UploadCaller, type UploadHooks, uploadInPieces } from './upload-pieces.ts';
 
 export { bytesToBase64 };
 
@@ -29,7 +29,7 @@ const cuttable = (file: UploadableFile): file is UploadableFile & PieceFile =>
 
 /** `POST /v1/ferrets/:ferretId/attachments` on the daemon whose client this is. A refusal is the daemon's own. */
 export const uploadAttachment = async (
-  client: ConversationCaller,
+  client: UploadCaller,
   scope: DaemonFerretScope,
   file: UploadableFile,
   hooks?: UploadHooks,

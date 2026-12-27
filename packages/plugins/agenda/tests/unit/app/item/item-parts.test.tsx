@@ -482,6 +482,7 @@ describe('tabs', () => {
         version: () => 0,
         titleOf: (plugin: string) => plugin,
         blockedLine: () => undefined,
+        pluginOff: () => false,
         waiting: () => false,
         connection: () => ({ kind: 'connected' }),
         reach: () => ({}),

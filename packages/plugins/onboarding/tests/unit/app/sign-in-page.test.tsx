@@ -297,9 +297,7 @@ describe('Next', () => {
     expect(calls).not.toContain('notNeeded');
     expect(acts.at(-1) ?? null).toBeNull();
     expect(row('claude-code')).toContain('Ready');
-    expect(view?.container.querySelector('[data-sign-in-later]')?.textContent).toBe(
-      'Codex can be signed in later in Settings.',
-    );
+    expect(view?.container.querySelector('[data-sign-in-later]')?.textContent).toBe('Codex can wait.');
     expect(view?.container.querySelector('[data-sign-in-missing]')).toBeNull();
   });
 
@@ -308,6 +306,16 @@ describe('Next', () => {
     expect(held.save).toBeNull();
     expect(calls.filter(call => call !== 'ready' && !call.startsWith('commit'))).toEqual([]);
     expect(row('codex')).not.toContain('Ready');
+  });
+
+  it('a Ready row nobody chose is marked for the green check, and is not announced as checked (aria checked stays the choice only)', async () => {
+    await mountPage({ logins: () => loginList(ready('claude-code')) });
+    expect(view?.container.querySelector('[data-ready-check]')).not.toBeNull();
+    const readyRow = view?.container.querySelector('[data-choice="claude-code"]');
+    expect(readyRow?.getAttribute('data-status')).toBe('ready');
+    expect(readyRow?.getAttribute('data-selected')).toBe('false');
+    expect(view?.container.querySelector<HTMLInputElement>('[data-choice="claude-code"] input')?.checked).toBe(false);
+    expect(view?.container.querySelector<HTMLInputElement>('[data-choice="codex"] input')?.checked).toBe(true);
   });
 
   it('is never held by a page that was passed over', async () => {
