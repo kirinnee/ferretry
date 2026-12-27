@@ -692,6 +692,83 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('a double click with the whole home typed does not go past the warning', async () => {
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: (call: Call) => {
+          const home = call.query?.path === '~' || call.query?.path === '/home/k';
+          const read = listingFor(home ? { ...call, query: { ...call.query, path: '/home/k' } } : call);
+          return home ? { ...read, broad: true } : read;
+        },
+      },
+      path => chosen.push(path),
+    );
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'inside work');
+    await toText(mounted);
+    await type(mounted, '~');
+    await press(button(mounted, 'Use this folder'));
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen).toEqual([]);
+    await mounted.unmount();
+  });
+
+  it('Use this folder takes nothing while an Enter-typed folder is still read, and the folder after it', async () => {
+    const slow = slowFor(new Set(['~/work', '/home/k/work']));
+    const chosen: string[] = [];
+    const mounted = await open([], slow.extra, path => chosen.push(path));
+    await toText(mounted);
+    await type(mounted, '~/work');
+    await key(pathInput(mounted), 'Enter');
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen).toEqual([]);
+    await interact(async () => slow.release());
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'the folder');
+    await settle();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen).toEqual(['/home/k/work']);
+    await mounted.unmount();
+  });
+
+  it('Use this folder takes nothing while the folder above (Up) is still read', async () => {
+    let armed = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: async (call: Call) => {
+          if (armed && call.query?.path === '/home/k') await gate;
+          return listingFor(call);
+        },
+      },
+      path => chosen.push(path),
+    );
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settled(mounted, c => c.querySelector('[data-explorer-up="/home/k"]') !== null, 'inside work');
+    armed = true;
+    await press(must(mounted.container.querySelector('[data-explorer-up]'), 'up'));
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen).toEqual([]);
+    await interact(async () => release());
+    await settled(mounted, c => c.querySelector('[data-explorer-up]') === null, 'home again');
+    await settle();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    expect(chosen).toEqual(['/home/k']);
+    await mounted.unmount();
+  });
+
   it('another name of the open broad folder goes on with the first press', async () => {
     const chosen: string[] = [];
     const mounted = await open(

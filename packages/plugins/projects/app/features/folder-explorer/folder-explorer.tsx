@@ -161,8 +161,11 @@ export function FolderExplorer(props: FolderExplorerProps) {
         if (typed !== null) onOpen(answer.path);
         // A broad root (the whole home) is opened and STAYS with its warning; the next press goes on.
         // Unless it IS the open folder already: its warning is on screen, so this press goes on.
-        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false && answer.path !== openPath)
+        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false && answer.path !== openPath) {
+          // A quick second click must not go past the warning that has just opened.
+          latchedUntil.current = Date.now() + 700;
           return stale;
+        }
         if (mode === 'choose') latchedUntil.current = Date.now() + 700;
         return answer;
       } finally {
