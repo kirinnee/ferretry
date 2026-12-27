@@ -355,6 +355,8 @@ function Ask({
   if (planned !== undefined) kept.current = planned;
   const plan = planned ?? kept.current;
   const [asking, setAsking] = useState(false);
+  /** One more read was asked from the page that says the computer did not answer. */
+  const [trying, setTrying] = useState(false);
   /** The id of the job the accepted press started. The machine keeps its LAST job until the next one: only this one is sudo's answer. */
   const [pressed, setPressed] = useState<string | undefined>();
   /** Jobs whose "refused" is old news: the machine said the pause is over. */
@@ -399,7 +401,18 @@ function Ask({
   useEffect(() => {
     if (view !== undefined && plan === undefined && !asking) acts.current.go(acts.current.onward);
   }, [view, plan, asking]);
-  if (view === undefined || plan === undefined) return <LookingPage onBack={back} failed={tools.settled && view === undefined} onTry={() => void refresh()} />;
+  if (view === undefined || plan === undefined)
+    return (
+      <LookingPage
+        onBack={back}
+        failed={tools.settled && view === undefined && !trying}
+        trying={trying}
+        onTry={() => {
+          setTrying(true);
+          void refresh().finally(() => setTrying(false));
+        }}
+      />
+    );
   const shown =
     job !== undefined && over.includes(job.id)
       ? (() => {
