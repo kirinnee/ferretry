@@ -47,7 +47,7 @@ export function ProjectFileView({
   const projectHref = projectPath(daemon, project.id);
   const repository = repositoryOf(project, address.path);
   return (
-    <div className="grid gap-sm" data-project-file={address.path}>
+    <div className="grid min-w-0 max-w-full gap-sm" data-project-file={address.path}>
       <div className="flex flex-wrap items-center justify-between gap-xs">
         <RouteLink
           to={tabHref(projectHref, 'files')}

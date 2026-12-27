@@ -129,7 +129,8 @@ function MarkLines({
       <label className="flex items-center gap-1">
         Lines from
         <input
-          className="kt-input w-16"
+          className="kt-input"
+          style={{ width: '4.5rem' }}
           inputMode="numeric"
           value={from}
           onChange={event => setFrom(event.target.value)}
@@ -139,7 +140,8 @@ function MarkLines({
       <label className="flex items-center gap-1">
         to
         <input
-          className="kt-input w-16"
+          className="kt-input"
+          style={{ width: '4.5rem' }}
           inputMode="numeric"
           value={to}
           onChange={event => setTo(event.target.value)}
@@ -194,7 +196,7 @@ function ProjectFileReaderView({
   const ask = useMemo(() => (renderAsk === undefined ? null : (renderAsk(about) as ReactNode)), [renderAsk, about]);
 
   return (
-    <div className="grid gap-xs" data-file-reader={path}>
+    <div className="grid min-w-0 max-w-full gap-xs" data-file-reader={path}>
       <div className="flex flex-wrap items-center justify-between gap-xs">
         <span className="mono min-w-0 break-all text-ui text-fg" data-file-reader-path="">
           {path}
@@ -223,7 +225,7 @@ function ProjectFileReaderView({
       )}
       {read.state === 'failed' && <Failed what="the file" error={read.error} onRetry={retry} />}
       {file !== undefined && (
-        <div ref={bodyRef} data-file-reader-body="">
+        <div ref={bodyRef} className="min-w-0 max-w-full overflow-x-auto" data-file-reader-body="">
           <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />
         </div>
       )}
