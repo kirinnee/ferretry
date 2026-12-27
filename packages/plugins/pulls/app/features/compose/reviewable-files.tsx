@@ -48,7 +48,9 @@ export function ReviewableFiles({
 }) {
   // A second, conditional read of the same files (a `304` for the daemon): the thread placement needs the hunks' rows.
   const files = usePullFiles(client, address.project, address, address.number, refresh).state;
-  const reload = useMaybeCompose()?.threadsReload;
+  const compose = useMaybeCompose();
+  const reload = compose?.threadsReload;
+  const reloadThreads = compose?.reloadThreads;
   const threads = useThreads(client, {
     ...address,
     updatedAt: pull.updatedAt,
@@ -86,9 +88,22 @@ export function ReviewableFiles({
   return (
     <div className="grid min-w-0 gap-sm">
       {threads.status === 'failed' && (
-        <p className="m-0 text-meta text-warn" data-threads-failed="" role="status">
-          The review threads could not be read: {threads.message}
-        </p>
+        <div className="grid gap-xs text-meta text-warn" data-threads-failed="" role="status">
+          <p className="m-0 flex flex-wrap items-center gap-xs">
+            Review comments could not be read.
+            {reloadThreads === undefined ? null : (
+              <button className="kt-btn kt-btn--sm" onClick={reloadThreads} type="button">
+                Try again
+              </button>
+            )}
+          </p>
+          <details>
+            <summary className="cursor-pointer text-muted">Details</summary>
+            <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words text-muted">
+              {threads.message}
+            </pre>
+          </details>
+        </div>
       )}
       <DiffSelectionScope>
         <PullFilesView

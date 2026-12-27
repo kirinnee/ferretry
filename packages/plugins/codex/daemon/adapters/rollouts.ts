@@ -402,6 +402,38 @@ export class CodexRollouts {
   }
 
   /**
+   * The text of this ferret's own rollout and, by conversation id, of one sub-agent's (`Harness.backgroundWork`): each proved
+   * as every other read of a rollout is (the ferret's own by its proof, a sub-agent's as the one complete file of that id), and
+   * a rollout over the size cap is not read. `undefined` when this ferret has no proved rollout.
+   */
+  async rolloutReader(
+    ferret: FerretId,
+  ): Promise<{ main(): Promise<string | undefined>; child(id: string): Promise<string | undefined> } | undefined> {
+    const found = await this.proved(ferret).catch(() => undefined);
+    if (found === undefined) return undefined;
+    return {
+      main: async () => {
+        const own = await this.owned(ferret).catch(() => undefined);
+        return own === undefined || isTooLarge(own) ? undefined : own.text;
+      },
+      child: async id => {
+        const where = await this.sessions(ferret);
+        const walked = await walkRollouts(
+          where.root,
+          where.directory,
+          where.pooled ? async () => false : async () => await this.sessionsAbsent(ferret),
+          where.pooled ? { id } : undefined,
+        );
+        const named = walked.found.filter(rollout => rollout.id === id);
+        const only = named.length === 1 && walked.complete ? named[0] : undefined;
+        return only === undefined
+          ? undefined
+          : await where.root.readText(only.file, MAX_ROLLOUT_BYTES).catch(() => undefined);
+      },
+    };
+  }
+
+  /**
    * Asked at every call, so a switch turned off stops the next read. The caller's function is total: a setting that cannot be
    * read counts as off where it is built (`hostHistoryNow` in `harness/parts/context.ts`, the one place this class is made).
    */

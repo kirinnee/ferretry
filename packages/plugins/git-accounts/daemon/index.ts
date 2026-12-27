@@ -33,6 +33,8 @@ import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
+import { repositoryAndCopyRoutes } from './features/copy/wire.ts';
+import { repositoryService } from './features/repositories/wire.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
@@ -40,8 +42,9 @@ import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { bootGitAccounts } from './lib/boot.ts';
 import { mergeWiring } from './features/merge-consent/wiring.ts';
 import { AccountBook } from './lib/accounts.ts';
-import { accountForFolder, type CommonDirectory } from './lib/account-for-folder.ts';
+import { type CommonDirectory, folderWantsGithub } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
+import { closedPushSettings } from './features/launch/closed-push-settings.ts';
 import { AccountLocks } from './lib/account-locks.ts';
 import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
@@ -107,16 +110,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         'ssh-agent': programLocator({ name: 'ssh-agent', trustedWith: 'an account key' }, locatorPorts),
         'ssh-add': programLocator({ name: 'ssh-add', trustedWith: 'an account key' }, locatorPorts),
       };
+      const git = programLocator({ name: 'git', trustedWith: 'checkout identity' }, locatorPorts);
       const commonDirectory =
         overrides.commonDirectory ??
-        checkoutCommonDirectory(
-          kernel.spawn,
-          programLocator({ name: 'git', trustedWith: 'checkout identity' }, locatorPorts),
-          async path => {
-            const result = await kernel.paths.checkDirectory(path);
-            return result.ok ? result.value.realPath : undefined;
-          },
-        );
+        checkoutCommonDirectory(kernel.spawn, git, async path => {
+          const result = await kernel.paths.checkDirectory(path);
+          return result.ok ? result.value.realPath : undefined;
+        });
       // GnuPG receives public packets only. Private packets stay in the daemon's memory signer.
       const gnupg = new GpgSigners(
         kernel.spawn,
@@ -247,6 +247,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async (ferret: string) => (await ferrets.current()?.workFolder(ferret as never))?.folder,
       };
+      const closedPushes = closedPushSettings(shimFolder, async () => projects.current()?.list(), kernel, git);
       // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant once the judge passed, else the owner's yes.
       const merge = mergeWiring({
         state: kernel.state,
@@ -268,6 +269,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
         mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
         help: args => service.help(args),
+        holdsSecret: async text => await kernel.redaction.read(async scope => scope.text(text) !== text),
         audit: async draft => await needs.gate.audit(draft),
       });
       const ssh = new GitSshCheck({
@@ -290,6 +292,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         folderExists: async path => (await kernel.paths.checkDirectory(path)).ok,
         log: kernel.log,
       });
+      const repositories = repositoryService(service, kernel.clock); // the repositories an account may see; memory only
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
@@ -299,6 +302,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const projectsMoved = () => {
         reconcile();
         backup.changed();
+        void closedPushes();
       };
       return {
         routes: {
@@ -314,6 +318,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ),
           ...keyRoutes(keyService, gpgService),
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
+          ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
           ...merge.routes,
@@ -338,6 +343,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
+                closedPushes,
                 signingAgent: (account, project, real) => signing.socketFor(account, project, real),
                 sshHelper: async () => {
                   const folders = await shimFolders();
@@ -347,19 +353,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             },
             {
               id: 'git-accounts-gh',
-              item: ghShimLaunchParts(
-                shimFolders,
-                async folder => {
-                  const linked = await accountForFolder(
-                    folder,
-                    await folderDeps.projects(),
-                    () => true,
-                    commonDirectory,
-                    await folderDeps.home(),
-                  );
-                  return linked !== undefined;
-                },
-                () => closeGhConfig(shimFolder, kernel.log),
+              item: ghShimLaunchParts(shimFolders, folderWantsGithub(folderDeps), () =>
+                closeGhConfig(shimFolder, kernel.log),
               ),
             },
           ],
@@ -376,6 +371,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           'git-accounts.removed': payload => {
             void signedOut.reconcile();
             void backup.accountGone((payload as { id: string }).id);
+            repositories.drop((payload as { id: string }).id as never);
           },
         },
         beforeListen: async () => {

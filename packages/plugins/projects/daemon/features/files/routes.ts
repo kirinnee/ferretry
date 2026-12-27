@@ -1,4 +1,5 @@
-import { FerretSearchQuerySchema } from '@ferretry/core-ferrets/contract';
+import { type FerretsApi, FerretSearchQuerySchema, isSharedSecretRoot } from '@ferretry/core-ferrets/contract';
+import type { SecretPathBase } from '@ferretry/std';
 import { isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
@@ -16,8 +17,10 @@ import {
   ProjectIdSchema,
   type ProjectInfo,
 } from '../../../contract/index.ts';
+import { join } from 'node:path';
+import type { FolderPins } from './pins.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
-import { belowHome } from '../folders/fence.ts';
+import { belowHome, visibilityOf } from '../folders/fence.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { ProjectFolderRefused } from './build.ts';
 import { type CachedStatus, IndexCacheBusy, type ProjectIndexCache } from './cache.ts';
@@ -139,6 +142,85 @@ export const filesRoute =
       index: held.index.summary,
     };
     return jsonResponse(answer);
+  };
+
+/** A control character (NUL, a line break, DEL) or a backslash: never part of a name served. */
+const hasUnusableCharacter = (text: string): boolean =>
+  [...text].some(character => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f || character === '\\';
+  });
+
+/** What a path below a project folder may look like before anything is opened: relative, no NUL, no `.` or `..` segment. */
+function contentPathOf(raw: string | undefined): string {
+  const bad = new ApiError(400, 'that path is not usable', 'invalid_path');
+  if (raw === undefined || raw === '' || raw.length > 4096 || raw.startsWith('/') || hasUnusableCharacter(raw))
+    throw bad;
+  if (raw.split('/').some(segment => segment === '.' || segment === '..' || segment === '')) throw bad;
+  return raw;
+}
+
+/**
+ * The list's own privacy verdict, asked again for what a read would open (without building an index): the project folder
+ * (it must be the registered place and not private), then EVERY folder on the way to the file. A private one is refused
+ * with the list's words; one that could not be judged is not opened. The folder is held only for the look and closed again.
+ */
+async function mayShow(pins: FolderPins, folder: string, path: string): Promise<SecretPathBase | undefined> {
+  const held = await pins.project(folder);
+  if (!held.ok) throw new ProjectFolderRefused(held.reason === 'private' ? 'private' : 'unavailable');
+  const rootReal = held.root.rootReal;
+  await held.root.close().catch(() => undefined);
+  // The folder itself is a key store or a secret name: nothing beneath it is innocent (as the list's build says).
+  if (isSharedSecretRoot(rootReal.split('/').filter(Boolean).join('/'))) throw new ProjectFolderRefused('private');
+  let real = rootReal;
+  for (const name of path.split('/').slice(0, -1)) {
+    real = join(real, name);
+    const verdict = await pins.descendant(real);
+    if (verdict === 'private') throw new ProjectFolderRefused('private');
+    if (verdict !== undefined) throw new ProjectFolderRefused('unavailable');
+  }
+  // The same base the list judges names with (the real root and the home), so the two never disagree about a home-only secret.
+  return pins.home === undefined ? undefined : { root: rootReal, home: pins.home };
+}
+
+/**
+ * `GET /v1/projects/:id/files/content?path=<relative>`: ONE file below a registered project's folder, read by a PERSON
+ * through Ferrets' own file read (`readProjectFileAsPerson`, the same service, pinner, policy and masking as
+ * `GET /v1/ferrets/:ferretId/fs/file`) and never by a reader of Projects'. Only `path` is a parameter. The place is
+ * admitted first, exactly as the index routes do: a folder that is no longer the registered one reads nothing. The folder
+ * handed over is the REGISTERED one; Ferrets cannot tell a registered folder from any string, so Projects names it after
+ * admission. No Ferrets (or one without the method): a plain 503, and no second reader.
+ */
+export const fileContentRoute =
+  (
+    registry: ProjectRegistry,
+    cache: ProjectIndexCache,
+    place: FilePlace,
+    ferrets: () => Pick<FerretsApi, 'readProjectFileAsPerson'> | undefined,
+    pins: () => Promise<FolderPins>,
+  ): RouteHandler =>
+  async call => {
+    for (const [name] of call.request.query) {
+      if (name !== 'path') throw new ApiError(400, `unknown files parameter ${name}`, 'unknown_parameter');
+    }
+    // A ferret's token is refused before the project, the folder or a file is touched (the manifest says caller: person; this is the second lock).
+    if (isFerretCall(call))
+      throw new ApiError(403, 'a project file is read by a person, not by a ferret', 'person_only');
+    const project = await projectOf(registry, call.params.get('id'));
+    const path = contentPathOf(queryValue(call.request, 'path'));
+    const read = ferrets()?.readProjectFileAsPerson;
+    if (read === undefined)
+      throw new ApiError(
+        503,
+        'files cannot be opened here: this machine has no file reader',
+        'file_reader_unavailable',
+      );
+    await admit(call, cache, project, place).catch(refusal);
+    const base = await mayShow(await pins(), project.path, path).catch(refusal);
+    // What the list never shows to anyone (a key, a sign-in file, a private folder's name wherever it sits) is not opened either.
+    if (visibilityOf(path, base) === 'secret')
+      throw new ApiError(403, 'this file is private and is not shown', 'project_file_private');
+    return jsonResponse(await read(project.path, path, isFerretCall(call)));
   };
 
 /** `GET /v1/projects/:id/files/status`: the coverage block alone, never waiting for a build, for a badge. */

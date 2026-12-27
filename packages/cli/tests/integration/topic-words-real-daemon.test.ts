@@ -63,6 +63,7 @@ const CHOICE = (topic: string): string => `type: choice
 topic: ${topic}
 title: Pick the post wood
 about: The posts decide how long the fence lasts.
+context: The old fence fell in the storm. A new one is being built, and the posts come first.
 where: Two woods are in the shop.
 need: Pick one wood.
 tabs: not-needed
@@ -88,6 +89,7 @@ const TODO = (topic: string): string => `type: todo
 topic: ${topic}
 title: Three jobs on the fence
 about: The fence needs three jobs.
+context: The old fence fell in the storm. The new one is ready to be put up.
 where: The ground is dug.
 need: Tick them as you finish.
 tabs: not-needed
@@ -151,7 +153,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
       '--file',
       await file('c3.yaml', rewritten),
       '--still-true',
-      'about,need,options,recommendation',
+      'about,context,need,options,recommendation',
     ]);
     expect([put.code, put.err]).toEqual([0, '']);
 

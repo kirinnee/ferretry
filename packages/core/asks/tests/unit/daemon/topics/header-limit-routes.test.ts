@@ -103,17 +103,18 @@ describe('a ferret writes a topic', () => {
       'POST',
       '/v1/topics',
       agentIn('f-hl-2'),
-      topicBody({ title: 'Two long ones', premise: long(412), context: long(300) }),
+      topicBody({ title: 'Two long ones', premise: long(412), context: long(400) }),
     );
     expect(refused.status).toBe(400);
     const words = textOf(refused);
     expect(words).toContain('premise is 412 characters');
-    expect(words).toContain('context is 300 characters');
+    expect(words).toContain('context is 400 characters');
     expect(words).toContain('160 at most');
+    expect(words).toContain('320 at most');
     expect(words).toContain('put the rest on a page (tabs)');
   });
 
-  test('with a header of exactly 160 characters, an empty context and the pages beside it: written', async () => {
+  test('with a header of exactly 160 characters, a context of 320 and the pages beside it: written', async () => {
     const lead = agentIn('f-hl-3');
     const made = await send(
       strict,
@@ -123,7 +124,7 @@ describe('a ferret writes a topic', () => {
       topicBody({
         title: 'Just short enough',
         premise: long(160),
-        context: '',
+        context: long(320),
         tabs: [{ id: 'plan', title: 'Plan', type: 'status', body: long(5_000, 'plan ') }],
       }),
     );

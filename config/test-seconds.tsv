@@ -5434,7 +5434,6 @@ unit	0.0	packages/plugins/terminals/tests/unit/daemon/every-terminal-environment
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/launch-line.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/line-cursor.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/outbox.test.ts
-unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/pump.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/host-fs-importers.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/i73-publication-gate.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/inputs/recognised.test.ts
@@ -5523,6 +5522,7 @@ unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/runner-look.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/runner-pane-of.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/script.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/server-commands.test.ts
+unit	0.1	packages/plugins/terminals/tests/unit/daemon/tmux/server-launch.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-name-format-safety.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-scrub.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-stop-safety.test.ts
@@ -7814,14 +7814,19 @@ int	0.0	packages/plugins/terminals/tests/integration/daemon/cgroups/runner-pane-
 int	0.0	packages/plugins/terminals/tests/integration/daemon/cgroups/server-survives-unit-stop.test.ts
 int	0.3	packages/plugins/terminals/tests/integration/daemon/held-pipes/argv.test.ts
 int	0.4	packages/plugins/terminals/tests/integration/daemon/held-pipes/discovery.test.ts
+int	3.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/environment.test.ts
 int	0.1	packages/plugins/terminals/tests/integration/daemon/held-pipes/fast-exit.test.ts
+int	6.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/format-erase.test.ts
 int	0.2	packages/plugins/terminals/tests/integration/daemon/held-pipes/generations.test.ts
 int	4.3	packages/plugins/terminals/tests/integration/daemon/held-pipes/held-pipes.test.ts
 int	2.7	packages/plugins/terminals/tests/integration/daemon/held-pipes/lifecycle-errors.test.ts
+int	25.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/limits.test.ts
 int	1.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/round-one.test.ts
 int	5.3	packages/plugins/terminals/tests/integration/daemon/held-pipes/round-two.test.ts
+int	2.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/slice.test.ts
 int	3.1	packages/plugins/terminals/tests/integration/daemon/held-pipes/stop.test.ts
-int	0.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/worker-errors.test.ts
+int	30.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/watcher.test.ts
+int	12.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/writer.test.ts
 int	0.1	packages/plugins/terminals/tests/integration/daemon/jobs/executable-identity.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/daemon/jobs/harness-ancestry.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/daemon/jobs/job-attachments.test.ts
@@ -8009,8 +8014,9 @@ int	0.4	packages/plugins/warden/tests/integration/mcp-behind.test.ts
 int	0.1	packages/plugins/warden/tests/integration/mcp-token-expiry-real.test.ts
 int	0.1	packages/plugins/warden/tests/integration/move-approval-veto.test.ts
 int	0.2	packages/plugins/warden/tests/integration/offline-ci.test.ts
+int	14.7	packages/plugins/warden/tests/integration/offline-silent.test.ts
 int	0.0	packages/plugins/warden/tests/integration/offline-teller.test.ts
-int	27.3	packages/plugins/warden/tests/integration/offline.test.ts
+int	16.4	packages/plugins/warden/tests/integration/offline.test.ts
 int	0.5	packages/plugins/warden/tests/integration/one-dialog-raiser.test.ts
 int	0.3	packages/plugins/warden/tests/integration/outage-adapters.test.ts
 int	0.0	packages/plugins/warden/tests/integration/paced-time-zone.test.ts

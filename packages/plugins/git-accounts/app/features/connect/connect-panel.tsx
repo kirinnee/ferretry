@@ -99,7 +99,7 @@ export function ConnectPanel({
           {state.message}
         </p>
       ) : null}
-      <div>
+      <div className="py-1" data-connect-air="">
         <button
           type="button"
           className="kt-btn h-auto min-h-[44px] max-w-full whitespace-normal py-2"

@@ -24,6 +24,7 @@ import {
   type ToolsView,
 } from '../../contract/index.ts';
 import { ProgressDamaged } from '../lib/service.ts';
+import { withoutSignedIn } from '../lib/harnesses.ts';
 import { ToolsRefused, type ToolsActor } from '../lib/tools-install.ts';
 
 /** A damaged `progress.json` is answered as the kernel answers any damaged store (§9.3), never as an empty run. */
@@ -91,7 +92,13 @@ export function onboardingRoutes(
   const served = serveEndpoints(
     OnboardingEndpoints,
     {
-      view: async () => await api.view(),
+      view: async ({ call }) => {
+        const view = await api.view();
+        // The sign-in look is for a person's page: a ferret that asks is told the rest, never whether a tool is signed in.
+        return isFerretCall(call) && view.harnesses !== undefined
+          ? { ...view, harnesses: [...withoutSignedIn(view.harnesses)] }
+          : view;
+      },
       // Nothing is started to find out; names and one-line fixes only.
       hostTools: async () => await hostTools(),
       // The same reading plus the job (running, or the last that finished). Nothing is started to find out.

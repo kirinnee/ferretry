@@ -72,7 +72,7 @@ export function MoreTab({
         {project.lastActivity && <p className="m-0 text-meta text-muted">Project activity: {project.lastActivity}</p>}
       </Section>
       <Section icon={<GitBranch className="text-muted" size={16} aria-hidden="true" />} title="Repositories">
-        <ProjectRepos key={project.id} client={client} project={project} onCloned={onAccountsSaved} />
+        <ProjectRepos key={project.id} client={client} daemon={daemon} project={project} onCloned={onAccountsSaved} />
       </Section>
       <Section icon={<UserRound className="text-muted" size={16} aria-hidden="true" />} title="GitHub accounts">
         {/* Keyed by project: same-daemon navigation reuses this tree, and an open editor's draft must not follow the

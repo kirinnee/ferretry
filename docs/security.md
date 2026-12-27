@@ -331,6 +331,15 @@ Said plainly, because "zero trust" sounds like more than it is:
   machine's own daemon that a turn ended, a permission is awaited or a compaction ran, the launch answers yes, by their exact text and
   place, in that one ferret's command. Every other hook, yours or a repository's, is still asked about. The approval covers the text,
   not the `curl` program it runs, which is only ever the system's own, never one a ferret could put in its way ([details](harness-dialogs.md#why-codex-asked-hooks-need-review)).
+- **Another program of the same user can write into a running agent's input.** An agent that lives in a held pane
+  (so it outlives a restart of Ferretry) reads its messages from a named pipe in a private folder. The folder keeps every
+  other account out, but not another process of YOUR account, such as a tool another agent runs: it can write into that
+  pipe and so type a message, or a yes to a question, as if Ferretry had. A process of your account could already do the
+  same to the tmux pane of a Claude or Codex ferret. The folder's name is in no command line and no variable the agent
+  sees, but it is not a secret from your own account. No sandbox closes this
+  ([details](security/held-pipes-same-user.md)). What Ferretry does do is SEE such a yes: when the agent goes on with a
+  question nobody answered through Ferretry, the security log gets one line, the chat says "The agent went on without a yes
+  from Ferretry", and the question closes ([audit](audit.md#a-yes-nobody-gave)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Three questions take a yes

@@ -51,7 +51,7 @@ export interface PathsPort {
    * A bare executable NAME (`npx`, `claude`) resolved to the path a shell would run, under the kernel's control: only
    * for a manifest with `permissions.which`. The caller's `directories` (absolute; a harness's configured search
    * folders) are searched first, then the daemon's inherited `PATH`; an empty, relative or odd entry is never searched,
-   * at most 64 folders are, and the first regular file (links followed) this process may execute wins. A name that is
+   * at most 256 folders are, and the first regular file (links followed) this process may execute wins. A name that is
    * a path, or not one plain command name, is not looked up. NOTHING is executed and no shell is involved; the answer is
    * that path or `undefined`, never the `PATH` itself.
    */
@@ -93,7 +93,7 @@ export interface PathsPort {
    * Where ONE command resolves on the `PATH` a Vault {@link ChildEnvironment} handle WILL set, without spending the
    * handle (today's launch guard searched a launch's own PATH). Only for a manifest with `permissions.which`, and only
    * for a handle minted for this plugin or for a plugin that offers a hook this plugin takes (the edge a launch is
-   * handed on). The same name grammar, 64-folder bound and regular-file/`X_OK` rule as {@link which}; the daemon's
+   * handed on). The same name grammar, 256-folder bound and regular-file/`X_OK` rule as {@link which}; the daemon's
    * own `PATH` is NOT searched. The answer is a path, `absent`, or `unprovable` — a handle this plugin may not read, a
    * forged or spent one, one that sets no PATH, or one whose PATH was built from a `${secret:…}` reference — so a
    * caller that must prove a negative fails closed. Never the PATH itself, never another variable.

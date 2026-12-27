@@ -26,6 +26,7 @@ const OWNER: Readonly<Record<string, string>> = {
   'ferret-agenda': 'agenda',
   queue: 'conversation',
   'cards-of-ferret': 'board',
+  'project-side': 'pulls',
   terminals: 'terminals',
   console: 'terminals',
   processes: 'terminals',
@@ -69,6 +70,7 @@ describe('the phone ferret page’s chips', () => {
       'Agenda',
       'Queue',
       'Tasks',
+      'Project',
       'Phones',
       'Warden',
       'MCP',
@@ -247,7 +249,7 @@ describe('the side column files its tabs under named groups', () => {
   test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
-      ['Work', ['Topics', 'Agenda', 'Tasks', 'Queue', 'Pack']],
+      ['Work', ['Topics', 'Agenda', 'Tasks', 'Project', 'Queue', 'Pack']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
       ['Stats', ['Usage', 'Context', 'Time', 'Insights']],
     ]);

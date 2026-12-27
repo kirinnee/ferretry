@@ -275,6 +275,7 @@ describe('fy agenda all over the real routes', () => {
           title: 'Three jobs on the frame',
           type: 'todo',
           about: 'The frame needs three jobs.',
+          context: 'The shed in the garden is being built. Its base stands.',
           where: 'The base is level.',
           need: 'Tick them as you finish.',
           tabs: 'not-needed',
@@ -312,6 +313,7 @@ describe('fy agenda all over the real routes', () => {
       topic,
       title: 'Pick the post wood',
       about: 'The posts decide how long the fence lasts.',
+      context: 'The old fence fell in the storm. A new one is being built, and the posts come first.',
       where: 'Two woods are in the shop.',
       need: 'Pick one wood.',
       tabs: 'not-needed',
@@ -328,6 +330,7 @@ describe('fy agenda all over the real routes', () => {
       topic,
       title: 'Three jobs on the fence',
       about: 'The fence needs three jobs.',
+      context: 'The old fence fell in the storm. The new one is ready to be put up.',
       where: 'The ground is dug.',
       need: 'Tick them as you finish.',
       tabs: 'not-needed',
@@ -395,7 +398,7 @@ describe('fy agenda all over the real routes', () => {
     };
     const rewrite = await call('PUT', `/v1/agendas/${ids[1]}`, lead, {
       etag: list.etag,
-      stillTrue: ['about', 'need', 'steps'],
+      stillTrue: ['about', 'context', 'need', 'steps'],
       item: { ...todo, where: 'The posts and rails are in.' },
     });
     expect([rewrite.status, rewrite.status === 200 ? '' : rewrite.body]).toEqual([200, '']);
