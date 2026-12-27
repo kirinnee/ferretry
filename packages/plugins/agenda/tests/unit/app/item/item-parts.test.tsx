@@ -1184,13 +1184,17 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
 
   it('after another tab and back, the text is still there', async () => {
     const owner = {};
-    const tabs = [{ id: 'notes', title: 'Notes', body: 'Why it changed.' }];
+    const tabs = [
+      { id: 'notes', title: 'Notes', body: 'Why it changed.' },
+      { id: 'costs', title: 'Costs', body: 'Ten a week.' },
+    ];
     const { root } = await draw(story('How was the first week?', 'Tell it.', tabs), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it again.', tabs), owner));
     expect(inField(root)).toEqual(STAYS);
+    await click(root, '[data-item-tab="costs"]');
     await click(root, '[data-item-tab="notes"]');
-    await click(root, '[data-item-tab=":now"]');
+    expect(root.textContent).toContain('Why it changed.');
     expect(inField(root)).toEqual(STAYS);
   });
 

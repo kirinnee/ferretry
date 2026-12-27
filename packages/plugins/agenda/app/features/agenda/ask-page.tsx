@@ -1363,6 +1363,7 @@ export function AskPage({
           onDraft,
           asked,
           ...(answerable ? { answersGoTo } : {}),
+          ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
           onReplied: () => {
             const to = `Sent${who === undefined ? '' : ` to ${who}`}.`;

@@ -264,6 +264,19 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
+  it('tells the composer an answered item is closed, so its box says "Reply to", and an open one is not', async () => {
+    const closed = async (over: Parameters<typeof full>[1]): Promise<unknown> => {
+      const { box } = await open(over);
+      const said = box.props.closed;
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return said;
+    };
+    expect(await closed(CHOICE)).toBeUndefined();
+    expect(await closed({ ...CHOICE, state: 'answered' })).toBe(true);
+  });
+
   it('puts the cards in one order: what I need, about, context, where we are, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },

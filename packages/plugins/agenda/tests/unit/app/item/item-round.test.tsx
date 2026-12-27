@@ -174,7 +174,7 @@ describe('an item on the ask page', () => {
       'Where we are',
     ]);
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    for (const below of ['[data-agenda-tasks]', '[role="tablist"]'])
+    for (const below of ['[data-agenda-tasks]', '[data-item-looked-up]'])
       expect(
         answers.compareDocumentPosition(root.querySelector(below) as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
@@ -392,7 +392,6 @@ describe('a page of the topic inside an item', () => {
         <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </ItemTopicPageShell>,
     );
-    await click(mounted.container, '[data-item-tab="garden"]');
     expect(mounted.container.textContent).toContain('Building.');
     world.topic = { status: 500 };
     world.changed();
@@ -410,7 +409,6 @@ describe('a page of the topic inside an item', () => {
         <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </SlotShell>,
     );
-    await click(mounted.container, '[data-item-tab="garden"]');
     const said = mounted.container.textContent ?? '';
     expect(said).not.toContain('switched off');
     expect(said).not.toContain('not in the topic any more');
@@ -424,7 +422,6 @@ describe('a page of the topic inside an item', () => {
         <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </ItemTopicPageShell>,
     );
-    await click(mounted.container, '[data-item-tab="garden"]');
     expect(mounted.container.querySelector('[data-item-topic-failed]')?.textContent).toContain(
       'Couldn’t read this page.',
     );
@@ -468,9 +465,9 @@ describe('the pages of its topic beside an item, by themselves', () => {
     [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
   const topic = topicRead({ topic: { ...topicRead().topic, tabs: pages } });
 
-  it('stand after Now though the ferret named none, and are drawn as the topic draws them', async () => {
+  it('stand in the row though the ferret named none, and are drawn as the topic draws them', async () => {
     const { root } = await draw(agendaOf(todoPage()), topic);
-    expect(names(root)).toEqual(['Now', 'Status', 'Costs']);
+    expect(names(root)).toEqual(['Status', 'Costs']);
     await click(root, '[data-item-tab="topic:costs"]');
     expect(root.textContent).toContain('Forty a night.');
     expect(root.querySelector('[data-step]')).toBeNull();
@@ -478,12 +475,12 @@ describe('the pages of its topic beside an item, by themselves', () => {
 
   it('are not there twice: one the ferret named stands where it put it', async () => {
     const { root } = await draw(agendaOf(todoPage({ tabs: [{ id: 'garden', fromTopic: 'costs' }] })), topic);
-    expect(names(root)).toEqual(['Now', 'Costs', 'Status']);
+    expect(names(root)).toEqual(['Costs', 'Status']);
   });
 
   it('stand on an old item too, one with no page of its own', async () => {
     const { root } = await draw(agendaOf(undefined), topic);
-    expect(names(root)).toEqual(['Now', 'Status', 'Costs']);
+    expect(names(root)).toEqual(['Status', 'Costs']);
   });
 
   it('leave no trace where there is no page, no topic, or the topic cannot be read', async () => {
@@ -515,7 +512,7 @@ describe('the pages of its topic beside an item, by themselves', () => {
       else await mounted?.unmount();
       await spin();
     }
-    expect(names(mounted?.container as HTMLElement)).toEqual(['Now', 'Status', 'Costs']);
+    expect(names(mounted?.container as HTMLElement)).toEqual(['Status', 'Costs']);
     expect(mounted?.container.querySelector('[data-item-tabs-room]')).toBeNull();
   });
 
