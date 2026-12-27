@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ProjectsClient } from './client.ts';
+import { FerretTitleSourceSchema, ferretTitles } from '@ferretry/core-ferrets/contract';
 import { type HoldingProject, projectHoldingFolder } from '../../contract/index.ts';
 
 /**
@@ -21,8 +22,35 @@ const FerretRowSchema = z.looseObject({
   folder: z.string().optional(),
   state: z.enum(FERRET_STATES),
   stateAt: z.string(),
+  /** The task the ferret was given (the title Home and the ferret list show), and who chose it. */
+  title: z.string().optional(),
+  titleSource: FerretTitleSourceSchema.optional(),
+  /** A ferret that waits (for the machine, a person, a peer) says what for. */
+  waiting: z.looseObject({ condition: z.string().optional() }).optional(),
 });
 export type FerretRow = z.infer<typeof FerretRowSchema>;
+
+/**
+ * A ferret's two names, by the rule the ferret list and Home use (one rule, in the Ferrets contract): the TASK big, the call name small.
+ * `ferret` is null when there is nothing to put beside the title.
+ */
+export const ferretNames = (row: FerretRow): { readonly title: string; readonly ferret: string | null } =>
+  ferretTitles({
+    id: row.id,
+    name: row.name,
+    folder: row.folder,
+    title: row.title,
+    titleSource: row.titleSource,
+  } as Parameters<typeof ferretTitles>[0]);
+
+/** Why a ferret that is not stopped does not move yet, in the machine's own words; null when it does not wait. */
+export const waitLine = (row: FerretRow): string | null => {
+  const why = row.waiting?.condition?.trim() ?? '';
+  if (row.state === 'stopped' || why === '') return null;
+  return /waits? for|starts by itself/iu.test(why)
+    ? `${why.charAt(0).toUpperCase()}${why.slice(1)}`
+    : `Waiting: ${why}`;
+};
 
 export const readFerrets = async (client: ProjectsClient): Promise<readonly FerretRow[]> =>
   z.array(FerretRowSchema).parse(await client.call(FERRETS_LIST_ROUTE));
