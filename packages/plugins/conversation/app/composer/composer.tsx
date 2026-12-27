@@ -670,7 +670,7 @@ export function Composer({
       };
     },
   });
-  useLateWords(scope, draft, setDraft, shared.live);
+  useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
   const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
