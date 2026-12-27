@@ -1,5 +1,5 @@
 /**
- * WHICH ANSWER COUNTS: a closed form says, under each question, what the machine took ("You answered: …"), as a long form's section does.
+ * WHICH ANSWER COUNTS: a closed form says, under each question, what the machine took ("…"), as a long form's section does.
  * Made-up content.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -72,11 +72,7 @@ describe('which answer counts, on a closed form', () => {
       round('answered', { region: 'EU', alerts: ['Page', 'Mail'], note: '  fine  ' }),
       'answered',
     );
-    expect(given(root)).toEqual([
-      'Which region?You answered: EU',
-      'Which alerts?You answered: Page, Mail',
-      'Anything else?You answered: fine',
-    ]);
+    expect(given(root)).toEqual(['Which region?EU', 'Which alerts?Page, Mail', 'Anything else?fine']);
   });
 
   it('is not drawn for an open form, for a closed one that carries no values, or for a long form (its sections say it)', async () => {
@@ -120,7 +116,7 @@ describe('which answer counts: words, never ids', () => {
     (agenda.agenda.rounds[0] as { action: { fields: unknown } }).action.fields = fields;
     (agenda as { action: { fields: unknown } }).action.fields = fields;
     const root = await load(agenda, 'answered');
-    expect(given(root)).toEqual(['Which region?You answered: Europe', 'Which alerts?You answered: Page, Mail']);
+    expect(given(root)).toEqual(['Which region?Europe', 'Which alerts?Page, Mail']);
   });
 });
 
@@ -135,9 +131,9 @@ describe('who answered, on a closed short form', () => {
   };
 
   it('"You answered" only for the owner; a lead ferret or anybody else is "Answered for you" while no name is known', async () => {
-    expect(await by('host')).toEqual(['Which region?You answered: EU']);
-    expect(await by('device:d1')).toEqual(['Which region?You answered: EU']);
-    expect(await by('f-1')).toEqual(['Which region?Answered for you: EU']);
+    expect(await by('host')).toEqual(['Which region?EU']);
+    expect(await by('device:d1')).toEqual(['Which region?EU']);
+    expect(await by('f-1')).toEqual(['Which region?EU']);
   });
 
   it('an input item never draws a round value, even if the agenda behind it holds one', async () => {

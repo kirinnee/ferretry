@@ -12,7 +12,8 @@ const scene = visualScene({
   shots: 'CARDS',
 });
 
-const KINDS = ['permission', 'merge', 'notice', 'spec', 'closed'] as const;
+// A notice has no scene yet on this fake machine (its page waits for a read the fake daemon does not answer): drawn by the unit rows until it has.
+const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed'] as const;
 
 describe('the cards of an agenda item', () => {
   for (const scheme of ['dark', 'light'] as const)
@@ -55,11 +56,35 @@ describe('the cards of an agenda item', () => {
               expect(edge.left, `${edge.name}: a border all round, no stripe`).toBe(edge.right);
               expect(edge.ground, `${edge.name}: its own ground`).not.toBe('rgba(0, 0, 0, 0)');
             }
-            if (kind === 'permission' || kind === 'merge') {
+            if (kind === 'merge12') {
+              // Twelve lines of facts before Approve: none of it folded or cut.
+              const cut = await page.evaluate(() => {
+                const el = document.querySelector<HTMLElement>('.fy-ask-need__facts');
+                return el === null ? null : el.scrollHeight > el.clientHeight + 1;
+              });
+              expect(cut, 'the facts are not cut').toBe(false);
+              expect(await page.locator('.fy-ask-need__facts').innerText()).toContain('Line 12');
+            }
+            if (kind === 'permission' || kind === 'merge' || kind === 'merge12') {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);
               expect(facts.labels, 'a program asks: never "What you wanted"').not.toContain('What you wanted');
             }
-            if (kind === 'closed') expect(facts.labels[0] ?? '', 'Your answer is first').toBe('Your answer');
+            if (kind === 'closed' || kind === 'closed-permission') {
+              const order = await page.evaluate(() => {
+                const mine = document.querySelector('[data-ask-part="yours"]');
+                const other = [...document.querySelectorAll('[data-seg]')];
+                return {
+                  there: mine !== null,
+                  name: mine?.querySelector('h2')?.textContent ?? '',
+                  before: other.every(each =>
+                    Boolean(mine?.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING),
+                  ),
+                };
+              });
+              expect(order.there, 'the card Your answer is there').toBe(true);
+              expect(order.name).toBe('Your answer');
+              expect(order.before, 'it stands before every other card').toBe(true);
+            }
             expect(run.errors).toEqual([]);
           }));
 });

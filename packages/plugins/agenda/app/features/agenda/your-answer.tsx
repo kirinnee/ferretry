@@ -50,7 +50,7 @@ const pressed = (effect: string | undefined, kind: string): string | undefined =
     case 'needs-info':
       return 'Needs more information';
     case 'done':
-      return kind === 'todo' ? 'Done' : kind === 'form' ? 'Sent' : 'Got it';
+      return kind === 'got-it' ? 'Got it' : kind === 'form' ? 'Sent' : 'Done';
     default:
       return undefined;
   }
@@ -89,8 +89,7 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
         ? []
         : ask.options.map(option => ({ id: option.label, label: option.label }));
   const lines: { readonly key: string; readonly ask?: string; readonly words: string }[] = [];
-  const closedAway =
-    ask?.closeReason !== undefined || (round as { closeReason?: unknown } | undefined)?.closeReason !== undefined;
+  const closedAway = ask?.closeReason !== undefined || round?.closedAs === 'dismissed';
   const answered = answer !== undefined && answer.effect !== 'dismiss' && !closedAway;
   if (answered) {
     if (action?.type === 'form') {
@@ -104,6 +103,15 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
       }
     } else if (answer.choice !== undefined) {
       lines.push({ key: 'choice', words: named(options, answer.choice) });
+    } else if (
+      answer.effect === 'approve' ||
+      answer.effect === 'reject' ||
+      answer.effect === 'good' ||
+      answer.effect === 'needs-info'
+    ) {
+      // A press that is a verdict says it FIRST, with the words that travelled with it under it: the note never hides the Yes or the No.
+      const verdict = pressed(answer.effect, kind);
+      if (verdict !== undefined) lines.push({ key: 'pressed', words: verdict });
     }
     if (answer.text !== undefined && answer.text.trim() !== '') lines.push({ key: 'text', words: answer.text.trim() });
     if (lines.length === 0) {

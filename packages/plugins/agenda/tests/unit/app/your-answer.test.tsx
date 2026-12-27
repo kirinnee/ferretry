@@ -125,9 +125,26 @@ describe('the card "Your answer"', () => {
   });
 });
 
+describe('a verdict with a note', () => {
+  it('says Yes or No first and the note under it, never only the note', async () => {
+    const yes = await draw({
+      ask: { id: 'A1', answer: { effect: 'approve', text: 'just this once' }, closedAt: AT } as never,
+    });
+    expect(lines(yes)).toEqual(['Yes', 'just this once']);
+    await mounted?.unmount();
+    const no = await draw({
+      ask: { id: 'A2', answer: { effect: 'reject', text: 'not today' }, closedAt: AT } as never,
+    });
+    expect(lines(no)).toEqual(['No', 'not today']);
+    await mounted?.unmount();
+    const done = await draw({ ask: { id: 'A3', answer: { effect: 'done' }, closedAt: AT } as never });
+    expect(lines(done)).toEqual(['Done']);
+  });
+});
+
 describe('an item put away as not needed', () => {
   it('says "Closed without an answer" even when the machine stored a reply for it', async () => {
-    const away = { ...(round(CHOICE, { effect: 'choose', choice: 'merge' }) as object), closeReason: 'dismissed' };
+    const away = { ...(round(CHOICE, { effect: 'choose', choice: 'merge' }) as object), closedAs: 'dismissed' };
     mounted = await mountShell(
       <YourAnswer facts={undefined} lead="You answered" question="Pick one." round={away as never} />,
     );

@@ -701,7 +701,7 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return {};
   const ask: Record<string, unknown> =
-    CARD_KIND === 'permission'
+    CARD_KIND === 'permission' || CARD_KIND === 'closed-permission'
       ? {
           ...CARD_ASK,
           type: 'permission',
@@ -709,14 +709,29 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
           why: 'Approve it to let the ferret push the release branch.',
           howToResolve: 'Allow: git push origin release/5.0 in /work/garden',
           options: undefined,
+          ...(CARD_KIND === 'closed-permission'
+            ? {
+                state: 'answered',
+                answer: { effect: 'approve', text: 'just this once' },
+                closedAt: ago(30),
+                answeredBy: 'host',
+              }
+            : {}),
         }
-      : CARD_KIND === 'merge'
+      : CARD_KIND === 'merge' || CARD_KIND === 'merge12'
         ? {
             ...CARD_ASK,
             raisedBy: 'daemon',
             raiser: 'git-accounts',
             title: 'Merge the bench pull request?',
-            why: 'Merge pull request 41 of kirinnee/garden into main (a new bench for the lawn).',
+            why:
+              CARD_KIND === 'merge12'
+                ? Array.from(
+                    { length: 12 },
+                    (_, line) =>
+                      `Line ${line + 1}: merge pull request 41 of kirinnee/garden into main, bench file number ${line + 1}.`,
+                  ).join('\n\n')
+                : 'Merge pull request 41 of kirinnee/garden into main (a new bench for the lawn).',
             howToResolve: 'Merge it?',
             options: [{ label: 'Merge' }, { label: 'Not now' }],
           }
