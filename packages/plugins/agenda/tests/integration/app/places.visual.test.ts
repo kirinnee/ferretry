@@ -587,6 +587,29 @@ for (const width of [390, 1280])
       }),
   );
 
+// A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
+check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 15, at 1280', () =>
+  scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
+    await run.goto('/?theme=watercolour-light&style=paint&item=3');
+    await page.waitForSelector('.fy-ask-choice');
+    await settled(page);
+    const size = await page.evaluate(() => {
+      const of = (selector: string) => {
+        const element = document.querySelector(selector);
+        return element === null ? null : Math.round(Number.parseFloat(getComputedStyle(element).fontSize));
+      };
+      return {
+        name: of('.fy-ask-choice__label'),
+        detail: of('.fy-ask-choice__detail'),
+        needed: of('.fy-ask-need__words'),
+        mark: of('.fy-ask-choice__mark'),
+      };
+    });
+    expect(size).toEqual({ name: 15, detail: 14, needed: 15, mark: 13 });
+    expect(run.errors).toEqual([]);
+  }),
+);
+
 describe('the agenda inbox (phone)', () => {
   it('answers on its face, refuses a changed round, and shows n+ for a cut read', async () => {
     await scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
