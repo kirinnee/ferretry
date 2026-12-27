@@ -383,6 +383,60 @@ for (const width of [390, 1280]) {
     );
 }
 
+/**
+ * THE REQUESTS GROUP of core's Inbox page (the Agenda off) stands on the same lines as the Agenda's Inbox: the group's left and right edge, the sign,
+ * the first letter of the title and the end of the button, within 1 px, at 390 and 1280.
+ */
+for (const width of [390, 1280])
+  check(`the Requests group of the Inbox without an Agenda stands on the Agenda's lines at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+      const lines = (selectors: { group: string; sign: string; title: string; button: string }) =>
+        page.evaluate(sel => {
+          const left = (selector: string): number =>
+            document.querySelector(selector)?.getBoundingClientRect().left ?? -1;
+          const right = (selector: string): number =>
+            document.querySelector(selector)?.getBoundingClientRect().right ?? -1;
+          const letter = (selector: string): number => {
+            const node = document.querySelector(selector);
+            const text = node?.firstChild;
+            if (node === null || text === null || text === undefined) return -1;
+            const range = document.createRange();
+            range.setStart(text, 0);
+            range.setEnd(text, 1);
+            return range.getBoundingClientRect().left;
+          };
+          return [left(sel.group), right(sel.group), left(sel.sign), letter(sel.title), right(sel.button)];
+        }, selectors);
+      await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
+      await page.waitForSelector('[data-place-group="requests"]');
+      await settled(page);
+      const agenda = await lines({
+        group: '[data-place-group="requests"]',
+        sign: '[data-ask="A2"] .fy-request-row__sign svg',
+        title: '[data-ask="A2"] .fy-ask-row__title',
+        button: '[data-ask="A2"] [data-request-open]',
+      });
+      await run.goto('/?theme=watercolour-dark&style=paint&core=1');
+      await page.waitForSelector('section[aria-label="Requests"]');
+      await settled(page);
+      const core = await lines({
+        group: 'section[aria-label="Requests"]',
+        sign: '[data-request="A2"] svg',
+        title: '[data-request="A2"] button > span',
+        button: '[data-request="A2"] [data-request-open]',
+      });
+      const names = ['group left', 'group right', 'sign', 'title letter', 'button end'];
+      expect(
+        names.map(
+          (name, at) =>
+            `${name}: ${Math.abs((core[at] ?? 0) - (agenda[at] ?? 0)) <= 1 ? 'same' : `${core[at]} vs ${agenda[at]}`}`,
+        ),
+        'both pages stand on the same lines',
+      ).toEqual(names.map(name => `${name}: same`));
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 for (const [width, wide, column] of [
   [390, '', 'all'],
   [1280, '', 'all'],
