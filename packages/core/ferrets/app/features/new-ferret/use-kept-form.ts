@@ -100,6 +100,8 @@ const stillFilled = (before: NewFerretDraft, now: NewFerretDraft): NewFerretDraf
 });
 
 export interface KeptFormHandle {
+  /** This form's key: the box keeps its files under it. */
+  readonly formId: string;
   /** The browser refused to keep the words (its storage is full): a reload would lose them. */
   readonly refused: boolean;
   /** The ferret a start before the reload turned out to have started. */
@@ -119,9 +121,12 @@ export function useKeptForm(options: {
   readonly opened: OpenedForm;
   readonly draft: NewFerretDraft;
   readonly picked: ContinuePick | null;
+  /** How many files the box holds now (their number is kept, never the files). */
+  readonly fileCount?: number;
   readonly onStartedBefore: () => void;
 }): KeptFormHandle {
   const { daemon, client, opened, draft, picked } = options;
+  const fileCount = options.fileCount ?? 0;
   const [id] = useState(() => opened.kept?.id ?? crypto.randomUUID());
   const attempt = useRef<StartAttempt | undefined>(opened.attempt);
   const over = useRef(false);
@@ -151,13 +156,21 @@ export function useKeptForm(options: {
       link: opened.link,
       chosen: { ...chosen, runtime: lastRuntime.current },
       ...(picked === null ? {} : { picked }),
+      ...(latest.current.fileCount > 0 ? { files: latest.current.fileCount } : {}),
       ...(pending === undefined || keepableAttempt(pending) === undefined ? {} : { attempt: keepableAttempt(pending) }),
     });
     setRefused(!kept);
   };
 
-  const latest = useRef({ write, prompt, title, onStartedBefore: options.onStartedBefore });
-  latest.current = { write, prompt, title, onStartedBefore: options.onStartedBefore };
+  const latest = useRef({ write, prompt, title, fileCount, onStartedBefore: options.onStartedBefore });
+  latest.current = { write, prompt, title, fileCount, onStartedBefore: options.onStartedBefore };
+  // The number of files is kept with the form: a reload then says they are gone, instead of dropping them without a word.
+  const countSeen = useRef(fileCount);
+  useEffect(() => {
+    if (countSeen.current === fileCount) return;
+    countSeen.current = fileCount;
+    if (!over.current && (prompt.trim() !== '' || title.trim() !== '')) latest.current.write();
+  }, [fileCount, prompt, title]);
 
   // Written at every change, not a moment later: a page that is loaded again gives no notice. A page that only opened
   // writes nothing: what it fills in by itself is no reason to file older words under this place.
@@ -196,6 +209,7 @@ export function useKeptForm(options: {
   }, [before, client, daemon]);
 
   return {
+    formId: id,
     refused,
     startedBefore,
     sending: next => {

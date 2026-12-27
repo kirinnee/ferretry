@@ -21,6 +21,9 @@ import {
   canStartFerret,
   emptyNewFerretDraft,
   type NewFerretDraft,
+  adoptHeld,
+  isRestoredWithFiles,
+  knownByAttempt,
   sealedAttempt,
   type StartAttempt,
   startAttemptFor,
@@ -239,7 +242,11 @@ export function NewFerretPage({
   const [heldFiles, setHeldFiles] = useState(0);
   // The shared message box carries its own Start: then the page's own button is left out (one Start, not two).
   const [boxDrawn, setBoxDrawn] = useState(false);
-  const [lostFiles, setLostFiles] = useState(opened.attempt?.withFiles === true);
+  const heldRef = useRef(0);
+  // Raised by the page's own Start when the shared box is drawn: the box then sends (it holds the files).
+  const [press, setPress] = useState(0);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [lostFiles, setLostFiles] = useState(opened.attempt?.withFiles === true || (opened.kept?.files ?? 0) > 0);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<{ readonly id: string; readonly notice: string } | null>(null);
   const [chosenRuntime, setChosenRuntime] = useState<ChosenFerretAccount | null>(null);
@@ -257,6 +264,7 @@ export function NewFerretPage({
     opened,
     draft,
     picked,
+    fileCount: heldFiles,
     onStartedBefore: () => {
       attempt.current = undefined;
       setLostFiles(false);
@@ -356,7 +364,7 @@ export function NewFerretPage({
   const awaitingAccount = chosenRuntime !== null && chosen === null;
   // A start cut off by a reload had files; Start waits until they are added again (or the person says to go on without), so nothing goes out missing them.
   const filesBlocker = lostFiles
-    ? 'This start had files and the page was reloaded. Add the files again, or start without them.'
+    ? 'The page was reloaded and its files are gone. Add the files again, or start without them.'
     : heldFiles > 0 && draft.prompt.trim() === ''
       ? 'Say what it should do with the files first.'
       : null;
@@ -417,8 +425,10 @@ export function NewFerretPage({
     if (!canSubmit) throw new Error(blocker ?? 'This is not ready to start yet.');
     setSubmitting(true);
     setError(null);
+    setErrorCode(null);
     try {
-      const initial = await toInitialAttachments(files);
+      // No file, no wait: two presses at once are one request (nothing is awaited before the attempt is taken).
+      const initial = files.length === 0 ? [] : await toInitialAttachments(files);
       const sent = {
         ...draft,
         fast: draft.fast && fastReason === undefined,
@@ -427,8 +437,22 @@ export function NewFerretPage({
       // The attempt is kept until a start succeeds: a resubmit of the same draft after a lost answer is the same
       // request (same id), so the daemon answers the ferret it already started instead of starting a second one.
       // With files only the request's id and the body's digest are kept over a reload, never the files.
-      const tried = await sealedAttempt(startAttemptFor(sent, attempt.current, initial));
+      const before = attempt.current;
+      const fresh = startAttemptFor(sent, before, initial);
+      attempt.current = fresh;
+      // The same files again after a reload are the SAME start: the held request id, so the daemon answers the ferret it has.
+      const tried = adoptHeld(await sealedAttempt(fresh), before);
       attempt.current = tried;
+      // A DIFFERENT start while a restored one is still open: the daemon is asked once more, and a ferret it knows (in any state) is opened.
+      if (isRestoredWithFiles(before) && tried.requestId !== before.requestId) {
+        const known = await knownByAttempt(client, before);
+        if (known !== undefined) {
+          attempt.current = undefined;
+          kept.started(sent);
+          onNavigate(ferretChatHref(daemon, known));
+          return;
+        }
+      }
       kept.sending(tried);
       const { id, notice } = await startFerret(client, sent, attempt.current, initial).catch(
         async (failure: unknown) => {
@@ -450,12 +474,18 @@ export function NewFerretPage({
     } catch (caught) {
       if (startWasRefused(caught)) kept.refusedStart();
       setSubmitting(false);
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setErrorCode(
+        typeof caught === 'object' && caught !== null && 'code' in caught
+          ? String((caught as { code: unknown }).code)
+          : null,
+      );
       throw caught;
     }
   };
   const submit = async (): Promise<void> => {
     if (!canSubmit) return;
-    await run([]).catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)));
+    await run([]).catch(() => undefined);
   };
 
   const promptWords =
@@ -465,7 +495,8 @@ export function NewFerretPage({
       aria-describedby={blocker === null ? undefined : CREATE_BLOCKER_ID}
       busy={submitting}
       disabled={!canSubmit}
-      onClick={() => void submit()}
+      // With the shared box drawn the press goes through it (it holds the files); without, the page sends the words itself.
+      onClick={() => (boxDrawn ? setPress(count => count + 1) : void submit())}
       type="button"
       variant={canSubmit || submitting ? 'primary' : 'outline'}
     >
@@ -527,12 +558,23 @@ export function NewFerretPage({
       busy={submitting}
       daemon={daemon}
       fallback={plainBox}
-      onDrawn={setBoxDrawn}
       labelledBy={promptLabelId}
+      formKey={kept.formId}
+      onDrawn={drawn => {
+        setBoxDrawn(drawn);
+        // The box went away with files in it: they are gone, and Start waits (never a start without the photo that was added).
+        if (!drawn && heldRef.current > 0) {
+          heldRef.current = 0;
+          setHeldFiles(0);
+          setLostFiles(true);
+        }
+      }}
       onFiles={files => {
+        heldRef.current = files.length;
         setHeldFiles(files.length);
         if (files.length > 0) setLostFiles(false);
       }}
+      sendFromHost={press}
       onSend={run}
       onWords={words => update('prompt', words)}
       placeholder={promptWords}
@@ -630,6 +672,11 @@ export function NewFerretPage({
             value={draft.folder}
           />
         )}
+        {errorCode === 'folder' && error ? (
+          <p className="m-0 mt-1 text-meta leading-base text-err" data-new-ferret-folder-error="" role="alert">
+            {error}
+          </p>
+        ) : null}
       </FerretField>
       <FerretField
         inputId={fieldId('model')}
@@ -691,14 +738,14 @@ export function NewFerretPage({
       <div>
         <div className="mb-1.5">{promptLabel}</div>
         {continuing}
-        <div className="kt-composer" data-new-ferret-composer="">
+        <div className={boxDrawn ? undefined : 'kt-composer'} data-new-ferret-composer="">
           {promptBox}
           <div className="mt-2 flex flex-wrap items-center gap-sm">
-            {fast}
+            {boxDrawn ? null : fast}
             <p className="order-first m-0 min-w-0 basis-full text-meta leading-base text-muted empty:hidden sm:order-none sm:basis-0 sm:flex-1 sm:text-right [&>span+span]:ml-2">
               {notes}
             </p>
-            <span className="ml-auto">{started === null && !boxDrawn ? start : null}</span>
+            <span className="ml-auto">{started === null ? start : null}</span>
           </div>
         </div>
         {outcome}
@@ -706,6 +753,8 @@ export function NewFerretPage({
       <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-3" data-new-ferret-fields="">
         {fields}
       </div>
+      {/* Fast is a setting of the runtime, not of the message: with the shared box it stands under the fields, where it belongs. */}
+      {boxDrawn ? <div data-new-ferret-fast-row="">{fast}</div> : null}
       {/* Below the row, across it all: every runtime is on the page, so its length must push nothing the others need. */}
       <FerretField inputId={fieldId('runtime')} label="Runtime" labelId={RUNTIME_LABEL_ID}>
         <AccountSlot daemon={daemon} fallback={typedRuntime} slot={slot} />

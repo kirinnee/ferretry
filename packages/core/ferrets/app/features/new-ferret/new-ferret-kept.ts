@@ -51,6 +51,8 @@ const KeptFormSchema = z.object({
     .optional(),
   /** The conversation picked to continue, as its row said it. */
   picked: KeptPickSchema.optional(),
+  /** How many files were in the box when this was kept (never the files): a reload says they must be added again. */
+  files: z.number().int().min(1).optional(),
   /** The start that was sent for these words and not confirmed yet. */
   /**
    * A start with no files keeps its whole body (`payload`). A start WITH files keeps only the digest of the body (`digest`, SHA-256): the

@@ -5,7 +5,9 @@
  * moves the flow on. A refusal says one sentence and stays.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { interact, type Mounted, mount, must, settleUntil, WithSlotPanels } from '@ferretry/app/testing';
+import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
+import type { ReactNode } from 'react';
 import {
   RuntimeCatalogSchema,
   RuntimeLabelSchema,
@@ -69,7 +71,11 @@ const CODEX = runtime('codex-default', 'codex');
 
 const home = { path: '/home/k', crumbs: [{ name: '~', path: '/home/k' }], entries: [], truncated: false };
 
-const open = async (routes: Record<string, unknown>, calls: Call[] = []) => {
+const open = async (
+  routes: Record<string, unknown>,
+  calls: Call[] = [],
+  wrap: (node: ReactNode) => ReactNode = node => node,
+) => {
   const recorder = stepRecorder('client');
   const client = scripted(
     {
@@ -83,7 +89,7 @@ const open = async (routes: Record<string, unknown>, calls: Call[] = []) => {
     },
     calls,
   );
-  const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+  const mounted = await mount(wrap(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />));
   await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
   return { recorder, mounted, calls };
 };
@@ -528,5 +534,105 @@ describe('the First ferret step', () => {
     const buttons = [...mounted.container.querySelectorAll('button')].map(node => node.textContent ?? '');
     expect(buttons.some(text => /start ferret/iu.test(text))).toBe(false);
     expect(mounted.container.querySelectorAll('.kt-btn-primary, [data-variant="primary"]')).toHaveLength(0);
+  });
+});
+
+describe('the First ferret step and the message box slot', () => {
+  const holder: { props?: MessageBoxSlotProps } = {};
+  const box = (): MessageBoxSlotProps => must(holder.props, 'the box was drawn');
+  const stub = (props: Record<string, unknown>): ReactNode => {
+    holder.props = props as unknown as MessageBoxSlotProps;
+    return <section data-stub-box="" />;
+  };
+  const withBox = (node: ReactNode): ReactNode => (
+    <WithSlotPanels slots={{ [MESSAGE_BOX_SLOT]: [{ plugin: 'conversation', id: 'message-box', view: stub }] }}>
+      {node}
+    </WithSlotPanels>
+  );
+  const file = (name: string, content: string) => ({ name, type: 'text/plain', blob: new Blob([content]) });
+  beforeEach(() => {
+    holder.props = undefined;
+  });
+
+  it('draws the shared box in place of its textarea, with the footer as the one Start (no button of its own in the box)', async () => {
+    const { mounted } = await open({}, [], withBox);
+    expect(mounted.container.querySelector('[data-first-ferret-prompt]')).toBeNull();
+    expect(box().words).toContain('');
+    expect(box().sendFromHost).toBe(0);
+    expect(box().files).toEqual({ max: 16, maxTotalBytes: 20 * 1024 * 1024 });
+  });
+
+  it('the footer press goes through the box, and its files travel inline in the start', async () => {
+    const calls: Call[] = [];
+    const { recorder } = await open({}, calls, withBox);
+    await start(recorder);
+    expect(box().sendFromHost).toBe(1);
+    await interact(async () => await box().onSend([file('a.txt', 'abc')]));
+    await settled(recorder, 'the start');
+    const body = calls.find(call => call.route === START)?.body as { initialAttachments?: unknown };
+    expect(body.initialAttachments).toEqual([{ filename: 'a.txt', mime: 'text/plain', base64: 'YWJj' }]);
+    expect(recorder.calls).toContain('next');
+  });
+
+  it('a refused start rejects (the box keeps words and files), the page says it beside the footer Start, and the repeat is the same request', async () => {
+    let tries = 0;
+    const calls: Call[] = [];
+    const { mounted } = await open(
+      {
+        [START]: () => {
+          tries += 1;
+          return tries === 1 ? refusal(502, 'The tool is busy') : { id: 'ferret-1' };
+        },
+      },
+      calls,
+      withBox,
+    );
+    let failure: unknown;
+    await interact(async () => {
+      failure = await box()
+        .onSend([file('a.txt', 'abc')])
+        .then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+    });
+    expect(failure).toBeInstanceOf(Error);
+    expect(mounted.container.querySelector('[data-first-ferret-refused]')?.textContent).toContain('The tool is busy');
+    await interact(async () => await box().onSend([file('a.txt', 'abc')]));
+    const ids = calls.filter(call => call.route === START).map(call => call.headers?.['x-fy-request-id']);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('keeps a start with files as its digest, never the body; after a reload the footer waits until the files are added again', async () => {
+    const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
+    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    const kept = localStorage.getItem(attemptKey('workstation')) ?? '';
+    expect(kept).toMatch(/[0-9a-f]{64}/u);
+    expect(kept).not.toContain('initialAttachments');
+    expect(kept).not.toContain('eHh4eHh4');
+    await first.mounted.unmount();
+    holder.props = undefined;
+    // Reloaded: the daemon knows nothing of that request, so the files must be added again.
+    const again = await open({ 'GET /v1/ferrets/by-request/:requestId': refusal(404, 'none') }, [], withBox);
+    await settleUntil(() => again.recorder.act?.disabled === true, 'the footer waits', interact);
+    expect(box().blocked).toContain('Add the files again');
+    await interact(() => box().onFiles?.([{ name: 'big.bin', size: 2000 }]));
+    await settleUntil(() => again.recorder.act?.disabled === false, 'the footer is ready', interact);
+  });
+
+  it('a reload that finds the ferret already started goes on to it', async () => {
+    const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
+    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await first.mounted.unmount();
+    holder.props = undefined;
+    const again = await open(
+      { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-9', state: 'running' } },
+      [],
+      withBox,
+    );
+    await settleUntil(() => again.recorder.calls.includes('next'), 'goes on to the ferret', interact);
   });
 });

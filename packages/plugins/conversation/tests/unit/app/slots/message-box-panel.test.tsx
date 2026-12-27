@@ -40,6 +40,7 @@ const open = async (
   daemons += 1;
   const seen: Seen = { words: [], sent: [], files: [], failed: 0 };
   const props: MessageBoxSlotProps = {
+    formKey: 'form-1',
     words: '',
     onWords: words => void seen.words.push(words),
     sendLabel: 'Start',
@@ -98,6 +99,7 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
       return (
         <MessageBoxPanel
           {...({
+            formKey: 'form-1',
             words,
             onWords: (next: string) => {
               told.push(next);
@@ -209,6 +211,86 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     const { root, seen } = await open({ words: 'x', files: undefined });
     expect(root.querySelector('[data-composer-attach]')).toBeNull();
     expect(seen.files.at(-1)?.length ?? 0).toBe(0);
+  });
+
+  test('files are kept under the form’s key: a file added for one form is not in another', async () => {
+    const first = await open({ words: 'x', formKey: 'form-a' });
+    await addFiles(first.root, [new File(['abc'], 'a.txt')]);
+    expect(first.seen.files.at(-1)?.map(file => file.name)).toEqual(['a.txt']);
+    await must(view, 'the view').unmount();
+    view = null;
+    // Same daemon, another form: nothing of the first one.
+    daemons -= 1;
+    const other = await open({ words: 'x', formKey: 'form-b' });
+    expect(other.seen.files.at(-1) ?? []).toEqual([]);
+    expect(other.root.textContent).not.toContain('a.txt');
+  });
+
+  describe('with a Start of the host’s own (sendFromHost)', () => {
+    const mountWith = async (count: number, blocked?: string) => {
+      const sent: MessageBoxFile[][] = [];
+      const handle: { raise: () => void; block: (sentence: string | undefined) => void } = {
+        raise: () => undefined,
+        block: () => undefined,
+      };
+      daemons += 1;
+      const client = fakeClient({}, `alpha-${daemons}`);
+      function Host(): ReactNode {
+        const [counter, setCounter] = useState(count);
+        const [why, setWhy] = useState(blocked);
+        handle.raise = () => setCounter(value => value + 1);
+        handle.block = setWhy;
+        const props: MessageBoxSlotProps = {
+          formKey: 'form-host',
+          words: 'go',
+          onWords: () => undefined,
+          sendLabel: 'Start',
+          sendFromHost: counter,
+          ...(why === undefined ? {} : { blocked: why }),
+          onSend: async files => void sent.push([...files]),
+        };
+        return <MessageBoxPanel {...(props as unknown as PanelProps)} />;
+      }
+      view = await mount(
+        <ConversationClientProvider client={client}>
+          <Host />
+        </ConversationClientProvider>,
+      );
+      await interact(() => flush());
+      return { sent, handle, root: must(view, 'the view').container };
+    };
+
+    test('draws no button of its own, and a box mounted with the counter at 3 sends nothing', async () => {
+      const { sent, root } = await mountWith(3);
+      expect(root.querySelector('[data-composer-send]')).toBeNull();
+      expect(sent).toEqual([]);
+    });
+
+    test('a rise after the box stands sends once', async () => {
+      const { sent, handle } = await mountWith(3);
+      await interact(() => handle.raise());
+      await interact(() => flush());
+      expect(sent.length).toBe(1);
+    });
+
+    test('a press that cannot send now is over: nothing is made up when the way is free', async () => {
+      const { sent, handle } = await mountWith(0, 'Choose a folder first');
+      await interact(() => handle.raise());
+      await interact(() => flush());
+      expect(sent).toEqual([]);
+      await interact(() => handle.block(undefined));
+      await interact(() => flush());
+      expect(sent).toEqual([]);
+    });
+
+    test('Ctrl+Enter in the box still sends, Enter is a new line', async () => {
+      const { sent, root } = await mountWith(0);
+      const field = must(root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
+      await press(field, {});
+      expect(sent).toEqual([]);
+      await press(field, { ctrlKey: true });
+      expect(sent.length).toBe(1);
+    });
   });
 
   test('a box that throws tells the host, which goes on with its textarea', async () => {

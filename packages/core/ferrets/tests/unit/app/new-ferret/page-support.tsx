@@ -29,6 +29,8 @@ export interface PageOptions {
   /** What the slot's panel does with the props; absent = nothing contributed (the typed fallback shows). */
   readonly panel?: (slot: NewFerretAccountSlotProps) => ReactNode;
   readonly props?: Partial<NewFerretPageProps>;
+  /** More routes the scripted daemon answers. */
+  readonly routes?: Readonly<Record<string, unknown>>;
   /** Draws the page inside something (a shell's slot panels), as the app does. */
   readonly wrap?: (page: ReactNode) => ReactNode;
   /** Open on what the browser kept, as after a reload. Absent, the page opens on a browser that kept nothing. */
@@ -45,6 +47,7 @@ export const page = (options: PageOptions = {}): Harness => {
     {
       'GET /v1/ferrets': options.list ?? [],
       'POST /v1/ferrets': options.start ?? { id: 'new-ferret' },
+      ...options.routes,
     },
     calls,
   );

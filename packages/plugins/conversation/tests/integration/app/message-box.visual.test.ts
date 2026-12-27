@@ -57,10 +57,15 @@ afterAll(async () => {
 });
 
 const VARIANTS = [
-  { name: '1440', width: 1_440, height: 1_000, phone: false },
+  { name: '1280', width: 1_280, height: 1_000, phone: false },
   { name: '390', width: 390, height: 900, phone: true },
 ] as const;
 type Variant = (typeof VARIANTS)[number];
+
+const LOOKS = [
+  { name: 'studio', query: (_scheme: string) => '' },
+  { name: 'paint', query: (scheme: string) => `&style=paint&palette=watercolour&mode=${scheme}` },
+] as const;
 
 const BOX = '[data-new-ferret-composer] textarea';
 
@@ -123,59 +128,64 @@ const addFile = async (tab: Page, name: string, content: string): Promise<void> 
 
 describe('New ferret: the shared message box', () => {
   for (const variant of VARIANTS) {
-    for (const scheme of ['light', 'dark'] as const) {
-      it(`${variant.name} ${scheme}: one box and one Start; a file is a chip; Enter is a new line; the send starts one ferret with the file inline`, () =>
-        withPage(variant, scheme, '', async tab => {
-          expect(
-            await tab.locator('#fy-new-ferret-prompt').count(),
-            'today’s textarea is not drawn beside the box',
-          ).toBe(0);
-          expect(await tab.getByRole('button', { name: 'Start ferret' }).count(), 'ONE Start on the page').toBe(1);
-          await fill(tab);
-          await tab.fill(BOX, 'Look at the notes');
-          await addFile(tab, 'notes.txt', 'abc');
-          await tab.waitForSelector('text=notes.txt');
-          await shot(tab, 'box-with-file', variant, scheme);
-          // Enter makes a new line and starts nothing.
-          await tab.focus(BOX);
-          await tab.keyboard.press('End');
-          await tab.keyboard.press('Enter');
-          await tab.keyboard.type('and the list');
-          expect(await tab.inputValue(BOX)).toBe('Look at the notes\nand the list');
-          expect(await starts(tab), 'Enter started nothing').toHaveLength(0);
-          await tab.keyboard.press('Control+Enter');
-          await tab.waitForFunction(() => window.location.pathname !== '/d/fake/new');
-          const sent = await starts(tab);
-          expect(sent).toHaveLength(1);
-          expect(sent[0]?.body).toMatchObject({
-            prompt: 'Look at the notes\nand the list',
-            initialAttachments: [{ filename: 'notes.txt', mime: 'text/plain', base64: 'YWJj' }],
-          });
-          const widths = await tab.evaluate(() => ({
-            scroll: document.documentElement.scrollWidth,
-            client: document.documentElement.clientWidth,
+    for (const scheme of ['light', 'dark'] as const)
+      for (const look of LOOKS) {
+        it(`${look.name} ${variant.name} ${scheme}: one box and one Start; a file is a chip; Enter is a new line; the send starts one ferret with the file inline`, () =>
+          withPage(variant, scheme, look.query(scheme), async tab => {
+            expect(
+              await tab.locator('#fy-new-ferret-prompt').count(),
+              'today’s textarea is not drawn beside the box',
+            ).toBe(0);
+            expect(
+              await tab.getByRole('button', { name: 'Start ferret' }).count(),
+              'ONE Start on the page: the page’s own',
+            ).toBe(1);
+            expect(await tab.locator('[data-composer-send]').count(), 'the box carries no arrow of its own').toBe(0);
+            await fill(tab);
+            await tab.fill(BOX, 'Look at the notes');
+            await addFile(tab, 'notes.txt', 'abc');
+            await tab.waitForSelector('text=notes.txt');
+            await shot(tab, `box-with-file-${look.name}`, variant, scheme);
+            // Enter makes a new line and starts nothing.
+            await tab.focus(BOX);
+            await tab.keyboard.press('End');
+            await tab.keyboard.press('Enter');
+            await tab.keyboard.type('and the list');
+            expect(await tab.inputValue(BOX)).toBe('Look at the notes\nand the list');
+            expect(await starts(tab), 'Enter started nothing').toHaveLength(0);
+            await tab.keyboard.press('Control+Enter');
+            await tab.waitForFunction(() => window.location.pathname !== '/d/fake/new');
+            const sent = await starts(tab);
+            expect(sent).toHaveLength(1);
+            expect(sent[0]?.body).toMatchObject({
+              prompt: 'Look at the notes\nand the list',
+              initialAttachments: [{ filename: 'notes.txt', mime: 'text/plain', base64: 'YWJj' }],
+            });
+            const widths = await tab.evaluate(() => ({
+              scroll: document.documentElement.scrollWidth,
+              client: document.documentElement.clientWidth,
+            }));
+            expect(widths.scroll, 'the page does not scroll sideways').toBeLessThanOrEqual(widths.client);
           }));
-          expect(widths.scroll, 'the page does not scroll sideways').toBeLessThanOrEqual(widths.client);
-        }));
 
-      it(`${variant.name} ${scheme}: a refused start keeps its sentence, the words and the file; the second press is the same request`, () =>
-        withPage(variant, scheme, '&refuse=1', async tab => {
-          await fill(tab);
-          await tab.fill(BOX, 'Look at the notes');
-          await addFile(tab, 'notes.txt', 'abc');
-          await tab.waitForSelector('text=notes.txt');
-          await tab.locator('[data-composer-send]').click();
-          await tab.waitForSelector('text=That folder cannot hold a ferret.');
-          await shot(tab, 'box-refused', variant, scheme);
-          expect(await tab.inputValue(BOX)).toBe('Look at the notes');
-          expect(await tab.locator('text=notes.txt').count(), 'the file is still there').toBeGreaterThan(0);
-          await tab.locator('[data-composer-send]').click();
-          await tab.waitForFunction(() => window.location.pathname !== '/d/fake/new');
-          const sent = await starts(tab);
-          expect(sent).toHaveLength(2);
-          expect(sent[1]?.body).toMatchObject({ initialAttachments: [{ filename: 'notes.txt', base64: 'YWJj' }] });
-        }));
-    }
+        it(`${look.name} ${variant.name} ${scheme}: a refused start keeps its sentence, the words and the file; the second press is the same request`, () =>
+          withPage(variant, scheme, `&refuse=1${look.query(scheme)}`, async tab => {
+            await fill(tab);
+            await tab.fill(BOX, 'Look at the notes');
+            await addFile(tab, 'notes.txt', 'abc');
+            await tab.waitForSelector('text=notes.txt');
+            await tab.getByRole('button', { name: 'Start ferret' }).click();
+            await tab.waitForSelector('text=That folder cannot hold a ferret.');
+            await shot(tab, `box-refused-${look.name}`, variant, scheme);
+            expect(await tab.inputValue(BOX)).toBe('Look at the notes');
+            expect(await tab.locator('text=notes.txt').count(), 'the file is still there').toBeGreaterThan(0);
+            await tab.getByRole('button', { name: 'Start ferret' }).click();
+            await tab.waitForFunction(() => window.location.pathname !== '/d/fake/new');
+            const sent = await starts(tab);
+            expect(sent).toHaveLength(2);
+            expect(sent[1]?.body).toMatchObject({ initialAttachments: [{ filename: 'notes.txt', base64: 'YWJj' }] });
+          }));
+      }
   }
 
   it('390 light: more than 20 MB together is refused when the file is added, with a sentence', () =>

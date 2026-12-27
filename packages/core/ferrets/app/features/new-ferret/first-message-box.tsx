@@ -5,32 +5,15 @@
  */
 import { PanelSlot, useSlotHasUsablePanels, useSlotPanels } from '@ferretry/app';
 import {
-  type InitialAttachment,
+  FIRST_MESSAGE_FILES,
   MESSAGE_BOX_SLOT,
   type MessageBoxFile,
   type MessageBoxSlotProps,
+  toInitialAttachments,
 } from '@ferretry/core-ferrets/contract';
 import { type ReactNode, useEffect, useState } from 'react';
 
-/** What one first message may carry: the limits of the start call, below the size a body can travel (about 23 MiB of files after base64). */
-export const FIRST_MESSAGE_FILES = { max: 16, maxTotalBytes: 20 * 1024 * 1024 } as const;
-
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(binary);
-};
-
-/** The files a send carries, read now (once, at the send) into what the start call takes. */
-export async function toInitialAttachments(files: readonly MessageBoxFile[]): Promise<readonly InitialAttachment[]> {
-  return await Promise.all(
-    files.map(async file => ({
-      filename: file.name,
-      ...(file.type === '' ? {} : { mime: file.type }),
-      base64: toBase64(new Uint8Array(await file.blob.arrayBuffer())),
-    })),
-  );
-}
+export { FIRST_MESSAGE_FILES, toInitialAttachments };
 
 export interface FirstMessageBoxProps {
   readonly daemon: string;
@@ -44,6 +27,10 @@ export interface FirstMessageBoxProps {
   readonly blocked?: string | undefined;
   readonly busy: boolean;
   readonly onFiles?: (files: readonly { readonly name: string; readonly size: number }[]) => void;
+  /** The host's own Start was pressed (a footer button): see the slot's `sendFromHost`. Absent, the box carries its own Start. */
+  readonly sendFromHost?: number;
+  /** The key of this form: the box keeps its files under it. */
+  readonly formKey: string;
   /** Resolved = taken; rejected = its sentence stands in the box. */
   readonly onSend: (files: readonly MessageBoxFile[]) => Promise<void>;
   /** Today's textarea: drawn when no box is offered, while it fails. */
@@ -66,6 +53,7 @@ export function FirstMessageBox(props: FirstMessageBoxProps): ReactNode {
   // Exactly ONE panel of the slot: a second plugin must not draw a second box.
   const only = placed[0];
   const slotProps: MessageBoxSlotProps = {
+    formKey: rest.formKey,
     words: rest.words,
     onWords: rest.onWords,
     sendLabel: rest.sendLabel,
@@ -73,6 +61,7 @@ export function FirstMessageBox(props: FirstMessageBoxProps): ReactNode {
     ...(rest.labelledBy === undefined ? {} : { labelledBy: rest.labelledBy }),
     ...(rest.blocked === undefined ? {} : { blocked: rest.blocked }),
     busy: rest.busy,
+    ...(rest.sendFromHost === undefined ? {} : { sendFromHost: rest.sendFromHost }),
     files: FIRST_MESSAGE_FILES,
     ...(rest.onFiles === undefined ? {} : { onFiles: rest.onFiles }),
     onSend: rest.onSend,

@@ -154,6 +154,21 @@ export function restoredAttempt(kept: {
   };
 }
 
+/** A start restored after a reload that carried files: only its digest is left. */
+export const isRestoredWithFiles = (attempt: StartAttempt | undefined): attempt is StartAttempt =>
+  attempt !== undefined && attempt.withFiles === true && attempt.payload === '' && attempt.digest !== undefined;
+
+/**
+ * A start with files whose body is the held start's (the same digest): it takes the HELD request id, so the daemon answers the ferret it
+ * already has instead of starting a second one. Any other body keeps its own id.
+ */
+export function adoptHeld(sealed: StartAttempt, held: StartAttempt | undefined): StartAttempt {
+  if (!isRestoredWithFiles(held)) return sealed;
+  return sealed.digest !== undefined && sealed.digest === held.digest
+    ? { ...sealed, requestId: held.requestId }
+    : sealed;
+}
+
 /** What may stand in the browser's store: a start with files is only its id and digest (never the files). Without a digest it is not kept at all. */
 export function keepableAttempt(
   attempt: StartAttempt,
@@ -229,6 +244,12 @@ const UpSchema = z.object({
   id: z.string().min(1),
   state: z.string().refine(at => at !== 'starting' && at !== 'stopped'),
 });
+
+/** The ferret this attempt started, in ANY state (also one still starting). A question only: it never starts one. */
+export async function knownByAttempt(client: FerretsClient, attempt: StartAttempt): Promise<string | undefined> {
+  const known = z.object({ id: z.string().min(1) }).safeParse(await recordOfAttempt(client, attempt));
+  return known.success ? known.data.id : undefined;
+}
 
 /** The ferret this attempt started, once it is up. A question only: it never starts one. */
 export async function startedByAttempt(client: FerretsClient, attempt: StartAttempt): Promise<string | undefined> {

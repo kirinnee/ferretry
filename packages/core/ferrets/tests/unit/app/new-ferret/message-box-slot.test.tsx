@@ -4,7 +4,7 @@ import { WithSlotPanels } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { run, runAsync } from '../support/react.ts';
-import { page, type Harness } from './page-support.tsx';
+import { page, type Harness, type PageOptions } from './page-support.tsx';
 
 const MiB = 1024 * 1024;
 const holder: { props?: MessageBoxSlotProps } = {};
@@ -47,8 +47,9 @@ const ready = (h: Harness): void => {
   run(() => h.slot()?.onValueChange(A.wrapper));
   run(() => h.slot()?.onChosen(A));
   change(h, 'fy-new-ferret-folder', '/work/ferretry');
+  run(() => box().onWords('Look at these'));
 };
-const open = (extra: Partial<Parameters<typeof page>[0]> = {}): Harness => page({ wrap: wrapped(), ...extra });
+const open = (extra: Partial<PageOptions> = {}): Harness => page({ wrap: wrapped(), ...extra });
 const turns = async (): Promise<void> => {
   for (let turn = 0; turn < 6; turn += 1) await new Promise(done => setTimeout(done, 0));
 };
@@ -59,28 +60,47 @@ const file = (name: string, content: string, type = 'text/plain') => ({
 });
 const posts = (h: Harness) => h.calls.filter(call => call.route === 'POST /v1/ferrets');
 const lost = () => new TypeError('fetch failed');
+const startButton = (h: Harness): ReactTestInstance | undefined =>
+  h.view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Start ferret').at(0);
+const rejection = async (files: ReturnType<typeof file>[]): Promise<unknown> => {
+  let failure: unknown;
+  await runAsync(async () => {
+    failure = await box()
+      .onSend(files)
+      .then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+  });
+  return failure;
+};
 
 describe('the New ferret page and the message box slot', () => {
-  it('draws the shared box in place of its textarea and its own Start, handing it the words, the limits and the label', () => {
+  it('draws the shared box in place of its textarea, with the page’s own Start (the box carries none), the words, the limits and the key of its form', () => {
     const h = open();
     expect(host(h.view, 'fy-new-ferret-prompt')).toBeUndefined();
-    expect(
-      h.view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Start ferret'),
-    ).toHaveLength(0);
+    expect(startButton(h)).toBeDefined();
     expect(box().words).toBe('');
-    expect(box().sendLabel).toBe('Start ferret');
+    expect(box().sendFromHost).toBe(0);
     expect(box().files).toEqual({ max: 16, maxTotalBytes: 20 * MiB });
     expect(box().labelledBy).toBe('fy-new-ferret-prompt-label');
+    expect(box().formKey.length).toBeGreaterThan(0);
     run(() => box().onWords('Port the page'));
     expect(box().words).toBe('Port the page');
   });
 
-  it('draws today’s textarea and Start when nothing contributes a box', () => {
+  it('the page’s Start raises the box’s counter instead of sending the words itself', () => {
+    const h = open();
+    ready(h);
+    run(() => startButton(h)?.props.onClick());
+    expect(box().sendFromHost).toBe(1);
+    expect(posts(h)).toHaveLength(0);
+  });
+
+  it('draws today’s textarea and Start when nothing contributes a box, and Start sends the words itself', async () => {
     const h = page();
     expect(host(h.view, 'fy-new-ferret-prompt')).toBeDefined();
-    expect(
-      h.view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Start ferret'),
-    ).toHaveLength(1);
+    expect(startButton(h)).toBeDefined();
   });
 
   it('says why it cannot start yet, and the sentence leaves when it can', () => {
@@ -93,7 +113,6 @@ describe('the New ferret page and the message box slot', () => {
   it('starts with the files it is handed, as inline attachments, and goes to the ferret', async () => {
     const h = open();
     ready(h);
-    run(() => box().onWords('Look at these'));
     await runAsync(async () => await box().onSend([file('a.txt', 'abc')]));
     expect(posts(h)).toHaveLength(1);
     const body = posts(h)[0]?.body as { initialAttachments?: unknown };
@@ -101,77 +120,121 @@ describe('the New ferret page and the message box slot', () => {
     expect(h.navigated.at(-1)).toContain('new-ferret');
   });
 
-  it('a start whose answer is lost rejects with its sentence and keeps the words; a second press with the same files is the SAME request', async () => {
+  it('a start whose answer is lost rejects and keeps the words; a second press with the same files is the SAME request', async () => {
     let tries = 0;
     const h = open({
       start: () => {
         tries += 1;
-        return tries === 1 ? lost() : { id: 'new-ferret' };
+        // The call itself is tried once more inside one start, so the first press loses both.
+        return tries <= 2 ? lost() : { id: 'new-ferret' };
       },
     });
     ready(h);
-    run(() => box().onWords('Look at these'));
-    let failure: unknown;
-    await runAsync(async () => {
-      failure = await box()
-        .onSend([file('a.txt', 'abc')])
-        .then(
-          () => undefined,
-          (caught: unknown) => caught,
-        );
-    });
-    expect(failure).toBeInstanceOf(Error);
+    expect(await rejection([file('a.txt', 'abc')])).toBeInstanceOf(Error);
     expect(box().words).toBe('Look at these');
     await runAsync(async () => await box().onSend([file('a.txt', 'abc')]));
-    expect(posts(h)).toHaveLength(2);
-    expect(posts(h)[1]?.headers?.['x-fy-request-id']).toBe(posts(h)[0]?.headers?.['x-fy-request-id']);
+    const ids = posts(h).map(call => call.headers?.['x-fy-request-id']);
+    expect(new Set(ids).size).toBe(1);
     expect(h.navigated.at(-1)).toContain('new-ferret');
   });
 
-  it('blocks files with no words, and the words clear it', () => {
+  it('a refusal is said by the page beside Start, and a refusal about the folder also at Folder', async () => {
+    const refused = Object.assign(new Error('That folder cannot hold a ferret.'), { status: 400, code: 'folder' });
+    const h = open({ start: refused });
+    ready(h);
+    await rejection([]);
+    expect(JSON.stringify(h.view.toJSON())).toContain('That folder cannot hold a ferret.');
+    expect(h.view.root.findAll(node => node.props['data-new-ferret-folder-error'] !== undefined)).toHaveLength(1);
+  });
+
+  it('blocks files with no words (interactive), and the words clear it', () => {
     const h = open();
     ready(h);
+    run(() => box().onWords(''));
+    // An interactive ferret needs no words; the files then say they need some.
+    const mode = h.view.root.find(
+      node =>
+        typeof node.type !== 'string' && node.props.id === 'fy-new-ferret-mode' && Array.isArray(node.props.options),
+    );
+    run(() => mode.props.onChange('interactive'));
     run(() => box().onFiles?.([{ name: 'a.txt', size: 3 }]));
     expect(box().blocked).toBe('Say what it should do with the files first.');
     run(() => box().onWords('See a.txt'));
     expect(box().blocked).toBeUndefined();
   });
 
-  it('keeps a start with files over a reload as its digest only, and Start waits until the files are added again', async () => {
-    const first = open();
+  const cutOff = async (): Promise<Harness> => {
+    const first = open({ start: () => new Promise(() => undefined) });
     ready(first);
-    run(() => box().onWords('Look at these'));
     // The daemon never answers: the start is on its way when the page is reloaded.
     void box().onSend([file('big.bin', 'x'.repeat(2000))]);
     await runAsync(turns);
+    first.view.unmount();
+    holder.props = undefined;
+    return first;
+  };
+
+  it('keeps a start with files over a reload as its digest only, and Start waits until the files are added again', async () => {
+    await cutOff();
     const store = JSON.stringify(Object.fromEntries(Object.entries(globalThis.localStorage ?? {})));
     expect(store).toMatch(/[0-9a-f]{64}/u);
     expect(store).not.toContain('initialAttachments');
     expect(store).not.toContain('eHh4eHh4');
-    first.view.unmount();
-    holder.props = undefined;
-    const again = page({ reloaded: true, wrap: wrapped(), props: { entry: 'e1' } });
+    page({ reloaded: true, wrap: wrapped(), props: { entry: 'e1' } });
     await runAsync(turns);
     expect(box().blocked).toContain('Add the files again');
     run(() => box().onFiles?.([{ name: 'big.bin', size: 2000 }]));
     expect(box().blocked ?? '').not.toContain('Add the files again');
-    expect(again).toBeDefined();
   });
 
-  it('goes on without the files when the person says so', async () => {
-    const first = open();
-    ready(first);
-    run(() => box().onWords('Look at these'));
-    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+  it('the SAME files again after a reload take the SAME request id (never a second ferret)', async () => {
+    const before = await cutOff();
+    const firstId = posts(before)[0]?.headers?.['x-fy-request-id'];
+    const again = page({
+      reloaded: true,
+      wrap: wrapped(),
+      props: { entry: 'e1' },
+      // The ferret is still starting: the question says nothing yet.
+      start: { id: 'new-ferret' },
+    });
     await runAsync(turns);
-    first.view.unmount();
-    holder.props = undefined;
-    const again = page({ reloaded: true, wrap: wrapped(), props: { entry: 'e1' } });
+    run(() => box().onFiles?.([{ name: 'big.bin', size: 2000 }]));
+    await runAsync(async () => await box().onSend([file('big.bin', 'x'.repeat(2000))]));
+    expect(posts(again)[0]?.headers?.['x-fy-request-id']).toBe(firstId);
+  });
+
+  it('"Start without them" while the daemon knows the cut-off start (still starting) opens that ferret and starts no second one', async () => {
+    await cutOff();
+    const again = page({
+      reloaded: true,
+      wrap: wrapped(),
+      props: { entry: 'e1' },
+      routes: { 'GET /v1/ferrets/by-request/:requestId': { id: 'F-known', state: 'starting' } },
+    });
     await runAsync(turns);
-    expect(box().blocked).toContain('Add the files again');
     const without = again.view.root.findAll(node => node.props['data-new-ferret-without-files'] !== undefined).at(0);
     run(() => without?.props.onClick());
-    expect(box().blocked ?? '').not.toContain('Add the files again');
+    ready(again);
+    await runAsync(async () => await box().onSend([]));
+    expect(posts(again)).toHaveLength(0);
+    expect(again.navigated.at(-1)).toContain('F-known');
+  });
+
+  it('files in the box when it goes away block Start with the sentence (never a start without the photo)', async () => {
+    const throwing = (props: Record<string, unknown>): ReactNode => {
+      holder.props = props as unknown as MessageBoxSlotProps;
+      if (holder.props.words === 'break') throw new Error('the box broke');
+      return <section data-stub-box="" />;
+    };
+    const h = page({ wrap: wrapped(throwing) });
+    ready(h);
+    run(() => box().onFiles?.([{ name: 'a.txt', size: 3 }]));
+    run(() => box().onWords('break'));
+    await runAsync(turns);
+    expect(host(h.view, 'fy-new-ferret-prompt')).toBeDefined();
+    expect(JSON.stringify(h.view.toJSON())).toContain('Add the files again');
+    const start = startButton(h);
+    expect(start?.props.disabled).toBe(true);
   });
 
   it('goes back to its textarea, with the words, when the box throws', async () => {

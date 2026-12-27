@@ -3,6 +3,7 @@
  * which runtimes are ready, what the start sends, and the one sentence a refusal gets. `first-ferret-step.tsx` draws and calls;
  * this file is what it decides with, so each rule has one test and one owner.
  */
+import type { InitialAttachment } from '@ferretry/core-ferrets/contract';
 import {
   type RuntimeCatalog,
   RuntimeCatalogSchema,
@@ -122,11 +123,17 @@ export const startFailedWords = (cause: unknown): string => {
 };
 
 /** The body of `POST /v1/ferrets` for this first ferret: auto mode, the runtime's default model, no label, not fast. */
-export const startBody = (wrapper: string, folder: string, prompt: string) => ({
+export const startBody = (
+  wrapper: string,
+  folder: string,
+  prompt: string,
+  files: readonly InitialAttachment[] = [],
+) => ({
   runtime: wrapper,
   folder,
   mode: 'auto' as const,
   prompt: prompt.trim(),
+  ...(files.length === 0 ? {} : { initialAttachments: files.map(file => ({ ...file })) }),
 });
 
 /**
@@ -136,12 +143,32 @@ export const startBody = (wrapper: string, folder: string, prompt: string) => ({
  */
 export interface Attempt {
   readonly requestId: string;
+  /** The body as sent. Empty for a start restored after a reload that carried files: only its digest was kept. */
   readonly payload: string;
+  /** The SHA-256 of the body, worked out for a start with files (see {@link keptAttempt}). */
+  readonly digest?: string;
+  /** The body carried files: it is kept as its digest, never as the body (the files are the person's own and over the store's size). */
+  readonly withFiles?: true;
 }
 
 export const attemptFor = (body: object, held: Attempt | undefined, newId: () => string): Attempt => {
   const payload = JSON.stringify(body);
-  return held !== undefined && held.payload === payload ? held : { requestId: newId(), payload };
+  if (held !== undefined && held.payload === payload) return held;
+  return { requestId: newId(), payload, ...('initialAttachments' in body ? { withFiles: true as const } : {}) };
+};
+
+/** SHA-256 of a text, as lower-case hex; `undefined` where this browser has no WebCrypto. */
+export const sha256Hex = async (text: string): Promise<string | undefined> => {
+  if (globalThis.crypto?.subtle === undefined) return undefined;
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+};
+
+/** A start with files, with its digest worked out; any other attempt as it was. */
+export const sealedAttempt = async (attempt: Attempt): Promise<Attempt> => {
+  if (attempt.withFiles !== true || attempt.digest !== undefined) return attempt;
+  const digest = await sha256Hex(attempt.payload).catch(() => undefined);
+  return digest === undefined ? attempt : { ...attempt, digest };
 };
 
 export const attemptKey = (daemon: string | undefined): string => `fy.projects.first-ferret.${daemon ?? 'machine'}`;
@@ -155,8 +182,13 @@ export const readAttempt = (
     if (raw === null || raw === undefined) return undefined;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const { requestId, payload } = parsed as Record<string, unknown>;
-    return typeof requestId === 'string' && typeof payload === 'string' ? { requestId, payload } : undefined;
+    const { requestId, payload, digest, withFiles } = parsed as Record<string, unknown>;
+    if (typeof requestId !== 'string') return undefined;
+    if (typeof payload === 'string') return { requestId, payload };
+    // A start that carried files is kept as its digest only.
+    return withFiles === true && typeof digest === 'string'
+      ? { requestId, payload: '', digest, withFiles: true }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -168,7 +200,16 @@ export const writeAttempt = (
   attempt: Attempt,
 ): void => {
   try {
-    storage?.setItem(attemptKey(daemon), JSON.stringify(attempt));
+    // A start with files is never written whole; without its digest it is not written at all.
+    if (attempt.withFiles === true) {
+      if (attempt.digest !== undefined)
+        storage?.setItem(
+          attemptKey(daemon),
+          JSON.stringify({ requestId: attempt.requestId, digest: attempt.digest, withFiles: true }),
+        );
+      return;
+    }
+    storage?.setItem(attemptKey(daemon), JSON.stringify({ requestId: attempt.requestId, payload: attempt.payload }));
   } catch {
     // Storage that refuses keeps the attempt for this visit only (the page holds it in memory too).
   }

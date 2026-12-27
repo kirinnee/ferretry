@@ -773,6 +773,10 @@ button.fy-receipt {
 .fy-composer .fy-composer-input-layer textarea {
   min-height: 22px;
 }
+/* A first message is long: four lines high at rest (its ceiling is half the screen, set in the composer). */
+.fy-composer[data-composer-roomy] .fy-composer-input-layer textarea {
+  min-height: 88px;
+}
 .fy-composer .fy-composer-row button {
   min-height: 36px;
   min-width: 36px;

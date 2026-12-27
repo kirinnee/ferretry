@@ -14,7 +14,7 @@
 
 import { isMessageBoxSlotProps, type MessageBoxFile, type MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { Component, type ErrorInfo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConversationDaemon } from '../client.ts';
 import type { AttachmentView } from '../../contract/index.ts';
 import type { ComposerApi } from '../composer/composer-api.ts';
@@ -23,15 +23,20 @@ import { Composer } from '../composer/composer.tsx';
 import { DaemonDraftStore, type DraftStorage } from '../composer/drafts.ts';
 import { daemonConnection, daemonFerretScope } from '../composer/seam.ts';
 
-/** The one name this box files under; it is never a ferret and never reaches a daemon. */
+/** The name a form's box files under (with the form's key); it is never a ferret and never reaches a daemon. */
 const FIRST_MESSAGE = 'first-message';
 
 /**
- * The files the box holds, by the id its shelf names them with. The shelf keeps its chips when the page is left and opened again (a
- * refused start must not lose them), so the bytes are kept at the same lifetime — in this tab's memory, never in a store — and leave
- * only with the send that took them.
+ * The files the box holds, by the form's key and the id the shelf names them with. The shelf keeps its chips when the page is left and
+ * opened again (a refused start must not lose them), so the bytes are kept at the same lifetime — in this tab's memory, never in a store —
+ * and leave with the send that took them or with the chip a person takes off. One form's files are never another's.
  */
-const held = new Map<string, File>();
+const held = new Map<string, Map<string, File>>();
+const heldOf = (form: string): Map<string, File> => {
+  const own = held.get(form) ?? new Map<string, File>();
+  held.set(form, own);
+  return own;
+};
 let counter = 0;
 
 const memoryStorage = (): DraftStorage => {
@@ -66,9 +71,11 @@ export function MessageBoxPanel(props: PanelProps): ReactNode {
 }
 
 function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
-  const { words, onWords, sendLabel, placeholder, labelledBy, blocked, busy, files, onFiles } = props;
+  const { words, onWords, sendLabel, placeholder, labelledBy, blocked, busy, files, onFiles, sendFromHost, formKey } =
+    props;
+  const form = `${FIRST_MESSAGE}:${formKey}`;
   const daemonId = useConversationDaemon() ?? '';
-  const scope = useMemo(() => daemonFerretScope(daemonConnection(daemonId), FIRST_MESSAGE), [daemonId]);
+  const scope = useMemo(() => daemonFerretScope(daemonConnection(daemonId), form), [daemonId, form]);
   // The box opens on the host's words: a store of its own, in memory, seeded once.
   const [store] = useState(() => {
     const own = new DaemonDraftStore(memoryStorage());
@@ -81,7 +88,7 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
     () => async file => {
       counter += 1;
       const id = `held-${counter}`;
-      held.set(id, file);
+      heldOf(form).set(id, file);
       return {
         id,
         filename: file.name,
@@ -91,22 +98,29 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
         createdAt: new Date(0).toISOString(),
       } satisfies AttachmentView;
     },
-    [],
+    [form],
   );
   const api = useMemo<ComposerApi>(
     () => ({
       send: async (_ferret, input) => {
         const ids = input.attachmentIds ?? [];
         const taken: MessageBoxFile[] = ids.flatMap(id => {
-          const file = held.get(id);
+          const file = heldOf(form).get(id);
           return file === undefined ? [] : [{ name: file.name, type: file.type, blob: file }];
         });
         await latest.current.onSend(taken);
-        for (const id of ids) held.delete(id);
-        return { ferret: FIRST_MESSAGE, disposition: 'sent' };
+        for (const id of ids) heldOf(form).delete(id);
+        return { ferret: form, disposition: 'sent' };
       },
     }),
-    [],
+    [form],
+  );
+  // A chip a person takes off leaves its bytes too.
+  const keep = useCallback(
+    (ids: readonly string[]): void => {
+      for (const id of [...heldOf(form).keys()]) if (!ids.includes(id)) heldOf(form).delete(id);
+    },
+    [form],
   );
   // A change of the words that did not come from this box (the host emptied or replaced them) goes into it.
   const told = useRef(words);
@@ -131,14 +145,17 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
         attachable: files !== undefined,
         sendsOnlyWithModifier: true,
         allowEmpty: true,
+        roomy: true,
+        onHeld: keep,
         ...(blocked === undefined ? {} : { blocked }),
         ...(files === undefined ? {} : { limits: files }),
         ...(onFiles === undefined ? {} : { onFiles }),
+        ...(sendFromHost === undefined ? {} : { sendFromHost }),
       }}
       disabled={busy === true}
       draftStore={store}
       enterKeyPreference="newline"
-      ferretId={FIRST_MESSAGE}
+      ferretId={form}
       onDraftChange={typed}
       phoneEnterKeyPreference="newline"
       restore={outside.restore}

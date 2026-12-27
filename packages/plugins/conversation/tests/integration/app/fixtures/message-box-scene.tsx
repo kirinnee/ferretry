@@ -20,6 +20,11 @@ import { createRoot } from 'react-dom/client';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+// A look of its own: `&style=paint&palette=watercolour&mode=dark` (the Paint style), as the app sets them on the page.
+for (const key of ['style', 'palette', 'mode'] as const) {
+  const value = params.get(key);
+  if (value !== null) document.documentElement.dataset[key] = value;
+}
 const refuse = params.get('refuse') === '1';
 writeMdComposePref('off');
 
