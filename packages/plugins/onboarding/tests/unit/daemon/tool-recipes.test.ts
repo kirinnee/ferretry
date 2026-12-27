@@ -64,8 +64,10 @@ describe('the script that runs is the text the page shows', () => {
   for (const manager of RUNNABLE) {
     test(`${manager}: the package manager's output goes nowhere, so a closed pipe cannot end an install that outlives Ferretry`, () => {
       const script = scriptFor(manager, [...toolsFor(manager === 'brew' ? 'darwin' : 'linux')]) ?? '';
-      expect(script).toContain('one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then');
-      if (manager === 'apt') expect(script).toContain('$apt update >/dev/null 2>&1');
+      // under the root lock (apt, dnf) the children of the text do not hold the lock's handle (9); brew has no lock
+      const closes = manager === 'brew' ? '' : ' 9>&-';
+      expect(script).toContain(`one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1${closes}; then`);
+      if (manager === 'apt') expect(script).toContain('$apt update >/dev/null 2>&1 9>&-');
     });
   }
   test('a request cannot add to the text: only known ids are used and the same ids give the same text', () => {
