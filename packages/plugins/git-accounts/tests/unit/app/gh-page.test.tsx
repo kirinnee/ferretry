@@ -79,12 +79,17 @@ describe('the page', () => {
     expect(root.textContent).toContain('Making it looser asks for your passkey');
   });
 
-  it('says under the six rows whose gh command is not open yet that On works only through gh api, and under no other', async () => {
+  it('says where On is not open for the gh command (only gh api runs), and where On does nothing at all', async () => {
     const root = await open(world());
     expect(
       [...root.querySelectorAll('[data-gh-not-yet]')].map(each => each.getAttribute('data-gh-not-yet')).sort(),
-    ).toEqual(['gist', 'project', 'release', 'repository', 'variable', 'workflow']);
-    expect(rowOf(root, 'release').textContent).toContain('only its gh api form runs');
+    ).toEqual(['gist', 'project', 'release', 'repository', 'secret', 'variable', 'workflow']);
+    for (const row of ['release', 'workflow', 'variable', 'secret'] as const)
+      expect(rowOf(root, row).textContent).toContain('only its gh api form runs');
+    for (const row of ['repository', 'gist', 'project'] as const) {
+      expect(rowOf(root, row).textContent).toContain('On does nothing here yet.');
+      expect(rowOf(root, row).textContent).not.toContain('gh api form');
+    }
     expect(rowOf(root, 'label').textContent).not.toContain('gh api form');
   });
 
@@ -184,5 +189,27 @@ describe('a file that waits or is broken', () => {
     expect(rowOf(root, 'work').textContent).toContain('Closed');
     // The looks stand as they start and may still be turned Off, never looser.
     expect(wordsOf(root, 'read')).toEqual(['Off', 'On']);
+  });
+});
+
+describe('confirm and discard that did not take', () => {
+  it('says the reason when the daemon answers confirmed: false with one, else that the waiting change is another one now', async () => {
+    for (const [answer, words] of [
+      [{ confirmed: false, reason: 'You cannot allow this here.' }, 'You cannot allow this here.'],
+      [{ confirmed: false }, 'The waiting change is another one now. Look again.'],
+    ] as const) {
+      const setup = world({ waiting: ['"Labels" goes from Off to On for ferrets on GitHub'] });
+      const call = setup.client.call as (route: string, init?: unknown) => Promise<unknown>;
+      const root = await open({
+        client: {
+          call: async (route: string, init?: unknown) =>
+            route === 'POST /v1/config/confirm' ? answer : call(route, init),
+        } as never,
+        calls: setup.calls,
+      });
+      await click(buttonNamed(root, 'Confirm'));
+      await settle();
+      expect(root.querySelector('[data-testid="gh-acts-note"]')?.textContent).toBe(words);
+    }
   });
 });

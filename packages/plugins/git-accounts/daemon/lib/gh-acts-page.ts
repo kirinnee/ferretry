@@ -7,6 +7,7 @@
 import { ApiError, countConfigProblems, type ConfigPort } from '@ferretry/kernel/contract';
 import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
+  type ActSetting,
   type GhActSave,
   type GhActSaveAnswer,
   type GhActsView,
@@ -15,7 +16,6 @@ import {
   type GhRow,
   ghRulesOf,
   GitAccountsConfigFile,
-  settingOf,
   standingOf,
 } from '../../contract/index.ts';
 
@@ -25,13 +25,16 @@ const CHANGED = 'config/git-accounts.yaml changed since it was read; read it aga
 
 /** The page as the file stands now: every row at the word a ferret would meet, never the text of the file. */
 export async function readGhActs(config: GhActsConfig): Promise<GhActsView> {
+  // The etag FIRST: it reads the disk (and loads a file that moved), so the sentences and the rows read after it are the ones that
+  // etag names. Read the other way round, Confirm could carry an old etag-less picture of a change that has grown since.
+  const etag = await config.etag(GitAccountsConfigFile);
   const status = config.fileState(GitAccountsConfigFile);
   const rules = ghRulesOf(config.file(GitAccountsConfigFile)?.acts, { state: status.state, inEffect: status.inEffect });
   const rows = Object.fromEntries(
     (Object.keys(GH_ROWS) as GhRow[]).map(row => [row, standingOf(row, rules)]),
   ) as GhActsView['rows'];
   return {
-    etag: await config.etag(GitAccountsConfigFile),
+    etag,
     rows,
     damaged: rules.damaged,
     problem: status.state === 'invalid',
@@ -52,11 +55,19 @@ export function ghActsSave(config: GhActsConfig): (body: GhActSave) => Promise<G
   };
 }
 
+/** The word the page shows for a row: the very one a ferret meets (while the file is broken, the tighter of its last good version and the start). */
+function shownWord(config: GhActsConfig, row: GhRow): ActSetting {
+  const status = config.fileState(GitAccountsConfigFile);
+  return standingOf(
+    row,
+    ghRulesOf(config.file(GitAccountsConfigFile)?.acts, { state: status.state, inEffect: status.inEffect }),
+  );
+}
+
 async function apply(config: GhActsConfig, body: GhActSave): Promise<GhActSaveAnswer> {
   // The press says what the row stood at when it began; what is in effect now must be that, or nothing is written
   // (a lowering somebody made since would otherwise be put back up).
-  if (settingOf(body.row, config.file(GitAccountsConfigFile)?.acts ?? {}) !== body.from)
-    throw new ApiError(409, CHANGED, 'config_conflict');
+  if (shownWord(config, body.row) !== body.from) throw new ApiError(409, CHANGED, 'config_conflict');
   const outcome = await config.writeAsOwner(
     GitAccountsConfigFile,
     undefined,

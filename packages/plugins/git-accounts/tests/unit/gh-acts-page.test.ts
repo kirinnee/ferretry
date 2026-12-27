@@ -118,6 +118,29 @@ describe('what the page reads', () => {
     expect(view.waiting).toEqual(['"X" goes from Off to On']);
   });
 
+  it('reads the etag FIRST: sentences and rows are the ones that etag names, never old ones beside a new etag', async () => {
+    let moved = false;
+    const config = {
+      etag: async () => {
+        moved = true;
+        return 'e-new';
+      },
+      file: () => ({ acts: {} }),
+      fileState: () =>
+        moved
+          ? {
+              state: 'held',
+              inEffect: true,
+              sentences: ['"Labels" goes from Off to On', '"Release" goes from Ask me to On'],
+            }
+          : { state: 'held', inEffect: true, sentences: ['"Labels" goes from Off to On'] },
+      writeAsOwner: async () => ({ kind: 'written', etag: 'x', loosened: [] }),
+    } as unknown as GhActsConfig;
+    const view = await readGhActs(config);
+    expect(view.etag).toBe('e-new');
+    expect(view.waiting).toEqual(['"Labels" goes from Off to On', '"Release" goes from Ask me to On']);
+  });
+
   it('shows a word the page does not offer, as it stands (a look on Ask me by hand)', async () => {
     expect((await readGhActs(port({ acts: { read: 'ask' } }))).rows.read).toBe('ask');
   });
@@ -149,6 +172,17 @@ describe('what one press sends', () => {
     expect(answer.outcome).toBe('pending');
     expect(answer.rows.release).toBe('ask');
     expect(answer.waiting).toEqual(['"Release" goes from Ask me to On']);
+  });
+
+  it('compares `from` with the word the page SHOWS: a row kept looser than its start in a broken file can be closed', async () => {
+    const sent: Sent[] = [];
+    // release On in the last good version, shown as Ask me (its start) while the file does not check.
+    const config = port({ acts: { release: 'on' }, status: { state: 'invalid', inEffect: true, sentences: [] }, sent });
+    await ghActsSave(config)({ row: 'release', setting: 'off', etag: 'e1', from: 'ask' });
+    expect(sent).toHaveLength(1);
+    await expect(ghActsSave(config)({ row: 'release', setting: 'off', etag: 'e1', from: 'on' })).rejects.toMatchObject({
+      status: 409,
+    });
   });
 
   it('refuses with a 409 and writes nothing when the row is not at the word the press began from', async () => {

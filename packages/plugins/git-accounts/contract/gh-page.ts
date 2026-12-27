@@ -52,15 +52,11 @@ export const SMALL_LINES: Readonly<Partial<Record<GhRow, string>>> = {
  * Rows whose `gh` COMMAND does not run even at On today (their flags are listed nowhere, `gh-flags.ts`): only the `gh api` form runs.
  * The page says so under the row, and drops this line the day the command is opened (piece 3), so it never claims what On cannot do.
  */
-export const ON_NOT_YET: ReadonlySet<GhRow> = new Set([
-  'release',
-  'workflow',
-  'variable',
-  'repository',
-  'gist',
-  'project',
-]);
+export const ON_NOT_YET: ReadonlySet<GhRow> = new Set(['release', 'workflow', 'variable', 'secret']);
 export const ON_NOT_YET_WORDS = 'On is not open for the gh command itself yet: for now only its gh api form runs.';
+/** Rows where On does nothing at all today: a ferret's write must name a repository of its project (`push-check/gh-write.ts`), so not even gh api runs. */
+export const ON_NOTHING: ReadonlySet<GhRow> = new Set(['repository', 'gist', 'project']);
+export const ON_NOTHING_WORDS = 'On does nothing here yet.';
 
 /** The amber sentence under a row, shown only while the row stands at On. */
 export const RISK_WORDS: Readonly<Partial<Record<GhRow, string>>> = {

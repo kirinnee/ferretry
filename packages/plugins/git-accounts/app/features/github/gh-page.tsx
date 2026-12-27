@@ -24,6 +24,8 @@ import {
   isLooser,
   ON_NOT_YET,
   ON_NOT_YET_WORDS,
+  ON_NOTHING,
+  ON_NOTHING_WORDS,
   RISK_WORDS,
   SMALL_LINES,
 } from '../../../contract/index.ts';
@@ -54,7 +56,8 @@ function Row({
   const choices = choicesOf(row);
   const closed = view.damaged && choices.length > 0 && standing === 'off' && GH_ROWS[row].start !== 'off';
   const small = closed ? 'Closed: Ferretry cannot read its GitHub settings file.' : SMALL_LINES[row];
-  const risk = standing === 'on' ? RISK_WORDS[row] : undefined;
+  // Where On does nothing, no amber line says what it would let a ferret do.
+  const risk = standing === 'on' && !ON_NOTHING.has(row) ? RISK_WORDS[row] : undefined;
   // A word the row has but the file did not use (a look set to Ask me by hand) is still drawn, so the page never hides what stands.
   // While the file is broken no LOOSER word is offered: the person fixes the file first.
   const broken = view.damaged || view.problem;
@@ -67,9 +70,9 @@ function Row({
       <div className="min-w-0 flex-1 basis-48">
         <p className="m-0 text-ui text-fg">{GH_ROWS[row].name}</p>
         {small === undefined ? null : <p className="m-0 mt-0.5 text-cell leading-base text-muted">{small}</p>}
-        {ON_NOT_YET.has(row) && !closed ? (
+        {(ON_NOT_YET.has(row) || ON_NOTHING.has(row)) && !closed ? (
           <p className="m-0 mt-0.5 text-cell leading-base text-muted" data-gh-not-yet={row}>
-            {ON_NOT_YET_WORDS}
+            {ON_NOTHING.has(row) ? ON_NOTHING_WORDS : ON_NOT_YET_WORDS}
           </p>
         ) : null}
         {risk === undefined ? null : (
@@ -132,8 +135,16 @@ export function GhPage({ client }: GhPageProps) {
   const confirm = useAction(async () => {
     if (view === undefined) return;
     try {
-      await client.call('POST /v1/config/confirm', { body: { path: GH_ACTS_FILE, etag: view.etag } });
-      setNote(null);
+      const answer = (await client.call('POST /v1/config/confirm', {
+        body: { path: GH_ACTS_FILE, etag: view.etag },
+      })) as {
+        readonly confirmed?: boolean;
+        readonly reason?: string;
+      };
+      // `confirmed: false` is not a yes: say why, or that the waiting change is another one now.
+      setNote(
+        answer.confirmed === true ? null : (answer.reason ?? 'The waiting change is another one now. Look again.'),
+      );
     } catch (cause) {
       setNote(explainFailure(cause));
     }
@@ -142,8 +153,12 @@ export function GhPage({ client }: GhPageProps) {
   const discard = useAction(async () => {
     if (view === undefined) return;
     try {
-      await client.call('POST /v1/config/discard', { body: { path: GH_ACTS_FILE, etag: view.etag } });
-      setNote(null);
+      const answer = (await client.call('POST /v1/config/discard', {
+        body: { path: GH_ACTS_FILE, etag: view.etag },
+      })) as {
+        readonly discarded?: boolean;
+      };
+      setNote(answer.discarded === true ? null : 'The waiting change is another one now. Look again.');
     } catch (cause) {
       setNote(explainFailure(cause));
     }
