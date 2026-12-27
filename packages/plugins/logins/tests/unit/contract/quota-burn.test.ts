@@ -4,7 +4,7 @@
  * Every login name and every number here is invented; each expected sum is worked out by hand in the comment above its rows.
  */
 import { describe, expect, it } from 'bun:test';
-import { burnBars, risesOf, ultrasNeeded } from '../../../contract/quota-burn.ts';
+import { barsOf, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
 
 const HOUR = 3_600_000;
 /** An invented Pacific midnight (the viewer's zone below), 2026-12-10 00:00 PST. */
@@ -56,7 +56,12 @@ describe('risesOf', () => {
   });
 });
 
-describe('burnBars', () => {
+const burnBars = (logins: Parameters<typeof weightedRises>[0], now: number, zone: string) => {
+  const { rises, unknownSize } = weightedRises(logins, now);
+  return { ...barsOf(rises, now, zone), unknownSize };
+};
+
+describe('weightedRises and barsOf', () => {
   // Now is 8:30 AM Pacific on the invented day: the last hour bar is the 8 o'clock hour, the last day bar is today.
   const now = DAY_ONE + 8 * HOUR + 30 * 60_000;
   const login = (id: string, size: number | undefined, samples: ReturnType<typeof hourly>) => ({
