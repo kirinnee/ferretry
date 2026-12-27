@@ -238,7 +238,16 @@ export function SignInPage({
       </p>
     );
 
-  const way = opened?.key === current ? opened?.way : undefined;
+  // Never empty: a row that was opened and left shows its sign-in again (the person's own choice of way, else the row's default way).
+  const defaultWay: Way | undefined =
+    currentRow === undefined || !needsLogin(currentRow)
+      ? undefined
+      : offersSignIn(currentRow)
+        ? 'sign-in'
+        : offersKey(currentRow)
+          ? 'key'
+          : undefined;
+  const way = opened?.key === current ? opened?.way : defaultWay;
   const optionOf = (row: SignInRow): ChoiceListOption => {
     const { state } = row;
     // The detail stays while the row needs a login, so a flow that is under way (its login "checking" for a moment) is never unmounted.
@@ -271,7 +280,11 @@ export function SignInPage({
                 {state.kind === 'missing' ? (
                   flowOf(row, 'sign-in', checkUntilKnown)
                 ) : way === undefined ? null : state.kind === 'machine' ? (
-                  commands[row.key] === undefined ? null : (
+                  commands[row.key] === undefined ? (
+                    <p className="m-0 text-cell text-muted" data-sign-in-reading="">
+                      Looking up how to sign in to {row.label}…
+                    </p>
+                  ) : (
                     <MachineSignIn
                       label={row.label}
                       program={programOf(row.key)}

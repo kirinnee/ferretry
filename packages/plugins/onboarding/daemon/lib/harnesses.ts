@@ -15,6 +15,31 @@ const builtinOf = (key: string): NonNullable<HarnessView['builtin']> => ({
  * plugin appears with no edit. A tool whose own CLI holds the machine's sign-in says so (`signIn: 'machine'`). A key whose facts the registry cannot give is left out (it cannot be named to a person), and
  * Ferrets off is none. A registry with no `harnessInstall` adds neither field.
  */
+/** How long a sign-in look may take before it counts as "cannot say". */
+const LOOK_MS = 1500;
+
+/**
+ * Adds the one optional fact `signedIn` to each tool whose own CLI holds its sign-in and whose harness offers a look. Names no tool; a
+ * slow or failing look is `unknown`. Nothing here carries an account, a path or an address.
+ */
+export async function withSignedIn(
+  views: readonly HarnessView[],
+  ferrets: Pick<FerretsApi, 'harnessRuntime'> | undefined,
+): Promise<readonly HarnessView[]> {
+  if (ferrets === undefined) return views;
+  return Promise.all(
+    views.map(async view => {
+      const look = view.signIn === 'machine' ? ferrets.harnessRuntime?.(view.key)?.signedIn : undefined;
+      if (look === undefined) return view;
+      const seen = await Promise.race([
+        look().catch(() => 'unknown' as const),
+        new Promise<'unknown'>(resolve => setTimeout(() => resolve('unknown'), LOOK_MS)),
+      ]);
+      return { ...view, signedIn: seen };
+    }),
+  );
+}
+
 export function installedHarnesses(
   ferrets: Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessInstall' | 'harnessRuntime'> | undefined,
 ): readonly HarnessView[] {

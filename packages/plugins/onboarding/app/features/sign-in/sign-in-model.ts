@@ -78,7 +78,7 @@ type RowState =
   | { readonly kind: 'ready'; readonly words: string }
   | { readonly kind: 'checking' }
   | { readonly kind: 'needs-sign-in'; readonly words: string }
-  | { readonly kind: 'machine'; readonly words: string }
+  | { readonly kind: 'machine'; readonly words: string; readonly seen?: 'no' }
   | { readonly kind: 'missing'; readonly words: string }
   | { readonly kind: 'fixed'; readonly words: string };
 
@@ -115,10 +115,12 @@ const readyWords = (login: LoginView, label: string): string => {
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
 export function rowOf(
-  tool: Pick<HarnessView, 'key' | 'label' | 'signIn' | 'accepts'>,
+  tool: Pick<HarnessView, 'key' | 'label' | 'signIn' | 'accepts' | 'signedIn'>,
   list: LoginList,
   keys: readonly string[] = [tool.key],
 ): SignInRow {
+  if (tool.signIn === 'machine' && tool.signedIn === 'yes')
+    return { key: tool.key, label: tool.label, state: { kind: 'ready', words: 'Signed in' } };
   if (tool.signIn === 'machine')
     return {
       key: tool.key,
@@ -126,6 +128,7 @@ export function rowOf(
       state: {
         kind: 'machine',
         words: `${tool.label} signs in with its own CLI on this machine. Ferretry stores nothing.`,
+        ...(tool.signedIn === 'no' ? { seen: 'no' as const } : {}),
       },
     };
   const way = loginWayOf({ accepts: tool.accepts }).words;
@@ -247,7 +250,15 @@ export const missingLine = (rows: readonly SignInRow[]): string => {
   const open = rows.filter(
     row => needsLogin(row) && row.notHere !== true && row.state.kind !== 'missing' && row.state.kind !== 'checking',
   );
-  return open.length === 0 ? '' : `${namesOf(open)} can wait.`;
+  // A tool whose sign-in cannot be seen is not "open": it may well be signed in. Only one seen to be signed out can wait.
+  const unseen = open.filter(row => row.state.kind === 'machine' && row.state.seen !== 'no');
+  const waiting = open.filter(row => !unseen.includes(row));
+  return [
+    waiting.length === 0 ? '' : `${namesOf(waiting)} can wait.`,
+    ...unseen.map(row => `Ferretry cannot see whether ${row.label} is signed in.`),
+  ]
+    .filter(line => line !== '')
+    .join(' ');
 };
 
 const namesOf = (held: readonly SignInRow[]): string => {
