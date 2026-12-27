@@ -55,6 +55,12 @@ describe('folder-repos page model', () => {
     expect(planAccount(answer([b, c])).kind).toBe('pick');
     expect(planAccount(answer([repo('d', { accounts: [] })]))).toEqual({ kind: 'connect' });
   });
+  test('every repository "cannot say" (no net, limit, signed out) is NOT "no account can reach it"', () => {
+    const a = repo('a', { accounts: [account('u1', 'unknown', 'limit')] });
+    const b = repo('b', { accounts: [account('u1', 'unknown', 'limit')] });
+    expect(planAccount(answer([a, b]))).toEqual({ kind: 'cannot-say-now', options: [{ id: 'u1', login: 'u1' }] });
+  });
+
   test('not asked or hidden: no account is suggested', () => {
     expect(planAccount(answer([repo('a')]))).toEqual({ kind: 'none-needed' });
     expect(planAccount(answer([repo('a')], { accountsHidden: 'no-right' }))).toEqual({ kind: 'none-needed' });
