@@ -99,6 +99,8 @@ function build() {
     typeResult: 'typed' as TypeResult,
     clearResult: 'moved' as ClearOutcome,
     typeGate: undefined as Promise<void> | undefined,
+    /** The run's own timer (the bounded wait of a stop for a write that has begun) fires at once instead of never. */
+    timerFires: false,
     typeThrows: false,
     scriptedFrom: undefined as number | undefined,
     scriptedCalls: 0,
@@ -121,7 +123,7 @@ function build() {
   const cleared = { count: 0, heldAtClear: undefined as boolean | undefined };
   const kept: unknown[] = [];
   const run = new VaultSignInRun({
-    timers: { after: async () => await new Promise<void>(() => undefined) },
+    timers: { after: async () => (world.timerFires ? undefined : await new Promise<void>(() => undefined)) },
     request: 'req-1' as never,
     page: 'page-1',
     lifetime: 'life-1',
@@ -676,6 +678,26 @@ describe('VaultSignInRun: the end', () => {
         ],
       },
     ]);
+  });
+
+  it('should end the run when the wait for a write that has begun runs out, and answer that write over', async () => {
+    const t = build();
+    t.world.timerFires = true;
+    t.world.facts = page(['password']);
+    let release: () => void = () => undefined;
+    t.world.typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    t.holder.take('password', ORIGIN, SECRET);
+    const pending = t.run.step(stepOf('password'));
+    await flush();
+    // The write does not end in time: the stop goes on without it, the tab opens and the request is settled.
+    await t.run.abort('owner');
+    should(t.settled.at(-1)).eql({ end: { how: 'vault', why: 'owner' }, final: true });
+    should(t.tab.opened).be.aboveOrEqual(1);
+    release();
+
+    should(await pending).equal('over');
   });
 
   it('should put where the sign-in landed into the Save question, beside what was pressed', async () => {
