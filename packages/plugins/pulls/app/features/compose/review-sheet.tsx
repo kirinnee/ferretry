@@ -135,6 +135,30 @@ export function ReviewSheet({
     >
       <section className="grid gap-sm p-panel font-ui" data-review-sheet="">
         <h2 className="m-0 text-ui font-semibold text-fg">Review this pull request</h2>
+        {kept?.unsure === true && phase.status !== 'unknown' && phase.status !== 'posting' && (
+          <div
+            className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
+            data-review-unknown="kept"
+            role="status"
+          >
+            <p className="m-0 flex items-start gap-xs font-semibold">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
+              <span>
+                Not sure this was sent: GitHub did not answer. If your review is not on the pull request, send it again.
+              </span>
+            </p>
+            <span className="flex flex-wrap gap-xs">
+              <Button onClick={kept.onClear} size="sm" type="button">
+                It is not there: send again
+              </Button>
+            </span>
+          </div>
+        )}
+        {kept?.failure !== undefined && phase.status === 'idle' && (
+          <p className="m-0 text-err" data-review-failed="kept" role="alert">
+            {kept.failure}
+          </p>
+        )}
         {held === undefined ? null : (
           <p className="m-0 text-meta text-warn" data-review-held="" role="status">
             {held}
@@ -304,31 +328,7 @@ export function ReviewSheet({
             </span>
           </div>
         )}
-        {kept?.unsure === true && phase.status !== 'unknown' && phase.status !== 'posting' && (
-          <div
-            className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
-            data-review-unknown="kept"
-            role="status"
-          >
-            <p className="m-0 flex items-start gap-xs font-semibold">
-              <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
-              <span>
-                Not sure this was sent: GitHub did not answer. If your review is not on the pull request, send it again.
-              </span>
-            </p>
-            <span className="flex flex-wrap gap-xs">
-              <Button onClick={kept.onClear} size="sm" type="button">
-                It is not there: send again
-              </Button>
-            </span>
-          </div>
-        )}
         <div aria-live="polite" className="min-h-5 text-meta">
-          {kept?.failure !== undefined && phase.status === 'idle' && (
-            <p className="m-0 text-err" data-review-failed="kept" role="alert">
-              {kept.failure}
-            </p>
-          )}
           {phase.status === 'failed' && (
             <p className="m-0 text-err" data-review-failed="" role="alert">
               {phase.message}
