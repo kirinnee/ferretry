@@ -1682,6 +1682,8 @@ button.fy-receipt {
   container-type: inline-size;
   display: flex;
   height: 24px;
+  /* 2px of air between the work line and the box's top edge (Kirin, 10:10 PM: "1 or 2 more px of space there"); nothing else moves. */
+  margin-bottom: 2px;
   min-width: 0;
   overflow: hidden;
   padding: 0 4px;
