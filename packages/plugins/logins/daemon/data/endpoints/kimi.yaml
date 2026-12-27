@@ -1,6 +1,6 @@
 # Kimi (Moonshot AI) for Claude Code (its Anthropic-compatible endpoint) and Codex (its Responses endpoint): one key, both CLIs.
 label: Kimi / Moonshot
-summary: Claude Code and Codex on Kimi models with one Moonshot platform key (platform.kimi.ai; keys from platform.kimi.com are a separate system).
+summary: Claude Code, Codex and OpenCode on Kimi models with one Moonshot platform key (platform.kimi.ai; keys from platform.kimi.com are a separate system).
 group: popular
 docs: https://platform.kimi.ai/docs/guide/claude-code-kimi
 verified: '2026-10-16'
@@ -25,6 +25,11 @@ codex:
     baseUrl: https://api.moonshot.ai/v1
     keyVariable: KIMI_API_KEY
     model: kimi-k3
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    MOONSHOT_API_KEY:
+      secretName: MOONSHOT_API_KEY
 test:
   kind: request
   url: https://api.moonshot.ai/v1/models

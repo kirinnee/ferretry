@@ -1,6 +1,6 @@
 # MiniMax's Token Plan for Claude Code (its Anthropic-compatible endpoint) and Codex (its Responses endpoint): one key, both CLIs.
 label: MiniMax (Token Plan)
-summary: Claude Code and Codex on MiniMax models with one Token Plan subscription key (a pay-as-you-go key is a different key). Codex 0.146.0 or newer is recommended.
+summary: Claude Code, Codex and OpenCode on MiniMax models with one Token Plan subscription key (a pay-as-you-go key is a different key). Codex 0.146.0 or newer is recommended.
 group: popular
 docs: https://platform.minimax.io/docs/api-reference/text-anthropic-api.md
 verified: '2026-10-16'
@@ -23,6 +23,11 @@ codex:
     baseUrl: https://api.minimax.io/v1
     keyVariable: MINIMAX_API_KEY
     model: MiniMax-M3.1-Flash-Preview
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    MINIMAX_API_KEY:
+      secretName: MINIMAX_API_KEY
 test:
   kind: request
   url: https://www.minimax.io/v1/token_plan/remains

@@ -6,6 +6,8 @@ const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
   'azure-openai': 'azure',
   'google-gemini': 'google',
   kimi: 'moonshotai',
+  // Mistral's preset is made for Codex, so its catalog is the Codex one; OpenCode's provider is plain `mistral`.
+  'mistral-codex': 'mistral',
   qwen: 'alibaba',
   'vercel-ai-gateway': 'vercel',
 };
@@ -13,6 +15,9 @@ const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
 /** Endpoint variants are login facts; their shared curated catalog cannot distinguish the plan. */
 const PROVIDER_OF_PRESET: Readonly<Record<string, string>> = {
   'qwen-coding-plan': 'alibaba-coding-plan',
+  // MiniMax's Token Plan key is OpenCode's `minimax-coding-plan` provider (the same MINIMAX_API_KEY also opens the pay-by-use `minimax` one,
+  // which would bill by use): only the plan's own shop is listed and started on.
+  minimax: 'minimax-coding-plan',
   // The GLM Coding Plan key is OpenCode's `zai-coding-plan` provider, not the pay-as-you-go `zai` one.
   'zai-glm': 'zai-coding-plan',
 };
@@ -34,6 +39,7 @@ type ModelHalf = {
  */
 const HOSTED_PROVIDER_KEYS: Readonly<Record<string, readonly string[]>> = {
   'zai-coding-plan': ['ZHIPU_API_KEY'],
+  'minimax-coding-plan': ['MINIMAX_API_KEY'],
   'alibaba-coding-plan': ['ALIBABA_CODING_PLAN_API_KEY'],
   alibaba: ['DASHSCOPE_API_KEY'],
   anthropic: ['ANTHROPIC_API_KEY'],

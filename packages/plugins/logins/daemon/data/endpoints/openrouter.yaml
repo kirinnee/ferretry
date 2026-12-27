@@ -1,6 +1,6 @@
 # OpenRouter for Claude Code (its Anthropic-compatible endpoint) and Codex (its Responses endpoint): one key, both CLIs.
 label: OpenRouter
-summary: Claude Code and Codex through OpenRouter with one key, on Anthropic and OpenAI models or any other it routes to.
+summary: Claude Code, Codex and OpenCode through OpenRouter with one key, on Anthropic and OpenAI models or any other it routes to.
 group: popular
 docs: https://openrouter.ai/docs/guides/guides/claude-code-integration
 verified: '2026-10-16'
@@ -26,6 +26,11 @@ codex:
     baseUrl: https://openrouter.ai/api/v1
     keyVariable: OPENROUTER_API_KEY
     model: ~openai/gpt-sol-latest
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    OPENROUTER_API_KEY:
+      secretName: OPENROUTER_API_KEY
 test:
   kind: request
   url: https://openrouter.ai/api/v1/key
