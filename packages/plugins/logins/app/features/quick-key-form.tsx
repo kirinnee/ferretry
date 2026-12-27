@@ -72,12 +72,12 @@ export function quickKeyFields(preset: ProviderPresetView): QuickFields | undefi
 
 /**
  * What the key field is called: "Paste your OpenAI API key", "Paste your GitHub Copilot token", "Paste your MiniMax key".
- * Brackets are left off (a bracket that says key or token is unwrapped, any other is dropped), and a name that already ends
+ * Brackets are left off (a bracket that ends in key or token is unwrapped, any other is dropped), and a name that already ends
  * in key or token gets no second one.
  */
 export const keyLabel = (maker: string): string => {
   const plain = maker
-    .replace(/\(([^)]*\b(?:key|token)\b[^)]*)\)/giu, '$1')
+    .replace(/\(([^)]*\b(?:key|token))\)/giu, '$1')
     .replace(/\([^)]*\)/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
