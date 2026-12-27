@@ -65,6 +65,7 @@ import { IDLE_DAEMON_BUDGETS } from './lib/performance/budgets.ts';
 import {
   CredentialUsageSource,
   providerQuotaLogins,
+  publicUsageRows,
   ProviderQuotaService,
   renderUsageMetrics,
   type UsageFeedPort,
@@ -409,7 +410,7 @@ export default implementDaemon(manifest, {
       try {
         const accounts = await port.accounts();
         const at = port.snapshotAt();
-        return at === undefined ? undefined : { at, accounts };
+        return at === undefined ? undefined : { at, accounts: publicUsageRows(accounts) };
       } catch {
         return undefined;
       }
