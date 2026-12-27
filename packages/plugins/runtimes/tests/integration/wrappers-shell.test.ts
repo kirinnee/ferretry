@@ -13,7 +13,6 @@ import {
   ALWAYS_ON_SECTIONS,
   AGENT_TOOLS_INSTRUCTION,
   BROWSER_INSTRUCTION,
-  CLAUDE_NO_QUESTIONS_FLAG,
   fixedLayerFor,
   HYPERMEDIA_INSTRUCTION,
   PACK_INSTRUCTION,
@@ -21,9 +20,11 @@ import {
   SUB_FERRET_INSTRUCTION,
   TOOLS_SERVER_INSTRUCTIONS,
 } from '../../daemon/lib/account/fixed-layer.ts';
+
 import type { HarnessKind } from '../../daemon/lib/manifest.ts';
 import { type RuntimeWrapperInput, renderRuntimeWrapperScript, shellQuote } from '../../daemon/lib/wrappers.ts';
 import { REAL_KITS } from '../support/real-kits.ts';
+import { CLAUDE_NO_QUESTIONS_FLAG } from '../support/question-flag.ts';
 
 const ID_ONE = '00000000-0000-4000-8000-000000000001';
 
@@ -57,14 +58,23 @@ const render = (input: RuntimeWrapperInput, options: { readonly secretsFile?: st
   renderRuntimeWrapperScript({ ...input, secretsFile: options.secretsFile });
 
 /** What the wrapper's question line leaves in "$@" for a launch with the given mode, run for real in sh. */
-const argumentsAfterQuestionLine = (wrapper: string, mode: string | undefined, launchArgs: readonly string[]) => {
+const argumentsAfterQuestionLine = (
+  wrapper: string,
+  mode: string | undefined,
+  launchArgs: readonly string[],
+  pack?: string,
+) => {
   const line = wrapper
     .split('\n')
     .map(candidate => candidate.trim())
-    .find(candidate => candidate.startsWith('set -- ') && candidate.includes('"$@"'));
+    .find(
+      candidate =>
+        (candidate.startsWith('set -- ') || candidate.startsWith('if [ "${FY_PACK:-0}" = 1 ]; then set -- ')) &&
+        candidate.includes('"$@"'),
+    );
   if (line === undefined) return undefined;
   const { stdout } = Bun.spawnSync(['sh', '-c', `${line}\nprintf '%s\\n' "$@"`, 'wrapper', ...launchArgs], {
-    env: mode === undefined ? {} : { FY_SESSION_MODE: mode },
+    env: { ...(mode === undefined ? {} : { FY_SESSION_MODE: mode }), ...(pack === undefined ? {} : { FY_PACK: pack }) },
   });
   return stdout.toString().trimEnd().split('\n');
 };
@@ -95,6 +105,22 @@ describe('the question tool, per ferret (O3)', () => {
       CLAUDE_NO_QUESTIONS_FLAG,
       'do the thing',
     ]);
+  });
+
+  it('should refuse the helper tools too only while FY_PACK=1, and leave Pack off exactly as before (owner point 92)', () => {
+    // Arrange
+    const wrapper = render(account({ flags: [CLAUDE_NO_QUESTIONS_FLAG, '--model', 'x'] }));
+
+    // Act + Assert: run for real in sh, the way the wrapper's own line runs
+    should(argumentsAfterQuestionLine(wrapper, 'auto', ['do the thing'], '1')).deepEqual([
+      '--disallowed-tools=AskUserQuestion,Task,Agent,Workflow',
+      'do the thing',
+    ]);
+    for (const pack of ['0', undefined])
+      should(argumentsAfterQuestionLine(wrapper, 'auto', ['do the thing'], pack)).deepEqual([
+        CLAUDE_NO_QUESTIONS_FLAG,
+        'do the thing',
+      ]);
   });
 
   it("should switch Codex's question feature explicitly OFF from the wrapper, whatever the ferret's mode, and never enable it (^A527)", () => {

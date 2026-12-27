@@ -1,8 +1,9 @@
 /**
  * WHAT IS TYPED ON THE NEW FERRET PAGE OUTLIVES A RELOAD (an update loads an open page again by itself). Kept in this
- * browser, apart for each machine: the first message, the name and the folder. Runtime, model, mode and the switches are
- * picked anew, with ONE exception: a start that was sent and not yet confirmed keeps its request id and its exact body, so
- * the same press after a reload is the same request and never starts a second ferret.
+ * browser, apart for each machine: the first message, the name, the folder and what was chosen beside them (runtime, model,
+ * mode, switches, the conversation to continue). The choices come back only over a reload; a page opened anew chooses anew.
+ * A start that was sent and not yet confirmed keeps its request id and its exact body, so the same press after a reload is
+ * the same request and never starts a second ferret.
  *
  * A machine holds a few of these, the newest first: words another page handed over stand in the box INSTEAD of the kept
  * ones and never wipe them, and two tabs each write their own. One goes when its ferret has started, when the person
@@ -35,9 +36,23 @@ const KeptFormSchema = z.object({
   link: z
     .object({ entry: z.string().optional(), agent: z.string().optional(), folder: z.string().optional() })
     .optional(),
-  /** The start that was sent for these words and not confirmed yet, and the conversation it continues. */
-  attempt: z.object({ requestId: z.string().min(1), payload: z.string() }).optional(),
+  /** What was chosen beside the words. */
+  chosen: z
+    .object({
+      runtime: z.string(),
+      model: z.string(),
+      mode: z.enum(['auto', 'interactive']),
+      fast: z.boolean(),
+      remoteControl: z.boolean(),
+      harnessConversation: z.string().optional(),
+      conversationSource: ConversationSourceSchema.optional(),
+      harness: HarnessKeySchema.optional(),
+    })
+    .optional(),
+  /** The conversation picked to continue, as its row said it. */
   picked: KeptPickSchema.optional(),
+  /** The start that was sent for these words and not confirmed yet. */
+  attempt: z.object({ requestId: z.string().min(1), payload: z.string() }).optional(),
 });
 export type KeptForm = z.infer<typeof KeptFormSchema>;
 
