@@ -7,6 +7,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import type { FetchPort, StatePort } from '@ferretry/kernel/contract';
 import type { GitAccount, GitAccountId, GitAccountsFile } from '../../contract/index.ts';
+import { START_RULES } from '../../contract/index.ts';
 import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import { SignedOutNotices } from '../../daemon/features/signed-out/notices.ts';
 import { AccountBook } from '../../daemon/lib/accounts.ts';

@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+
+import { START_RULES } from '../../contract/index.ts';
 import {
   fillPlaceholders,
   isFollowing,

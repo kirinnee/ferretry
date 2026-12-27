@@ -75,8 +75,8 @@ describe('a change that loosens is judged on the value in effect', () => {
     expect(gitAccountsLoosens(undefined, config({ release: 'on' }))).toHaveLength(1);
     expect(gitAccountsLoosens(undefined, config({ release: 'ask' }))).toEqual([]);
     expect(gitAccountsLoosens(undefined, config({ release: 'off' }))).toEqual([]);
-    // Naming a row at its start value says nothing new.
-    expect(gitAccountsLoosens(config({ release: 'off' }), config({ release: 'ask' }))).toHaveLength(0);
+    // Off to Ask me is a step towards On, so it is held; naming a row at its start value over no file says nothing new.
+    expect(gitAccountsLoosens(config({ release: 'off' }), config({ release: 'ask' }))).toHaveLength(1);
   });
 });
 

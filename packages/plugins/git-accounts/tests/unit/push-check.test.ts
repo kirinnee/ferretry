@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
+import { START_RULES } from '../../contract/index.ts';
 import { remoteRepository } from '../../contract/repository.ts';
 import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
 import { gitSshRoutes } from '../../daemon/features/push-check/routes.ts';
