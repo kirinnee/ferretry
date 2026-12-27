@@ -59,6 +59,12 @@ test('an agenda item on a topic names its task in its links, and one read gives 
   expect(await of(id)).toEqual([`${id}:F5001:owner`]);
 });
 
+test('an ask ABOUT a task (the old way) gives its pair too, once, with the same mark', async () => {
+  const id = await ask([]);
+  await change("UPDATE asks SET about_kind = 'task', about_ref = 'F5701' WHERE id = ?", id);
+  expect(await of(id)).toEqual([`${id}:F5701:owner`]);
+});
+
 test('one question that names three tasks is three pairs, and each task once', async () => {
   const id = await ask(['F5101', 'F5102', 'F5103', 'F5101']);
   expect((await of(id)).sort()).toEqual([`${id}:F5101:owner`, `${id}:F5102:owner`, `${id}:F5103:owner`]);
@@ -114,7 +120,9 @@ test('walks in pages with no silent limit: more than one page gives every pair o
 });
 
 test('reads by its index and looks into one document a row: no scan of asks or ask_objects', async () => {
-  const read = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201]);
+  const read = await rig
+    .db()
+    .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201, 0, '', 201, 201]);
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
   const scans = read.value.map(row => row.detail).filter(line => /^SCAN /u.test(line));
   expect(scans.filter(line => !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN asks USING INDEX/u.test(line))).toEqual(

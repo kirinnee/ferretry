@@ -144,7 +144,7 @@ export class FindReader {
     const size = Math.max(1, Math.min(limit, OPEN_TASK_LINKS_PAGE));
     const read = await store.rows<OpenTaskLinkRow>({
       sql: OPEN_TASK_LINKS_SQL,
-      params: [after?.id ?? 0, after?.task ?? '', size + 1],
+      params: [after?.id ?? 0, after?.task ?? '', size + 1, after?.id ?? 0, after?.task ?? '', size + 1, size + 1],
     });
     const now = clock.now();
     const rows = read.slice(0, size).map(row => ({
