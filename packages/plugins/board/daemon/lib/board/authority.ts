@@ -39,6 +39,7 @@ export type BoardStanding = 'owner-human' | 'owner' | 'ancestor' | 'assignee-lea
 /** Everything a caller can ask of a task, as authority sees it. */
 export type BoardOperation =
   | 'move'
+  | 'correct'
   | 'focus'
   | 'block'
   | 'unblock'
@@ -73,6 +74,8 @@ const HUMAN: readonly BoardStanding[] = ['owner-human'];
  */
 export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly BoardStanding[]>> = {
   move: WORKERS,
+  // Where a task really stands (`fy task stage`): also a lead whose helper holds it. Its plan, its yes, its triage and its drop are asked for as ever.
+  correct: [...WORKERS, 'assignee-lead'],
   focus: WORKERS,
   // The daemon keeps the waits a spec stands for (a stacked task's `stack-after`, `work/stack-keeper.ts`): it blocks, frees and depends, never undepends.
   block: [...WORKERS, 'daemon'],
@@ -181,6 +184,7 @@ const STANDING_WORDS: Readonly<Record<BoardStanding, string>> = {
 
 const OPERATION_WORDS: Readonly<Record<BoardOperation, string>> = {
   move: 'move',
+  correct: 'move',
   focus: 'focus on',
   block: 'block',
   unblock: 'unblock',

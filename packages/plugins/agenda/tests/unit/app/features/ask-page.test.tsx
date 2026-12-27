@@ -16,8 +16,10 @@ import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

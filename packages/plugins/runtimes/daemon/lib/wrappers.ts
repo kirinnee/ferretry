@@ -22,7 +22,6 @@
 import { type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
 import {
   binaryName,
-  CLAUDE_NO_QUESTIONS_FLAG,
   BROWSER_INSTRUCTION,
   BROWSER_STEALTH_ENV,
   FERRET_SECTIONS,
@@ -373,11 +372,13 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
   const harness = input.harnessCommand === undefined ? binaryOf(input.harness, kit) : shellPath(input.harnessCommand);
   const defaults = defaultModelArgs(input.harness, input.defaultModel, kit);
   // What the wrapper supplies itself (the question tool's flag), so the exec line does not repeat the fixed layer's copy.
-  // A harness's plugin names its own; one that names none drops the question tool's flag, since a Codex settings component may carry it.
-  const supplied = wrapperOf(input.harness, kit).suppliedArguments ?? [CLAUDE_NO_QUESTIONS_FLAG];
+  // A harness's plugin names its own; one that names none drops every Claude-only disallowed-tools flag, since a Codex settings component may carry it.
+  const named = wrapperOf(input.harness, kit).suppliedArguments;
+  const isSupplied = (arg: string): boolean =>
+    named === undefined ? arg.startsWith('--disallowed-tools=') : named.includes(arg);
   const execLine = (launchArguments: readonly string[], withSections: boolean): string => {
     const args = [...defaults, ...launchArguments]
-      .filter(arg => !supplied.includes(arg))
+      .filter(arg => !isSupplied(arg))
       .map(arg => (withSections ? instructionArgument(input.harness, arg, kit) : undefined) ?? shellQuote(arg))
       .join(' ');
     return `exec ${harness}${args === '' ? '' : ` ${args}`} "$@"`;
