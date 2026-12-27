@@ -246,10 +246,10 @@ export function ageWords(now: number, instant: string): string {
   const at = Date.parse(instant);
   if (Number.isNaN(at)) return instant;
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
+  return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
 /** Whole minutes a running workflow has been going (at least 1), the longest of those still going in `workflows`. */
