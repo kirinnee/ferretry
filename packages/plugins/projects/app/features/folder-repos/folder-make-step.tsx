@@ -6,7 +6,7 @@
  * only the link again.
  */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { FolderReposAnswer, ProjectId } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
@@ -101,22 +101,41 @@ export function FolderMakeStep({
   };
 
   const ready = answer !== undefined && existing === undefined && !busy;
+  const home = (path: string): string => path.replace(/^\/(?:home|Users)\/[^/]+/u, '~');
+  const noRepo = found.length === 0;
+  const shownRepos = answer?.repos ?? [];
+  const accountChoices =
+    plan?.kind === 'one'
+      ? all
+      : plan !== undefined && 'options' in plan && plan.options.length > 0
+        ? plan.options
+        : all;
+  const askingWhich = plan?.kind === 'cannot-say-now' && who === undefined;
+
+  if (linkFailed)
+    return (
+      <StepPageFrame
+        title="The project is made"
+        progress={progress}
+        next={{ label: 'Try again', disabled: !ready && busy, onClick: press }}
+      >
+        <div className="grid max-w-[660px] gap-md" data-create-step="make" data-link-failed="">
+          <p className="m-0 text-ui text-danger" role="alert">
+            {who === undefined ? 'The account' : `@${who}`} could not be linked: {linkProblem}
+          </p>
+          <button type="button" className={QUIET_ACT} disabled={busy} onClick={onSkipLink}>
+            Go on without
+          </button>
+        </div>
+      </StepPageFrame>
+    );
 
   return (
     <StepPageFrame
       title="Make this folder a project?"
-      line="Next: ferrets can start here."
       progress={progress}
-      {...(linkFailed || busy ? {} : { back: { onClick: onBack } })}
-      next={{
-        label: linkFailed
-          ? account === undefined
-            ? 'Go on without an account'
-            : 'Try linking again'
-          : 'Make it a project',
-        disabled: !ready,
-        onClick: press,
-      }}
+      {...(busy ? {} : { back: { onClick: onBack } })}
+      next={{ label: 'Make it a project', disabled: !ready, onClick: press }}
     >
       <div className="grid max-w-[660px] gap-md" data-create-step="make">
         {read.kind === 'reading' && (
@@ -127,11 +146,7 @@ export function FolderMakeStep({
         {read.kind === 'failed' && (
           <div className="grid gap-xs" data-folder-repos="failed">
             <p className="m-0 text-ui text-muted">Could not look in this folder: {read.problem}</p>
-            <button
-              type="button"
-              className="kt-btn kt-btn--sm justify-self-start"
-              onClick={() => setTick(t => ({ ...t, again: t.again + 1 }))}
-            >
+            <button type="button" className={QUIET_ACT} onClick={() => setTick(t => ({ ...t, again: t.again + 1 }))}>
               Try again
             </button>
           </div>
@@ -145,141 +160,227 @@ export function FolderMakeStep({
                 : 'This folder is inside the project'}{' '}
               <strong>{existing.name}</strong>.
             </p>
-            <button
-              type="button"
-              className="kt-btn min-h-control justify-self-start"
-              onClick={() => onOpenProject(existing.id as ProjectId)}
-            >
+            <button type="button" className={QUIET_ACT} onClick={() => onOpenProject(existing.id as ProjectId)}>
               Open {existing.name}
             </button>
           </div>
         )}
 
         {answer !== undefined && existing === undefined && (
-          <section
-            className="grid gap-sm rounded-lg border border-line p-md"
-            data-folder-repos="found"
-            aria-label="This folder"
-          >
-            <div className="grid gap-0.5">
-              <span className="text-meta text-muted">Folder</span>
-              <span className="mono break-all text-ui">{answer.folder}</span>
-            </div>
-            {found.length === 0 ? (
-              <p className="m-0 text-ui text-muted" data-folder-repos="none-found">
-                No git repository was found in this folder. It can still be a project; you can add a repository later.
-              </p>
-            ) : (
-              <ul className="m-0 grid list-none gap-xs p-0">
-                {answer.repos.map(repo => {
-                  const elsewhere = repo.project;
-                  return (
-                    <li key={repo.path} className="grid gap-0.5" data-folder-repo={repo.path}>
-                      <span className="text-meta text-muted">
-                        {repo.provider === 'github' ? 'On GitHub, found by itself' : 'Repository'}
-                      </span>
-                      <span className="mono break-all text-ui">{repo.remote ?? repo.name}</span>
-                      <span className="text-meta text-muted">
-                        {plan?.kind === 'cannot-say-now' ? '' : rowLine(rowState(repo, answer.accountsHidden))}
-                      </span>
-                      {elsewhere !== undefined && (
+          <>
+            <ul className="kt-groupcard m-0 list-none p-0" data-folder-repos="found" aria-label="This folder">
+              <CardRow sign={<FolderSign />} title={home(answer.folder)} quiet="on this computer" first />
+              {noRepo && (
+                <CardRow
+                  sign={<BranchSign />}
+                  title="No repository yet"
+                  quiet="It can still be a project; you can add a repository later."
+                  data-folder-repos="none-found"
+                />
+              )}
+              {shownRepos.map(repo => {
+                const elsewhere = repo.project;
+                const state = plan?.kind === 'cannot-say-now' ? undefined : rowState(repo, answer.accountsHidden);
+                const special =
+                  elsewhere !== undefined
+                    ? `already in ${elsewhere.name}`
+                    : state?.kind === 'hidden' ||
+                        state?.kind === 'none' ||
+                        state?.kind === 'cannot-say' ||
+                        state?.kind === 'read-only'
+                      ? rowLine(state)
+                      : repo.provider === 'github'
+                        ? shownRepos.length === 1
+                          ? 'on GitHub, found by itself'
+                          : 'on GitHub'
+                        : 'not on GitHub';
+                return (
+                  <CardRow
+                    key={repo.path}
+                    sign={<BranchSign />}
+                    title={repo.remote === undefined ? repo.name : repo.remote.replace(/^[^/]+\//u, '')}
+                    quiet={special}
+                    data-folder-repo={repo.path}
+                    act={
+                      elsewhere === undefined ? undefined : (
                         <button
                           type="button"
-                          className="kt-btn kt-btn--sm justify-self-start"
+                          className={QUIET_ACT}
                           onClick={() => onOpenProject(elsewhere.id as ProjectId)}
                         >
-                          Open {elsewhere.name}
+                          Open
                         </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                      )
+                    }
+                  />
+                );
+              })}
+              {answer.accountsHidden === 'step-up' && (
+                <CardRow
+                  sign={<LetterSign letter="?" />}
+                  title="Your GitHub accounts"
+                  quiet="Unlock this device to see which can reach it."
+                  act={
+                    <button
+                      type="button"
+                      className={QUIET_ACT}
+                      onClick={() => setTick(t => ({ again: t.again + 1, pressed: true }))}
+                    >
+                      Unlock
+                    </button>
+                  }
+                />
+              )}
+              {plan?.kind === 'connect' && (
+                <CardRow
+                  sign={<LetterSign letter="?" />}
+                  title="No connected account can reach it"
+                  quiet="Make the project now and connect one next."
+                  data-folder-account="connect"
+                />
+              )}
+              {(plan?.kind === 'one' || plan?.kind === 'pick' || plan?.kind === 'cannot-say-now') && (
+                <>
+                  {who !== undefined ? (
+                    <CardRow
+                      sign={<LetterSign letter={who.charAt(0).toUpperCase()} />}
+                      title={`@${who}`}
+                      quiet={pushes ? 'your ferrets push with it' : 'can only read here, ferrets cannot push with it'}
+                      data-folder-account={account ?? 'none'}
+                      act={
+                        plan.kind === 'one' && (
+                          <button type="button" className={QUIET_ACT} onClick={() => setChanging(open => !open)}>
+                            Change
+                          </button>
+                        )
+                      }
+                    />
+                  ) : plan.kind === 'cannot-say-now' ? (
+                    <CardRow
+                      sign={<LetterSign letter="?" />}
+                      title="Which account can push here?"
+                      quiet="GitHub did not answer."
+                      data-folder-account="cannot-say-now"
+                      act={
+                        <button
+                          type="button"
+                          className={QUIET_ACT}
+                          onClick={() => setTick(t => ({ ...t, again: t.again + 1 }))}
+                        >
+                          Try again
+                        </button>
+                      }
+                    />
+                  ) : (
+                    <CardRow
+                      sign={<LetterSign letter="?" />}
+                      title="Which account?"
+                      quiet="No one account can push to all of them."
+                      data-folder-account="pick"
+                    />
+                  )}
+                  {(changing || plan.kind === 'pick' || (askingWhich && accountChoices.length > 0)) &&
+                    accountChoices.length > 0 && (
+                      <li className="px-panel py-2" style={ROW_LINE}>
+                        <select
+                          className="kt-input min-h-[44px] max-w-xs"
+                          aria-label="Account for this project"
+                          value={account ?? NONE}
+                          onChange={event => setChosen(event.target.value)}
+                        >
+                          <option value={NONE}>Go on without an account</option>
+                          {accountChoices.map(option => (
+                            <option key={option.id} value={option.id}>
+                              @{option.login}
+                            </option>
+                          ))}
+                        </select>
+                      </li>
+                    )}
+                </>
+              )}
+            </ul>
+            {who !== undefined && (
+              <p className="m-0 px-1 text-meta text-muted" data-folder-key="">
+                This adds a key to @{who} at GitHub, used by all ferrets of this project.
+              </p>
             )}
             {answer.truncated && (
-              <p className="m-0 text-meta text-faint">
+              <p className="m-0 px-1 text-meta text-faint">
                 Ferretry did not see the whole folder, so there may be more repositories.
               </p>
             )}
-
-            {answer.accountsHidden === 'step-up' && (
-              <button
-                type="button"
-                className="kt-btn kt-btn--sm justify-self-start"
-                onClick={() => setTick(t => ({ again: t.again + 1, pressed: true }))}
-              >
-                Unlock to see your GitHub accounts
-              </button>
-            )}
-
-            {plan?.kind === 'cannot-say-now' && (
-              <div className="grid gap-xs" data-folder-account="cannot-say-now">
-                <p className="m-0 text-meta text-muted">Ferretry cannot say now which account can reach it.</p>
-                <button
-                  type="button"
-                  className="kt-btn kt-btn--sm justify-self-start"
-                  onClick={() => setTick(t => ({ ...t, again: t.again + 1 }))}
-                >
-                  Try again
-                </button>
-              </div>
-            )}
-            {plan?.kind === 'connect' && (
-              <p className="m-0 text-meta text-muted" data-folder-account="connect">
-                No connected account can reach it. Make the project now and connect one next.
-              </p>
-            )}
-
-            {(plan?.kind === 'one' || plan?.kind === 'pick' || plan?.kind === 'cannot-say-now') && (
-              <div className="grid gap-xs" data-folder-account={account ?? 'none'}>
-                {who !== undefined ? (
-                  <p className="m-0 text-ui">
-                    {pushes ? 'Your ferrets push with ' : 'This account can only read here: ferrets cannot push with '}
-                    <strong>@{who}</strong>.{' '}
-                    {plan.kind === 'one' && (
-                      <button type="button" className="kt-btn kt-btn--sm" onClick={() => setChanging(open => !open)}>
-                        Change
-                      </button>
-                    )}
-                  </p>
-                ) : (
-                  <p className="m-0 text-ui text-muted">
-                    {plan.kind === 'pick'
-                      ? 'No one account can push to all of them: pick one, or go on without.'
-                      : 'No account is linked yet.'}
-                  </p>
-                )}
-                {(changing || plan.kind !== 'one') && (
-                  <select
-                    className="kt-input min-h-control max-w-xs"
-                    aria-label="Account for this project"
-                    value={account ?? NONE}
-                    onChange={event => setChosen(event.target.value)}
-                  >
-                    <option value={NONE}>No account for now</option>
-                    {(plan.kind === 'one' ? all : plan.options.length > 0 ? plan.options : all).map(option => (
-                      <option key={option.id} value={option.id}>
-                        @{option.login}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {who !== undefined && (
-                  <p className="m-0 text-meta text-muted" data-folder-key="">
-                    This adds a key to @{who} at GitHub, used by all ferrets of this project.
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {linkFailed && (
-          <p className="m-0 text-meta text-danger" role="alert">
-            The project was made, but linking {who === undefined ? 'the account' : `@${who}`} failed: {linkProblem}
-          </p>
+          </>
         )}
       </div>
     </StepPageFrame>
   );
+}
+
+const ROW_LINE = { borderTop: 'var(--divider-width, 1px) solid var(--border)' } as const;
+/** "Change", "Open", "Try again": plain words in the accent colour, 44 px high to press, no box. */
+const QUIET_ACT = 'min-h-[44px] cursor-pointer border-0 bg-transparent px-1 text-ui text-accent disabled:opacity-50';
+
+function CardRow({
+  sign,
+  title,
+  quiet,
+  act,
+  first,
+  ...rest
+}: {
+  readonly sign: ReactNode;
+  readonly title: string;
+  readonly quiet: string;
+  readonly act?: ReactNode;
+  readonly first?: boolean;
+  readonly [data: `data-${string}`]: string | undefined;
+}) {
+  return (
+    <li
+      className="flex min-h-[52px] items-center gap-3 px-panel py-2"
+      style={first === true ? undefined : ROW_LINE}
+      {...rest}
+    >
+      <span className="flex size-5 shrink-0 items-center justify-center text-muted" aria-hidden="true">
+        {sign}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="break-all text-ui font-semibold text-fg">{title}</span>
+        <span className="text-meta leading-tight text-muted">{quiet}</span>
+      </span>
+      {act}
+    </li>
+  );
+}
+
+const svgProps = {
+  width: 20,
+  height: 20,
+  viewBox: '0 0 20 20',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.5,
+} as const;
+function FolderSign() {
+  return (
+    <svg {...svgProps}>
+      <title>Folder</title>
+      <path d="M2.5 5.5h5l1.5 2h8.5v8h-15z" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function BranchSign() {
+  return (
+    <svg {...svgProps}>
+      <title>Repository</title>
+      <circle cx="6" cy="4.5" r="1.8" />
+      <circle cx="6" cy="15.5" r="1.8" />
+      <circle cx="14" cy="8" r="1.8" />
+      <path d="M6 6.3v7.4M14 9.8c0 3-8 1.5-8 4" />
+    </svg>
+  );
+}
+function LetterSign({ letter }: { readonly letter: string }) {
+  return <span className="text-meta font-semibold">{letter}</span>;
 }

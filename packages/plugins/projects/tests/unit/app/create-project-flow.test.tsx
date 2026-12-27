@@ -626,21 +626,12 @@ describe('"Make this folder a project?" and the account on the way', () => {
     const mounted = await mount(page(client));
     await toMake(mounted);
     await press(button(mounted, 'Make it a project'));
-    await settled(mounted, c => (c.textContent ?? '').includes('linking @hubot failed'), 'the failed link');
-    expect(button(mounted, 'Try linking again')).toBeDefined();
+    await settled(mounted, c => (c.textContent ?? '').includes('@hubot could not be linked'), 'the failed link');
+    expect(button(mounted, 'Try again')).toBeDefined();
     expect(
       [...mounted.container.querySelectorAll('button')].some(node => (node.textContent ?? '').trim() === 'Back'),
     ).toBe(false);
-    await press(button(mounted, 'Change'));
-    const select = must(
-      mounted.container.querySelector<HTMLSelectElement>('select[aria-label="Account for this project"]'),
-      'the account list',
-    );
-    await interact(async () => {
-      select.value = '';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await press(button(mounted, 'Go on without an account'));
+    await press(button(mounted, 'Go on without'));
     await step(mounted, 'repos');
     expect(registers(calls)).toBe(1);
   });
@@ -661,11 +652,11 @@ describe('"Make this folder a project?" and the account on the way', () => {
     await press(button(mounted, 'Make it a project'));
     await step(mounted, 'name');
     await press(button(mounted, 'Create project'));
-    await settled(mounted, c => (c.textContent ?? '').includes('linking @hubot failed'), 'the failed link');
+    await settled(mounted, c => (c.textContent ?? '').includes('@hubot could not be linked'), 'the failed link');
     // The make page again: not "already the project", the same account, the folder was read once.
     expect(mounted.container.textContent).not.toContain('already the project');
     expect(calls.filter(call => call.route === FOLDER_REPOS)).toHaveLength(1);
-    await press(button(mounted, 'Try linking again'));
+    await press(button(mounted, 'Try again'));
     await step(mounted, 'repos');
     expect(calls.filter(call => call.route === SET_ACCOUNTS).map(call => call.body)).toEqual([
       { accounts: ['github-2'] },
