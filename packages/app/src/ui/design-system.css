@@ -2451,22 +2451,6 @@ a.kt-btn {
      pays max(this, the inset) — see THE BOTTOM INSET in the MOBILE / TOUCH section. */
   --own-pad-bottom: 0.5rem;
 }
-/* T2, the empty room: a plugin whose panel has nothing to say for this ferret (Agenda with nothing open, Pulls without a PR) leaves an EMPTY panel
-   box in the slot above the box, and the slot's flex gap (8px) is paid once per box, so the foot grew by dead air (measured at 1440 x 900:
-   40 of the 84 px above the box). An empty panel takes no place. The same rule stands in ferret-list.css for .fy-sbar__marks. */
-.fy-chat-input .fy-slot > .fy-panel:empty {
-  display: none;
-}
-/* A panel that draws only its zero-size anchor (the agenda number lives in the row under the box and is placed there by a portal) is as
-   empty as one with nothing in it. */
-.fy-slot > .fy-panel:has(> [data-dock-anchor]:only-child) {
-  display: none;
-}
-/* Voice's `auto-read` is never :empty: it holds a line for the screen reader only (`role=status`, `.sr-only`) that must live on, so it is
-   taken out of the flow instead of hidden: no gap, no height, still read. A reading in progress puts a real child there and it stands again. */
-.fy-chat-input .fy-slot > .fy-panel:has(> .sr-only:only-child) {
-  position: absolute;
-}
 .fy-chat-input__column {
   width: 100%;
   min-width: 0;
