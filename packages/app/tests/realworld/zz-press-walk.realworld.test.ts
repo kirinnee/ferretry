@@ -66,7 +66,7 @@ const makeTask = async (title: string): Promise<string> => {
   if (made.code !== 0) say('TASK NEW RED', made.err);
   return (JSON.parse(made.out) as { task: { id: string } }).task.id;
 };
-const raiseBuild = async (title: string, detail: string): Promise<string> => {
+const raiseBuild = async (title: string, detail: string, task?: string): Promise<string> => {
   const file = join(world.daemon.home, `../item-${title.replace(/\W/gu, '-')}.yaml`);
   await writeFile(
     file,
@@ -85,6 +85,7 @@ const raiseBuild = async (title: string, detail: string): Promise<string> => {
       recommended: 'Build it',
       why: 'It is small.',
       after: 'Build it: I change it. No: nothing changes.',
+      ...(task === undefined ? {} : { links: { tasks: [task], artifacts: [] } }),
     }),
   );
   const added = await fy('ferret', 'agenda', 'add', '--file', file);
@@ -109,7 +110,7 @@ const buttons = async (): Promise<string[]> =>
 const screenSays = async (): Promise<string> => (await page.locator('[data-ask-page]').first().innerText().catch(() => 'no item page')).slice(0, 900);
 const BOX = '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]';
 const plan = (decisions: string): string =>
-  ['Goal', 'Done when', 'Built check', 'Decisions', 'Approach', 'Risk', 'Fits with the open work']
+  ['Goal', 'Done when', 'Not doing', 'Built check', 'Decisions', 'Approach', 'Risk', 'Fits with the open work']
     .map(n => `## ${n}\n\n${n === 'Done when' ? '- G1: the clock shows big numbers' : n === 'Built check' ? '- run: bun test (proves G1)' : n === 'Decisions' ? decisions : n === 'Fits with the open work' ? 'nothing fits: a clock of its own' : 'The clock shows big numbers.'}\n`)
     .join('\n');
 const writePlan = async (task: string, decisions: string) => {
@@ -151,7 +152,7 @@ afterAll(async () => {
 const WORDS = 'and please make the numbers blue';
 test('1: Build it with words in the box', async () => {
   const task = await makeTask('Big clock numbers');
-  const id = await raiseBuild('Big clock numbers', 'The clock shows big numbers. The place of the clock stays as it is.');
+  const id = await raiseBuild('Big clock numbers', 'The clock shows big numbers. The place of the clock stays as it is.', task);
   await open('Big clock numbers');
   const before = (await handed()).length;
   say('1 buttons', await buttons());
@@ -160,11 +161,13 @@ test('1: Build it with words in the box', async () => {
   await sleep(400);
   await page.locator('[data-ask-page] [data-answer]', { hasText: 'Build it' }).first().click();
   await sleep(5_000);
-  say('1 screen after the press', await screenSays());
+  say('1 page after the press', (await page.locator('body').innerText()).slice(0, 500));
+  say('1 the messages as the daemon sent them', (await fy('owner', 'queue', TALK_FERRET, '--json')).out);
   const got = (await handed()).slice(before);
   say('1 messages the ferret got', got.length);
   for (const line of got) say('1 ferret was handed', await whole(line));
-  say('1 item as the ferret reads it', (await fy('ferret', 'agenda', 'show', id)).out);
+  const read = await fy('ferret', 'agenda', 'show', id);
+  say('1 item as the ferret reads it', read.out + read.err);
   const t = await triage(task, 'small');
   say(`1 triage small rc ${t.code}`, t.err || t.out);
   say('1 stage spec', (await fy('ferret', 'task', 'stage', task, 'spec', '--reason', 'triaged')).err);
@@ -178,7 +181,7 @@ test('1: Build it with words in the box', async () => {
 
 test('2: Build it without words, pressed twice', async () => {
   const task = await makeTask('Round map corners');
-  const id = await raiseBuild('Round map corners', 'The garden map gets round corners. Its size stays as it is.');
+  const id = await raiseBuild('Round map corners', 'The garden map gets round corners. Its size stays as it is.', task);
   await open('Round map corners');
   const before = (await handed()).length;
   // Two real presses as fast as a finger can: the second lands wherever the first left it.
@@ -188,7 +191,7 @@ test('2: Build it without words, pressed twice', async () => {
   await page.touchscreen.tap(...at);
   await page.touchscreen.tap(...at);
   await sleep(5_000);
-  say('2 screen after two presses', await screenSays());
+  say('2 page after two presses', (await page.locator('body').innerText()).slice(0, 400));
   say('2 buttons left', await buttons());
   // And once more after a fresh load of the item.
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${id}`);
@@ -215,7 +218,7 @@ test('2: Build it without words, pressed twice', async () => {
 
 test('3: a task called tiny, with words that delete', async () => {
   const task = await makeTask('Green clock hands');
-  await raiseBuild('Green clock hands', 'The hands of the hall clock are green. Its face stays as it is.');
+  await raiseBuild('Green clock hands', 'The hands of the hall clock are green. Its face stays as it is.', task);
   await open('Green clock hands');
   await page.locator(BOX).first().click();
   await page.keyboard.type('and delete the old accounts');
@@ -225,4 +228,15 @@ test('3: a task called tiny, with words that delete', async () => {
   const t = await triage(task, 'tiny');
   say(`3 triage tiny rc ${t.code}`, t.err + t.out);
   say('3 task then', await facts(task));
+  // The same words, but the item names no task while others of this ferret are open.
+  const unnamed = await makeTask('Yellow garden gate');
+  await raiseBuild('Yellow gate paint', 'The garden gate is yellow. Its lock stays as it is.');
+  await open('Yellow gate paint');
+  await page.locator(BOX).first().click();
+  await page.keyboard.type('and delete the old accounts');
+  await sleep(400);
+  await page.locator('[data-ask-page] [data-answer]', { hasText: 'Build it' }).first().click();
+  await sleep(4_000);
+  const u = await triage(unnamed, 'tiny');
+  say(`3b item names NO task, others open: triage tiny rc ${u.code}`, u.err + u.out);
 });
