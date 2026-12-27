@@ -57,6 +57,28 @@ beforeAll(async () => {
   process.env.RIG_PORT = String(probe.port);
   await probe.stop(true);
   world = await startWorld({ seed: 7, board: false, daemonBinary: process.env.PRESS_DAEMON ?? '' });
+  ({ page } = await world.phone());
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message.slice(0, 200)));
+  page.on('console', line => (line.type() === 'error' || line.type() === 'warning' ? errors.push(line.text().slice(0, 200)) : undefined));
+  const target = await world.pairTarget();
+  const clean = (text: string): string => text.replaceAll(target.code, '[code]').replaceAll(target.fragment, '[link]').replace(/\s+/gu, ' ').slice(0, 700);
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await page.waitForTimeout(1500);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  for (const wait of [1000, 4000, 10_000, 20_000]) {
+    await page.waitForTimeout(wait);
+    const path = new URL(page.url()).pathname.replace(/\/d\/[^/]+/u, '/d/…');
+    say(`0 pairing, +${String(wait)} ms at ${path}: ${clean(await page.locator('body').innerText())}`);
+    const later = page.getByRole('button', { name: 'Not now' }).first();
+    if (await later.isVisible()) await later.click({ timeout: 10_000 }).catch((error: Error) => say(`not now: ${error.message.split('\n')[0] ?? ''}`));
+    if (path !== '/pair') break;
+  }
+  say(`0 errors of the page: ${clean(JSON.stringify(errors.slice(0, 8)))}`);
+  if (new URL(page.url()).pathname === '/pair') throw new Error('never paired');
   const home = world.daemon.home;
   parent = dirname(home);
   copy = n => join(parent, `${basename(home)}-before-${day(n)}`);
@@ -78,19 +100,6 @@ beforeAll(async () => {
   await writeFile(join(copy(1), 'locked', 'go.mod'), 'x');
   await chmod(join(copy(1), 'locked'), 0o500);
   sums = Object.fromEntries(await Promise.all([2, 4, 5, 6].map(async n => [n, await sumOf(copy(n))])));
-  ({ page } = await world.phone());
-  const target = await world.pairTarget();
-  await page.goto(target.url);
-  await page.evaluate(fragment => {
-    window.location.hash = fragment;
-  }, target.fragment);
-  await page.getByRole('button', { name: 'Connect' }).click();
-  // A first start lands on the set-up pages, not on a toast: paired is when the address has left /pair.
-  for (let tried = 0; tried < 240 && new URL(page.url()).pathname === '/pair'; tried += 1) {
-    await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 250 }).catch(() => undefined);
-    await Bun.sleep(250);
-  }
-  say(`0 paired, the page is ${new URL(page.url()).pathname.replace(/\/d\/[^/]+/u, '/d/…')}`);
 });
 afterAll(async () => {
   for (const name of parent === undefined ? [] : await readdir(parent)) if (name.includes('-before-')) await chmod(join(parent, name, 'locked'), 0o700).catch(() => undefined);
