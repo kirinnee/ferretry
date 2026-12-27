@@ -186,7 +186,7 @@ describe('the question page before the machine has answered', () => {
     await draw({ call: () => new Promise<never>(() => {}), subscribe: () => () => undefined } as unknown as Call);
     expect(text()).toContain('Looking at your computer…');
     expect(find('[data-express-looking]')).not.toBeNull();
-    expect(text()).toContain('Back');
+    expect(find('[data-step-back]')).not.toBeNull();
   });
 });
 
