@@ -19,10 +19,6 @@ export interface DockAnswersProps {
   readonly choices: readonly AskChoice[];
   readonly pressed: string | null;
   readonly disabled: boolean;
-  /** No longer read: the row always stands on the box (a label that needs more than two lines puts ALL answers under each other). */
-  readonly fits?: boolean;
-  /** No longer read, see `fits`. */
-  readonly onFits?: (fits: boolean) => void;
 }
 
 /** A label may take this many lines in its button before ALL the answers stand under each other, each the whole width. */

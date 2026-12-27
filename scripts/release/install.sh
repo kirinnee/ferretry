@@ -680,8 +680,8 @@ check_tmux_release() {
   tmux_major="${tmux_numbers% *}"
   tmux_minor="${tmux_numbers#* }"
   if [ "${tmux_major}" -lt 3 ] || { [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 2 ]; }; then
-    # A FIRST install goes on: the setup in the app is where tmux is put right, and nothing here is half done. An UPDATE stops, as it always did.
-    if [ "${update_run}" != 1 ]; then
+    # A FIRST install goes on: the setup in the app is where tmux is put right, and nothing here is half done. So does an update that update.sh drives (it stopped Ferretry already). An UPDATE by hand stops, as it always did.
+    if [ "${update_run}" != 1 ] || [ "${FY_UPDATE_KEEPS_PROGRAMS:-0}" = 1 ]; then
       tmux_too_old=1
       echo "ℹ️  ${tmux_label} is too old: ${BINARY} needs tmux 3.2 or newer, and 3.7 or newer is best. The install goes on, but no ferret can start until a newer tmux is here (${BINARY} doctor shows it)."
       return 0
@@ -1102,7 +1102,7 @@ main() {
   # tmux is asked for (and stops a run that stays without it) only on an UPDATE and with FY_INSTALL_YES=1, as it always was. On a FIRST
   # install with somebody at the keyboard the only question is about curl: tmux comes in the setup, and tmux_hint says so at the end.
   tmux_required=0
-  if [ "${update_run}" = 1 ] || [ "${ASSUME_YES}" = "1" ]; then
+  if { [ "${update_run}" = 1 ] && [ "${FY_UPDATE_KEEPS_PROGRAMS:-0}" != 1 ]; } || [ "${ASSUME_YES}" = "1" ]; then
     tmux_required=1
   fi
 

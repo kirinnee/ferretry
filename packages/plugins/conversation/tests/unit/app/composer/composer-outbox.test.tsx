@@ -18,6 +18,12 @@ ensureDom();
 beforeEach(() => writeMdComposePref('off'));
 afterEach(() => writeMdComposePref('on'));
 
+/** A message that still waits when its row ends would arm a real retry timer for ever, in any later file of this process. */
+const outboxes: DaemonOutbox[] = [];
+afterEach(() => {
+  for (const made of outboxes.splice(0)) made.stop();
+});
+
 const daemon = daemonConnection('ob');
 
 class Memory implements DraftStorage {
@@ -47,6 +53,7 @@ const storeWith = async (
   backend: OutboxBackend = new MemoryOutboxBackend(),
 ) => {
   const daemonOutbox: DaemonOutbox = createDaemonOutbox({ daemonId: daemon.daemonId, backend, environment: quiet });
+  outboxes.push(daemonOutbox);
   // Loaded first, as today's awaited store was: a send racing the first load would be drained by the outbox itself.
   await daemonOutbox.outbox.drainAll();
   await new Promise(resolve => setTimeout(resolve, 0));

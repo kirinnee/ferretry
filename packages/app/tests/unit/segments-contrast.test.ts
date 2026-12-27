@@ -51,6 +51,9 @@ describe('the four segments', () => {
     expect(css).toMatch(/--seg-column: 184px/u);
     expect(css.match(/var\(--seg-column\)/gu)).toHaveLength(2);
     expect(css).not.toMatch(/156px/u);
+    // On a wide page the name stands on the first line of its words and a long name wraps inside its column.
+    expect(css).toMatch(/\.fy-ask-part__head \{[^}]*align-self: start/u);
+    expect(css).toMatch(/\.fy-ask-part__label \{[^}]*white-space: normal[^}]*overflow-wrap: anywhere/u);
     expect(css).toMatch(/\.fy-ask-part\[data-seg\] \{[^}]*container-type: inline-size/u);
     // The name is one em tall (the second line goes under it at every text size); where the words begin with a list, a table or a heading it does not float at all.
     expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*height: 1em/u);

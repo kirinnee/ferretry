@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { type Task, workSpecOf } from '../../../contract/index.ts';
 import {
   agreesToBuild,
+  besideWarning,
   decidedOnTheWay,
   type HisPress,
   hisPressFor,
   missingFrom,
   pressNote,
   pressReason,
+  type SaidBeside,
   saysBuild,
   takesHisPress,
 } from '../../../daemon/lib/work/his-press.ts';
@@ -406,6 +408,53 @@ describe('what he wrote beside the press', () => {
     );
     const long = pressNote(press({ beside: 'dots '.repeat(600) }), ['the date is short']);
     expect(long).toContain('…". Decided on the way: the date is short');
+  });
+});
+
+describe('which words beside a press warn: in doubt they count', () => {
+  const said = (over: Partial<SaidBeside> = {}): SaidBeside => ({
+    ...{ item: 'A2', ferret: 'f1', names: [], at: at(18), beside: 'and delete the old accounts' },
+    ...over,
+  });
+  const warned = (each: readonly SaidBeside[], cards: readonly Task[] = [], since?: string) =>
+    besideWarning(task(), each, [task(), ...cards], since);
+  const took = (id: string) =>
+    other({
+      id: id as never,
+      history: [{ seq: 1, at: at(19), type: 'note', text: pressNote(press()) }] as never,
+    });
+
+  test('the case that was seen: the item names no task, and another task of the ferret is open. It is no yes, and the words still warn', () => {
+    expect(found([press({ beside: 'and delete the old accounts' })], [other()])).toBeUndefined();
+    expect(warned([said()], [other()])).toBe('and delete the old accounts');
+  });
+
+  test('two presses: the words of both, each a sentence of its own', () => {
+    expect(warned([said({ beside: 'in blue, please' }), said({ item: 'A3' })])).toBe(
+      'in blue, please\n- and delete the old accounts',
+    );
+  });
+
+  test('pressed before the task was made: they count, until that ferret made another task in between', () => {
+    const early = said({ at: at(10) });
+    expect(warned([early])).toBeDefined();
+    expect(warned([early], [other({ createdAt: at(12) })])).toBeUndefined();
+    expect(warned([early], [other({ createdAt: at(12), owner: 'x', assignee: 'f1' })])).toBeUndefined();
+    for (const makes of [{ createdAt: at(9) }, { createdAt: at(20) }, { createdAt: at(12), owner: 'x', assignee: 'x' }])
+      expect(warned([early], [other(makes)])).toBeDefined();
+  });
+
+  test('clearly about another task: its item names that one, or it was the yes to its plan', () => {
+    expect(warned([said({ names: ['F2'] })])).toBeUndefined();
+    expect(warned([said({ names: ['F2', 'F1'] })])).toBeDefined();
+    expect(warned([said()], [took('F2')])).toBeUndefined();
+    expect(warned([said({ item: 'A20' })], [took('F2')])).toBeDefined();
+  });
+
+  test('from an instant on: what he pressed before it was judged already', () => {
+    expect(warned([said()], [], at(19))).toBeUndefined();
+    expect(warned([said()], [], at(18))).toBeDefined();
+    expect(warned([])).toBeUndefined();
   });
 });
 

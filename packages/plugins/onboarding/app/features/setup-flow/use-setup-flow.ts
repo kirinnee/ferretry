@@ -32,7 +32,7 @@ import { type RuntimesRead, useRuntimesRead, withRuntimesRead } from './runtimes
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import {
   flattenFlow,
@@ -48,7 +48,13 @@ import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
 import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
 import { nowSaved, readNotSaved } from './not-saved.ts';
-import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
+import {
+  forgetProjectDraft,
+  markProjectSetupShown,
+  PROJECT_SETUP_STEP,
+  settleProjectSetup,
+  unfinishedProjectSetup,
+} from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
 import { useAway } from './use-away.ts';
@@ -383,7 +389,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const shown = useCallback(
     (step: FlowStep): void => {
       drawn.current.add(step.key);
-      if (step.key === PROJECT_SETUP_STEP && target !== undefined)
+      if ((step.key === PROJECT_SETUP_STEP || isOffer(step.key)) && target !== undefined)
         markProjectSetupShown(env.current.storage(), target, env.current.now());
     },
     [target],
@@ -429,7 +435,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   useEffect(() => {
     if (run.at !== END) return;
     // Before the steps are read the run sits at END too: only a run that was read and has ended forgets the project draft.
-    if (target !== undefined && ready !== undefined) forgetProjectDraft(env.current.storage(), target);
+    if (target !== undefined && ready !== undefined) {
+      forgetProjectDraft(env.current.storage(), target);
+      settleProjectSetup(env.current.storage(), target, env.current.now());
+    }
     for (const key of run.notNeeded) {
       const step = pages.find(candidate => candidate.key === key);
       // A page that holds an answer (before the run or during it) keeps it: `skipped` would replace its found / done state.
@@ -445,7 +454,19 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
-  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current);
+  // The device left project setup unfinished on this machine (read once per machine, before this run writes its own mark).
+  const resumedHere = useMemo(
+    () => target !== undefined && unfinishedProjectSetup(env.current.storage()) === target,
+    [target],
+  );
+  const offerPassed =
+    run.at !== END &&
+    passesOffer(
+      run.at,
+      drawn.current,
+      resumedHere,
+      pages.some(page => page.key === PROJECT_SETUP_STEP && !answered.has(page.key) && !passedOver(run).has(page.key)),
+    );
   const live = offerPassed ? markNotNeeded(run, pages, answered, run.at) : run;
   runNow.current = live;
   useEffect(() => {
@@ -484,7 +505,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       live = false;
     };
   }, [redoing, pressed, returns, maySend, redo]);
-  const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
+  // The small "Connect GitHub" card on the last page: only for a person who skipped the page or never saw it (a finished setup
+  // passed it over), never for one who answered it. The page is a real page of the run now; an `asked: false` offer still counts.
+  const offers = [...pages, ...unasked].filter(
+    (step, index, all) =>
+      isOffer(step.key) &&
+      all.findIndex(other => other.key === step.key) === index &&
+      !answered.has(step.key) &&
+      (unsettled(step) || outcomes[step.key] === 'later' || outcomes[step.key] === 'skipped'),
+  );
   const notSaved = [
     ...toSettle,
     ...unheard.values(),

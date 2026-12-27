@@ -45,6 +45,12 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
             );
             expect(plain).toBeUndefined();
             break;
+          case 'several':
+            expect(decided !== undefined && 'several' in decided ? decided.several.id : decided).toBe(
+              row.account.project as never,
+            );
+            expect(plain).toBeUndefined();
+            break;
           case 'unlisted':
             expect(decided !== undefined && 'unlisted' in decided ? decided.unlisted.id : decided).toBe(
               row.account.project as never,
@@ -76,6 +82,14 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
         if (row.account.kind === 'none') expect(parts).toEqual([]); // owner Q7: the owner's own Git setup, unchecked
         if (row.account.kind === 'unlisted') {
           expect(said).toEqual(['git-accounts-folder-unlisted']);
+          expect(env).toContain('IdentityAgent=none');
+        }
+        if (row.account.kind === 'several') {
+          expect(said).toEqual(['git-accounts-folder-several']);
+          const [words = ''] = parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : []));
+          for (const stopped of ['git push', 'git pull', 'git fetch', 'git clone'])
+            expect(words).toContain(`\`${stopped}\``);
+          expect(words).toContain('over GitHub do not work, a public repository included');
           expect(env).toContain('IdentityAgent=none');
         }
         if (row.account.kind === 'linked') {
