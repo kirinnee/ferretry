@@ -15,16 +15,35 @@ import './agent-row.css';
 import { cn } from './lib/class-names.ts';
 
 export interface AgentMarkProps {
-  /** The first letter of the agent's name, as drawn. A maker's logo is a file shipped in the build, never an address read at run time. */
+  /** The agent's name; the mark draws its initials ({@link agentMarkText}). A maker's logo is a file shipped in the build, never an address read at run time. */
   readonly letter: string;
   readonly className?: string;
+}
+
+/**
+ * What the mark says: the initials of the first two words ("Claude Code" is "CC"), or the first two letters of a one-word name
+ * ("Codex" is "CO"). One letter was the same "C" for both of the two agents most people have.
+ */
+export function agentMarkText(name: string): string {
+  const words = name
+    .trim()
+    .split(/\s+/u)
+    .filter(word => word !== '');
+  const text =
+    words.length >= 2
+      ? words
+          .slice(0, 2)
+          .map(word => word.slice(0, 1))
+          .join('')
+      : (words[0] ?? '').slice(0, 2);
+  return text.toUpperCase();
 }
 
 /** The small square mark in front of an agent. Decorative: the name beside it says what it is. */
 export function AgentMark({ letter, className }: AgentMarkProps) {
   return (
     <span className={cn('fy-agent-mark', className)} aria-hidden="true">
-      {letter.slice(0, 1).toUpperCase()}
+      {agentMarkText(letter)}
     </span>
   );
 }
