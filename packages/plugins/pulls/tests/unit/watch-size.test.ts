@@ -27,6 +27,41 @@ const pull = (n: number, titleChars: number, urlChars: number, refChars: number)
   requestedMe: true,
   comments: 999,
 });
+/** The parts a repository holds beside its PRs: 30 runs, main's five commits with their CI word, and the newest release. */
+const parts = (titleChars: number, urlChars: number, refChars: number) => {
+  const url = `https://${'u'.repeat(urlChars - 8)}`;
+  return {
+    runs: Array.from({ length: 30 }, (_, n) => ({
+      id: n + 1,
+      name: 'w'.repeat(Math.min(100, titleChars)),
+      title: 't'.repeat(Math.min(200, titleChars)),
+      branch: 'b'.repeat(refChars),
+      headSha: 'f'.repeat(40),
+      event: 'pull_request',
+      ci: 'failing' as const,
+      startedAt: AT,
+      updatedAt: AT,
+      by: 'a'.repeat(39),
+      url,
+    })),
+    runsAt: AT,
+    main: {
+      branch: 'm'.repeat(refChars),
+      commits: Array.from({ length: 5 }, () => ({
+        sha: 'e'.repeat(40),
+        line: 'c'.repeat(Math.min(200, titleChars)),
+        by: 'a'.repeat(39),
+        at: AT,
+        url,
+      })),
+      ci: 'failing' as const,
+      lookedAt: AT,
+      problem: 'p'.repeat(60),
+    },
+    release: { tag: 'v'.repeat(refChars), at: AT, url, lookedAt: AT, problem: 'p'.repeat(60) },
+    morePulls: true,
+  };
+};
 const snapshot = (repos: number, pulls: number, titleChars: number, urlChars: number, refChars: number) =>
   WatchSnapshotSchema.parse({
     repos: Array.from({ length: repos }, (_, r) => ({
@@ -35,6 +70,7 @@ const snapshot = (repos: number, pulls: number, titleChars: number, urlChars: nu
       login: 'l'.repeat(100),
       pulls: Array.from({ length: pulls }, (_, n) => pull(n, titleChars, urlChars, refChars)),
       checkedAt: AT,
+      ...parts(titleChars, urlChars, refChars),
     })),
   });
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');

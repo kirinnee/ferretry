@@ -1,6 +1,7 @@
 /** `fy pr status` as words. Pure: an answer in, lines out. A stranger's text is never in an answer, so none is printed. */
 import type { FerretPull } from '../contract/index.ts';
 import { PULLS_CODES } from '../contract/index.ts';
+import { mainLine, plainBranch, redMainCommands } from './project-lines.ts';
 
 const REVIEW: Readonly<Record<string, string>> = {
   none: 'no review yet',
@@ -17,15 +18,22 @@ export function statusLines(answer: FerretPull): readonly string[] {
     case 'unavailable':
       return [answer.message];
     case 'none':
+      if (answer.main !== undefined)
+        return [
+          `${answer.repo.owner}/${answer.repo.name} is on ${answer.branch}, its default branch: it has no PR of its own.`,
+          mainLine(answer.main),
+          ...redMainCommands(answer.main),
+        ];
       return [
         `No PR for ${answer.branch} yet.`,
-        `Push it (git push -u origin HEAD), then: gh pr create --head ${answer.branch} --title "…" --body "…"`,
+        `Push it (git push -u origin HEAD), then: gh pr create --head ${plainBranch(answer.branch) ?? '<branch>'} --title "…" --body "…"`,
       ];
     case 'unknown':
       return [
         answer.code === PULLS_CODES.paused
           ? 'GitHub is paused to stay inside the rate limit. Try again in a minute.'
           : 'GitHub did not answer for this branch. Try again in a minute.',
+        ...(answer.main === undefined ? [] : [mainLine(answer.main)]),
       ];
     case 'pull': {
       const { checks } = answer;

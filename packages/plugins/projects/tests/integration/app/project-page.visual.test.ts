@@ -172,7 +172,7 @@ describe('the project page', () => {
         expect(m.facts).toContain('zinc');
         expect(m.facts).toContain('active');
         if (name === 'board') {
-          expect(m.tabs).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'Runs', 'More']);
+          expect(m.tabs).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'CI', 'More']);
           expect(m.selected).toBe('Board');
           expect(m.strip).toContain('2 asks');
           expect(m.strip).toContain('1 red check');
