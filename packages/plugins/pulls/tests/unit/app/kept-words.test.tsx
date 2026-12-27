@@ -267,17 +267,26 @@ describe('a send outlives its page: the end of the send x where the page is', ()
   }
 });
 
-describe('the doubt with the box closed is a line with a Look', () => {
-  it('the page says it shortly, and Look opens the box with its own block', async () => {
-    const key = keptKey('studio', ADDRESS);
+describe('the doubt: inside the open box, a short line with a Look when the sheet is closed', () => {
+  const key = keptKey('studio', ADDRESS);
+  it('an open comment box carries the doubt inside itself, with "post again", and the page draws no line', async () => {
     setDraftWords(key, () => ({ kind: 'comment', text: 'words' }));
     markSending(key, 'comment');
     markUnknown(key, 'comment');
-    setDraftWords(key, () => undefined);
-    setDraftWords(key, () => ({ kind: 'comment', text: 'words' }));
     const view = await mount(dock(key));
     expect(view.container.querySelector('[data-send-line]')).toBeNull();
-    expect(view.container.querySelector('[data-compose-unknown="kept"]')?.textContent).toContain('post again');
+    expect(view.container.querySelector('[data-compose-unknown="kept"]')?.textContent ?? '').toContain('post again');
+    await view.unmount();
+    dropKept(key);
+  });
+  it('a closed review sheet: the page says it in one short line with a Look', async () => {
+    setReviewWords(key, () => ({ body: 'summary', event: 'COMMENT' }));
+    markSending(key, 'review');
+    markUnknown(key, 'review');
+    const view = await mount(dock(key));
+    expect(view.container.querySelector('[data-send-line="review"]')?.textContent ?? '').toContain(
+      'Not sure your review was sent.',
+    );
     await view.unmount();
     dropKept(key);
   });
