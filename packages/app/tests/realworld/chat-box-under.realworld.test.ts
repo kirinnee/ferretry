@@ -567,10 +567,22 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         Math.abs((closed.panel?.r ?? 0) - (closed.chat?.r ?? 1)),
         'the sheet follows the closed panel',
       ).toBeLessThanOrEqual(1);
-      // The toggle lies in the chat's head: with the panel closed that head is the chat column's, under the sheet's scrim, so the press is the page's own.
-      await page.evaluate(() => (document.querySelector('[aria-controls^="fy-ferret-side"]') as HTMLElement).click());
+      // The toggle lies in the chat's head: with the panel closed that head is the chat column's, under the sheet's scrim. A real press at the button
+      // (mouse, at its middle) opens the panel and leaves the sheet open, narrower at once; it does not close the sheet.
+      const toggleBox = await page.evaluate(() => {
+        const b = (document.querySelector('[aria-controls^="fy-ferret-side"]') as HTMLElement).getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      });
+      await page.mouse.click(toggleBox.x, toggleBox.y);
       await settled(page);
-      expect((await look()).side?.w ?? 0, 'the panel opens again beside the sheet').toBeGreaterThan(300);
+      const reopened = await look();
+      process.stdout.write(`OVL panel reopened by a press at the button: ${JSON.stringify(reopened)}\n`);
+      expect(reopened.open, 'the press on the panel button leaves the sheet open').toBe(true);
+      expect(reopened.side?.w ?? 0, 'the panel opens again beside the sheet').toBeGreaterThan(300);
+      expect(
+        Math.abs((reopened.panel?.r ?? 0) - (reopened.chat?.r ?? 1)),
+        'the sheet is narrower at once, at the chat column',
+      ).toBeLessThanOrEqual(1);
       process.stdout.write('OVL step 4\n');
       // (4) Escape typed IN the side panel is the panel's own; Escape in the sheet closes it.
       await page.evaluate(() => {
@@ -667,5 +679,33 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         'in the chat column again, as before',
       ).toBeLessThanOrEqual(1);
       expect(back.panel?.x, 'where it stood').toBe(before.panel?.x);
+    }));
+
+  // PHONE: the sheet covers the page and is modal, as before (no side panel on a phone, so no chat column to stand over).
+  it('390: the sheet covers the page and is modal, as before', () =>
+    scene.open({ width: 390, height: 780, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      await page.click('.fy-agenda-number');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const o = await page.evaluate(() => {
+        const r = (el: Element | null) => {
+          const b = el?.getBoundingClientRect();
+          return b === undefined
+            ? null
+            : { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
+        };
+        return {
+          panel: r(document.querySelector('.fy-overlay__panel')),
+          modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+          vw: window.innerWidth,
+        };
+      });
+      process.stdout.write(`OVL phone: ${JSON.stringify(o)}\n`);
+      expect(o.modal, 'modal on a phone').toBe('true');
+      expect(o.panel?.w ?? 0, 'the sheet takes the whole width').toBeGreaterThanOrEqual(o.vw - 1);
+      await run.shot(page, 'overlay-list-390');
     }));
 });

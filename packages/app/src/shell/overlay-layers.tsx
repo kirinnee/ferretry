@@ -364,7 +364,25 @@ export function OverlayFrame({
                     } as CSSProperties)
             }
           >
-            <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
+            <button
+              aria-label="Close"
+              className="fy-overlay__scrim"
+              onClick={event => {
+                // Over a chat's column only: the side panel's own button (it lies in the chat's head, under this scrim once the panel is closed) takes
+                // the press, and the item stays; everywhere else the press closes, as before.
+                if (chatRect !== null) {
+                  const under = document.elementsFromPoint(event.clientX, event.clientY);
+                  const toggle = under.find(el => el instanceof HTMLElement && el.matches('[data-side-toggle]'));
+                  if (toggle instanceof HTMLElement) {
+                    toggle.click();
+                    return;
+                  }
+                }
+                close();
+              }}
+              tabIndex={-1}
+              type="button"
+            />
             <div
               aria-label={title}
               aria-modal={modal ? 'true' : undefined}
