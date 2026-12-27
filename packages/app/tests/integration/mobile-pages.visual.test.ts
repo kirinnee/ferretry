@@ -348,28 +348,51 @@ const menuRoom = async (path: string, ready: string): Promise<string[]> => {
   return found.map(line => `${path} ${line}`);
 };
 
+/**
+ * At most this many of the one-page cases below are open at once. All of them together took about 10 GB of Chrome for some seconds, and
+ * GitHub's machine (16 GB, six groups) killed another group for it (run 52083770148). Six at once: 6 GB instead of 7 to 8.5 and no slower
+ * (four: 5.3 GB, but up to 5 s slower, near the 30 s line). ONLY cases that open ONE page may take a place: a
+ * case that holds one and waits for a second could wait for ever.
+ */
+const PAGES_AT_ONCE = 6;
+let openPages = 0;
+const waitingForAPlace: Array<() => void> = [];
+const inAPlace = async (run: () => Promise<void>): Promise<void> => {
+  if (openPages >= PAGES_AT_ONCE) await new Promise<void>(resolve => waitingForAPlace.push(resolve));
+  else openPages += 1;
+  try {
+    await run();
+  } finally {
+    // The place goes straight to the next in the line, or is free again.
+    const next = waitingForAPlace.shift();
+    if (next === undefined) openPages -= 1;
+    else next();
+  }
+};
+
 describe('no page scrolls sideways at a phone width', () => {
   for (const { width, scheme: theme } of [PHONE])
     for (const page of PAGES)
-      it.concurrent(`${page.name} at ${width}, ${theme}`, async () => {
-        const { tab, problems, close } = await open(width, theme, page.path, page.ready);
-        try {
-          const sizes = await tab.evaluate(() => ({
-            page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
-            body: [document.body.scrollWidth, document.body.clientWidth],
-          }));
-          expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
-          expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
-          expect(problems, 'the page threw or logged an error').toEqual([]);
-          // A real wheel, in a window low enough that every page is longer than it: the page must scroll, and its end must be its content.
-          if (page.wheel !== false) {
-            await tab.setViewportSize({ width, height: LOW_WINDOW });
-            expect(wheelProblem(await wheelToEnd(tab), page.name)).toBeNull();
+      it.concurrent(`${page.name} at ${width}, ${theme}`, () =>
+        inAPlace(async () => {
+          const { tab, problems, close } = await open(width, theme, page.path, page.ready);
+          try {
+            const sizes = await tab.evaluate(() => ({
+              page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+              body: [document.body.scrollWidth, document.body.clientWidth],
+            }));
+            expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
+            expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
+            expect(problems, 'the page threw or logged an error').toEqual([]);
+            // A real wheel, in a window low enough that every page is longer than it: the page must scroll, and its end must be its content.
+            if (page.wheel !== false) {
+              await tab.setViewportSize({ width, height: LOW_WINDOW });
+              expect(wheelProblem(await wheelToEnd(tab), page.name)).toBeNull();
+            }
+          } finally {
+            await close();
           }
-        } finally {
-          await close();
-        }
-      });
+        }));
 });
 
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
