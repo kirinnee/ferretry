@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type LedgerRecord, sendFailureNotice } from '@ferretry/core-mailbox/contract';
+import { type LedgerRecord, sendArrivedNotice, sendFailureNotice } from '@ferretry/core-mailbox/contract';
 
 /**
  * What a sender is told when a send it made could not be proven: one sentence per way the proof went missing, each
@@ -18,6 +18,12 @@ describe('the notice for a send that could not be proven', () => {
   test('a send a revive handed over as the first turn says it most likely landed', () => {
     expect(sendFailureNotice('hadi', record({ unaccountedReason: 'revive_unconfirmed' }), 'fy')).toMatch(
       /first turn of its relaunch.*do not send it again unless hadi stays silent/su,
+    );
+  });
+
+  test('a send that arrived after all says so first, and not to send it again', () => {
+    expect(sendArrivedNotice('hadi', record({ fate: 'delivered' }))).toMatch(
+      /^Your message to hadi \(send s1\) did arrive.*Do not send it again/su,
     );
   });
 

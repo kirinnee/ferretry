@@ -124,6 +124,8 @@ class World {
   readonly notices: Array<{ sender: string; recipient: string; record: SendRecord }> = [];
   /** What reached a sender, keyed as the real notifier keys it — a repeated attempt lands once, as in the send service. */
   readonly told = new Set<string>();
+  /** Every "it did arrive after all" a sender that had been told otherwise was given. */
+  readonly corrections: Array<{ sender: string; sendId: string }> = [];
   /** The notifier throws, so a notice is attempted and not sent. */
   noticeFails = false;
   /** Every stuck alarm the tracker raised: the send, and how long it had waited. */
@@ -323,6 +325,12 @@ class World {
             this.notices.push({ sender, recipient, record: entry });
             if (this.noticeFails) throw new Error('sender unreachable');
             this.told.add(`send-failed:${recipient}:${entry.sendId}`);
+          },
+          // As the real notifier: a correction goes only to a sender whose failure notice was sent.
+          arrived: async (sender, recipient, entry) => {
+            if (!this.told.has(`send-failed:${recipient}:${entry.sendId}`)) return;
+            this.corrections.push({ sender, sendId: entry.sendId });
+            if (this.noticeFails) throw new Error('sender unreachable');
           },
         },
         alarm: {
@@ -1415,6 +1423,122 @@ describe('a failure notice a crash interrupted', () => {
     should(world.scheduled).have.length(1);
     world.tracker.track(ID);
     should(world.scheduled.at(-1)?.delayMs).equal(2_000);
+  });
+});
+
+describe('a send that arrived after its sender was told it could not be confirmed', () => {
+  const unread = { readable: false, inputs: [] };
+  const landed = [claude.user('ship it now please', 400, 'late')];
+
+  it('tells that sender once, and keeps the correction owed while it cannot be sent', async () => {
+    const world = new World(record({ senderKind: 'agent', from: SENDER }));
+    world.reading = unread;
+    await world.checkAt(16_000);
+    should(world.only.fate).equal('unaccounted');
+    world.evidence(new ClaudeObservedInputObserver(), landed);
+    world.noticeFails = true;
+    await world.checkAt(30_000);
+    should(world.only.fate).equal('delivered');
+    should(world.only.noticesOwed).eql([{ from: SENDER, sendId: 'send-1' }]);
+    should(await world.tracker.watching(ID)).be.true();
+
+    world.noticeFails = false;
+    await world.checkAt(100_000);
+    await world.checkAt(200_000);
+    should(world.only.noticesOwed).be.undefined();
+    should(world.corrections).have.length(2);
+    should(world.notices).have.length(1);
+    should(world.retyped).be.empty();
+  });
+
+  it('tells it too when an Enter or a later attempt had opened the send again', async () => {
+    for (const again of [{ submitNudges: 1 }, { attempt: 2 }]) {
+      const world = new World(record({ senderKind: 'agent', from: SENDER, ...again }));
+      world.told.add(`send-failed:${ID}:send-1`);
+      world.evidence(new ClaudeObservedInputObserver(), landed);
+      await world.checkAt(2_000);
+      should(world.corrections).eql([{ sender: SENDER, sendId: 'send-1' }]);
+    }
+  });
+
+  it('says nothing to a sender that was told nothing, nor to a person', async () => {
+    for (const from of [{ senderKind: 'agent' as const, from: SENDER }, { senderKind: 'human' as const }])
+      for (const fate of ['accepted', 'unaccounted'] as const) {
+        const world = new World(record({ ...from, fate }));
+        world.evidence(new ClaudeObservedInputObserver(), landed);
+        await world.checkAt(2_000);
+        should(world.only.fate).equal('delivered');
+        should(world.only.noticesOwed).be.undefined();
+        should(world.corrections).be.empty();
+      }
+  });
+});
+
+describe('a cut read, judged for each send by its own time', () => {
+  const cut = { readable: false, readableFrom: at(-10_000), inputs: [] };
+
+  it('proves a send absent that is newer than where the read starts, and never one that is older', async () => {
+    const newer = new World(record({ senderKind: 'agent', from: SENDER }));
+    newer.reading = cut;
+    await newer.checkAt(16_000);
+    should(newer.retyped).eql(['send-1']);
+    const older = new World(
+      record({ senderKind: 'agent', from: SENDER, acceptedAt: at(-6_000), attemptAt: at(-6_000) }),
+    );
+    older.reading = cut;
+    await older.checkAt(16_000);
+    should(older.retyped).be.empty();
+    should(older.only.unaccountedReason).equal('transcript_unreadable');
+  });
+
+  it('does not resend when the last read before the keys no longer reaches back to the send', async () => {
+    const world = new World(record({ senderKind: 'agent', from: SENDER }));
+    world.readings = [cut];
+    world.reading = { readable: false, readableFrom: at(5_000), inputs: [] };
+    await world.checkAt(16_000);
+    should(world.retyped).be.empty();
+    should(world.only.fate).equal('accepted');
+  });
+});
+
+describe('an unreadable transcript while the harness still holds the message', () => {
+  const unread = { readable: false, inputs: [] };
+  const sent = () => record({ senderKind: 'agent', from: SENDER });
+
+  it('waits, whichever way the hold is seen, and types and tells nothing', async () => {
+    for (const where of ['queue', 'composer', 'record', 'busy'] as const) {
+      const world = new World({ ...sent(), ...(where === 'busy' ? { path: 'native-inline' as const } : {}) });
+      world.reading = unread;
+      world.pane = pane({ promptReady: false, activeWork: true });
+      if (where === 'queue' || where === 'composer') world.inPane = where;
+      if (where === 'record')
+        world.reading = {
+          ...unread,
+          inputs: observe(new ClaudeObservedInputObserver(), [claude.enqueue('ship it now please', 400)]),
+        };
+      await world.checkAt(16_000);
+      should(['accepted', 'queued']).containEql(world.only.fate);
+      should(world.notices).be.empty();
+      should(world.retyped).be.empty();
+    }
+  });
+
+  it('still says what is wrong for an ended ferret, a dead pane, a dialog and a transcript never proven', async () => {
+    const ended = new World(sent());
+    ended.target = { id: ID, status: 'completed', mode: 'auto', turn: 4 };
+    const dead = new World(sent());
+    dead.pane = pane({ dead: true });
+    const dialog = new World(sent());
+    dialog.pane = pane({ promptReady: false, blockingPrompt: 'Trust this folder?' });
+    const unbound = new World(sent());
+    for (const world of [ended, dead, dialog, unbound]) {
+      world.reading = world === unbound ? { ...unread, unbound: true } : unread;
+      world.inPane = 'queue';
+      await world.checkAt(16_000);
+      should(world.only.fate).equal('unaccounted');
+    }
+    should(dialog.only.unaccountedReason).equal('blocked_by_prompt');
+    should(unbound.only.unaccountedReason).equal('transcript_unbound');
   });
 });
 

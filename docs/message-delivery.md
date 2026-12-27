@@ -248,8 +248,10 @@ interrupt, which go at once.
   and each member is crossed off only after its notice was sent. A crash after the fate, or mid-loop, leaves
   the row owing exactly the members not yet crossed off; the next look — the boot walk included — pays them
   under the existing per-member key `send-failed:<recipient>:<sendId>`, so a notice sent but not yet crossed
-  off is attempted again and lands once. A notice that throws stays owed. A send later proven `delivered`
-  drops its debt, and a final row owing nothing stays quiet.
+  off is attempted again and lands once. A notice that throws stays owed. A final row owing nothing stays quiet.
+- **A sender told "could not confirm" is told when the message did arrive** — a send proven `delivered` after such a
+  fate drops the failure debt and owes the correction in the same line (`send-arrived:<recipient>:<sendId>`). It goes only
+  to a sender whose own ledger or queue holds the failure notice of that send, and never to one that has ended.
 - **A debt that could not be paid schedules its own retry** — a look that leaves any notice unsent (the notifier
   threw, or the crossing-off would not write) schedules another look for that session after 60 s, then 2×, 4× …
   the wait before it, at most 6 in a row; the earlier of that and the sends' own next look wins, since one look
@@ -503,6 +505,14 @@ the hold ceiling still ends a read that never finishes. A step that stops at its
 `source-truncated`, and that is paging: the next step reads on from there, so a window read to its end saw
 every record. Counting it as blind meant no send to a transcript longer than one step could ever be proven
 absent — an 11 MB conversation's sends all read "transcript unreadable".
+
+**Each send is judged by its own time.** A harness may return only the newest part of a long conversation (Claude: 8 MiB).
+The reading then says from when on it is whole (`readableFrom`), and a send accepted after that is judged as in a full read;
+only an older one is unprovable. One old send still watched never makes a newer one "unreadable".
+
+**Held is asked before "could not confirm".** When the transcript cannot prove a send absent, a running harness that still
+holds it (its own queue record, its screen, or the busy turn it was typed behind) means WAIT, until the hold ceiling. A
+dialog on the screen, a transcript that was never proven, and an ended ferret are said at once, as before.
 
 The incident: one `fy send` to a mid-turn Claude ferret was not recognised as held, so at each deadline
 (15 s, 30 s, 60 s) the tracker called it absent and typed it again — **four copies in one queue**, and
