@@ -324,13 +324,8 @@ describe('the composer under an open ask', () => {
   it('a choice says "What I need from you" to a screen reader alone, has no Ask beside its parts, and keeps its Skip', async () => {
     const { root } = await open(CHOICE);
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
-    expect([...root.querySelectorAll('h2')].find(each => each.textContent === 'What I need from you')?.className).toBe(
-      'sr-only',
-    );
-    // What the owner wanted is a segment with its name and its sign, drawn.
-    expect([...root.querySelectorAll('h2')].find(each => each.textContent === 'What you wanted')?.className).toBe(
-      'fy-ask-part__label',
-    );
+    for (const words of ['What this is about', 'What I need from you'])
+      expect([...root.querySelectorAll('h2')].find(each => each.textContent === words)?.className).toBe('sr-only');
     expect([...root.querySelectorAll('button')].filter(each => each.textContent === 'Ask')).toEqual([]);
     await click(root, '[data-ask-more]');
     const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);

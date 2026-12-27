@@ -519,6 +519,64 @@ for (const [width, wide, column] of [
     }),
   );
 
+// A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
+// name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
+for (const width of [390, 1280])
+  check(
+    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}`,
+    () =>
+      scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+        await run.goto('/?theme=watercolour-light&style=paint&item=3');
+        await page.waitForSelector('.fy-ask-choice');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const rect = (element: Element | null | undefined) => element?.getBoundingClientRect();
+          const segs = [...document.querySelectorAll('[data-seg]')];
+          const gaps = segs.slice(1).map((each, at) => {
+            const [before, after] = [rect(segs[at]), rect(each)];
+            return before !== undefined && after !== undefined && before.bottom <= after.top + 0.5
+              ? Math.round(after.top - before.bottom)
+              : -1;
+          });
+          const wanted = document.querySelector('[data-seg="wanted"]');
+          const text = wanted?.querySelector('.fy-ask-part__text');
+          const head = wanted?.querySelector('.fy-ask-part__head');
+          const prose = wanted?.querySelector('.fy-ask-part__prose');
+          const para = wanted?.querySelector('.fy-ask-part__prose p');
+          const lines = (() => {
+            if (para === null || para === undefined) return [] as DOMRect[];
+            const range = document.createRange();
+            range.selectNodeContents(para);
+            return [...range.getClientRects()].filter(each => each.width > 1);
+          })();
+          const box = rect(text);
+          const answers = rect(document.querySelector('.fy-ask-page__answers'));
+          return {
+            names: segs.map(each => each.getAttribute('data-seg')),
+            // Between the segments that touch one another (what you wanted / based on, context / where we are)
+            gapsAreEight: gaps.filter(each => each === 8).length >= 2 && gaps.every(each => each === 8 || each > 8),
+            column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
+            cut: text?.getAttribute('data-brief') === 'cut',
+            // the name is the first piece inside the (cut) box
+            nameFirst: text?.firstElementChild === head,
+            // a phone: the second line of the words begins at the left edge of the box, under the name
+            secondLineUnder: lines.length < 2 ? null : Math.abs((lines.at(1)?.left ?? 0) - (box?.left ?? 0)) <= 1,
+            firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
+            sideways: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(seen.names).toEqual(['wanted', 'based', 'around', 'where']);
+        expect(seen.gapsAreEight).toBe(true);
+        expect(seen.nameFirst).toBe(true);
+        expect(seen.cut).toBe(true);
+        expect(seen.firstScreen).toBe(true);
+        expect(seen.sideways).toBe(false);
+        if (width === 390) expect(seen.secondLineUnder).toBe(true);
+        else expect(seen.column).toBe(156);
+        expect(run.errors).toEqual([]);
+      }),
+  );
+
 describe('the agenda inbox (phone)', () => {
   it('answers on its face, refuses a changed round, and shows n+ for a cut read', async () => {
     await scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
