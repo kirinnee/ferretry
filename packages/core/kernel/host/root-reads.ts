@@ -26,13 +26,17 @@ export type RootRefusal =
   | 'no_descriptor_reach'
   | 'not_empty'
   | 'too_large'
-  | 'timed_out';
+  | 'timed_out'
+  /** A renewed sign-in file stands where the link belongs, and an agent of this home may run, or none could be proved not to. */
+  | 'agent_may_run'
+  /** What stands where the link belongs is not a plain file this kernel may move aside. */
+  | 'sign_in_not_plain';
 
 export class RootError extends Error {
   constructor(
     readonly refusal: RootRefusal,
     /** What to do about it; never a path (a root's error carries none). */
-    detail?: string,
+    readonly detail?: string,
   ) {
     super(detail === undefined ? `root refused: ${refusal}` : `root refused: ${refusal}: ${detail}`);
     this.name = 'RootError';
