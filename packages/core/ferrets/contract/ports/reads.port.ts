@@ -224,6 +224,16 @@ export interface ReadsApi {
    * a ferret this daemon does not know. A grant (`filesystem.use`) is the CALLER'S to ask: this member does not.
    */
   listFolder?(ferret: FerretId, path: string | undefined, caller?: FerretId): Promise<FerretFolderListing | undefined>;
+  /**
+   * A PERSON's masked read of one file below a registered project's folder, for Projects' file reader. HANDED TO THE
+   * NEEDER `projects` ALONE: any other plugin's port has no such member. `folder` is the registered folder AFTER
+   * Projects' own gate (Ferrets cannot tell a registered folder from any other string, so it pins what it is given the
+   * way it pins a ferret's folder: through the same pinner, fence and path policy as `fs/file`). It is a person's read
+   * only, so a call a ferret made (`caller`) is refused `403`, and the answer never offers an edit, a version or a write.
+   * The answer is the file view `GET /v1/ferrets/:ferretId/fs/file` serves: secret values masked, flag-only for a denied,
+   * ignored, too-large or binary file. Read only.
+   */
+  readProjectFileAsPerson?(folder: string, path: string, caller?: FerretId): Promise<Readonly<Record<string, unknown>>>;
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   /**
    * What a finished ferret handed back with `signal done`: its `summary.md` as it wrote it (today's session

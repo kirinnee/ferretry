@@ -112,6 +112,7 @@ import { ferretsAgendaContext } from './modules/agenda-context.ts';
 import { ferretProjects } from './modules/ferret-projects.ts';
 import { ferretSyncObjects, ferretSyncSources } from './modules/sync-source.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
+import { readFileAsPerson } from './lib/runtime/mounts/session-filesystem.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
   KernelDiffScratch,
@@ -1374,6 +1375,26 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        // Projects' file reader ALONE gets the person's masked read below a registered folder (the same service, pinner and answer as fs/file).
+        ...(needer.id === 'projects'
+          ? {
+              readProjectFileAsPerson: async (folder: string, path: string, caller?: FerretId) => {
+                if (caller !== undefined)
+                  throw new ApiError(403, 'a project file is read by a person, not by a ferret', 'person_only');
+                return await readFileAsPerson(
+                  new SessionFilesystem(
+                    new KernelSessionRootPinner(kernel.roots.root('imports', { subfolder: folder })),
+                    sessionGit,
+                    () => kernel.clock.nowMs(),
+                    home.current(),
+                  ),
+                  kernel.redaction,
+                  folder,
+                  path,
+                );
+              },
+            }
+          : {}),
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
         archivedFerrets: sinceMs =>
           hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,

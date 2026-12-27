@@ -1,4 +1,4 @@
-import { FerretSearchQuerySchema } from '@ferretry/core-ferrets/contract';
+import { type FerretsApi, FerretSearchQuerySchema } from '@ferretry/core-ferrets/contract';
 import { isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
@@ -139,6 +139,49 @@ export const filesRoute =
       index: held.index.summary,
     };
     return jsonResponse(answer);
+  };
+
+/** What a path below a project folder may look like before anything is opened: relative, no NUL, no `..` segment. */
+function contentPathOf(raw: string | undefined): string {
+  const bad = new ApiError(400, 'that path is not usable', 'invalid_path');
+  if (raw === undefined || raw === '' || raw.length > 4096 || raw.includes('\0') || raw.startsWith('/')) throw bad;
+  if (raw.split('/').some(segment => segment === '..' || segment === '')) throw bad;
+  return raw;
+}
+
+/**
+ * `GET /v1/projects/:id/files/content?path=<relative>`: ONE file below a registered project's folder, read by a PERSON
+ * through Ferrets' own file read (`readProjectFileAsPerson`, the same service, pinner, policy and masking as
+ * `GET /v1/ferrets/:ferretId/fs/file`) and never by a reader of Projects'. Only `path` is a parameter. The place is
+ * admitted first, exactly as the index routes do: a folder that is no longer the registered one reads nothing. The folder
+ * handed over is the REGISTERED one; Ferrets cannot tell a registered folder from any string, so Projects names it after
+ * admission. No Ferrets (or one without the method): a plain 503, and no second reader.
+ */
+export const fileContentRoute =
+  (
+    registry: ProjectRegistry,
+    cache: ProjectIndexCache,
+    place: FilePlace,
+    ferrets: () => Pick<FerretsApi, 'readProjectFileAsPerson'> | undefined,
+  ): RouteHandler =>
+  async call => {
+    for (const [name] of call.request.query) {
+      if (name !== 'path') throw new ApiError(400, `unknown files parameter ${name}`, 'unknown_parameter');
+    }
+    // A ferret's token is refused before the project, the folder or a file is touched (the manifest says caller: person; this is the second lock).
+    if (isFerretCall(call))
+      throw new ApiError(403, 'a project file is read by a person, not by a ferret', 'person_only');
+    const project = await projectOf(registry, call.params.get('id'));
+    const path = contentPathOf(queryValue(call.request, 'path'));
+    const read = ferrets()?.readProjectFileAsPerson;
+    if (read === undefined)
+      throw new ApiError(
+        503,
+        'files cannot be opened here: this machine has no file reader',
+        'file_reader_unavailable',
+      );
+    await admit(call, cache, project, place).catch(refusal);
+    return jsonResponse(await read(project.path, path));
   };
 
 /** `GET /v1/projects/:id/files/status`: the coverage block alone, never waiting for a build, for a badge. */
