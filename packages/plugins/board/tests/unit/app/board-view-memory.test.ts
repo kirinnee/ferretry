@@ -96,3 +96,39 @@ describe('BoardViewMemory', () => {
     expect(store.snapshot()).toBe('list');
   });
 });
+
+describe('the browser storage a view memory without an injected one reads', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const restore = () => {
+    if (original === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
+    else Object.defineProperty(globalThis, 'localStorage', original);
+  };
+
+  it('takes localStorage when it is whole, and none when it is missing, half there, or throws', () => {
+    try {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: { getItem: () => 'list', setItem: () => undefined },
+        configurable: true,
+        writable: true,
+      });
+      expect(new BoardViewMemory().snapshot()).toBe('list');
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: { getItem: () => 'list' },
+        configurable: true,
+        writable: true,
+      });
+      expect(new BoardViewMemory().snapshot()).toBeNull();
+      Object.defineProperty(globalThis, 'localStorage', { value: undefined, configurable: true, writable: true });
+      expect(new BoardViewMemory().snapshot()).toBeNull();
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        get: () => {
+          throw new Error('blocked');
+        },
+      });
+      expect(new BoardViewMemory().snapshot()).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+});
