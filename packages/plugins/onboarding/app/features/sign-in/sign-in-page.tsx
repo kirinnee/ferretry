@@ -32,7 +32,7 @@ import {
 } from './sign-in-model.ts';
 
 /** How long the page waits for the command a machine tool answered before it shows the plain steps. */
-export const COMMAND_WAIT_MS = 4000;
+const COMMAND_WAIT_MS = 4000;
 
 type Read =
   | { readonly kind: 'reading' }
