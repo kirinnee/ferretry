@@ -347,13 +347,22 @@ export function createWardenShared(host: WardenHost) {
       : await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
     if (watchers === undefined) return 'whether someone has its own screen open could not be read';
     if (watchers > 0) return 'someone has its own screen open';
-    // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
-    const pages = await browsers()
-      ?.pagesOf(id as FerretId)
-      .catch(() => undefined);
-    if (browsers() !== undefined && pages === undefined) return 'whether it has a browser page open could not be read';
-    if (pages !== undefined && pages.length > 0)
-      return 'it holds a browser page, and whether it was handed to the owner cannot be proved';
+    const rule = kind?.pages ?? 'any';
+    // An owner's Yes asks nothing about pages; everything above this line still held in this rule.
+    if (rule === 'ignored') return undefined;
+    // The Browsers plugin being off means there is no page to hold.
+    const port = browsers();
+    if (port === undefined) return undefined;
+    if (rule === 'with-owner') {
+      // Only a page the owner has a hand in. A port that cannot say, or a read that fails, is held: never "none".
+      if (port.pagesWithOwner === undefined) return 'whether it has a browser page with you could not be read';
+      const withOwner = await port.pagesWithOwner(id as FerretId).catch(() => undefined);
+      if (withOwner === undefined) return 'whether it has a browser page with you could not be read';
+      return withOwner.length > 0 ? 'you have one of its browser pages' : undefined;
+    }
+    const pages = await port.pagesOf(id as FerretId).catch(() => undefined);
+    if (pages === undefined) return 'whether it has a browser page open could not be read';
+    if (pages.length > 0) return 'it holds a browser page, and whether it was handed to the owner cannot be proved';
     return undefined;
   };
 

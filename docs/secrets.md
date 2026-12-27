@@ -3677,6 +3677,24 @@ account's **agent socket and git settings**, and only then. One resolver decides
 repository's own account, else the project's first account. A link to an account that no longer exists gives **nothing**
 (never another account). A folder outside every project, or an account with no key Ferretry made, changes nothing.
 
+**The folder above the repositories** (the project's folder is no repository itself, its repositories lie in it; the ownership
+table's line 8a, `packages/plugins/projects/contract/resolver.ts`). A ferret that works there gets the project's account as if it worked
+in one of them: same key, same `gh`, same check of every push, the same question before the default branch.
+
+- Only the repositories **below that folder** count, and one that another project owns does not. None below: as before.
+- They must all have **one** account. If they differ, the ferret starts, Git is given **no identity** (what Git gets is fixed at the
+  start, and Ferretry does not guess): `git push`, `git pull`, `git fetch` and `git clone` over GitHub **do not work from there**, a public
+  repository included. One sentence says so, names the repositories and says to start the ferret in the repository's own folder. `gh` is
+  decided anew at every call, so it works inside one of them. The same when the project's list of checkouts was cut short.
+- Git over ssh to **another host** is refused as from inside a linked repository: only the account's host goes through the helper. A
+  ferret above a GitHub and a GitLab repository can therefore no longer reach GitLab over ssh.
+- **Not** for a project with no linked account, nor for the home project (the owner's home folder or above): their ferrets keep the
+  person's own Git setup.
+- **Not reached yet**, and answered as before: a folder with none of the project's repositories below it (a notes folder, an empty
+  project folder, a project whose repositories are only attached from elsewhere), and one whose repositories below all belong to other
+  projects. A ferret there pushes with the person's own Git setup, also into a linked repository it walks to.
+- A ferret that runs already keeps what it was given. Restart it to get the account.
+
 - **What the pane gets** (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read
   from anywhere): `SSH_AUTH_SOCK`, and `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` for `user.name`,
   `user.email` (`<id>+<login>@users.noreply.github.com`, an address GitHub counts as verified), and, for what is
@@ -3729,7 +3747,7 @@ an ssh agent socket a login set stays in the environment (ignored by `IdentityAg
 holds the person's OWN key is not blocked: it was never Ferretry's. An account with no key Ferretry made (none, or the
 person's own) is launched exactly as before and gets no sentence. Only the unavailable-key case changes the
 environment. A served push key sets both `core.sshCommand` and `GIT_SSH_COMMAND`, so a login's own command cannot
-accidentally bypass the helper. Projects without a connected account and plain folders keep their own Git setup,
+accidentally bypass the helper. Projects without a connected account, and plain folders with no repository of the project below them, keep their own Git setup,
 unchecked, until setup.
 
 P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
@@ -3755,7 +3773,7 @@ account's token"). The token is never in the ferret's environment, never in a re
 **Which account, which repository.**
 
 - The account is B4's one resolver (`accountForFolder`) on the `cwd`: folder → project → the repository's own account →
-  the project's first account. Outside a project linked to an account the call is refused with "This folder is in no
+  the project's first account; above the repositories, the one account they all have. Outside a project linked to an account the call is refused with "This folder is in no
   project linked to a GitHub account… Link one on the project page." **The host's own `gh` is never a fallback.**
 - **A ferret may only name its own folder (or one below it)**, checked against the folder Ferrets recorded for that
   ferret (its real path), so it cannot pick a neighbouring project's account by naming that path (but see the GAP below on a broad folder). The account is also resolved from the ferret's OWN folder, and a `cwd` that resolves to a different project or account (a project nested below the ferret's folder) is refused, so a nested project cannot lend a ferret another account. A ferret may not
@@ -3764,7 +3782,8 @@ account's token"). The token is never in the ferret's environment, never in a re
   `-R OWNER/NAME` unless the argv already names one, and filled into a `gh api` endpoint's `{owner}`/`{repo}`. **No file
   in an agent's folder is opened**: not `.git/config`, not `.git/HEAD`. So a repository's own git config (`core.fsmonitor`,
   `core.sshCommand`, filters) and hooks can never run with the token, and a remote an agent edited changes nothing. A
-  consequence: `gh pr create` needs `--head <branch>` (the client fills it), and a folder the project has not scanned
+  consequence: above exactly one repository that one is taken by itself; above several the refusal names them (up to ten) with their
+  accounts, and `gh` works inside one or with `-R`. `gh pr create` needs `--head <branch>` (the client fills it), and a folder the project has not scanned
   needs `-R`.
 
 **The policy** (`gh-policy.ts`, pure) is an allow-list of commands and subcommands in front of the seam, and it says what

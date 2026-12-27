@@ -155,6 +155,28 @@ describe('a tiny task that ends by itself', () => {
     await service.tidy();
     should(world.finished).have.length(1);
   });
+  it('should not end on the result he read before it went back from done: he has to see the new one', async () => {
+    const { world, turn } = rig();
+    const by = { kind: 'ferret', ferret: 'nova', name: 'nova' };
+    const moved = (seq: number, at: string, from: string, to: string) => ({
+      ...{ seq, at, actor: by, type: 'staged', from, to, reason: 'the wrong folder', lane: 'doing' },
+    });
+    const held = world.task as Task;
+    const [read] = world.items;
+    world.task = {
+      ...held,
+      history: [
+        ...held.history,
+        moved(98, T(4), 'work', 'done'),
+        moved(99, T(4), 'done', 'work'),
+      ] as unknown as Task['history'],
+    };
+    await turn();
+    should(world.finished).eql([]);
+    world.items = [{ ...(read as OwnItem), at: T(5) }];
+    await turn();
+    should(world.finished).eql([ID]);
+  });
   it('should wait for the quiet half minute, and while its ferret works on', async () => {
     const { world, service } = rig();
     await service.turnEnded('nova');
