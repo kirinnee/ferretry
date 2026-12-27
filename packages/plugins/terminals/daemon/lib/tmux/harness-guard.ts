@@ -55,7 +55,7 @@ export class UnprovableHarnessError extends LaunchGuardRefusal {
       why === 'own-path'
         ? 'test mode refused to launch: the launch PATH could not be searched completely, so it cannot prove which ' +
             `${GUARDED_HARNESS_NAMES.join('/')} the pane reaches. A test must keep the PATH it sets in a ferret's ` +
-            'environment to absolute folders, at most 64 of them, with no empty entry.'
+            'environment to absolute folders, at most 256 of them, with no empty entry.'
         : 'test mode refused to launch: this daemon has no PATH to search, so it cannot prove which ' +
             `${GUARDED_HARNESS_NAMES.join('/')} the pane reaches. A test must put a fake first on the daemon's PATH.`,
     );

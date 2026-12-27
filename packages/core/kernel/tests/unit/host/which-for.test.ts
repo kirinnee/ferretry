@@ -54,23 +54,40 @@ describe('K18 whichForCommand: the handle’s PATH only, failing closed', () => 
       });
   });
 
-  test('a PATH past the 64-folder bound is unprovable: a shell would search the folders this lookup skips', async () => {
+  test('a PATH past the folder bound is unprovable: a shell would search the folders this lookup skips', async () => {
     const filler = Array.from({ length: MAX_SEARCH_DIRECTORIES }, (_, index) => `/d${String(index)}`);
     const real = '/home/me/.nix-profile/bin';
-    // 64 missing folders, then the one holding the command: the old lookup said `absent`, the shell finds it.
+    // A full bound of missing folders, then the one holding the command: the old lookup said `absent`, the shell finds it.
     expect(await whichForCommand('claude', [...filler, real].join(':'), probe([`${real}/claude`]))).toEqual({
       kind: 'unprovable',
     });
     expect(await whichForCommand('claude', [...filler, real].join(':'), probe([]))).toEqual({ kind: 'unprovable' });
     // Exactly the bound is searched to the end, so a miss is a miss and a hit is a hit.
     expect(await whichForCommand('claude', filler.join(':'), probe([]))).toEqual({ kind: 'absent' });
-    expect(await whichForCommand('claude', filler.join(':'), probe(['/d63/claude']))).toEqual({
+    expect(
+      await whichForCommand('claude', filler.join(':'), probe([`/d${String(MAX_SEARCH_DIRECTORIES - 1)}/claude`])),
+    ).toEqual({
       kind: 'found',
-      path: '/d63/claude',
+      path: `/d${String(MAX_SEARCH_DIRECTORIES - 1)}/claude`,
     });
-    // Duplicates count once: 70 entries over 64 unique folders are still searched completely.
+    // Duplicates count once: more entries than the bound, over exactly the bound of unique folders, are still searched completely.
     expect(await whichForCommand('claude', [...filler, ...filler.slice(0, 6)].join(':'), probe([]))).toEqual({
       kind: 'absent',
+    });
+  });
+
+  test('a PATH of 100 folders with the command in the last one is found; one past the bound stays unprovable', async () => {
+    const hundred = Array.from({ length: 100 }, (_, index) => `/p${String(index)}`);
+    expect(await whichForCommand('tmux', hundred.join(':'), probe(['/p99/tmux']))).toEqual({
+      kind: 'found',
+      path: '/p99/tmux',
+    });
+    expect(await whichForCommand('tmux', hundred.join(':'), probe([]))).toEqual({ kind: 'absent' });
+    const tooMany = Array.from({ length: MAX_SEARCH_DIRECTORIES + 1 }, (_, index) => `/p${String(index)}`);
+    expect(
+      await whichForCommand('tmux', tooMany.join(':'), probe([`/p${String(MAX_SEARCH_DIRECTORIES)}/tmux`])),
+    ).toEqual({
+      kind: 'unprovable',
     });
   });
 

@@ -92,6 +92,20 @@ describe('which: the search is bounded and absolute', () => {
     expect(asked).toHaveLength(MAX_SEARCH_DIRECTORIES);
   });
 
+  test('a daemon started out of a big Nix shell (80 folders in front) still finds a program in the profile at the END', async () => {
+    const shell = Array.from({ length: 80 }, (_, index) => `/nix/store/shell-${String(index)}/bin`);
+    const path = [...shell, '/home/me/.nix-profile/bin', '/usr/bin'].join(':');
+    expect(
+      await whichCommand('tmux', { path }, async candidate => candidate === '/home/me/.nix-profile/bin/tmux'),
+    ).toBe('/home/me/.nix-profile/bin/tmux');
+    expect(await whichCommand('git', { path }, async candidate => candidate === '/usr/bin/git')).toBe('/usr/bin/git');
+  });
+
+  test('a PATH of 100 folders and the program in the last one: found', async () => {
+    const path = Array.from({ length: 100 }, (_, index) => `/q${String(index)}`).join(':');
+    expect(await whichCommand('npx', { path }, async candidate => candidate === '/q99/npx')).toBe('/q99/npx');
+  });
+
   test('a probe that throws passes that candidate over', async () => {
     const found = await whichCommand('npx', { path: '/a:/b' }, async path => {
       if (path === '/a/npx') throw new Error('EACCES');

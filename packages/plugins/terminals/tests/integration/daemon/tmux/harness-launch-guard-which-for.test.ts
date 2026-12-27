@@ -9,13 +9,15 @@ import { RealHarnessRefusedError, UnprovableHarnessError } from '../../../../dae
 /**
  * The launch guard over the REAL `kernel.paths.whichFor` (`whichForCommand`, through the kernel's testing host), not a
  * stand-in: a launch whose handle sets a PATH the lookup cannot search to the end must be REFUSED, never read as "no
- * real harness here". The fixture is a real-looking install in the LAST folder of a PATH longer than the 64 the lookup
+ * real harness here". The fixture is a real-looking install in the LAST folder of a PATH longer than the 256 the lookup
  * searches; a shell finds it, so the guard must not call the PATH clean.
  */
 const REAL_INSTALL = '/fixture/home/.claude/local';
 const handle = { names: ['PATH'] } as unknown as ChildEnvironment;
 const requester = 'guard-host';
 
+/** The kernel's search bound (`MAX_SEARCH_DIRECTORIES`); a plugin test holds the number, not an import of the kernel's host. */
+const BOUND = 256;
 const fillers = (count: number): string[] => Array.from({ length: count }, (_, index) => `/fixture/missing-${index}`);
 
 /** A plugin that hands the kernel's own `whichFor` to the guard, the way the terminals plugin wires it. */
@@ -57,9 +59,9 @@ async function guardOver(handlePath: string): Promise<{ guard: RealHarnessLaunch
 const launch = { session: 'work', cwd: '/', command: ['claude'] as [string], envNames: ['PATH'], handle };
 
 describe('RealHarnessLaunchGuard over the real kernel.paths.whichFor', () => {
-  it('should refuse a real install in a folder past the 64th of the handle PATH', async () => {
-    // Arrange: 64 missing folders, then the install: the old lookup stopped at the 64th and said `absent`.
-    const subject = await guardOver([...fillers(64), REAL_INSTALL].join(':'));
+  it('should refuse a real install in a folder past the 256th of the handle PATH', async () => {
+    // Arrange: a full bound of missing folders, then the install: a lookup that stopped at the bound said `absent`.
+    const subject = await guardOver([...fillers(BOUND), REAL_INSTALL].join(':'));
 
     try {
       // Act
@@ -90,7 +92,7 @@ describe('RealHarnessLaunchGuard over the real kernel.paths.whichFor', () => {
 
   it('should still judge a PATH it searched to the end: a real install within the bound is refused as one', async () => {
     // Arrange
-    const subject = await guardOver([...fillers(63), REAL_INSTALL].join(':'));
+    const subject = await guardOver([...fillers(BOUND - 1), REAL_INSTALL].join(':'));
 
     try {
       // Act
@@ -106,7 +108,7 @@ describe('RealHarnessLaunchGuard over the real kernel.paths.whichFor', () => {
 
   it('should allow a fully searched PATH that holds no harness at all', async () => {
     // Arrange
-    const subject = await guardOver(fillers(64).join(':'));
+    const subject = await guardOver(fillers(BOUND).join(':'));
 
     try {
       // Act
