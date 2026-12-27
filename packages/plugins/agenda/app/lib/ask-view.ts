@@ -67,6 +67,8 @@ export interface PageWords {
   readonly need?: string | undefined;
   readonly where?: string | undefined;
   readonly background?: string | undefined;
+  /** Whether the item still asks something of him (default: it does). A closed item has no "What I need from you" card: its answer stands first. */
+  readonly asks?: boolean | undefined;
 }
 
 export interface DrawnWords extends PageWords {
@@ -79,13 +81,23 @@ export interface DrawnWords extends PageWords {
   readonly needStands: boolean;
 }
 
-/** The parts of an open ask that are DRAWN, each only when its words are not said above it, in the page's order; what it is about also gives way to an ask that opens with it. */
+/**
+ * The parts of an item that are DRAWN, each only when its words are not said above it, in the page's order.
+ *
+ * WHAT I NEED FROM YOU IS NEVER LEFT OUT while the item is open: where its words say what the title says, the card is there and says them; where they
+ * say what the about part says, the ABOUT part goes (the need is the strongest, so it stays and the other line gives way); and an item with no need of its
+ * own (the question stands in the about words) takes its title for the need. A closed item (`asks: false`) has none.
+ */
 export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
     text === undefined || repeats(text, said) ? undefined : text;
+  const ownNeed = words.need !== undefined && bare(words.need) !== '' ? words.need : undefined;
+  // What is asked of him: his words, or else the title (an open item always has one; a closed one none).
+  const need = words.asks === false ? undefined : (ownNeed ?? title);
   // The ferret's own idea keeps its part even when the words repeat the title: it is the only place that says nobody asked for it.
-  const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, words.need]);
-  const need = once(words.need, [title, about]);
+  const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, need]);
+  // Whether the need stands in words of its own that are not the about words (the old rule: a long about part may then be folded to its first lines).
+  const needOwn = once(words.need, [title, about]);
   const basis = once(words.basis, [title, about, need]);
   const around = once(words.around, [title, about, basis, need]);
   const where = once(words.where, [title, about, basis, need]);
@@ -94,7 +106,7 @@ export const saidOnce = (title: string, words: PageWords): DrawnWords => {
     each => each !== undefined && bare(each) !== '' && repeats(each, [title]),
   );
   const needStands =
-    need !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
+    needOwn !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
   return { about, basis, around, idea: words.idea, need, where, background, inTitle, needStands };
 };
 

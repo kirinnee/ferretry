@@ -48,6 +48,38 @@ describe('saidOnce (the parts of an open ask)', () => {
     });
   });
 
+  describe('WHAT I NEED FROM YOU is never left out while the item is open', () => {
+    it('need said as the title says it: the card is there, with the words', () => {
+      expect(saidOnce(TITLE, { need: `${TITLE}.`, about: 'The old disk is nearly full.' }).need).toBe(`${TITLE}.`);
+    });
+
+    it('need said as the about part says it: the ABOUT goes and the need stays', () => {
+      const once = saidOnce(TITLE, { about: 'Pick a day.', need: 'Pick a day.' });
+      expect([once.about, once.need]).toEqual([undefined, 'Pick a day.']);
+      // The same in the other direction: a cut beginning of the about words is the same words.
+      const cut = saidOnce(TITLE, { about: 'Pick a day.', need: 'Pick a day.' });
+      expect(cut.need).toBe('Pick a day.');
+    });
+
+    it('a question in the about words with no need of its own: the title is the need', () => {
+      const about = 'The party is in May. Where do we go when it rains?';
+      expect(saidOnce('Pick a hall', { about })).toMatchObject({ need: 'Pick a hall', about });
+      expect(saidOnce('Pick a hall', { about, need: '  ' }).need).toBe('Pick a hall');
+      expect(saidOnce('Pick a hall', { about: undefined, need: undefined }).need).toBe('Pick a hall');
+    });
+
+    it('an item about the same words as its title and with no need: the need is the title, the about part is not drawn twice', () => {
+      expect(saidOnce(TITLE, { about: TITLE })).toMatchObject({ need: TITLE, about: undefined, inTitle: true });
+    });
+
+    it('a closed item has no need card, and its other parts are as before', () => {
+      expect(saidOnce(TITLE, { asks: false, need: 'Pick a day.', about: 'The disk is full.' })).toMatchObject({
+        need: undefined,
+        about: 'The disk is full.',
+      });
+    });
+  });
+
   it('keeps a long part that begins like the title, whole', () => {
     const long = `${TITLE}. ${'The old disk is nearly full and slow. '.repeat(20)}`;
     const once = saidOnce(TITLE, { about: long, need: 'Pick a day.' });
@@ -64,7 +96,7 @@ describe('saidOnce (the parts of an open ask)', () => {
     // The need is only the beginning of the about words: those are drawn, and then whole.
     expect(saidOnce(TITLE, { about, need: 'The party is in May.' })).toMatchObject({
       about,
-      need: undefined,
+      need: 'The party is in May.',
       needStands: false,
     });
   });
