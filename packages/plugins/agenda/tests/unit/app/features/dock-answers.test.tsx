@@ -180,6 +180,6 @@ describe('the answers’ stylesheet', () => {
     expect(css).not.toContain('max-width: 20rem');
     expect(rule('.kt-btn.fy-dock-answer')).not.toContain('nowrap');
     // The answer that carries the badge has 4 px more at its top, so "My pick" never touches a two-line label.
-    expect(css).toContain('.kt-btn.fy-dock-answer:has(.fy-dock-answer__badge) {\n  padding-top: 9px;');
+    expect(css).toContain('.kt-btn.fy-dock-answer:has(.fy-dock-answer__badge) {\n  padding-top: 11px;');
   });
 });
