@@ -33,10 +33,11 @@ export type ExpectedAccount =
   | { readonly kind: 'none' }
   | { readonly kind: 'conflict' }
   | { readonly kind: 'unlisted'; readonly project: string }
-  | { readonly kind: 'several'; readonly project: string };
+  | { readonly kind: 'several'; readonly project: string }
+  | { readonly kind: 'linked-below' };
 
 export interface OwnershipRow {
-  /** The table line the row pins (`1`, `1x`, `2` … `9`, `6t`, `6c`, `8a`), and the review finding it came from when it came from one. */
+  /** The table line the row pins (`1`, `1x`, `2` … `9`, `6t`, `6c`, `8a`, `8b`), and the review finding it came from when it came from one. */
   readonly line: string;
   readonly name: string;
   readonly projects: readonly ProjectInfo[];
@@ -471,18 +472,18 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     account: NONE,
   },
   {
-    line: '8',
-    name: 'a folder in no repository is the deepest holder’s',
+    line: '8a',
+    name: 'a folder in no repository is the deepest holder’s, and takes its account',
     // Broken: the shallower holder wins.
     projects: [project('p', '/srv/p', { accounts: ['acc-p'] }), project('inner', '/srv/p/a', { accounts: ['acc-i'] })],
     folder: '/srv/p/a/docs',
     commonDirectory: undefined,
     owner: 'inner',
     via: 'path',
-    account: NONE,
+    account: linked('acc-i'),
   },
   {
-    line: '8',
+    line: '8a',
     name: 'a project’s named worktree folder is its own, ahead of a project that holds it by path',
     // Broken: the home project that contains the worktree folder wins.
     projects: [project('home', TABLE_HOME, { accounts: ['acc-h'] }), project('pwt', '/srv/p', { accounts: ['acc-p'] })],
@@ -490,7 +491,7 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     commonDirectory: undefined,
     owner: 'pwt',
     via: 'path',
-    account: NONE,
+    account: linked('acc-p'),
   },
   {
     line: '8a',
@@ -554,8 +555,8 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     account: { kind: 'several', project: 'p' },
   },
   {
-    line: '8a',
-    name: 'the repository of a project nested below gives no account here',
+    line: '8b',
+    name: 'the repository of a project nested below gives no account here, and is closed for a push',
     // Broken: the inner project's repository counts for the outer one, which then pushes to it as its own account.
     projects: [
       project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'inner/app' }] }),
@@ -565,7 +566,7 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     commonDirectory: undefined,
     owner: 'p',
     via: 'path',
-    account: NONE,
+    account: { kind: 'linked-below' },
   },
   {
     line: '8a',
@@ -617,24 +618,165 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     account: NONE,
   },
   {
-    line: '8',
-    name: 'the home project gives no plain folder its account, whatever it holds below',
+    line: '8b',
+    name: 'the home project gives no plain folder its account, and what it links below is closed',
     // Broken: one linked repository in the home gives every ferret in any folder of the person that account.
     projects: [project('home', TABLE_HOME, { accounts: ['acc-h'], repos: [{ path: 'code/app' }] })],
     folder: '/home/alex/code',
     commonDirectory: undefined,
     owner: 'home',
     via: 'path',
-    account: NONE,
+    account: { kind: 'linked-below' },
   },
   {
-    line: '8',
-    name: 'a plain folder BESIDE the repositories of a linked project gets nothing',
+    line: '8a',
+    name: 'a plain folder BESIDE the one repository of a linked project takes its account',
+    // Broken: the machine’s own identity pushes, once the ferret walks over to it.
     projects: [project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'app' }] })],
     folder: '/srv/p/notes',
     commonDirectory: undefined,
     owner: 'p',
     via: 'path',
+    account: linked('acc-p'),
+  },
+  {
+    line: '8a',
+    name: 'beside repositories with two accounts it takes neither',
+    projects: [
+      project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'app' }, { path: 'api', account: 'pin' }] }),
+    ],
+    folder: '/srv/p/notes',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: { kind: 'several', project: 'p' },
+  },
+  {
+    line: '8a',
+    name: 'an EMPTY project folder takes the project’s first account',
+    // Broken: the first repository made there is pushed by the machine’s own identity.
+    projects: [project('p', '/srv/p', { accounts: ['acc-p', 'acc-2'], repos: [] })],
+    folder: '/srv/p',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: linked('acc-p'),
+  },
+  {
+    line: '8a',
+    name: 'so does one nobody has looked at, and a folder a running copy stands in',
+    projects: [project('p', '/srv/p', { accounts: ['acc-p'] })],
+    folder: '/srv/p/.fy-copy-1',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: linked('acc-p'),
+  },
+  {
+    line: '8a',
+    name: 'an empty project folder with no account gives nothing (owner Q7)',
+    projects: [project('p', '/srv/p', { repos: [] })],
+    folder: '/srv/p',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: NONE,
+  },
+  {
+    line: '8a',
+    name: 'a project whose repositories are attached from elsewhere gives its own folder their account',
+    projects: [project('p', '/srv/p', { accounts: ['acc-p'], repos: [], extraRepos: [attached('/data/tool')] })],
+    folder: '/srv/p',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: linked('acc-p'),
+  },
+  {
+    line: '8a',
+    name: 'an attached repository and a pinned one are two accounts',
+    // Broken: only the scanned rows are asked, and the attached one is pushed as the wrong person.
+    projects: [
+      project('p', '/srv/p', {
+        accounts: ['acc-p'],
+        repos: [{ path: 'app', account: 'pin' }],
+        extraRepos: [attached('/data/tool')],
+      }),
+    ],
+    folder: '/srv/p/notes',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: { kind: 'several', project: 'p' },
+  },
+  {
+    line: '8a',
+    name: 'beside a list cut at its cap nothing is said to be all of them',
+    projects: [
+      project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'a', checkouts: 3, checkoutPaths: ['a', 'b'] }] }),
+    ],
+    folder: '/srv/p/notes',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: { kind: 'unlisted', project: 'p' },
+  },
+  {
+    line: '8a',
+    name: 'a repository Git could not read is still its row’s, not the ones below it',
+    // Broken: the account of the one that lies in it.
+    projects: [
+      project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'app', account: 'pin' }, { path: 'app/lib' }] }),
+    ],
+    folder: '/srv/p/app',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: linked('pin'),
+  },
+  {
+    line: '8b',
+    name: 'a folder no project holds, above a linked repository, gets no account, and that one is closed',
+    // Broken: the machine’s own identity pushes to it, and nobody is asked about main.
+    projects: [project('p', '/data/code/app', { accounts: ['acc-p'], repos: [{ path: '.' }] })],
+    folder: '/data/code',
+    commonDirectory: undefined,
+    owner: undefined,
+    via: 'none',
+    account: { kind: 'linked-below' },
+  },
+  {
+    line: '8b',
+    name: 'a project with no account, above a linked project’s repository, closes that one',
+    projects: [
+      project('p', '/srv/p', { repos: [{ path: 'app' }] }),
+      project('in', '/srv/p/in', { accounts: ['acc-i'], repos: [{ path: '.' }] }),
+    ],
+    folder: '/srv/p',
+    commonDirectory: undefined,
+    owner: 'p',
+    via: 'path',
+    account: { kind: 'linked-below' },
+  },
+  {
+    line: '9',
+    name: 'a folder above repositories nobody linked is nobody’s (owner Q7)',
+    projects: [project('p', '/data/code/app', { repos: [{ path: '.' }] })],
+    folder: '/data/code',
+    commonDirectory: undefined,
+    owner: undefined,
+    via: 'none',
+    account: NONE,
+  },
+  {
+    line: '9',
+    name: 'the home folder itself is left alone, whatever stands below it',
+    // Broken: every ferret the person starts at home loses a push it has today.
+    projects: [project('p', `${TABLE_HOME}/app`, { accounts: ['acc-p'], repos: [{ path: '.' }] })],
+    folder: TABLE_HOME,
+    commonDirectory: undefined,
+    owner: undefined,
+    via: 'none',
     account: NONE,
   },
   {

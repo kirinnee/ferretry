@@ -48,15 +48,15 @@ const MAX_REFUSAL_LENGTH = 1_000;
 
 const NO_PROJECT =
   "This folder is in no project linked to a GitHub account, so Ferretry's gh has no account here. Link one on the project page.";
-/** The folder is above more than one repository: they are named, so the next command is right. */
+/** The folder is in no repository and its project has several: they are named, so the next command is right. */
 const whichRepository = (repositories: string): string =>
-  `This folder is above more than one repository: ${repositories}. Go into one (\`cd\`), or name it with -R OWNER/NAME.`;
+  `This folder is in no repository, and its project has more than one: ${repositories}. Go into one (\`cd\`), or name it with -R OWNER/NAME.`;
 /** And they do not all have the same account: only the repository itself says which. */
 const whichAccount = (repositories: string): string =>
-  `This folder is above repositories that do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
+  `This folder is in no repository, and its project's do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
 /** The list of them was cut short: which account the rest has is not known from above. */
 const whichListed = (repositories: string): string =>
-  `This folder is above repositories of a project whose list of them is cut short. Listed are: ${repositories}. Go into one (\`cd\`) and run gh there.`;
+  `This folder is in no repository, and its project's list of them is cut short. Listed are: ${repositories}. Go into one (\`cd\`) and run gh there.`;
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
 
@@ -159,18 +159,15 @@ export class GhRunner {
     const exists = (id: string) => accounts.some(account => account.id === id);
     const home = await this.deps.home?.();
     const at = (folder: string) => decideAccountForFolder(folder, projects, exists, this.deps.commonDirectory, home);
-    // A plain folder inside the ferret's own (its notes, say) is no repository of its own to ask: the ferret's folder answers for it.
-    const plainInside = async (): Promise<boolean> =>
-      own !== undefined && plain(own) !== cwd && (await this.deps.commonDirectory(cwd)) === undefined;
-    const here = (await at(cwd)) ?? ((await plainInside()) && own !== undefined ? await at(plain(own)) : undefined);
+    const here = await at(cwd);
     if (here !== undefined && 'several' in here)
       return refused(whichAccount(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
     if (here !== undefined && 'unlisted' in here && here.below.length > 0)
       return refused(whichListed(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
     const found = here !== undefined && 'account' in here ? here : undefined;
     if (own !== undefined && plain(own) !== cwd) {
-      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another. Above
-      // repositories with several accounts, or a list cut short, it was handed none: there the repository it is run in says which,
+      // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another. In no
+      // repository, and with several accounts or a list cut short, it was handed none: there the repository it is run in says which,
       // inside its own project.
       const mine = await at(plain(own));
       const unsaid =
@@ -178,7 +175,7 @@ export class GhRunner {
           ? undefined
           : 'several' in mine
             ? mine.several
-            : 'unlisted' in mine
+            : 'unlisted' in mine && mine.below.length > 0
               ? mine.unlisted
               : undefined;
       const same =

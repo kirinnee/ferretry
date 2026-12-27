@@ -29,16 +29,17 @@ import type { ProjectInfo } from './wire.ts';
  * | 6t | within one of lines 2-6, several projects: the deepest that holds the FOLDER by path, then the deepest folder; an exact tie is ambiguous (as 1x) |  |  |
  * | 6c | the owner's rows that name C pin two different accounts                      | the owner                       | conflict                                 |
  * | 7  | nobody names C, and a project with a linked account that holds the folder by path has a scan row cut at its cap (an unlisted clone) | the path holder (`path`) | unlisted: no identity at all |
- * | 8a | there is no C, and the folder stands ABOVE repositories of the non-home project that holds it by path (its scan rows with a checkout below the folder; one that another project owns by lines 1-6 is not counted) | the path holder (`path`) | the ONE account all of them have; none when none has one; several when they differ; unlisted when such a row is cut at its cap |
+ * | 8a | there is no C, and a non-home project holds the folder by path: judged are its repository AT the folder (Git could not be read there), else those BELOW it, else (none below that another project links) ALL of them, attached ones too. One that another project owns by lines 1-6 is not counted | the path holder (`path`) | the ONE account they all have; the project's first account when it has no repository yet; none when none has one; several when they differ; unlisted when such a row is cut at its cap |
+ * | 8b | there is no C, 8a gives none, the folder is not the home folder or above, and repositories with an account of any project stand below it | the path holder, if any (`path`) | linked-below: none is lent, and a push to a linked repository is closed there |
  * | 8  | nobody names C (or there is no C): a project holds the folder by path (its named worktree folder, else the deepest folder or attached repository) | it (`path`) | none |
  * | 9  | nothing holds it                                                             | none (`none`)                   | none                                     |
  *
- * What line 8a does not reach yet: a folder with none of the project's repositories below it (its notes, an EMPTY project folder), and
- * one whose repositories below all belong to other projects. Those are line 8 or 9 and get none.
+ * Not reached, declared: the home folder itself and above, and any folder outside every linked project with no linked repository below it.
+ * They are line 8 or 9 and get none, so a ferret there pushes as the owner, also to a linked repository it walks to.
  *
  * "None" for an account is owner Q7: the ferret pushes on the owner's own Git setup, unchecked, exactly as outside Ferretry. Only
- * lines 7 and 8a (several, or a row cut at its cap) withhold every identity: what Git gets is fixed at the start, so a ferret above
- * repositories with different accounts starts, and pushes nothing from there. Line 7 only when NO project names the repository: a known owner with no account is line 1-6 and
+ * an unlisted answer (line 7, and 8a with a row cut at its cap) withholds every identity. What Git gets is fixed at the start, so where 8a says
+ * several and 8b linked-below nobody guesses: the owner's setup stays and every push to a linked repository is closed. Line 7 only when NO project names the repository: a known owner with no account is line 1-6 and
  * pushes as Q7 says (Q1's home folder plus repositories from elsewhere is lines 1, 5 and 6). Path containment never outranks a
  * project that names C: a work tree made by hand under a broad folder is the repository's, wherever it stands.
  *
@@ -112,8 +113,10 @@ export type FolderAccount<T> =
   | { readonly kind: 'none' }
   | { readonly kind: 'conflict' }
   | { readonly kind: 'unlisted'; readonly project: T }
-  /** Line 8a: the repositories below the folder do not all have the same account, and nobody guesses. */
-  | { readonly kind: 'several'; readonly project: T };
+  /** Line 8a: the project's repositories do not all have the same account, and nobody guesses. */
+  | { readonly kind: 'several'; readonly project: T }
+  /** Line 8b: linked repositories stand below a folder that gets no account. */
+  | { readonly kind: 'linked-below' };
 
 export interface FolderDecision<T extends OwningProject> {
   /** The owning project; `undefined` on line 9 and when the owner is ambiguous (`claimants` then names every tied project). */
@@ -124,13 +127,16 @@ export interface FolderDecision<T extends OwningProject> {
   /** The owner's scan row or attached repository that names C (the first, for a row); `undefined` on lines 7-9. */
   readonly repo: NonNullable<T['repos']>[number] | NonNullable<T['extraRepos']>[number] | undefined;
   readonly account: FolderAccount<T>;
-  /** Line 8a: the owner's repositories below the folder, each with the account it has. Empty on every other line. */
+  /** Lines 8a and 8b: the repositories the folder was judged by, each with the account it has. Empty on every other line. */
   readonly below: readonly RepoBelow[];
 }
 
-/** A repository below a folder that is in none itself. */
+/** A repository that a folder in none itself was judged by. */
 export interface RepoBelow {
-  readonly repo: ProjectRepo;
+  /** A scan row (its path relative to the project), or one attached from elsewhere (its path absolute). */
+  readonly repo: Omit<ProjectRepo, 'account'>;
+  /** Its folder (the first one, when the project holds several checkouts of it). */
+  readonly folder: string;
   /** Its pin, else the project's first account; `undefined` when it has none. */
   readonly account: string | undefined;
 }
@@ -210,44 +216,108 @@ const accountOf = <T extends OwningProject>(
   return accounts[0] === undefined ? { kind: 'none' } : { kind: 'linked', account: accounts[0] };
 };
 
-/**
- * Line 8a: the rows of `holder` with a checkout below `folder`. A row whose repository another project owns (lines 1-6) is that
- * project's: it neither counts here nor gives its account.
- */
-const reposBelow = <T extends OwningProject>(
-  projects: readonly T[],
-  holder: T,
-  folder: string,
-  home: string | undefined,
-): readonly RepoBelow[] => {
-  const root = plain(holder.path);
-  const rows = (holder.repos ?? []).flatMap(repo => {
-    const checkout = [repo.path, ...(repo.checkoutPaths ?? [])]
-      .map(rel => (rel === '.' ? root : `${root === '/' ? '' : root}/${rel}`))
-      .find(path => path !== folder && atOrUnder(path, folder));
-    return checkout === undefined ? [] : [{ repo, checkout }];
-  });
-  if (rows.length === 0) return [];
-  // Asked again only for a repository somebody else names too: a project can hold hundreds of checkouts.
-  const elsewhere = projects.filter(each => each !== holder).map(projectCommonDirectories);
-  return rows.flatMap(({ repo, checkout }) => {
-    const taken = rowCommonDirectories(holder, repo).some(
-      common =>
-        elsewhere.some(names => names.has(common)) &&
-        decideFolder({ projects, folder: checkout, commonDirectory: common, home }).project !== holder,
-    );
-    return taken ? [] : [{ repo, account: repo.account ?? holder.accounts?.[0] }];
-  });
+interface HeldRepo extends Omit<RepoBelow, 'folder'> {
+  readonly checkouts: readonly string[];
+  readonly commons: readonly string[];
+}
+
+/** Every repository a project names, with where it stands: its scan rows and the ones attached from elsewhere. */
+const heldRepos = (project: OwningProject): readonly HeldRepo[] => {
+  const root = plain(project.path);
+  const first = project.accounts?.[0];
+  const rows = project.repos ?? [];
+  // The project's own folder is a repository no scan has listed yet.
+  const unscanned = project.git !== undefined && !rows.some(repo => repo.path === '.') ? [{ path: '.' }] : [];
+  const repos: readonly ProjectRepo[] = [...unscanned, ...rows];
+  return [
+    ...repos.map(repo => ({
+      repo,
+      account: repo.account ?? first,
+      checkouts: [repo.path, ...(repo.checkoutPaths ?? [])].map(rel =>
+        rel === '.' ? root : `${root === '/' ? '' : root}/${rel}`,
+      ),
+      commons: rowCommonDirectories(project, repo),
+    })),
+    ...(project.extraRepos ?? []).map(extra => ({
+      repo: extra,
+      account: first,
+      checkouts: [plain(extra.path)],
+      commons: [plain(extra.commonDirectory), gitOf(extra.path, '.')],
+    })),
+  ];
 };
 
-const accountAbove = <T extends OwningProject>(holder: T, below: readonly RepoBelow[]): FolderAccount<T> => {
-  const [first, ...others] = new Set(below.map(each => each.account));
+const strictlyBelow = (path: string, folder: string): boolean => path !== folder && atOrUnder(path, folder);
+
+/** The ones no other project owns (lines 1-6): such a one is that project's, it neither counts here nor gives its account. */
+const ownedBy = <T extends OwningProject>(
+  projects: readonly T[],
+  holder: T,
+  held: readonly HeldRepo[],
+  home: string | undefined,
+): readonly HeldRepo[] => {
+  if (held.length === 0) return [];
+  // Asked again only for a repository somebody else names too: a project can hold hundreds of checkouts.
+  const elsewhere = projects.filter(each => each !== holder).map(projectCommonDirectories);
+  return held.filter(({ checkouts, commons }) =>
+    commons.every(
+      common =>
+        !elsewhere.some(names => names.has(common)) ||
+        decideFolder({ projects, folder: checkouts[0] ?? '/', commonDirectory: common, home }).project === holder,
+    ),
+  );
+};
+
+const accountOfAll = <T extends OwningProject>(holder: T, repos: readonly RepoBelow[]): FolderAccount<T> => {
+  // A project with no repository yet: the first one it gets will have the project's first account.
+  const [first, ...others] = new Set(repos.length === 0 ? [holder.accounts?.[0]] : repos.map(each => each.account));
   if (others.length > 0) return { kind: 'several', project: holder };
   if (first === undefined) return { kind: 'none' };
   // More clones than the row names: which of them the folder holds is not known, so nothing is said to be "all of them".
-  return below.some(each => repoIsIncomplete(each.repo))
+  return repos.some(each => repoIsIncomplete(each.repo))
     ? { kind: 'unlisted', project: holder }
     : { kind: 'linked', account: first };
+};
+
+/** Lines 8a and 8b: a folder in no repository (or one Git could not read), held by path by `holder` or by nobody. */
+const decidePlainFolder = <T extends OwningProject>(
+  projects: readonly T[],
+  holder: T | undefined,
+  folder: string,
+  home: string | undefined,
+): { readonly account: FolderAccount<T>; readonly below: readonly RepoBelow[] } => {
+  const answer = (account: FolderAccount<T>, repos: readonly HeldRepo[]) => ({
+    account,
+    below: repos.map(({ repo, account: its, checkouts }) => ({ repo, account: its, folder: checkouts[0] ?? folder })),
+  });
+  const owner = holder === undefined || isHomeProject(holder, home) ? undefined : holder;
+  const held = owner === undefined ? [] : heldRepos(owner);
+  const at = held.filter(each => each.checkouts.includes(folder));
+  const near =
+    at.length > 0 ? at : held.filter(each => each.checkouts.some(checkout => strictlyBelow(checkout, folder)));
+  const own = owner === undefined ? [] : ownedBy(projects, owner, near, home);
+  if (owner !== undefined && own.length > 0) {
+    const account = accountOfAll(owner, own);
+    if (account.kind !== 'none') return answer(account, own);
+  }
+  const linked =
+    home !== undefined && atOrUnder(plain(home), folder)
+      ? []
+      : projects.flatMap(project =>
+          ownedBy(
+            projects,
+            project,
+            heldRepos(project).filter(
+              each => each.account !== undefined && each.checkouts.some(checkout => strictlyBelow(checkout, folder)),
+            ),
+            home,
+          ),
+        );
+  if (linked.length > 0) return answer({ kind: 'linked-below' }, linked);
+  if (owner === undefined || own.length > 0) return answer({ kind: 'none' }, []);
+  const all = ownedBy(projects, owner, held, home);
+  const account = accountOfAll(owner, all);
+  return answer(account, account.kind === 'none' ? [] : all);
 };
 
 /** The decision table above, in code. */
@@ -303,29 +373,22 @@ export const decideFolder = <T extends OwningProject>(question: FolderQuestion<T
     };
   }
   const holder = projectHoldingFolder(projects, folder);
-  // Line 8a: only where there is no repository at all. One that nobody names yet stays lines 7 and 8, and so does the home project.
-  if (common === undefined && holder !== undefined && !isHomeProject(holder, home)) {
-    const below = reposBelow(projects, holder, folder, home);
-    if (below.length > 0)
-      return {
-        project: holder,
-        via: 'path',
-        claimants: [],
-        repo: undefined,
-        account: accountAbove(holder, below),
-        below,
-      };
-  }
+  // Lines 8a and 8b: only where there is no repository at all. One that nobody names yet stays lines 7 and 8.
+  if (common === undefined)
+    return {
+      project: holder,
+      via: holder === undefined ? 'none' : 'path',
+      claimants: [],
+      repo: undefined,
+      ...decidePlainFolder(projects, holder, folder, home),
+    };
   // Line 7: a repository nobody names, inside a project whose scan was cut short, is most likely one of its unlisted clones.
-  const capped =
-    common === undefined
-      ? undefined
-      : projects.find(
-          project =>
-            project.accounts?.[0] !== undefined &&
-            holdDepth(project, folder) >= 0 &&
-            (project.repos ?? []).some(repoIsIncomplete),
-        );
+  const capped = projects.find(
+    project =>
+      project.accounts?.[0] !== undefined &&
+      holdDepth(project, folder) >= 0 &&
+      (project.repos ?? []).some(repoIsIncomplete),
+  );
   return {
     project: holder,
     via: holder === undefined ? 'none' : 'path',
