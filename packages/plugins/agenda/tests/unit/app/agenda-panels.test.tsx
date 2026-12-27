@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
 import { createAgendaPanel } from '../../../app/views/agenda-panel.tsx';
 import { chatLineMode } from '../../../app/lib/chat-line-mode.ts';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { type AskWorld, askWorld, page, row } from '../../support/app/ask-world.ts';
 import {
   AGENDA_SCREENS,
   click,
@@ -19,6 +19,7 @@ import {
   here,
   listRequests,
   mountShell,
+  spin,
   tableOf,
 } from '../../support/app/agenda-mount.tsx';
 
@@ -43,6 +44,49 @@ const MIXED = [
   row(3, { title: 'Build runs', from: 'ferret-1', waiting: 'ferret', at: '2026-12-09T10:09:00.000Z' }),
 ];
 
+const AGE = 'an age';
+/** What a row says, its age as {@link AGE}: the title, the parts of its quiet line, the badges and whether it has its "…". */
+const quietRow = (root: ParentNode, id: string) => {
+  const li = root.querySelector(`.fy-inbox-row[data-ask="${id}"]`);
+  return {
+    title: li?.querySelector('.fy-ask-row__open')?.textContent,
+    line: [...(li?.querySelector('.fy-inbox-row__meta')?.children ?? [])].map(each =>
+      each.classList.contains('fy-ask-row__age') ? AGE : each.textContent,
+    ),
+    badges: li?.querySelectorAll('.kt-badge').length,
+    dots: li?.querySelector('[data-row-more]') != null,
+  };
+};
+
+/** A ferret with one Got it (A1) and one choice (A2), and the round each is at. */
+const gotItWorld = () => {
+  const world = askWorld({
+    '': page([
+      row(1, { title: 'The bus goes', from: 'ferret-1', type: 'agenda', gotIt: 'first' }),
+      row(2, { title: 'Pick a colour', from: 'ferret-1', type: 'agenda' }),
+    ]),
+  });
+  world.daemon.agendas = {
+    A1: { etag: 'A1.v1', action: { type: 'got-it' } },
+    A2: { etag: 'A2.v1', action: { type: 'choice', recommended: 'red' } },
+  };
+  return world;
+};
+
+/** The Got it stands on its row and sends the round it was drawn for; the choice has no button and its round is not even read. */
+const answersOnItsRow = async (root: HTMLElement, world: AskWorld) => {
+  await spin();
+  expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
+  expect(root.querySelector('[data-ask="A2"] [data-row-answer]')).toBeNull();
+  const called = (route: string) => world.daemon.asked.filter(each => each.route === route);
+  expect(called('GET /v1/agendas/:id').map(each => each.params?.id)).toEqual(['A1']);
+  await click(root, '[data-ask="A1"] [data-row-answer]');
+  await spin();
+  expect(called('POST /v1/agendas/:id/answer').map(each => each.body)).toEqual([
+    expect.objectContaining({ etag: 'A1.v1', reply: { type: 'got-it' } }),
+  ]);
+};
+
 describe('a ferret’s agenda panel', () => {
   it('draws nothing without a ferret', async () => {
     const Panel = createAgendaPanel(tableOf(askWorld({ '': page(MIXED) }), DAEMON).runtime);
@@ -63,7 +107,52 @@ describe('a ferret’s agenda panel', () => {
       [...root.querySelectorAll(`[data-asks-group="${id}"] .fy-ask-row__title`)].map(t => t.textContent);
     expect(group('needs-you')).toEqual(['Pick a colour', 'Pick a size']);
     expect(group('waiting')).toEqual(['Build runs']);
-    expect(root.querySelector('[data-asks-group="needs-you"] .fy-ask-row__from')?.textContent).toBe('Ms-98');
+  });
+
+  it('draws the Inbox’s own row: the title and one quiet line, with no word the heading and the chat have said', async () => {
+    const table = tableOf(
+      askWorld({
+        '': page([
+          row(1, { title: 'Pick a colour', summary: 'Red or blue', from: 'ferret-1', type: 'agenda' }),
+          row(2, { title: 'The lead asks', from: 'ferret-2', about: { kind: 'ferret', ref: 'ferret-1' } }),
+        ]),
+      }),
+      DAEMON,
+    );
+    table.ferrets = [
+      { id: 'ferret-1', name: 'ms-98' },
+      { id: 'ferret-2', name: 'nova' },
+    ];
+    const Panel = createAgendaPanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    expect(quietRow(root, 'A1')).toEqual({ title: 'Pick a colour', line: [AGE], badges: 0, dots: true });
+    // Only an item ANOTHER ferret raised about this one says whose it is.
+    expect(quietRow(root, 'A2')).toEqual({ title: 'The lead asks', line: ['Nova', AGE], badges: 0, dots: true });
+  });
+
+  it('answers a Got it on its row', async () => {
+    const table = tableOf(gotItWorld(), DAEMON);
+    const Panel = createAgendaPanel(table.runtime);
+    await answersOnItsRow(await draw(<Panel {...props('ferret-1')} />), table.world);
+  });
+
+  it('drops the Got it button of a row whose round was rewritten, once the machine refused it, as the Inbox does', async () => {
+    const world = gotItWorld();
+    const table = tableOf(world, DAEMON);
+    const Panel = createAgendaPanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    await spin();
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
+    // The writer rewrote the round after the row was drawn: now a choice; the machine refuses the old round.
+    world.daemon.agendas.A1 = { etag: 'A1.v2', action: { type: 'choice', recommended: 'red' } };
+    world.daemon.answer = { status: 409, code: 'ask_changed', message: 'changed' };
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    await spin();
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toContain(
+      'this changed in the meantime',
+    );
+    // One row: refused, then the button goes; a press can only open it now.
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')).toBeNull();
   });
 
   it('says that more waits behind a long list, and reads on until the end', async () => {
@@ -243,6 +332,30 @@ describe('the agenda number in the row under the message box (T3)', () => {
     ]);
     await click(root, '[data-agenda-drawer] [data-ask="A2"] button');
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2`);
+  });
+
+  it('draws the Inbox’s own row in the list: no badge, no kind and no ferret’s name', async () => {
+    const { root } = await chipOf([row(1, { title: 'Pick a colour', summary: 'Red or blue', from: 'ferret-1' })]);
+    await click(root, '[data-agenda-line]');
+    expect(quietRow(sheet(root) as HTMLElement, 'A1')).toEqual({
+      title: 'Pick a colour',
+      line: [AGE],
+      badges: 0,
+      dots: true,
+    });
+  });
+
+  it('answers a Got it on its row in the list', async () => {
+    const table = tableOf(gotItWorld(), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    await click(root, '[data-agenda-line]');
+    await answersOnItsRow(sheet(root) as HTMLElement, table.world);
   });
 
   it('closes by its X, by Escape and by a press above the message box, never by a press on the message box', async () => {

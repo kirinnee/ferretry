@@ -134,6 +134,10 @@ describe('speakableSegments: links, references and ids', () => {
     ]);
   });
 
+  test('a topic is "topic" and its number', () => {
+    expect(said('It stands on #T12.')).toEqual(['It stands on topic 12.']);
+  });
+
   test('a loop reference is "loop" and its id', () => {
     expect(said('Is ~L12 still running?')).toEqual(['Is loop L12 still running?']);
   });

@@ -5,6 +5,7 @@ import {
   type ResolvedReference,
   referenceIdentity,
   referenceTitle,
+  TopicMark,
   remarkReferences,
   resolveReference,
   revalidateReference,
@@ -52,6 +53,7 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
       onClick={referenceClick(proof, target, stillProved)}
       title={referenceTitle(target)}
     >
+      {target.kind === 'topic' ? <TopicMark inText /> : null}
       {text}
     </a>
   );

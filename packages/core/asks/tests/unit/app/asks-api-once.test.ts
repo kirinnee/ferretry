@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { answerAsk, type AsksClient } from '../../../app/features/asks/asks-api.ts';
+import { answerAsk, answerReasonOf, type AsksClient, reasonOf } from '../../../app/features/asks/asks-api.ts';
 
 const refusal = (code: string) => Object.assign(new Error(`the daemon said ${code}`), { status: 409, code });
 
@@ -52,5 +52,20 @@ describe('answerAsk is exactly-once (CORE-6b r1 B3)', () => {
   test('a first answer is applied', async () => {
     const { client } = scripted(() => ({}));
     await expect(answerAsk(client, 'f1', { action: 'dismiss', id: 'A1' })).resolves.toBe('applied');
+  });
+});
+
+describe('what a failure says', () => {
+  const unfit = Object.assign(new Error('[ { "code": "invalid_value", "path": [ "moreOpen" ] } ]'), {
+    name: 'ZodError',
+  });
+
+  test('a read that does not fit says to update or try again, never the checker’s own words', () => {
+    expect(reasonOf(unfit)).toBe('Update this computer or try again.');
+  });
+
+  test('an ANSWER whose reply does not fit says it may have gone through, never "try again"', () => {
+    expect(answerReasonOf(unfit)).toBe('The answer may have gone through. Look again before you send it twice.');
+    expect(answerReasonOf(new Error('refused'))).toBe('refused');
   });
 });

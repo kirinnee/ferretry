@@ -10,6 +10,7 @@
  *
  *   - `task` ....... machine-wide; opens the task's board page (an address, so a middle click works too).
  *   - `attention` .. machine-wide (an ask's id is unique on its machine); opens the item's own page, under this ferret's chat.
+ *   - `topic` ...... machine-wide; shown in the Topics tab beside the chat, else its own ferret's chat with that tab open.
  *   - `skill` ...... per ferret; no address, the provider opens the Skills tab.
  *   - `project` ... machine-wide; opens the project's page; an old alias as typed answers the CURRENT handle, and an archived one still links.
 
@@ -37,6 +38,9 @@ export type ReferenceProofProps = Pick<
   | 'agendaReferenceResolver'
   | 'agendaHref'
   | 'onAgendaOpen'
+  | 'topicReferenceResolver'
+  | 'topicHref'
+  | 'onTopicOpen'
   | 'projectReferenceResolver'
   | 'projectHref'
   | 'onProjectOpen'
@@ -96,6 +100,14 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
     };
     props.onAgendaOpen = (id, opener) => open('attention', id, opener);
   }
+  if (proofs.topic !== undefined) {
+    props.topicReferenceResolver = id => provedBy('topic', id) !== undefined;
+    props.topicHref = id => {
+      const proved = provedBy('topic', id);
+      return proved?.proof.href?.(proved.key, scope);
+    };
+    props.onTopicOpen = (id, opener) => open('topic', id, opener);
+  }
   if (proofs.project !== undefined) {
     // The project's CURRENT handle answers an old alias as typed, and an archived project is still a link (it says so).
     props.projectReferenceResolver = handle => {
@@ -142,7 +154,7 @@ export interface ReferenceProofs {
 const providedProof = (value: unknown): ReferenceProof | undefined => (isReferenceProof(value) ? value : undefined);
 
 /**
- * The proofs `daemon` provides for task, ask, skill, project, terminal and page tokens, as one stable surface fragment for `ferret`.
+ * The proofs `daemon` provides for task, ask, topic, skill, project, terminal and page tokens, as one stable surface fragment for `ferret`.
  * Nothing is read here: a provider's read starts when a text holding its kind is on screen (`useReferenceAnswers`). A kind nobody
  * provides on that machine (not installed, paused, two providers) has no props, so its tokens stay text.
  */
@@ -153,6 +165,7 @@ export function useReferenceProofs(
 ): ReferenceProofs {
   const task = providedProof(useAppHook(daemon, referenceProofHookName('task')));
   const attention = providedProof(useAppHook(daemon, referenceProofHookName('attention')));
+  const topic = providedProof(useAppHook(daemon, referenceProofHookName('topic')));
   const skill = providedProof(useAppHook(daemon, referenceProofHookName('skill')));
   const project = providedProof(useAppHook(daemon, referenceProofHookName('project')));
   const terminal = providedProof(useAppHook(daemon, referenceProofHookName('terminal')));
@@ -161,6 +174,7 @@ export function useReferenceProofs(
     const proofs: ReferenceProofSet = {
       ...(task === undefined ? {} : { task }),
       ...(attention === undefined ? {} : { attention }),
+      ...(topic === undefined ? {} : { topic }),
       ...(skill === undefined ? {} : { skill }),
       ...(project === undefined ? {} : { project }),
       ...(terminal === undefined ? {} : { terminal }),
@@ -170,5 +184,5 @@ export function useReferenceProofs(
       props: referenceProofProps({ daemonId: daemon ?? '', ferret, proofs, onNavigate }),
       answers: createReferenceAnswers(proofs, ferret),
     };
-  }, [daemon, ferret, onNavigate, task, attention, skill, project, terminal, browser]);
+  }, [daemon, ferret, onNavigate, task, attention, topic, skill, project, terminal, browser]);
 }

@@ -80,7 +80,7 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
   {
     flag: '-f, --file <path>',
-    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: A12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
+    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
   },
 ];
 

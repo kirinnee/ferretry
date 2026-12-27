@@ -21,16 +21,12 @@ export interface SwipeCardProps<Held> {
   readonly children: ReactNode;
   /** What letting go does in each direction: the pill's icon and word. */
   readonly says: (direction: Direction) => DeckSide;
-  /** Whether letting go to the right does something: when it does not the card springs back. */
-  readonly canRight: boolean;
   /** What the card shows right now: called when the finger locks, and handed back to `onCommit` at release. */
   readonly capture: () => Held | null;
   /** One act at a time: while the deck is busy no finger starts a swipe (a swipe already begun springs back). */
   readonly disabled: boolean;
-  /** Tells the deck the owner let go past the threshold. */
+  /** Tells the deck the owner let go past the threshold; the deck says why when nothing can be done there, and the card springs back. */
   readonly onCommit: (direction: Direction, held: Held) => void;
-  /** Tells the deck a right swipe went where nothing is offered. */
-  readonly onRefuse: (direction: Direction) => void;
   readonly reduced: boolean;
 }
 
@@ -44,16 +40,7 @@ interface Drag<Held> {
   dy: number;
 }
 
-export function SwipeCard<Held>({
-  children,
-  says,
-  canRight,
-  capture,
-  disabled,
-  onCommit,
-  onRefuse,
-  reduced,
-}: SwipeCardProps<Held>) {
+export function SwipeCard<Held>({ children, says, capture, disabled, onCommit, reduced }: SwipeCardProps<Held>) {
   const drag = useRef<Drag<Held> | null>(null);
   /** An IME is composing words: no swipe starts. */
   const composing = useRef(false);
@@ -83,9 +70,7 @@ export function SwipeCard<Held>({
     // Past the distance AND still within the slope at release, else it springs back.
     if (progressOf(current.dx, box.current?.clientWidth ?? 0) < 1 || lockOf(current.dx, current.dy) !== 'sideways')
       return;
-    const direction: Direction = current.dx > 0 ? 'right' : 'left';
-    if (direction === 'right' && !canRight) onRefuse(direction);
-    else onCommit(direction, current.held);
+    onCommit(current.dx > 0 ? 'right' : 'left', current.held);
   };
 
   const moved = pull === null || reduced ? undefined : pull;

@@ -31,6 +31,8 @@ export interface MailboxRefusal {
  * ledger in one append: never a harness key, queue or tracker retry. The next independently requested turn carries it.
  * `agenda` is the same for Agenda's turn-end check (its nudge words, built inside Agenda from fixed text): accepted only
  * from the Agenda's plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Agenda).
+ * Its `delivery: 'with-next'` is a note that starts no turn: it is kept in the send ledger like a passive receipt, typed by nobody, and stands
+ * under the next message to this ferret, whoever sends it (never a slash or shell command). Of several waiting ones only the newest goes.
  * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only
  * from the loops plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Loops). Like
  * Agenda's words, it never revives a stopped ferret.
@@ -47,7 +49,7 @@ export type MailboxCaller =
   | { readonly kind: 'owner'; readonly feature?: string }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
   | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
-  | { readonly kind: 'agenda' }
+  | { readonly kind: 'agenda'; readonly delivery?: 'with-next' }
   | { readonly kind: 'loops' }
   | { readonly kind: 'terminals' }
   | { readonly kind: 'board' };

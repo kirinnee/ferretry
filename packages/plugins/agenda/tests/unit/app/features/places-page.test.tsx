@@ -9,7 +9,7 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { NOT_SURE } from '../../../../app/lib/answer-words.ts';
-import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { click, here, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
 import { page, row } from '../../../support/app/ask-world.ts';
 
@@ -297,6 +297,20 @@ describe('Requests', () => {
     expect(calledOn(world, 'POST /v1/requests/:id/later')).toEqual([]);
   });
 
+  it('says which ferret a Request is for when the machine raised it ABOUT that ferret and named no other', async () => {
+    const about = { kind: 'ferret', ref: 'ferret-1' } as const;
+    const { root } = await draw({
+      open: [
+        row(7, { title: 'Use the secret once?', raisedBy: 'daemon', from: undefined, about, request: 'own' }),
+        row(8, { title: 'A note about it', type: 'agenda', raisedBy: 'daemon', from: undefined, about }),
+      ],
+    });
+    expect(root.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(
+      /^Ferret-1 · (now|\d+[smhd])$/u,
+    );
+    expect(root.querySelector('[data-ask="A8"] .fy-ask-row__from')?.textContent).toBe('Ferret-1');
+  });
+
   it('puts one off, takes it back and puts it away by its own doors, whatever kind of ask it is', async () => {
     const ended = row(7, { title: 'Sign in Work again', type: 'notice', request: 'own', putAway: true });
     const lists = { open: [ended] as readonly AskRow[] };
@@ -381,6 +395,9 @@ describe('Requests', () => {
     expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
     expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
     expect(titles(root, 'inbox')).toEqual([]);
+    // Later's number counts it, and the list under it does not say nothing is put away while it is.
+    expect(root.querySelector('[data-inbox-filter="later"]')?.textContent).toBe('Later 1');
+    expect(root.textContent).not.toContain('Nothing is put away for later.');
   });
 });
 
@@ -659,7 +676,9 @@ describe('the Inbox', () => {
     expect(root.querySelector('[data-ask="A3"] [data-topic-chip]')).toBeNull();
     await click(root, '[data-inbox-filter="needs"]');
     await click(root, '[data-ask="A1"] [data-topic-chip]');
-    expect(opened.asks).toEqual(['lead/A40']);
+    // Beside its ferret's chat, never on a page by itself.
+    expect(here()).toEndWith('/ferrets/lead/chat?topic=A40');
+    expect(opened.asks).toEqual([]);
   });
 
   it('leaves the topic out of the quiet line when it is the item’s own title, and still reaches it from the row’s menu', async () => {
@@ -673,10 +692,11 @@ describe('the Inbox', () => {
     expect(root.querySelector('[data-ask="A1"] [data-topic-chip]')).toBeNull();
     await click(root, '[data-ask="A1"] [data-row-more]');
     await click(document, '[data-menu-key="topic"]');
-    expect(opened.asks).toEqual(['lead/A40']);
+    expect(here()).toEndWith('/ferrets/lead/chat?topic=A40');
+    expect(opened.asks).toEqual([]);
   });
 
-  it('says "Open topic: <name>" in the menu of a row that has a topic, and nowhere else', async () => {
+  it('says only "Open topic" in the menu of a row that has a topic (the row says its name), and nowhere else', async () => {
     const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
     const { root } = await draw({ open: OPEN, topics: [topic] }, world => {
       world.daemon.routes = {
@@ -684,7 +704,7 @@ describe('the Inbox', () => {
       };
     });
     await click(root, '[data-ask="A1"] [data-row-more]');
-    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toContain('Open topic: Phone file speed');
+    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toBe('Open topic');
     await click(document, '[data-menu-key="open"]');
     await click(root, '[data-ask="A6"] [data-row-more]');
     expect(document.querySelector('[data-menu-key="topic"]')).toBeNull();
@@ -752,6 +772,20 @@ describe('the search box', () => {
     ).toEqual(['Phone file speed']);
     await click(root, '[data-hit="ask:A40"] button');
     expect(opened.asks).toEqual(['lead/A40']);
+  });
+
+  it('a topic the search finds opens beside its ferret’s chat', async () => {
+    const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
+    const { root, opened } = await draw({ open: OPEN, topics: [topic] }, world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({ id: init.params?.id, agendas: [] }),
+        'GET /v1/search': () => answer([hit('A40', { title: 'Phone file speed', ferret: 'lead' })]),
+      };
+    });
+    await search(root, 'phone');
+    await click(root, '[data-hit="ask:A40"] button');
+    expect(here()).toEndWith('/ferrets/lead/chat?topic=A40');
+    expect(opened.asks).toEqual([]);
   });
 
   it('finds an archived topic once the closed filter is on, and opens it', async () => {
