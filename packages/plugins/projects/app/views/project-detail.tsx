@@ -25,7 +25,7 @@ import { ProjectHeader } from '../features/project-page/project-header.tsx';
 import { ProjectNotices } from '../features/project-page/project-notices.tsx';
 import { ProjectGear, ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
 import { useFerretRoster } from '../features/project-page/roster-store.ts';
-import { type ProjectTab, tabHref } from '../features/project-page/tabs-model.ts';
+import { type ProjectTab, settingsCardHref, tabHref } from '../features/project-page/tabs-model.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { projectsStoreFor } from './context.ts';
 
@@ -130,36 +130,39 @@ function ProjectDetailView({
             daemon,
             report: reportPrCount,
           })}
-      <ProjectNotices
-        client={client}
-        daemon={daemon}
-        project={project}
-        settings={settings}
-        folder={folder}
-        onChanged={onAccountsSaved}
-        onNavigate={onNavigate}
-      />
-      {/* A project with no repository opens on the question; Settings holds the same list for every other project. */}
-      {offered.selected !== 'settings' &&
-      (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone)) ? (
-        <EmptyProjectQuestion
-          key={`question-${project.id}`}
+      {/* The notices and the question keep the same 16 px from the screen edge as the tabs and the head (nothing when empty). */}
+      <div className="grid min-w-0 gap-sm px-[16px] empty:hidden md:px-0" data-project-above="">
+        <ProjectNotices
           client={client}
           daemon={daemon}
           project={project}
-          wait={wait}
+          settings={settings}
+          folder={folder}
           onChanged={onAccountsSaved}
-          onWorking={working => {
-            setCopying(working);
-            if (working) {
-              wasWorking.current = true;
-              setPressedFor(project.id);
-            } else if (wasWorking.current && unfinished !== null) setResumedDone(true);
-          }}
-          onPasteLink={() => onNavigate(tabHref(projectPath(daemon, project.id), 'settings'))}
-          resume={unfinished}
+          onNavigate={onNavigate}
         />
-      ) : null}
+        {/* A project with no repository opens on the question; Settings holds the same list for every other project. */}
+        {offered.selected !== 'settings' &&
+        (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone)) ? (
+          <EmptyProjectQuestion
+            key={`question-${project.id}`}
+            client={client}
+            daemon={daemon}
+            project={project}
+            wait={wait}
+            onChanged={onAccountsSaved}
+            onWorking={working => {
+              setCopying(working);
+              if (working) {
+                wasWorking.current = true;
+                setPressedFor(project.id);
+              } else if (wasWorking.current && unfinished !== null) setResumedDone(true);
+            }}
+            onPasteLink={() => onNavigate(settingsCardHref(projectPath(daemon, project.id), 'repositories'))}
+            resume={unfinished}
+          />
+        ) : null}
+      </div>
       <ProjectTabPanel selected={offered.selected}>
         {offered.selected === 'overview' && (
           <OverviewTab daemon={daemon} project={project} phase={reading} active={active} onNavigate={onNavigate} />

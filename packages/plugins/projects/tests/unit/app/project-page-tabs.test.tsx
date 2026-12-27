@@ -246,6 +246,18 @@ describe('the project page, what it opens and what it reads', () => {
     await mounted.unmount();
   });
 
+  it('a card whose read failed says "Not read" and nothing of the error; every tab panel keeps 16 px from the screen edge on a phone', async () => {
+    const mounted = await mount(page(ALL_TABS, 'tab=settings'));
+    await shown(mounted);
+    const merging = (): string =>
+      mounted.container.querySelector('[data-project-settings-card="merging"]')?.textContent ?? '';
+    await settleUntil(() => merging().includes('Not read'), 'the merging word', interact);
+    expect(merging()).not.toContain('[');
+    expect(merging()).not.toContain('invalid');
+    expect(mounted.container.querySelector('[data-project-tabpanel]')?.className).toContain('px-[16px]');
+    await mounted.unmount();
+  });
+
   it('opens an editor behind its card: a press on Repositories shows the repositories editor, a second press folds it', async () => {
     const mounted = await mount(page(ALL_TABS, 'tab=settings'));
     await shown(mounted);
