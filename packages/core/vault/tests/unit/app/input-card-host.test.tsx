@@ -104,35 +104,39 @@ describe('the input card host: one card, never two', () => {
   });
 
   it('ends the page’s "coming" when the request is gone, cannot be read, or the read failed, and when it has read', async () => {
-    const leave = expectRequestOnScreen('host-m', 'A7');
-    const gone = await placed([]);
-    await settle();
-    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
-    await gone.mounted.unmount();
-    leave();
+    // The ask carries its own id (`A7`) as the agenda hands it over: that is how the card names what was coming.
+    const named = { ...ask(), ask: 'A7' };
+    const leaves: (() => void)[] = [expectRequestOnScreen('host-m', 'A7')];
+    try {
+      const gone = await placed([], named);
+      await settle();
+      expect(gone.mounted.container.querySelector('[data-input-gone]')).not.toBeNull();
+      expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+      await gone.mounted.unmount();
 
-    const again = expectRequestOnScreen('host-m', 'A7');
-    const failing = recordingClient(async () => {
-      throw new Error('the machine did not answer');
-    });
-    const failed = await mount(
-      <WithViewPlace place={PLACE}>
-        <InputCardHost client={failing.client} value={ask()} />
-      </WithViewPlace>,
-    );
-    await settle();
-    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
-    await failed.unmount();
-    again();
+      leaves.push(expectRequestOnScreen('host-m', 'A7'));
+      const failing = recordingClient(async () => {
+        throw new Error('the machine did not answer');
+      });
+      const failed = await mount(
+        <WithViewPlace place={PLACE}>
+          <InputCardHost client={failing.client} value={named} />
+        </WithViewPlace>,
+      );
+      await settle();
+      expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+      await failed.unmount();
 
-    // A card that read holds the ask itself: what was coming has come, and the hold goes with the card.
-    const third = expectRequestOnScreen('host-m', 'A7');
-    const open = await placed([terminalRequest()]);
-    await settle();
-    expect(isRequestOnScreen('host-m', 'A7')).toBe(true);
-    await open.mounted.unmount();
-    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
-    third();
+      // A card that read holds the ask itself: what was coming has come, and the hold goes with the card.
+      leaves.push(expectRequestOnScreen('host-m', 'A7'));
+      const open = await placed([terminalRequest()], named);
+      await settle();
+      expect(isRequestOnScreen('host-m', 'A7')).toBe(true);
+      await open.mounted.unmount();
+      expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    } finally {
+      for (const leave of leaves) leave();
+    }
   });
 
   it('holds nothing when the request is gone, cannot be read here, or the read failed', async () => {
