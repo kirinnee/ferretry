@@ -247,6 +247,7 @@ export function NewFerretPage({
   // The shared message box carries its own Start: then the page's own button is left out (one Start, not two).
   const [boxDrawn, setBoxDrawn] = useState(false);
   const heldRef = useRef(0);
+  const running = useRef<Promise<void> | undefined>(undefined);
   const [wentThrough, setWentThrough] = useState<string | null>(null);
   // Raised by the page's own Start when the shared box is drawn: the box then sends (it holds the files).
   const [press, setPress] = useState(0);
@@ -427,7 +428,16 @@ export function NewFerretPage({
   };
 
   /** Starts the ferret with these files. A refusal throws its sentence (the box shows it); a button without a box shows it in the page. */
-  const run = async (files: readonly MessageBoxFile[]): Promise<void> => {
+  const run = (files: readonly MessageBoxFile[]): Promise<void> => {
+    // A press while a start is still going out is that start (its answer is this press's answer): two presses at once are one request.
+    if (running.current !== undefined) return running.current;
+    const going = startOnce(files).finally(() => {
+      running.current = undefined;
+    });
+    running.current = going;
+    return going;
+  };
+  const startOnce = async (files: readonly MessageBoxFile[]): Promise<void> => {
     if (!canSubmit) throw new Error(blocker ?? 'This is not ready to start yet.');
     setSubmitting(true);
     setError(null);
