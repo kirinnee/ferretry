@@ -75,7 +75,13 @@ export class EntriesSendEvidence implements SendEvidenceSource {
     const inputs = entries.flatMap((entry, ordinal) =>
       recent(entry) ? observedInputsOf(observer, entry, ordinal) : [],
     );
-    return { readable: covered, inputs };
+    // Where a cut read starts, moved by the same margin the read was asked with: a send looked for since then was read in full.
+    const start = Date.parse((entries[0] as TranscriptEntry).at) + WINDOW_MARGIN_MS;
+    return {
+      readable: covered,
+      ...(covered || !Number.isFinite(start) ? {} : { readableFrom: instantFromEpochMs(start) }),
+      inputs,
+    };
   }
 
   /**

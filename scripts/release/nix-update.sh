@@ -33,6 +33,9 @@ fail() {
 
 main() {
   fy_nix_update_started=1
+  # An official Nix comes with the commands this needs switched off. Added to what the person set, for every call below.
+  [ -z "${NIX_CONFIG:-}" ] || NIX_CONFIG+=$'\n'
+  export NIX_CONFIG="${NIX_CONFIG:-}extra-experimental-features = nix-command flakes"
   mode="${1:-}"
   entry="${2:-}"
   stopped=no
