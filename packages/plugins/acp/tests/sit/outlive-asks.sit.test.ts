@@ -48,6 +48,7 @@ describe('tools the launch mode allows by itself, over a restart (SIT)', () => {
     await rig.script([[...quick(1, 5), { wait: 6_000 }, ...quick(6, 10), say('J-DONE-ALL'), { end: 'end_turn' }]]);
     const agents = await heldAgents(rig);
     const answersBefore = await inLog(rig, 'permissionAnswer');
+    const yesBefore = await inLog(rig, '"optionId":"yo"');
     const id = await startFerret(rig, 'Run ten tools.');
     await Bun.sleep(5_000);
     console.log(
@@ -84,6 +85,8 @@ describe('tools the launch mode allows by itself, over a restart (SIT)', () => {
       state => state === 'idle',
     );
     expect((await inLog(rig, 'permissionAnswer')) - answersBefore).toBe(10);
+    // Ten ANSWERS, and each of them the yes the launch mode gives (ten "cancelled" would not do).
+    expect((await inLog(rig, '"optionId":"yo"')) - yesBefore).toBe(10);
     expect(await inChat(rig, 'J-DONE-ALL'), JSON.stringify(await hits(rig, 'J-DONE-ALL'))).toBe(1);
   });
 });
