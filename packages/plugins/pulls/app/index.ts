@@ -54,7 +54,7 @@ const projectSection = (client: PullsClient) => {
   return { title: 'PRs & CI', panel: (props: SectionProps) => createElement(Section as never, props) };
 };
 
-/** The Runs tab and the strip's red-checks source on a project's page (Projects' hooks, given by name). */
+/** The CI tab and the strip's red-checks source on a project's page (Projects' hooks, given by name). */
 const RUNS_HOOK = 'projects.runs';
 const CHECKS_HOOK = 'projects.needs-checks';
 
@@ -65,7 +65,7 @@ const projectRuns = (client: PullsClient) => {
     };
     return props => createElement(ProjectRunsInShell as never, { ...props, client });
   });
-  return { title: 'Runs', panel: (props: SectionProps) => createElement(Runs as never, props) };
+  return { title: 'CI', panel: (props: SectionProps) => createElement(Runs as never, props) };
 };
 
 const projectChecks = (client: PullsClient) => {

@@ -318,7 +318,10 @@ describe('git-accounts manifest', () => {
       'which',
     ]);
     // `fy gh-doctor` reads these NAMES from a pane to warn about them; no value is ever printed, and no `FY_*` is among them.
+    // The first two say where the home and the temp folder are, for a `--body-file` (cli/own-file.ts).
     expect(manifest.permissions?.cliEnvReads).toEqual([
+      'HOME',
+      'TMPDIR',
       'PATH',
       'GH_CONFIG_DIR',
       'GH_TOKEN',
