@@ -95,11 +95,17 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
           No topic is open. A topic holds what is wanted and what is known of work that goes on for days.
         </p>
       ) : shown.kind === 'cards' ? (
-        <TopicCardList cards={shown.cards.cards} now={now} onClose={closing.close} onOpen={open} />
+        <TopicCardList
+          cards={shown.cards.cards}
+          closing={closing.line}
+          now={now}
+          onClose={closing.close}
+          onOpen={open}
+        />
       ) : (
         <TopicRows now={now} onOpen={open} rows={shown.list.rows} />
       )}
-      <ClosingStatus line={closing.line} />
+      <ClosingStatus line={closing.line} placed={ids.length > 0 && shown.kind === 'cards'} />
       {earlier.kind === 'failed' ? <p className="fy-topic__muted">The earlier topics could not be read.</p> : null}
       <EarlierTopics now={now} onOpen={open} rows={past} />
       {cut ? <p className="fy-topic__muted">{CUT}</p> : null}

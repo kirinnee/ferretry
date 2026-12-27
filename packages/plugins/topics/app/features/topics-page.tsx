@@ -59,10 +59,17 @@ export function TopicsPage({ runtime, onOpen, now }: TopicsPageProps) {
         </p>
       ) : null}
       {cards !== undefined && !none ? (
-        <TopicCardList cards={cards.cards} leadName={leadName} now={now} onClose={closing.close} onOpen={onOpen} />
+        <TopicCardList
+          cards={cards.cards}
+          closing={closing.line}
+          leadName={leadName}
+          now={now}
+          onClose={closing.close}
+          onOpen={onOpen}
+        />
       ) : null}
       {rows !== undefined && !none ? <TopicRows now={now} onOpen={onOpen} rows={rows.rows} /> : null}
-      <ClosingStatus line={closing.line} />
+      <ClosingStatus line={closing.line} placed={cards !== undefined && !none} />
       {cards === undefined ? null : (
         <ClosedFoot now={now} onOpen={onOpen} onReopen={closing.reopen} runtime={runtime} version={turn} />
       )}

@@ -274,6 +274,80 @@ describe('closing a topic', () => {
     expect(root.querySelector('[data-topic-closing]')?.textContent).not.toContain('question');
   });
 
+  it('puts the line in the place of the closed card, in the same list, and says it to a screen reader', async () => {
+    const { client, world } = machine([[]]);
+    const all = [1, 2, 3, 4, 5].map(n => card(n, n === 3 ? { waiting: 1 } : {}));
+    world.cards = cardsOf(all);
+    const root = await draw(client);
+    // The daemon's list no longer holds the closed card by the time the page reads again.
+    world.cards = cardsOf(all.filter(each => each.id !== 'A3'));
+    await press(root, 'A3');
+    const items = [...root.querySelectorAll('.fy-topic-cards > li')];
+    expect(items).toHaveLength(5);
+    expect(items[2]?.hasAttribute('data-topic-closing')).toBe(true);
+    expect(items[2]?.textContent).toContain('#T3 is closed. 1 question stays open in the Inbox.');
+    expect(items.filter(each => each.hasAttribute('data-topic-closing'))).toHaveLength(1);
+    expect(root.querySelector('[data-topic-spoken]')?.textContent).toBe(
+      '#T3 is closed. 1 question stays open in the Inbox.',
+    );
+    expect(root.querySelector('[data-topic-spoken]')?.getAttribute('role')).toBe('status');
+  });
+
+  it('starts the ten seconds of Undo when the line is first SEEN, not before', async () => {
+    const watching: { callback: IntersectionObserverCallback; disconnected: boolean }[] = [];
+    const real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      readonly watched = { callback: undefined as unknown as IntersectionObserverCallback, disconnected: false };
+      constructor(callback: IntersectionObserverCallback) {
+        this.watched.callback = callback;
+        watching.push(this.watched);
+      }
+      observe(): void {}
+      disconnect(): void {
+        this.watched.disconnected = true;
+      }
+    } as never;
+    try {
+      const { client, world } = machine([[]]);
+      world.cards = cardsOf([card(7), card(8)]);
+      const root = await draw(client);
+      world.cards = cardsOf([card(8)]);
+      await press(root, 'A7');
+      expect(watching).toHaveLength(1);
+      expect(watching[0]?.disconnected).toBe(false);
+      await interact(() =>
+        watching[0]?.callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as never),
+      );
+      expect(watching[0]?.disconnected).toBe(false);
+      await interact(() => watching[0]?.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as never));
+      expect(watching[0]?.disconnected).toBe(true);
+    } finally {
+      globalThis.IntersectionObserver = real;
+    }
+  });
+
+  it('a close that is refused says so under the list: there is no closed card to stand in the place of', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    world.failPost = true;
+    const root = await draw(client);
+    await press(root, 'A8');
+    expect(root.querySelector('.fy-topic-cards > li[data-topic-closing]')).toBeNull();
+    expect(root.querySelector('p[data-topic-closing]')?.textContent).toContain('could not be closed');
+    // The screen reader hears it too, though the line stands under the list.
+    expect(root.querySelector('[data-topic-spoken]')?.textContent).toContain('#T8 could not be closed. Try again.');
+  });
+
+  it('the last card closed leaves no list to stand in: the line is under the page', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    const root = await draw(client);
+    world.cards = cardsOf([]);
+    await press(root, 'A8');
+    expect(root.querySelector('.fy-topic-cards')).toBeNull();
+    expect(root.querySelector('p[data-topic-closing]')?.textContent).toContain('#T8 is closed.');
+  });
+
   it('says so when it was not open, and when the close failed', async () => {
     const { client, world } = machine([[]]);
     world.cards = cardsOf([card(8)]);

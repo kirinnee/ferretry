@@ -142,7 +142,7 @@ export const groupSpoken = <T extends GroupableTab>(
 ): string => {
   const count = groupMembers(group).length;
   const words = `${group.name}, ${count} ${count === 1 ? 'page' : 'pages'}`;
-  if (group.own?.id === openId) return `${words}, open: ${group.name}`;
+  if (openId !== undefined && group.own?.id === openId) return `${words}, open: ${group.name}`;
   const page = group.pages.find(each => each.tab.id === openId);
   return page === undefined ? words : `${words}, open: ${page.name}`;
 };
