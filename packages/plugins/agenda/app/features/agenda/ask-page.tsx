@@ -393,7 +393,6 @@ export function AskPage({
   /** Whether that composer can take words, as Conversation says it (a stopped, unread or moved ferret takes none); unknown until it does. */
   const [usable, setUsable] = useState<boolean | undefined>(undefined);
   const canType = drawsComposer && usable === true;
-  /** Whether the answers fit over the box, each in one line: measured there (`DockAnswers`). */
   // Conversation's half can fail to load, or its first read can hang: then nothing ever says so, and the answer must not wait for it.
   const [waited, setWaited] = useState(false);
   const unsaid = drawsComposer && usable === undefined;
