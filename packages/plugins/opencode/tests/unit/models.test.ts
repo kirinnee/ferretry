@@ -588,3 +588,17 @@ test('a key ID is never a credential by itself, for any provider without an expl
   ]);
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
 });
+
+test('a login at another address than its preset lists no OpenCode model, and one at its own address does', async () => {
+  const logins = hostedFixture({ noHalf: true });
+  const login = (id: string, address: string) => ({
+    id,
+    kind: 'templates' as const,
+    harness: HarnessKeySchema.parse('opencode'),
+    preset: 'zai-glm',
+    claude: { env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' } },
+  });
+  logins.setTemplates([login('moved', 'https://other.example.com/api/anthropic'), login('home', 'https://api.z.ai/api/anthropic')]);
+  expect(await opencodeModels(logins, 'moved', now)).toEqual({ choices: [] });
+  expect((await opencodeModels(logins, 'home', now)).default).toBe('zai-coding-plan/glm-5.4');
+});
