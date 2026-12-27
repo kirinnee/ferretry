@@ -146,7 +146,7 @@ describe('the project on a screen is looked at first', () => {
       await host.runJob('pulls-watch');
       await host.clock.advance(5_000);
     }
-    const answer = (await host.request('GET', '/v1/pulls/watch', { query: { passive: '1', project: B } })).body as {
+    const answer = (await host.request('GET', '/v1/pulls/watch', { query: { passive: '1', project: B } })).json() as {
       projects: { project: string; repos: unknown[]; waiting?: number; unreadable?: number }[];
     };
     const bravo = answer.projects.find(each => each.project === B);

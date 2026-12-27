@@ -161,7 +161,7 @@ describe('the secret-shape scan', () => {
     expect(Buffer.byteLength(file?.[1] ?? '')).toBeGreaterThan(64 * 1024);
     expect(Buffer.byteLength(file?.[1] ?? '')).toBeLessThan(BACKUP_FILE_MAX_BYTES);
     // A document the size line refuses: left out and named, the other one still built.
-    const huge = project({ repos: many(500, 'x'.repeat(2000)) });
+    const huge = project({ repos: many(500, 'x'.repeat(1800)) });
     const mixed = buildBackup(
       [
         { project: huge, settings: undefined },

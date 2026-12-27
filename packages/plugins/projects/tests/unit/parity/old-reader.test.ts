@@ -41,7 +41,7 @@ describe('the registry of 60 repositories and the older build', () => {
     expect(read.ok).toBe(false);
     if (!read.ok) {
       expect(read.error.reason).toBe('higher_format');
-      expect(read.error.sentence).toContain('newer Ferretry');
+      expect(read.error.sentence).toContain('format 2 is newer than 1');
     }
     const changed = await old.update(OLD_STATE, () => ({ format: 1 as const, projects: [] }));
     expect(changed.ok).toBe(false);
