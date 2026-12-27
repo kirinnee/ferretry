@@ -1147,9 +1147,9 @@ test('An item over the chat stands over the chat column only; its unsent words s
 test('On a phone an item opened over the chat covers the whole page and is modal, as before', async () => {
   await raise(
     'ph',
-    'Which colour for the phone case',
-    opts('Green', 'Blue'),
-    asking('Which colour should the phone case be?', 'Green', 'it is calm.'),
+    'Which road for the Friday delivery van',
+    opts('North road', 'River road'),
+    asking('Which road should the delivery van take on Friday?', 'River road', 'it has no roadworks.'),
   );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
@@ -1157,7 +1157,7 @@ test('On a phone an item opened over the chat covers the whole page and is modal
   await sleep(1_500);
   await closeBanners();
   await page.locator('.fy-agenda-number').first().click();
-  const row = page.locator('[data-ask]', { hasText: 'Which colour for the phone case' }).first();
+  const row = page.locator('[data-ask]', { hasText: 'Which road for the Friday delivery van' }).first();
   await row.waitFor({ timeout: 30_000 });
   await row.click();
   await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
