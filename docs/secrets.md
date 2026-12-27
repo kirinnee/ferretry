@@ -1291,10 +1291,11 @@ account signs in at one place, a website or a terminal tool. The model is in
 [input requests](input-requests.md#accounts-and-sign-ins-data-model); this is the store.
 The code is `packages/plugins/accounts/daemon/lib/accounts.ts`.
 
-| File                                                    | Holds                                                                       | Written by                      |
-| ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------- |
-| `state/accounts/accounts.json`                          | the index, `format: 1`: accounts by handle, sign-ins by id. Nothing secret. | every change (the commit point) |
-| Accounts' sealed `login-secrets.json` document in Vault | secret fields, sealed under the vault's key, filed under account keys       | a change that seals a value     |
+| File                                                    | Holds                                                                                                                                         | Written by                                                                                                                                          |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state/accounts/accounts.json`                          | the index, `format: 1`: accounts by handle, sign-ins by id. Nothing secret.                                                                   | every change (the commit point)                                                                                                                     |
+| Accounts' sealed `login-secrets.json` document in Vault | secret fields, sealed under the vault's key, filed under account keys                                                                         | a change that seals a value                                                                                                                         |
+| `state/accounts/sign-in-ways.json`                      | the way of each site, `format: 1`, `0600`: origins and kinds, two dates; one per exact start, 200 at most. No value, path, query or username. | the Vault's `keepWay` / `forgetWay` once a sign-in worked ([input requests › A sign-in is one request](input-requests.md#a-sign-in-is-one-request)) |
 
 **The sweep keeps every seal an account points at: its password AND each 2FA key's seed.** The list it keeps is
 built from one function in the protocol (`sealedNamesOf`); a sweep that walked only the password would delete

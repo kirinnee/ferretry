@@ -38,9 +38,11 @@ export type HoldAudience = 'agent' | 'person';
  * A refusal in today's words. `input_pending` and `held` name the page and what still works; every other code is the
  * kernel's fixed sentence.
  */
-export function holdSentence(code: RefusalCode, reference: string, audience: HoldAudience): string {
+export function holdSentence(code: RefusalCode, reference: string, audience: HoldAudience, signIn = false): string {
   switch (code) {
     case 'input_pending':
+      if (signIn)
+        return `The owner is signing in on this tab (${reference}); it is closed to you until the sign-in ends. Wait with input_wait and do not type, click, navigate or run scripts there yourself.`;
       return `an input request is pending on ${reference}; this tab is frozen to you until it ends, so wait for it (input_wait) and do not type, click, navigate or run scripts there yourself`;
     case 'held':
       return audience === 'agent'
@@ -68,14 +70,17 @@ export class PageHeld extends Error {
  */
 export async function actOnPage<O extends Op>(
   act: ActRunner,
-  page: { readonly id: string; readonly reference: string },
+  page: { readonly id: string; readonly reference: string; readonly signIn?: boolean },
   op: O,
   audience: HoldAudience,
   fn: () => Promise<ResultOf<O>>,
 ): Promise<ResultOf<O>> {
   const answered: Result<ResultOf<O>, HoldRefusal> = await act(pageHoldTarget(page.id), op, async () => await fn());
   if (!answered.ok)
-    throw new PageHeld(answered.error.refused, holdSentence(answered.error.refused, page.reference, audience));
+    throw new PageHeld(
+      answered.error.refused,
+      holdSentence(answered.error.refused, page.reference, audience, page.signIn === true),
+    );
   return answered.value;
 }
 
@@ -103,7 +108,7 @@ export const WITHHELD_FAILURE =
  */
 export async function heldOrMasked<O extends Op>(
   ports: { readonly act: ActRunner; readonly redaction: Redaction },
-  page: { readonly id: string; readonly reference: string } | undefined,
+  page: { readonly id: string; readonly reference: string; readonly signIn?: boolean } | undefined,
   op: O | undefined,
   audience: HoldAudience,
   error: unknown,
@@ -114,7 +119,10 @@ export async function heldOrMasked<O extends Op>(
       .act(pageHoldTarget(page.id), op, async () => nothingFor(op))
       .catch(() => ({ ok: false as const, error: { refused: 'holds_unavailable' as const } }));
     if (!again.ok)
-      return new PageHeld(again.error.refused, holdSentence(again.error.refused, page.reference, audience));
+      return new PageHeld(
+        again.error.refused,
+        holdSentence(again.error.refused, page.reference, audience, page.signIn === true),
+      );
   }
   const message = error instanceof Error ? error.message : undefined;
   if (message === undefined || message === '') return error instanceof Error ? error : new Error(WITHHELD_FAILURE);

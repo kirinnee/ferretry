@@ -33,6 +33,7 @@ import {
 } from '../sealed/gate.ts';
 import { BrowserControlError, type BrowserLoginLifecycle, type BrowserLoginStatus } from '../worker/control/index.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
+import { lookingActOf } from '../tools/counted-act.ts';
 import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeAct } from './acts.ts';
 import { ferretAnswer, ferretStatus, withoutFavicon } from './agent-view.ts';
 import { DOCUMENT_REPLACED_REFUSAL, type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
@@ -598,7 +599,10 @@ async function browserAction(
     );
     return leaves(answerBody as BrowserActionResult);
   }
-  await writeAct(kernel.act, target, op, async () => await act());
+  // A PERSON's resize and page switch are a look at the tab, not an act on it: a sign-in run watching the tab must not be ended by them.
+  // A ferret's own resize stays a write like any other.
+  const looks = caller === undefined && (action.action === 'resize' || action.action === 'activate-page');
+  await writeAct(looks ? lookingActOf(kernel.act) : kernel.act, target, op, async () => await act());
   const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
   const after =
     caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));

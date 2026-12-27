@@ -1,0 +1,938 @@
+import {
+  SIGN_IN_WAY_MAX_STEPS,
+  type ClearJob,
+  type ClearOutcome,
+  type CodeSource,
+  type InputRequestField,
+  type InputRequestId,
+  type PageFacts,
+  type PageFieldFacts,
+  type SignInCard,
+  type SignInEnd,
+  type SignInEndDetail,
+  type SignInPageStep,
+  type SignInPersonStep,
+  type SignInRun,
+  type SignInStepKind,
+  type SignInWay,
+} from '../../../contract/index.ts';
+import { InstantSchema } from '@ferretry/std';
+import { digestValue } from '../inputs/digest.ts';
+import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled } from '../inputs/field-kinds.ts';
+import type { InputFieldValue, TypeResult } from '../inputs/ports.ts';
+import type { InputFieldElement } from '../inputs/wire.ts';
+import type { HeldRole, KeepOutcome, KeptAccount, SignInHolder } from './holder.ts';
+
+/**
+ * ONE SIGN-IN UNDER WAY, from the Vault's side (docs/input-requests.md, "A sign-in is one request"): the part of
+ * {@link SignInRun} that decides WHETHER a value fits a step, WHEN a step seen again means the site refused it, when the
+ * tab is closed to the ferret and what the owner's card says. Browsers decides which step a page is at and whether it moved
+ * on; this class never reads a page's words and never answers a value.
+ *
+ * It is built on ports, so a unit row drives it with fakes: the page ({@link RunSurface}), the owner's request
+ * ({@link RunBoard}), the tab's closing ({@link RunTab}) and the way Accounts keeps ({@link RunWays}). The service's
+ * `open.ts` binds the real ones.
+ *
+ * THE ORDER OF EVERY STEP, and why: LOOK first (the daemon's own look, not the step that was handed in minutes ago), check
+ * every fact, and only then hand a held value to the write, so a page that moved on types nothing and the value stays held.
+ * A value is typed only into the field of its kind on the very address it was taken for (`SignInHolder.use`).
+ */
+
+/** The page, as the Vault looks at it and types into it. Every call is the daemon's own; none takes the ferret's word. */
+export interface RunSurface {
+  /** The daemon's own look at the run's page, for the boxes named. */
+  look(
+    fields: readonly { readonly id: string; readonly element: InputFieldElement }[],
+  ): Promise<{ readonly ok: true; readonly facts: PageFacts } | { readonly ok: false }>;
+  /** One write of every value, then submit. Nothing is typed when `proceed` says no inside the target's own turn. */
+  type(values: readonly InputFieldValue[], expected: PageFacts, proceed: () => boolean): Promise<TypeResult>;
+  /** Empties each typed field that still holds a value and says what it found (`ClearJob` of the typed nodes). */
+  clear(job: ClearJob): Promise<ClearOutcome>;
+  /** Whether a page script ever ran on this address, or one runs now: the sign-in is not typed there. Asked at every step. */
+  scripted(origin: string): boolean;
+}
+
+/** What the owner's request shows right now. Names, states and the fields' labels: never a value. */
+export interface RunView {
+  readonly card: SignInCard;
+  readonly fields: readonly InputRequestField[];
+  /** Changes with every redraw: a press made on an older card is refused and redrawn (`observedDigest`). */
+  readonly digest: string;
+}
+
+/** How the owner's request ends. The service turns it into the request's state, the journal and the ferret's words. */
+export type RunSettle =
+  | { readonly how: 'worked' }
+  | { readonly how: 'unclear' }
+  | { readonly how: 'stopped'; readonly why: string }
+  | { readonly how: 'vault'; readonly why: 'owner' | 'ferret' | 'time' | 'shutdown' };
+
+/** The owner's request: redrawn, and ended. */
+interface RunBoard {
+  show(view: RunView): Promise<void>;
+  /** The ferret reads the end now (the Save question may still be open for the owner); the request ends when `final`. */
+  settle(end: RunSettle, final: boolean): Promise<void>;
+  /** The ferret is told it must press or look (`yours`), or no longer (`undefined`): what its wait reads while the tab is open. */
+  yours(why: string | undefined): void;
+}
+
+/** The ferret's tab: closed to every actor but the owner's own from the first typed value, open the moment the run ends. */
+interface RunTab {
+  /** Closed to every act but the owner's own: a typed secret may stand in the tab. */
+  close(): void;
+  /** Before the first typed value: reads stay open and writes are refused, as under any card. */
+  freeze(): void;
+  open(): void;
+}
+
+/** What Accounts keeps of a site: the steps as names only (`input.saved` way members). */
+interface RunWays {
+  get(start: string): Promise<SignInWay | undefined>;
+  keep(way: SignInWay): Promise<void>;
+}
+
+export interface RunDeps {
+  readonly request: InputRequestId;
+  readonly page: string;
+  /** The page's lifetime as the first look read it. */
+  readonly lifetime: string;
+  readonly start: string;
+  readonly holder: SignInHolder;
+  readonly surface: RunSurface;
+  readonly board: RunBoard;
+  readonly tab: RunTab;
+  /** What Accounts keeps of a site's way. Required, so a forgotten binding does not type-check. */
+  readonly ways: RunWays;
+}
+
+const REFUSALS_BEFORE_STOP = 3;
+const ROLES_OF: Readonly<Record<'username' | 'password' | 'login' | 'code', readonly HeldRole[]>> = {
+  username: ['username'],
+  password: ['password'],
+  login: ['username', 'password'],
+  code: ['code'],
+};
+
+/** What the card says on its own: fixed sentences, never a word of a page. */
+export const RUN_SENTENCES = {
+  stoppedByOwner: 'You stopped the sign-in.',
+  boxElsewhere: 'A box on this page belongs to another address, so nothing was typed. The sign-in stopped.',
+  scripted: 'A page script ran on this site, so nothing was typed. The sign-in stopped.',
+  tooManySteps: 'The sign-in has more steps than Ferretry follows, so it stopped.',
+  refusedThrice: 'The site did not take the sign-in three times, so Ferretry stopped.',
+  notWorked: 'Ferretry could not see whether the sign-in worked. Read the page.',
+  ferretEnded: 'The ferret that asked for the sign-in is gone, so it stopped.',
+  time: 'The sign-in took too long, so it stopped and nothing was kept.',
+  shutdown: 'The computer was restarted, so the sign-in stopped.',
+} as const;
+
+const FIELD_OF: Readonly<
+  Record<HeldRole, { readonly label: string; readonly sensitivity: 'plain' | 'secret' | 'code' }>
+> = {
+  username: { label: 'Username', sensitivity: 'plain' },
+  password: { label: FIELD_LABELS.secret, sensitivity: 'secret' },
+  code: { label: FIELD_LABELS.code, sensitivity: 'code' },
+};
+
+const RISK_OF: Readonly<Record<'plain' | 'secret' | 'code', { level: 'green' | 'neutral'; reason: string }>> = {
+  plain: { level: 'neutral', reason: 'Goes only into the sign-in on the address shown; the ferret is not shown it.' },
+  secret: { level: 'green', reason: 'Goes only into the sign-in on the address shown; the ferret is not shown it.' },
+  code: { level: 'neutral', reason: 'A one-time code: it goes only into the sign-in on the address shown.' },
+};
+
+interface StepRow {
+  origin: string;
+  kind: SignInStepKind;
+  state: 'done' | 'now' | 'next';
+  problem?: 'refused' | 'too_old';
+}
+
+type Answered = 'answered' | 'moved' | 'over';
+
+export class VaultSignInRun implements SignInRun {
+  readonly request: InputRequestId;
+  readonly over: Promise<void>;
+  readonly #deps: RunDeps;
+  readonly #settleOver: () => void;
+  readonly #rows: StepRow[] = [];
+  /** The row of the page step last asked and not yet typed: the one row that goes away if the owner does that step by hand. */
+  #askedRow: StepRow | undefined;
+  /** The steps that were TYPED, then the person steps, in order: what a kept way is made of. */
+  readonly #way: { origin: string; kind: SignInStepKind; typed: boolean }[] = [];
+  #phase: SignInCard['phase'] = 'typing';
+  #number: string | undefined;
+  /** The step the owner is asked about now, so the press types at the address that stood on the card. */
+  #asking: { readonly at: SignInPageStep; resolve: (answer: Answered) => void } | undefined;
+  /** A later call takes the place of a waiting one: each call keeps the number it was made under. */
+  #epoch = 0;
+  #seq = 0;
+  #ended = false;
+  #closed = false;
+  #everTyped = false;
+  #refusals = 0;
+  /** The Save question was answered "Save": a second press finds nothing open. */
+  #saveTaken = false;
+  /**
+   * The steps that were typed, in order. A step (address and kind) that comes AGAIN means the site began again: what was typed
+   * from there on is refused, and the card and the way are cut back to it.
+   */
+  readonly #typed: {
+    readonly origin: string;
+    readonly kind: SignInStepKind;
+    readonly roles: readonly HeldRole[];
+    readonly rowIndex: number;
+    readonly wayIndex: number;
+  }[] = [];
+  /** A write that has begun: a later call waits for it to be written down. */
+  #writing: Promise<void> | undefined;
+  /** The latest `step` call and its answer to come: what `withdraw` waits for. */
+  #walking: Promise<unknown> | undefined;
+  /** How many boxes a code is typed into, when the page shows one for each character. */
+  #codeLength: number | undefined;
+  /** The typed secret fields of the last write, for the clear that gives the tab back. */
+  #stands: ClearJob | undefined;
+  #usernameShown: string | undefined;
+  #saveOffer: SignInCard['save'];
+  /** The redraw a taken press asked for. */
+  #shown: Promise<void> = Promise.resolve();
+  /** The run ended as worked and its way is being kept (the Save question is not open yet). */
+  #working = false;
+  /** The Vault ended the run while it was being kept. */
+  #aborted = false;
+  /** Browsers said every address a value was typed at is one site: only then does the account sign in at the username's too. */
+  #oneSite = false;
+  #lastFields: readonly InputRequestField[] = [];
+  #fieldIds = new Map<string, HeldRole>();
+
+  constructor(deps: RunDeps) {
+    this.#deps = deps;
+    this.request = deps.request;
+    let settle: () => void = () => undefined;
+    this.over = new Promise<void>(resolve => {
+      settle = resolve;
+    });
+    this.#settleOver = settle;
+    this.#lastFields = [fieldOf('username')];
+  }
+
+  // ─── what the drive calls ────────────────────────────────────────────────────────────────────────────────────────
+
+  async step(at: SignInPageStep): Promise<'typed' | 'over' | 'moved' | 'by_hand'> {
+    const call = this.#walk(at);
+    this.#walking = call;
+    try {
+      return await call;
+    } finally {
+      if (this.#walking === call) this.#walking = undefined;
+    }
+  }
+
+  /**
+   * Takes back a waiting {@link step}: the turn is taken, a write that has begun is finished and written down, and this settles
+   * when the waiting call has its answer (`typed` when its write had begun, else `moved`). So a page that moved while a slow
+   * site was still typing never ends a sign-in that worked as one that did not.
+   */
+  async withdraw(): Promise<void> {
+    this.#takeTurn();
+    await this.#writing;
+    await this.#walking?.catch(() => undefined);
+  }
+
+  async #walk(at: SignInPageStep): Promise<'typed' | 'over' | 'moved' | 'by_hand'> {
+    if (await this.#timedOut()) return 'over';
+    const epoch = this.#takeTurn();
+    // A write that has begun is finished and written down first.
+    await this.#writing;
+    if (this.#ended) return 'over';
+    if (epoch !== this.#epoch) return 'moved';
+    this.#holdTab();
+    const roles = ROLES_OF[at.kind];
+    // A step typed before that comes again is the site saying no: it began again, so what was typed from there on is refused.
+    const again = this.#typed.findIndex(each => each.origin === at.origin && each.kind === at.kind);
+    if (again >= 0) {
+      const refused = this.#typed.splice(again);
+      for (const each of refused) for (const role of each.roles) this.#deps.holder.refused(role);
+      this.#cutBackTo(refused[0] as (typeof refused)[number]);
+      this.#refusals += 1;
+      if (this.#refusals >= REFUSALS_BEFORE_STOP) {
+        await this.#stop(RUN_SENTENCES.refusedThrice);
+        return 'over';
+      }
+    } else {
+      this.#enter(at.origin, at.kind);
+      // The row of THIS asked step, so a step that ends by hand can take it away (a person's row is never one of these).
+      this.#askedRow = this.#rows[this.#rows.length - 1];
+    }
+    for (;;) {
+      // LOOK FIRST: what the page is now, from the browser, never from the step handed in a while ago.
+      const seen = await this.#look(at);
+      if (this.#ended) return 'over';
+      if (epoch !== this.#epoch) return 'moved';
+      if (!seen.ok) return 'moved';
+      const { facts } = seen;
+      if (
+        facts.origin !== at.origin ||
+        facts.pageId !== this.#deps.page ||
+        (facts.pageLifetime ?? '') !== this.#deps.lifetime
+      )
+        return 'moved';
+      // A page script on ANY address of the sign-in stops it: asked at every step, not only at the start.
+      if (this.#deps.surface.scripted(at.origin)) {
+        this.#deps.holder.letGoUnused();
+        await this.#stop(RUN_SENTENCES.scripted);
+        return 'over';
+      }
+      const fits = fitOf(at, facts);
+      if (fits === 'elsewhere') {
+        // A box in a frame from ANOTHER address: nothing is typed, nothing held stays, and the sign-in ends.
+        this.#deps.holder.letGoUnused();
+        await this.#stop(RUN_SENTENCES.boxElsewhere);
+        return 'over';
+      }
+      if (fits === 'by_hand') {
+        // A captcha, a box the Vault cannot tell or see: nothing is typed, and the owner does this step on the tab. Its row goes
+        // away (the person's step stands in its place), so the card never says "sent" of what nobody typed.
+        this.#deps.holder.letGoUnused();
+        this.#dropAskedRow();
+        return 'by_hand';
+      }
+      const missing = roles.filter(role => !this.#deps.holder.has(role));
+      if (missing.length > 0) {
+        const answered = await this.#ask(at, missing, epoch);
+        if (answered === 'over') return 'over';
+        if (answered === 'moved') return 'moved';
+        continue;
+      }
+      return await this.#type(at, facts, roles, epoch);
+    }
+  }
+
+  async person(at: SignInPersonStep): Promise<'noted' | 'over'> {
+    if (await this.#timedOut()) return 'over';
+    this.#takeTurn();
+    await this.#writing;
+    if (this.#ended) return 'over';
+    this.#holdTab();
+    // The owner does this step by hand, so nothing held is typed any more without asking anew.
+    this.#deps.holder.letGoUnused();
+    this.#dropAskedRow();
+    this.#enter(at.origin, at.kind);
+    this.#remember(at.origin, at.kind, false);
+    this.#phase = 'person';
+    this.#number = at.number;
+    await this.#show();
+    return this.#ended ? 'over' : 'noted';
+  }
+
+  async yours(why: string): Promise<'open' | 'closed' | 'over'> {
+    if (await this.#timedOut()) return 'over';
+    this.#takeTurn();
+    await this.#writing;
+    if (this.#ended) return 'over';
+    // The tab goes back to the ferret: nothing held and not yet typed is typed any more without asking anew.
+    this.#deps.holder.letGoUnused();
+    // Only once no typed secret stands in the tab: the page is asked to empty the nodes this run typed into.
+    if (this.#closed && this.#stands !== undefined) {
+      const outcome = await this.#deps.surface.clear(this.#stands).catch((): ClearOutcome => 'unknown');
+      if (this.#ended) return 'over';
+      if (outcome === 'unknown') return 'closed';
+      this.#stands = undefined;
+    }
+    this.#closed = false;
+    this.#deps.tab.open();
+    // The ferret's wait reads that it must look or press, for as long as the tab is open to it.
+    this.#deps.board.yours(why);
+    return 'open';
+  }
+
+  async end(how: SignInEnd, detail?: SignInEndDetail): Promise<void> {
+    if (this.#ended) return;
+    this.#takeTurn();
+    await this.#writing;
+    if (this.#ended) return;
+    if (how !== 'worked') {
+      // Nothing is kept: the values go first, then the typed boxes are emptied (once, bounded) before the tab goes back.
+      this.#deps.holder.drop();
+      await this.#finish(true);
+      await this.#deps.board.settle(
+        how === 'stopped' ? { how: 'stopped', why: detail?.why ?? RUN_SENTENCES.stoppedByOwner } : { how: 'unclear' },
+        true,
+      );
+      return;
+    }
+    await this.#finish(false);
+    await this.#worked(detail);
+  }
+
+  // ─── what the service calls ──────────────────────────────────────────────────────────────────────────────────────
+
+  /** The card now: what the owner reads and the digest a press must carry. */
+  view(): RunView {
+    const card: SignInCard = {
+      start: this.#deps.start,
+      mode: 'steps',
+      phase: this.#phase,
+      steps: this.#rows.map(row => ({ ...row })),
+      ...(this.#number === undefined ? {} : { number: this.#number }),
+      ...(this.#saveOffer === undefined ? {} : { save: this.#saveOffer }),
+    };
+    return { card, fields: this.#lastFields, digest: digestValue({ seq: this.#seq, card, fields: this.#lastFields }) };
+  }
+
+  /** Whether the owner is asked for these boxes now. */
+  asked(): readonly string[] {
+    return this.#asking === undefined ? [] : [...this.#fieldIds.keys()];
+  }
+
+  /**
+   * THE OWNER'S PRESS on an ask. `typed` is each box's text by its field id; the service checked the card's digest and the
+   * length rules. The origin each value is taken for is the one on the card the owner pressed Send on, never the page's now.
+   */
+  answer(typed: ReadonlyMap<string, string>): 'taken' | 'not_asked' | 'wrong_boxes' | 'wrong_length' {
+    const asking = this.#asking;
+    if (asking === undefined || this.#phase !== 'ask') return 'not_asked';
+    if (typed.size !== this.#fieldIds.size || [...typed.keys()].some(id => !this.#fieldIds.has(id)))
+      return 'wrong_boxes';
+    // One box for each character of a code: another length is refused before anything is taken.
+    const code = typed.get('code');
+    if (code !== undefined && this.#codeLength !== undefined && [...code].length !== this.#codeLength)
+      return 'wrong_length';
+    for (const [id, text] of typed) {
+      const role = this.#fieldIds.get(id) as HeldRole;
+      if (!this.#deps.holder.take(role, asking.at.origin, text)) return 'wrong_boxes';
+      if (role === 'username') this.#usernameShown = text;
+    }
+    this.#asking = undefined;
+    // The press is taken: the card says `typing` at once, so the owner never sees an empty box again while a slow site writes
+    // (a second press finds no question). If the look then says `moved`, the next step asks or types as it always did.
+    this.#phase = 'typing';
+    this.#shown = this.#show();
+    asking.resolve('answered');
+    return 'taken';
+  }
+
+  /** The card the last press drew is on the board: the deliver's own answer comes after it, so the app reads the new card. */
+  async shown(): Promise<void> {
+    await this.#shown;
+  }
+
+  /** The run has ended (the Save question may still be open): it no longer counts as the ferret's open sign-in. */
+  get finished(): boolean {
+    return this.#ended;
+  }
+
+  /** How many characters the code boxes on this step take, when the page shows one box for each. */
+  get codeLength(): number | undefined {
+    return this.#codeLength;
+  }
+
+  /** Whether a Save question is open and not yet answered, and its card. */
+  get saving(): boolean {
+    return this.#phase === 'save' && this.#saveOffer !== undefined && !this.#saveTaken;
+  }
+
+  /**
+   * The owner answered "Save": the holder hands the typed values to `write` ONCE and everything is gone, kept or not, and the
+   * request ends. `none`: no question is open (answered already, closed, or the time is over), so nothing is kept twice.
+   */
+  async keepAccount(write: (account: KeptAccount) => Promise<void>): Promise<KeepOutcome | 'none'> {
+    if (!this.saving) return 'none';
+    // Taken before the first await: a second press at the same moment finds no question.
+    this.#saveTaken = true;
+    const outcome = await this.#deps.holder.keep(
+      async account =>
+        await write(
+          this.#oneSite || account.username === undefined
+            ? account
+            : // Not one site: the account is for the password's address alone, so the username counts as typed there too.
+              { ...account, username: { ...account.username, origin: account.password.origin } },
+        ),
+    );
+    await this.closeSave();
+    return outcome;
+  }
+
+  /** The owner said where a code comes from: the way kept for this start learns it for its typed code steps. */
+  async chooseCodeFrom(source: CodeSource): Promise<void> {
+    if (!this.saving || this.#saveOffer?.askCodeFrom !== true) return;
+    const { ways } = this.#deps;
+    const known = await ways.get(this.#deps.start).catch(() => undefined);
+    if (known === undefined) return;
+    const steps = known.steps.map(step =>
+      step.kind === 'code' && step.codeFrom === undefined ? { ...step, codeFrom: source } : step,
+    );
+    await ways.keep({ ...known, steps }).catch(() => undefined);
+  }
+
+  /**
+   * THE VAULT ENDS IT: the owner's Stop, the ferret's end, the time, a shutdown. `over` settles, a waiting call answers,
+   * everything held is gone and the tab is open at once.
+   */
+  async abort(why: 'owner' | 'ferret' | 'time' | 'shutdown'): Promise<void> {
+    if (this.#phase === 'save' && this.#ended) {
+      // The run already ended; only the Save question was open. It closes with "Nothing was saved".
+      this.#deps.holder.drop();
+      this.#saveOffer = undefined;
+      this.#deps.tab.open();
+      await this.#deps.board.settle({ how: 'vault', why }, true);
+      return;
+    }
+    if (this.#working) {
+      if (this.#aborted) return;
+      // The run ended as worked and its way is being kept: the question must never open after this.
+      this.#aborted = true;
+      this.#deps.holder.drop();
+      await this.#deps.board.settle({ how: 'vault', why }, true);
+      return;
+    }
+    if (this.#ended) return;
+    this.#deps.holder.drop();
+    await this.#finish(true);
+    this.#settleOver();
+    await this.#deps.board.settle({ how: 'vault', why }, true);
+  }
+
+  /** The Save question was answered or closed: the request ends. */
+  async closeSave(): Promise<void> {
+    this.#saveOffer = undefined;
+    this.#deps.holder.drop();
+    this.#phase = 'typing';
+    await this.#deps.board.settle({ how: 'worked' }, true);
+  }
+
+  // ─── the parts ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Whether the run is over: ended already, or its 15 minutes ran out (the holder says so by the injected clock), in which case it
+   * ends now as the Vault's own end, so a late call never asks the owner for a value nothing can hold.
+   */
+  async #timedOut(): Promise<boolean> {
+    if (this.#ended) return true;
+    if (!this.#deps.holder.over) return false;
+    await this.abort('time');
+    return true;
+  }
+
+  #takeTurn(): number {
+    this.#epoch += 1;
+    const waiting = this.#asking;
+    if (waiting !== undefined) {
+      this.#asking = undefined;
+      // What the owner half typed stays on the card when the same box is asked again (the app keeps its own boxes).
+      waiting.resolve('moved');
+    }
+    return this.#epoch;
+  }
+
+  /** Every end: the call is over, the tab is the ferret's again, in the same moment and with no timer after it. */
+  async #finish(emptyFirst: boolean): Promise<void> {
+    this.#ended = true;
+    this.#closed = false;
+    const stands = this.#stands;
+    this.#stands = undefined;
+    // A stop or an unclear end leaves typed values standing in the page's boxes: the same clear `yours` tries goes first, and
+    // the tab opens whatever it said (the surface bounds the wait; the tab is never kept closed on a page that cannot answer).
+    if (emptyFirst && stands !== undefined) await this.#deps.surface.clear(stands).catch((): ClearOutcome => 'unknown');
+    this.#deps.tab.open();
+    const waiting = this.#asking;
+    this.#asking = undefined;
+    waiting?.resolve('over');
+  }
+
+  async #stop(why: string): Promise<void> {
+    this.#deps.holder.drop();
+    await this.#finish(true);
+    this.#settleOver();
+    await this.#deps.board.settle({ how: 'stopped', why }, true);
+  }
+
+  async #look(at: SignInPageStep): ReturnType<RunSurface['look']> {
+    const fields = boxIdsOf(at).map(box => ({
+      id: box.id,
+      element: { kind: 'selector' as const, selector: box.selector },
+    }));
+    return await this.#deps.surface.look(fields).catch(() => ({ ok: false as const }));
+  }
+
+  /** Asks the owner for `roles` on this step, and waits for the press, a later call, or the end. */
+  async #ask(at: SignInPageStep, roles: readonly HeldRole[], epoch: number): Promise<Answered> {
+    this.#phase = 'ask';
+    this.#fieldIds = new Map(roles.map(role => [role, role]));
+    const codeBoxes = boxIdsOf(at).filter(box => box.role === 'code').length;
+    this.#codeLength = codeBoxes > 1 ? codeBoxes : undefined;
+    this.#lastFields = roles.map(role => fieldOf(role));
+    const answered = new Promise<Answered>(resolve => {
+      this.#asking = { at, resolve };
+    });
+    await this.#show();
+    if (this.#ended || epoch !== this.#epoch) return this.#ended ? 'over' : 'moved';
+    return await answered;
+  }
+
+  async #type(
+    at: SignInPageStep,
+    facts: PageFacts,
+    roles: readonly HeldRole[],
+    epoch: number,
+  ): Promise<'typed' | 'over' | 'moved'> {
+    // The browser's own word, read a moment ago, not the step that was handed in: the holder compares it with the address
+    // each value was taken for.
+    const here = { page: facts.pageId, lifetime: facts.pageLifetime ?? '', origin: facts.origin };
+    const proceed = (): boolean => !this.#ended && epoch === this.#epoch;
+    const wasClosed = this.#closed;
+    const boxes = boxIdsOf(at);
+    let scripted = false;
+    let begun = (): void => undefined;
+    this.#writing = new Promise<void>(resolve => {
+      begun = resolve;
+    });
+    // Every value is handed over in ONE call and marked used before the one write; a write the target refused before the
+    // first key answers `false`, and the values are held and unused again.
+    const outcome = await this.#deps.holder.spendAll(roles, here, async texts => {
+      // A script that ran meanwhile stops it: asked again, right before the write.
+      if (this.#deps.surface.scripted(at.origin)) {
+        scripted = true;
+        return false;
+      }
+      this.#phase = 'typing';
+      this.#closed = true;
+      this.#deps.tab.close();
+      const values = valuesOf(boxes, roles, texts);
+      if (values === undefined) return false;
+      const result = await this.#deps.surface.type(values, facts, proceed);
+      // Only these three are known to have written nothing; `uncertain` may have typed, so it counts as typed.
+      return result !== 'target_gone' && result !== 'target_changed' && result !== 'guard_refused';
+    });
+    if (outcome === 'untouched' && !wasClosed && this.#stands === undefined && !this.#everTyped) {
+      // Nothing reached the page and nothing was typed before: the tab was never closed over a secret, and stays as it was.
+      this.#closed = false;
+      this.#deps.tab.freeze();
+    }
+    if (this.#ended) {
+      begun();
+      this.#writing = undefined;
+      return 'over';
+    }
+    // A write that threw may have left a value half typed in the page: for the TAB it counts as typed (closed, and its nodes
+    // cleared before the tab goes back), not for the way and not for the Save.
+    if (outcome === 'failed') {
+      this.#everTyped = true;
+      this.#stands = secretJob(
+        facts,
+        boxes.map(box => box.id),
+      );
+    }
+    // A write that began is written down whatever was called meanwhile: it typed, so it counts, and it is answered `typed`.
+    if (outcome === 'typed') {
+      this.#everTyped = true;
+      this.#markDone(at);
+      this.#stands = secretJob(
+        facts,
+        boxes.map(box => box.id),
+      );
+      this.#remember(at.origin, at.kind, true);
+      this.#typed.push({
+        origin: at.origin,
+        kind: at.kind,
+        roles,
+        rowIndex: this.#rows.length - 1,
+        wayIndex: this.#way.length - 1,
+      });
+    }
+    begun();
+    this.#writing = undefined;
+    if (scripted) {
+      this.#deps.holder.letGoUnused();
+      await this.#stop(RUN_SENTENCES.scripted);
+      return 'over';
+    }
+    if (outcome !== 'typed') return 'moved';
+    await this.#show();
+    return 'typed';
+  }
+
+  /** The answer to Browsers' end('worked'): the Save question for a typed password, else the end. */
+  async #worked(detail: SignInEndDetail | undefined): Promise<void> {
+    const holder = this.#deps.holder;
+    this.#working = true;
+    let askCodeFrom = false;
+    try {
+      await this.#keepWay();
+      // Worked out here, before the phase turns to save: an end that comes during any of these awaits still finds no question.
+      askCodeFrom = this.#typedCode() && !(await this.#codeKnown());
+    } finally {
+      this.#working = false;
+    }
+    // Stopped or gone while the way was kept: the Vault's own end has settled the request and nothing is asked.
+    if (this.#aborted) return;
+    this.#oneSite = detail?.oneSite === true;
+    if (!holder.canKeep()) {
+      holder.drop();
+      await this.#deps.board.settle({ how: 'worked' }, true);
+      return;
+    }
+    const until = holder.deadline();
+    const origins = this.#origins();
+    if (until === undefined || origins === undefined) {
+      holder.drop();
+      await this.#deps.board.settle({ how: 'worked' }, true);
+      return;
+    }
+    const pressed = detail?.pressed;
+    this.#phase = 'save';
+    this.#saveOffer = {
+      uses: origins,
+      name: nameOf(origins, this.#usernameShown),
+      ...(this.#usernameShown === undefined ? {} : { username: this.#usernameShown }),
+      askCodeFrom,
+      ...(pressed === undefined ? {} : { pressed }),
+      until: InstantSchema.parse(new Date(until).toISOString()),
+    };
+    // The ferret reads `delivered` now; the Save question is the owner's alone.
+    await this.#deps.board.settle({ how: 'worked' }, false);
+    await this.#show();
+  }
+
+  async #keepWay(): Promise<void> {
+    const { ways } = this.#deps;
+    const steps = this.#way.map(step => ({ origin: step.origin, kind: step.kind }));
+    if (steps.length === 0 || steps.length > SIGN_IN_WAY_MAX_STEPS) return;
+    const known = await ways.get(this.#deps.start).catch(() => undefined);
+    const kept: SignInWay = {
+      start: this.#deps.start,
+      steps: steps.map((step, index) => {
+        const before = known?.steps[index];
+        const carried: CodeSource | undefined =
+          before !== undefined && before.kind === 'code' && step.kind === 'code' && before.origin === step.origin
+            ? before.codeFrom
+            : undefined;
+        return carried === undefined ? step : { ...step, codeFrom: carried };
+      }),
+    };
+    await ways.keep(kept).catch(() => undefined);
+  }
+
+  async #codeKnown(): Promise<boolean> {
+    const known = await this.#deps.ways.get(this.#deps.start).catch(() => undefined);
+    return known?.steps.some(step => step.kind === 'code' && step.codeFrom !== undefined) === true;
+  }
+
+  #typedCode(): boolean {
+    return this.#way.some(step => step.typed && step.kind === 'code');
+  }
+
+  /** The address each saved value goes to: where it was typed, the username's apart when it is another one. */
+  #origins(): NonNullable<SignInCard['save']>['uses'] | undefined {
+    const password = this.#way.find(step => step.typed && (step.kind === 'password' || step.kind === 'login'));
+    if (password === undefined) return undefined;
+    const name = this.#way.find(step => step.typed && (step.kind === 'username' || step.kind === 'login'));
+    const uses: { role: 'username' | 'password'; origin: string }[] = [{ role: 'password', origin: password.origin }];
+    if (name !== undefined && this.#usernameShown !== undefined)
+      // Another address counts only when Browsers says all of them are ONE site; else the account is the password's alone.
+      uses.unshift({ role: 'username', origin: this.#oneSite ? name.origin : password.origin });
+    return uses as NonNullable<SignInCard['save']>['uses'];
+  }
+
+  /** A new row for this step; earlier rows are done, and a way longer than the limit ends the run. */
+  #enter(origin: string, kind: SignInStepKind): void {
+    for (const row of this.#rows) if (row.state === 'now') row.state = 'done';
+    const last = this.#rows[this.#rows.length - 1];
+    if (last !== undefined && last.origin === origin && last.kind === kind) {
+      last.state = 'now';
+      return;
+    }
+    this.#rows.push({ origin, kind, state: 'now' });
+  }
+
+  /** The row of a step that was asked and never typed goes away: it is neither done nor sent, and the way holds nothing of it. */
+  #dropAskedRow(): void {
+    const last = this.#rows[this.#rows.length - 1];
+    if (last !== undefined && last === this.#askedRow && last.state === 'now' && last.problem === undefined)
+      this.#rows.pop();
+    this.#askedRow = undefined;
+  }
+
+  /** One way step per page step: the same step typed again after a refusal replaces its earlier note. */
+  #remember(origin: string, kind: SignInStepKind, typed: boolean): void {
+    const last = this.#way[this.#way.length - 1];
+    if (last !== undefined && last.origin === origin && last.kind === kind) last.typed = last.typed || typed;
+    else this.#way.push({ origin, kind, typed });
+  }
+
+  /** The tab as it is held while this run waits on the owner or types: closed once a value was typed, else frozen. */
+  #holdTab(): void {
+    this.#closed = this.#everTyped;
+    if (this.#everTyped) this.#deps.tab.close();
+    else this.#deps.tab.freeze();
+    this.#deps.board.yours(undefined);
+  }
+
+  /** The site began again at `first`: the card and the way are cut back to it, and its row says it was refused. */
+  #cutBackTo(first: { readonly rowIndex: number; readonly wayIndex: number }): void {
+    this.#rows.length = first.rowIndex + 1;
+    this.#way.length = first.wayIndex;
+    for (const row of this.#rows) if (row.state === 'now') row.state = 'done';
+    const row = this.#rows[first.rowIndex];
+    if (row === undefined) return;
+    row.state = 'now';
+    row.problem = 'refused';
+  }
+
+  #markDone(at: SignInPageStep): void {
+    for (const row of this.#rows)
+      if (row.origin === at.origin && row.kind === at.kind && row.state === 'now') row.state = 'done';
+  }
+
+  async #show(): Promise<void> {
+    this.#seq += 1;
+    if (this.#rows.length > SIGN_IN_WAY_MAX_STEPS) {
+      await this.#stop(RUN_SENTENCES.tooManySteps);
+      return;
+    }
+    await this.#deps.board.show(this.view()).catch(() => undefined);
+  }
+}
+
+function fieldOf(role: HeldRole): InputRequestField {
+  const spec = FIELD_OF[role];
+  return { id: role, label: spec.label, sensitivity: spec.sensitivity, risk: RISK_OF[spec.sensitivity] };
+}
+
+/** The name a saved account would get: the host and the username, as the account list names them. */
+function nameOf(origins: NonNullable<SignInCard['save']>['uses'], username: string | undefined): string {
+  const host = new URL(origins[origins.length - 1]?.origin ?? 'https://example.com').host;
+  return username === undefined ? host : `${host} · ${username}`.slice(0, 120);
+}
+
+/** The nodes of the password and code boxes this write typed into, for the clear that gives the tab back. */
+function secretJob(facts: PageFacts, boxIds: readonly string[]): ClearJob | undefined {
+  const ids = boxIds.filter(id => id !== 'username');
+  if (ids.length === 0) return undefined;
+  const fields = facts.fields
+    .filter(field => (ids as readonly string[]).includes(field.fieldId))
+    .map(field => ({ frameId: field.frameId, backendNodeId: field.backendNodeId }));
+  return fields.length === 0 ? undefined : { navigationId: facts.navigationId, fields };
+}
+
+/** The boxes of a step, each with the id it is looked at and typed by: one box for a role, or `code_1`…`code_n` when the page has a box for each character. */
+export function boxIdsOf(at: SignInPageStep): { id: string; role: HeldRole; selector: string }[] {
+  const codes = at.fields.filter(field => field.role === 'code');
+  let next = 0;
+  return at.fields.map(field => {
+    if (field.role !== 'code' || codes.length < 2)
+      return { id: field.role, role: field.role, selector: field.selector };
+    next += 1;
+    return { id: `code_${String(next)}`, role: field.role, selector: field.selector };
+  });
+}
+
+/** What goes into each box: a value into its box, and a code of n boxes one character into each, in the order of the boxes. */
+function valuesOf(
+  boxes: readonly { id: string; role: HeldRole }[],
+  roles: readonly HeldRole[],
+  texts: ReadonlyMap<HeldRole, string>,
+): InputFieldValue[] | undefined {
+  const values: InputFieldValue[] = [];
+  for (const role of roles) {
+    const mine = boxes.filter(box => box.role === role);
+    const text = texts.get(role) as string;
+    if (mine.length === 1) {
+      values.push({ field: (mine[0] as { id: string }).id, text });
+      continue;
+    }
+    const characters = [...text];
+    if (mine.length === 0 || characters.length !== mine.length) return undefined;
+    for (const [index, box] of mine.entries()) values.push({ field: box.id, text: characters[index] as string });
+  }
+  return values;
+}
+
+/** A code of this many boxes (one character each) is read as a split code. */
+const SPLIT_CODE_BOXES = { min: 4, max: 8 } as const;
+
+/**
+ * Whether the boxes of a SPLIT code are proved as one row from the Vault's own look. Most sites mark only the first small box
+ * (`autocomplete="one-time-code"`) and call the others "Digit 2": no box of them would prove itself alone, so the row does.
+ * True only when: the step is a code of 4 to 8 boxes; every one is an input with no password type or signal, a numeric keypad
+ * (inputmode numeric or decimal, or type tel or number) and a `maxlength` of 1 (the first may be 1 to 8); each is visible and
+ * read, on the step's address, in one frame and one form (or all in none); and at least one is a code box by the ordinary rule.
+ * Anything else is judged box by box as before. A lone box is never a split code.
+ */
+function splitCodeProved(
+  at: SignInPageStep,
+  boxes: readonly { id: string; role: HeldRole }[],
+  facts: PageFacts,
+): boolean {
+  if (at.kind !== 'code' || boxes.length < SPLIT_CODE_BOXES.min || boxes.length > SPLIT_CODE_BOXES.max) return false;
+  const found = boxes.map(box => facts.fields.find(field => field.fieldId === box.id));
+  const proved = found.filter((field): field is PageFieldFacts => field !== undefined);
+  if (proved.length !== boxes.length) return false;
+  const siblings = facts.fields.map(field => field.field);
+  const [first] = proved as [PageFieldFacts, ...PageFieldFacts[]];
+  const sameForm = (a: PageFieldFacts['field'], b: PageFieldFacts['field']): boolean =>
+    a.formId === b.formId && a.formName === b.formName && a.formAction === b.formAction;
+  const each = proved.every((box, index) => {
+    const element = box.field;
+    const length = element.maxlength === undefined ? Number.NaN : Number(element.maxlength);
+    const keypad =
+      /^(?:numeric|decimal)$/iu.test(element.inputmode ?? '') || /^(?:tel|number)$/iu.test(element.type ?? '');
+    return (
+      element.tag === 'input' &&
+      element.type?.toLowerCase() !== 'password' &&
+      !passwordSignalled(element) &&
+      pageFieldKind(element, undefined, siblings) !== 'card' &&
+      keypad &&
+      Number.isInteger(length) &&
+      length >= 1 &&
+      length <= (index === 0 ? 8 : 1) &&
+      box.visible &&
+      box.unread !== true &&
+      box.frameOrigin === at.origin &&
+      box.frameId === first.frameId &&
+      sameForm(element, first.field)
+    );
+  });
+  return each && proved.some(box => pageFieldKind(box.field, undefined, siblings) === 'code');
+}
+
+/**
+ * Whether every box the drive named is what its role says, on the very address of the step: `elsewhere` when a box's frame is
+ * another address, `by_hand` when the Vault will not type here (a captcha, a box it cannot see or tell, a password for a code or
+ * card box), else `fits`. A box that is only COVERED (a banner, below the edge) is no reason: it is typed into.
+ */
+export function fitOf(at: SignInPageStep, facts: PageFacts): 'fits' | 'elsewhere' | 'by_hand' {
+  const roles = ROLES_OF[at.kind];
+  const boxes = boxIdsOf(at);
+  const single = (role: HeldRole): boolean => role === 'code' || boxes.filter(box => box.role === role).length === 1;
+  if (
+    boxes.some(box => !roles.includes(box.role)) ||
+    !roles.every(role => boxes.some(box => box.role === role) && single(role))
+  )
+    return 'by_hand';
+  if (facts.challenge !== undefined) return 'by_hand';
+  const siblings = facts.fields.map(field => field.field);
+  const split = splitCodeProved(at, boxes, facts);
+  for (const box of boxes) {
+    const found = facts.fields.find(field => field.fieldId === box.id);
+    if (found === undefined || !found.visible || found.unread === true) return 'by_hand';
+    if (found.frameOrigin !== at.origin) return 'elsewhere';
+    const element = found.field;
+    if (box.role === 'password') {
+      const typedPassword = element.type?.toLowerCase() === 'password' || /password/iu.test(element.autocomplete ?? '');
+      if (
+        !typedPassword ||
+        barredFromLoginPassword(facts, { id: box.id, label: FIELD_LABELS.secret, sensitivity: 'secret' })
+      )
+        return 'by_hand';
+    } else if (box.role === 'code') {
+      // A split code is proved as ONE row (see {@link splitCodeProved}); a lone box, and any other code, one box at a time.
+      if (!split && pageFieldKind(element, undefined, siblings) !== 'code') return 'by_hand';
+    } else if (
+      element.type?.toLowerCase() === 'password' ||
+      pageFieldKind(element, undefined, siblings) !== undefined ||
+      passwordSignalled(element)
+    )
+      return 'by_hand';
+  }
+  return 'fits';
+}

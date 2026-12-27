@@ -4,8 +4,11 @@ import {
   PageClosedNoticeSchema,
   PageNoticeSchema,
   type PageNotice,
+  SIGNED_IN_NOTICE_MAX_AGE_MS,
   SavedFillNoticeSchema,
   type SavedFillNotice,
+  SignedInNoticeSchema,
+  type SignedInNotice,
   noticePageIdentity,
   placeKeys,
 } from '../../contract/routes/index.ts';
@@ -57,6 +60,22 @@ export function noticedEdges({ notice, fills, list }: NoticeInput): {
       }
   }
   return { edges, spent };
+}
+
+/**
+ * The sign-ins a saved account's signed-in report proves: the account's sign-ins at the host (a site place that covers it),
+ * in the identity the page belongs to. A page of another identity gives an edge in THAT identity only.
+ */
+export function signedInEdges(notice: SignedInNotice, list: Listing): readonly NoticedEdge[] {
+  const identity = noticePageIdentity(notice.page);
+  return list.signIns
+    .filter(
+      signIn =>
+        signIn.account === notice.account &&
+        signIn.place.kind === 'site' &&
+        placeKeys(signIn.place).includes(notice.host),
+    )
+    .map(signIn => ({ signIn: signIn.id, identity, how: 'filled' as const }));
 }
 
 export interface IdentityObserverDeps {
@@ -130,6 +149,26 @@ export class IdentityObserver {
     this.#signedIn.set(notice.page, { ...seen, hosts: [...seen.hosts, notice.host].slice(-8) });
   }
 
+  /** A run that worked and saved its account: the page is signed in at the host; edges as a filled page's, no move awaited. */
+  async #signedInReport(notice: SignedInNotice): Promise<void> {
+    const now = this.deps.nowMs();
+    const age = now - Date.parse(notice.at);
+    if (age < 0 || age > SIGNED_IN_NOTICE_MAX_AGE_MS) return;
+    const list = await this.deps.accounts.list();
+    const edges = signedInEdges(notice, list);
+    const identity = noticePageIdentity(notice.page);
+    const seen = this.#signedIn.get(notice.page);
+    const hosts = seen?.lifetime === notice.lifetime && seen.identity === identity ? seen.hosts : [];
+    this.#signedIn.set(notice.page, {
+      lifetime: notice.lifetime,
+      identity,
+      hosts: hosts.includes(notice.host) ? hosts : [...hosts, notice.host].slice(-8),
+      at: now,
+    });
+    const held = await this.deps.links.record(edges);
+    if (held.length > 0) await this.deps.relink?.ask(held, () => [notice.host]);
+  }
+
   async noticed(report: unknown): Promise<void> {
     const closed = PageClosedNoticeSchema.safeParse(report);
     if (closed.success) {
@@ -139,6 +178,8 @@ export class IdentityObserver {
       );
       return;
     }
+    const signedIn = SignedInNoticeSchema.safeParse(report);
+    if (signedIn.success) return await this.#signedInReport(signedIn.data);
     const delivered = SavedFillNoticeSchema.safeParse(report);
     const parsed = delivered.success ? undefined : PageNoticeSchema.safeParse(report);
     if (!delivered.success && !parsed?.success) throw new Error('that is not a page notice Accounts reads');
