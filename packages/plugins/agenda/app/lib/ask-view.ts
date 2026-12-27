@@ -59,6 +59,11 @@ export const repeats = (words: string, said: readonly (string | undefined)[]): b
 
 export interface PageWords {
   readonly about?: string | undefined;
+  /** What this is based on and what lies around it: only an item with a page may say them. */
+  readonly basis?: string | undefined;
+  readonly around?: string | undefined;
+  /** The ferret's own idea: the owner did not ask for it. */
+  readonly idea?: true | undefined;
   readonly need?: string | undefined;
   readonly where?: string | undefined;
   readonly background?: string | undefined;
@@ -78,16 +83,19 @@ export interface DrawnWords extends PageWords {
 export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
     text === undefined || repeats(text, said) ? undefined : text;
-  const about = once(words.about, [title, words.need]);
+  // The ferret's own idea keeps its part even when the words repeat the title: it is the only place that says nobody asked for it.
+  const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, words.need]);
   const need = once(words.need, [title, about]);
-  const where = once(words.where, [title, about, need]);
+  const basis = once(words.basis, [title, about, need]);
+  const around = once(words.around, [title, about, basis, need]);
+  const where = once(words.where, [title, about, basis, need]);
   const background = once(words.background, [title, about, need, where]);
   const inTitle = [words.about, words.need].some(
     each => each !== undefined && bare(each) !== '' && repeats(each, [title]),
   );
   const needStands =
     need !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
-  return { about, need, where, background, inTitle, needStands };
+  return { about, basis, around, idea: words.idea, need, where, background, inTitle, needStands };
 };
 
 /** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them (`fy agenda add`'s default). */
