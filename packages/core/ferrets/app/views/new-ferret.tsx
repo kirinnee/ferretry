@@ -32,7 +32,7 @@ export const initialContinueOf = (search: string): boolean =>
 
 export function createNewFerretScreen(client: LiveFerretsClient): AppComponent<ScreenProps> {
   return function NewFerretScreen() {
-    const { route, navigate, back } = useRouter();
+    const { route, navigate, back, entryKey } = useRouter();
     const machine = route.kind === 'screen' ? route.daemon : undefined;
     // Words another page handed over for this ferret (never read from the address). Read once, then dropped.
     const [initialPrompt] = useState(() => (machine === undefined ? undefined : newFerretHandoff.peek(machine)));
@@ -46,6 +46,7 @@ export function createNewFerretScreen(client: LiveFerretsClient): AppComponent<S
       <NewFerretPage
         client={client}
         daemon={route.daemon}
+        entry={entryKey}
         onBack={back}
         onNavigate={path => navigate(path)}
         {...(initialAgent === undefined ? {} : { initialAgent })}

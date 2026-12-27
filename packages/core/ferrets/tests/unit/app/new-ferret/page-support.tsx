@@ -29,9 +29,12 @@ export interface PageOptions {
   /** What the slot's panel does with the props; absent = nothing contributed (the typed fallback shows). */
   readonly panel?: (slot: NewFerretAccountSlotProps) => ReactNode;
   readonly props?: Partial<NewFerretPageProps>;
+  /** Open on what the browser kept, as after a reload. Absent, the page opens on a browser that kept nothing. */
+  readonly reloaded?: boolean;
 }
 
 export const page = (options: PageOptions = {}): Harness => {
+  if (options.reloaded !== true) globalThis.localStorage?.clear();
   const navigated: string[] = [];
   const backed: string[] = [];
   const calls: Call[] = [];

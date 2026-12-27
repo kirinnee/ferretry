@@ -30,7 +30,7 @@ import {
 } from './express-model.ts';
 import { KeyField, type KeyFieldHandle } from './key-field.tsx';
 
-const progressAt = (stage: number): StepProgressProps => ({
+export const progressAt = (stage: number): StepProgressProps => ({
   segments: STAGES.map(label => ({ id: label, label })),
   current: STAGES[stage - 1] ?? STAGES[0],
   step: stage,

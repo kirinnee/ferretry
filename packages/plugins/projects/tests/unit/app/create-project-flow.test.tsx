@@ -202,13 +202,14 @@ describe('Create a project', () => {
     expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('says there is nothing to set when the repos are not on GitHub, and Next is just Next', async () => {
+  it('with no GitHub repo here still offers the accounts and the connect card, says why, and Next goes on untouched', async () => {
     const calls: Call[] = [];
     const mounted = await mount(page(base(calls)));
     await createAt(mounted);
-    expect(must(mounted.container.querySelector('[data-github="none"]'), 'the line').textContent).toBe(
-      "No GitHub repos here. You can set this later in the project's settings.",
+    expect(must(mounted.container.querySelector('[data-github-no-repos]'), 'the line').textContent).toBe(
+      'No GitHub repos here yet. The account you pick is used when one comes.',
     );
+    expect(mounted.container.querySelector('[data-github-connect], [data-github-accounts]')).not.toBeNull();
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await press(button(mounted, 'Next'));
     await step(mounted, 'defaults');

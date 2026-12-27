@@ -13,6 +13,8 @@ export interface DocumentChange {
   readonly label: string;
   readonly before?: string | undefined;
   readonly after?: string | undefined;
+  /** A sentence that stands alone: one plain line, no title, no before and no after. */
+  readonly plain?: true;
 }
 
 /** What the last rewrite changed, and when the version it replaced was written. */

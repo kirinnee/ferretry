@@ -62,7 +62,7 @@ const PROJECT_STEPS: readonly FakeStep[] =
           side: 'client',
           group: 'Projects',
         },
-        { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 91, side: 'client', group: 'Projects' },
+        { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 89, side: 'client', group: 'Projects' },
       ]
     : [];
 // A paused plugin offers the machine no steps (a switched-off plugin's steps are not listed).

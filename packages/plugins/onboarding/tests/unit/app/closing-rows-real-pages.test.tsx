@@ -431,7 +431,12 @@ describe('closing rows with the real pages: the default words only after a save 
       for (const [entry] of text.matchAll(/\{[^{}]*\basked: false\b[^{}]*\}/gu))
         declared.push(`${plugin}.${/\bid: '([^']+)'/u.exec(entry)?.[1]}`);
     }
-    expect(declared.toSorted()).toEqual(DEFAULTS.map(entry => `${entry.plugin}.${entry.id}`).toSorted());
+    // Connect GitHub is a real, asked page now (it leaves `asked: false`); its card on the last page is the offer below, not a default.
+    expect(declared.toSorted()).toEqual(
+      DEFAULTS.filter(entry => entry.plugin !== 'projects')
+        .map(entry => `${entry.plugin}.${entry.id}`)
+        .toSorted(),
+    );
   });
 
   it('a real save that ran keeps the default words and the tick', async () => {
