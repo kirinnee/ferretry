@@ -17,6 +17,7 @@
  */
 
 import { parseAgendaMessage } from '../snapshot/agenda-message.ts';
+import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
@@ -146,7 +147,8 @@ const readDelivered = (form: string): OwnerReplyPart | undefined => {
     if (picked.length >= ID_CUT && ID_SHAPE.test(picked)) return { ...base, unlabelled: picked };
     return { ...base, choice: readable(picked) };
   }
-  const words = lines.join('\n').trim();
+  // The note a form answered in words alone ends with is the program's, not the owner's.
+  const words = (lines.at(-1) === FORM_NOT_FILLED_IN ? lines.slice(0, -1) : lines).join('\n').trim();
   if (effect === 'done') return { kind: 'done', items: [item], words };
   if (effect === 'needs-info') return { kind: 'needs-info', items: [item], words };
   if (!KNOWN_ACTS.has(effect)) return undefined;
