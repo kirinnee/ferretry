@@ -567,3 +567,136 @@ describe('the sign-in card: the Save question', () => {
     expect(has(root, '[data-input-cancel]')).toBe(false);
   });
 });
+
+describe('the sign-in card: one card walked from the first step to the Save question', () => {
+  const digest = (n: number) => String(n).repeat(64).slice(0, 64);
+  const step = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old'): Step => ({
+    origin: START,
+    kind,
+    state,
+    ...(problem === undefined ? {} : { problem }),
+  });
+  const at = (n: number, card: Record<string, unknown>, asked: readonly ('username' | 'password' | 'code')[] = []) =>
+    signIn(card, asked, { observedDigest: digest(n) });
+  const focused = () => (document.activeElement as HTMLElement | null)?.getAttribute('data-input-field') ?? null;
+  const boxes = (root: ParentNode) =>
+    [...root.querySelectorAll('input[data-input-field]')].map(box => box.getAttribute('data-input-field'));
+
+  it('should hold one mounted card over every change the daemon makes, with nothing left over from the step before', async () => {
+    let failNext = false;
+    const { root, calls, again, held } = await card(
+      at(1, { phase: 'ask', steps: [step('username', 'now')] }, ['username']),
+      {
+        answer: route => {
+          if (route.endsWith('/deliver') && failNext) {
+            failNext = false;
+            throw Object.assign(new Error('the daemon refused'), { status: 409, code: 'target_changed' });
+          }
+          return undefined;
+        },
+      },
+    );
+    const user = q<HTMLInputElement>(root, 'input[data-input-field="username"]');
+    expect(boxes(root)).toEqual(['username']);
+    expect(focused()).toBe('username');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+
+    // 1. the username goes in; the daemon types it and the box is gone while it does.
+    await typeInto(user, 'ada@example.com');
+    await click(q(root, '[data-input-send]'));
+    await settle();
+    await again(at(2, { phase: 'typing', steps: [step('username', 'now')] }, ['username']));
+    expect(boxes(root)).toEqual([]);
+    expect(has(root, '[data-input-send]')).toBe(false);
+
+    // 2. the password is asked; its box has the focus, the username box is gone; the owner shows it and types a wrong one.
+    await again(at(3, { phase: 'ask', steps: [step('username', 'done'), step('password', 'now')] }, ['password']));
+    expect(boxes(root)).toEqual(['password']);
+    expect(focused()).toBe('password');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+    await click(q(root, 'button[aria-label="Show the password"]'));
+    expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').type).toBe('text');
+    await typeInto(q(root, 'input[data-input-field="password"]'), 'wrong-one');
+    await click(q(root, '[data-input-send]'));
+    await settle();
+    await again(at(4, { phase: 'typing', steps: [step('username', 'done'), step('password', 'now')] }, ['password']));
+
+    // 3. refused: the same box again, empty, hidden again, focused, with the amber box; Send waits for a new value.
+    await again(
+      at(5, { phase: 'ask', steps: [step('username', 'done'), step('password', 'now', 'refused')] }, ['password']),
+    );
+    expect(text(root, '[data-sign-in-wrong]')).toBe('The site did not take the password. Type it again.');
+    const again1 = q<HTMLInputElement>(root, 'input[data-input-field="password"]');
+    expect(again1.value).toBe('');
+    expect(again1.type).toBe('password');
+    expect(focused()).toBe('password');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+    await typeInto(again1, 'right-one');
+    await click(q(root, '[data-input-send]'));
+    await settle();
+    await again(at(6, { phase: 'typing', steps: [step('username', 'done'), step('password', 'now')] }, ['password']));
+
+    // 4. the code: the amber box of the step before is gone; the daemon refuses the first Send, and what was typed is put back.
+    await again(at(7, { phase: 'ask', steps: [step('login', 'done'), step('code', 'now')] }, ['code']));
+    expect(boxes(root)).toEqual(['code']);
+    expect(has(root, '[data-sign-in-wrong]')).toBe(false);
+    expect(focused()).toBe('code');
+    failNext = true;
+    await typeInto(q(root, 'input[data-input-field="code"]'), '123456');
+    await click(q(root, '[data-input-send]'));
+    await settle();
+    expect(has(root, '[data-input-failure]')).toBe(true);
+    expect(q<HTMLInputElement>(root, 'input[data-input-field="code"]').value).toBe('123456');
+    expect(focused()).toBe('code');
+
+    // 5. a person's step: no boxes, and nothing of the refusal stays on the card.
+    await again(at(8, { phase: 'person', steps: [step('login', 'done'), step('person', 'now')] }));
+    expect(boxes(root)).toEqual([]);
+    expect(has(root, '[data-input-failure]')).toBe(false);
+    expect(has(root, '[data-sign-in-emptied]')).toBe(false);
+
+    // 6. back to the code: an empty box with the focus, not the value of a step that was left.
+    await again(at(9, { phase: 'ask', steps: [step('login', 'done'), step('code', 'now')] }, ['code']));
+    expect(q<HTMLInputElement>(root, 'input[data-input-field="code"]').value).toBe('');
+    expect(focused()).toBe('code');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+
+    // 7. the end: the Save question, with the name the daemon brings (the card was open since the first step), pressable at once.
+    await again(
+      at(10, {
+        phase: 'save',
+        steps: [step('login', 'done'), step('code', 'done')],
+        save: { ...SAVE, askCodeFrom: true },
+      }),
+    );
+    expect(boxes(root)).toEqual([]);
+    expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Example');
+    expect(q<HTMLButtonElement>(root, '[data-sign-in-save-button]').disabled).toBe(false);
+    for (const choice of root.querySelectorAll('[data-sign-in-code-from-choice]'))
+      expect(choice.getAttribute('aria-checked')).toBe('false');
+    await click(q(root, '[data-sign-in-save-button]'));
+    await settle();
+    expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'save', name: 'Example' });
+    expect(held.at(-1)?.settled).toBe('Saved as "Example".');
+  });
+
+  it('should send where the code came from with "Not now" too, when one is chosen', async () => {
+    const { root, calls } = await card(saving({ askCodeFrom: true }), {
+      answer: route => (route === SAVE_ROUTE ? { saved: false, sentence: 'Nothing was saved.' } : undefined),
+    });
+    await click(q(root, '[data-sign-in-code-from-choice="sms"]'));
+    await click(q(root, '[data-sign-in-not-now]'));
+    await settle();
+    expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'not_now', codeFrom: 'sms' });
+  });
+
+  it('should keep the name the owner typed over a later draw of the Save question, and start clean for another sign-in', async () => {
+    const { root, again } = await card(saving({}));
+    await typeInto(q(root, '[data-sign-in-save-name]'), 'Work account');
+    await again(InputRequestSchema.parse({ ...saving({}), observedDigest: 'f'.repeat(64) }));
+    expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Work account');
+    // Another request in the same place: its own name, not the typed one of the one before.
+    await again(InputRequestSchema.parse({ ...saving({ name: 'Second' }), id: 'b'.repeat(32) }));
+    expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Second');
+  });
+});

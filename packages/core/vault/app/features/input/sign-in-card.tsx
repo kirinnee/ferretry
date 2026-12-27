@@ -225,7 +225,10 @@ export function SignInCard({
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [emptied, setEmptied] = useState(false);
-  const [name, setName] = useState(card?.save?.name ?? '');
+  // The name the owner typed, else the one the Save question brings: the card is open since the first step and `save` comes last,
+  // so it is read at the question, never once when the card opens.
+  const [typedName, setTypedName] = useState<string | undefined>(undefined);
+  const name = typedName ?? card?.save?.name ?? '';
   const [codeFrom, setCodeFrom] = useState<CodeSource | undefined>(undefined);
   const pending = useRef<string | null>(null);
 
@@ -250,16 +253,45 @@ export function SignInCard({
 
   const askedIds = card?.phase === 'ask' ? request.fields.map(field => field.id) : [];
   const askedKey = askedIds.join(',');
+  const nowAt = card?.steps.findIndex(each => each.state === 'now') ?? -1;
+  /** Which step of which sign-in the card is at: what belongs to one step is dropped when it changes. */
+  const stepKey = `${request.id}|${card?.phase ?? ''}|${nowAt}|${askedKey}`;
+
+  // A new sign-in in the same place starts with nothing of the one before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the request is another one
+  useEffect(() => {
+    setTypedName(undefined);
+    setCodeFrom(undefined);
+    pending.current = null;
+  }, [request.id]);
+
+  // What belongs to one step (a shown password, a refusal, "Emptied because") is gone when the step is another one, and the
+  // filled marks are read again from the boxes that stand now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the step changes
+  useEffect(() => {
+    setRevealed(new Set());
+    setFailure(null);
+    setEmptied(false);
+    setFilled(
+      Object.fromEntries(
+        askedKey
+          .split(',')
+          .filter(id => id !== '')
+          .map(id => [id, (nodes.current.get(id)?.value ?? '') !== '']),
+      ),
+    );
+  }, [stepKey]);
 
   // A box that wakes up takes the focus only when the person types nowhere else.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs again when the step or the sending changes
   useEffect(() => {
-    if (askedKey === '') return;
+    if (askedKey === '' || sending) return;
     const active = document.activeElement;
     const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
     if (typing && formRef.current?.contains(active) === true) return;
     if (typing) return;
     nodes.current.get(askedKey.split(',')[0] ?? '')?.focus();
-  }, [askedKey]);
+  }, [askedKey, stepKey, sending, request.observedDigest]);
 
   // On a phone the keyboard never covers the field and its button: both are brought into view when a box takes the focus
   // and again whenever the visible area changes (the keyboard coming up).
@@ -304,6 +336,8 @@ export function SignInCard({
     if (off || !allFilled || request.observedDigest === undefined) return;
     const values = new Map<string, string>();
     for (const id of askedIds) values.set(id, nodes.current.get(id)?.value ?? '');
+    // A box that stands empty (the step changed under the press) sends nothing.
+    if ([...values.values()].some(value => value === '')) return;
     const fields = [...values].map(([field, value]) => ({ field, padded: padInputValue(value) }));
     // The boxes are emptied NOW: the values are in `fields` only, for the length of this call.
     clear();
@@ -364,7 +398,8 @@ export function SignInCard({
       const result = await saveSignIn(client, request, {
         choice,
         ...(choice === 'save' && name.trim() !== '' ? { name: name.trim() } : {}),
-        ...(choice === 'save' && codeFrom !== undefined ? { codeFrom } : {}),
+        // The daemon keeps where the code came from with the way, whichever button was pressed.
+        ...(codeFrom !== undefined ? { codeFrom } : {}),
       });
       onHold?.(false, result.sentence);
       onDone();
@@ -540,7 +575,7 @@ export function SignInCard({
               data-sign-in-save-name=""
               disabled={sending || over}
               maxLength={120}
-              onChange={event => setName(event.currentTarget.value)}
+              onChange={event => setTypedName(event.currentTarget.value)}
               type="text"
               value={name}
             />
