@@ -16,6 +16,10 @@ const DIRECT_ACCEPT_FLOOR_MS = 4_000;
 /** The longest a direct leg may take to be accepted; also the one retry's deadline for a machine with no history. */
 export const DIRECT_ACCEPT_CAP_MS = 15_000;
 
+/** Why a session closed its carrier: a whole deadline that fits the line passed and it heard nothing. The WebRTC carrier reads these words. */
+export const NO_HEARTBEAT = 'no heartbeat';
+export const NO_SESSION = 'no session';
+
 /** How many answered pings the median is taken over: enough that one stalled pong does not move it. */
 export const RTT_WINDOW = 5;
 
