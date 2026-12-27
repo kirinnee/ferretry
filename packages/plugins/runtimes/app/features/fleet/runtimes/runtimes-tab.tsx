@@ -13,14 +13,13 @@
 import { type RuntimeWords, nameIn, runtimeWords } from '../../../../contract/index.ts';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { Fold, Loading, LoginUsage } from '@ferretry/app/ui';
-import { daemonHomeHref } from '@ferretry/app';
 import {
   type MachineView,
   type RuntimeView,
   profileDisplayName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
-import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useUsageRows } from '../../../hooks/use-usage-rows.ts';
 import { Badge, Button, cn, useNow } from '../../../ui.ts';
@@ -37,18 +36,22 @@ import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
+import { isDefaultRuntime } from './default-runtime-model.ts';
 import { HowItWorks } from './how-it-works.tsx';
 import { InstallHarness } from './install-harness.tsx';
 import { addRuntimeOf, type MachineData, useMachineData, useMachineDetail } from './machine-data.ts';
 import { RenameInPlace } from './rename-in-place.tsx';
 import { RemoveRuntimeDialog, RuntimeActionButtons } from './runtime-actions.tsx';
 import { runtimeActionRefusal } from './runtime-actions-model.ts';
-import { type InstallHere, type RuntimeAct, RuntimeList } from './runtime-list.tsx';
+import { AgentsList } from './agents-list.tsx';
+import { launchHref } from './launch-href.ts';
+import type { InstallHere, RuntimeAct } from './runtime-acts.ts';
 import { runtimeRows } from './runtime-rows.ts';
 import {
   harnessInstalled,
   launchLabel,
   layerRows,
+  offeredAgents,
   modelRows,
   modelSetNote,
   runtimeProfileLine,
@@ -58,7 +61,7 @@ import { LoginFileNotices } from './login-file-notices.tsx';
 import { RepliesSection } from './replies-section.tsx';
 import { SkippedLine } from './skipped-line.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
-import { keyRefused } from '@ferretry/plugin-logins/contract';
+import { keyRefused, planWarning } from '@ferretry/plugin-logins/contract';
 
 /** The status shape a runtime shows: its login's. */
 const runtimeWord = (runtime: RuntimeView) => runtime.credential.status ?? 'checking';
@@ -70,13 +73,7 @@ const loginLine = (runtime: RuntimeView, data: MachineData): string | undefined 
   return email === undefined || label === undefined ? (email ?? label) : `${email} (${label})`;
 };
 
-/**
- * The link to the New session form with this runtime picked, by its wrapper. A hint only: the form decides.
- *
- * The address is Ferrets' `new-ferret` screen (`new`, per daemon), which reads `?agent=`.
- */
-export const launchHref = (daemon: string | null, wrapper: string): string =>
-  `${daemon === null ? '' : daemonHomeHref(daemon)}/new?agent=${encodeURIComponent(wrapper)}`;
+export { launchHref } from './launch-href.ts';
 
 function Section({ title, children }: { readonly title: React.ReactNode; readonly children: React.ReactNode }) {
   return (
@@ -104,6 +101,8 @@ interface RuntimePageProps {
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
   readonly install: InstallHere;
+  /** Offered while this is not the machine's default and it can be: the pick goes to the one apply panel on the list. */
+  readonly onMakeDefault?: () => void;
 }
 
 /** The switch on a runtime: its own, or its login's when that is what holds it off. */
@@ -155,6 +154,7 @@ function RuntimePage({
   changes,
   reload,
   install,
+  onMakeDefault,
 }: RuntimePageProps) {
   const installed = harnessInstalled(machine, runtime.harness);
   const word = runtimeWord(runtime);
@@ -162,6 +162,8 @@ function RuntimePage({
   const isKey = runtime.credential.store === 'environment';
   const login = data.credentials.logins.find(item => item.id === runtime.credential.id);
   const refused = login !== undefined && keyRefused(login);
+  // The maker's plan does not list this agent: one plain line under the account (plan-rules.ts owns the rule).
+  const planLine = login === undefined ? undefined : planWarning(login, runtime.harness);
   const profile = data.profiles.profiles.find(item => item.name === runtime.profile);
   const layers = profile === undefined ? [] : layerRows(profile, data.components, runtime.harness);
   const models = modelRows(runtime);
@@ -227,6 +229,23 @@ function RuntimePage({
             <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
               {refusal}
             </p>
+          )}
+          {isDefaultRuntime(machine, runtime) ? (
+            <p className="m-0 text-ui text-muted" data-runtime-default-badge="">
+              New ferrets start on this one unless you choose another.
+            </p>
+          ) : onMakeDefault === undefined || runtime.disabled !== undefined ? null : (
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-[44px]"
+                data-runtime-make-default=""
+                onClick={onMakeDefault}
+              >
+                Make default
+              </Button>
+            </div>
           )}
           {made ? (
             <p className="m-0 text-ui text-muted" data-runtime-made="">
@@ -320,6 +339,11 @@ function RuntimePage({
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
         </a>
+        {planLine === undefined ? null : (
+          <p className="m-0 mt-2 text-ui leading-base text-warn" data-plan-warning="">
+            {planLine}
+          </p>
+        )}
       </Section>
 
       <Fold id="runtime-parts" level={3} title="Details">
@@ -516,8 +540,8 @@ export function RuntimesTab({
       <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-not-set-up="">
         <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
         <p className="m-0 text-cell leading-base text-muted">
-          Finish setting it up above to bring in your Claude Code and Codex setup. Every ready login gets a runtime by
-          itself.
+          Finish setting it up above to bring in your Claude Code and Codex setup. Every account that is ready gets a
+          coding agent by itself.
         </p>
         <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
           Add runtime
@@ -588,6 +612,12 @@ export function RuntimesTab({
       />
     );
 
+  // A page's Make default fills the control's pick, so the one apply panel is the only way to save it.
+  const makeDefault = (name: string): void => {
+    changes.clear();
+    setPickedDefault(name);
+  };
+
   const runtime = detail === null ? undefined : runtimes.find(item => item.name === detail);
   if (runtime !== undefined)
     return (
@@ -608,16 +638,19 @@ export function RuntimesTab({
           changes={changes}
           reload={reload}
           install={install}
+          {...(machine === null
+            ? {}
+            : {
+                onMakeDefault: () => {
+                  openDetail(null);
+                  makeDefault(runtime.name);
+                },
+              })}
         />
         {dialog}
       </>
     );
 
-  // A row's Make default fills the control's pick, so the one apply panel is the only way to save it.
-  const makeDefault = (name: string): void => {
-    changes.clear();
-    setPickedDefault(name);
-  };
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtimes-tab="">
       <LoginFileNotices client={client} knownLogins={data.credentials.logins.map(item => item.id)} />
@@ -631,71 +664,66 @@ export function RuntimesTab({
           That runtime is not on {machineName} any more.
         </p>
       )}
-      {runtimes.length === 0 ? (
-        <div className="kt-panel flex flex-col items-start gap-2 p-panel" data-runtimes-empty="">
-          <h3 className="m-0 text-row font-semibold text-fg">No runtimes on {machineName} yet</h3>
-          <p className="m-0 text-cell leading-base text-muted">A runtime is a login and the harness it runs in.</p>
-          <Button type="button" variant="primary" data-add-runtime="" onClick={start}>
-            Add runtime
-          </Button>
-        </div>
-      ) : (
-        <>
-          {machine === null || !asksDefault(machine, pickedDefault) ? null : (
-            <div ref={bringIntoView} className="scroll-mt-4">
-              <DefaultRuntimeControl
-                machine={machine}
-                machineName={machineName}
-                runtimes={offered}
-                logins={data.credentials.logins}
-                words={words}
-                changes={changes}
-                picked={pickedDefault}
-                onPick={setPickedDefault}
-                onSaved={() => {
-                  (onRefresh ?? onRetry)();
-                  void reload();
-                }}
-              />
-            </div>
-          )}
-          <div className="flex min-w-0 justify-end">
-            <Button type="button" variant="primary" className="min-h-[44px]" data-add-runtime="" onClick={start}>
-              <Plus size={16} aria-hidden="true" />
-              Add runtime
-            </Button>
-          </div>
-          <RuntimeList
-            rows={rows}
-            words={words}
+      <p className="m-0 text-ui text-muted" data-agents-about="">
+        What your ferrets run on, on {machineName}. You can add each one more than once, with the same account or
+        another.{' '}
+        <a
+          className="inline-flex min-h-[44px] items-center font-semibold text-accent underline"
+          href={tabHref(currentDaemon(), machineName, 'sign-ins')}
+          onClick={followInApp}
+          data-agents-accounts-link=""
+        >
+          Accounts and keys
+        </a>
+      </p>
+      {machine === null || !asksDefault(machine, pickedDefault) ? null : (
+        <div ref={bringIntoView} className="scroll-mt-4">
+          <DefaultRuntimeControl
+            machine={machine}
             machineName={machineName}
-            online={online}
-            usage={usage.rows}
-            now={now}
-            refusal={refusal}
-            renaming={renaming}
-            onAct={open}
-            {...(machine === null ? {} : { onMakeDefault: makeDefault })}
+            runtimes={offered}
+            logins={data.credentials.logins}
+            words={words}
             changes={changes}
-            reload={reload}
-            install={install}
+            picked={pickedDefault}
+            onPick={setPickedDefault}
+            onSaved={() => {
+              (onRefresh ?? onRetry)();
+              void reload();
+            }}
           />
-          <div>
-            <a
-              className="inline-flex min-h-[44px] items-center text-cell font-semibold text-accent underline"
-              href={conversationsHref(currentDaemon())}
-              data-import-conversations-link=""
-              onClick={followInApp}
-            >
-              Import conversations
-            </a>
-          </div>
-          {refusal === null ? null : (
-            <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
-              Rename and Remove are off here: {refusal}
-            </p>
-          )}
-        </>
+        </div>
+      )}
+      <AgentsList
+        machine={machine}
+        rows={rows}
+        machineName={machineName}
+        takes={data.takes}
+        accountsOf={harness =>
+          data.credentials.logins.filter(item => offeredAgents(item).includes(harness as never)).length +
+          (machine?.tools.some(tool => tool.harness === harness && tool.signIn === 'machine' && tool.installed) ? 1 : 0)
+        }
+        accountOf={row =>
+          data.credentials.logins.find(item => item.id === row.runtime.credential.id)?.email ??
+          row.runtime.credential.label ??
+          row.words.login
+        }
+        onAdd={harness => openDetail(`add:${harness}`)}
+      />
+      <div>
+        <a
+          className="inline-flex min-h-[44px] items-center text-cell font-semibold text-accent underline"
+          href={conversationsHref(currentDaemon())}
+          data-import-conversations-link=""
+          onClick={followInApp}
+        >
+          Import conversations
+        </a>
+      </div>
+      {refusal === null ? null : (
+        <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
+          Rename and Remove are off here: {refusal}
+        </p>
       )}
       {dialog}
     </section>

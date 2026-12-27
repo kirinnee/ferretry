@@ -37,6 +37,14 @@ export const showSignIn: VerbBody = async (deps, invocation) => {
       return;
     }
     case 'unknown':
+      // A ferret's list holds no email (`email-door.ts`), so an address it was given matches nothing here. The person's screen
+      // holds the full list and finds the row; the words are passed on rather than refused.
+      if (named.includes('@')) {
+        deps.out.report(
+          `Asked on the screen: this chat shows the person the login called ${JSON.stringify(named)}, if there is one.`,
+        );
+        return;
+      }
       throw new LoginsCommandError(
         `No login or tool here is called ${JSON.stringify(named)}. ${logins.length === 0 ? 'There is no login yet.' : `The logins are: ${names(logins)}.`}`,
       );

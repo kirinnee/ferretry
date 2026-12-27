@@ -89,15 +89,25 @@ describe('the add-login panel locked to one tool', () => {
     await view.unmount();
   });
 
-  it('is still the full panel (picker and providers) with no harness named', async () => {
+  it('is still the full panel (both tools’ sign-ins and providers) with no harness named', async () => {
     const client = scripted({
-      'GET /v1/logins/presets': { presets: [] },
+      'GET /v1/logins/presets': {
+        presets: [],
+        tools: [
+          { key: 'claude-code', label: 'Claude Code' },
+          { key: 'codex', label: 'Codex' },
+        ],
+      },
       'GET /v1/logins': loginList(login()),
       'GET /v1/grants': OPEN,
     });
     const view = await mount(<AddLoginPanel client={client} />);
     await settle();
-    expect(view.container.querySelectorAll('input[type="radio"]')).toHaveLength(2);
+    // The old Tool picker is gone: each tool stands in the one list with its own sign-in.
+    expect(view.container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(view.container.querySelectorAll('[data-add-login-sign-in]')).toHaveLength(2);
+    expect(view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in]')).not.toBeNull();
+    expect(view.container.querySelector('[data-other-tool="codex"] [data-add-login-sign-in]')).not.toBeNull();
     await view.unmount();
   });
 
