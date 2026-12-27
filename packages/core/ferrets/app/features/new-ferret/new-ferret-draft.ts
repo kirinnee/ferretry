@@ -36,6 +36,8 @@ export interface NewFerretDraft {
   fast: boolean;
   /** Start with the Claude Code Remote Control surface published. Off unless the owner opts in. */
   remoteControl: boolean;
+  /** The three per-ferret modes this ferret starts with; all on unless the person unticks one (sent only when one is off). */
+  modes: Readonly<Record<'agenda' | 'work' | 'topics', boolean>>;
   /** The task name the person typed; empty leaves it to be named from the first message. */
   title: string;
   prompt: string;
@@ -53,6 +55,7 @@ export const emptyNewFerretDraft: NewFerretDraft = {
   mode: 'auto',
   fast: false,
   remoteControl: false,
+  modes: { agenda: true, work: true, topics: true },
   title: '',
   prompt: '',
 };
@@ -93,6 +96,8 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
     mode: draft.mode,
     ...(draft.fast ? { fast: true } : {}),
     ...(draft.remoteControl ? { remoteControl: true } : {}),
+    // Sent only when a tick was taken away: "no press anywhere" is a start exactly as before.
+    ...(Object.values(draft.modes).every(on => on) ? {} : { modes: draft.modes }),
     ...(title === undefined ? {} : { title }),
     ...(prompt === undefined ? {} : { prompt }),
     ...(draft.harnessConversation === undefined ? {} : { harnessConversation: draft.harnessConversation }),

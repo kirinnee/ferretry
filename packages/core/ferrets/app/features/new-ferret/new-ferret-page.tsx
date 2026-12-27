@@ -40,7 +40,7 @@ const FIELDS_READ_LIMIT_MS = 10_000;
 /** The one sentence about what fast mode costs: shown beside Start while Fast is on, and always the switch's description. */
 const FAST_COST_NOTE = 'Fast mode can cost more.';
 
-type TextDraftField = Exclude<keyof NewFerretDraft, 'mode' | 'fast' | 'remoteControl'>;
+type TextDraftField = Exclude<keyof NewFerretDraft, 'mode' | 'fast' | 'remoteControl' | 'modes'>;
 
 const fieldId = (field: TextDraftField): string => `fy-new-ferret-${field}`;
 
@@ -603,6 +603,10 @@ export function NewFerretPage({
       </FerretField>
       <MoreOptions
         onRemoteControlToggle={() => setDraft(current => ({ ...current, remoteControl: !current.remoteControl }))}
+        modes={draft.modes}
+        onModeToggle={which =>
+          setDraft(current => ({ ...current, modes: { ...current.modes, [which]: !current.modes[which] } }))
+        }
         onTitleChange={value => update('title', value)}
         remoteControl={draft.remoteControl && remoteControlReason === undefined}
         remoteControlReason={remoteControlReason}
