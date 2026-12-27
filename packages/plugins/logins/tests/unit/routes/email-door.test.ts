@@ -183,7 +183,9 @@ const FERRET_ROUTES: Readonly<Record<string, string>> = {
 
 describe('every answer a ferret may ask for', () => {
   it('names every route of Logins a ferret may call, so a new one joins by itself', () => {
-    const open = manifest.actions.routes.filter(route => route.caller === 'any').map(route => route.key);
+    const open: readonly string[] = manifest.actions.routes
+      .filter(route => route.caller === 'any')
+      .map(route => route.key);
     expect(open.toSorted()).toEqual(Object.keys(FERRET_ROUTES).toSorted());
   });
 
