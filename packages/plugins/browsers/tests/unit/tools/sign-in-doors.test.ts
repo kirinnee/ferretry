@@ -263,8 +263,9 @@ describe('what is done to a tab while a run holds it', () => {
   it("should still count an act on this tab after more than 4096 acts of another ferret's tab were listed", () => {
     const acts = new TabActs();
     const read = acts.since('f1', 'p1');
-    const mark = read(Number.POSITIVE_INFINITY).newest;
     for (let n = 0; n < 5_000; n += 1) acts.record('p9', { by: 'ferret', what: 'other' });
+    // The list is full (and trimmed) when the mark is taken: a place in it would not move when one more act joined.
+    const mark = read(Number.POSITIVE_INFINITY).newest;
     acts.record('p1', { by: 'ferret', what: 'click', selector: '#now' });
     should(read(mark).list).eql([{ by: 'ferret', what: 'click', selector: '#now' }]);
   });
