@@ -188,11 +188,11 @@ describe('harnessFileRefusal', () => {
 });
 
 describe('harnessFileGrant', () => {
-  test('the holder of the root is unpinned; Logins is pinned to the owner’s two default sign-in files; any other is refused', () => {
+  test('the holder of the root is unpinned; Logins is pinned to the owner’s two default sign-in files and their account file; any other is refused', () => {
     expect(harnessFileGrant('runtimes', true, '/home/me')).toEqual({ mayHold: true });
     expect(harnessFileGrant('logins', false, '/home/me')).toEqual({
       mayHold: true,
-      pins: ['/home/me/.claude/.credentials.json', '/home/me/.codex/auth.json'],
+      pins: ['/home/me/.claude/.credentials.json', '/home/me/.codex/auth.json', '/home/me/.claude.json'],
     });
     expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pins: [] });
     expect(harnessFileGrant('logins', false, 'relative/home')).toEqual({ mayHold: true, pins: [] });
