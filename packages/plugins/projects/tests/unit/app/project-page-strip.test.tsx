@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { useEffect } from 'react';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
 import {
@@ -50,6 +50,9 @@ const shown = async (mounted: Mounted): Promise<void> =>
 const press = async (element: Element): Promise<void> => {
   await interact(() => element.dispatchEvent(clickEvent()));
 };
+
+// The strip stands on the Overview, and the tab is in the address: a file that ran before in this process may have left another one there.
+beforeEach(() => window.history.replaceState(null, '', `/d/workstation/projects/${PROJECT.id}`));
 
 describe('the header facts', () => {
   it('states the account, the repositories and the age under the name', async () => {
