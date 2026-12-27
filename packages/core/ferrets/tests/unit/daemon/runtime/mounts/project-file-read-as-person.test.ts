@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import { readFileAsPerson } from '../../../../../daemon/lib/runtime/mounts/session-filesystem.ts';
 import { MAX_FILE_BYTES, SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
-import { FakeRootPinner, FakeSessionGit, textFile, treeOf } from '../../session/filesystem/support.ts';
+import { type FakeNode, FakeRootPinner, FakeSessionGit, textFile, treeOf } from '../../session/filesystem/support.ts';
 
 /** A person's read of one file below a project folder (Projects' file reader): the answer the file page gives, nothing more. */
-function filesystemOf(...nodes: Parameters<typeof treeOf>) {
+function filesystemOf(...nodes: readonly (readonly [string, FakeNode])[]) {
   return new SessionFilesystem(new FakeRootPinner({ tree: treeOf(...nodes) }), new FakeSessionGit({}));
 }
 const redaction = new FakeRedaction(new Map());

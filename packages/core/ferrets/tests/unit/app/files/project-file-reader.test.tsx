@@ -117,8 +117,8 @@ describe('ferrets.file-reader (a project file, drawn with the ferret file viewer
       draw(
         clientWith(() => ({ path: 'src/a.ts', size: 12, content: 'one\ntwo\nthree\n' })),
         {
-          renderAsk: ask => {
-            about = ask as () => { readonly text: string };
+          renderAsk: (ask: () => { readonly text: string }) => {
+            about = ask;
             return <i data-ask-slot="">ask</i>;
           },
         },

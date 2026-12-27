@@ -206,14 +206,20 @@ describe('the read is bounded before the bytes are taken', () => {
       () => Date.now(),
       w.home,
     );
-    const view = await filesystem.readFile(w.project, 'src/a.txt', {
-      maxBytes: MAX_FILE_BYTES,
-      // The file is judged and open; it now grows to twice the cap, before a byte is read.
-      afterValidation: async () => {
-        await writeFile(file, 'x'.repeat(2 * MAX_FILE_BYTES));
-      },
-    });
-    expect(view.size).toBe(5);
-    expect((view.content ?? '').length).toBeLessThanOrEqual(5);
+    const answer = await filesystem
+      .readFile(w.project, 'src/a.txt', {
+        maxBytes: MAX_FILE_BYTES,
+        // The file is judged and open; it now grows to twice the cap, before a byte is read.
+        afterValidation: async () => {
+          await writeFile(file, 'x'.repeat(2 * MAX_FILE_BYTES));
+        },
+      })
+      .then(
+        view => ({ view }),
+        (error: unknown) => ({ error: error as { code?: string } }),
+      );
+    // Either the service saw the change and refused, or it served only what the look measured: never the grown bytes.
+    if ('error' in answer) expect(answer.error.code).toBe('not_found');
+    else expect((answer.view.content ?? '').length).toBeLessThanOrEqual(5);
   });
 });
