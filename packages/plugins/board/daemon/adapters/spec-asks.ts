@@ -35,6 +35,9 @@ const planName = (draft: SpecApprovalDraft): string =>
     ? (deriveTaskTitle(specIntent(draft.markdown)) ?? draft.task.title)
     : draft.task.title;
 
+/** How a question about a plan ended when the owner said something other than yes. */
+const NO_REASONS: ReadonlySet<string> = new Set(['changes-asked', 'not-now', 'refused', 'dismissed']);
+
 /** Between an entry and the id of the item whose place the new one took: a raise key is used once, so the second item of one version has its own. */
 const AFTER = ':after-';
 
@@ -173,6 +176,17 @@ export class AsksSpecAsks implements SpecAsks {
 
   async open(entry: string): Promise<string | undefined> {
     return (await this.rows(entry, ['open']))[0]?.id;
+  }
+
+  async last(entry: string): Promise<{ readonly id: string; readonly state: 'open' | 'no' | 'over' } | undefined> {
+    const rows = await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']);
+    const newest = rows.toSorted((one, other) => Number(other.id.slice(1)) - Number(one.id.slice(1)))[0];
+    if (newest === undefined) return undefined;
+    if (newest.state === 'open') return { id: newest.id, state: 'open' };
+    const read = await this.asks.show(newest.id);
+    const choice = (read?.answer as { readonly choice?: unknown } | undefined)?.choice;
+    const no = choice === SPEC_CHANGE || choice === SPEC_NOT_NOW || NO_REASONS.has(read?.closeReason ?? '');
+    return { id: newest.id, state: no ? 'no' : 'over' };
   }
 
   async takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined> {
