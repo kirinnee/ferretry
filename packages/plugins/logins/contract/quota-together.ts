@@ -105,6 +105,11 @@ export interface KindTogether {
   readonly of: number;
   /** Every counted login reported a week limit in one unit, so the number is weighed by plan size. */
   readonly weighed: boolean;
+  /**
+   * The five hours stop the whole kind NOW: every login that counts has its five hours empty and says when they are back.
+   * `until` is the first time one is back ("1:20 PM"); the week is NOT made smaller by it.
+   */
+  readonly fiveStop?: { readonly until: string; readonly logins: number };
   /** How the number is made, when there is something to say (several logins counted and their plans differ or are not known). */
   readonly how?: HowMade;
   readonly members: readonly Counted[];
@@ -520,6 +525,28 @@ function howMade(
   return undefined;
 }
 
+/**
+ * The five hours stop a kind when every counted login that STILL HAS A WEEK is empty and each says when it is back. A login whose week
+ * is used up waits for the week, not for the five hours, so it is not looked at: no login with a week left = no box (the week itself
+ * is empty, and the refresh line says when). The time is the first of THEIR times, never one of a login that cannot go on anyway.
+ */
+function fiveStopOf(
+  counted: readonly Row[],
+  now: number,
+  zone: string | undefined,
+): { readonly until: string; readonly logins: number } | undefined {
+  const withWeek = counted.filter(row => Math.round(row.left) > 0);
+  if (withWeek.length === 0) return undefined;
+  const backs: number[] = [];
+  for (const row of withWeek) {
+    const { fiveLeft, fiveResetsAt } = row.entry.facts;
+    if (fiveLeft === undefined || Math.round(fiveLeft) > 0 || fiveResetsAt === undefined || fiveResetsAt <= now)
+      return undefined;
+    backs.push(fiveResetsAt);
+  }
+  return { until: freshWords(Math.min(...backs), now, zone).replace(/^fresh again /u, ''), logins: backs.length };
+}
+
 /** The pure answer: one block per kind that has a login, from the list as `GET /v1/logins` sent it. */
 export function quotaTogether(logins: readonly LoginView[], now: number, zone?: string): QuotaTogether {
   const chip = chipNames(logins);
@@ -655,6 +682,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     const weighed =
       counted.length >= 2 && counted.every(row => row.entry.facts.limit !== undefined) && units.size === 1;
     const how = howMade(id, counted, weighed, shorts);
+    const fiveStop = fiveStopOf(counted, now, zone);
     const refreshes = refreshesOf(counted, weighed, now, names, shorts, zone);
     const next = refreshes.find(refresh => refresh.points > 0);
     kinds.push({
@@ -665,6 +693,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       of: block.groups.size,
       weighed,
       ...(how === undefined ? {} : { how }),
+      ...(fiveStop === undefined ? {} : { fiveStop }),
       members,
       leftOut,
       ...(counted.length > 0

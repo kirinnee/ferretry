@@ -1,15 +1,15 @@
 /**
- * WHAT IS LEFT, drawn one way: the Status page's total, its bars by type of plan and its row for each login, and the small glance
- * on a computer's first page. It reads nothing: Logins' `quotaTogether` hands over the numbers and the words, already said (the
- * shapes below are structural, so that answer is passed as it is and this part imports no plugin).
+ * WHAT IS LEFT, drawn one way: the Status page (one block for each MAKER, its logins inside) and the small card on a computer's first
+ * page. It reads nothing: Logins' `quotaTogether` hands over the numbers and the words, already said (the shapes below are
+ * structural, so that answer is passed as it is and this part imports no plugin).
  *
- *   - ONE number on top, with its bar, what refills next and what came back today, and the one line that says how it is made.
- *   - One bar for each TYPE OF PLAN (Claude, ChatGPT, Antigravity, GLM Coding Plan): the tag of a login.
- *   - One row for each LOGIN, named by its screen name (the email where the daemon sent one), its plan as a tag, its size quiet,
- *     its 5 h and its week. A program that cannot tell what is left says so ("does not tell us") and draws NO bar: an empty bar
- *     would read as 0 or as full.
- *   - Unknown is never 0. The tone follows the number as the other bars do (25% and under warns, 10% and under is loud), and the
- *     number is always said.
+ *   - NO total over makers: Claude, Codex and the others have different plans and different weeks. A block holds the week as the
+ *     large number (the week is what a person plans by), its bar, when it refills and by how much, and one grey line on how the
+ *     number is made, behind a small (i) unless a plan is NOT known.
+ *   - Five hours are small, and loud only when they stop the whole block now: an amber box on top, the week stays the large number.
+ *   - A login: name, plan as a tag, its week bar and percent, when it refills, its five hours as one grey line.
+ *   - A program that cannot tell what is left (Kiro, Antigravity, ...) is named in one quiet block "No numbers from these" and draws
+ *     NO bar: an empty bar would read as 0 or as full. Unknown is never 0; the number is always said, never colour alone.
  */
 import { type ReactNode, useId, useState } from 'react';
 import { usageTone, wholeLeft } from './login-usage.tsx';
@@ -24,8 +24,9 @@ export interface StatusScreenNameView {
 
 export interface StatusRowView {
   readonly id: string;
+  readonly kindId: string;
   readonly screen: StatusScreenNameView;
-  readonly plan: string;
+  /** Its plan as OUR word ("Ultra", "Pro", "Plus"); absent when the plan is not known. */
   readonly size?: string;
   readonly counts: boolean;
   readonly week?: number;
@@ -42,43 +43,20 @@ export interface StatusRowView {
 export interface StatusKindView {
   readonly id: string;
   readonly label: string;
-  /** Whole percent left; absent when no login of the plan counts. */
+  /** Whole percent of the week left; absent when no login of the maker counts. */
   readonly percent?: number;
-  /** How the number is made, said once: on the page where a plan is not known, else behind a small (i). */
-  readonly how?: { readonly words: string; readonly onPage: boolean };
-  readonly leftOut: readonly { readonly reason: string; readonly words: string }[];
-}
-
-export interface StatusTotalView {
-  readonly percent?: number;
-  readonly counted: number;
+  /** How many sign-ins of this maker there are. */
   readonly of: number;
-  readonly missing: string;
-  readonly next?: {
-    readonly when: string;
-    readonly points: number;
-    readonly logins: number;
-    readonly after: number;
-  };
-  readonly back?: { readonly logins: number; readonly points: number };
-  readonly line: string;
+  readonly next?: { readonly whenShort: string; readonly points: number };
+  readonly how?: { readonly words: string; readonly onPage: boolean };
+  readonly fiveStop?: { readonly until: string; readonly logins: number };
+  readonly leftOut: readonly { readonly reason: string; readonly words?: string }[];
 }
-
-/** "Average of 2 logins" for the small card: the total's own sentence without the second half. */
-const averageShort = (total: StatusTotalView): string => total.line.split('. ')[0]?.replace(/\.$/u, '') ?? total.line;
 
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
-
-/** "Next refresh: Thu 3:00 PM, then 66% becomes 85%": the one place that says it (the page and the card on Home). */
-export const refreshWords = (total: Pick<StatusTotalView, 'percent' | 'next' | 'back'>): string | undefined => {
-  if (total.percent === undefined) return undefined;
-  if (total.next !== undefined)
-    return `Next refresh: ${total.next.when}, then ${String(wholeLeft(total.percent))}% becomes ${String(wholeLeft(total.next.after))}%`;
-  // No next step: the percent alone decides. Below 100 some time is not known (were every time known, a step would lift the number);
-  // the "Back today" line alone is enough where it stands.
-  if (total.back !== undefined) return undefined;
-  return wholeLeft(total.percent) >= 100 ? 'All full, nothing to refresh.' : 'Next refresh: not known yet';
-};
+const capital = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+/** "fresh again 1:20 PM" is how the data says a time; the page says "back at 1:20 PM" / "full at ...". */
+const clockOf = (fresh: string): string => fresh.replace(/^fresh again /u, '');
 
 /** When a number was read, in words a person reads: "Read just now", "Read 2 min ago", "Read 3 h ago", "Read 2 days ago". */
 export const readAgoWords = (at: number, now: number): string => {
@@ -92,12 +70,21 @@ export const readAgoWords = (at: number, now: number): string => {
 };
 
 /** One bar of what is LEFT. */
-function Meter({ left, label }: { readonly left: number; readonly label: string }) {
+function Meter({
+  left,
+  label,
+  thin = false,
+}: {
+  readonly left: number;
+  readonly label: string;
+  readonly thin?: boolean;
+}) {
   const whole = wholeLeft(left);
   return (
     <div
       aria-label={`${label}: ${String(whole)}% left`}
       className="fy-status__track"
+      data-thin={thin ? '' : undefined}
       data-tone={usageTone(left)}
       role="img"
     >
@@ -106,57 +93,221 @@ function Meter({ left, label }: { readonly left: number; readonly label: string 
   );
 }
 
-/** The big number, its bar and what refills; `action` is the one button of the page ("Check now"). */
-export function StatusTotal({
-  total,
+/** The words of a maker with no number: the true reason where every login of it is signed out or switched off, else "Not known yet". */
+const whyNone = (kind: StatusKindView): string => {
+  const first = kind.leftOut[0];
+  const plain =
+    kind.leftOut.length > 0 && kind.leftOut.every(out => out.reason === 'signed-out' || out.reason === 'switched-off');
+  return plain && first?.words !== undefined ? capital(first.words) : 'Not known yet';
+};
+
+/** "Mon 3:00 PM: 35% becomes 85%": what the next refresh gives back. */
+const refreshLine = (kind: StatusKindView): string | undefined =>
+  kind.percent === undefined || kind.next === undefined
+    ? undefined
+    : `${kind.next.whenShort}: ${String(wholeLeft(kind.percent))}% becomes ${String(Math.min(100, wholeLeft(kind.percent) + kind.next.points))}%`;
+
+/** The five hours of a login, in four plain ways, or nothing where they are not known. Ultra has none, and says so. */
+function fiveWords(row: StatusRowView): { readonly words: string; readonly amber: boolean } | undefined {
+  // Not read (or just refilled) is not "no limit": where we do not know, we say nothing.
+  if (row.five === undefined) return undefined;
+  const left = wholeLeft(row.five);
+  const at = row.fiveResets === undefined ? undefined : clockOf(row.fiveResets);
+  if (left <= 0)
+    return { words: at === undefined ? 'Five hours empty' : `Five hours empty, back at ${at}`, amber: true };
+  return {
+    words:
+      at === undefined || left >= 100
+        ? `Five hours: ${String(left)}% left`
+        : `Five hours: ${String(left)}% left, full at ${at}`,
+    amber: false,
+  };
+}
+
+function Login({
+  row,
+  tag,
+  signInTo,
+}: {
+  readonly row: StatusRowView;
+  readonly tag?: string;
+  readonly signInTo?: (loginId: string) => string | undefined;
+}) {
+  const five = row.counts ? fiveWords(row) : undefined;
+  const to = row.reason === 'signed-out' ? signInTo?.(row.id) : undefined;
+  return (
+    <li className="fy-status__login" data-counts={row.counts ? '' : undefined}>
+      <div className="fy-status__who">
+        <b className="fy-status__name" title={row.screen.name}>
+          {row.screen.name}
+        </b>
+        {tag === undefined ? null : <span className="fy-status__tag">{tag}</span>}
+        {row.screen.also === undefined ? null : (
+          <span className="fy-status__tag" data-quiet="">
+            {row.screen.also}
+          </span>
+        )}
+      </div>
+      {row.counts ? (
+        <>
+          {row.week === undefined ? null : (
+            <div className="fy-status__win">
+              <Meter label={`${row.screen.name}, week`} left={row.week} thin />
+              <b>{`${String(wholeLeft(row.week))}%`}</b>
+            </div>
+          )}
+          <p className="fy-status__small" data-status-login-line="">
+            {row.resets === undefined ? null : <span>{`Refills ${clockOf(row.resets)}`}</span>}
+            {row.resets !== undefined && five !== undefined && !five.amber ? ' · ' : null}
+            {five === undefined || five.amber ? null : <span>{five.words}</span>}
+          </p>
+          {five?.amber === true ? (
+            <p className="fy-status__amber" data-status-five-empty="">
+              {five.words}
+            </p>
+          ) : null}
+          {row.paused === true ? <p className="fy-status__small">Paused by your limit, counted</p> : null}
+        </>
+      ) : (
+        <p className="fy-status__small">
+          {`${capital(row.words ?? 'not known yet')}, not counted.`}
+          {to === undefined ? null : (
+            <>
+              {' '}
+              <RouteLink className="fy-status__link" to={to}>
+                {row.needs === 'key' ? 'Add key' : 'Sign in'}
+              </RouteLink>
+            </>
+          )}
+        </p>
+      )}
+      {row.usedBy > 1 ? <p className="fy-status__small">{`Used by ${String(row.usedBy)} runtimes`}</p> : null}
+    </li>
+  );
+}
+
+/** The tag of a login: its plan, or "Plan not known" where Claude's plan could not be read. A maker with no plans says none. */
+const tagOf = (kind: StatusKindView, row: StatusRowView): string | undefined =>
+  row.size ?? (kind.id === 'claude' ? 'Plan not known' : undefined);
+
+function Maker({
+  kind,
+  rows,
+  signInTo,
+}: {
+  readonly kind: StatusKindView;
+  readonly rows: readonly StatusRowView[];
+  readonly signInTo?: (loginId: string) => string | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
+  const refresh = refreshLine(kind);
+  const ultra = kind.id === 'claude' && rows.some(row => row.size === 'Ultra');
+  const how =
+    kind.how === undefined
+      ? undefined
+      : ultra
+        ? `${kind.how.words} Ultra was called Max 20x until 30 October.`
+        : kind.how.words;
+  const behind = how !== undefined && kind.how?.onPage !== true;
+  return (
+    <section aria-label={kind.label} className="fy-status__maker" data-status-maker={kind.id}>
+      <div className="fy-status__head">
+        <h2 className="fy-status__h">{kind.label}</h2>
+        <span className="fy-status__count">{plural(kind.of, 'login')}</span>
+      </div>
+      {kind.fiveStop === undefined ? null : (
+        <p className="fy-status__amber fy-status__stop" data-status-stop="" role="status">
+          {`${kind.label} waits until ${kind.fiveStop.until}. The five hours are used up at every login that still has a week.`}
+        </p>
+      )}
+      {percent === undefined ? (
+        <p className="fy-status__none">{whyNone(kind)}</p>
+      ) : (
+        <>
+          <div className="fy-status__big" data-tone={usageTone(percent)}>
+            <span className="fy-status__num">{`${String(percent)}%`}</span>
+            <span className="fy-status__left">left this week</span>
+            {behind ? (
+              <button
+                aria-controls={id}
+                aria-expanded={open}
+                aria-label={`How the ${kind.label} number is made`}
+                className="fy-status__info"
+                data-status-info=""
+                onClick={() => setOpen(value => !value)}
+                type="button"
+              >
+                i
+              </button>
+            ) : null}
+          </div>
+          <Meter label={`${kind.label}, week`} left={percent} />
+          <p className="fy-status__refresh" data-status-refresh="">
+            {refresh ?? (percent >= 100 ? 'All full, nothing to refresh.' : 'Next refresh: not known yet')}
+          </p>
+        </>
+      )}
+      {how === undefined ? null : (
+        <p className="fy-status__small" hidden={behind && !open} id={id}>
+          {how}
+        </p>
+      )}
+      <ul className="fy-status__logins">
+        {rows.map(row => (
+          <Login key={row.id} row={row} signInTo={signInTo} tag={tagOf(kind, row)} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The makers that cannot tell what is left: one quiet block, names only. */
+function NoNumbers({ rows }: { readonly rows: readonly StatusRowView[] }) {
+  return (
+    <section aria-label="No numbers from these" className="fy-status__maker" data-quiet="" data-status-none="">
+      <h2 className="fy-status__h">No numbers from these</h2>
+      {rows.map(row => (
+        <p className="fy-status__small" key={row.id}>
+          {row.screen.name}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+/** The page: when it was read and the one button, then a block for each maker (two columns where wide, one under the other on a phone). */
+export function StatusMakers({
+  kinds,
+  rows,
   action,
   said,
   readAgo,
+  signInTo,
 }: {
-  readonly total: StatusTotalView;
+  readonly kinds: readonly StatusKindView[];
+  readonly rows: readonly StatusRowView[];
+  /** The one button of the page ("Check now"). */
   readonly action?: ReactNode;
   readonly said?: ReactNode;
   /** When the numbers were read ({@link readAgoWords}): a number is never shown without its time. */
   readonly readAgo?: string;
+  /** Where a signed-out login is signed in (or its key added). */
+  readonly signInTo?: (loginId: string) => string | undefined;
 }) {
-  const percent = total.percent === undefined ? undefined : wholeLeft(total.percent);
-  const refresh = refreshWords(total);
+  const silent = (kind: StatusKindView): boolean =>
+    kind.percent === undefined && kind.leftOut.length > 0 && kind.leftOut.every(out => out.reason === 'does-not-tell');
+  const speaking = kinds.filter(kind => !silent(kind));
+  const quiet = rows.filter(row => kinds.some(kind => silent(kind) && kind.id === row.kindId));
   return (
-    <section aria-label="What is left, over all logins" className="fy-status__total" data-status-total="">
-      <div className="fy-status__top">
-        <div className="fy-status__big" data-tone={total.percent === undefined ? undefined : usageTone(total.percent)}>
-          {percent === undefined ? (
-            <span className="fy-status__none">Not known yet</span>
-          ) : (
-            <>
-              <span className="fy-status__num">{`${String(percent)}%`}</span>
-              <span className="fy-status__left">left</span>
-            </>
-          )}
-        </div>
-      </div>
-      {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
-      {refresh === undefined && total.back === undefined ? null : (
-        <div className="fy-status__refill" data-status-refill="">
-          {refresh === undefined ? null : <b>{refresh}</b>}
-          {total.next === undefined ? null : (
-            <span>{`${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}</span>
-          )}
-          {total.back === undefined ? null : (
-            <span>{`Back today: +${String(total.back.points)} % (${plural(total.back.logins, 'login')}, not read yet)`}</span>
-          )}
-        </div>
-      )}
-      <p className="fy-status__line">
-        {percent === undefined ? 'No login has told us yet.' : total.line}
-        {total.missing === '' ? '' : ` Not counted: ${total.missing}.`}
-      </p>
+    <div className="fy-status" data-status="">
       {readAgo === undefined && action === undefined ? null : (
         <div className="fy-status__foot" data-status-foot="">
           {readAgo === undefined ? (
             <span />
           ) : (
-            <p className="fy-status__line" data-status-read="">
+            <p className="fy-status__small" data-status-read="">
               {readAgo}
             </p>
           )}
@@ -164,180 +315,51 @@ export function StatusTotal({
         </div>
       )}
       {said === undefined ? null : (
-        <p className="fy-status__said" role="status">
+        <p className="fy-status__small" role="status">
           {said}
         </p>
       )}
-    </section>
-  );
-}
-
-/** One bar for each type of plan: the (i) sits beside the name, the grey line on how the number is made is the LAST thing in the row. */
-function PlanItem({ kind }: { readonly kind: StatusKindView }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const how = kind.how;
-  const behind = how !== undefined && !how.onPage;
-  return (
-    <li className="fy-status__plan" data-status-plan={kind.id}>
-      <span className="fy-status__plan-name">
-        {kind.label}
-        {behind ? (
-          <button
-            aria-controls={id}
-            aria-expanded={open}
-            aria-label={`How the ${kind.label} number is made`}
-            className="fy-status__info"
-            data-status-info=""
-            onClick={() => setOpen(value => !value)}
-            type="button"
-          >
-            i
-          </button>
-        ) : null}
-      </span>
-      {kind.percent === undefined ? (
-        <span className="fy-status__plan-none">{kind.leftOut[0]?.words ?? 'not known yet'}</span>
-      ) : (
-        <>
-          <Meter label={kind.label} left={kind.percent} />
-          <b className="fy-status__plan-num">{`${String(wholeLeft(kind.percent))}%`}</b>
-        </>
-      )}
-      {how === undefined ? null : (
-        <p className="fy-status__plan-how" data-status-how={behind ? 'info' : 'page'} hidden={behind && !open} id={id}>
-          {how.words}
-        </p>
-      )}
-    </li>
-  );
-}
-
-/** One bar for each type of plan. */
-export function StatusPlans({ kinds }: { readonly kinds: readonly StatusKindView[] }) {
-  if (kinds.length === 0) return null;
-  return (
-    <section aria-label="By plan" className="fy-status__block">
-      <h2 className="fy-status__h">By plan</h2>
-      <ul className="fy-status__plans">
-        {kinds.map(kind => (
-          <PlanItem key={kind.id} kind={kind} />
+      <div className="fy-status__makers">
+        {speaking.map(kind => (
+          <Maker key={kind.id} kind={kind} rows={rows.filter(row => row.kindId === kind.id)} signInTo={signInTo} />
         ))}
-      </ul>
-    </section>
+        {quiet.length === 0 ? null : <NoNumbers rows={quiet} />}
+      </div>
+    </div>
   );
 }
 
-/** One row for each login. */
-export function StatusLogins({
-  rows,
-  signInTo,
-}: {
-  readonly rows: readonly StatusRowView[];
-  /** Where a signed-out login is signed in (or its key added). */
-  readonly signInTo?: (loginId: string) => string | undefined;
-}) {
-  if (rows.length === 0) return null;
-  return (
-    <section aria-label="Logins" className="fy-status__block">
-      <h2 className="fy-status__h">Logins</h2>
-      <ul className="fy-status__logins">
-        {rows.map(row => {
-          const to = row.reason === 'signed-out' ? signInTo?.(row.id) : undefined;
-          return (
-            <li className="fy-status__login" data-counts={row.counts ? '' : undefined} key={row.id}>
-              <div className="fy-status__who">
-                <b className="fy-status__name" title={row.screen.name}>
-                  {row.screen.name}
-                </b>
-                <span className="fy-status__tag">{row.plan}</span>
-                {row.size === undefined ? null : <span className="fy-status__quiet">{row.size}</span>}
-                {row.screen.also === undefined ? null : (
-                  <span className="fy-status__tag" data-quiet="">
-                    {row.screen.also}
-                  </span>
-                )}
-                {row.screen.own === undefined ? null : <span className="fy-status__quiet">{row.screen.own}</span>}
-              </div>
-              {row.counts ? (
-                <div className="fy-status__windows">
-                  {row.five === undefined ? null : (
-                    <div className="fy-status__win">
-                      <span>5 h</span>
-                      <Meter label={`${row.screen.name}, 5 h`} left={row.five} />
-                      <b>{`${String(wholeLeft(row.five))}%`}</b>
-                      {row.fiveResets === undefined ? null : <span className="fy-status__when">{row.fiveResets}</span>}
-                    </div>
-                  )}
-                  {row.week === undefined ? null : (
-                    <div className="fy-status__win">
-                      <span>Week</span>
-                      <Meter label={`${row.screen.name}, week`} left={row.week} />
-                      <b>{`${String(wholeLeft(row.week))}%`}</b>
-                      {row.resets === undefined ? null : <span className="fy-status__when">{row.resets}</span>}
-                    </div>
-                  )}
-                  {row.paused === true ? <span className="fy-status__quiet">Paused by your limit, counted</span> : null}
-                </div>
-              ) : (
-                <p className="fy-status__why">
-                  {`${row.words ?? 'not known yet'}`}
-                  {to === undefined ? null : (
-                    <>
-                      {' · '}
-                      <RouteLink className="fy-status__link" to={to}>
-                        {row.needs === 'key' ? 'Add key' : 'Sign in'}
-                      </RouteLink>
-                    </>
-                  )}
-                </p>
-              )}
-              {row.usedBy > 1 ? (
-                <span className="fy-status__quiet">{`Used by ${String(row.usedBy)} runtimes`}</span>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-/** The small card of a computer's first page: the number, its bar and what refills next; it leads to Status. */
-export function StatusGlance({
-  total,
+/** The small card of a computer's first page: "Left this week", a line for each maker that has a number. No sum. It leads to Status. */
+export function StatusMakersGlance({
+  kinds,
   to,
 }: {
-  readonly total: StatusTotalView;
+  readonly kinds: readonly StatusKindView[];
   /** Where Status is. */
   readonly to?: string;
 }) {
-  const percent = total.percent === undefined ? undefined : wholeLeft(total.percent);
+  const numbered = kinds.filter(kind => kind.percent !== undefined);
   return (
     <div className="fy-status__glance" data-status-glance="">
-      <div className="fy-status__big" data-tone={total.percent === undefined ? undefined : usageTone(total.percent)}>
-        {percent === undefined ? (
-          <span className="fy-status__none">Not known yet</span>
-        ) : (
-          <>
-            <span className="fy-status__num fy-status__num--small">{`${String(percent)}%`}</span>
-            <span className="fy-status__left">left</span>
-          </>
-        )}
-      </div>
-      {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
-      {refreshWords(total) === undefined ? null : (
-        <p className="fy-status__glance-line">
-          <b>{refreshWords(total)}</b>
-          {total.next === undefined
-            ? ''
-            : ` · ${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}
-        </p>
-      )}
-      <p className="fy-status__glance-line">
-        {percent === undefined ? 'No login has told us yet.' : averageShort(total)}
-        {total.missing === '' ? '' : ` · ${total.missing}`}
-      </p>
+      <h3 className="fy-status__h">Left this week</h3>
+      {numbered.length === 0 ? <p className="fy-status__small">No login has told us yet.</p> : null}
+      {numbered.map(kind => {
+        const percent = wholeLeft(kind.percent ?? 0);
+        return (
+          <div className="fy-status__glance-row" data-status-glance-maker={kind.id} key={kind.id}>
+            <span className="fy-status__glance-name">{kind.label}</span>
+            <Meter label={`${kind.label}, week`} left={percent} thin />
+            <b>{`${String(percent)}%`}</b>
+            {kind.fiveStop === undefined ? (
+              refreshLine(kind) === undefined ? null : (
+                <span className="fy-status__small">{refreshLine(kind)}</span>
+              )
+            ) : (
+              <span className="fy-status__amber">{`Waits until ${kind.fiveStop.until}`}</span>
+            )}
+          </div>
+        );
+      })}
       {to === undefined ? null : (
         <RouteLink className="fy-status__link" to={to}>
           Open Status
