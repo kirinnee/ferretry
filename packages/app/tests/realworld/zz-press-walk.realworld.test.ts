@@ -1,0 +1,184 @@
+import { afterAll, beforeAll, setDefaultTimeout, test } from 'bun:test';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { BrowserContext, Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(600_000);
+let world: World;
+let page: Page;
+let context: BrowserContext;
+let token = '';
+const say = (what: string, value: unknown = ''): void =>
+  console.log(`SAW ${what}: ${(typeof value === 'string' ? value : JSON.stringify(value)).replace(/\s+/gu, ' ').slice(0, 1500)}`);
+const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+const FY = join(import.meta.dir, '../../../cli/bin/fy.ts');
+const REAL_PATH = process.env.PATH ?? '';
+
+const fy = async (who: 'owner' | 'ferret', ...args: string[]) => {
+  const proc = Bun.spawn({
+    cmd: [process.execPath, FY, ...args],
+    cwd: join(import.meta.dir, '../../../..'),
+    env: {
+      PATH: REAL_PATH,
+      HOME: join(world.daemon.home, '..'),
+      TMPDIR: process.env.TMPDIR ?? '/tmp',
+      LANG: 'C.UTF-8',
+      FY_HOME: world.daemon.home,
+      FY_URL: world.daemon.url,
+      FY_MODEL_CATALOG: 'off',
+      FY_RELAY_DIRECTORY_ORIGIN: 'off',
+      FY_UPDATE_CHECK: 'off',
+      ...(who === 'owner' ? {} : { FY_SESSION_ID: TALK_FERRET, FY_SESSION_TOKEN: token }),
+    },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { out, err, code };
+};
+const filesUnder = async (folder: string): Promise<string[]> =>
+  (await readdir(folder, { recursive: true, withFileTypes: true })).filter(e => e.isFile()).map(e => join(e.parentPath, e.name));
+
+/** Every line the stand-in claude was really handed in its pane. */
+const handed = async (): Promise<string[]> => {
+  const text = await readFile(world.talk?.transcript.file() ?? '', 'utf8').catch(() => '');
+  return text
+    .split('\n')
+    .filter(line => line.includes('"type":"user"'))
+    .map(line => (JSON.parse(line) as { message: { content: { text: string }[] } }).message.content[0]?.text ?? '');
+};
+/** The same, with the text of a message file it was pointed at. */
+const whole = async (line: string): Promise<string> => {
+  const path = /(\/\S+\.md)/u.exec(line)?.[1];
+  return path === undefined ? line : `${line} [FILE] ${await readFile(path, 'utf8').catch(() => 'cannot be read')}`;
+};
+
+const makeTask = async (title: string): Promise<string> => {
+  const made = await fy('owner', 'task', 'new', title, '--kind', 'feature', '--ask', `${title}, please.`, '--ask-source', 'the owner', '--assignee', TALK_FERRET, '--json');
+  if (made.code !== 0) say('TASK NEW RED', made.err);
+  return (JSON.parse(made.out) as { task: { id: string } }).task.id;
+};
+const raiseBuild = async (title: string, detail: string, task?: string): Promise<string> => {
+  const file = join(world.daemon.home, `../item-${title.replace(/\W/gu, '-')}.yaml`);
+  await writeFile(
+    file,
+    JSON.stringify({
+      newTopic: `${title} topic`,
+      title,
+      type: 'choice',
+      about: `You asked: ${title}?`,
+      where: 'Not yet. The clock shows small grey numbers today.',
+      need: 'not-needed',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Build it', detail },
+        { label: 'No', detail: 'Leave the clock as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'It is small.',
+      after: 'Build it: I change it. No: nothing changes.',
+      ...(task === undefined ? {} : { links: { tasks: [task], artifacts: [] } }),
+    }),
+  );
+  const added = await fy('ferret', 'agenda', 'add', '--file', file);
+  if (added.code !== 0) say('ADD RED', added.err + added.out);
+  say('item raised', added.out);
+  return /A\d+/u.exec(added.out)?.[0] ?? '';
+};
+const open = async (title: string): Promise<void> => {
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`);
+  await page.locator('[data-ask]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  const later = page.getByRole('button', { name: 'Not now' });
+  for (let i = 0; i < 3 && (await later.count()) > 0; i += 1) await later.first().click({ timeout: 3_000 }).catch(() => undefined);
+  await page.locator('[data-ask]', { hasText: title }).first().click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_500);
+};
+const buttons = async (): Promise<string[]> =>
+  await page.locator('[data-ask-page] [data-answer]').evaluateAll(all =>
+    all.map(b => `${(b as HTMLElement).innerText.replace(/\s+/gu, ' ')}${(b as HTMLButtonElement).disabled ? ' (off)' : ''}`),
+  );
+const screenSays = async (): Promise<string> => (await page.locator('[data-ask-page]').first().innerText().catch(() => 'no item page')).slice(0, 900);
+const BOX = '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]';
+const plan = (decisions: string): string =>
+  ['Goal', 'Done when', 'Not doing', 'Built check', 'Decisions', 'Approach', 'Risk', 'Fits with the open work']
+    .map(n => `## ${n}\n\n${n === 'Done when' ? '- G1: the clock shows big numbers' : n === 'Built check' ? '- run: bun test (proves G1)' : n === 'Decisions' ? decisions : n === 'Fits with the open work' ? 'nothing fits: a clock of its own' : 'The clock shows big numbers.'}\n`)
+    .join('\n');
+const writePlan = async (task: string, decisions: string) => {
+  const file = join(world.daemon.home, `../plan-${task}.md`);
+  await writeFile(file, plan(decisions));
+  return await fy('ferret', 'task', 'spec', task, '--file', file);
+};
+const triage = async (task: string, size: string) =>
+  await fy('ferret', 'task', 'triage', task, '--kind', 'make', '--size', size, '--risk', 'low', '--loop', 'yes', '--loop-why', 'a second look');
+const facts = async (task: string): Promise<string> => {
+  const shown = await fy('owner', 'task', 'show', task, '--json');
+  const t = (JSON.parse(shown.out) as { task: { work?: { stage?: string; spec?: { approved?: unknown; version?: number } }; history?: { type: string; text?: string }[] } }).task;
+  return JSON.stringify({ stage: t.work?.stage, spec: { version: t.work?.spec?.version, approved: t.work?.spec?.approved }, yesLines: (t.history ?? []).filter(e => (e.text ?? '').includes("owner's yes")).map(e => e.text), approvedEvents: (t.history ?? []).filter(e => e.type === 'spec-approved').length });
+};
+
+beforeAll(async () => {
+  world = await startWorld({ seed: 11, talk: true, board: false });
+  for (const path of await filesUnder(world.daemon.home))
+    if (path.endsWith('talk-token')) token = /fys_[A-Za-z0-9_-]{43}/u.exec(await readFile(path, 'utf8').catch(() => ''))?.[0] ?? token;
+  say('the ferret has its own credential', token !== '' ? 'yes' : 'NO');
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await sleep(2_000);
+});
+afterAll(async () => {
+  await context?.close().catch(() => undefined);
+  await world?.stop();
+});
+
+
+test('words alone, nothing pressed: do they reach the ferret', async () => {
+  const id = await raiseBuild('Red window paint', 'The window frame is red. Its glass stays as it is.');
+  await open('Red window paint');
+  const before = (await handed()).length;
+  await page.locator(BOX).first().click();
+  await page.keyboard.type('What does the red look like at night?');
+  await sleep(400);
+  const arrow = page.locator('[data-ask-page] [data-ask-reply] [data-composer-send]').first();
+  say('arrow asleep', await arrow.isDisabled());
+  await arrow.click();
+  const start = Date.now();
+  let seen = -1;
+  let queued = -1;
+  for (let i = 0; i < 45; i += 1) {
+    await sleep(2_000);
+    const pane = (await handed()).slice(before).join(' | ');
+    const queue = (await fy('owner', 'queue', TALK_FERRET, '--json')).out;
+    if (queued < 0 && queue.includes('at night')) { queued = Date.now() - start; say('in the daemon queue after ms', queued); say('queue row', queue); }
+    if (seen < 0 && pane.includes('at night')) { seen = Date.now() - start; say('in the pane after ms', seen); }
+    if (i === 1 || i === 8 || i === 40) say(`pane at ${Date.now() - start} ms`, pane || 'nothing');
+    if (seen >= 0) break;
+  }
+  say('RESULT queue / pane', [queued, seen]);
+  say('page', (await page.locator('body').innerText()).slice(0, 900));
+  const files = Bun.spawnSync([ 'grep', '-rl', 'at night', world.daemon.home ]).stdout.toString();
+  say('files that hold the words', files.replaceAll(world.daemon.home, ''));
+  say('the item as the ferret has it', (await fy('ferret', 'topic', 'agenda', 'show', id)).out);
+  // A second message flushes a stand-in that holds the last line until the next Enter.
+  await fy('owner', 'send', TALK_FERRET, 'one more line');
+  await sleep(6_000);
+  say('pane after one more message', (await handed()).slice(before));
+});
