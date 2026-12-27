@@ -298,7 +298,7 @@ describe('Next', () => {
     expect(acts.at(-1) ?? null).toBeNull();
     expect(row('claude-code')).toContain('Ready');
     expect(view?.container.querySelector('[data-sign-in-later]')?.textContent).toBe(
-      'Codex can be signed in later in Settings.',
+      'Codex can wait.',
     );
     expect(view?.container.querySelector('[data-sign-in-missing]')).toBeNull();
   });

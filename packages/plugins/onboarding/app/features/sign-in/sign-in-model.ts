@@ -238,8 +238,9 @@ export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-
 /** What is said under the list: while Next is dark, what to sign in to ("Sign in to Claude Code and Codex."); once one tool is ready, that the open ones can wait ("Codex can be signed in later in Settings."). */
 export const missingLine = (rows: readonly SignInRow[]): string => {
   if (nextIsDark(rows)) return holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
-  const open = rows.filter(row => needsLogin(row));
-  return open.length === 0 ? '' : `${namesOf(open)} can be signed in later in Settings.`;
+  // Only a tool that is here and waits for its sign-in can wait: one not installed, or still being checked, is not said (the foot already says "later in Settings").
+  const open = rows.filter(row => needsLogin(row) && row.state.kind !== 'missing' && row.state.kind !== 'checking');
+  return open.length === 0 ? '' : `${namesOf(open)} can wait.`;
 };
 
 const namesOf = (held: readonly SignInRow[]): string => {
