@@ -203,8 +203,23 @@ const RISKY = {
     rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
   },
 };
-const itemOf = (): typeof ITEM =>
-  new URLSearchParams(location.search).get('item') === '2' ? (RISKY as unknown as typeof ITEM) : ITEM;
+/** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+const PAGED = {
+  ...ITEM,
+  page: {
+    type: 'choice',
+    need: 'Pick the place for the table.',
+    basis: 'Forty neighbours said they will come, and the plan has room for one long table.',
+    around: 'Last year the table stood in the sun, and nobody sat there before five.',
+    leftOut: [],
+    tabs: [],
+  },
+  agenda: { ...ITEM.agenda, whereWeAre: 'The north side and the wall are free; the middle is not.', context: '' },
+};
+const itemOf = (): typeof ITEM => {
+  const which = new URLSearchParams(location.search).get('item');
+  return which === '2' ? (RISKY as unknown as typeof ITEM) : which === '3' ? (PAGED as unknown as typeof ITEM) : ITEM;
+};
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (route === 'GET /v1/agenda/asks/:ask')
@@ -322,7 +337,7 @@ if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceContro
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    params.get('item') === '1' || params.get('item') === '2' ? (
+    params.get('item') === '1' || params.get('item') === '2' || params.get('item') === '3' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
