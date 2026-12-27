@@ -27,6 +27,7 @@ import {
   SecretCloneParts,
   SecretScopes,
   SecretsChanged,
+  InputsChanged,
   VaultConfigFile,
   MintsFile,
   VaultFile,
@@ -366,7 +367,7 @@ export default definePlugin({
       InputAnswersCursorFile,
       ScriptRecordFile,
     ],
-    publishes: [SecretsChanged, HoldsChanged],
+    publishes: [SecretsChanged, HoldsChanged, InputsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },
   hooks: {
