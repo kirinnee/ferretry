@@ -21,6 +21,7 @@ import { LoginIdSchema, type LoginsApi } from '@ferretry/plugin-logins/contract'
 import { instantFromEpochMs, minutes } from '@ferretry/std';
 import {
   RUNTIME_ITEMS,
+  RUNTIMES_PINS,
   PROFILE_ITEMS,
   MODEL_SET_ITEMS,
   RUNTIMES_CONFIG,
@@ -60,7 +61,8 @@ import { type ApplyAct, assertRequestLive } from './service/apply-bracket.ts';
 import { nativeModelPlan } from './native-model-profile.ts';
 import { nativeSettingsEdit } from './native-machine-settings.ts';
 import { WITHOUT_RUNTIME_WORDS } from './service/mutations.ts';
-import { deriveGenericRuntimes } from './account/derived-generic.ts';
+import { deriveGenericRuntimes, derivedGenericProfile } from './account/derived-generic.ts';
+import { standsKey } from './account/derived-runtimes.ts';
 
 type RuntimeApi = ReturnType<typeof createRuntimesApi>;
 type NativeChange = Extract<
@@ -109,9 +111,8 @@ const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
-/** Why a row nobody made cannot be edited in place. */
-const DERIVED_ROW_SENTENCE =
-  'This runtime is made by itself from its login and has no file to change: add a runtime of your own on the same login to change it, or remove it';
+/** How long one reading of the logins and the installed agents serves every entry that asks about the derived rows. */
+const DERIVE_KEPT_MS = 1000;
 /** What a row says of a machine sign-in's account: the harness's own CLI keeps it, and none of them tells its account name without a sign-in. */
 const MACHINE_SIGN_IN_WORDS = "this computer's sign-in";
 /** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
@@ -174,6 +175,8 @@ export class GenericRuntimes {
       readonly kernel: KernelPorts;
       readonly ferrets: Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessRuntime' | 'rereadHarnessInstall'>;
       readonly logins: Pick<LoginsApi, 'list' | 'get' | 'launchRefusal'>;
+      /** The plugin keys of Claude Code and Codex installed here (as of the last lookup); absent or `undefined`: not known. */
+      readonly installedKinds?: () => readonly string[] | undefined;
     },
   ) {
     this.#changes = new FleetProposalStore({
@@ -270,12 +273,28 @@ export class GenericRuntimes {
   private derivedOnly(name: string): boolean {
     return !this.deps.kernel.config.collection(runtimeItems).has(name) && this.#derived.has(name);
   }
+  /** When the derived rows were last read (kernel clock), and the read under way; a read is kept this long unless a change here ends it. */
+  #derivedAt = Number.NEGATIVE_INFINITY;
+  #deriving: Promise<void> | undefined;
+  /** A change made through here (or an install) ends the kept reading at once: the next entry reads again. */
+  private forgetDerived(): void {
+    this.#derivedAt = Number.NEGATIVE_INFINITY;
+  }
   /**
-   * Reads the logins and the installed agents again and keeps the rows they derive (`deriveGenericRuntimes`). Called at the start of
-   * every entry that answers about a runtime, so a login added, signed out or removed is seen at once. A failure to read the logins
-   * leaves the last answer: a row never appears or goes because a read failed.
+   * Reads the logins and the installed agents again and keeps the rows they derive (`deriveGenericRuntimes`), at most once a second:
+   * every entry that answers about a runtime asks, and one reading serves them all (a login or an install seen by another plugin
+   * shows within that second; a change made here shows at once). Nothing is started for it: the logins' own list and each agent's
+   * `detect` (its command lookup). A failure to read the logins leaves the last answer: a row never appears or goes because a read failed.
    */
   private async derive(): Promise<void> {
+    if (this.deps.kernel.clock.nowMs() - this.#derivedAt < DERIVE_KEPT_MS) return;
+    this.#deriving ??= this.deriveNow().finally(() => {
+      this.#deriving = undefined;
+    });
+    await this.#deriving;
+  }
+  private async deriveNow(): Promise<void> {
+    const at = this.deps.kernel.clock.nowMs();
     let logins: Awaited<ReturnType<LoginsApi['list']>>['logins'];
     try {
       logins = (await this.deps.logins.list()).logins;
@@ -292,12 +311,27 @@ export class GenericRuntimes {
         ),
       })),
     );
-    this.#derived = deriveGenericRuntimes({
+    const read = await this.deps.kernel.state.read(RUNTIMES_PINS);
+    const stands = new Map<string, string>();
+    if (read.ok)
+      for (const [key, agent] of Object.entries(read.value?.models ?? {}))
+        if (key.startsWith(standsKey(''))) stands.set(key.slice(standsKey('').length), agent);
+    const { rows, stood } = deriveGenericRuntimes({
       logins,
       agents,
       explicit: new Map(this.deps.kernel.config.collection(runtimeItems)),
       withoutRuntime: this.withoutRuntime(),
+      installedKinds: this.deps.installedKinds?.(),
+      stands,
     });
+    this.#derived = rows;
+    this.#derivedAt = at;
+    // A row that exists STANDS on its agent: kept, so installing Claude Code later does not move it. Pruned with the login, as pins are.
+    const fresh = [...stood].filter(([login, agent]) => stands.get(login) !== agent);
+    if (read.ok && fresh.length > 0)
+      await this.deps.kernel.state.update(RUNTIMES_PINS, current => ({
+        models: { ...current?.models, ...Object.fromEntries(fresh.map(([login, agent]) => [standsKey(login), agent])) },
+      }));
   }
   /** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`). */
   private withoutRuntime(): readonly string[] {
@@ -554,11 +588,11 @@ export class GenericRuntimes {
     );
     return rows.flat();
   }
-  private async views(notices: string[] = []): Promise<readonly RuntimeView[]> {
+  private async views(notices: string[] = [], withDerived = true): Promise<readonly RuntimeView[]> {
     const rows: RuntimeView[] = [];
     await this.derive();
     const explicit = [...this.deps.kernel.config.collection(runtimeItems)];
-    for (const [name, file] of [...explicit, ...this.#derived]) {
+    for (const [name, file] of [...explicit, ...(withDerived ? this.#derived : [])]) {
       if (file.harness === undefined || supportedKindOfKey(file.harness) !== undefined) continue;
       // Unregistered files are set aside and reported by the legacy config reader.
       if (this.registered(file.harness) === undefined) continue;
@@ -627,7 +661,7 @@ export class GenericRuntimes {
       (await this.standingDefault(
         async () => await base.default(),
         async name => (await base.get(name as RuntimeId))?.login,
-        async () => await this.views(),
+        async () => await this.views([], false),
       )) as RuntimeId | undefined;
     return {
       ...base,
@@ -845,6 +879,28 @@ export class GenericRuntimes {
     if (stored || labelTaken(others, label)) refused(labelTakenSentence(label));
   }
   /** Only the file's `label` key changes. */
+  /**
+   * The documents that WRITE a derived row as the person's own file (with `extra` on it) and the plain profile it names when that is not
+   * a file yet: what an edit of a row made by itself, or a runtime added beside it, writes in the same change, as for Claude Code and
+   * Codex (`realisedEdits`), so both stay and a ferret on it goes on.
+   */
+  private async realised(name: string, extra: Partial<RuntimeFile> = {}): Promise<ConfigWriteAllDocument[]> {
+    const file = this.#derived.get(name);
+    if (file === undefined) return [];
+    const { config } = this.deps.kernel;
+    const profileEtag = await config.etag(profileItems, file.profile);
+    return [
+      ...(profileEtag === 'absent'
+        ? [{ def: profileItems, name: file.profile, edit: 'contents: []\n', ifMatch: profileEtag }]
+        : []),
+      {
+        def: runtimeItems,
+        name,
+        edit: `${JSON.stringify({ ...file, ...extra }, null, 2)}\n`,
+        ifMatch: await config.etag(runtimeItems, name),
+      },
+    ];
+  }
   private async proposeLabel(change: Extract<NativeChange, { kind: 'runtime.label' }>): Promise<AccountChangeView> {
     const revision = await this.deps.kernel.config.etag(runtimeItems, change.name);
     return this.view(
@@ -852,9 +908,9 @@ export class GenericRuntimes {
         revision,
         mutation: change,
         payload: {
-          documents: [
-            { def: runtimeItems, name: change.name, edit: { patch: { label: change.label } }, ifMatch: revision },
-          ],
+          documents: this.derivedOnly(change.name)
+            ? await this.realised(change.name, { label: change.label })
+            : [{ def: runtimeItems, name: change.name, edit: { patch: { label: change.label } }, ifMatch: revision }],
           dependencies: [],
           consequences: [
             `${change.name} keeps starting it: \`--agent ${change.name}\` still works. Ferrets already running keep going.`,
@@ -902,14 +958,16 @@ export class GenericRuntimes {
       revision,
       mutation: change,
       payload: {
-        documents: [
-          {
-            def: runtimeItems,
-            name: change.name,
-            edit: { patch: { channel: change.channel === 'default' ? undefined : change.channel } },
-            ifMatch: revision,
-          },
-        ],
+        documents: this.derivedOnly(change.name)
+          ? await this.realised(change.name, change.channel === 'default' ? {} : { channel: change.channel })
+          : [
+              {
+                def: runtimeItems,
+                name: change.name,
+                edit: { patch: { channel: change.channel === 'default' ? undefined : change.channel } },
+                ifMatch: revision,
+              },
+            ],
         dependencies: [],
       },
       summary: `Set how runtime ${change.name} replies`,
@@ -917,14 +975,8 @@ export class GenericRuntimes {
     return this.view(record);
   }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
+    this.forgetDerived();
     await this.deriveFor(undefined);
-    // A row made by itself has no file to edit: it can be removed, or the person adds a runtime of their own on its login (which then wins).
-    if (
-      (change.kind === 'runtime.put' && !change.create) ||
-      change.kind === 'runtime.label' ||
-      change.kind === 'runtime.channel'
-    )
-      if (this.derivedOnly(change.name)) return refused(DERIVED_ROW_SENTENCE);
     if (change.kind === 'runtime.channel') return this.proposeChannel(change);
     if (change.kind === 'machine.settings') return this.proposeSettings(change);
     if (change.kind === 'runtime.label') return this.proposeLabel(change);
@@ -959,7 +1011,10 @@ export class GenericRuntimes {
         ...(change.label === undefined ? {} : { label: change.label }),
       };
       const profileEtag = await config.etag(profileItems, change.profile);
-      const plain = change.createPlainProfile === true;
+      const plain =
+        change.createPlainProfile === true ||
+        (profileEtag === 'absent' && change.profile === derivedGenericProfile(registered.key));
+      const fromDerived = this.derivedOnly(change.name);
       let started: string | undefined;
       if (plain) {
         if (profileEtag !== 'absent') return refused(`Profile ${change.profile} already exists`);
@@ -1017,7 +1072,7 @@ export class GenericRuntimes {
         documents.push({ def: profileItems, name: change.profile, edit: 'contents: []\n', ifMatch: profileEtag });
       await this.read(change.name, value, plain || made);
       edit =
-        current === undefined
+        current === undefined || fromDerived
           ? `${JSON.stringify(value, null, 2)}\n`
           : {
               patch: {
@@ -1031,6 +1086,22 @@ export class GenericRuntimes {
     // A derived row has no file: removing one writes none (it stays removed through `withoutRuntime`, below).
     if (!(change.kind === 'runtime.remove' && this.derivedOnly(change.name)))
       documents.unshift({ def: runtimeItems, name: change.name, edit, ifMatch: revision });
+    // A runtime added on a login that has a derived row writes that row too, in this change: both stay.
+    if (change.kind === 'runtime.put' && change.create === true)
+      for (const [other, file] of this.#derived)
+        if (other !== change.name && file.login === change.credential) documents.push(...(await this.realised(other)));
+    // One write per file: two rows of one agent name the same plain profile.
+    const seen = new Set<string>();
+    documents.splice(
+      0,
+      documents.length,
+      ...documents.filter(document => {
+        const key = `${document.def.name}/${document.name ?? ''}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }),
+    );
     // What `runtimes.yaml` changes with it: no default left on the runtime, and the logins nothing is derived for.
     const settings: Record<string, unknown> = {};
     const consequences: string[] = [];
@@ -1073,6 +1144,8 @@ export class GenericRuntimes {
           const old = await base.catalog.machine(governance);
           const notices = [...(old.notices ?? [])];
           const rows = await this.views(notices);
+          // A row this side derives stands in place of the base's own derived row of the same name: counted once.
+          const shadowed = (await base.catalog.runtimes()).runtimes.filter(row => this.derivedOnly(row.name)).length;
           const tools = await Promise.all(
             this.registrations().map(async item => {
               const detected = await this.detect(item);
@@ -1092,18 +1165,19 @@ export class GenericRuntimes {
               (await this.standingDefault(
                 async () => old.defaultRuntime ?? undefined,
                 async name => (await base.catalog.runtimes()).runtimes.find(row => row.name === name)?.credential.id,
-                async () => rows,
+                async () => rows.filter(row => !this.derivedOnly(row.name)),
               )) ?? old.defaultRuntime,
             tools: [...old.tools, ...tools],
             ...(nativeModels.length === 0 ? {} : { nativeModels }),
             setUp: old.setUp || rows.length > 0,
-            runtimeCount: old.runtimeCount + rows.length,
+            runtimeCount: old.runtimeCount + rows.length - shadowed,
             ...(notices.length === 0 ? {} : { notices }),
           };
         },
         runtimes: async () => {
           const old = await base.catalog.runtimes();
-          return { ...old, runtimes: [...old.runtimes, ...(await this.views())] };
+          const views = await this.views();
+          return { ...old, runtimes: [...old.runtimes.filter(row => !this.derivedOnly(row.name)), ...views] };
         },
         propose: async (requested, caller) => {
           // A name that is only a derived row is known before anything is asked of it.
@@ -1139,8 +1213,11 @@ export class GenericRuntimes {
         read: async id =>
           this.#changes.knows(id) ? this.view(this.#changes.require(id)) : await base.catalog.read(id),
         apply: async (id, governance, stepUp, bracket) => {
+          this.forgetDerived();
           if (!this.#changes.knows(id)) return await base.catalog.apply(id, governance, stepUp, bracket);
           return await base.catalog.serialise(async () => {
+            // A change written here is seen at once by the next entry, whatever the reading kept.
+            this.#derivedAt = Number.NEGATIVE_INFINITY;
             let record: FleetProposalRecord<Staged, NativeChange>;
             let act: ApplyAct | undefined;
             try {

@@ -2459,15 +2459,41 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
     expect(await ids(f)).toEqual(['mine']);
   });
 
-  test('removing the derived row keeps it removed, and it cannot be edited in place', async () => {
+  test('removing the derived row keeps it removed', async () => {
     const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
-    const edit = await f.proposal({ kind: 'runtime.label', name: 'key', label: 'Mine' });
-    expect(edit.status).toBe(409);
-    expect(JSON.stringify(edit.body)).toContain('made by itself');
     const staged = await f.proposal({ kind: 'runtime.remove', name: 'key' });
     expect(staged.status).toBe(200);
     expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
     expect(await ids(f)).toEqual([]);
+  });
+
+  test('a label on the derived row writes its file under the same name, and the row stays', async () => {
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    const staged = await f.proposal({ kind: 'runtime.label', name: 'key', label: 'Mine' });
+    expect(staged.status).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    const file = f.kernel.config.collection(RUNTIME_ITEMS as never).get('key') as
+      | { login?: string; label?: string }
+      | undefined;
+    expect(file).toMatchObject({ login: 'key', label: 'Mine' });
+    expect(await ids(f)).toEqual(['key']);
+  });
+
+  test('a runtime added beside the derived row writes the derived one in the same change: both stay', async () => {
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    const staged = await f.proposal({
+      kind: 'runtime.put',
+      name: 'second',
+      credential: 'key',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+      createPlainProfile: true,
+    });
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect((await ids(f)).sort()).toEqual(['key', 'second']);
+    expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('key')).toBe(true);
   });
 
   test('the setup scan says which tools have a ready row', async () => {

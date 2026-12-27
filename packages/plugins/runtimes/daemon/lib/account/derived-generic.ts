@@ -1,17 +1,16 @@
 /**
- * A ready row BY ITSELF for the agents outside the account model (Kiro, Antigravity, OpenCode and any later one): every ready login
- * that has no runtime of its own and that one of those agents can spend yields one, derived at read time and never written, as it
- * is for Claude Code and Codex (`derived-runtimes.ts`, E0 of the several-accounts plan).
+ * A ready row BY ITSELF for the agents outside the account model (Kiro, OpenCode and any later one): every ready login that has no
+ * runtime of its own and that one of those agents can spend yields one, derived at read time, as it is for Claude Code and Codex
+ * (`derived-runtimes.ts`, E0 of the several-accounts plan). It is written only when a person edits it or adds a runtime beside it
+ * (the same change writes it, as for Claude Code and Codex: both stay).
  *
- * What it does NOT do, so nothing of today is read differently:
- *  - a login that Claude Code or Codex takes is left to `deriveRuntimes` (its row, its order, its installed check are unchanged);
- *  - a login that any explicit runtime already names gets nothing (the person's own file wins, and no existing row moves);
- *  - a login the person removed the runtime of stays without one (`withoutRuntime`);
- *  - a machine sign-in (the program's own, no login record) derives nothing: there is no login to hang a row on.
+ * The agent is the first the login is OFFERED for (`offeredFor ?? harnesses`, Logins' rule) that is installed here, Claude Code and
+ * Codex first: a login one of those two can run, and that is installed, is `deriveRuntimes`'s and gets nothing here. So a GLM key on a
+ * computer with only OpenCode gets one row under OpenCode. A row that exists STANDS: once made, its login stays on that agent (the
+ * caller keeps `stands`), so installing Claude Code later does not move it.
  *
- * The agent is the first the login is OFFERED for (`offeredFor ?? harnesses`, Logins' rule) that is registered with runtime support
- * and installed here. The row has no profile of its own (a plain one: these agents take only model sets) and no pin: its model is the
- * agent's own default, read when it is shown or started.
+ * Not derived: a login any file of the person's names, a login the person removed the runtime of (`withoutRuntime`), a login that
+ * needs a sign-in, and a machine sign-in (no login record to hang a row on).
  *
  * Pure: no filesystem, no clock.
  */
@@ -30,8 +29,15 @@ export interface GenericAgent {
   readonly machine: boolean;
 }
 
-/** The profile name a derived row of another agent carries: it names no profile file, so nothing reads one. */
+/** The profile name a derived row of another agent carries until it is written: a plain one (these agents take only model sets). */
 export const derivedGenericProfile = (key: string): string => `plain-${key}`;
+
+export interface DerivedGeneric {
+  /** The rows, by name. */
+  readonly rows: ReadonlyMap<string, RuntimeFile>;
+  /** The agent each derived row's login stands on, by login id: what the caller keeps so a later install does not move a row. */
+  readonly stood: ReadonlyMap<string, string>;
+}
 
 export function deriveGenericRuntimes(from: {
   readonly logins: readonly LoginView[];
@@ -39,26 +45,43 @@ export function deriveGenericRuntimes(from: {
   /** The runtimes the person's files hold, by name. */
   readonly explicit: ReadonlyMap<string, RuntimeFile>;
   readonly withoutRuntime: readonly string[];
-}): ReadonlyMap<string, RuntimeFile> {
-  const out = new Map<string, RuntimeFile>();
-  const spendable = new Map(from.agents.filter(agent => !agent.machine && agent.installed).map(a => [a.key, a]));
-  if (spendable.size === 0) return out;
+  /** The plugin keys of Claude Code and Codex that are installed here; `undefined` when that is not known (then they count as installed). */
+  readonly installedKinds?: readonly string[] | undefined;
+  /** The agent a login's row stood on at an earlier look, by login id. */
+  readonly stands?: ReadonlyMap<string, string> | undefined;
+}): DerivedGeneric {
+  const rows = new Map<string, RuntimeFile>();
+  const stood = new Map<string, string>();
+  const spendable = new Map(from.agents.filter(agent => !agent.machine).map(agent => [agent.key, agent]));
+  if (spendable.size === 0) return { rows, stood };
   const named = new Set([...from.explicit.values()].map(file => file.login as string));
   const removed = new Set(from.withoutRuntime);
   const loginIds = new Set(from.logins.map(login => login.id as string));
   for (const login of from.logins) {
     const id = login.id as string;
-    if (!usable(login) || removed.has(id) || named.has(id)) continue;
-    // Claude Code and Codex logins are `deriveRuntimes`'s: unchanged, whether or not their program is installed.
-    if (login.harnesses.some(key => supportedKindOfKey(key) !== undefined)) continue;
-    const key = (login.offeredFor ?? login.harnesses).find(candidate => spendable.has(candidate));
-    if (key === undefined || !isRuntimeName(id)) continue;
+    if (!usable(login) || removed.has(id) || named.has(id) || !isRuntimeName(id)) continue;
+    const offered = login.offeredFor ?? login.harnesses;
+    const standing = from.stands?.get(id);
+    let key: string | undefined;
+    if (standing !== undefined && spendable.has(standing) && login.harnesses.some(candidate => candidate === standing))
+      key = standing;
+    else {
+      // Claude Code and Codex first: one that is installed takes the login, and it is `deriveRuntimes`'s.
+      const ofClaudeOrCodex = offered.filter(candidate => supportedKindOfKey(candidate) !== undefined);
+      if (
+        ofClaudeOrCodex.some(candidate => from.installedKinds === undefined || from.installedKinds.includes(candidate))
+      )
+        continue;
+      key = offered.find(candidate => spendable.get(candidate)?.installed === true);
+    }
+    if (key === undefined) continue;
     const name = derivedRuntimeName(
       id,
-      candidate => from.explicit.has(candidate) || out.has(candidate) || (candidate !== id && loginIds.has(candidate)),
+      candidate => from.explicit.has(candidate) || rows.has(candidate) || (candidate !== id && loginIds.has(candidate)),
     );
     if (name === undefined) continue;
-    out.set(name, { harness: key, login: id, profile: derivedGenericProfile(key) } as RuntimeFile);
+    rows.set(name, { harness: key, login: id, profile: derivedGenericProfile(key) } as RuntimeFile);
+    stood.set(id, key);
   }
-  return out;
+  return { rows, stood };
 }

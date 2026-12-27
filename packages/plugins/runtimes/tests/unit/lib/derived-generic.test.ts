@@ -15,7 +15,8 @@ const nothing = new Map<string, RuntimeFile>();
 const login = (id: string, harnesses: readonly string[], more: Record<string, unknown> = {}) =>
   sampleLogin(id, { harnesses: harnesses as HarnessKey[], ...more });
 const derive = (logins: ReturnType<typeof login>[], extra: Partial<Parameters<typeof deriveGenericRuntimes>[0]> = {}) =>
-  deriveGenericRuntimes({ logins, agents: [kiro, opencode, agy], explicit: nothing, withoutRuntime: [], ...extra });
+  deriveGenericRuntimes({ logins, agents: [kiro, opencode, agy], explicit: nothing, withoutRuntime: [], ...extra })
+    .rows;
 
 describe('deriveGenericRuntimes', () => {
   it('gives a ready row to a login only another agent takes, named by the login id', () => {
@@ -41,9 +42,31 @@ describe('deriveGenericRuntimes', () => {
     expect(derive([login('kiro-key', ['kiro'])], { agents: [] }).size).toBe(0);
   });
 
-  it('leaves a login Claude Code or Codex takes to the account side, installed or not', () => {
+  it('leaves a login Claude Code or Codex takes, and that one of them is installed for, to the account side', () => {
     expect(derive([login('glm', ['claude-code', 'opencode'])]).size).toBe(0);
-    expect(derive([login('openai', ['codex'])]).size).toBe(0);
+    expect(derive([login('glm', ['claude-code', 'opencode'])], { installedKinds: ['claude-code'] }).size).toBe(0);
+    expect(derive([login('openai', ['codex'])], { installedKinds: ['codex'] }).size).toBe(0);
+  });
+
+  it('gives a key Claude Code takes ONE row under the first installed other agent when neither Claude Code nor Codex is installed', () => {
+    const glm = login('glm', ['claude-code', 'codex', 'opencode']);
+    const rows = derive([glm], { installedKinds: [] });
+    expect([...rows.keys()]).toEqual(['glm']);
+    expect(rows.get('glm')?.harness).toBe('opencode');
+    // The maker's own agent is the only one it is offered for: no row from another agent.
+    const own = login('anthropic', ['claude-code', 'opencode'], { offeredFor: ['claude-code'] });
+    expect(derive([own], { installedKinds: [] }).size).toBe(0);
+  });
+
+  it('keeps a row on the agent it stands on when Claude Code is installed later', () => {
+    const glm = login('glm', ['claude-code', 'opencode']);
+    const base = { logins: [glm], agents: [opencode], explicit: nothing, withoutRuntime: [] };
+    const first = deriveGenericRuntimes({ ...base, installedKinds: [] });
+    expect(first.stood.get('glm')).toBe('opencode');
+    const later = deriveGenericRuntimes({ ...base, installedKinds: ['claude-code'], stands: first.stood });
+    expect(later.rows.get('glm')?.harness).toBe('opencode');
+    // Without the standing, Claude Code is the account side's and the row is not here.
+    expect(deriveGenericRuntimes({ ...base, installedKinds: ['claude-code'] }).rows.size).toBe(0);
   });
 
   it("never derives for a machine sign-in's agent", () => {

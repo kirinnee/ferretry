@@ -99,8 +99,17 @@ export const pinKey = (login: string, harness: HarnessKind): string => `${harnes
 /** The login a pin key belongs to, or `undefined` for a key that is no pin's (it is pruned with the stale ones). */
 export const loginOfPinKey = (key: string): string | undefined => {
   const at = key.indexOf(':');
-  return at <= 0 || !supportedKinds().some(kind => kind === key.slice(0, at)) ? undefined : key.slice(at + 1);
+  const word = key.slice(0, at);
+  return at <= 0 || !(word === STANDS_ON || supportedKinds().some(kind => kind === word))
+    ? undefined
+    : key.slice(at + 1);
 };
+
+/** The word a login's STANDING row is kept under in the same state (`standsKey`): its value is the agent key the login's row stands on. */
+const STANDS_ON = 'on';
+
+/** The state key of the agent a login's row stands on (E0): the login's keys are pruned with the login, as its pins are. */
+export const standsKey = (login: string): string => `${STANDS_ON}:${login}`;
 
 /** The sentence a pinned model that nothing offers any more is refused with. */
 export const pinGoneSentence = (model: string, login: string): string =>

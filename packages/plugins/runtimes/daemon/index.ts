@@ -45,7 +45,7 @@ import {
   type HostMcpTable,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import type { HarnessKind } from './lib/manifest.ts';
+import { type HarnessKind, harnessKeyOfKind } from './lib/manifest.ts';
 import { fleetHomes } from './adapters/fleet-home-reader.ts';
 import { harnessKits, PROFILE_COMPONENT_SOURCE_HOOKS } from './adapters/profile-components.ts';
 import {
@@ -373,10 +373,18 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
   return implementDaemon(manifest, {
     build(ctx) {
       const { config, events, clock } = ctx.kernel;
-      const generic = new GenericRuntimes({ kernel: ctx.kernel, ferrets: ctx.needs.ferrets, logins: ctx.needs.logins });
+      const generic = new GenericRuntimes({
+        kernel: ctx.kernel,
+        ferrets: ctx.needs.ferrets,
+        logins: ctx.needs.logins,
+        // Claude Code and Codex as installed at the last lookup (the assembly below), for a login that either could run.
+        installedKinds: () => installedNow()?.map(harnessKeyOfKind),
+      });
+      let installedNow: () => readonly HarnessKind[] | undefined = () => undefined;
       const assembly = generic.assembly(
         assemble({ ...ctx, kernel: generic.accountKernel(), loginsOfOtherTools: generic.loginsOfOtherTools }),
       );
+      installedNow = () => assembly.installed?.();
 
       const pins = statePins(ctx.kernel.state, sentence => {
         ctx.kernel.log.warn(sentence);
