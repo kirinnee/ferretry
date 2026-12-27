@@ -1,6 +1,6 @@
 /**
  * THE "SIGN IN" PAGE: shown only when a ticked tool has no login that works; Ready rows need nothing; Sign in opens THAT tool's own
- * flow; a login that comes from a token file or the environment offers no Sign in; Next is refused while a ticked tool has no login
+ * flow; a login that comes from a token file or the environment offers no Sign in; Next is refused while no ticked tool has a login
  * (Later is the shell's and never asks); the footer's Next is the one primary.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -284,10 +284,10 @@ describe('Next', () => {
     await expect(held.save?.()).rejects.toThrow('Sign in to Claude Code and Codex, or press Skip for now.');
   });
 
-  it('is released the moment every ticked tool has a login that works (the page stays: it was shown)', async () => {
-    const { held, calls, current } = await mountPage({ logins: () => loginList(ready('claude-code')) });
+  it('is lit the moment ONE ticked tool has a login that works: the other can be signed in later (the page stays: it was shown)', async () => {
+    const { held, calls, current, acts } = await mountPage();
     expect(held.save).not.toBeNull();
-    current.read = () => loginList(ready('claude-code'), ready('codex'));
+    current.read = () => loginList(ready('claude-code'));
     await interact(() => {
       for (const notify of subscribers) notify();
     });
@@ -295,7 +295,19 @@ describe('Next', () => {
     expect(held.save).toBeNull();
     expect(calls.at(-1)).toBe('commit:clear');
     expect(calls).not.toContain('notNeeded');
-    expect(row('codex')).toContain('Ready');
+    expect(acts.at(-1) ?? null).toBeNull();
+    expect(row('claude-code')).toContain('Ready');
+    expect(view?.container.querySelector('[data-sign-in-later]')?.textContent).toBe(
+      'Codex can be signed in later in Settings.',
+    );
+    expect(view?.container.querySelector('[data-sign-in-missing]')).toBeNull();
+  });
+
+  it('one of two ready: Next is lit from the start, goes on when pressed, and nothing is made for the open one', async () => {
+    const { held, calls } = await mountPage({ logins: () => loginList(ready('claude-code')) });
+    expect(held.save).toBeNull();
+    expect(calls.filter(call => call !== 'ready' && !call.startsWith('commit'))).toEqual([]);
+    expect(row('codex')).not.toContain('Ready');
   });
 
   it('is never held by a page that was passed over', async () => {
