@@ -1044,7 +1044,7 @@ describe('the logins the spending bars add up (one owner: the page’s own block
     expect(rows.map(row => [row.kindId, row.size])).toEqual([['chatgpt', 10]]);
   });
   it('the name is the page’s own', () => {
-    const rows = burnRowsOf([ultra('ada', 'Ada Studio')], NOW);
-    expect(rows[0]?.name).toBe('Ada Studio');
+    const logins = [ultra('ada', 'Ada Studio')];
+    expect(burnRowsOf(logins, NOW)[0]?.name).toBe(quotaTogether(logins, NOW).rows[0]?.screen.name);
   });
 });
