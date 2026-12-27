@@ -224,6 +224,12 @@ describe('straight in', () => {
       const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
       expect(end.kind).toBe('failed');
       expect(end.words).toContain('sub');
+      if (names(base).length !== 1)
+        console.log(
+          kind,
+          end.words,
+          JSON.stringify(w.calls.filter(call => call.program !== 'git').map(call => [call.program, ...call.args])),
+        );
       expect(names(base)).toEqual(['sub']);
       if (kind === 'directory') expect(readFileSync(join(base, 'sub', 'mine.txt'), 'utf8')).toBe('mine');
     }
