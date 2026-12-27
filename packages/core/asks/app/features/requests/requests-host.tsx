@@ -92,6 +92,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     dismissed: new Set<string>(),
     // The cards whose quiet bar the owner put away (ids only): the bar is drawn for the rest.
     barAway: new Set<string>(),
+    // Every card this load has seen listed: an id is forgotten only after it was seen and is gone (a kind that registers late
+    // has not listed yet, and its put-off ids must survive until it does).
+    seen: new Set<string>(),
     pinnedAsk: undefined as string | undefined,
     // A tap the app was opened with (cold, or made before the modal mounted): the registered kinds are not known to be
     // complete, so only the deadline gives it up.
@@ -191,10 +194,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // never loses what the owner put off.
     if (now.kinds.length > 0 && now.kinds.every(kind => now.states.get(kind)?.cards !== undefined)) {
       const listed = new Set(now.kinds.flatMap(kind => now.states.get(kind)?.cards ?? []).map(card => card.key));
+      for (const id of listed) now.seen.add(id);
       let changed = false;
       for (const set of [now.dismissed, now.barAway])
         for (const id of [...set]) {
-          if (listed.has(id)) continue;
+          if (listed.has(id) || !now.seen.has(id)) continue;
           set.delete(id);
           changed = true;
         }
@@ -429,21 +433,26 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     relist();
   };
 
+  // The asked card is forgotten the moment it is no longer listed here (a page began to draw it, or it was answered): when it comes
+  // back, nobody asked for it, so it is the bar's and no window opens over whatever the person is doing.
+  useEffect(() => {
+    if (askedKey !== undefined && !cards.some(each => each.key === askedKey)) setAskedKey(undefined);
+  }, [askedKey, cards]);
+
   // The quiet bar: cards wait, no window is up, and the owner has not put it away.
   const barCards = open ? [] : orderCards(cards).filter(each => !live.current.barAway.has(each.key));
+  /** Opens exactly the card the line stands for (the first of it), whatever was closed before or put away. */
   const openFromBar = (): void => {
     const now = live.current;
-    // Open shows the first waiting card the owner has not put off; when every one was put off, they all come back.
-    const waiting = orderCards(now.cards);
-    if (waiting.every(each => now.dismissed.has(each.key))) for (const each of waiting) now.dismissed.delete(each.key);
+    const target = barCards[0];
+    if (target === undefined) return;
+    now.dismissed.delete(target.key);
     remember();
     now.leftKey = undefined;
-    now.currentKey = undefined;
     now.kept = undefined;
-    setCurrentKey(undefined);
-    now.ownerStep = true;
-    reselect(now.cards);
-    now.ownerStep = false;
+    now.currentKey = target.key;
+    setCurrentKey(target.key);
+    setAskedKey(target.key);
   };
   const putAway = (): void => {
     for (const each of barCards) live.current.barAway.add(each.key);

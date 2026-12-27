@@ -950,6 +950,73 @@ describe('the quiet bar and what was put off', () => {
     }
   });
 
+  it('opens exactly the request the line names, not an older one that was put away', async () => {
+    const world = rig([code('c')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await click(document.body.querySelector('[data-requests-bar-away]'));
+      await settle();
+      expect(bar()).toBeNull();
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(bar()?.textContent).toContain('Card b waits');
+      await openBar();
+      expect(shown()).toBe('b');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('opens no window by itself when a request the person opened comes back from a page', async () => {
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      expect(shown()).toBe('a');
+      // A page begins to draw the same request: the window leaves it to the page.
+      const release = holdRequestOnScreen('m', 'A1');
+      await settle();
+      expect(dialogs()).toBe(0);
+      // The person leaves that page without answering: nobody pressed, so no window; the bar says it waits.
+      release();
+      await settle();
+      expect(dialogs()).toBe(0);
+      expect(bar()?.textContent).toContain('Card a waits');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps what was put away for a kind that has not registered yet, until it has listed', async () => {
+    window.sessionStorage.setItem('fy.requests.closed.bar.m', JSON.stringify(['v']));
+    const early = rig([]);
+    const late = rig([card('v')]);
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="early" kind={early.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      // The early kind has listed and holds nothing: the late kind's id is not forgotten.
+      expect(window.sessionStorage.getItem('fy.requests.closed.bar.m')).toContain('v');
+      await mounted.render(
+        <>
+          <RequestsHost client={{} as never} daemon="m" />
+          <Registrar daemon="m" id="early" kind={early.kind} />
+          <Registrar daemon="m" id="late" kind={late.kind} />
+        </>,
+      );
+      await settle();
+      expect(bar()).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('opens no window on reading a request that waits on another page, after a page change', async () => {
     const world = rig([card('a'), card('b')]);
     const release = holdRequestOnScreen('m', 'A9');
