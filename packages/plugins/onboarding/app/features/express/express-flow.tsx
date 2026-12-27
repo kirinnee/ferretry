@@ -957,7 +957,7 @@ function Ready({
       {
         id: 'github',
         title: 'Connect GitHub',
-        line: 'So your ferrets can push and open pull requests',
+        line: 'So your ferrets can push their work.',
         onPress: () => setConnectingGithub(true),
       },
       ...at(

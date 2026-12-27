@@ -10,9 +10,6 @@ import { z } from 'zod';
 /** reading: asked, not answered · there: at least one account is connected · none · unknown: the read was refused or failed. */
 export type GithubAccountRead = 'reading' | 'there' | 'none' | 'unknown';
 
-/** Another plugin's route, called by key (Projects does the same): a daemon with Git accounts off refuses it, and the page then says `unknown`. */
-const ACCOUNTS_ROUTE = 'GET /v1/git-accounts';
-
 const AccountsSchema = z.array(z.looseObject({ id: z.string().min(1) }));
 
 /** Reads once `active` (the run reached its end); asked again for a new run, and when `returns` goes up (the machine is back). */
@@ -33,7 +30,7 @@ export function useGithubAccountRead(
       return;
     }
     let live = true;
-    client.call(ACCOUNTS_ROUTE, { quiet: true }).then(
+    client.call('GET /v1/git-accounts', { quiet: true }).then(
       answer => {
         const parsed = AccountsSchema.safeParse(answer);
         if (live) setRead(parsed.success ? (parsed.data.length > 0 ? 'there' : 'none') : 'unknown');
