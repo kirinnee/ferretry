@@ -70,8 +70,11 @@ describe('the open PRs of the Overview', () => {
   });
 
   it('says one word at the end, the first that is true: your Yes, CI fails, draft, comments', () => {
-    expect(pullWord(pull(1, { requestedMe: true, ci: 'failing', draft: true, comments: 2 }))).toBe('needs your Yes');
-    expect(pullWord(pull(1, { ci: 'failing', draft: true, comments: 2 }))).toBe('CI fails');
+    expect(pullWord(pull(1, { requestedMe: true, ci: 'passing', draft: true, comments: 2 }))).toBe('draft');
+    expect(pullWord(pull(1, { requestedMe: true, ci: 'passing' }))).toBe('needs your Yes');
+    expect(pullWord(pull(1, { mine: true, review: 'approved', ci: 'passing' }))).toBe('needs your Yes');
+    // asked of the person but red: the rule asks only after CI passes, so it is not waiting for a Yes
+    expect(pullWord(pull(1, { requestedMe: true, ci: 'failing', comments: 2 }))).toBe('CI fails');
     expect(pullWord(pull(1, { draft: true, comments: 2 }))).toBe('draft');
     expect(pullWord(pull(1, { comments: 2 }))).toBe('2 comments');
     expect(pullWord(pull(1, { comments: 1 }))).toBe('1 comment');

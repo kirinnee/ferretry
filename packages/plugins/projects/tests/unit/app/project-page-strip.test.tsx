@@ -83,10 +83,10 @@ describe('the needs-you strip', () => {
     );
     await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
     expect([...mounted.container.querySelectorAll('[data-project-need]')].map(each => each.textContent)).toEqual([
-      '2 asks',
       '1 red check',
+      '2 asks',
     ]);
-    await press(must(mounted.container.querySelector('[data-project-need="checks"]'), 'the checks'));
+    await press(must(mounted.container.querySelector('[data-project-need="checks-count"]'), 'the checks'));
     expect(window.location.pathname).toBe('/d/workstation/pulls');
     await mounted.unmount();
   });
@@ -127,8 +127,8 @@ describe('the needs-you strip', () => {
     );
     await settleUntil(() => failed.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
     expect(failed.container.querySelector('[data-project-need-note="checks"]')?.textContent).toBe('Couldn’t check PRs');
-    expect(failed.container.querySelector('[data-project-need="checks"]')?.textContent).toBe('3 red checks');
-    expect(failed.container.querySelector('[data-project-need="asks"]')?.textContent).toBe('1 ask');
+    expect(failed.container.querySelector('[data-project-need="checks-count"]')?.textContent).toBe('3 red checks');
+    expect(failed.container.querySelector('[data-project-need="asks-count"]')?.textContent).toBe('1 ask');
     await failed.unmount();
 
     const bare = await mount(page({ [PROJECTS_NEEDS_CHECKS_HOOK]: source({ state: 'failed' }) }));
@@ -136,6 +136,30 @@ describe('the needs-you strip', () => {
     expect(bare.container.querySelector('[data-project-need]')).toBeNull();
     expect(bare.container.querySelector('[data-project-need-note="checks"]')).not.toBeNull();
     await bare.unmount();
+  });
+  it('names each thing on its own row with a sign and an arrow, four at most then "N more", and a press goes there', async () => {
+    const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(id => ({
+      id,
+      words: `item ${id}`,
+      to: `/d/workstation/x-${id}`,
+    }));
+    const mounted = await mount(
+      page({
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source({ state: 'ready', need: { count: items.length, to: '/x', items } }),
+      }),
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    const rows = (): (string | null)[] =>
+      [...mounted.container.querySelectorAll('[data-project-need]')].map(each => each.textContent);
+    expect(rows()).toEqual(['item a', 'item b', 'item c', 'item d']);
+    expect(mounted.container.querySelector('[data-project-needs-more]')?.textContent).toBe('3 more');
+    expect(mounted.container.textContent).not.toContain('Needs you');
+    await press(must(mounted.container.querySelector('[data-project-needs-more]'), 'the more word'));
+    expect(rows()).toHaveLength(7);
+    expect(mounted.container.querySelector('[data-project-needs-more]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-need="b"]'), 'row b'));
+    expect(window.location.pathname).toBe('/d/workstation/x-b');
+    await mounted.unmount();
   });
 });
 
@@ -168,8 +192,8 @@ describe('a source that says the same thing again', () => {
     expect(asks.draws).toBeLessThan(8);
     expect(checks.draws).toBeLessThan(8);
     expect([...mounted.container.querySelectorAll('[data-project-need]')].map(each => each.textContent)).toEqual([
-      '2 asks',
       '1 red check',
+      '2 asks',
     ]);
     await mounted.unmount();
   });
@@ -185,10 +209,10 @@ describe('a source that says the same thing again', () => {
     const mounted = await mount(page({ [PROJECTS_NEEDS_ASKS_HOOK]: live }));
     await shown(mounted);
     await interact(() => say?.(ready(2, '/a')));
-    expect(mounted.container.querySelector('[data-project-need="asks"]')?.textContent).toBe('2 asks');
+    expect(mounted.container.querySelector('[data-project-need="asks-count"]')?.textContent).toBe('2 asks');
     await interact(() => say?.(ready(2, '/a')));
     await interact(() => say?.(ready(5, '/a')));
-    expect(mounted.container.querySelector('[data-project-need="asks"]')?.textContent).toBe('5 asks');
+    expect(mounted.container.querySelector('[data-project-need="asks-count"]')?.textContent).toBe('5 asks');
     await mounted.unmount();
   });
 });

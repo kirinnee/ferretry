@@ -3,7 +3,7 @@ import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { ProjectChecksSource, ProjectRuns } from '../../../app/features/list/project-ci.tsx';
-import { pullsWithCi, redChecks } from '../../../app/features/list/project-ci-model.ts';
+import { pullsWithCi } from '../../../app/features/list/project-ci-model.ts';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { mixed, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 
@@ -120,7 +120,7 @@ describe('the Runs tab', () => {
   });
 });
 
-describe('the red-checks source', () => {
+describe('the needs source (what needs the person in this project)', () => {
   interface Read {
     readonly route: string;
     readonly query?: Record<string, string>;
@@ -142,47 +142,63 @@ describe('the red-checks source', () => {
   const lastState = (seen: unknown[]): string => (seen.at(-1) as { state: string } | undefined)?.state ?? 'none';
   const refused = Object.assign(new Error('forbidden'), { status: 403 });
 
-  it('starts as loading, then reports the count, and the PR itself when there is exactly one', async () => {
+  const NEED_TO = `/d/box/projects/${PROJECT}?tab=prs`;
+  const withMain = (ci: string, ...pulls: ReturnType<typeof pull>[]) =>
+    view({
+      repos: [
+        {
+          repo: REPO,
+          account: 'github-1',
+          login: 'me',
+          checkedAt: '2026-02-03T11:59:00Z',
+          pulls,
+          main: {
+            branch: 'main',
+            commits: [{ sha: 'a'.repeat(7), line: 'Fix it', at: '2026-02-03T11:00:00Z' }],
+            ci,
+            lookedAt: '2026-02-03T11:59:00Z',
+          },
+        },
+      ],
+    });
+  const NEEDS = [
+    { id: 'main-octo/demo', words: 'demo: CI fails on main', to: `/d/box/projects/${PROJECT}?tab=ci` },
+    { id: 'yes-octo/demo#1', words: '#1 needs your Yes to merge', to: '/d/box/pull/1' },
+  ];
+
+  it('starts as loading, then NAMES what needs the person: CI of main failing and a PR waiting for their Yes', async () => {
     const seen: unknown[] = [];
+    const answer = overview(withMain('failing', pull(1, { requestedMe: true, ci: 'passing' })));
     const mounted = await mount(
       source(
-        fake(() => mixed()),
+        fake(() => answer),
         seen,
       ),
     );
     await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
     expect(seen[0]).toEqual({ state: 'loading' });
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/pull-ci/1' } });
+    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: NEED_TO, items: NEEDS } });
     await mounted.unmount();
   });
 
-  it('sends a tap to this project’s PRs tab when several are red', async () => {
+  it('leaves out what a press would not solve: a red PR check, a draft, a PR whose CI is red or running', async () => {
     const seen: unknown[] = [];
-    const two = overview(withRepo(pull(1, { mine: true, ci: 'failing' }), pull(2, { mine: true, ci: 'failing' })));
+    const answer = overview(
+      withMain(
+        'passing',
+        pull(1, { mine: true, ci: 'failing', requestedMe: true }),
+        pull(2, { ci: 'running', requestedMe: true }),
+        pull(3, { draft: true, ci: 'passing', requestedMe: true }),
+      ),
+    );
     const mounted = await mount(
       source(
-        fake(() => two),
+        fake(() => answer),
         seen,
       ),
     );
     await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
-    expect(seen.at(-1)).toEqual({
-      state: 'ready',
-      need: { count: 2, to: `/d/box/projects/${PROJECT}?tab=prs&filter=failing` },
-    });
-    await mounted.unmount();
-  });
-
-  it('says ready and zero (a real answer) when nothing is red', async () => {
-    const seen: unknown[] = [];
-    const mounted = await mount(
-      source(
-        fake(() => overview(withRepo(pull(1, { ci: 'passing' })))),
-        seen,
-      ),
-    );
-    await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
-    expect((seen.at(-1) as { need: { count: number } }).need.count).toBe(0);
+    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 0, to: NEED_TO, items: [] } });
     await mounted.unmount();
   });
 
@@ -209,10 +225,10 @@ describe('the red-checks source', () => {
     await mounted.unmount();
   });
 
-  it('keeps the last count beside "failed" when a later read fails, and never speeds up the watcher', async () => {
+  it('keeps the last things beside "failed" when a later read fails, and never speeds up the watcher', async () => {
     const seen: unknown[] = [];
     const reads: Read[] = [];
-    let answer: WatchOverview | Error = mixed();
+    let answer: WatchOverview | Error = overview(withMain('failing', pull(1, { requestedMe: true, ci: 'passing' })));
     let wake: (() => void) | undefined;
     const client: PullsClient = {
       ...record(
@@ -229,7 +245,7 @@ describe('the red-checks source', () => {
     answer = new Error('daemon unreachable');
     await interact(() => wake?.());
     await settleUntil(() => lastState(seen) === 'failed', 'the failure', interact);
-    expect(seen.at(-1)).toEqual({ state: 'failed', last: { count: 1, to: '/d/box/pull-ci/1' } });
+    expect(seen.at(-1)).toEqual({ state: 'failed', last: { count: 2, to: NEED_TO, items: NEEDS } });
     const overviews = reads.filter(read => read.route === 'GET /v1/pulls/watch');
     expect(overviews.length).toBeGreaterThanOrEqual(2);
     expect(overviews.every(read => read.query?.passive === '1')).toBe(true);
