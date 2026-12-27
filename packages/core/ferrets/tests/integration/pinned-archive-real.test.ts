@@ -262,6 +262,29 @@ describe('the program never passes through the daemon', () => {
     expect(await left(w)).toEqual(['tool']);
   });
 
+  test('an install through the disk still tells the surface how far the download is: the last number it hears is the size of the pin', async () => {
+    const w = await planted();
+    const calls: (readonly string[])[] = [];
+    const kernel = over(w, async (program, args, options) => {
+      calls.push(args);
+      return await real(program, args, options);
+    });
+    const heard: [number, number][] = [];
+    const pin = (await w.options()).pin;
+    const outcome = await installPinnedArchive(kernel, {
+      ...(await w.options()),
+      onBytes: (received, total) => void heard.push([received, total]),
+    });
+    expect(outcome).toEqual({ installed: true });
+    // The program went through the disk (tar wrote it into a folder), never back through the daemon's memory.
+    expect(calls.map(args => args[0])).toEqual(['-tvzf', '-xzf']);
+    expect(calls.some(args => args.includes('-xzOf'))).toBe(false);
+    expect(heard.length).toBeGreaterThan(0);
+    expect(heard.at(-1)).toEqual([pin.bytes, pin.bytes]);
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+    expect(await left(w)).toEqual(['tool']);
+  });
+
   test('a full disk is said in words with what is needed, and the old install stays', async () => {
     const w = await planted();
     const kernel = over(w, async (program, args, options) =>

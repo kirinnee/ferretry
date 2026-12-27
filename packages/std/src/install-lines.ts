@@ -11,6 +11,8 @@
  * all give version 4: no line here may use them.
  */
 
+import { nixLine } from './package-managers.ts';
+
 /**
  * The Homebrew cask of the 5.x line, by its FULL name (tap and cask). Homebrew 7 refuses the short name (`ferretry@5`) from a tap
  * a person has not trusted ("Refusing to load cask ... from untrusted tap") and installs nothing; the full name trusts this one
@@ -40,7 +42,7 @@ export const nixFlake = (tag: string | undefined): string =>
 export const nixPackage = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined ? 'v5' : 'default';
 export const nixProfileInstall = (tag: string | undefined): string =>
-  `nix profile install ${nixFlake(tag)}${releaseVersionOfTag(tag) === undefined ? '#v5' : ''}`;
+  nixLine(`profile install ${releaseVersionOfTag(tag) === undefined ? `"${nixFlake(tag)}#v5"` : nixFlake(tag)}`);
 
 /**
  * The Quick start of `rebuild/preview` still gives version 4 lines, so a preview build links its own part of the file:

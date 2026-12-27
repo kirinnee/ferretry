@@ -29,7 +29,6 @@ import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../
 import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
-import type { ActSink } from './step-act.ts';
 import { ToolTiles, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
@@ -78,7 +77,7 @@ export interface AddLoginPanelProps {
   /** With `harness`: only that tool's other ways in (API keys and the providers it spends), with no sign-in press of its own. */
   readonly keysOnly?: boolean;
   /** With `harness`: a first-run page's footer takes the one press as its primary (`StepHost.act`). */
-  readonly onAct?: ActSink;
+  readonly setup?: boolean;
 }
 
 const secretReference = (variable: ProviderPresetView['variables'][number]): string =>
@@ -301,11 +300,11 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
   );
 }
 
-export function AddLoginPanel({ client, onAdded, harness, keysOnly, onAct }: AddLoginPanelProps) {
+export function AddLoginPanel({ client, onAdded, harness, keysOnly, setup }: AddLoginPanelProps) {
   if (harness !== undefined && keysOnly === true)
     return <AddAnyLogin client={client} lock={harness} {...(onAdded === undefined ? {} : { onAdded })} />;
   if (harness !== undefined)
-    return <LockedAddLogin client={client} harness={harness} {...(onAct === undefined ? {} : { onAct })} />;
+    return <LockedAddLogin client={client} harness={harness} {...(setup === true ? { setup } : {})} />;
   return <AddAnyLogin client={client} {...(onAdded === undefined ? {} : { onAdded })} />;
 }
 
@@ -316,11 +315,11 @@ export function AddLoginPanel({ client, onAdded, harness, keysOnly, onAct }: Add
 function LockedAddLogin({
   client,
   harness,
-  onAct,
+  setup,
 }: {
   readonly client: LoginsClient;
   readonly harness: HarnessKind;
-  readonly onAct?: ActSink;
+  readonly setup?: boolean;
 }) {
   const [label, setLabel] = useState('');
   const [opened, setOpened] = useState(false);
@@ -329,7 +328,7 @@ function LockedAddLogin({
       <HarnessSignInEmbed
         client={client}
         harness={harness}
-        {...(onAct === undefined ? {} : { onAct })}
+        {...(setup === true ? { setup } : {})}
         {...(label.trim() === '' ? {} : { label: label.trim() })}
         beforeMake={
           <details className="min-w-0" data-add-login-name="">

@@ -15,6 +15,8 @@ export interface Item {
   readonly how: string;
   readonly stage: Stage;
   readonly sentence?: string | undefined;
+  /** The download so far, when the daemon counted it (only while the stage is "installing"): absent is "not known". */
+  readonly bytes?: { readonly received: number; readonly total: number } | undefined;
 }
 export interface Progress {
   readonly running: boolean;

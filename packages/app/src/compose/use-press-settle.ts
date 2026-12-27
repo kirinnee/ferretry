@@ -34,6 +34,50 @@ const pressTimeOf = (stamp: number): number => {
   return Number.isFinite(stamp) && stamp > 0 && stamp <= now && stamp < MAX_CLOCK_MS ? stamp : now;
 };
 
+/** Whether a pointer press counts: the page was painted (`painted`) and the finger came down 500 ms after that. One rule for the frame's main button and for a button on a page. */
+function pointerPressCounts(painted: number | null, event: MouseEvent<HTMLElement>): boolean {
+  if (event.detail <= 0) return true;
+  return !(
+    painted === null ||
+    (performance.now() - painted <= PRESS_CLOCK_TRUST_MS &&
+      pressTimeOf(event.nativeEvent.timeStamp) - painted < PRESS_SETTLE_MS)
+  );
+}
+
+/**
+ * THE SAME SETTLING TIME FOR A BUTTON ON A PAGE (not the frame's main button): "Add 1 server" turns into "Test 1 server" in the same place,
+ * and a second tap meant for the first would start the test unread. `stage` names what the button says now: a new value starts the time again.
+ * A keyboard activation (`detail` 0) is never held.
+ */
+export function useButtonSettle(stage: string): (onClick: () => void) => (event: MouseEvent<HTMLElement>) => void {
+  const seenAt = useRef<number | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `stage` is the trigger that starts the time again; the effect does not read it.
+  useEffect(() => {
+    seenAt.current = null;
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        seenAt.current = performance.now();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [stage]);
+  return useCallback(
+    (onClick: () => void) =>
+      (event: MouseEvent<HTMLElement>): void => {
+        if (!pointerPressCounts(seenAt.current, event)) {
+          event.preventDefault();
+          return;
+        }
+        onClick();
+      },
+    [],
+  );
+}
+
 /**
  * @param page which page this is: a new value starts the time again, the same value (a page drawn again) does not.
  * @param covered the page's own content is not on screen yet (a loading cover is up) or the page is working (`next.busy`): the time has not started; it starts again when this turns false, so a button that turns into another act in place (Add 1 server, then Test 1 server) settles again, and a work that ends in an error leaves a button that counts again after the same time.
@@ -90,16 +134,9 @@ export function usePressSettle(
       onClick === undefined
         ? undefined
         : (event: MouseEvent<HTMLButtonElement>): void => {
-            if (enabled && event.detail > 0) {
-              const painted = seenAt.current;
-              if (
-                painted === null ||
-                (performance.now() - painted <= PRESS_CLOCK_TRUST_MS &&
-                  pressTimeOf(event.nativeEvent.timeStamp) - painted < PRESS_SETTLE_MS)
-              ) {
-                event.preventDefault();
-                return;
-              }
+            if (enabled && !pointerPressCounts(seenAt.current, event)) {
+              event.preventDefault();
+              return;
             }
             onClick();
           },

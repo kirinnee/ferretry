@@ -1,6 +1,6 @@
 import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
-import { installPinnedArchive, type PinnedArchive } from './pinned-archive.ts';
+import { type DownloadProgress, installPinnedArchive, type PinnedArchive } from './pinned-archive.ts';
 
 /** One pinned archive for one machine kind; `target` is `<linux|darwin>-<x64|arm64>`, what {@link pickRelease} derives from `uname -sm`. */
 export interface PinnedRelease extends PinnedArchive {
@@ -72,6 +72,8 @@ export async function installPinnedProgram(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pinned: PinnedProgram,
   gate: { readonly accept: (candidate: string) => Promise<boolean>; readonly refusal: string },
+  /** Told how far the download is (received, total), after every chunk. */
+  onBytes?: DownloadProgress,
 ): Promise<PinnedProgramOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -96,6 +98,7 @@ export async function installPinnedProgram(
     member: pinned.member,
     destination,
     candidate: { path: candidatePath.value, ...gate },
+    ...(onBytes === undefined ? {} : { onBytes }),
   });
   if (!done.installed) return done;
   const binary = await installedPinnedProgram(kernel, pinned);

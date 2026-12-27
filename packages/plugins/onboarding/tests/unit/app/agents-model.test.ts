@@ -399,7 +399,7 @@ describe('what each row says: one fact, never a package manager', () => {
   });
   test('an installed tool names its version, and says signed in when the scan knows', () => {
     const tool: Harness = { key: 'x', label: 'X', install: { found: true, version: '3.2.1' } };
-    expect(rowFacts(tool, undefined, false).value).toBe('Installed 3.2.1 · Uses a login you add');
+    expect(rowFacts(tool, undefined, false).value).toBe('Installed 3.2.1 · Needs an account');
     expect(rowFacts(tool, host('ready'), false)).toMatchObject({
       status: 'ready',
       value: 'Installed 3.2.1 · signed in',

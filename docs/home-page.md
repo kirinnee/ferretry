@@ -40,6 +40,16 @@ A plugin that is off leaves its place empty and the page closes over it.
 - An answer is sure only NOW: one from before the page was left, the tab was hidden (over 10 seconds) or the link dropped keeps its
   lines but says `reading` until its fresh read is in, and `failed` when that read fails (`computer-back.ts`). No timer is added for it.
 
+## The tools line
+
+While tmux is missing, "Needs you" holds ONE line, "No ferret can start yet: tmux is missing.", with an Install button that opens Settings ›
+Computer tools. git and Google Chrome are named in its second sentence only when they are missing too; Chrome or git alone make no line.
+Onboarding draws it (`onboarding.tools-line`) and `fy daemon status` prints the same sentence and the line to run, from one pure function
+(`toolsLine`, [`packages/std/src/tools-line.ts`](../packages/std/src/tools-line.ts)) over
+`GET /v1/onboarding/tools`. It reads that route once on opening and again when the computer or the tab comes back, with no timer, so a
+tmux installed meanwhile is seen at the next visit. A computer without the route, and a device that may not read it, get no line; there is
+nothing to dismiss, because the line goes by itself when tmux is there.
+
 ## Widths
 
 The page measures itself (a container query), never the window, so a drawer, a side pane or a half-open fold changes the layout:

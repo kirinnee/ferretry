@@ -75,8 +75,10 @@ Run steps 1–4 as an administrator (with `sudo`), and steps 5–7 as the new us
    Either use Home Manager (see [INSTALLATION.md](../INSTALLATION.md#quick-start)) or a profile:
 
    ```bash
-   nix profile install github:kirinnee/ferretry
+   nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry
    ```
+
+   These lines name the two features they need, so they also work on a Nix where they are switched off.
 
 6. **Set it up.** This installs the user's own systemd unit, starts the daemon on the first free port,
    records that port, and offers the phone QR.

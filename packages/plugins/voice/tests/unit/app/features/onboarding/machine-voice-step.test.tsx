@@ -115,8 +115,8 @@ describe('the machine voice step', () => {
   it('RED→GREEN B5-23 (before: nowhere to Skip): the footer answers with Done and skips with Skip, and gives the footer back when it leaves', async () => {
     const { h } = await view('not_installed');
     const act = h.act();
-    expect(act?.label).toBe('Done');
-    expect(act?.quiet?.label).toBe('Skip');
+    expect(act?.label).toBe('Next');
+    expect(act?.quiet?.label).toBe('Skip for now');
     // The host's real moves: Skip is `skip('not-needed')` (record `skipped`, drop the page), Done is `next()` (record `done`, go on).
     act?.quiet?.onClick();
     expect(h.calls).toContain('skip:not-needed');

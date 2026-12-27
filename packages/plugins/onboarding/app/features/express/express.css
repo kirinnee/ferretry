@@ -294,3 +294,55 @@
 .fy-ex-choices {
   padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
 }
+
+/* The button rule: the field and its Check stand in one row (wrapping on a phone), and a press of the page's own stands in its line. */
+.fy-ex-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.fy-ex-key-row > .fy-ex-key {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.fy-ex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fy-ex-go__extra {
+  color: var(--fg-soft);
+}
+
+/* A short window (1280x720, a phone on its side): the first question, with its quiet line, keeps EVERY choice in view without scrolling. */
+@media (max-height: 780px) {
+  .fy-ex-choices {
+    gap: 8px;
+  }
+  .fy-ex-choices .fy-cc__card {
+    padding-block: 8px;
+  }
+  .fy-ex-choices .fy-ex-keys {
+    gap: 8px;
+    margin-block-start: 0;
+  }
+  .fy-ex-choices .fy-ex-tiles {
+    gap: 8px;
+  }
+  .fy-ex-choices .fy-ex-tile {
+    min-height: 40px;
+    padding-block: 4px;
+  }
+}
+
+/* The quiet line under a page's first line stands a little off the first choice. */
+.fy-spf__body > [data-express-installing] {
+  margin-block-end: 12px;
+}
+@media (max-height: 780px) {
+  .fy-ex-choices {
+    padding-block-end: 8px;
+  }
+}
