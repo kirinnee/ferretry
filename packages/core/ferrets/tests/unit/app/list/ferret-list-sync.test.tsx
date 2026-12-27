@@ -93,7 +93,7 @@ describe('the list over a copy', () => {
     await interact(() => fake.setLink('waiting'));
     expect(root.querySelector('[data-sbar-link="lost"]')?.textContent).toBe('Can’t reach this machine. Retrying.');
     await interact(() => fake.setLink('locked'));
-    expect(root.querySelector('[data-sbar-link="locked"] p')?.textContent).toBe('Locked. Unlock to update.');
+    expect(root.querySelector('[data-sbar-link="locked"] p')?.textContent).toBe('Locked. Unlock to see your ferrets.');
     // One button, the shell's own passkey step for this machine (the bar's button, which a phone's drawer can cover).
     expect(root.querySelectorAll('[data-sbar-link="locked"] button')).toHaveLength(1);
     expect(fake.calls.unlock).toBe(0);
@@ -109,7 +109,7 @@ describe('the list over a copy', () => {
     const daemon = listDaemon([]);
     const root = await draw(fake, daemon);
     expect(root.querySelector('[role="progressbar"]')).toBeNull();
-    expect(root.querySelector('[data-sbar-link="locked"] p')?.textContent).toBe('Locked. Unlock to update.');
+    expect(root.querySelector('[data-sbar-link="locked"] p')?.textContent).toBe('Locked. Unlock to see your ferrets.');
     await click(root.querySelector('[data-sbar-unlock]'), 'the Unlock button');
     expect(fake.calls.unlock).toBe(1);
     // The stream gives up waiting and the old read is refused: still the one Unlock, never a bare error.

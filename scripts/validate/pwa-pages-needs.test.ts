@@ -20,10 +20,13 @@ type Scenario = {
   refName: string;
   /** What the gate job says (its outputs). */
   outputs: { deploy?: string; mode?: string };
+  /** The commit verify says is live after this run; this run's own when absent. */
+  serves?: string;
   /** Jobs that fail when they run. */
   fail?: string[];
 };
 
+const SHA = 'a'.repeat(40);
 const needsOf = (name: string): string[] => {
   const needs = workflow.jobs[name]?.needs ?? [];
   return typeof needs === 'string' ? [needs] : needs;
@@ -40,7 +43,12 @@ function evaluate(expression: string, scenario: Scenario, results: Map<string, R
   for (const need of needsOf(name)) {
     needs[need] = {
       result: results.get(need) ?? 'skipped',
-      outputs: need === 'gate' ? ((scenario.outputs ?? {}) as Record<string, string>) : {},
+      outputs:
+        need === 'gate'
+          ? ((scenario.outputs ?? {}) as Record<string, string>)
+          : need === 'verify'
+            ? { serves: scenario.serves ?? SHA }
+            : {},
     };
   }
   const ancestors = ancestorsOf(name).map(ancestor => results.get(ancestor) ?? 'skipped');
@@ -53,7 +61,7 @@ function evaluate(expression: string, scenario: Scenario, results: Map<string, R
     startsWith: (text: string, prefix: string) => String(text).startsWith(prefix),
     contains: (text: string, part: string) => String(text).includes(part),
   };
-  const github = { ref: scenario.ref, ref_type: scenario.refType, ref_name: scenario.refName };
+  const github = { sha: SHA, ref: scenario.ref, ref_type: scenario.refType, ref_name: scenario.refName };
   return new Function(
     'github',
     'needs',
@@ -137,7 +145,18 @@ const PREVIEW_ALL = [
   'sign',
   'verify',
 ];
-const RELEASE_ALL = ['build', 'deploy', 'gate', 'outcome', 'project', 'served-app', 'sign', 'verify', 'wait-release'];
+const RELEASE_ALL = [
+  'build',
+  'deploy',
+  'gate',
+  'outcome',
+  'project',
+  'publish-build',
+  'served-app',
+  'sign',
+  'verify',
+  'wait-release',
+];
 
 describe('which jobs GitHub runs, over the real workflow', () => {
   test('a PREVIEW push: verify, deploy and served-app RUN (a skipped ancestor must not skip them), publish-build too, wait-release not', () => {
@@ -146,11 +165,16 @@ describe('which jobs GitHub runs, over the real workflow', () => {
     expect(results.get('wait-release')).toBe('skipped');
   });
 
-  test('a RELEASE tag: verify, deploy AND served-app run (public-build is skipped), publish-build and public-build do not', () => {
+  test('a RELEASE tag: public-build is skipped and everything after it runs, publish-build too', () => {
     const results = model(release);
-    for (const job of ['verify', 'deploy', 'served-app']) expect(results.get(job)).toBe('success');
+    for (const job of ['verify', 'deploy', 'served-app', 'publish-build']) expect(results.get(job)).toBe('success');
     expect(results.get('public-build')).toBe('skipped');
+  });
+
+  test('a release that a newer one has overtaken puts no files on v5-preview, and the run is green', () => {
+    const results = model({ ...release, serves: 'b'.repeat(40) });
     expect(results.get('publish-build')).toBe('skipped');
+    expect([results.get('served-app'), results.get('outcome')]).toEqual(['success', 'success']);
   });
 
   test.each([
@@ -187,6 +211,7 @@ describe('which jobs GitHub runs, over the real workflow', () => {
       'failure',
     ],
     ['served-app RED on a release', { ...release, fail: ['served-app'] }, RELEASE_ALL, 'failure'],
+    ['publish-build RED on a release', { ...release, fail: ['publish-build'] }, RELEASE_ALL, 'failure'],
     ['publish-build RED on a preview', { ...preview, fail: ['publish-build'] }, PREVIEW_ALL, 'failure'],
     ['the gate itself RED', { ...preview, outputs: {}, fail: ['gate'] }, ['gate', 'outcome'], 'failure'],
     ['the gate gone quiet (no answer)', { ...preview, outputs: {} }, ['gate', 'outcome'], 'failure'],

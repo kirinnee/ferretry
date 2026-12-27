@@ -1101,6 +1101,7 @@ main() {
 
   # The preview says which commit it is: preview.txt is covered by the same checksums, so the line printed is the one built.
   preview_commit=""
+  preview_name="the 5.0 test build"
   if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
     curl -fsSL --connect-timeout 30 --max-time 60 "${base}/preview.txt" -o "${tmp}/preview.txt"
     verify_file preview.txt
@@ -1109,6 +1110,9 @@ main() {
       echo "❌ preview.txt names no commit" >&2
       exit 1
     fi
+    # From the first release on, the page of the test build holds that release.
+    released="$(awk -F= '$1 == "release" { print $2 }' "${tmp}/preview.txt" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' || true)"
+    [ -z "${released}" ] || preview_name="the release ${released}"
   fi
 
   mkdir -p "${BIN_DIR}"
@@ -1133,7 +1137,7 @@ main() {
   if [ "${INSTALL_SERVICE}" = "1" ] && same_programs "${contents}" && service_runs "${BIN_DIR}/${DAEMON}"; then
     echo "✅ this build is already installed and running. Nothing was changed."
     if [ -n "${preview_commit}" ]; then
-      echo "🧪 it is the 5.0 test build at commit ${preview_commit}"
+      echo "🧪 it is ${preview_name} at commit ${preview_commit}"
     fi
     path_hint
     linger_hint
@@ -1175,7 +1179,7 @@ main() {
 
   echo "✅ installed${installed} to ${BIN_DIR}"
   if [ -n "${preview_commit}" ]; then
-    echo "🧪 installed the 5.0 test build at commit ${preview_commit}"
+    echo "🧪 installed ${preview_name} at commit ${preview_commit}"
   fi
 
   # ---- after the copy ----
