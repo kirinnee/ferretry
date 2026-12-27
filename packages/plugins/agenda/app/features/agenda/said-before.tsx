@@ -9,9 +9,15 @@ import type { FerretName } from '../../lib/ferret-names.ts';
 import { answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
 
-/** The earlier rounds of the thread that were answered (the last round is the one on the page, whatever it holds). */
+/**
+ * The earlier rounds of the thread that were answered (the last round is the one on the page, whatever it holds). A round he put away
+ * (dismissed) gave no answer and is not counted.
+ */
 export const earlierRounds = (round: AgendaRound): AgendaRound['agenda']['rounds'] =>
-  round.agenda.rounds.slice(0, -1).filter(each => (each as { readonly reply?: unknown }).reply !== undefined);
+  round.agenda.rounds.slice(0, -1).filter(each => {
+    const reply = (each as { readonly reply?: { readonly answer?: { readonly effect?: string } } }).reply;
+    return reply !== undefined && reply.answer?.effect !== 'dismiss';
+  });
 
 export function SaidBefore({
   round,
@@ -39,8 +45,14 @@ export function SaidBefore({
       {open ? (
         <div className="fy-said-before__list" data-said-before-list="" id={body}>
           {earlier.map((each, at) => {
-            // Each earlier round is read as the page would read it if it were the last: its own action and its own reply.
-            const alone = { ...round, action: each.action, agenda: { ...round.agenda, rounds: [each] } } as AgendaRound;
+            // Each earlier round is read as the page would read it if it were the last: its own action and its own reply. How the WHOLE item
+            // ended (closedAs) says nothing of this round: it was answered, whatever became of the item after.
+            const alone = {
+              ...round,
+              action: each.action,
+              closedAs: undefined,
+              agenda: { ...round.agenda, rounds: [each] },
+            } as AgendaRound;
             return (
               <YourAnswer
                 // Rounds only ever grow at the end, so a round's place in the thread is its identity.

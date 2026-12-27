@@ -30,7 +30,8 @@ const answered = (choice: string) => ({
   after: 'x',
   reply: { at: AT, by: 'owner', answer: { effect: 'choose', choice } },
 });
-const thread = (rounds: readonly unknown[]) => ({ id: 'A9', action: CHOICE, agenda: { rounds } }) as never;
+const thread = (rounds: readonly unknown[], over: object = {}) =>
+  ({ id: 'A9', action: CHOICE, agenda: { rounds }, ...over }) as never;
 
 describe('Said before', () => {
   it('counts the answered earlier rounds only, never the round on the page', () => {
@@ -40,6 +41,33 @@ describe('Said before', () => {
     expect(
       earlierRounds(thread([answered('wait'), { action: CHOICE, after: 'x' }, answered('merge'), open])),
     ).toHaveLength(2);
+  });
+
+  it('does not count a round he put away, and keeps every answer when the whole item was dismissed or withdrawn later', async () => {
+    const open = { action: CHOICE, after: 'x' };
+    const away = { action: CHOICE, after: 'x', reply: { at: AT, by: 'owner', answer: { effect: 'dismiss' } } };
+    expect(earlierRounds(thread([away, answered('wait'), open]))).toHaveLength(1);
+    mounted = await mountShell(
+      <SaidBefore
+        names={new Map()}
+        round={thread([answered('wait'), answered('wait'), answered('merge'), open], {
+          closedAs: 'dismissed',
+          state: 'dismissed',
+        })}
+      />,
+    );
+    const root = mounted.container;
+    (root.querySelector('[data-said-before-toggle]') as HTMLButtonElement).click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const given = [...root.querySelectorAll('[data-said-before-list] [data-ask-part="yours"]')].map(card => [
+      card.querySelector('h2')?.textContent,
+      card.querySelector('[data-ask-given-line]')?.textContent,
+    ]);
+    expect(given).toEqual([
+      ['Your answer', 'Not now'],
+      ['Your answer', 'Not now'],
+      ['Your answer', 'Merge it'],
+    ]);
   });
 
   it('draws nothing for an item with no earlier answer', async () => {
