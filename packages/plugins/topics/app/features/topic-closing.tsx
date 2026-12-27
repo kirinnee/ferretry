@@ -12,7 +12,7 @@ import { Button, useLiveRead } from '../shell.ts';
 import { TopicRows } from './topic-rows.tsx';
 
 /** How long "Undo" is offered. */
-export const UNDO_MS = 10_000;
+const UNDO_MS = 10_000;
 
 export interface ClosingLine {
   readonly text: string;

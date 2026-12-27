@@ -33,7 +33,7 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
     closeAnswer: true,
     openAnswer: true,
     failPost: false,
-    listeners: [] as (() => void)[],
+    listeners: [] as ((...args: never[]) => void)[],
     ferrets: [{ id: 'zoe-1', name: 'zoe' }] as unknown[],
   };
   const client = {
@@ -61,7 +61,7 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
       const at = Number(init?.query?.cursor ?? 0);
       return { rows: world.pages[at] ?? [], next: at + 1 < world.pages.length ? String(at + 1) : null };
     },
-    subscribe: (_event: unknown, listener: () => void) => {
+    subscribe: (_event: unknown, listener: (...args: never[]) => void) => {
       world.listeners.push(listener);
       return () => undefined;
     },
