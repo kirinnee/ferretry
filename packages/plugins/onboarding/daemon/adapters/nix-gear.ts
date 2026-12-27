@@ -78,14 +78,18 @@ const archOf = (word: string | undefined): string =>
 
 export function nixGear(deps: NixGearDeps) {
   /**
-   * Ferretry's own home, ONLY when this daemon's home is the default folder: the kernel is asked whether `~/.ferretry` is the state home
+   * Where the Nix profile and its `now` link live: `~/.local/share/ferretry`, OUTSIDE the Ferretry home. Programs are no data, and the home
+   * is the folder that is copied and swapped when a person goes back to an older build: a link inside it would die there. Given ONLY when this
+   * daemon's home is the default folder: the kernel is asked whether `~/.ferretry` is the state home
    * (`stateHomeHolding` names the configured home for a path inside it). Anything else, or a throw: `undefined`, and the Nix way is not
    * offered (a second Ferretry on a computer must never write into the folder of another). A kernel fact for a home elsewhere comes later.
    */
   const fyHome = async (): Promise<string | undefined> => {
     const standard = `${deps.home()}/.ferretry`;
     try {
-      return (await deps.paths.stateHomeHolding(standard)) === standard ? standard : undefined;
+      return (await deps.paths.stateHomeHolding(standard)) === standard
+        ? `${deps.home()}/.local/share/ferretry`
+        : undefined;
     } catch {
       return undefined;
     }

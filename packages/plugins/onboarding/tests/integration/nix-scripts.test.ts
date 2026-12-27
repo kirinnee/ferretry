@@ -117,3 +117,21 @@ describe('the limit around each program (real sh, a stand-in nix)', () => {
     expect(got.out).not.toContain('@@timeout');
   });
 });
+
+describe('going back moves the Ferretry home away: the link and the program still work (real sh)', () => {
+  test('the profile lives outside ~/.ferretry, so renaming that folder away leaves ~/.local/bin/tmux running', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixaway-'));
+    const home = join(root, 'home');
+    mkdirSync(join(home, '.ferretry'), { recursive: true });
+    const data = join(home, '.local/share/ferretry/nix');
+    const a = profile(data, 'pin', ['tmux']);
+    const now = join(data, 'now');
+    expect(link(join(a, ''), now, home).exitCode).toBe(0);
+    // going back: the Ferretry home is moved away and an older copy put in its place
+    renameSync(join(home, '.ferretry'), join(home, '.ferretry-newer-1'));
+    mkdirSync(join(home, '.ferretry'));
+    expect(readlinkSync(join(home, '.local/bin/tmux'))).toBe(`${now}/bin/tmux`);
+    expect(existsSync(join(home, '.local/bin/tmux'))).toBe(true);
+    expect(realpathSync(join(home, '.local/bin/tmux'))).toBe(join(a, 'bin/tmux'));
+  });
+});
