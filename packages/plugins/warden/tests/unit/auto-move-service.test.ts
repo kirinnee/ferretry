@@ -6184,6 +6184,49 @@ describe('WardenAutoMoveService: a browser page does not hold the owner’s Appr
     should(r.recorded.moves).deepEqual([]);
   });
 
+  it('should hold a Yes that waits for jobs, and say it goes by itself, when a card opens right before the move', async () => {
+    // Arrange: the Yes waits (its question is closed); the jobs end; at the later look the first read of the owner's holds is
+    // clear and the card opens before the live move check reads them again
+    let running: readonly AgentJob[] = [job];
+    let armed = false;
+    let reads = 0;
+    const r = subject({
+      waits: true,
+      jobs: () => running,
+      stopsJobs: false,
+      holdFor: kind => (armed && kind?.pages === 'ignored' && (reads += 1) >= 2 ? CARD : undefined),
+    });
+    await r.sweep();
+    should(await r.approve()).equal('waiting');
+    running = [];
+    armed = true;
+
+    // Act
+    await r.sweep(NOW + 5 * MINUTE);
+
+    // Assert
+    should(r.recorded.actions.at(-1)?.detail).equal(`Not moved yet: ${CARD}. It moves by itself when that is done.`);
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should refuse an Approve, and say to press it again, when a card opens right before the move', async () => {
+    // Arrange: the clicked Approve reads the owner's holds three times (at the click, before the move, at the live move
+    // check); the card opens on the last
+    let armed = false;
+    let reads = 0;
+    const r = subject({ holdFor: kind => (armed && kind?.pages === 'ignored' && (reads += 1) >= 3 ? CARD : undefined) });
+    await r.sweep();
+    armed = true;
+
+    // Act
+    const outcome = await r.approve();
+
+    // Assert: the question stays open and nothing moved
+    should(outcome).have.property('refused');
+    should((outcome as { refused: string }).refused).equal(`Not moved yet: ${CARD}. When that is done, press Approve again.`);
+    should(r.recorded.moves).deepEqual([]);
+  });
+
   it('should raise NO question while a card of the owner’s stands, page or no page', async () => {
     // Arrange
     const r = subject({ holdFor: pageAndCard });
