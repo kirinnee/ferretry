@@ -71,3 +71,23 @@ describe('the CLI choice', () => {
     await view.unmount();
   });
 });
+
+describe('the makers’ own spelling', () => {
+  it('says OpenCode and GitHub Copilot for a tool Logins has no words for, never the bare key', async () => {
+    const view = await mount(
+      <HarnessChoice
+        label="Tool"
+        harnesses={['claude-code', 'copilot', 'opencode']}
+        value="claude-code"
+        onChange={() => undefined}
+        names={{ copilot: 'GitHub Copilot', opencode: 'OpenCode' }}
+      />,
+    );
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('Claude Code');
+    expect(text).toContain('GitHub Copilot');
+    expect(text).toContain('OpenCode');
+    expect(text).not.toMatch(/\bcopilot\b|\bopencode\b/u);
+    await view.unmount();
+  });
+});
