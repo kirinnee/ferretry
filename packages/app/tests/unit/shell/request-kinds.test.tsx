@@ -9,6 +9,7 @@ import {
   useRegisterRequestKind,
   useRequestKinds,
   useRequestOnScreen,
+  useRequestOnScreenTitle,
   useRequestsOnScreen,
 } from '../../../src/index.ts';
 import { ensureDom, interact, mount } from '../../../src/testing/index.ts';
@@ -124,6 +125,26 @@ describe('an ask whose own card is on the page', () => {
     expect(heard).toEqual(['own-m']);
     expect(requestOpens.take('own-m')).toBe('A1');
     stop();
+  });
+
+  it('gives the ask’s page the words of the NEWEST place that has any, and none once the last place lets go', async () => {
+    const Probe = () => <span data-probe="">{useRequestOnScreenTitle('own-t', 'A1') ?? 'none'}</span>;
+    const probe = await mount(<Probe />);
+    const words = (): string | null | undefined => probe.container.querySelector('[data-probe]')?.textContent;
+    const older = holdRequestOnScreen('own-t', 'A1', undefined, 'Older words');
+    const silent = holdRequestOnScreen('own-t', 'A1');
+    const newer = holdRequestOnScreen('own-t', 'A1', undefined, 'Newer words');
+    await interact(() => undefined);
+    expect(words()).toBe('Newer words');
+    newer();
+    await interact(() => undefined);
+    // The newest place with words is gone: the next one with any is read, never a place without.
+    expect(words()).toBe('Older words');
+    older();
+    silent();
+    await interact(() => undefined);
+    expect(words()).toBe('none');
+    await probe.unmount();
   });
 
   it('keeps the modal from opening for a place that cannot reveal, and still opens another ask of that machine', () => {

@@ -372,17 +372,19 @@ describe('the Requests modal', () => {
 
   it('opens no window when the app was opened by a tap on an ask whose card is already on the page', async () => {
     window.history.replaceState(null, '', '/d/m?ask=A1');
-    const world = rig([card('a')]);
+    const world = rig([card('a'), card('b')]);
     const release = holdRequestOnScreen('m', 'A1');
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
-      expect(dialogs()).toBe(0);
-      expect(shown()).toBeNull();
-      // The page goes: the ask is an ordinary waiting card again.
+      // The tap named a card the page already draws: it is let go at once, so the window shows the other waiting card now
+      // instead of holding for a tap that will never find its card.
+      expect(shown()).toBe('b');
+      expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      // The page goes: the ask is an ordinary waiting card again, behind the one on screen.
       release();
       await settle();
-      expect(shown()).toBe('a');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
     } finally {
       release();
       await mounted.unmount();
