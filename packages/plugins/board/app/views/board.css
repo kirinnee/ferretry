@@ -1436,6 +1436,8 @@
   }
   .fy-board-list__link {
     grid-area: link;
+    /* The row is the target (its ::after lies over it): the app's 44 px touch height on the link would make a two-line row 79 px. */
+    min-height: 0;
   }
   .fy-board-list__age {
     grid-area: age;
