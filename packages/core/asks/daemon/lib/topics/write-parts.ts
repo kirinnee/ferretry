@@ -185,6 +185,13 @@ async function insertObjectOf(
   return JSON.parse(answer.result) as { id: AskId; etag: string };
 }
 
+/** Whether a write is a ferret's own on its own item with no Request: the only writer a topic the owner closed refuses. */
+const ferretsOwn = (by: string, row: AskDb): boolean =>
+  !isOwner(by) &&
+  row.raised_by === 'agent' &&
+  requestFlag({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }).request ===
+    undefined;
+
 /**
  * A whole write of an existing object, once per request id, alone on its ask (the same queue its replies and `apply` wait in). A
  * document that says what the object already says is a no-op (no version, whatever its etag); otherwise the etag must be the current one.
@@ -225,14 +232,7 @@ export async function replacedOf(
       if (wake !== undefined) {
         const sentence = await closedSentenceOf(ctx, wake);
         if (sentence !== undefined) {
-          const request = requestFlag({
-            type: row.kind,
-            raisedBy: row.raised_by,
-            raiser: row.raiser,
-            raiseKey: row.raise_key,
-          }).request;
-          if (!isOwner(by) && row.raised_by === 'agent' && request === undefined)
-            throw new AskRefusedError(sentence, 'invalid');
+          if (ferretsOwn(by, row)) throw new AskRefusedError(sentence, 'invalid');
           wake = undefined;
         }
       }
@@ -252,11 +252,25 @@ export async function replacedOf(
         ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at }),
         ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
       ];
-      const done = await store.commit({
+      let done = await store.commit({
         request: { caller: by, requestId, digest, result: JSON.stringify(result) },
         statements,
         changes: [mark(row.id), ...(wake === undefined ? [] : [mark(wake)])],
       });
+      // The close landed between the read and the write (only the wake, the last statement, was stale): everybody but a ferret's own item is
+      // written again WITHOUT the wake, so the topic stays shut and the word is not lost.
+      if (
+        !done.ok &&
+        done.error.kind === 'stale' &&
+        wake !== undefined &&
+        done.error.statement === statements.length - 1 &&
+        !ferretsOwn(by, row)
+      )
+        done = await store.commit({
+          request: { caller: by, requestId, digest, result: JSON.stringify(result) },
+          statements: statements.slice(0, -1),
+          changes: [mark(row.id)],
+        });
       if (!done.ok && done.error.kind === 'stale')
         throw new AskRefusedError(
           `${ref} changed while you wrote it: read it again, then write the whole of it`,

@@ -146,7 +146,7 @@ export async function closeTopic(
     request: {
       caller: 'asks',
       requestId: `close-topic:${ref}:v${row.version}`,
-      digest: digestOf('close-topic', [ref, why ?? '']),
+      digest: digestOf('close-topic', ref),
       result: '{}',
     },
     statements: closeTopicStatements(row, fact),

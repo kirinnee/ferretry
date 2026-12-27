@@ -163,12 +163,10 @@ describe('the owner closes a topic', () => {
     });
     expect(stored?.topic_id).toBe(stored?.ask_id);
     expect(await stateOf(topic.id)).toBe('archived');
-    // The same raise again finds its first item.
-    const again = await topics.raiseAgenda('board', agenda(topic.id), {
-      ...meta('board'),
-      raiseKey: `k:${crypto.randomUUID()}`,
-    });
-    expect(again).not.toBe(item);
+    // The same raise again (same request id, same key) finds its first item.
+    const one = { ...meta('board'), raiseKey: `k:${crypto.randomUUID()}` };
+    const first = await topics.raiseAgenda('board', agenda(topic.id), one);
+    expect(await topics.raiseAgenda('board', agenda(topic.id), one)).toBe(first);
   });
   test("a part's next round on its own answered item, written after the close, goes through and leaves the topic shut", async () => {
     const topic = await made();
@@ -317,6 +315,66 @@ describe('the owner closes a topic', () => {
     expect(await stateOf(topic.id)).toBe('archived');
   });
 
+  test("a ferret's Request (a permission) on a closed topic is never lost: open in the Inbox, on no topic, the topic shut; its next round too", async () => {
+    const topic = await closed();
+    const choice = agenda(topic.id);
+    const created = await topics.createAgenda(
+      'asks',
+      {
+        ...choice,
+        agenda: {
+          ...choice.agenda,
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'allow', label: 'Allow' },
+                  { id: 'deny', label: 'Deny' },
+                ],
+                recommended: 'allow',
+                why: 'Because.',
+              },
+              after: 'Then.',
+            },
+          ],
+        },
+        request: {
+          expiresAt: '2099-01-01T00:00:00.000Z',
+          default: 'deny',
+          problemKey: `k:${crypto.randomUUID()}`,
+          yes: ['allow'],
+        },
+      } as never,
+      meta('ferret-b'),
+    );
+    const [stored] = await rig.store().rows<{ topic_id: number; ask_id: number }>({
+      sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
+      params: [Number(created.id.slice(1))],
+    });
+    expect(stored?.topic_id).toBe(stored?.ask_id);
+    expect(await stateOf(topic.id)).toBe('archived');
+    // Its next word (a whole write of the item) is written, and does not meet the sentence.
+    const read = await topics.readAgenda(created.id as AskId, { existing: false });
+    if (read === undefined) throw new Error('no agenda');
+    const done = await topics.replaceAgenda(
+      'asks',
+      created.id as AskId,
+      { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Still waiting.' } } as never,
+      meta('ferret-b'),
+    );
+    expect(done.changed).toBe(true);
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+  test('two devices close at the same moment with different reasons: both are answered, the first reason stands', async () => {
+    const topic = await made();
+    const both = await Promise.all([
+      topics.closeTopic('host', topic.id, 'one'),
+      topics.closeTopic('host', topic.id, 'two'),
+    ]);
+    expect(both.map(each => each.closed).sort()).toEqual([false, true]);
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
