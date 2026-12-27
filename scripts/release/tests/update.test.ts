@@ -114,12 +114,13 @@ const machine = (made: Machine = {}) => {
   }
   program(join(bin, 'sleep'), 'sleep', ':');
   program(join(bin, 'sync'), 'sync', ':');
-  // The service's process is one that does not exist, unless `readlink` says below that it runs `~/.local/bin/fyd`.
+  // The service's process is one that does not exist, unless `readlink` says below that it runs `~/.local/bin/fyd`: a number above every
+  // `pid_max`. A small one (4242) was a real program of the test server for a moment, from Nix, and 17 cases said "two Ferretrys here".
   const service = made.nixService === true ? '/nix/store/abc-fy/bin/fyd' : `${local}/fyd`;
   program(
     join(bin, 'systemctl'),
     'systemctl',
-    `case "$*" in *MainPID*) echo 4242 ;; *ExecStart*) echo '{ path=${service} ; }' ;; esac`,
+    `case "$*" in *MainPID*) echo 999999999 ;; *ExecStart*) echo '{ path=${service} ; }' ;; esac`,
   );
   if (made.ferrets !== undefined) {
     mkdirSync(join(real, 'state/terminals'), { recursive: true });
@@ -157,7 +158,7 @@ const machine = (made: Machine = {}) => {
     program(
       join(bin, 'readlink'),
       'readlink',
-      `case "$*" in /proc/4242/exe) echo '${local}/fyd' ;; *) exec '${Bun.which('readlink') ?? '/usr/bin/readlink'}' "$@" ;; esac`,
+      `case "$*" in /proc/999999999/exe) echo '${local}/fyd' ;; *) exec '${Bun.which('readlink') ?? '/usr/bin/readlink'}' "$@" ;; esac`,
     );
   }
 
