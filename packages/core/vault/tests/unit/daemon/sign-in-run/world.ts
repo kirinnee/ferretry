@@ -1,0 +1,172 @@
+import type { FerretId } from '@ferretry/kernel/contract';
+import { padInputValue, type PageFacts, type SignInPageStep } from '../../../../contract/index.ts';
+import { InputHoldsOverService } from '../../../../daemon/adapters/inputs/holds.ts';
+import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
+import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
+import { InputRequestService, type InputRequestServiceDependencies } from '../../../../daemon/lib/inputs/service.ts';
+import type { VaultSignInRun } from '../../../../daemon/lib/sign-in-run/run.ts';
+
+// The world the service-level rows (unit and integration) run in: the real input service on fakes of the browser,
+// the agenda and the journal. Shared so the integration row asks the real tab decision of the same service.
+// Made-up values: nothing here is a real account.
+export const ORIGIN = 'https://login.example.com';
+export const NAME = 'sam-example-user';
+export const SECRET = 'correct-horse-battery-9';
+export const ONE_TIME = '482913';
+export const FERRET = 'mvv6b4qw-49d0158d' as FerretId;
+export const OTHER = 'mvv6b4qw-0000aaaa' as FerretId;
+const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
+export const ASK = { page: 'page-1', start: ORIGIN };
+
+export const flush = async (): Promise<void> => {
+  for (let tick = 0; tick < 30; tick += 1) await Promise.resolve();
+};
+
+export function pageFacts(roles: readonly ('username' | 'password' | 'code')[], pageId = 'page-1'): PageFacts {
+  return {
+    kind: 'page',
+    pageId,
+    pageLifetime: 'life-1',
+    origin: ORIGIN,
+    secure: true,
+    navigationId: 'nav-1',
+    fields: roles.map((role, index) => ({
+      fieldId: role,
+      frameOrigin: ORIGIN,
+      frameId: 'frame-1',
+      backendNodeId: index + 1,
+      field:
+        role === 'username'
+          ? { tag: 'input', type: 'text', name: 'email', autocomplete: 'username' }
+          : role === 'code'
+            ? { tag: 'input', type: 'text', name: 'otp', autocomplete: 'one-time-code' }
+            : { tag: 'input', type: 'password', name: 'pw', autocomplete: 'current-password' },
+      box: { x: 0, y: index * 40, w: 200, h: 30 },
+      visible: true,
+    })),
+  };
+}
+
+export const step = (kind: 'username' | 'password' | 'login' | 'code'): SignInPageStep => ({
+  kind,
+  origin: ORIGIN,
+  fields: (kind === 'login' ? (['username', 'password'] as const) : ([kind] as const)).map(role => ({
+    role,
+    selector: `#${role}`,
+  })),
+});
+
+export function build(
+  options: { logins?: boolean; signIns?: readonly unknown[]; scripts?: { running?: boolean } } = {},
+) {
+  const clock = { ms: Date.parse('2026-12-27T10:00:00.000Z') };
+  const values = new EphemeralValues({ now: () => clock.ms });
+  const world = {
+    facts: pageFacts(['username', 'password']) as PageFacts | undefined,
+    noSavedSignIns: false,
+    live: new Set<string>([FERRET, OTHER]),
+  };
+  const typed: string[] = [];
+  const tells: string[] = [];
+  const events: unknown[] = [];
+  const audits: unknown[] = [];
+  const closed: string[] = [];
+  let card = 1;
+  let id = 1;
+  const deps: InputRequestServiceDependencies = {
+    target: {
+      observe: async (_session, target) =>
+        world.facts === undefined
+          ? { ok: false, reason: 'target_gone' }
+          : {
+              ok: true,
+              facts: { ...world.facts, pageId: target.key },
+              ...(world.noSavedSignIns ? { noSavedSignIns: true as const } : {}),
+            },
+      type: async (_session, _target, list) => {
+        typed.push(...list.map(value => value.text));
+        return 'typed';
+      },
+      clear: async () => 'moved',
+    },
+    agenda: {
+      raise: async () => ({ ok: true, id: `A${card++}` as never }),
+      close: async (_session, agenda) => void closed.push(agenda),
+      promptOf: async () => 'a prompt',
+    },
+    notifier: { tell: async (_session, _agenda, message) => void tells.push(message) },
+    journal: {
+      // What the real journal keeps of a request: its target, prompt and the fields' labels, never the card.
+      publish: async (_session, event, request) =>
+        void events.push({
+          event,
+          kept:
+            request === undefined
+              ? undefined
+              : { target: request.target, prompt: request.prompt, fields: request.fields },
+        }),
+      history: async () => [],
+    },
+    audit: {
+      record: async (...entry) => void audits.push(entry),
+      saved: async (...entry) => void audits.push(entry),
+      stored: async (...entry) => void audits.push(entry),
+    },
+    clock: { now: () => clock.ms },
+    ids: { requestId: () => (id++).toString(16).padStart(32, '0') },
+    timers: { after: async () => await new Promise<void>(() => undefined) },
+    sessions: { ended: async session => !world.live.has(session), all: async () => [FERRET, OTHER] },
+    values,
+    redact: async text => values.scrubAll(text),
+    ...(options.logins === false
+      ? {}
+      : {
+          logins: {
+            listing: async () => ({ accounts: [], signIns: options.signIns ?? [] }),
+          } as unknown as NonNullable<InputRequestServiceDependencies['logins']>,
+        }),
+    scripts: { scriptedOrigins: () => ({ hosts: new Map<string, number>(), ...options.scripts }) },
+  };
+  const service = new InputRequestService(deps);
+  const holds = new InputHoldsOverService(service);
+  return { service, holds, world, typed, tells, events, audits, closed, clock, values };
+}
+
+export type Built = ReturnType<typeof build>;
+
+export async function open(t: Built, ferret: FerretId = FERRET) {
+  const opened = await t.service.signIns.open(ferret, ASK);
+  if (!opened.ok) throw new Error(opened.error);
+  return opened.value as VaultSignInRun;
+}
+
+/** One owner press on whatever the card asks now. */
+export async function press(
+  t: Built,
+  ferret: FerretId,
+  run: VaultSignInRun,
+  texts: Record<string, string>,
+): Promise<void> {
+  const [request] = await t.service.list(HOST, ferret);
+  await t.service.deliver(
+    ferret,
+    request?.id as string,
+    {
+      deliveryId: `d${Math.random().toString(16).slice(2, 10)}` as never,
+      observedDigest: request?.observedDigest as string,
+      fields: Object.entries(texts).map(([field, text]) => ({ field, padded: padInputValue(text) })),
+      submit: true,
+    },
+    HOST,
+  );
+  void run;
+}
+
+export async function signedIn(t: Built, ferret: FerretId = FERRET) {
+  const run = await open(t, ferret);
+  const pending = run.step(step('login'));
+  await flush();
+  await press(t, ferret, run, { username: NAME, password: SECRET });
+  await pending;
+  return run;
+}

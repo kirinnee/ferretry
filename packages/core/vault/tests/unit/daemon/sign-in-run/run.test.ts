@@ -336,6 +336,8 @@ describe('VaultSignInRun: a step seen again is a refusal', () => {
     await flush();
 
     should(t.holder.has('password')).equal(false);
+    // The refused password is gone for saving too: nothing typed and taken stands to be kept.
+    should(t.holder.canKeep()).equal(false);
     should(t.shown.at(-1)?.card.phase).equal('ask');
     should(t.shown.at(-1)?.card.steps.at(-1)).eql({
       origin: ORIGIN,
