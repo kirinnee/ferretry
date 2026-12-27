@@ -840,8 +840,11 @@ export class WardenAutoMoveService {
       // Moved since the verdict was read — by a sweep, a budget stop or a person: there is nothing left to move.
       if ((await this.ports.agentOf(sessionId)) !== source.agent)
         throw new Error('it is no longer on the login the verdict was about, so it was not moved');
-      const blocked = await this.holdNow(sessionId);
-      if (blocked !== undefined) throw new Error(`not moved: ${blocked}`);
+      // The Warden's own look at a move: a page only holds when it stands with the owner, and then the question is still asked
+      // (its Approve moves it; a failover never moves by itself). Anything else of the owner's holds as ever.
+      const blocked = await this.holdNow(sessionId, false, 'with-owner');
+      if (blocked !== undefined && (await this.holdNow(sessionId, false, 'ignored')) !== undefined)
+        throw new Error(`not moved: ${blocked}`);
       if ((await this.waitsNow())?.waits[sessionId] !== undefined)
         throw new Error('not moved: you already said Yes to moving it, and it waits for its background jobs to end');
       const stored = await this.load();
@@ -947,9 +950,13 @@ export class WardenAutoMoveService {
   }
 
   /** The owner-hold read, total: a read that throws is a reason not to move. */
-  private async holdNow(sessionId: string, loginEnded = false): Promise<string | undefined> {
+  private async holdNow(
+    sessionId: string,
+    loginEnded = false,
+    pages: 'any' | 'with-owner' | 'ignored' = 'any',
+  ): Promise<string | undefined> {
     try {
-      return await this.ports.ownerHold(sessionId, { loginEnded });
+      return await this.ports.ownerHold(sessionId, { loginEnded, ...(pages === 'any' ? {} : { pages }) });
     } catch (error) {
       return `whether something of the owner's is open on it could not be checked (${failureMessage(error)})`;
     }
@@ -1147,8 +1154,14 @@ export class WardenAutoMoveService {
     if (subject.near !== undefined && (await nearHold(this.ports, subject, memory, config, nowMs)) !== undefined)
       return { memory, moved: false };
 
-    const owner = await this.holdNow(subject.id, subject.trigger === 'login_ended');
-    if (owner !== undefined)
+    // A page that stands with the owner is the ONLY hold when the same look with pages ignored (what an owner's Yes reads) is clear:
+    // then the Warden never moves it by itself, but a pair it would ASK about is asked as ever (the Approve moves it). Decided by the
+    // two reads, never by matching a sentence.
+    const owner = await this.holdNow(subject.id, subject.trigger === 'login_ended', 'with-owner');
+    const pageOnly =
+      owner !== undefined &&
+      (await this.holdNow(subject.id, subject.trigger === 'login_ended', 'ignored')) === undefined;
+    if (owner !== undefined && !pageOnly)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
 
     // A ferret whose login ended BEFORE ITS FIRST ANSWER has no conversation: there is nothing a move could resume, so no question
@@ -1374,6 +1387,9 @@ export class WardenAutoMoveService {
       if (subject.near !== undefined && nearAsked(memory, subject)) return { memory, moved: false };
       return await this.propose(subject, config, target, memory, nowMs, because, reading);
     }
+    // Between two marked logins, or on a Yes for the whole login: a page with the owner holds it, as any hold did, until it is given back.
+    if (pageOnly && owner !== undefined)
+      return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
     const result = await this.carryOut(subject, config, memory, nowMs, target, because);
     if (!result.moved) return result;
     this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
@@ -1684,10 +1700,14 @@ export class WardenAutoMoveService {
         const proposal = proposalOfKey(entry.proposed.raiseKey);
         if (proposal === undefined || proposal.sessionId !== sessionId || proposal.from !== from)
           throw new Error('the pending approval key has a different identity');
-        // Replaying the SAME raise is idempotent, including a crash before Asks committed it.
-        const outcome = await this.ports
-          .propose(proposal, entry.proposed.because ?? 'the ferret needs another login', entry.proposed.reading)
-          .catch(error => ({ refused: failureMessage(error) }));
+        // Replaying the SAME raise is idempotent, including a crash before Asks committed it. No question is put while a hold stands
+        // that the owner's Approve would meet too (a card, a permission question, a side terminal): the raise waits, as the first one would.
+        const outcome =
+          (await this.holdNow(sessionId, proposal.trigger === 'login_ended', 'ignored')) !== undefined
+            ? ('held' as const)
+            : await this.ports
+                .propose(proposal, entry.proposed.because ?? 'the ferret needs another login', entry.proposed.reading)
+                .catch(error => ({ refused: failureMessage(error) }));
         if (outcome === 'raised') {
           seen = await this.ports.approvals(sessionId, from, 0);
           reconciled = true;
@@ -1728,8 +1748,9 @@ export class WardenAutoMoveService {
         const current = await this.ports.agentOf(proposal.sessionId);
         if (current === undefined) return { refused: 'that ferret is gone, so it was not moved' };
         if (current !== proposal.from) return { refused: `it is no longer on ${proposal.from}, so it was not moved` };
-        const blocked = await this.holdNow(proposal.sessionId, proposal.trigger === 'login_ended');
-        if (blocked !== undefined) return { refused: `not moved: ${blocked}` };
+        // The owner's Yes: a page asks nothing, everything else of the owner's still holds.
+        const blocked = await this.holdNow(proposal.sessionId, proposal.trigger === 'login_ended', 'ignored');
+        if (blocked !== undefined) return { refused: notMovedYet(blocked) };
         if (proposal.trigger === 'login_ended' && (await this.nothingToResume(proposal.sessionId)))
           return { refused: `not moved: ${noConversationWords(proposal.from)}` };
         const plan = await this.approvedPlan(proposal, config);
@@ -2271,7 +2292,7 @@ export class WardenAutoMoveService {
     /** The owner's Yes was already taken and its ask is closed: it is checked as the one answered ask, not as an open one. */
     closedYes = false,
   ): Promise<
-    | { readonly kind: 'hold'; readonly why: string }
+    | { readonly kind: 'hold'; readonly why: string; readonly owner?: true }
     | { readonly kind: 'propose'; readonly target: FleetRuntimeView; readonly reading?: string }
     | {
         readonly kind: 'move';
@@ -2348,8 +2369,13 @@ export class WardenAutoMoveService {
     });
     const target = ranked.ready.find(candidate => candidate.wrapper === to);
     if (target === undefined) return { kind: 'hold', why: to + ' cannot take it now. ' + triedLine(ranked.tried) };
-    const blocked = await this.holdNow(subject.id, subject.trigger === 'login_ended');
-    if (blocked !== undefined) return { kind: 'hold', why: blocked };
+    // An owner's Yes (an ask id, or the Yes already taken that waits for jobs) asks nothing about pages; a Warden's own move does.
+    const blocked = await this.holdNow(
+      subject.id,
+      subject.trigger === 'login_ended',
+      askId !== undefined || closedYes ? 'ignored' : 'with-owner',
+    );
+    if (blocked !== undefined) return { kind: 'hold', why: blocked, owner: true };
     // The move port also compares this source under Ferrets' serial lock: a manual move after this read must fail.
     if ((await this.ports.agentOf(subject.id)) !== subject.agent)
       return { kind: 'hold', why: 'it is no longer on the validated source login.' };
@@ -2383,6 +2409,9 @@ export class WardenAutoMoveService {
     /** An owner's Yes: the proposal's episode, and (when it is carried on from its wait) the wait itself. */
     yes?: { readonly episode: string; readonly near?: boolean; readonly resume?: ApprovedWait },
   ): Promise<Considered> {
+    // A Yes carried on from its wait has no open question left: a hold it meets says the move goes by itself.
+    const byItself = yes?.resume !== undefined;
+    const words = (reason: string): string => ownerWords(approved, because, reason, byItself);
     // The wait for its jobs may clear its mark (the jobs ended), so what follows works on this copy.
     let memory = incoming;
     // A pause that names a login (the Warden's rotation, or an approved move that was refused) holds that login alone.
@@ -2480,9 +2509,12 @@ export class WardenAutoMoveService {
         );
       }
       // The facts and jobs reads awaited: nothing is stopped under a card opened since the hold was read.
-      const late = await this.holdNow(subject.id, subject.trigger === 'login_ended');
-      if (late !== undefined)
-        return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
+      const late = await this.holdNow(
+        subject.id,
+        subject.trigger === 'login_ended',
+        approved ? 'ignored' : 'with-owner',
+      );
+      if (late !== undefined) return this.hold(subject, memory, nowMs, 'owner', words(late));
       const result = await this.ports.stopJobs(subject.id);
       stopped = result.stopped;
       await this.ports.emit(subject.id, 'warden.auto_move_stopped_jobs', {
@@ -2511,9 +2543,8 @@ export class WardenAutoMoveService {
     }
 
     // Everything above awaited (facts, jobs, stopping them): read the hold once more, immediately before the move.
-    const late = await this.holdNow(subject.id, subject.trigger === 'login_ended');
-    if (late !== undefined)
-      return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
+    const late = await this.holdNow(subject.id, subject.trigger === 'login_ended', approved ? 'ignored' : 'with-owner');
+    if (late !== undefined) return this.hold(subject, memory, nowMs, 'owner', words(late));
     const gate = await this.finalGate(subject, target.wrapper, config, memory, askId, yes?.resume !== undefined).catch(
       error => ({
         kind: 'hold' as const,
@@ -2523,7 +2554,8 @@ export class WardenAutoMoveService {
     if (gate.kind === 'hold') {
       // Near its limit nothing is cut: a gate that no longer holds is a quiet wait for the next look.
       if (subject.near !== undefined) return { memory, moved: false };
-      const detail = `Not moved: ${gate.why}`;
+      const ownerGate = approved && 'owner' in gate && gate.owner === true;
+      const detail = ownerGate ? notMovedYet(gate.why, byItself) : `Not moved: ${gate.why}`;
       // The approval path owns its one report (it carries `refused` back); a scheduled move tells the lead here.
       if (approved) return this.hold(subject, memory, nowMs, 'move_gate', detail);
       return await this.holdAndLead(subject, memory, nowMs, 'move_gate', detail, {
@@ -3061,3 +3093,11 @@ export class WardenAutoMoveService {
       );
   }
 }
+
+/** What the owner reads when their Approve meets something of theirs that is still open: what is in the way, and what to do. */
+const notMovedYet = (reason: string, byItself = false): string =>
+  `Not moved yet: ${reason}. ${byItself ? 'It moves by itself when that is done.' : 'When that is done, press Approve again.'}`;
+
+/** The hold's sentence: after an owner's Approve it says what to do; the Warden's own look says why it did not move. */
+const ownerWords = (approved: boolean, because: string, reason: string, byItself = false): string =>
+  approved ? notMovedYet(reason, byItself) : `Not moved although ${because}: ${reason}.`;
