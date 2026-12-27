@@ -557,11 +557,13 @@ export class ToolsInstaller {
             ? COULD_NOT_TELL
             : tried
               ? STILL_MISSING
-              : began
-                ? STOPPED_BEFORE
-                : job.refused === 'wrong-password' || job.refused === 'paused'
-                  ? WRONG_PASSWORD
-                  : SUDO_REFUSED;
+              : busy
+                ? BUSY
+                : began
+                  ? STOPPED_BEFORE
+                  : job.refused === 'wrong-password' || job.refused === 'paused'
+                    ? WRONG_PASSWORD
+                    : SUDO_REFUSED;
         if (why !== undefined) tool.why = why;
         tool.byHand = byHandOf(manager, id);
       });
