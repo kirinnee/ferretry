@@ -1,17 +1,16 @@
 /**
  * What Ferretry's `gh` will be asked to do, decided on the argv alone (r9 B9). Pure: no disk, no account, no clock.
  *
- * This is the FRIENDLY layer in front of `GitAccountsApi.run`, whose own allow-list (`checkGhArgs`, B1) is narrower and
- * stays the authority: whatever passes here still has to pass there, so the effective surface is the intersection. What
- * this layer adds is the sentence. Every refusal says what to do instead, so an agent that was told "no" does not retry
- * the same thing a dozen ways. It is an allow-list of top-level commands and subcommands: an unknown name (a command a
- * later `gh` adds, an extension) is refused because nobody listed it.
+ * This is the FRIENDLY layer in front of `GitAccountsApi.run`, whose own check (`checkGhArgs`, B1) stays the authority. Both ask the one
+ * table (`contract/gh-acts.ts`) which commands there are and which are open; what this layer adds is the sentence. Every refusal says
+ * what to do instead, so an agent that was told "no" does not retry the same thing a dozen ways.
  *
  * Verdicts:
  * - `run`: pass the argv on (the runner adds `-R OWNER/NAME` when the command needs one and the argv has none);
  * - `auth-status`: answered by the daemon from the account's record; `gh` is not run for it;
  * - `refuse`: a sentence.
  */
+import { closedRow, GH_ROWS, ghCommands, ghRows, type GhRow, type RowSettings } from '../../../contract/index.ts';
 
 export type GhVerdict =
   | { readonly kind: 'run'; readonly argv: readonly string[]; readonly command: string; readonly repoCommand: boolean }
@@ -28,7 +27,7 @@ const GIT_SENTENCE =
   "Ferretry's gh does not run git or write files in your folder. Use git: pushes already go as this project's GitHub account over SSH (for a pull request: `git fetch origin pull/12/head:pr-12 && git switch pr-12`).";
 const HOST_SENTENCE = "Ferretry's gh talks to github.com only: drop --hostname.";
 const FILES_SENTENCE =
-  "Ferretry's gh does not read local files: pass the text itself (--body, --notes, -f key=value) instead of --body-file, --notes-file, --input or -F.";
+  "Ferretry's gh does not read local files here: pass the text itself (--body, -f key=value). For a long text, --body-file <file> (or - for standard input) works with pr and issue.";
 const TEMPLATE_SENTENCE =
   "--jq and --template can read the environment, so Ferretry's gh refuses them: use --json and filter the output yourself.";
 const SHORT_T_SENTENCE =
@@ -38,66 +37,12 @@ const HEAD_SENTENCE =
 const FILL_SENTENCE =
   "--fill reads git history, which Ferretry's gh cannot see: give --title and --body (or --body-file's text with --body).";
 
-/** Subcommands per command. `null` = the command takes no subcommand. */
-const ALLOWED: ReadonlyMap<string, ReadonlySet<string> | null> = new Map<string, ReadonlySet<string> | null>([
-  [
-    'pr',
-    new Set([
-      'list',
-      'view',
-      'diff',
-      'create',
-      'edit',
-      'comment',
-      'review',
-      'merge',
-      'close',
-      'reopen',
-      'ready',
-      'checks',
-      'status',
-      'update-branch',
-      'lock',
-      'unlock',
-    ]),
-  ],
-  [
-    'issue',
-    new Set([
-      'list',
-      'view',
-      'create',
-      'comment',
-      'edit',
-      'close',
-      'reopen',
-      'delete',
-      'lock',
-      'unlock',
-      'pin',
-      'unpin',
-      'status',
-      'transfer',
-      'develop',
-    ]),
-  ],
-  ['run', new Set(['list', 'view', 'watch', 'rerun', 'cancel'])],
-  ['workflow', new Set(['list', 'view', 'run', 'enable', 'disable'])],
-  ['release', new Set(['list', 'view', 'create', 'edit', 'delete', 'upload', 'delete-asset'])],
-  ['repo', new Set(['view', 'list', 'create', 'edit', 'fork'])],
-  ['search', new Set(['repos', 'issues', 'prs', 'code', 'commits'])],
-  ['label', new Set(['list', 'create', 'edit', 'delete'])],
-  ['secret', new Set(['list', 'set', 'delete'])],
-  ['variable', new Set(['list', 'get', 'set', 'delete'])],
-  ['cache', new Set(['list', 'delete'])],
-  ['ruleset', new Set(['list', 'view', 'check'])],
-  ['gist', new Set(['list', 'view', 'create', 'edit', 'delete', 'rename'])],
-  ['org', new Set(['list'])],
-  ['project', new Set()],
-  ['api', null],
-  ['status', null],
-  ['browse', null],
-]);
+/** The top words the table has a command under. */
+const TOPS: ReadonlySet<string> = new Set(ghCommands().map(command => command.split(' ')[0] as string));
+
+/** A row that does not let this go by itself: which one, and who can do it. */
+export const closedSentence = (row: GhRow): string =>
+  `Refused: "${GH_ROWS[row].name}" is not open to ferrets. Ask the person to do it on GitHub.`;
 
 /** Commands whose repository is the folder's, so the runner names it with `-R` (a flag every one of them has). */
 const REPO_COMMANDS: ReadonlySet<string> = new Set([
@@ -123,11 +68,6 @@ const GIT_FORMS: readonly (readonly string[])[] = [
   ['run', 'download'],
   ['release', 'download'],
 ];
-const GIT_FLAGS_BY_COMMAND: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['repo', new Set(['--clone', '--source', '--push', '-c'])],
-  ['issue', new Set(['--checkout', '-c'])],
-]);
-
 const FILE_FLAGS: ReadonlySet<string> = new Set(['--body-file', '-F', '--field', '--notes-file', '--input']);
 const TEMPLATE_FLAGS: ReadonlySet<string> = new Set(['--jq', '-q', '--template', '-T']);
 
@@ -196,7 +136,7 @@ const refuse = (sentence: string, argv: readonly string[]): GhVerdict => ({
   command: commandOf(argv),
 });
 
-export function judgeGh(argv: readonly string[]): GhVerdict {
+export function judgeGh(argv: readonly string[], settings: RowSettings = {}): GhVerdict {
   const top = argv[0];
   if (top === undefined) return refuse("Give Ferretry's gh a command, for example `gh pr list`.", argv);
 
@@ -220,27 +160,22 @@ export function judgeGh(argv: readonly string[]): GhVerdict {
   )
     return refuse(PROGRAMS_SENTENCE, argv);
 
-  if (!ALLOWED.has(top))
-    return refuse(
-      `${shown(top)} is not a command Ferretry's gh runs. Try pr, issue, run, workflow, release, repo, api or search.`,
-      argv,
-    );
-  const subs = ALLOWED.get(top) as ReadonlySet<string> | null;
   const sub = argv[1];
-  if (subs !== null) {
+  if (top !== 'api') {
+    if (!TOPS.has(top))
+      return refuse(
+        `${shown(top)} is not a command Ferretry's gh runs. Try pr, issue, run, workflow, release, repo, label, api or search.`,
+        argv,
+      );
     if (sub === undefined || isFlag(sub)) return refuse(`\`gh ${top}\` needs a subcommand.`, argv);
     if (GIT_FORMS.some(([a, b]) => a === top && b === sub)) return refuse(GIT_SENTENCE, argv);
-    // `project` has its own long list; anything shaped like a subcommand name goes on to the seam under this one.
-    const known = top === 'project' ? /^[a-z][a-z-]{0,31}$/u.test(sub) : subs.has(sub);
-    if (!known) return refuse(`${shown(`${top} ${sub}`)} is not run by Ferretry's gh.`, argv);
+    const rows = ghRows(argv);
+    if (rows === undefined) return refuse(`${shown(`${top} ${sub}`)} is not run by Ferretry's gh.`, argv);
+    const closed = closedRow(rows, settings);
+    if (closed !== undefined) return refuse(closedSentence(closed), argv);
   }
 
-  if (top === 'browse' && !argv.includes('--no-browser'))
-    return refuse("Ferretry's gh cannot open a browser: use `gh browse --no-browser` to print the address.", argv);
-
-  const flags = argv.slice(subs === null ? 1 : 2);
-  const gitFlags = GIT_FLAGS_BY_COMMAND.get(top);
-  const isIssueDevelop = top === 'issue' && sub === 'develop';
+  const flags = argv.slice(top === 'api' ? 1 : 2);
   for (const arg of flags) {
     const name = flagName(arg);
     if (name === undefined) continue;
@@ -248,8 +183,6 @@ export function judgeGh(argv: readonly string[]): GhVerdict {
     if (TEMPLATE_FLAGS.has(name)) return refuse(TEMPLATE_SENTENCE, argv);
     if (name === '-t' || name === '--show-token')
       return refuse(name === '-t' ? SHORT_T_SENTENCE : TOKEN_SENTENCE, argv);
-    if (top === 'repo' && gitFlags?.has(name) === true) return refuse(GIT_SENTENCE, argv);
-    if (isIssueDevelop && gitFlags?.has(name) === true) return refuse(GIT_SENTENCE, argv);
   }
 
   if (top === 'pr' && sub === 'create') {
