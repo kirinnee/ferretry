@@ -451,7 +451,15 @@ export class CopyService {
       if (!(error instanceof ApiError)) return { words: GITHUB_NOT_ASKED, stop: false };
       const until = error.extra?.until;
       return (
-        refusedBy(account, error.status, typeof until === 'string' ? until : undefined, undefined) ?? {
+        refusedBy(
+          account,
+          error.status,
+          typeof until === 'string' ? until : undefined,
+          undefined,
+          undefined,
+          undefined,
+          this.deps.now(),
+        ) ?? {
           words: GITHUB_NOT_ASKED,
           stop: false,
         }
@@ -661,7 +669,7 @@ function refusedBy(
   remaining: string | undefined,
   reset?: string,
   retryAfter?: string,
-  nowMs: number = Date.now(),
+  nowMs: number,
 ): { readonly words: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean } | undefined {
   if (status === 404 || status === 410 || status === 451)
     return { words: 'This account cannot see that repository any more, so it was not copied.', stop: false };

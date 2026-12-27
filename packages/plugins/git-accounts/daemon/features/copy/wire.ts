@@ -49,7 +49,7 @@ export function repositoryAndCopyRoutes(
   keyService: ProjectKeyService,
   projects: { current(): ProjectsApi | undefined },
   gate: { audit(draft: AuditDraft): Promise<void> },
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = kernel.hostFacts.platform as NodeJS.Platform,
 ) {
   const service = new CopyService({
     accounts,

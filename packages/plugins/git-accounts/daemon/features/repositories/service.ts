@@ -146,6 +146,7 @@ export class RepositoryService {
     for (const login of logins.slice(0, SEARCH_ORGANISATIONS))
       if (fits([...asked, `org:${login}`])) asked.push(`org:${login}`);
     const query = asked.join(' ');
+    // read-scoped: none — builds a request for GitHub's public repository search; it shows no text of a person's
     const searchFor = (q: string): GitApiCall => ({
       method: 'GET',
       path: `/search/repositories?q=${encodeURIComponent(q)}&per_page=${PAGE}`,
