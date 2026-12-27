@@ -26,6 +26,8 @@ export class FakeHeldPipes implements HeldPipesApi {
   readonly #runs = new Map<FerretId, Run>();
   /** What `launch` answers instead of a start: `unsupported` or `no-erase` make the runner run the agent the old way. */
   refuse: 'unsupported' | 'no-erase' | undefined;
+  /** A write whose text matches this is refused (the writer says busy or gone): a row for an answer that was not given. */
+  failWriteMatching: RegExp | undefined;
   #generations = 0;
   /** How many agents were started in a holder (a launch that was refused is not one). */
   launched = 0;
@@ -94,6 +96,7 @@ export class FakeHeldPipes implements HeldPipesApi {
       closePipes() {},
       write: chunk => {
         if (detached) throw new Error('detached');
+        if (this.failWriteMatching?.test(chunk)) throw new Error('refused');
         run.child.write(chunk);
       },
       kill: signal => run.child.kill(signal),
