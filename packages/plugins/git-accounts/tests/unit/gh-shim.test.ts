@@ -223,7 +223,11 @@ describe('gh pr create names the ferret’s branch (the daemon runs in an empty 
   test('finds the repository above the folder', async () => {
     const run = cli(
       { exitCode: 0, stdout: '', stderr: '' },
-      { env: { PWD: '/work/app/src/deep' }, exists: [HEAD], texts: { [HEAD]: 'ref: refs/heads/main' } },
+      {
+        env: { PWD: '/work/app/src/main/java/com/acme/shop/apples/sorted/by/size' },
+        exists: [HEAD],
+        texts: { [HEAD]: 'ref: refs/heads/main' },
+      },
     );
     await run.verbs.gh(typed(create));
     expect(bodyOf(run).slice(-2)).toEqual(['--head', 'main']);

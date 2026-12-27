@@ -12,7 +12,7 @@ import { GitGhEndpoints } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { isOwnFile } from './adapters/own-file.ts';
 import { isRegularFile } from './adapters/regular-file.ts';
-import { withFileTexts } from './gh-text.ts';
+import { MAX_CLIMB, withFileTexts } from './gh-text.ts';
 
 const OK = 0;
 const FAILED = 1;
@@ -120,7 +120,7 @@ async function withHead(
   if (argv[0] !== 'pr' || argv[1] !== 'create' || NAMES_HEAD(argv)) return argv;
   if (files.exists === undefined || files.readText === undefined) return argv;
   let folder = cwd;
-  for (let up = 0; up < 8; up += 1) {
+  for (let up = 0; up < MAX_CLIMB; up += 1) {
     const dot = `${folder === '/' ? '' : folder}/.git`;
     if (await files.exists(`${dot}/HEAD`)) {
       const branch = await branchIn(`${dot}/HEAD`, files, ports);

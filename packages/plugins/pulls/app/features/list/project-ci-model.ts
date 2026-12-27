@@ -6,8 +6,10 @@ import {
   type CiState,
   type RepoFacts,
   type RepoRef,
+  mayStillSay,
   repoFacts,
   runMinutes,
+  runsCutAt,
   type WatchedPull,
   type WatchedRun,
   type WatchProjectView,
@@ -173,12 +175,16 @@ export function ciTab(view: WatchProjectView, scope: CiScope = {}): CiTab {
       groups.set(key, [...(groups.get(key) ?? []), run]);
     }
     const mine: CiCommitRow[] = [];
+    // The held runs are the newest 30: a commit whose runs reach the edge of a FULL list may have lost workflows, so a green for it is not said.
+    const cut = runsCutAt(watched);
     for (const [key, all] of groups) {
       const tries = newestTry(all);
       const worst = [...tries].sort(
         (a, b) => rank(a.ci) - rank(b.ci) || b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id,
       )[0];
       if (worst === undefined) continue;
+      const reachesEdge = cut !== undefined && tries.concat(all).some(each => each.startedAt <= cut);
+      if (reachesEdge && !mayStillSay(worst.ci)) continue;
       const going = tries.some(each => each.ci === 'running' || each.ci === 'queued');
       const updatedAt = tries.reduce((at, each) => (each.updatedAt > at ? each.updatedAt : at), '');
       const commit = watched.main?.commits.find(each => each.sha === worst.headSha);

@@ -36,7 +36,7 @@ export interface SeededFerret {
   readonly folder?: string;
 }
 
-interface RanFy {
+export interface RanFy {
   readonly code: number;
   readonly out: string;
   readonly err: string;

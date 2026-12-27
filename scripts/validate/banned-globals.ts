@@ -303,6 +303,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'git-accounts',
+      folder: 'cli/adapters/own-file.ts',
+      reason:
+        "fy at the ferret's terminal decides whether the file a ferret named for a pull request's text (`--body-file`) really lies in the checkout it stands in or in the temp folder: `stat` of `.git`, `realpath` of the file and of those two folders, and the home folder's name so a home that is a checkout does not count; it opens and writes nothing, and the CliContext has no stat, real path or temp folder",
+    },
+    {
+      pkg: 'git-accounts',
       folder: 'daemon/adapters/agent-processes.ts',
       reason:
         "the boot sweep reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it reads nothing but those two files and `stat`s the system ps candidates, and signals only a pid it matched and re-read (E6 security round; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path)",

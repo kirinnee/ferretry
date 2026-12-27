@@ -74,6 +74,24 @@ export interface RepoFacts {
   readonly runsUnread?: Unread;
 }
 
+/**
+ * WHERE THE HELD RUNS END. The runs are the newest 30 of ANY branch; when GitHub sent a full page the oldest commit in it may
+ * have lost some workflows over the edge, so a "passing" for it can be green from a cut list. This returns the start of the oldest
+ * run held when the list is cut (a full page), else `undefined` (the list is whole). BOTH places that say a word from the runs
+ * ask this: the older-commit word below (whole for a commit when its time is after the edge) and the CI tab (a commit group is
+ * whole when all its runs started after the edge). Failing, running and waiting may still be said of a cut commit; passing may not.
+ */
+export function runsCutAt(repo: Pick<WatchedRepo, 'runs' | 'runsFull'>): string | undefined {
+  if (repo.runsFull !== true) return undefined;
+  return (repo.runs ?? []).reduce<string | undefined>(
+    (oldest, run) => (oldest === undefined || run.startedAt < oldest ? run.startedAt : oldest),
+    undefined,
+  );
+}
+
+/** What a cut list may still say of a commit: a bad or going state is true however many workflows were lost; a green is not. */
+export const mayStillSay = (ci: CiState): boolean => ci === 'failing' || ci === 'running' || ci === 'queued';
+
 /** The CI word of main: the newest commit's; with none, the nearest older commit of the five that has a held run. */
 function mainCiOf(
   repo: WatchedRepo,
@@ -83,10 +101,19 @@ function mainCiOf(
   if (main.commits.length === 0) return { code: 'none' };
   const newest = main.commits[0]?.sha;
   if (main.ci !== 'none') return { code: main.ci, ...(newest === undefined ? {} : { sha: newest }) };
+  const cut = runsCutAt(repo);
   for (const [ago, commit] of main.commits.entries()) {
     if (ago === 0) continue;
     const runs = (repo.runs ?? []).filter(run => run.headSha === commit.sha);
-    if (runs.length > 0) return { code: worstCi(runs.map(run => run.ci)), commitsAgo: ago, sha: commit.sha };
+    // Whole for this commit: the list is not cut, or the oldest run held started before the commit itself.
+    const whole = cut === undefined || cut < commit.at;
+    if (runs.length > 0) {
+      const code = worstCi(runs.map(run => run.ci));
+      if (whole || mayStillSay(code)) return { code, commitsAgo: ago, sha: commit.sha };
+      return undefined;
+    }
+    // No run held for it and the list is cut here: it may have lost them all; nothing can be said (never "none", never green).
+    if (!whole) return undefined;
   }
   return { code: 'none', ...(newest === undefined ? {} : { sha: newest }) };
 }
