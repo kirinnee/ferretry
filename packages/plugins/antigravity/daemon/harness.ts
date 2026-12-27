@@ -131,7 +131,7 @@ export function antigravityHarness(
       mcpServers: [],
       resume: 'session/resume',
       permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
-      // This agent may outlive the daemon: the one harness that says so (held pipes, a run file). Its real try with Antigravity is still to be done.
+      // The only agent held so far. Another harness says it only after its own try with the real agent.
       runsOn: true,
       ...(choice === undefined ? {} : { config: choice }),
     };
