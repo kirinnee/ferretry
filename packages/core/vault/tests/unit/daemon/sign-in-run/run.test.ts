@@ -97,7 +97,7 @@ function build() {
   const typed: { values: readonly InputFieldValue[]; proceeded: boolean }[] = [];
   const shown: RunView[] = [];
   const settled: { end: RunSettle; final: boolean }[] = [];
-  const tab = { opened: 0, closed: 0, frozen: 0 };
+  const tab = { opened: 0, closed: 0, frozen: 0, last: 'frozen' as 'closed' | 'frozen' | 'open' };
   const yoursNotes: (string | undefined)[] = [];
   const kept: unknown[] = [];
   const run = new VaultSignInRun({
@@ -127,12 +127,15 @@ function build() {
     tab: {
       close: () => {
         tab.closed += 1;
+        tab.last = 'closed';
       },
       freeze: () => {
         tab.frozen += 1;
+        tab.last = 'frozen';
       },
       open: () => {
         tab.opened += 1;
+        tab.last = 'open';
       },
     },
     ways: {
@@ -315,7 +318,7 @@ describe('VaultSignInRun: nothing typed unless every fact holds (each is red wit
     should(t.holder.has('password')).equal(true);
     // Never closed over a secret that was not typed: the tab stays as it was (frozen), and is not opened to the ferret.
     should(t.tab.opened).equal(0);
-    should(t.tab.frozen).be.aboveOrEqual(1);
+    should(t.tab.last).equal('frozen');
   });
 
   it('should count an uncertain write as typed and never type that value again', async () => {

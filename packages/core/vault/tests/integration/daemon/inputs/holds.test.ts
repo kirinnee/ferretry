@@ -89,7 +89,7 @@ describe('InputHolds under one sign-in as one request, on the real service and t
       const w = signInWorld();
       const run = await open(w);
       for (const op of ['read', 'picture', 'script', 'stream'] as const)
-        should(w.holds.decide(PAGE, op, 'ferret')).equal('allow');
+        should(w.holds.decide(PAGE, op, 'ferret')).equal('allow', `before the first value: ${op}`);
       should(w.holds.decide(PAGE, 'type', 'ferret')).deepEqual({ refused: 'input_pending' });
 
       const pending = run.step(step('login'));
@@ -97,11 +97,11 @@ describe('InputHolds under one sign-in as one request, on the real service and t
       await press(w, FERRET, run, { username: NAME, password: SECRET });
       await pending;
       for (const op of ACTS) should(w.holds.decide(PAGE, op, 'ferret')).deepEqual({ refused: 'input_pending' });
-      should(w.holds.decide(PAGE, 'read', 'owner-viewer')).equal('allow');
-      should(w.holds.decide(PAGE, 'type', 'owner-input')).equal('allow');
+      should(w.holds.decide(PAGE, 'read', 'owner-viewer')).equal('allow', 'the owner viewer reads');
+      should(w.holds.decide(PAGE, 'type', 'owner-input')).equal('allow', 'the owner types');
 
       await end(w, run);
-      for (const op of ACTS) should(w.holds.decide(PAGE, op, 'ferret')).equal('allow');
+      for (const op of ACTS) should(w.holds.decide(PAGE, op, 'ferret')).equal('allow', `after the end: ${op}`);
     });
   }
 });
