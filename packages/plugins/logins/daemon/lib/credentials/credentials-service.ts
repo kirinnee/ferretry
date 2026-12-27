@@ -1072,10 +1072,14 @@ export class FleetCredentialsService {
     const email = emails.get(entry.id);
     const status = view.status;
     const harnesses = [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)];
+    const preset = environment?.presets.find(found => found.id === entry.credential.preset);
     const offered = offeredFor({
       harnesses,
-      catalog: environment?.presets.find(preset => preset.id === entry.credential.preset)?.catalog,
+      catalog: preset?.catalog,
       provider: entry.credential.provider,
+      ...(preset === undefined
+        ? {}
+        : { opencodeHalf: preset.opencode !== undefined || entry.credential.opencode !== undefined }),
     });
     return LoginViewSchema.parse({
       id: entry.id,
