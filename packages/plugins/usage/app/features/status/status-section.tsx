@@ -7,7 +7,7 @@
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
 import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
-import { ActionButton, readAgoWords, StatusLogins, StatusPlans, StatusTotal } from '@ferretry/app/ui';
+import { ActionButton, readAgoWords, StatusMakers } from '@ferretry/app/ui';
 import {
   checkTogetherKind,
   type LoginList,
@@ -128,25 +128,23 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
     );
   if (together.rows.length === 0) return <p className="m-0 text-meta text-muted">No logins yet. Add one in Logins.</p>;
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5" data-status="">
-      <StatusTotal
-        action={
-          checkIds === undefined || checkIds.length === 0 ? undefined : (
-            <ActionButton busyLabel="Checking…" onAction={check} variant="secondary">
-              Check now
-            </ActionButton>
-          )
-        }
-        readAgo={
-          together.total.oldestReadAt === undefined
-            ? undefined
-            : readAgoWords(together.total.oldestReadAt, Math.max(tick, now().getTime()))
-        }
-        said={said}
-        total={together.total}
-      />
-      <StatusPlans kinds={together.kinds} />
-      <StatusLogins rows={together.rows} signInTo={loginId => `${link}${signInsHash(daemonId, loginId)}`} />
-    </div>
+    <StatusMakers
+      action={
+        checkIds === undefined || checkIds.length === 0 ? undefined : (
+          <ActionButton busyLabel="Checking…" onAction={check} variant="secondary">
+            Check now
+          </ActionButton>
+        )
+      }
+      kinds={together.kinds}
+      readAgo={
+        together.total.oldestReadAt === undefined
+          ? undefined
+          : readAgoWords(together.total.oldestReadAt, Math.max(tick, now().getTime()))
+      }
+      rows={together.rows}
+      said={said}
+      signInTo={loginId => `${link}${signInsHash(daemonId, loginId)}`}
+    />
   );
 }
