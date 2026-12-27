@@ -63,8 +63,35 @@ function withoutArguments(step: string): string {
   return bare;
 }
 
-/** Whether a step names nothing of its own: no tag, class, id or attribute, only `*` and pseudo-classes. */
-const nameless = (step: string): boolean => withoutArguments(step).replace(/\*|:{1,2}[\w-]+(?:\(\))?/gu, '') === '';
+/** The arguments of every `:is(` / `:where(` of a step, each as its list of parts (`:is(.a, .b)` has the parts `.a` and `.b`). */
+function listsOf(step: string): string[][] {
+  const lists: string[][] = [];
+  for (const start of step.matchAll(/:(?:is|where)\(/gu)) {
+    let depth = 1;
+    let at = (start.index ?? 0) + start[0].length;
+    const from = at;
+    for (; at < step.length && depth > 0; at += 1) {
+      if (step[at] === '(' || step[at] === '[') depth += 1;
+      if (step[at] === ')' || step[at] === ']') depth -= 1;
+    }
+    lists.push(splitTop(step.slice(from, at - 1)).map(part => part.trim()));
+  }
+  return lists;
+}
+
+/**
+ * Whether a step names nothing of its own: no tag, class, id or attribute, only `*` and pseudo-classes. A `:is(…)` or `:where(…)` names something
+ * when EVERY part of its list ends in a step that names something (`:is([data-a], .b)` does; `:is(:not(.c))` does not). `:not(…)` names nothing.
+ */
+function nameless(step: string): boolean {
+  if (withoutArguments(step).replace(/\*|:{1,2}[\w-]+(?:\(\))?/gu, '') !== '') return false;
+  return !listsOf(step).some(parts =>
+    parts.every(part => {
+      const last = steps(part).at(-1);
+      return last !== undefined && !nameless(last);
+    }),
+  );
+}
 
 /** Whether a selector ends in "any element but …" (or `*`) after a step that carries a `:has(`. */
 export const hasThenAnyBut = (selector: string): boolean => {
@@ -97,7 +124,7 @@ const sheets = (): string[] =>
   );
 
 describe('a :has() on a parent, and a rule that ends in "any element but"', () => {
-  it('sees the two rules of the long chat, over several lines and in a list, and nothing else', () => {
+  it('sees the two rules of the long chat (over several lines, in a list) and a :is() of nothing but "not", and not a :is() that names its parts', () => {
     const css = [
       '.fy-places.fy-page-fill:has(> .fy-deck) > :not(.fy-deck),',
       '.fy-deck > :not(.fy-deck__stage) { margin: 0; }',
@@ -107,12 +134,15 @@ describe('a :has() on a parent, and a rule that ends in "any element but"', () =
       ':has(> .fy-voice-chips .fy-voice-chip) .fy-speaker__over { color: red; }',
       'label:has(:checked):where(:not([data-swatch] *)) { color: blue; }',
       '.fy-system-text[data-system-more] > * { flex: none; }',
+      '.fy-composer:has(.fy-voice-talk-group) :is([data-composer-interrupt], .fy-composer-slot) { display: none; }',
+      '.fy-a:has(.fy-b) > :is(:not(.fy-c)) { display: none; }',
       '.fy-places.fy-page-fill[data-asks-page] > :not(.fy-deck) { flex: none; }',
       '/* .a:has(.b) > :not(.c) { } */',
     ].join('\n');
     expect(findHasThenAnyBut(css)).toEqual([
       { line: 1, selector: '.fy-places.fy-page-fill:has(>.fy-deck)>:not(.fy-deck)' },
       { line: 3, selector: '.fy-system-text:has(>.fy-system-details)>:not(.fy-system-line)' },
+      { line: 10, selector: '.fy-a:has(.fy-b)>:is(:not(.fy-c))' },
     ]);
   });
 
