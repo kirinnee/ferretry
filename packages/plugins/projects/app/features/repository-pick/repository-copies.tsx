@@ -12,7 +12,8 @@ export interface RepositoryCopiesProps {
   readonly rows: readonly CopyRow[];
   /** The login of the account the copies use. */
   readonly login: string;
-  readonly onCancel: (id: number) => void;
+  /** Absent = no Cancel is offered (the daemon's cancel comes later). */
+  readonly onCancel?: (id: number) => void;
   readonly onRetry: (id: number) => void;
   /** Takes the account off the project; absent = the way is not offered. */
   readonly onTakeOff?: () => void;
@@ -43,7 +44,7 @@ export function RepositoryCopies({ rows, login, onCancel, onRetry, onTakeOff }: 
                   <span>{rowWords(row.state)}</span>
                 </span>
               </span>
-              {action === 'cancel' ? (
+              {action === 'cancel' && onCancel !== undefined ? (
                 <Button size="sm" onClick={() => onCancel(row.id)} data-repo-cancel={row.id}>
                   Cancel
                 </Button>

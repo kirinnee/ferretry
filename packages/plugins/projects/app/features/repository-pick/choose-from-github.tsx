@@ -3,11 +3,13 @@
  * queue is built on the daemon, the press clones each ticked repository by its address the way "Clone another repository" does (one
  * after the other, the daemon's own refusal quoted, what was cloned stays); the queue replaces this one function.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import { cloneRepo } from '../clone-repo/clone-repo-api.ts';
 import { useGitAccounts } from '../create-project/use-git-accounts.ts';
+import type { CopyRow } from './copies-model.ts';
+import { RepositoryCopies } from './repository-copies.tsx';
 import { type PickedRepository, RepositoryPicker } from './repository-picker.tsx';
 
 const NO_PROJECT_FACTS = { here: new Set<number>(), takenFolders: new Set<string>() } as const;
@@ -24,36 +26,64 @@ export function ChooseFromGithub({
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  // The address each ticked repository is cloned from, by GitHub id (Try again clones that one anew).
+  const addresses = useRef(new Map<number, string>());
+  const [copies, setCopies] = useState<{ readonly login: string; readonly rows: readonly CopyRow[] } | null>(null);
 
-  const add = async (picked: readonly PickedRepository[]): Promise<void> => {
-    setBusy(true);
-    setRefusal(null);
-    let cloned = 0;
+  const mark = (id: number, state: CopyRow['state']): void =>
+    setCopies(current =>
+      current === null
+        ? current
+        : { ...current, rows: current.rows.map(row => (row.id === id ? { ...row, state } : row)) },
+    );
+
+  // One after the other: each row goes next, copying, then here or failed (Try again starts that one anew).
+  const run = async (id: number): Promise<void> => {
+    const address = addresses.current.get(id);
+    if (address === undefined) return;
+    mark(id, { kind: 'copying' });
     try {
-      for (const one of picked) {
-        await cloneRepo(client, project.id, one.repository.address);
-        cloned += 1;
-      }
-      setOpen(false);
+      await cloneRepo(client, project.id, address);
+      mark(id, { kind: 'here', folder: project.path });
+      onCloned();
     } catch (cause) {
-      setRefusal(`${cloned} of ${picked.length} cloned. The daemon refused the next one: ${reasonOf(cause)}`);
-    } finally {
-      setBusy(false);
-      if (cloned > 0) onCloned();
+      mark(id, { kind: 'failed', reason: reasonOf(cause) });
     }
   };
 
+  const add = async (picked: readonly PickedRepository[]): Promise<void> => {
+    setBusy(true);
+    setOpen(false);
+    for (const one of picked) addresses.current.set(one.repository.id, one.repository.address);
+    setCopies({
+      login: picked[0]?.account.login ?? '',
+      rows: picked.map(one => ({
+        id: one.repository.id,
+        owner: one.repository.owner,
+        name: one.repository.name,
+        state: { kind: 'next' },
+      })),
+    });
+    for (const one of picked) await run(one.repository.id);
+    setBusy(false);
+  };
+
+  const copiesView =
+    copies === null ? null : <RepositoryCopies rows={copies.rows} login={copies.login} onRetry={id => void run(id)} />;
+
   if (!open)
     return (
-      <button
-        type="button"
-        className="kt-btn min-h-[44px] w-fit"
-        onClick={() => setOpen(true)}
-        data-project-choose-github=""
-      >
-        Choose from GitHub
-      </button>
+      <div className="grid gap-sm">
+        {copiesView}
+        <button
+          type="button"
+          className="kt-btn min-h-[44px] w-fit"
+          onClick={() => setOpen(true)}
+          data-project-choose-github=""
+        >
+          Choose from GitHub
+        </button>
+      </div>
     );
   return (
     <div className="grid gap-sm" data-project-choose-open="">
@@ -64,11 +94,6 @@ export function ChooseFromGithub({
         onAdd={picked => void add(picked)}
         onPasteLink={() => setOpen(false)}
       />
-      {refusal === null ? null : (
-        <p className="m-0 text-meta text-err" role="alert" data-project-choose-refused="">
-          {refusal}
-        </p>
-      )}
     </div>
   );
 }
