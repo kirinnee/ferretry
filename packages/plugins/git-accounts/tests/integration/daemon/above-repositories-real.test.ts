@@ -349,6 +349,31 @@ describe('a folder no linked project holds, above repositories linked to project
     expect((await ferret.push(app, 'config', 'person.own')).out).toBe('kept\n');
   });
 
+  test('with the settings file gone or broken nothing is pushed or fetched, and Git says so; written again, all is as before', async () => {
+    const { world, ferret } = await code();
+    const app = join(world.above, 'app');
+    const file = join(world.root, 'closed-pushes.gitconfig');
+    const text = readFileSync(file, 'utf8');
+    for (const [spoil, said] of [
+      [() => rmSync(file), "transport 'ssh' not allowed"],
+      [() => writeFileSync(file, 'broken ['), 'bad config line 1'],
+    ] as const) {
+      spoil();
+      for (const args of [
+        ['push', 'origin', 'HEAD:main'],
+        ['push', 'git@github.com:acme/web', 'HEAD:refs/heads/apples'],
+        ['fetch', 'origin'],
+      ]) {
+        const tried = await ferret.push(app, ...args);
+        expect([args[1], tried.ok, tried.said.includes(said)]).toEqual([args[1], false, true]);
+      }
+    }
+    expect(world.used()).toEqual([]);
+    expect(ferret.said).toContain('If Git says that a transport is not allowed');
+    writeFileSync(file, text);
+    expect((await ferret.push(app, 'push', 'git@github.com:acme/web', 'HEAD:refs/heads/apples')).ok).toBe(true);
+  });
+
   test('a linked repository it copies there itself is closed too, though it was not below at the start', async () => {
     const { world, ferret } = await code();
     git(join(world.above, 'far'), 'push', '-q', join(world.root, 'remotes', 'acme', 'far.git'), 'HEAD:refs/heads/main');
