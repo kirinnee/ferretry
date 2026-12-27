@@ -25,9 +25,10 @@
  * on it meanwhile, because a path that still carries the other sessions is alive.
  *
  * A SILENT PATH IS NOT KEPT. A browser says a channel is open the moment it is asked for, also over a path that died, and
- * needs half a minute to say so itself. So what the daemon always answers at once (a new channel, a ping) is noted when it
- * goes out: a session that ends while such a question is {@link WEBRTC_SILENT_AFTER_MS} old and nothing at all was heard on
- * the connection since takes the connection with it, and the next dial makes a new one.
+ * needs half a minute to say so itself. So a session that closes because its own deadline passed (a ping, or a session that
+ * never came; the deadline fits the line) takes the connection with it when nothing at all was heard on the connection
+ * since it asked, and the next dial makes a new one. A session that is merely left takes a connection with it only when it was the last one and what
+ * the daemon always answers at once is open for {@link WEBRTC_SILENT_AFTER_MS}: the others have their own pings.
  */
 
 import { HEARTBEAT_REQUEST } from '@ferretry/app';
@@ -40,6 +41,7 @@ import {
   WebRtcOfferAnswerSchema,
   WebRtcOfferRequestSchema,
 } from '../../contract/index.ts';
+import { NO_HEARTBEAT, NO_SESSION } from './keepalive-timing.ts';
 export interface RelayCarrierSocket {
   send(bytes: Uint8Array): void;
   sendText(text: string): void;
@@ -53,7 +55,7 @@ export interface RelayCarrierSocket {
 /** How long a channel on an already connected peer may take to open before the peer is presumed dead. */
 export const WEBRTC_CHANNEL_OPEN_DEADLINE_MS = 4_000;
 
-/** How long a question the daemon answers at once may stay open before a session that ends says the connection is dead: under the shortest wait for a pong (4 s). */
+/** How long a question the daemon answers at once may stay open before the last session that is left takes the connection with it. */
 export const WEBRTC_SILENT_AFTER_MS = 3_500;
 
 /** The code a channel that closed without its session's `closed` is reported with: it ended abnormally. */
@@ -127,10 +129,13 @@ const WEBRTC_CANCELLED_REASON = 'the WebRTC attempt was cancelled';
  * a handler attached after `open` resolves would never see it, and the session would wait out its
  * handshake deadline for a frame that already came.
  */
-function holdMessages(channel: WebRtcDataChannelLike): unknown[] {
+function holdMessages(channel: WebRtcDataChannelLike, path: Path): unknown[] {
   const held: unknown[] = [];
   channel.binaryType = 'arraybuffer';
-  channel.onmessage = event => held.push(event.data);
+  channel.onmessage = event => {
+    path.heard();
+    held.push(event.data);
+  };
   return held;
 }
 
@@ -174,10 +179,10 @@ class Path {
     this.#ends.add(end);
   }
 
-  /** A session is over on this side. */
-  left(end?: () => void): void {
+  /** A session is over; `unheard`: it waited a whole deadline of the line's own, and nothing was heard on the connection either. */
+  left(end?: () => void, unheard = false): void {
     if (end !== undefined) this.#ends.delete(end);
-    if (this.#question?.old === true) this.silent();
+    if (unheard || (this.#ends.size === 0 && this.#question?.old === true)) this.silent();
   }
 
   /** The connection is gone: so is every session still on it. */
@@ -203,6 +208,8 @@ function channelSocket(
 ): RelayCarrierSocket {
   let ended = false;
   let announced = false;
+  /** What the connection had heard when this session asked what it has no answer to yet: its first words, or a ping. */
+  let asked: number | undefined = held.length > 0 ? undefined : path.heardCount;
   const socket: RelayCarrierSocket = {
     onOpen: null,
     onText: null,
@@ -215,16 +222,19 @@ function channelSocket(
     },
     sendText: text => {
       if (ended) return;
-      if (text === HEARTBEAT_REQUEST) path.asked();
+      if (text === HEARTBEAT_REQUEST) {
+        path.asked();
+        asked ??= path.heardCount;
+      }
       channel.send(text);
     },
     // A data channel carries no close code. The session ends its side with a sealed record or a
     // `closed` it already sent, so closing the channel is all that is left to do.
-    close: () => {
+    close: (_code, reason) => {
       if (ended) return;
       ended = true;
       channel.close();
-      path.left(gone);
+      path.left(gone, (reason === NO_HEARTBEAT || reason === NO_SESSION) && asked === path.heardCount);
     },
   };
   const gone = (): void => {
@@ -248,6 +258,7 @@ function channelSocket(
   };
   channel.onmessage = event => {
     path.heard();
+    asked = undefined;
     if (announced) deliver(event.data);
     else held.push(event.data);
   };
@@ -291,8 +302,8 @@ export class WebRtcCarrier {
     const peer = this.#peer;
     if (peer !== undefined && peer.connectionState === 'connected') {
       const channel = peer.createDataChannel(WEBRTC_SESSION_CHANNEL_LABEL, { ordered: true });
-      const held = holdMessages(channel);
       const path = this.#path(peer);
+      const held = holdMessages(channel, path);
       const before = path.heardCount;
       path.asked();
       try {
@@ -435,7 +446,7 @@ export class WebRtcCarrier {
     const peer = this.deps.createPeer({ iceServers: this.deps.iceServers.map(urls => ({ urls })) });
     try {
       const first = peer.createDataChannel(WEBRTC_SESSION_CHANNEL_LABEL, { ordered: true });
-      const held = holdMessages(first);
+      const held = holdMessages(first, this.#path(peer));
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === 'failed' || peer.connectionState === 'closed') this.#drop(peer);
       };
