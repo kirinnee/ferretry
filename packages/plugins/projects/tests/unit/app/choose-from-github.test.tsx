@@ -238,6 +238,8 @@ describe('Choose from GitHub', () => {
         jobs: [
           {
             ...job('incomplete', 'The repository is in the folder, but not all files are.'),
+            owner: 'anna',
+            name: 'harbour',
             id: 'b',
             repositoryId: 1,
             account: 'github-1',
@@ -260,6 +262,7 @@ describe('Choose from GitHub', () => {
     );
     await settleUntil(() => mounted.container.querySelector('[data-repo-copy="1"]') !== null, 'the row', interact);
     expect(mounted.container.querySelectorAll('[data-repo-copy="1"]')).toHaveLength(1);
+    expect(mounted.container.querySelector('[data-repo-copy="1"]')?.textContent).toContain('anna/harbour');
     expect(mounted.container.textContent).toContain('The repository is in the folder, but not all files are.');
     expect(mounted.container.textContent).not.toContain('Not copied: The repository');
     expect(mounted.container.querySelector('[data-repo-try-again="1"]')).not.toBeNull();

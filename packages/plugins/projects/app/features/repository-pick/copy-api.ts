@@ -26,6 +26,9 @@ const JobSchema = z.looseObject({
   progress: z.number().int().min(0).max(100).optional(),
   /** When a used-up GitHub limit opens again: an instant, written for the person in their own zone. */
   until: z.string().optional(),
+  /** The repository's own owner and name (both or none, also on ended jobs): a page loaded again has no path yet and draws "owner/name". */
+  owner: z.string().optional(),
+  name: z.string().optional(),
 });
 const AnswerSchema = z.looseObject({ project: z.string().optional(), jobs: z.array(JobSchema), words: z.string() });
 export type CopyJob = z.infer<typeof JobSchema>;

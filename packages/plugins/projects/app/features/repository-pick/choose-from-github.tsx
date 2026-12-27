@@ -156,7 +156,10 @@ export function ChooseFromGithub({
       rows: jobs.map(job => ({
         id: job.repositoryId,
         owner: '',
-        name: job.path?.split('/').at(-1) ?? `repository ${job.repositoryId}`,
+        name:
+          job.owner !== undefined && job.name !== undefined
+            ? `${job.owner}/${job.name}`
+            : (job.path?.split('/').at(-1) ?? `repository ${job.repositoryId}`),
         state: rowStateOf(job),
       })),
     });
