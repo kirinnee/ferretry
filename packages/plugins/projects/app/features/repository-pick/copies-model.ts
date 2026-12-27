@@ -16,6 +16,8 @@ export type CopyState =
   | { readonly kind: 'cancelled' }
   /** The repository is there but files are missing (the daemon lists them): Try again. */
   | { readonly kind: 'missing'; readonly files: readonly string[] }
+  /** The daemon says the repository is in the folder but not all files are: its own words, Try again. */
+  | { readonly kind: 'incomplete'; readonly words: string }
   /** The repository is there and these files are not as in it (somebody's own file; nothing was replaced): no button. */
   | { readonly kind: 'different'; readonly files: readonly string[] };
 
@@ -49,6 +51,8 @@ export const rowWords = (state: CopyState): string => {
       return `Not copied: ${state.reason}`;
     case 'cancelled':
       return 'Not copied: you cancelled it';
+    case 'incomplete':
+      return state.words;
     case 'missing':
       return `The repository is here, but these files are missing: ${nameFiles(state.files)}.`;
     case 'different':
@@ -60,7 +64,7 @@ export const rowWords = (state: CopyState): string => {
 export const rowAction = (state: CopyState): 'cancel' | 'retry' | 'none' =>
   state.kind === 'copying' || state.kind === 'next'
     ? 'cancel'
-    : state.kind === 'failed' || state.kind === 'cancelled' || state.kind === 'missing'
+    : state.kind === 'failed' || state.kind === 'cancelled' || state.kind === 'missing' || state.kind === 'incomplete'
       ? 'retry'
       : 'none';
 

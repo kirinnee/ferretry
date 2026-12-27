@@ -47,6 +47,14 @@ import {
   searchRepositories,
 } from './repositories-api.ts';
 
+/** One account's ticks with the placement the person was shown for them. */
+export interface PressGroup {
+  readonly accountId: string;
+  readonly ids: readonly number[];
+  readonly alsoTicked: number;
+  readonly placement: Placed;
+}
+
 export interface PickedRepository {
   readonly account: GitAccountRow;
   readonly repository: PickableRepository;
@@ -72,7 +80,11 @@ export interface RepositoryPickerProps {
   /** Names the tick memory of this place (ids only, in the tab's session memory); absent = nothing is kept over a reload. */
   readonly memoryKey?: string;
   /** The press. */
-  readonly onAdd: (picked: readonly PickedRepository[]) => void;
+  /**
+   * The press. `groups` (when the daemon was asked) holds, for each account that has ticks, the ids, how many more are ticked at other
+   * accounts and THE PLACEMENT THAT WAS DRAWN: the copy sends exactly that one, never an answer asked after the press.
+   */
+  readonly onAdd: (picked: readonly PickedRepository[], groups?: readonly PressGroup[]) => void;
   /** A press is going on: the button is busy. */
   readonly busy?: boolean;
   /** "Paste a link": the caller opens the link field in place. Absent = the link is not offered. */
@@ -276,7 +288,8 @@ export function RepositoryPicker({
   const [ticks, setTicks] = useState<Ticks>(() => readMemory(memoryKey));
   const [gone, setGone] = useState(0);
   const [pressing, setPressing] = useState(false);
-  const [placed, setPlaced] = useState<{ readonly for: string; readonly answer: Placed } | undefined>(undefined);
+  // The placement drawn for each account that has ticks (and the current one), with the question it answers.
+  const [shown, setShown] = useState<Record<string, { readonly for: string; readonly answer: Placed }>>({});
   const [placementFailed, setPlacementFailed] = useState(false);
   const placementTurn = useRef(0);
   // Every repository seen, by id, with the account it came from: the ticks outlive the list on screen.
@@ -320,42 +333,50 @@ export function RepositoryPicker({
 
   useEffect(() => writeMemory(memoryKey, ticks), [memoryKey, ticks]);
 
-  // The ONE question before the press: asked for this account's ticked ids; asked again (after a short pause) when the ticks change.
+  // The ONE question before the press, for EACH account that has ticks (and the current one): asked again, after a short pause, when
+  // the ticks change. What is sent at the press is what was drawn here.
   const askKey = ask === undefined ? undefined : JSON.stringify(ask);
-  const tickedHere = useMemo(
-    () =>
-      [...ticks]
-        .filter(([, owner]) => owner === account?.id)
+  const questions = useMemo(() => {
+    const owners = new Set<string>([...ticks.values()]);
+    if (account !== undefined) owners.add(account.id);
+    return [...owners].sort().map(owner => {
+      const ids = [...ticks]
+        .filter(([, who]) => who === owner)
         .map(([id]) => id)
-        .sort((a, b) => a - b),
-    [ticks, account?.id],
-  );
-  const questionKey =
-    account === undefined
-      ? undefined
-      : `${account.id}:${askKey}:${tickedHere.join(',')}:${ticks.size - tickedHere.length}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the key names everything the question depends on.
+        .sort((x, y) => x - y);
+      const also = ticks.size - ids.length;
+      return { owner, ids, also, key: `${owner}:${askKey}:${ids.join(',')}:${also}` };
+    });
+  }, [ticks, account, askKey]);
+  const questionKey = questions.map(one => one.key).join('|');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key names everything the questions depend on.
   useEffect(() => {
-    if (ask === undefined || account === undefined || questionKey === undefined) return undefined;
+    if (ask === undefined || questions.length === 0) return undefined;
     placementTurn.current += 1;
     const mine = placementTurn.current;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const run = (): void => {
       if (!live) return;
-      void askPlacement(client, account.id, ask, tickedHere, ticks.size - tickedHere.length).then(
-        answer => {
+      void Promise.allSettled(questions.map(one => askPlacement(client, one.owner, ask, one.ids, one.also))).then(
+        results => {
           if (!live || mine !== placementTurn.current) return;
-          setPlaced({ for: questionKey, answer });
-          setPlacementFailed(false);
-        },
-        () => {
-          if (live && mine === placementTurn.current) setPlacementFailed(true);
+          const next: Record<string, { readonly for: string; readonly answer: Placed }> = {};
+          let failed = false;
+          results.forEach((result, index) => {
+            const one = questions[index];
+            if (one === undefined) return;
+            if (result.status === 'fulfilled') next[one.owner] = { for: one.key, answer: result.value };
+            else failed = true;
+          });
+          setShown(next);
+          setPlacementFailed(failed);
         },
       );
     };
-    if (wait === undefined) timer = setTimeout(run, tickedHere.length === 0 ? 0 : SEARCH_PAUSE_MS);
-    else void wait(tickedHere.length === 0 ? 0 : SEARCH_PAUSE_MS).then(run);
+    const pause = ticks.size === 0 ? 0 : SEARCH_PAUSE_MS;
+    if (wait === undefined) timer = setTimeout(run, pause);
+    else void wait(pause).then(run);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -414,7 +435,7 @@ export function RepositoryPicker({
     );
 
   // The daemon's facts (when asked) win over what the caller knew; the page works out no name or path itself.
-  const answerNow = placed?.answer;
+  const answerNow = account === undefined ? undefined : shown[account.id]?.answer;
   const effectiveContext: PickContext =
     answerNow === undefined
       ? context
@@ -431,7 +452,8 @@ export function RepositoryPicker({
           ),
           takenFolders: new Set([...context.takenFolders, ...answerNow.facts.taken]),
         };
-  const waitingForPlacement = ask !== undefined && !placementFailed && placed?.for !== questionKey;
+  const waitingForPlacement =
+    ask !== undefined && !placementFailed && questions.some(one => shown[one.owner]?.for !== one.key);
   const searching = plan.kind !== 'none';
   const base = list === undefined ? [] : list.repositories;
   const here =
@@ -473,7 +495,13 @@ export function RepositoryPicker({
     });
     setGone(ticks.size - picked.length);
     setPressing(false);
-    if (picked.length > 0) onAdd(picked);
+    const drawn: PressGroup[] = [];
+    for (const one of questions) {
+      const answer = shown[one.owner];
+      if (one.ids.length > 0 && answer?.for === one.key)
+        drawn.push({ accountId: one.owner, ids: one.ids, alsoTicked: one.also, placement: answer.answer });
+    }
+    if (picked.length > 0) onAdd(picked, ask !== undefined && drawn.length > 0 ? drawn : undefined);
   };
 
   return (

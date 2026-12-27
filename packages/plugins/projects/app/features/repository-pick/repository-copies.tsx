@@ -15,17 +15,33 @@ export interface RepositoryCopiesProps {
   /** Absent = no Cancel is offered (the daemon's cancel comes later). */
   readonly onCancel?: (id: number) => void;
   readonly onRetry: (id: number) => void;
+  /** The rows Try again may press (absent = all): a job whose account is not known gets none. */
+  readonly retryable?: ReadonlySet<number>;
+  /** "@x is still linked" is said only when the daemon says so (when the first question failed nothing was linked). Default: said. */
+  readonly stillLinked?: boolean;
   /** Takes the account off the project; absent = the way is not offered. */
   readonly onTakeOff?: () => void;
 }
 
-export function RepositoryCopies({ rows, login, onCancel, onRetry, onTakeOff }: RepositoryCopiesProps) {
+export function RepositoryCopies({
+  rows,
+  login,
+  onCancel,
+  onRetry,
+  retryable,
+  stillLinked = true,
+  onTakeOff,
+}: RepositoryCopiesProps) {
   return (
     <div className="grid gap-md" data-repo-copies="">
       <ul className="m-0 grid list-none divide-y divide-border-soft p-0" aria-label="Repositories being added">
         {rows.map(row => {
           const action = rowAction(row.state);
-          const bad = row.state.kind === 'failed' || row.state.kind === 'cancelled' || row.state.kind === 'missing';
+          const bad =
+            row.state.kind === 'failed' ||
+            row.state.kind === 'cancelled' ||
+            row.state.kind === 'missing' ||
+            row.state.kind === 'incomplete';
           return (
             <li
               key={row.id}
@@ -48,7 +64,7 @@ export function RepositoryCopies({ rows, login, onCancel, onRetry, onTakeOff }: 
                 <Button size="sm" onClick={() => onCancel(row.id)} data-repo-cancel={row.id}>
                   Cancel
                 </Button>
-              ) : action === 'retry' ? (
+              ) : action === 'retry' && (retryable === undefined || retryable.has(row.id)) ? (
                 <Button size="sm" onClick={() => onRetry(row.id)} data-repo-try-again={row.id}>
                   Try again
                 </Button>
@@ -58,20 +74,22 @@ export function RepositoryCopies({ rows, login, onCancel, onRetry, onTakeOff }: 
         })}
       </ul>
       {noneHere(rows) ? (
-        <p className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted" data-repo-still-linked="">
-          <Lock size={14} aria-hidden="true" />
-          <span>@{login} is still linked to this project.</span>
-          {onTakeOff === undefined ? null : (
-            <button
-              type="button"
-              className="m-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline"
-              onClick={onTakeOff}
-              data-repo-take-off=""
-            >
-              Take off
-            </button>
-          )}
-        </p>
+        stillLinked ? (
+          <p className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted" data-repo-still-linked="">
+            <Lock size={14} aria-hidden="true" />
+            <span>@{login} is still linked to this project.</span>
+            {onTakeOff === undefined ? null : (
+              <button
+                type="button"
+                className="m-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline"
+                onClick={onTakeOff}
+                data-repo-take-off=""
+              >
+                Take off
+              </button>
+            )}
+          </p>
+        ) : null
       ) : rows.some(row => row.state.kind === 'copying' || row.state.kind === 'next') ? (
         <p className="m-0 text-meta text-muted" data-repo-go-on="">
           You can go on. This runs by itself.

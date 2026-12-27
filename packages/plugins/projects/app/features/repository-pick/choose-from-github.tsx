@@ -2,11 +2,15 @@
  * "CHOOSE FROM GITHUB" under a project's repositories (More > Repositories) and on the empty project's question: the repository
  * picker, opened in place, and the copy it starts.
  *
- * The press is the DAEMON's copy: for each account that holds ticks the page asks the one placement question again (so the answer is
- * fresh and says how many are ticked at other accounts), then presses with that EXACT placement. When what was promised changed the
- * daemon answers 409 with the new placement: nothing was copied, the rows say where each will lie NOW, and Try again sends that new
- * promise (nothing is copied under a name that was not shown). Then the page asks the daemon for the jobs of the project until none
- * waits or runs; the jobs live there, so a page that comes back asks again.
+ * THE PRESS SENDS WHAT WAS SHOWN. The picker draws the placement question's answer for each account that has ticks; the press hands
+ * exactly those over (`groups`) and the copy sends them, so a name that changed in between answers 409 (`placement_changed`) with the
+ * new placement instead of being copied under a name nobody saw. After a 409 the rows of that account say where each will lie now,
+ * and Try again presses ALL of that account's rows with the new placement (one press for the group, never one row against a
+ * placement made for several).
+ *
+ * Then the page asks the daemon for the project's jobs until none waits or runs. A failed ASK is not a failed copy: the rows stay
+ * as they were, one quiet line says so, and the page asks again after a longer pause. The jobs live in the daemon; a page that
+ * comes back finds them again (`resume`), the newest job of each repository counts, and the daemon's own words about a half copy are shown.
  */
 import { useAppHook } from '@ferretry/app';
 import { useEffect, useRef, useState } from 'react';
@@ -14,16 +18,32 @@ import { isProjectsConnectAccount, type ProjectInfo, PROJECTS_CONNECT_ACCOUNT_HO
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import { useGitAccounts } from '../create-project/use-git-accounts.ts';
 import type { CopyRow } from './copies-model.ts';
-import { changedPlacement, type CopyJob, pressCopy, readCopyState, rowStateOf } from './copy-api.ts';
+import {
+  changedPlacement,
+  type CopyAnswer,
+  type CopyJob,
+  latestPerRepository,
+  pressCopy,
+  readCopyState,
+  rowStateOf,
+} from './copy-api.ts';
 import { askPlacement, type Placed } from './placement-api.ts';
 import { RepositoryCopies } from './repository-copies.tsx';
-import type { UnfinishedCopies } from './use-unfinished-copies.ts';
-import { type PickedRepository, RepositoryPicker } from './repository-picker.tsx';
+import { type PickedRepository, type PressGroup, RepositoryPicker } from './repository-picker.tsx';
+import { halfCopiedWords, type UnfinishedCopies } from './use-unfinished-copies.ts';
 
 const NO_PROJECT_FACTS = { here: new Set<number>(), takenFolders: new Set<string>() } as const;
-/** How often the page asks the daemon for the jobs while one waits or runs. */
+/** How often the page asks the daemon for the jobs while one waits or runs, and how long it waits after an ask that failed. */
 const POLL_MS = 1500;
+const LOST_MS = 5000;
 const STILL_GOING = new Set(['next', 'copying']);
+
+interface Shown {
+  readonly login: string;
+  readonly rows: readonly CopyRow[];
+  /** The daemon's own words of the last answer (a half copy it found, "still linked", ...). */
+  readonly words: string;
+}
 
 export function ChooseFromGithub({
   client,
@@ -55,73 +75,102 @@ export function ChooseFromGithub({
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [busy, setBusy] = useState(false);
-  const [copies, setCopies] = useState<{ readonly login: string; readonly rows: readonly CopyRow[] } | null>(null);
-  // What each ticked id belongs to (its account), and the new promise a 409 brought, for Try again.
-  const groups = useRef(new Map<number, { account: PickedRepository['account']; owner: string }>());
-  const promised = useRef(new Map<string, Placed>());
+  const [shown, setShown] = useState<Shown | null>(null);
+  const [lost, setLost] = useState(false);
+  // Whose job each row is (only what is known: the press's account, or what the daemon put on the job; never guessed).
+  const owners = useRef(new Map<number, { readonly accountId: string; readonly login: string }>());
+  // After a 409: the new promise of an account, with the ids it holds; Try again presses ALL of them with it.
+  const promised = useRef(
+    new Map<string, { readonly placement: Placed; readonly ids: readonly number[]; readonly also: number }>(),
+  );
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const mark = (id: number, state: CopyRow['state']): void =>
+    setShown(current =>
+      current === null
+        ? current
+        : { ...current, rows: current.rows.map(row => (row.id === id ? { ...row, state } : row)) },
+    );
+  const absorb = (answer: CopyAnswer): void => {
+    const jobs = latestPerRepository(answer.jobs);
+    for (const job of jobs) {
+      if (job.account !== undefined)
+        owners.current.set(job.repositoryId, { accountId: job.account, login: job.login ?? '' });
+      mark(job.repositoryId, rowStateOf(job));
+    }
+    setShown(current => (current === null ? current : { ...current, words: answer.words }));
+  };
+
+  /** Asks the daemon for the project's jobs until none waits or runs; a failed ask keeps the rows and asks again later. */
+  const follow = async (accountId: string, first: CopyAnswer): Promise<void> => {
+    let jobs: readonly CopyJob[] = latestPerRepository(first.jobs);
+    while (alive.current && jobs.some(job => STILL_GOING.has(job.state))) {
+      await wait(POLL_MS);
+      if (!alive.current) return;
+      try {
+        const answer = await readCopyState(client, accountId, project.id);
+        setLost(false);
+        absorb(answer);
+        jobs = latestPerRepository(answer.jobs);
+      } catch {
+        setLost(true);
+        await wait(LOST_MS);
+      }
+    }
+    if (alive.current) onCloned();
+  };
 
   const resumed = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: resumed once, when the daemon's answer arrives.
   useEffect(() => {
     if (resume === null || resume === undefined || resumed.current) return;
     resumed.current = true;
-    for (const job of resume.answer.jobs)
-      groups.current.set(job.repositoryId, {
-        account: { id: resume.accountId, login: '' } as PickedRepository['account'],
-        owner: '',
-      });
-    setCopies({
-      login: '',
-      rows: resume.answer.jobs.map(job => ({
+    const jobs = latestPerRepository(resume.answer.jobs);
+    for (const job of jobs)
+      if (job.account !== undefined)
+        owners.current.set(job.repositoryId, { accountId: job.account, login: job.login ?? '' });
+    setShown({
+      login: jobs.find(job => job.login !== undefined)?.login ?? '',
+      words: resume.answer.words,
+      rows: jobs.map(job => ({
         id: job.repositoryId,
         owner: '',
         name: job.path?.split('/').at(-1) ?? `repository ${job.repositoryId}`,
         state: rowStateOf(job),
       })),
     });
-    if (resume.answer.jobs.some(job => STILL_GOING.has(job.state))) void follow(resume.accountId, resume.answer);
+    if (jobs.some(job => STILL_GOING.has(job.state))) void follow(resume.accountId, resume.answer);
   }, [resume]);
-  const working = copies?.rows.some(row => row.state.kind !== 'here' && row.state.kind !== 'cancelled') ?? false;
+  const working = shown?.rows.some(row => row.state.kind !== 'here' && row.state.kind !== 'cancelled') ?? false;
   useEffect(() => {
     onWorking?.(working);
   }, [working, onWorking]);
 
-  const mark = (id: number, state: CopyRow['state']): void =>
-    setCopies(current =>
-      current === null
-        ? current
-        : { ...current, rows: current.rows.map(row => (row.id === id ? { ...row, state } : row)) },
-    );
-  const apply = (jobs: readonly CopyJob[]): void => {
-    for (const job of jobs) mark(job.repositoryId, rowStateOf(job));
-  };
-
-  /** Asks the daemon for the project's jobs until none waits or runs. */
-  const follow = async (accountId: string, first: { readonly jobs: readonly CopyJob[] }): Promise<void> => {
-    let answer = first;
-    while (answer.jobs.some(job => STILL_GOING.has(job.state))) {
-      await wait(POLL_MS);
-      answer = await readCopyState(client, accountId, project.id);
-      apply(answer.jobs);
-    }
-    onCloned();
-  };
-
-  /** One account's ticks: ask, press with the exact placement, then follow the jobs until none waits. */
-  const runGroup = async (accountId: string, ids: readonly number[], alsoTicked: number): Promise<void> => {
+  /** One account's ticks, pressed with a placement that was SHOWN (the picker's, or the new one a 409 brought). */
+  const runGroup = async (
+    accountId: string,
+    ids: readonly number[],
+    alsoTicked: number,
+    placement: Placed | undefined,
+  ): Promise<void> => {
     const target = { project: project.id };
     try {
-      const placement =
-        promised.current.get(accountId) ?? (await askPlacement(client, accountId, target, ids, alsoTicked));
-      promised.current.delete(accountId);
-      const answer = await pressCopy(client, accountId, target, ids, alsoTicked, placement);
-      apply(answer.jobs);
+      // Only a single retry that was never shown asks anew; the press itself always carries the drawn placement.
+      const sent = placement ?? (await askPlacement(client, accountId, target, ids, alsoTicked));
+      const answer = await pressCopy(client, accountId, target, ids, alsoTicked, sent);
+      absorb(answer);
       onCloned();
       await follow(accountId, answer);
     } catch (cause) {
       const now = changedPlacement(cause);
       if (now !== undefined) {
-        promised.current.set(accountId, now);
+        promised.current.set(accountId, { placement: now, ids, also: alsoTicked });
         for (const id of ids) {
           const row = now.rows.find(one => one.id === id);
           mark(id, {
@@ -133,13 +182,14 @@ export function ChooseFromGithub({
     }
   };
 
-  const add = async (picked: readonly PickedRepository[]): Promise<void> => {
+  const add = async (picked: readonly PickedRepository[], groups?: readonly PressGroup[]): Promise<void> => {
     setBusy(true);
     setOpen(false);
     for (const one of picked)
-      groups.current.set(one.repository.id, { account: one.account, owner: one.repository.owner });
-    setCopies({
+      owners.current.set(one.repository.id, { accountId: one.account.id, login: one.account.login });
+    setShown({
       login: picked[0]?.account.login ?? '',
+      words: '',
       rows: picked.map(one => ({
         id: one.repository.id,
         owner: one.repository.owner,
@@ -150,19 +200,52 @@ export function ChooseFromGithub({
     const byAccount = new Map<string, number[]>();
     for (const one of picked)
       byAccount.set(one.account.id, [...(byAccount.get(one.account.id) ?? []), one.repository.id]);
-    for (const [accountId, ids] of byAccount) await runGroup(accountId, ids, picked.length - ids.length);
+    for (const [accountId, ids] of byAccount) {
+      const drawn = groups?.find(group => group.accountId === accountId);
+      await runGroup(accountId, drawn?.ids ?? ids, drawn?.alsoTicked ?? picked.length - ids.length, drawn?.placement);
+    }
     setBusy(false);
   };
 
   const retry = (id: number): void => {
-    const known = groups.current.get(id);
-    if (known === undefined) return;
+    const owner = owners.current.get(id);
+    if (owner === undefined) return;
+    const group = promised.current.get(owner.accountId);
+    if (group?.ids.includes(id)) {
+      promised.current.delete(owner.accountId);
+      for (const one of group.ids) mark(one, { kind: 'next' });
+      void runGroup(owner.accountId, group.ids, group.also, group.placement);
+      return;
+    }
     mark(id, { kind: 'next' });
-    void runGroup(known.account.id, [id], 0);
+    void runGroup(owner.accountId, [id], 0, undefined);
   };
 
+  const retryable = new Set(shown?.rows.filter(row => owners.current.has(row.id)).map(row => row.id) ?? []);
   const copiesView =
-    copies === null ? null : <RepositoryCopies rows={copies.rows} login={copies.login} onRetry={retry} />;
+    shown === null ? null : (
+      <div className="grid gap-sm">
+        {halfCopiedWords(shown.words) ? (
+          <p className="m-0 text-meta text-warn" data-repo-copy-words="">
+            {shown.words}
+          </p>
+        ) : null}
+        {shown.rows.length === 0 ? null : (
+          <RepositoryCopies
+            rows={shown.rows}
+            login={shown.login}
+            onRetry={retry}
+            retryable={retryable}
+            stillLinked={/is still linked/u.test(shown.words)}
+          />
+        )}
+        {lost ? (
+          <p className="m-0 text-meta text-muted" role="status" data-repo-connection-lost="">
+            Connection lost. The copying goes on by itself.
+          </p>
+        ) : null}
+      </div>
+    );
 
   if (!open)
     return (
@@ -182,10 +265,10 @@ export function ChooseFromGithub({
     <div className="grid gap-sm" data-project-choose-open="">
       <OpenPicker
         client={client}
+        daemon={daemon}
         project={project}
         busy={busy}
-        onAdd={picked => void add(picked)}
-        daemon={daemon}
+        onAdd={(picked, groups) => void add(picked, groups)}
         wait={wait}
         onPasteLink={onPasteLink ?? (() => setOpen(false))}
       />
@@ -208,7 +291,7 @@ function OpenPicker({
   readonly wait: (ms: number) => Promise<void>;
   readonly project: ProjectInfo;
   readonly busy: boolean;
-  readonly onAdd: (picked: readonly PickedRepository[]) => void;
+  readonly onAdd: (picked: readonly PickedRepository[], groups?: readonly PressGroup[]) => void;
   readonly onPasteLink: () => void;
 }) {
   const accounts = useGitAccounts(client);

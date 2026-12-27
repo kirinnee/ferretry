@@ -14,6 +14,8 @@ export interface UnfinishedCopies {
 }
 
 const UNFINISHED = new Set(['next', 'copying', 'not-copied', 'incomplete']);
+/** After a restart there are no jobs, only the daemon's words about a part folder it found (named, never deleted). */
+export const halfCopiedWords = (words: string): boolean => /Half copied in|A part of the copy is left in/u.test(words);
 
 export function useUnfinishedCopies(client: ProjectsClient, projectId: string): UnfinishedCopies | null {
   const [found, setFound] = useState<UnfinishedCopies | null>(null);
@@ -24,7 +26,8 @@ export function useUnfinishedCopies(client: ProjectsClient, projectId: string): 
         const account = (await readGitAccounts(client, false))[0];
         if (account === undefined) return;
         const answer = await readCopyState(client, account.id, projectId);
-        if (live && answer.jobs.some(job => UNFINISHED.has(job.state))) setFound({ accountId: account.id, answer });
+        if (live && (answer.jobs.some(job => UNFINISHED.has(job.state)) || halfCopiedWords(answer.words)))
+          setFound({ accountId: account.id, answer });
       } catch {
         // Nothing to show: the picker and the repositories list stand as they are.
       }

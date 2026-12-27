@@ -158,7 +158,14 @@ describe('Choose from GitHub', () => {
         jobs: [
           { ...job('here'), id: 'a', repositoryId: 1, path: '/w/harbour' },
           { ...job('next', 'Next.'), id: 'b', repositoryId: 2, path: undefined },
-          { ...job('not-copied', 'The key was refused.'), id: 'c', repositoryId: 3, path: undefined },
+          {
+            ...job('not-copied', 'The key was refused.'),
+            id: 'c',
+            repositoryId: 3,
+            path: undefined,
+            account: 'github-1',
+            login: 'anna',
+          },
         ],
         words: 'x',
       },
@@ -179,6 +186,84 @@ describe('Choose from GitHub', () => {
     expect(mounted.container.querySelector('[data-repo-copy="2"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-repo-try-again="3"]')).not.toBeNull();
     expect(working.at(-1)).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('a failed ask of the jobs keeps the rows, says so once, and the copy goes on', async () => {
+    let asked = 0;
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [ACCOUNTS]: [],
+        [STATE]: () => {
+          asked += 1;
+          if (asked === 1) throw new Error('offline');
+          return { jobs: [{ ...job('here'), id: 'a', repositoryId: 1 }], words: 'x' };
+        },
+      },
+      calls,
+    );
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [{ ...job('copying', 'Copying.'), id: 'a', repositoryId: 1, account: 'github-1', login: 'anna' }],
+        words: 'x',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="here"]') !== null,
+      'here after the ask failed once',
+      interact,
+    );
+    expect(asked).toBeGreaterThanOrEqual(2);
+    await mounted.unmount();
+  });
+
+  it('shows the daemon words as they are for an incomplete copy, the newest job of one repository, and no "still linked" unless it says so', async () => {
+    const client = scripted({ [ACCOUNTS]: [], [STATE]: { jobs: [], words: 'x' } });
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [
+          { ...job('not-copied', 'old failure'), id: 'a', repositoryId: 1, account: 'github-1', login: 'anna' },
+          {
+            ...job('incomplete', 'The repository is in the folder, but not all files are.'),
+            id: 'b',
+            repositoryId: 1,
+            account: 'github-1',
+            login: 'anna',
+          },
+        ],
+        words: 'Half copied in /w/x. Try again starts new.',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-repo-copy="1"]') !== null, 'the row', interact);
+    expect(mounted.container.querySelectorAll('[data-repo-copy="1"]')).toHaveLength(1);
+    expect(mounted.container.textContent).toContain('The repository is in the folder, but not all files are.');
+    expect(mounted.container.textContent).not.toContain('Not copied: The repository');
+    expect(mounted.container.querySelector('[data-repo-try-again="1"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-repo-copy-words]')?.textContent).toContain('Half copied in /w/x.');
+    expect(mounted.container.querySelector('[data-repo-still-linked]')).toBeNull();
     await mounted.unmount();
   });
 });

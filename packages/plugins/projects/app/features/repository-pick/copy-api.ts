@@ -16,6 +16,9 @@ const JobSchema = z.looseObject({
   id: z.string(),
   repositoryId: z.number().int().positive(),
   project: z.string().optional(),
+  /** The account and its login the copy uses (the daemon puts them on every job; absent = not known, never guessed). */
+  account: z.string().optional(),
+  login: z.string().optional(),
   state: z.enum(['next', 'copying', 'here', 'not-copied', 'cancelled', 'incomplete']),
   path: z.string().optional(),
   words: z.string(),
@@ -36,6 +39,8 @@ export const rowStateOf = (job: CopyJob): CopyRow['state'] => {
       return { kind: 'here', folder: job.path ?? '' };
     case 'cancelled':
       return { kind: 'cancelled' };
+    case 'incomplete':
+      return { kind: 'incomplete', words: job.words };
     default:
       return { kind: 'failed', reason: job.words };
   }
@@ -73,4 +78,11 @@ export const changedPlacement = (cause: unknown): Placed | undefined => {
   if (body.code !== 'placement_changed') return undefined;
   const candidate = body.placement ?? body.extra?.placement;
   return candidate === undefined ? undefined : parsePlaced(candidate);
+};
+
+/** Ended jobs are kept for a while, so one repository may have two: the NEWEST of each id counts (the later one in the answer). */
+export const latestPerRepository = (jobs: readonly CopyJob[]): readonly CopyJob[] => {
+  const byId = new Map<number, CopyJob>();
+  for (const job of jobs) byId.set(job.repositoryId, job);
+  return [...byId.values()];
 };
