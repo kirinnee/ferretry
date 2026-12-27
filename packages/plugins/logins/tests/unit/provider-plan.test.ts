@@ -328,7 +328,9 @@ test('the real Logins port plans a login, refuses a sign-in and a cloud login, a
       (await api.list()).logins.map(login => [login.id, login.offeredFor]),
     );
     expect(offered.get('key')).toEqual(['claude-code']);
-    expect(offered.get('ds')).toBeUndefined();
+    // DeepSeek's preset has no opencode half, so OpenCode is not offered for it; every other agent it drives still is.
+    expect(offered.get('ds')).toEqual(expect.arrayContaining(['claude-code', 'codex', 'ferretry-free']));
+    expect(offered.get('ds')).not.toContain('opencode');
     expect(listed.get('key')).toEqual(expect.arrayContaining(['claude-code', 'ferretry-free', 'ferretry-strict']));
     await expect(kinds.endpoint.env('bedrock', 'ferretry-free')).rejects.toThrow('cannot be spent by ferretry-free');
     // Everything else is as it was: Claude Code on its own sign-in still starts.
