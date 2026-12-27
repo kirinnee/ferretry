@@ -193,6 +193,15 @@ describe('a narrow List row gives the tag and the small word their own places', 
   });
 });
 
+describe('a List group head sticks at the very top of the scrolling part', () => {
+  it('pays back the page top padding (sticky measures from the content edge), as the phone strip does, and pays back none inside a project page', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    expect(css).toMatch(/\.fy-board-list__head \{[^}]*top: calc\(var\(--fy-board-pad-top, 0px\) \* -1\);/u);
+    expect(css).toMatch(/\.fy-board \{[^}]*--fy-board-pad-top: var\(--gap-md\);\s*padding: var\(--fy-board-pad-top\)/u);
+    expect(css).toMatch(/\.fy-board\[data-pinned\] \{\s*--fy-board-pad-top: 0px;/u);
+  });
+});
+
 describe('a wide List row keeps every part in its own column', () => {
   it('places sign, link, tag, word, who and age in columns 1 to 6, so who and age stand at the right edge with or without a tag', async () => {
     const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
