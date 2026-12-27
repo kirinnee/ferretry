@@ -133,6 +133,35 @@ describe('no review can run here: what the owner is asked', () => {
     }
   });
 
+  it('should count his earlier yes to the same work after a step back, and ask anew for work that may be another', async () => {
+    const at = '2026-01-01T00:00:00.000Z';
+    const lead = { kind: 'ferret', ferret: 'lead', name: 'lead' };
+    const history = [
+      { seq: 1, at, actor: lead, type: 'created', laneId: 'new' },
+      { seq: 2, at, actor: lead, type: 'staged', from: 'built', to: 'work', reason: 'the wrong folder', lane: 'doing' },
+    ] as never;
+    const entry = 'no-review:F1:v1:one-runtime:aaaaaaaaaa';
+
+    const same = rig({ history });
+    same.world.items.set(entry, 'accepted');
+    should(await same.service.beforeRefusal(id)).be.true();
+    should(same.world.moves).deepEqual([
+      {
+        request: { stage: 'built', reason: 'the owner accepted the same work without a review before' },
+        requestId: `board.no-review.${entry}.2`,
+      },
+    ]);
+    should(same.world.raised).be.empty();
+
+    // Something lies in the folder uncommitted: nobody can say that it is the same work.
+    const more = rig({ history });
+    more.world.items.set(entry, 'accepted');
+    more.world.here = none('one-runtime', { ...committed(SHA), uncommitted: ['src/new.ts'] } as never);
+    await more.service.beforeRefusal(id);
+    should(more.world.moves).be.empty();
+    should(more.world.raised.map(each => each.entry)).deepEqual([`${entry}:2`]);
+  });
+
   it('should ask nobody for a tiny, clear task: it goes straight on, and the gate learns the reason', async () => {
     for (const why of ['one-runtime', 'no-git', 'empty-part'] as const) {
       const { world, service } = rig({
