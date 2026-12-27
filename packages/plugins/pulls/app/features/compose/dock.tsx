@@ -1,5 +1,5 @@
 import { composerQuoteTarget, type DaemonFerretScope, requestSidePanel } from '@ferretry/app';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { PendingComment } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
@@ -12,7 +12,7 @@ import { FerretComposer } from './ferret-composer.tsx';
 import { ferretMessage } from './ferret-message.ts';
 import type { PendingEntry } from './pending.ts';
 import { type DiffRange, quoteOf, whereText, withQuote } from './quote.ts';
-import { type Draft, keepWords, keptWordsOf } from './kept-words.ts';
+import { clearSent, type Draft, keepWords, keptWordsOf, markFailed, markSending, subscribeKept } from './kept-words.ts';
 import { ReviewSheet } from './review-sheet.tsx';
 import { mintRequestId } from './use-post.ts';
 
@@ -73,6 +73,23 @@ export function ComposeDock({
   useEffect(() => {
     if (keepKey !== undefined) keepWords(keepKey, { draft, pending });
   }, [keepKey, draft, pending]);
+  // What the store says of a send that is on its way or was refused, also one made before this page was opened.
+  const store = useSyncExternalStore(
+    subscribeKept,
+    () => (keepKey === undefined ? undefined : keptWordsOf(keepKey)),
+    () => undefined,
+  );
+  const sendHooks = (part: 'comment' | 'review') =>
+    keepKey === undefined
+      ? {}
+      : {
+          onSending: () => markSending(keepKey, part),
+          onFailed: (message: string) => markFailed(keepKey, part, message),
+        };
+  const sentHeld = (part: 'comment' | 'review'): string | undefined =>
+    store?.sending.includes(part) === true
+      ? 'Sending… it is on its way to GitHub, so it cannot be sent again yet.'
+      : undefined;
   const [reviewOpen, setReviewOpen] = useState(false);
   const [ferretDraft, setFerretDraft] = useState<
     { readonly text: string; readonly kept: Range | undefined } | undefined
@@ -293,16 +310,24 @@ export function ComposeDock({
         </p>
       )}
       {chatNoteNode !== null && (foot === undefined || foot === null ? chatNoteNode : createPortal(chatNoteNode, foot))}
+      {store?.failure === undefined ? null : (
+        <p className="m-0 text-meta text-warn" data-send-failed={store.failure.part} role="status">
+          The last send did not go, and your words are still here: {store.failure.message}
+        </p>
+      )}
       {notice !== undefined && (
         <p className="m-0 text-meta text-warn" data-compose-notice="" role="status">
           {notice}
         </p>
       )}
       <ReviewSheet
+        held={sentHeld('review')}
+        {...sendHooks('review')}
         headSha={headSha}
         onClose={() => setReviewOpen(false)}
         open={reviewOpen}
         onSubmitted={() => {
+          if (keepKey !== undefined) clearSent(keepKey, 'review');
           setPending([]);
           setReviewOpen(false);
           setDone('Review sent.');
@@ -321,6 +346,10 @@ export function ComposeDock({
       {draft !== undefined && payload !== undefined && (
         <div className="sticky bottom-0 z-10 bg-bg pt-xs" data-compose-dock={draft.kind}>
           <Composer
+            {...sendHooks('comment')}
+            onPosted={() => {
+              if (keepKey !== undefined) clearSent(keepKey, 'comment');
+            }}
             onAddToReview={
               draft.kind === 'line' && !stale
                 ? text => {
@@ -336,7 +365,7 @@ export function ComposeDock({
                 : undefined
             }
             autoFocus
-            blocked={stale ? STALE_LINES_SENTENCE : undefined}
+            blocked={stale ? STALE_LINES_SENTENCE : sentHeld('comment')}
             closeLabel={draft.text.trim() === '' ? 'Close' : 'Discard'}
             onChange={text => setDraft(current => (current === undefined ? current : { ...current, text }))}
             onClose={() => setDraft(undefined)}

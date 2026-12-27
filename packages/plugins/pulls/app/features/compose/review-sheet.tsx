@@ -38,7 +38,15 @@ export function ReviewSheet({
   onClose,
   headSha,
   onSubmitted,
+  onSending,
+  onFailed,
+  held,
 }: {
+  /** The send starts / was refused: the dock keeps the words by this (kept-words.ts). */
+  readonly onSending?: (() => void) | undefined;
+  readonly onFailed?: ((message: string) => void) | undefined;
+  /** A review of this PR is on its way (sent before the page was left): no second Send, and it says so. */
+  readonly held?: string | undefined;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly headSha: string;
@@ -65,6 +73,8 @@ export function ReviewSheet({
     onChanged: changed,
     onThreadsChanged: reloadThreads,
     onAccountChanged: recheckPoster,
+    ...(onSending === undefined ? {} : { onSending }),
+    ...(onFailed === undefined ? {} : { onFailed }),
     onPosted: () => {
       setBody('');
       setEvent('COMMENT');
@@ -80,6 +90,7 @@ export function ReviewSheet({
     login !== undefined &&
     login !== null &&
     !busy &&
+    held === undefined &&
     !over &&
     stale.length === 0 &&
     (verdict === 'APPROVE' || hasWords);
@@ -100,6 +111,11 @@ export function ReviewSheet({
     >
       <section className="grid gap-sm p-panel font-ui" data-review-sheet="">
         <h2 className="m-0 text-ui font-semibold text-fg">Review this pull request</h2>
+        {held === undefined ? null : (
+          <p className="m-0 text-meta text-warn" data-review-held="" role="status">
+            {held}
+          </p>
+        )}
 
         <fieldset className="m-0 grid gap-xs border-0 p-0">
           <legend className="sr-only">Your verdict</legend>
