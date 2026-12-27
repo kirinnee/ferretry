@@ -62,7 +62,7 @@ export interface ToolsInstallDeps {
     download(): Promise<{ readonly path: string; readonly installer: NixInstaller } | undefined>;
     /** The downloaded installer is taken away when the root run is over. */
     cleanup(): Promise<void>;
-    /** Switches `$FY_HOME/nix/now` to this pin's profile (a new link beside it, then a plain rename); false when it could not. */
+    /** Switches `~/.local/share/ferretry/nix/now` to this pin's profile (a new link beside it, then a plain rename); false when it could not. */
     switchLink(): Promise<'moved' | 'lost' | 'failed'>;
     /** Links the fonts of the profile into the person's own fonts folder, through `now`. */
     fontsLink(): Promise<void>;
@@ -73,7 +73,7 @@ export interface ToolsInstallDeps {
     /** Our own folders are there or can be made the safe way (the person's, 700, no link): asked right before the press. */
     folderOk?(): Promise<boolean>;
     /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
-    fyHome(): Promise<string | undefined>;
+    dataHome(): Promise<string | undefined>;
   };
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
@@ -250,9 +250,9 @@ export class ToolsInstaller {
       if (carried.length === 0) {
         // Nothing Nix carries is missing: no Nix at all.
       } else if (nixGear === undefined || look === undefined) nixState = { state: 'left-out', why: NO_WAY };
-      else if ((await nixGear.fyHome().catch(() => undefined)) === undefined)
+      else if ((await nixGear.dataHome().catch(() => undefined)) === undefined)
         nixState = { state: 'left-out', why: HOME_ELSEWHERE };
-      else if (!isPlainPath((await nixGear.fyHome().catch(() => undefined)) ?? ''))
+      else if (!isPlainPath((await nixGear.dataHome().catch(() => undefined)) ?? ''))
         nixState = { state: 'left-out', why: ODD_HOME };
       else if (nixGear.folderOk !== undefined && !(await nixGear.folderOk().catch(() => false)))
         nixState = { state: 'left-out', why: LEFT_OUT.folder };
@@ -273,7 +273,7 @@ export class ToolsInstaller {
     const halfByHand = look?.half !== undefined && !look.half.began;
     const carried = useNix ? nixIdsOf(missing) : [];
     // Nix there, but this home cannot use it: what Nix carries is never pressed and never goes to apt/dnf; only the Nix line by hand.
-    const homeFound = await nixGear?.fyHome().catch(() => undefined);
+    const homeFound = await nixGear?.dataHome().catch(() => undefined);
     const homeUsable = homeFound !== undefined && isPlainPath(homeFound);
     const byHandNix: readonly ToolId[] =
       look?.there === true && !useNix && (nixGear === undefined || !homeUsable || nixState?.state === 'left-out')
@@ -461,7 +461,7 @@ export class ToolsInstaller {
     ids: readonly ToolId[],
     manager: ToolsView['manager'],
   ): Promise<void> {
-    const home = await gear.fyHome();
+    const home = await gear.dataHome();
     const script = home === undefined ? undefined : personScriptFor(home, ids);
     if (script === undefined) return;
     const outcome = await this.step(job, manager, ids, '/bin/sh', ['-c', script], undefined, ids, true);

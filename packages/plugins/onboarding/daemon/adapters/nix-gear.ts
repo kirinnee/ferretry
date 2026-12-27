@@ -1,6 +1,6 @@
 /**
  * THE NIX WAY OVER THE KERNEL'S PORTS: what this computer says about Nix (a fixed look; nothing of ours runs as root), the installer
- * downloaded AS THE PERSON, the link `$FY_HOME/nix/now` switched by a new link and a rename, the fonts link and our own note.
+ * downloaded AS THE PERSON, the link `~/.local/share/ferretry/nix/now` switched by a new link and a rename, the fonts link and our own note.
  * Every act is a fixed text with the paths as ARGUMENTS; nothing of a request reaches here.
  */
 import type { FetchPort, PathsPort, SpawnPort, StatePort } from '@ferretry/kernel/contract';
@@ -92,7 +92,7 @@ export function nixGear(deps: NixGearDeps) {
    * (`stateHomeHolding` names the configured home for a path inside it). Anything else, or a throw: `undefined`, and the Nix way is not
    * offered (a second Ferretry on a computer must never write into the folder of another). A kernel fact for a home elsewhere comes later.
    */
-  const fyHome = async (): Promise<string | undefined> => {
+  const dataHome = async (): Promise<string | undefined> => {
     const standard = `${deps.home()}/.ferretry`;
     try {
       return (await deps.paths.stateHomeHolding(standard)) === standard
@@ -103,7 +103,7 @@ export function nixGear(deps: NixGearDeps) {
     }
   };
   const base = async (): Promise<string | undefined> => {
-    const home = await fyHome();
+    const home = await dataHome();
     return home === undefined ? undefined : `${home}/nix`;
   };
   /** The installer of THIS computer's system, and where its file goes. */
@@ -174,7 +174,7 @@ export function nixGear(deps: NixGearDeps) {
     },
     /** Where the installer file goes and which installer it is (for the text "What runs" shows); `undefined` where there is none. */
     target,
-    fyHome,
+    dataHome,
     /** The downloaded installer is taken away when the root run is over. */
     cleanup: async (): Promise<void> => {
       const where = await target();

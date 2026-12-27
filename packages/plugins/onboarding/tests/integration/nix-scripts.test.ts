@@ -214,29 +214,73 @@ describe('our own folders are made by the person, never through a link (real sh)
   });
 });
 
-describe('a group that can write above our folders (real sh)', () => {
-  const mkAt = (mode: number, groupName?: string) => {
-    const home = mkdtempSync(join(tmpdir(), 'nixgrp-'));
+describe('the safe-folder question (real sh, stand-ins for id, getent and find)', () => {
+  // The group name of a folder made in the temp area is the test machine's own; the stand-in id says the person is named like it.
+  const run = (opts: {
+    mode?: number;
+    members?: string;
+    brokenFind?: boolean;
+    person?: string;
+    ownFolderMode?: number;
+    noLocal?: boolean;
+    umask?: string;
+  }) => {
+    const home = mkdtempSync(join(tmpdir(), 'nixsafe-'));
+    const group = Bun.spawnSync(['stat', '-c', '%G', home]).stdout.toString().trim();
+    const fake = join(home, 'fakebin');
+    mkdirSync(fake);
+    const script = (name: string, body: string) => {
+      writeFileSync(join(fake, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(fake, name), 0o755);
+    };
+    script('id', `case "$1" in -gn) echo '${group}';; -un) echo '${opts.person ?? group}';; esac`);
+    script('getent', `echo '${group}:x:1000:${opts.members ?? ''}'`);
+    if (opts.brokenFind === true) script('find', 'exit 1');
     const share = join(home, '.local/share');
-    mkdirSync(share, { recursive: true });
-    chmodSync(share, mode);
+    if (opts.noLocal !== true) {
+      mkdirSync(share, { recursive: true });
+      chmodSync(share, opts.mode ?? 0o755);
+    }
     const base = join(share, 'ferretry');
-    const got = Bun.spawnSync(['sh', '-c', `${GUARDED_MKDIR}\nmk '${base}' '${base}/nix'`], {
-      env: { PATH: '/usr/bin:/bin', HOME: home },
-    });
-    return { code: got.exitCode, groupName };
+    if (opts.ownFolderMode !== undefined) {
+      mkdirSync(base, { recursive: true });
+      chmodSync(base, opts.ownFolderMode);
+    }
+    const got = Bun.spawnSync(
+      ['sh', '-c', `umask ${opts.umask ?? '022'}\n${GUARDED_MKDIR}\nmk '${base}' '${base}/nix'`],
+      {
+        env: { PATH: `${fake}:/usr/bin:/bin`, HOME: home },
+      },
+    );
+    return {
+      code: got.exitCode,
+      made: existsSync(join(base, 'nix')),
+      mode: existsSync(join(base, 'nix')) ? statSync(join(base, 'nix')).mode & 0o777 : 0,
+    };
   };
-  test('775 with the person’s own group (Ubuntu’s normal): made', () => {
-    // the temp folder takes the person's primary group; the test machine's person has a group of their own name or not:
-    // the rule is only "own group named like the person", so on a machine without that the same text refuses: both are the rule
-    const id = Bun.spawnSync(['sh', '-c', 'echo "$(id -gn) $(id -un)"']).stdout.toString().trim().split(' ');
-    const ownGroup = id[0] === id[1];
-    expect(mkAt(0o775).code).toBe(ownGroup ? 0 : 4);
+
+  test('755 above: made, mode 700', () => {
+    expect(run({})).toMatchObject({ code: 0, made: true, mode: 0o700 });
   });
-  test('777: refused', () => {
-    expect(mkAt(0o777).code).toBe(4);
+  test('775 above with the person’s own group (Ubuntu’s normal, nobody else in it): made', () => {
+    expect(run({ mode: 0o775 }).code).toBe(0);
   });
-  test('755: made', () => {
-    expect(mkAt(0o755).code).toBe(0);
+  test('775 above, the group is not named like the person: refused', () => {
+    expect(run({ mode: 0o775, person: 'somebody-else' }).code).toBe(4);
+  });
+  test('775 above, own group with a second member: refused', () => {
+    expect(run({ mode: 0o775, members: 'bob' }).code).toBe(4);
+  });
+  test('777 above: refused', () => {
+    expect(run({ mode: 0o777 }).code).toBe(4);
+  });
+  test('our own folder is there already at 777: refused, the same answer', () => {
+    expect(run({ ownFolderMode: 0o777 }).code).toBe(4);
+  });
+  test('a find that fails (stand-in): refused, "could not look" is no', () => {
+    expect(run({ brokenFind: true }).code).toBe(4);
+  });
+  test('no ~/.local at all with umask 002: made (private) and used', () => {
+    expect(run({ noLocal: true, umask: '002' })).toMatchObject({ code: 0, made: true });
   });
 });

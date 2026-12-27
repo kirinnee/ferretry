@@ -88,7 +88,7 @@ const NIX_BIN = '/nix/var/nix/profiles/default/bin';
 export const NIX_SEARCH_PATH = `$HOME/.nix-profile/bin:${NIX_BIN}:/run/current-system/sw/bin`;
 
 /** The profile of this pin: a link a `nix profile install --profile` makes; `now` will name it. */
-export const profileOf = (fyHome: string): string => `${fyHome}/nix/${pinFolder()}/profile`;
+export const profileOf = (dataHome: string): string => `${dataHome}/nix/${pinFolder()}/profile`;
 
 /** What each carried tool must answer before the link is switched. */
 const ANSWERS: Readonly<Record<string, string>> = {
@@ -121,7 +121,7 @@ export function nixLinesOf(id: ToolId): readonly string[] | undefined {
  * answered (the daemon then switches the link). A program already there is never added a second time (the daemon leaves it out).
  */
 export function personScriptFor(
-  fyHome: string,
+  dataHome: string,
   ids: readonly ToolId[],
   limitSeconds: number = NIX_PROGRAM_LIMIT_SECONDS,
 ): string | undefined {
@@ -129,7 +129,7 @@ export function personScriptFor(
   if (wanted.length === 0) return undefined;
   const first = wanted.filter(id => id === 'tmux');
   const rest = wanted.filter(id => id !== 'tmux');
-  const profile = profileOf(fyHome);
+  const profile = profileOf(dataHome);
   const lines = [
     'exec </dev/null',
     "trap '' PIPE",
@@ -138,7 +138,7 @@ export function personScriptFor(
     `export LC_ALL=C PATH="${NIX_SEARCH_PATH}:/usr/bin:/bin"`,
     `P=${quoted(profile)}`,
     GUARDED_MKDIR,
-    `mk ${quoted(fyHome)} ${quoted(`${fyHome}/nix`)} ${quoted(`${fyHome}/nix/${pinFolder()}`)} || { echo '@@nix left-out folder'; echo '@@end'; exit 0; }`,
+    `mk ${quoted(dataHome)} ${quoted(`${dataHome}/nix`)} ${quoted(`${dataHome}/nix/${pinFolder()}`)} || { echo '@@nix left-out folder'; echo '@@end'; exit 0; }`,
     // A limit around each program (the whole group of the call ends with it). No `timeout` program (a Mac): no limit here, said in the doc.
     'TO=; command -v timeout >/dev/null 2>&1 && TO=timeout; TIMEDOUT=0; GIVEUP=0',
     `lim() { if [ -n "$TO" ]; then timeout -k 10 ${Math.max(1, Math.floor(limitSeconds))} "$@"; else "$@"; fi; }`,
@@ -163,14 +163,19 @@ export const NIX_LEFT_OUT_WORDS = ['there', 'nixos', 'systemd', 'sha', 'installe
  * THE GUARDED FOLDERS of our own (`~/.local/share/ferretry/nix`): each is made by the PERSON with mode 700, and one that is a link, not a folder or not
  * ours means Nix is not usable here (never a repair, never a follow into somebody else's place). `mk` takes the folders from the outside in.
  */
-export const GUARDED_MKDIR =
-  // The place ABOVE the first folder may be a link (settings kept in one folder), but where it REALLY leads (after every link) must be the
-  // person's own and not writable by others (the world; a user-private group, as Ubuntu makes, is fine). Looked at every time the text runs, so right before the press as well.
-  'mk() { p=$(dirname "$1"); mkdir -p "$p" 2>/dev/null; r=$(cd -P "$p" 2>/dev/null && pwd -P) || return 4; [ -O "$r" ] || return 4; ' +
-  '[ -z "$(find "$r" -maxdepth 0 -perm /002 2>/dev/null)" ] || return 4; ' +
-  // A group that can write is fine only when it is the person's OWN group (Ubuntu gives each person one, and folders come out 775).
-  'if [ -n "$(find "$r" -maxdepth 0 -perm /020 2>/dev/null)" ]; then g=$(id -gn); [ "$g" = "$(id -un)" ] && [ -z "$(find "$r" -maxdepth 0 ! -group "$g" 2>/dev/null)" ] || return 4; fi; ' +
-  'for d in "$@"; do if [ -L "$d" ] || { [ -e "$d" ] && { [ ! -d "$d" ] || [ ! -O "$d" ]; }; }; then return 4; fi; [ -d "$d" ] || mkdir -m 700 "$d" || return 4; done; }';
+export const GUARDED_MKDIR = [
+  // safe FOLDER: yes ONLY when everything is so, and "could not look" is NO (every find must end well; both finds know -perm -MODE):
+  // a folder of the person's, not writable for others, not writable for the group, except the person's OWN group (the first group, named like
+  // the person, with nobody else in it: Ubuntu makes one per person and folders come out 775). Never a chmod.
+  'safe() { f="$1"; [ -d "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || return 1; o=$(find "$f" -maxdepth 0 -perm -002) || return 1; [ -z "$o" ] || return 1; ',
+  'w=$(find "$f" -maxdepth 0 -perm -020) || return 1; [ -z "$w" ] && return 0; ',
+  'g=$(id -gn) || return 1; u=$(id -un) || return 1; [ "$g" = "$u" ] || return 1; x=$(find "$f" -maxdepth 0 ! -group "$g") || return 1; [ -z "$x" ] || return 1; ',
+  'm=$(getent group "$g") || return 1; m=${m##*:}; [ -z "$m" ] || [ "$m" = "$u" ]; }; ',
+  // mk FOLDER...: the place above the first folder is made private if missing (umask 077) and may be a link, but where it REALLY leads must be safe;
+  // each own folder must not be a link, and one that is there already must be safe too; a missing one is made 700. Right before every press.
+  'mk() { p=$(dirname "$1"); (umask 077; mkdir -p "$p") 2>/dev/null; r=$(cd -P "$p" 2>/dev/null && pwd -P) || return 4; safe "$r" || return 4; ',
+  'for d in "$@"; do [ -L "$d" ] && return 4; if [ -e "$d" ]; then safe "$d" || return 4; else mkdir -m 700 "$d" || return 4; fi; done; }',
+].join('');
 
 export type NixLeftOutWord = (typeof NIX_LEFT_OUT_WORDS)[number];
 

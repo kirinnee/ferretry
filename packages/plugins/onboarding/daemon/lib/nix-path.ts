@@ -6,8 +6,8 @@
 
 /** The folders in the order they are tried. */
 /** Ferretry's own folder comes only when this daemon's home is known (`undefined`: no folder of ours is looked in). */
-export const nixBinDirs = (fyHome: string | undefined, home: string): readonly string[] => [
-  ...(fyHome === undefined ? [] : [`${fyHome}/nix/now/bin`]),
+export const nixBinDirs = (dataHome: string | undefined, home: string): readonly string[] => [
+  ...(dataHome === undefined ? [] : [`${dataHome}/nix/now/bin`]),
   `${home}/.nix-profile/bin`,
   '/nix/var/nix/profiles/default/bin',
   '/run/current-system/sw/bin',

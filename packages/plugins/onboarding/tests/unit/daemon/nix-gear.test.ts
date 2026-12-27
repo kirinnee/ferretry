@@ -49,9 +49,9 @@ describe('where the Nix profile lives', () => {
     });
 
   test('outside the Ferretry home (it is swapped when a person goes back), only for the default home', async () => {
-    const root = await gearAt('/home/sam/.ferretry').fyHome();
+    const root = await gearAt('/home/sam/.ferretry').dataHome();
     expect(root).toBe('/home/sam/.local/share/ferretry');
     expect(root?.startsWith('/home/sam/.ferretry')).toBe(false);
-    expect(await gearAt('/home/sam/other').fyHome()).toBeUndefined();
+    expect(await gearAt('/home/sam/other').dataHome()).toBeUndefined();
   });
 });
