@@ -54,7 +54,7 @@ const refusalWords: Readonly<Record<'refused' | 'not_folder' | 'outside' | 'priv
 };
 
 /** The remote `https://github.com/<owner>/<name>` of a project row, as owner and name; anything else is not GitHub's. */
-export function githubPair(remote: string | undefined): { readonly owner: string; readonly name: string } | undefined {
+function githubPair(remote: string | undefined): { readonly owner: string; readonly name: string } | undefined {
   if (remote === undefined) return undefined;
   const match = /^https:\/\/github\.com\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})$/u.exec(remote);
   return match?.[1] === undefined || match[2] === undefined ? undefined : { owner: match[1], name: match[2] };

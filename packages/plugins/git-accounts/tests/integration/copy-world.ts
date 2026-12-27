@@ -16,7 +16,7 @@ import { isAtOrUnder } from '../../../projects/daemon/features/folders/fence.ts'
 import { folderPolicy } from '../../../projects/daemon/features/folders/policy.ts';
 import { CopyDisk, type CopyRun } from '../../daemon/features/copy/disk.ts';
 
-export const ADDRESS = 'git@github.com:octo-fake/home-manager.git';
+const ADDRESS = 'git@github.com:octo-fake/home-manager.git';
 
 export const execute = async (program: string, args: readonly string[], cwd?: string, env?: Record<string, string>) => {
   const child = Bun.spawn([program, ...args], { cwd, env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
@@ -29,7 +29,7 @@ export const execute = async (program: string, args: readonly string[], cwd?: st
 };
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
 
-export interface Call {
+interface Call {
   readonly program: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>> | undefined;

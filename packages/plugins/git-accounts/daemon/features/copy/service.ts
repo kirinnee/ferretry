@@ -35,7 +35,7 @@ import { copyEnvironment } from './environment.ts';
 import { PART_PREFIX, type PlacementDeps, PlacementRefused, placementOf, readNames } from './placement.ts';
 
 /** Ended jobs stay readable this long, so a page that left and came back sees how each ended; a running one is never dropped. */
-export const COPY_KEEP_MS = 10 * 60 * 1000;
+const COPY_KEEP_MS = 10 * 60 * 1000;
 const NAMED_FOLDER = /^\.fy-copy-[0-9a-f-]{36}$/u;
 
 export interface CopyDeps extends Pick<PlacementDeps, 'keyPresent' | 'loginOf' | 'freeKb' | 'platform'> {
@@ -499,7 +499,7 @@ const summary = (jobs: readonly Job[]): string => {
 };
 
 /** What the person was promised, compared (see `GitCopyRequestSchema`): the rest may move without a new press. */
-export function changed(shown: GitPlacement, now: GitPlacement): boolean {
+function changed(shown: GitPlacement, now: GitPlacement): boolean {
   if (shown.base !== now.base || shown.mode !== now.mode || shown.rows.length !== now.rows.length) return true;
   const rowsDiffer = shown.rows.some((row, index) => {
     const next = now.rows[index];

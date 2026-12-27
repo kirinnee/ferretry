@@ -323,6 +323,7 @@ describe('git-accounts manifest', () => {
       'setMode',
       'spawn',
       'which',
+      'writePins',
     ]);
     // `fy gh-doctor` reads these NAMES from a pane to warn about them; no value is ever printed, and no `FY_*` is among them.
     expect(manifest.permissions?.cliEnvReads).toEqual([
