@@ -416,6 +416,120 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
     expect(world.calls).toHaveLength(1);
   });
 
+  describe('a ferret in the folder above its repositories', () => {
+    const row = (path: string, extra: object = {}) => ({
+      path,
+      remote: `https://github.com/acme/${path}`,
+      provider: 'github',
+      ...extra,
+    });
+    const above = async (repos: object[], more: readonly object[] = []) => {
+      const world = await boot({
+        projects: [linked('/w', { repos }), ...more],
+        ferretFolders: { mine: '/w' },
+        standing: () => ferretStanding('mine' as never),
+      });
+      const ran = async (argv: string[], cwd: string) => {
+        const before = world.calls.length;
+        const { refused } = (await world.gh(argv, cwd)).json<{ refused?: string }>();
+        return (
+          refused ??
+          world.calls
+            .slice(before)
+            .map(call => call.args.join(' '))
+            .join('; ')
+        );
+      };
+      return { world, ran };
+    };
+
+    test('one repository is taken by itself: from above, from a plain folder beside it, and inside it', async () => {
+      const { world, ran } = await above([row('app')]);
+      try {
+        for (const cwd of ['/w', '/w/notes', '/w/app', '/w/app/src'])
+          expect(await ran(['pr', 'list'], cwd)).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('several are named in the refusal; inside one, or with -R, it goes', async () => {
+      const { world, ran } = await above([row('app'), row('api')]);
+      try {
+        const said = await ran(['pr', 'list'], '/w');
+        expect(said).toContain('acme/app as @octo-fake, acme/api as @octo-fake');
+        expect(said).toContain('-R OWNER/NAME');
+        expect(await ran(['pr', 'list'], '/w/api')).toBe('pr list -R acme/api');
+        expect(await ran(['pr', 'list', '-R', 'acme/app'], '/w')).toBe('pr list -R acme/app');
+        expect(await ran(['pr', 'comment', '1', '-R', 'acme/other', '--body', 'x'], '/w')).toContain('not a repo of');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a list cut short: said from above, and inside a listed repository it goes', async () => {
+      const { world, ran } = await above([row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] })]);
+      try {
+        expect(await ran(['pr', 'list'], '/w')).toContain('cut short. Listed are: acme/app as @octo-fake');
+        expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('ten are named, the rest are counted', async () => {
+      const { world, ran } = await above(Array.from({ length: 12 }, (_, at) => row(`r${String(at)}`)));
+      try {
+        const said = await ran(['pr', 'list'], '/w');
+        expect(said).toContain('acme/r9 as @octo-fake, and 2 more. Go into one');
+        expect(said).not.toContain('acme/r10');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a repository that joined the project after the start is known at the next call', async () => {
+      const repos = [row('app')];
+      const { world, ran } = await above(repos);
+      try {
+        expect(await ran(['pr', 'list'], '/w')).toBe('pr list -R acme/app');
+        repos.push(row('api'));
+        expect(await ran(['pr', 'list'], '/w')).toContain('acme/api');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('two accounts below: nothing is guessed from above, and inside a repository its own account is used', async () => {
+      const { world, ran } = await above([row('app'), row('api', { account: 'github-gone' })]);
+      try {
+        const said = await ran(['pr', 'list'], '/w');
+        expect(said).toContain('acme/app as @octo-fake, acme/api with no account');
+        expect(said).not.toContain('-R OWNER/NAME');
+        expect(await ran(['pr', 'list', '-R', 'acme/app'], '/w')).toContain('do not all use the same');
+        expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+        expect(await ran(['pr', 'list'], '/w/api')).toContain('no account here');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('the repository of another project below stays closed, with one account or two', async () => {
+      const inner = { ...linked('/w/inner'), id: '00000000-0000-4000-8000-000000000002', name: 'inner' };
+      for (const repos of [[row('app')], [row('app'), row('api', { account: 'github-gone' })]]) {
+        const { world, ran } = await above(
+          [...repos, row('inner')],
+          [{ ...inner, git: { commonDirectory: '/w/inner/.git' } }],
+        );
+        try {
+          expect(await ran(['pr', 'list'], '/w/inner')).toContain('only for the folder this ferret works in');
+        } finally {
+          await world.host.stop();
+        }
+      }
+    });
+  });
+
   test('a remote that is not a github.com repository is not used', async () => {
     const { root } = projectFolder();
     const world = await boot({
