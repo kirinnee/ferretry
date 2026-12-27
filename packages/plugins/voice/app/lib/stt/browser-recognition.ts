@@ -457,7 +457,8 @@ export class BrowserRecognitionSession implements BrowserRecognitionSessionLike 
   start(): void {
     this.#unwatchHidden = this.#provider.watchHidden(() => {
       if (this.#state !== 'active' && this.#state !== 'finishing') return;
-      if (this.#state === 'active' && this.#options.onHidden !== undefined) return this.#options.onHidden();
+      // A host that finishes a hidden take leaves one that is already finishing alone: its own Stop limit ends it, and its words are kept.
+      if (this.#options.onHidden !== undefined) return this.#state === 'active' ? this.#options.onHidden() : undefined;
       this.cancel();
       this.#options.onAbort();
     });
