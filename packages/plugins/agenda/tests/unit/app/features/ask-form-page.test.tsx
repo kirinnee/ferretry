@@ -12,8 +12,10 @@ import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { FERRET, openWithBox } from '../../../support/app/item-box.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

@@ -12,8 +12,10 @@ import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

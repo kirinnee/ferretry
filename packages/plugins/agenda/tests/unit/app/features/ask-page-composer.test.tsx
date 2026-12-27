@@ -16,8 +16,10 @@ import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, page, row, tabsPage } from '../../../support/app/ask-world.ts';
 import { waitFor } from '../../../support/app/learning-dom.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 interface Box {
   draft: string;

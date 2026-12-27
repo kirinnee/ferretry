@@ -22,8 +22,10 @@ import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
 import type { Tick } from '../../../../app/lib/item-page.ts';
 import { click, mountShell, Shell, spin, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
