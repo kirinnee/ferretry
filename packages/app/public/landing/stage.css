@@ -975,9 +975,8 @@ html {
 .hero .herd::before {
   background: none;
 }
-/* the ground ends the part: no flat strip under the hills */
+/* the ground ends the part: no flat strip under the hills (the part is as tall as the window, see the top of this file) */
 .part {
-  min-height: 0;
   padding-bottom: clamp(40px, 6vh, 72px);
 }
 .part::after {
