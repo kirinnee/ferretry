@@ -128,7 +128,7 @@ far above a server's text. The runtime wrapper composes it per ferret at exec ti
 called `fy`:
 
 ```text
-Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Your own helper tools are off here: a tool-not-available answer is final, so start a sub-ferret instead; do small things yourself. Pick models by the Routing line.
+Pack mode: hand self-contained parts of your task to sub-ferrets. Your helper tools are off: start a sub-ferret; do small things yourself. No page tool? Use browser_open and browser_read. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
@@ -148,7 +148,7 @@ double quote becomes a single one, and a backslash or control character is delet
 only when `FY_PACK=1`, and deletes any quote, backslash or control character again first, so a value nobody
 checked cannot break either harness's quoting.
 
-Built-in helpers are **off while Pack mode is on** (owner, 2026-12-26: "just disable sub-agents all together when pack mode is enabled"): `FY_PACK=1`, set at every launch, is the one switch, and each harness's launch reads it. **Claude Code**: its `--disallowed-tools` flag is ONE list, `AskUserQuestion` always plus `Task`, `Agent` and `Workflow` (the helper tools: `Task` is the name in 2.1.353, `Agent` the newer one) — measured on 2.1.353, the tool list then has no helper tool and keeps `WebFetch` and `WebSearch`; a person's own `--disallowed-tools` adds to it, never replaced. **Codex**: `-c features.multi_agent=false` and `-c features.multi_agent_v2=false` (an unknown key is accepted, so a release without them still starts). **Other agents**: see the table below. A running ferret hears it at its next launch (it shows "outdated" like any launch setting), never by force. Pack off = exactly as before.
+Built-in helpers are **off while Pack mode is on** (owner, 2026-12-26: "just disable sub-agents all together when pack mode is enabled"): `FY_PACK=1`, set at every launch, is the one switch, and each harness's launch reads it. **Claude Code**: its `--disallowed-tools` flag is ONE list, `AskUserQuestion` always plus `Task`, `Agent` and `Workflow` (the helper tools: `Task` is the name in 2.1.353, `Agent` the newer one) — measured on 2.1.353, the tool list then has no helper tool and keeps `WebFetch` and `WebSearch`; a person's own `--disallowed-tools` adds to it, never replaced. **Codex**: `-c features.multi_agent=false` and `-c features.multi_agent_v2=false` — MEASURED on codex-cli 0.170.0 only (an unknown `-c features.<name>` key is accepted without an error there, so a release without the names still starts); **NOT tried on 0.174.0**, the release Ferretry installs on a new computer (`CODEX_VERSION`). **Other agents**: see the table below. A running ferret hears it at its next launch (it shows "outdated" like any launch setting), never by force. Pack off = exactly as before. **Page reading:** a chat that has no `WebFetch` of its own (Claude Code can hand it to a built-in `web-fetch` helper, which refusing helpers removes) uses Ferretry's browser pages, `browser_open` then `browser_read`; shown working on example.com in such a chat. What the program does with `WebFetch` when the helper tool is refused in such a chat is **not known** (not tried: it needs a paid run). A skill with `context: fork` under the refusal: **not known**.
 
 **Size.** Every Ferretry instruction together is at most about 8 KB (≈ 2,000 tokens) with every section on
 and the longest routing prompt:
@@ -161,7 +161,7 @@ and the longest routing prompt:
 | Board (opt-in; `fy task`, tasks)         | 757        | 189      | every agent runtime         |
 | Agenda (`fy agenda`, with answer shapes) | 1,289      | 322      | `FY_AGENDA=1`               |
 | Hypermedia                               | 1,320      | 330      | `FY_HYPERMEDIA=1`           |
-| Pack mode                                | 1,038      | 260      | `FY_PACK=1`                 |
+| Pack mode                                | 1,052      | 263      | `FY_PACK=1`                 |
 | Its routing line                         | ≤ 1,210    | ≤ 303    | `FY_PACK=1`                 |
 | Lessons                                  | 238        | 60       | `FY_LEARNING_PASSIVE=1`     |
 | The tools server's MCP instructions      | 112        | 28       | always — one line, no rules |
