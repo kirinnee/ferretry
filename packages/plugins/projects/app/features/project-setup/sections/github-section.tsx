@@ -23,6 +23,7 @@ import {
   chosenAccount,
   hasGithubRepos,
   isChange,
+  keyNoticeLine,
   NO_ACCOUNT_LINE,
   NO_GITHUB_LINE,
   pushLine,
@@ -168,6 +169,8 @@ export interface GithubSectionProps {
   /** Git accounts' connect card, when this machine has it. */
   readonly connectAccount: ProjectsConnectAccount | undefined;
   readonly wait?: Pick<StepWaitProps, 'now' | 'tickMs' | 'gate'>;
+  /** Said before the press: linking adds a key to the account. `create` (New project) adds that skipping adds none; `settings` has no "skip". */
+  readonly keyNotice?: 'create' | 'settings';
 }
 
 const optionOf = (account: GitAccountRow): ChoiceListOption => ({
@@ -185,21 +188,16 @@ const optionOf = (account: GitAccountRow): ChoiceListOption => ({
   ),
 });
 
-export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
+export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice }: GithubSectionProps) {
   const { chosen, link, saved, projectKey } = setup;
   const [more, setMore] = useState(false);
   const list = accounts.accounts;
 
-  if (setup.nothingToDo)
-    return (
-      <p className="m-0 text-ui text-muted" data-github="none">
-        {NO_GITHUB_LINE}
-      </p>
-    );
-
   const connectCard = (onConnected: (accountId: string) => void) => (
     <ConnectCard provided={connectAccount} connected={list?.length ?? 0} onConnected={onConnected} />
   );
+  // Always offered, even when the list cannot be read (the passkey is wanted first, or the read failed): connecting is its own act.
+  const unreadable = list === null && (accounts.stepUp || accounts.error !== null);
   const connected = (accountId: string): void => {
     accounts.reload();
     setup.choose(accountId);
@@ -208,6 +206,11 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
 
   return (
     <div className="grid min-w-0 gap-md" data-github={list === null ? 'reading' : list.length === 0 ? 'empty' : 'pick'}>
+      {setup.nothingToDo && (
+        <p className="m-0 text-ui text-muted" data-github-no-repos="">
+          {NO_GITHUB_LINE}
+        </p>
+      )}
       {accounts.stepUp ? (
         <div data-create-accounts-step-up="">
           <ConfirmToSee
@@ -226,6 +229,11 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
             <StepWait active label="Reading connected accounts…" {...wait} />
           </div>
         )
+      )}
+      {unreadable && (
+        <div className="grid gap-xs" data-github-connect="">
+          {connectCard(connected)}
+        </div>
       )}
       {list !== null && list.length === 0 && (
         <div className="grid gap-xs" data-github-connect="">
@@ -253,6 +261,11 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
             </div>
           )}
         </div>
+      )}
+      {keyNotice !== undefined && chosen !== undefined && setup.changed && link.phase !== 'done' && (
+        <p className="m-0 text-meta text-muted" data-github-key-notice="">
+          {keyNoticeLine(chosen.login, keyNotice === 'create')}
+        </p>
       )}
       {saved !== undefined && (
         <p className="m-0 text-ui text-fg" data-github-saved={saved.login}>
