@@ -94,9 +94,10 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   speech). Nothing is ever raised again: a normal process cannot. A row reads every thread back from `/proc/<pid>/task/*/stat`
   (`tests/integration/daemon/voice-host-priority.test.ts`). **Why +10 for the whole host was wrong** (measured 2026-12-27, `tests/realworld/voice-breaks`, a
   real stream, real Chrome, the fast engine on 4 processors, 4 busy ferrets): with the ferrets in their slices (docs/ferret-limits.md: fleet slice 50
-  against the daemon's 100) nice +10 is harmless, but where they are NOT (limits off, no user manager, a bare `fy start` whose `systemd-run` fails,
+  against the daemon's 100) the host at +10 and at 0 showed no difference we could measure (3 runs each: first sound 1.1 to 2.6 s and 1.1 to 1.2 s, gaps 0, 2 and 9
+  at +10, 0, 2 and 0 at 0; the one run with 9 gaps, 1.4 s in all, did not come back), but where they are NOT (limits off, no user manager, a bare `fy start` whose `systemd-run` fails,
   macOS) a host at +10 against ferret threads at 0 gets about one part in nine of a core beside each busy thread: the reply made 5 seconds of work for
-  one second of speech and nothing reached the phone in 300 s. **macOS keeps what it had** (the host lowers itself to +10 at its start): a priority
+  one second of speech and nothing reached the phone in 240 s (3 runs of 3); with the host level with the ferrets (nice 0) the same computer made 0.82 s of work per second of speech, first sound 2.0 s and gaps of 44 to 89 ms (3 runs of 3). **macOS keeps what it had** (the host lowers itself to +10 at its start): a priority
   belongs to the process there, one lane cannot be lowered alone, and its own cure waits for a real Mac run. The voice slice
   `<product>_voice.slice` at weight 200 stays unbuilt: placing the host in it needs `systemd-run` (a kernel `SpawnOptions.slice` or the Terminals
   cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for component-map P-3**
