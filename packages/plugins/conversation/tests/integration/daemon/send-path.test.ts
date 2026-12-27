@@ -1701,7 +1701,7 @@ describe('ask.delivery:ferret answers an agenda ask through this same send path'
         ferret: string,
         message: string,
         sendId: string,
-        options?: { mayStart: boolean; answeredAt?: string },
+        options?: { mayStart: boolean; answeredAt?: string; from?: string },
       ): Promise<void>;
       composer(ferret: string): Promise<string>;
       receipt(ferret: string, sendId: string): Promise<{ state: string; reason?: string }>;
@@ -1716,6 +1716,20 @@ describe('ask.delivery:ferret answers an agenda ask through this same send path'
 
     expect(ferrets.typed).toEqual(['yes, go']);
     expect(await hook.composer('f1')).toBe('empty');
+    await host.stop();
+  });
+
+  test('words handed on from a ferret go as that ferret’s message, once: the ledger names it, and never the owner', async () => {
+    const { host, ferrets, built, row } = await conversation(f => f.add({ id: F2, state: 'idle' }));
+    const hook = delivery(built);
+
+    await hook.send('f1', long(600), 'handed-on-1', { mayStart: false, from: F2 });
+    await hook.send('f1', long(600), 'handed-on-1', { mayStart: false, from: F2 });
+
+    expect(ferrets.typed).toHaveLength(1);
+    expect(ferrets.authors).toHaveLength(1);
+    expect(ferrets.authors[0]).toMatchObject({ kind: 'ferret' });
+    expect(await row('handed-on-1')).toMatchObject({ senderKind: 'agent', from: F2 });
     await host.stop();
   });
 
