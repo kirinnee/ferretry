@@ -61,4 +61,25 @@ describe('RepoOrderSection', () => {
     const client = scripted({ [SET]: { order: ['o/a'] } });
     expect(await saveRepoOrder(client, ID, ['o/A'])).toEqual(['o/a']);
   });
+
+  it('with 120 repositories sends only the first 100, gives the rows past 100 no arrows and says why', async () => {
+    const calls: Call[] = [];
+    const all = Array.from({ length: 120 }, (_, n) => `o/r${String(n).padStart(3, '0')}`);
+    const swapped = [all[1] as string, all[0] as string, ...all.slice(2)];
+    const client = scripted({ [SET]: { order: swapped } }, calls);
+    const mounted = await mount(
+      <RepoOrderSection client={client} projectId={ID} order={all} onSaved={() => undefined} />,
+    );
+    const down = [...mounted.container.querySelectorAll<HTMLButtonElement>('[data-repo-order-down]')];
+    const up = [...mounted.container.querySelectorAll<HTMLButtonElement>('[data-repo-order-up]')];
+    expect(down[99]?.disabled).toBe(true);
+    expect(up[100]?.disabled).toBe(true);
+    expect(down[100]?.disabled).toBe(true);
+    expect(find(mounted, '[data-repo-order-past-limit]').textContent).toContain('at most 100');
+    await press(must(up[1], 'row 2 up'));
+    await settleUntil(() => calls.length === 1, 'the save', interact);
+    expect((must(calls[0], 'the call').body as { order: string[] }).order).toHaveLength(100);
+    expect(rows(mounted)).toHaveLength(120);
+    await mounted.unmount();
+  });
 });

@@ -77,4 +77,16 @@ describe('the repo order in a project settings file', () => {
   test('widens nothing, so no edit of it waits for the owner', () => {
     expect(projectSettingsLoosens({}, { repos: { order: ['o/a', 'o/b'] } })).toEqual([]);
   });
+
+  test('a merge order lists at most 100 repositories, in a request and in the settings file, and says what happens to the rest', () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, n) => `o/r${String(n)}`);
+    expect(SetRepoOrderRequestSchema.safeParse({ order: lines(100) }).success).toBe(true);
+    const over = SetRepoOrderRequestSchema.safeParse({ order: lines(101) });
+    expect(over.success).toBe(false);
+    expect(over.error?.issues[0]?.message).toBe(
+      'A merge order lists at most 100 repositories; the others merge in the order they were found.',
+    );
+    expect(ProjectSettingsSchema.safeParse({ repos: { order: lines(100) } }).success).toBe(true);
+    expect(ProjectSettingsSchema.safeParse({ repos: { order: lines(101) } }).success).toBe(false);
+  });
 });

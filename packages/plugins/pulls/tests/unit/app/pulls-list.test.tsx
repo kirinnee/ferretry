@@ -212,6 +212,20 @@ describe('the PRs screen', () => {
     expect(mounted.container.querySelector('[data-pulls-empty="no-account"]')).not.toBeNull();
     await mounted.unmount();
 
+    // A big project whose first read is not done says so, so a short list is never taken for a whole one.
+    const partway = overview(view({ waiting: 166 }));
+    mounted = await mount(screen(fake(() => partway)));
+    await shown(mounted, '[data-pulls-waiting]');
+    expect(mounted.container.querySelector('[data-pulls-waiting]')?.textContent).toBe(
+      'Read 1 of 167 repositories. 166 not read yet, the rest follows.',
+    );
+    await mounted.unmount();
+    const whole = overview(view());
+    mounted = await mount(screen(fake(() => whole)));
+    await shown(mounted, '[data-pulls-stop]');
+    expect(mounted.container.querySelector('[data-pulls-waiting]')).toBeNull();
+    await mounted.unmount();
+
     mounted = await mount(screen(fake(() => overview())));
     await shown(mounted, '[data-pulls-empty="no-projects"]');
     expect(mounted.container.querySelector('[data-pulls-empty] [data-empty-ferret="sit"]')).not.toBeNull();

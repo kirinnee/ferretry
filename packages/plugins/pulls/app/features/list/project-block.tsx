@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { budgetSentence, type WatchProjectView } from '../../../contract/index.ts';
 import { localTime } from '../pr-page/format.ts';
 import { PullRow } from './pull-row.tsx';
+import { CUT_BY_BYTES_WORDS, readSoFar } from './read-so-far.ts';
 import {
   agoLabel,
   EMPTY_WORDS,
@@ -169,6 +170,16 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
         >
           <PauseCircle aria-hidden="true" className="mt-px shrink-0" size={16} />
           <span>{budgetSentence(localTime(view.pausedUntil))}. The list below is what was seen before.</span>
+        </p>
+      )}
+      {view.watch && view.repos.some(each => each.bytesCut === true) && (
+        <p className="m-0 text-meta text-muted" data-pulls-cut="" role="status">
+          {CUT_BY_BYTES_WORDS}
+        </p>
+      )}
+      {view.watch && (view.waiting !== undefined || view.unreadable !== undefined) && (
+        <p className="m-0 text-meta text-muted" data-pulls-waiting="" role="status">
+          {readSoFar(view.repos.length, view.waiting ?? 0, view.unreadable ?? 0)}
         </p>
       )}
       {view.watch && <NeedsAccount view={view} />}

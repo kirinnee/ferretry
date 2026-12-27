@@ -55,6 +55,9 @@ export interface FileFinderProps {
   readonly onNavigate?: (to: string) => void;
 }
 
+/** What the card says while the first list of files is being built (the first visit after a start can take several seconds). */
+const LOOKING_WORDS = 'Looking through this project’s files…';
+
 export function FileFinder({
   client,
   project,
@@ -82,8 +85,12 @@ export function FileFinder({
         </div>
       );
     return (
-      <div data-finder-state="loading" aria-busy="true">
-        <Loading kind="bar" label="Looking through this project’s files…" />
+      <div className="grid gap-xs" data-finder-state="loading" aria-busy="true">
+        <Loading kind="bar" label={LOOKING_WORDS} />
+        {/* The bar is only a thin line at the top of the window and its label is not drawn: the card says it in its own text. */}
+        <p className="m-0 text-meta text-muted" data-finder-looking="" role="status">
+          {LOOKING_WORDS}
+        </p>
       </div>
     );
   }
