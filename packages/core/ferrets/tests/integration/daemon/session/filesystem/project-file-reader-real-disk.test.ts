@@ -2,19 +2,24 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import { type Redaction, type RedactionScope, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { platformRootPinner } from '../../../../../../kernel/host/adapters/pinned/index.ts';
+import { bunSpawn } from '../../../../../../kernel/host/adapters/process.ts';
+import { restrictSpawn } from '../../../../../../kernel/host/permissions.ts';
 import { PinRegistry } from '../../../../../../kernel/host/pins.ts';
-import { projectFileMember } from '../../../../../daemon/adapters/session/filesystem/index.ts';
+import { KernelGitRunner } from '../../../../../daemon/adapters/git/runner.ts';
+import { projectFileMember, RunnerSessionGit } from '../../../../../daemon/adapters/session/filesystem/index.ts';
 import { KernelSessionRootPinner } from '../../../../../daemon/adapters/session/filesystem/kernel-root-pinner.ts';
 import { MAX_FILE_BYTES, SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
+import manifest from '../../../../../manifest.ts';
 import { FakeSessionGit } from '../../../../unit/daemon/session/filesystem/support.ts';
+import { setupGit } from '../../support/repository.ts';
 
 /**
  * Projects' file reader over the REAL kernel `imports` root and a real disk (the safety rows of &F14336): what a person may
- * read below a registered project folder, and what the file browser's own service refuses there. Only Git's answers and the
- * vault are stand-ins; the pin, the descriptor walk, the link and hard-link checks and the path policy are the real ones.
+ * read below a registered project folder, and what the file browser's own service refuses there. Only Git's answers (but for the
+ * last rows, which ask the real Git through the kernel's own gate) and the vault are stand-ins; the pin, the descriptor walk, the link and hard-link checks and the path policy are the real ones.
  */
 const parents: string[] = [];
 afterEach(async () => {
@@ -221,5 +226,70 @@ describe('the read is bounded before the bytes are taken', () => {
     // Either the service saw the change and refused, or it served only what the look measured: never the grown bytes.
     if ('error' in answer) expect(answer.error.code).toBe('not_found');
     else expect((answer.view.content ?? '').length).toBeLessThanOrEqual(5);
+  });
+});
+
+/** The reader with the REAL Git, started by the kernel's gate with exactly the reads this package's manifest declares. */
+async function realGitWorld(readOnlySpawn: Parameters<typeof restrictSpawn>[6] = manifest.permissions.readOnlySpawn) {
+  const w = await world();
+  const pins = new PinRegistry(() => platformRootPinner());
+  const roots = rootsPortFor(
+    nodeFs(() => crypto.randomUUID()),
+    { home: w.stateHome, plugin: 'ferrets', worktrees: `${w.stateHome}-w` },
+    ['imports'],
+    () => undefined,
+    { pins },
+  );
+  const spawn = restrictSpawn(
+    'ferrets',
+    ['git'],
+    bunSpawn({ PATH: process.env.PATH ?? '', HOME: w.home }),
+    undefined,
+    pins,
+    undefined,
+    readOnlySpawn,
+  );
+  const git = new RunnerSessionGit(new KernelGitRunner(spawn as ConstructorParameters<typeof KernelGitRunner>[0]), {
+    withScratch: async () => {
+      throw new Error('one file read makes no diff');
+    },
+  });
+  const read = projectFileReader({ roots, git, redaction, nowMs: () => Date.now(), home: () => w.home });
+  return { ...w, read };
+}
+
+async function asRepository(folder: string): Promise<void> {
+  await setupGit(folder, 'init', '-b', 'main', '--quiet');
+  await writeFile(join(folder, '.gitignore'), '*.log\nbuild/\n');
+  await writeFile(join(folder, 'run.log'), 'kept closed');
+  await mkdir(join(folder, 'build'));
+  await writeFile(join(folder, 'build', 'NOTES.md'), 'kept closed');
+}
+
+describe('the real Git, through the reads the manifest declares', () => {
+  test('a plain folder and a repository open their files, with and without a commit, from the top and from below', async () => {
+    const w = await realGitWorld();
+    expect((await w.read(w.project, 'README.md')).content).toBe('readme');
+    await asRepository(w.project);
+    expect((await w.read(w.project, 'README.md')).content).toBe('readme');
+    await setupGit(w.project, 'add', '.');
+    await setupGit(w.project, 'commit', '-qm', 'seed');
+    expect((await w.read(w.project, 'README.md')).content).toBe('readme');
+    expect((await w.read(join(w.project, 'src'), 'a.txt')).content).toBe('hello');
+  });
+
+  test('an ignored file stays closed, and the reason says Git ignores it without a line of the ignore file', async () => {
+    const w = await realGitWorld();
+    await asRepository(w.project);
+    const log = await w.read(w.project, 'run.log');
+    expect([log.ignored, log.content, log.rule]).toEqual([true, undefined, 'Git ignores it']);
+    const inside = await w.read(w.project, 'build/NOTES.md');
+    expect([inside.ignored, inside.content]).toEqual([true, undefined]);
+  });
+
+  test('with the worktree reads alone every file stays closed: the gate decides, not the reader', async () => {
+    const w = await realGitWorld(WORKTREE_GIT_READS);
+    const readme = await w.read(w.project, 'README.md');
+    expect([readme.ignored, readme.content]).toEqual([true, undefined]);
   });
 });
