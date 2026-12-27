@@ -1,3 +1,4 @@
+import { agentStateOf } from '../lib/moves/agent-state.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -112,6 +113,13 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         pane,
         // What identifies the pane a rollback must find unchanged: handle, pid and start; unknown proves nothing.
         paneIdentity: async id => paneIdentityKey(await identify(id)),
+        // An agent with no log (an ACP agent) is asked of its own runner: a turn, a tool, a question, a held message or an extension call under way.
+        agentState: async id => {
+          const ferret = id as unknown as FerretId;
+          const record = registry.get(ferret);
+          if (record?.handle === undefined) return 'gone';
+          return await agentStateOf(runnerOf(ferret), record.handle as RunnerHandle, ferret);
+        },
         // No tool names are read from the transcript yet, so an open tool is classified unknown and the gate refuses on it
         // (the fail-closed answer a session with no transcript always gave).
         transcripts: { tail: async () => [] },

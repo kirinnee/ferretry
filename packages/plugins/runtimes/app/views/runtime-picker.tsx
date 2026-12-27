@@ -27,7 +27,7 @@ import {
 } from '../components/runtime-controls.tsx';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
-import { modelDisplayName, RuntimesChanged } from '../../contract/index.ts';
+import { modelWords, RuntimesChanged } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
 import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
@@ -162,14 +162,13 @@ export const createRuntimePicker = (
           if (!live) return;
           setFailure(null);
           setView(read);
-          // A harness this build has no behaviour for has no model list to ask for.
-          if (isSupportedHarnessKey(read.config.harness))
-            catalogs.load(subject).then(
-              catalog => {
-                if (live) setLabels(catalog);
-              },
-              () => undefined,
-            );
+          // Every agent is asked for the list its runtime serves (the one New ferret shows); one that serves none answers an error, read as no labels.
+          catalogs.load(subject).then(
+            catalog => {
+              if (live) setLabels(catalog);
+            },
+            () => undefined,
+          );
           const wrapper = read.config.runtime;
           if (wrapper === undefined) return;
           const mine = rosters.start({ restart: true });
@@ -401,7 +400,7 @@ export const createRuntimePicker = (
       },
     };
     const modelName = (id: string): string =>
-      modelDisplayName(
+      modelWords(
         id,
         (labels?.choices ?? []).map(choice => ({ id: choice.value, label: choice.label })),
       );
@@ -416,6 +415,8 @@ export const createRuntimePicker = (
           ? undefined
           : parts.model;
     const fast = parts.fast === true;
+    // Speed is the harness's own and offered only where it has one; an agent with no speed shows no speed control at all.
+    const hasSpeed = isSupportedHarnessKey(current.config.harness);
     const chips: readonly {
       readonly key: Section;
       readonly text: string;
@@ -436,12 +437,16 @@ export const createRuntimePicker = (
         title: 'Change the thinking level',
         icon: <Brain aria-hidden="true" className="shrink-0" size={12} />,
       },
-      {
-        key: 'speed',
-        text: fast ? 'Fast' : 'Normal',
-        title: 'Change the speed',
-        icon: <Zap aria-hidden="true" className="shrink-0" size={12} />,
-      },
+      ...(hasSpeed
+        ? [
+            {
+              key: 'speed' as const,
+              text: fast ? 'Fast' : 'Normal',
+              title: 'Change the speed',
+              icon: <Zap aria-hidden="true" className="shrink-0" size={12} />,
+            },
+          ]
+        : []),
     ];
     const focusFor = (key: Section) => section === key;
     // The thinking level the effort list checks is the one the bar names, so the two always agree.
@@ -476,7 +481,7 @@ export const createRuntimePicker = (
             </RuntimeMenuFocusContext.Provider>
           </div>
         )}
-        {section !== 'speed' ? null : (
+        {section !== 'speed' || !hasSpeed ? null : (
           <div data-runtime-list="speed" ref={lists.speed}>
             <div className="kt-label px-cell-x pb-0.5">Speed</div>
             <RuntimeMenuFocusContext.Provider value={focusFor('speed')}>
