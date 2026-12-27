@@ -3,6 +3,7 @@ import { err, ok } from '@ferretry/std';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import type { WatchedMain, WatchedRun } from '../../contract/index.ts';
 import { readMain } from '../../daemon/features/watch/main-read.ts';
+import { observeRepo } from '../../daemon/features/watch/observe.ts';
 
 const SHA = 'a'.repeat(40);
 const AT = '2026-12-26T20:10:00.000Z';
@@ -50,6 +51,33 @@ describe('readMain: the two check reads are made only when they can have moved',
     expect(paths.length).toBe(1);
   });
 
+  test('while it RUNS, its two check pages are read at most once a minute, whatever the run list does', async () => {
+    const running = { ...held, ci: 'running' as const, checksAt: '2026-12-26T20:10:00.000Z' };
+    const soon = await readMain(reader().github, scope, 'main', '2026-12-26T20:10:30.000Z', {
+      held: running,
+      runsNow: [run(1, 'running')],
+      heldRuns: [run(1, 'running')],
+      slowDue: false,
+    });
+    expect(soon.ok && soon.value.ci).toBe('running');
+    const asked = reader();
+    await readMain(asked.github, scope, 'main', '2026-12-26T20:11:05.000Z', {
+      held: running,
+      runsNow: [run(1, 'running')],
+      heldRuns: [run(1, 'running')],
+      slowDue: false,
+    });
+    expect(asked.paths.length).toBe(3);
+    const again = reader();
+    await readMain(again.github, scope, 'main', '2026-12-26T20:10:30.000Z', {
+      held: running,
+      runsNow: [run(1, 'running')],
+      heldRuns: [run(1, 'running')],
+      slowDue: false,
+    });
+    expect(again.paths.length).toBe(1);
+  });
+
   test('its runs moved, the five-minute check is due, or the held word was still running: the checks are read', async () => {
     for (const look of [
       { held, runsNow: [run(1, 'failing')], heldRuns: [run(1, 'passing')], slowDue: false },
@@ -60,5 +88,32 @@ describe('readMain: the two check reads are made only when they can have moved',
       await readMain(github, scope, 'main', AT, look);
       expect(paths.length).toBe(3);
     }
+  });
+});
+
+describe('observeRepo: a part that failed waits for the five-minute check while the PRs go on', () => {
+  test('the runs are not asked again at the next look; the PR list still is; the old runs and the problem stay', async () => {
+    const paths: string[] = [];
+    const get = async (reading: { readonly path: string }) => {
+      paths.push(reading.path);
+      return reading.path.includes('/pulls?')
+        ? ok({ body: [], fromCache: true })
+        : err({ code: 'pulls_not_found', message: 'none' } as never);
+    };
+    const client = { get, getAll: async () => err({ code: 'pulls_not_found', message: 'none' } as never) } as never;
+    const target = {
+      project: 'p',
+      repo: { provider: 'github', owner: 'anna', name: 'shop' },
+      account: scope.account,
+      login: 'anna',
+    } as never;
+    const seen = await observeRepo(client, target, [], async () => true, [], {
+      held: { runs: [run(1, 'failing')], runsAt: AT, runsProblem: 'pulls_github_error' },
+      nowIso: AT,
+      slowDue: false,
+    });
+    expect(paths.some(path => path.includes('/actions/runs?per_page='))).toBe(false);
+    expect(paths.some(path => path.includes('/pulls?'))).toBe(true);
+    expect(seen.ok && [seen.value.runs?.length, seen.value.runsProblem]).toEqual([1, 'pulls_github_error']);
   });
 });
