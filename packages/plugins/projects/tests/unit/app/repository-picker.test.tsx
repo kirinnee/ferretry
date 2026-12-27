@@ -84,6 +84,7 @@ const open = async (
       context={CONTEXT}
       onAdd={picked => added.push([...picked])}
       onPasteLink={() => undefined}
+      wait={async () => undefined}
       {...(memoryKey === undefined ? {} : { memoryKey })}
     />,
   );

@@ -67,12 +67,17 @@ export interface RepositoryPickerProps {
   /** "Paste a link": the caller opens the link field in place. Absent = the link is not offered. */
   readonly onPasteLink?: () => void;
   readonly now?: () => number;
+  /** Tests' clock for the pause before a search is sent: resolves when the delay has passed. Absent, a real timer waits. */
+  readonly wait?: (ms: number) => Promise<void>;
 }
 
 type Read =
   | { readonly phase: 'reading' }
   | { readonly phase: 'ready'; readonly list: RepositoryList }
   | { readonly phase: 'failed'; readonly words: string };
+
+/** How long the person stops typing before one word is sent to GitHub. */
+const SEARCH_PAUSE_MS = 300;
 
 const readMemory = (key: string | undefined): readonly number[] => {
   if (key === undefined) return [];
@@ -107,6 +112,7 @@ export function RepositoryPicker({
   busy = false,
   onPasteLink,
   now = Date.now,
+  wait,
 }: RepositoryPickerProps) {
   const rows = accounts.accounts ?? [];
   const [accountId, setAccountId] = useState<string | null>(null);
@@ -154,7 +160,9 @@ export function RepositoryPicker({
       return undefined;
     }
     let live = true;
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = (): void => {
+      if (!live) return;
       void searchRepositories(client, account.id, plan.word).then(
         list => {
           if (!live) return;
@@ -163,12 +171,14 @@ export function RepositoryPicker({
         },
         () => live && setHits(undefined),
       );
-    }, 300);
+    };
+    if (wait === undefined) timer = setTimeout(ask, SEARCH_PAUSE_MS);
+    else void wait(SEARCH_PAUSE_MS).then(ask);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [plan, account, client, take]);
+  }, [plan, account, client, take, wait]);
 
   if (accounts.accounts !== null && rows.length === 0)
     return (
