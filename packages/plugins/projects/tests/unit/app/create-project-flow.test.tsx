@@ -118,16 +118,18 @@ describe('Create a project', () => {
     expect(radio('github-1').checked).toBe(false);
     expect(radio('github-2').checked).toBe(false);
     await interact(async () => radio('github-2').click());
-    await press(button(mounted, 'Use this account'));
-    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
+    // The key sentence stands before the press; ONE press (Next) links the account and goes on.
+    expect(mounted.container.querySelector('[data-github-key-notice]')).not.toBeNull();
+    expect([...mounted.container.querySelectorAll('button')].some(b => b.textContent === 'Use this account')).toBe(
+      false,
+    );
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'defaults');
     expect(calls.some(call => call.route === WRITE)).toBe(false);
     const puts = calls.filter(call => call.route === SET_ACCOUNTS);
     expect(puts).toHaveLength(1);
     expect(puts[0]?.params).toEqual({ id: ANSWERED.id });
     expect(puts[0]?.body).toEqual({ accounts: ['github-2'] });
-    expect(mounted.container.textContent).toContain('Ferrets here push as @hubot.');
-    await press(button(mounted, 'Next'));
-    await step(mounted, 'defaults');
     await press(button(mounted, 'Next'));
     await step(mounted, 'done');
     expect(must(mounted.container.querySelector('h1'), 'the page title').textContent).toBe('scratch is ready');
@@ -144,7 +146,7 @@ describe('Create a project', () => {
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await press(button(mounted, 'Skip for now'));
     await step(mounted, 'defaults');
@@ -174,32 +176,66 @@ describe('Create a project', () => {
     await step(mounted, 'defaults');
   });
 
-  it('with accounts here and none picked or linked, the line under the list says to pick, then to press Use this account; Next is dark', async () => {
+  it('with accounts here and none picked, Next is dark and no line speaks of a press; a pick lights it, the key sentence before it', async () => {
     const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN) })));
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
-    const line = () => mounted.container.querySelector('[data-github-missing]')?.textContent;
-    expect(line()).toBe('Pick an account, or skip for now.');
+    expect(mounted.container.querySelector('[data-github-missing]')).toBeNull();
     expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
     await interact(async () =>
       must(mounted.container.querySelector<HTMLInputElement>('[data-choice="github-2"] input'), 'the row').click(),
     );
-    expect(line()).toBe('Press Use this account, or skip for now.');
-    // The line stands under the button it speaks of, in the page, not in the footer over Next.
-    const use = must(mounted.container.querySelector('[data-github-use]'), 'the Use button');
-    const missing = must(mounted.container.querySelector('[data-github-missing]'), 'the line');
-    expect(use.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(mounted.container.querySelector('[data-step-note] [data-github-missing]')).toBeNull();
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    const notice = must(mounted.container.querySelector('[data-github-key-notice]'), 'the key sentence');
+    expect(notice.textContent).toContain('Skipping adds none.');
+    // The key sentence stands in the page, before Next in the document.
+    expect(notice.compareDocumentPosition(button(mounted, 'Next')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mounted.container.querySelector('[data-github-skip-line]')).toBeNull();
   });
 
-  it('with no account listed the line says to connect one, and Next is lit', async () => {
+  it('a refusal of the link keeps the page and says why; Next does not go on', async () => {
+    const mounted = await mount(
+      page(base([], { [REPOS]: scanned(LANTERN), [SET_ACCOUNTS]: refusal(403, 'GitHub did not take the key') })),
+    );
+    await createAt(mounted);
+    await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
+    await interact(async () =>
+      must(mounted.container.querySelector<HTMLInputElement>('[data-choice="github-2"] input'), 'the row').click(),
+    );
+    await press(button(mounted, 'Next'));
+    await settled(mounted, c => c.querySelector('[data-github-refused]') !== null, 'the refusal');
+    expect(must(mounted.container.querySelector('[data-github-refused]'), 'it').textContent).toContain(
+      'GitHub did not take the key',
+    );
+    expect(mounted.container.querySelector('[data-create-step="github"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('with accounts here the page holds at most two grey lines', async () => {
+    const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN) })));
+    await createAt(mounted);
+    await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
+    await interact(async () =>
+      must(mounted.container.querySelector<HTMLInputElement>('[data-choice="github-2"] input'), 'the row').click(),
+    );
+    const grey = mounted.container.querySelectorAll(
+      '[data-create-step="github"] p.text-muted, [data-create-step="github"] p.text-faint',
+    );
+    expect(grey.length).toBeLessThanOrEqual(2);
+  });
+
+  it('with no account listed there is one strong Connect, no line about it, and Next is plain and lit', async () => {
     const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN), [ACCOUNTS]: [] })));
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-connect]') !== null, 'the card');
-    expect(mounted.container.querySelector('[data-github-missing]')?.textContent).toBe(
-      'Connect an account, or skip for now.',
-    );
+    expect(mounted.container.querySelector('[data-github-missing]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('Connect one to pick it');
+    expect(button(mounted, 'Next').getAttribute('data-variant')).not.toBe('primary');
     expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    const grey = mounted.container.querySelectorAll(
+      '[data-create-step="github"] p.text-muted, [data-create-step="github"] p.text-faint',
+    );
+    expect(grey.length).toBeLessThanOrEqual(2);
   });
 
   it('with no GitHub repo here still offers the accounts and the connect card, says why, and Next goes on untouched', async () => {

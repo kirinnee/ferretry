@@ -953,6 +953,13 @@ function Ready({
         `${toolName(place.tool)}. Give it your own name.`,
         daemonSettingsHref(daemon, 'runtimes'),
       ),
+      // Second, so it is on screen with the first two at a phone's width (it was last, half behind Start).
+      {
+        id: 'github',
+        title: 'Connect GitHub',
+        line: 'So your ferrets can push and open pull requests',
+        onPress: () => setConnectingGithub(true),
+      },
       ...at(
         'permissions',
         'How much may ferrets do alone?',
@@ -965,12 +972,6 @@ function Ready({
         'Instructions, skills and settings you already use',
         daemonSettingsHref(daemon, 'runtimes', 'import'),
       ),
-      {
-        id: 'github',
-        title: 'Connect GitHub',
-        line: 'So your ferrets can push and open pull requests',
-        onPress: () => setConnectingGithub(true),
-      },
     ];
   }, [daemon, ferret, place.tool, runtime, standing.words]);
   if (have === undefined) return null;

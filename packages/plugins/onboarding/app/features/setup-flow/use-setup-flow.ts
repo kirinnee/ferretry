@@ -28,6 +28,7 @@
 import { daemonOfClient, useEveryDaemon } from '@ferretry/app';
 import { readPress } from '@ferretry/app/ui';
 import { forgetSetupScanAhead, readSetupScanAhead } from './machine-scan.ts';
+import { useGithubAccountRead } from './github-account-read.ts';
 import { type RuntimesRead, useRuntimesRead, withRuntimesRead } from './runtimes-made.ts';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
@@ -451,6 +452,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   // The closing summary ticks Runtimes only when the machine has a runtime (runtimes-made.ts).
   const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END, returns);
+  // The small "Connect GitHub" card goes when an account is already there (github-account-read.ts).
+  const githubRead = useGithubAccountRead(targetRow?.client, run.at === END, returns);
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
@@ -510,6 +513,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const offers = [...pages, ...unasked].filter(
     (step, index, all) =>
       isOffer(step.key) &&
+      !(step.key === 'projects.github' && githubRead === 'there') &&
       all.findIndex(other => other.key === step.key) === index &&
       !answered.has(step.key) &&
       (unsettled(step) || outcomes[step.key] === 'later' || outcomes[step.key] === 'skipped'),

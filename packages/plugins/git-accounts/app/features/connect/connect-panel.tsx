@@ -68,6 +68,7 @@ export function ConnectPanel({
       </>
     );
 
+  const signup = connected === 0 && state.step === 'idle';
   return (
     <div className="flex flex-col gap-2">
       {idleNote}
@@ -99,7 +100,7 @@ export function ConnectPanel({
           {state.message}
         </p>
       ) : null}
-      <div>
+      <div className="py-1" data-connect-air="">
         <button
           type="button"
           className="kt-btn h-auto min-h-[44px] max-w-full whitespace-normal py-2"
@@ -113,15 +114,33 @@ export function ConnectPanel({
               : 'Connect another GitHub account'}
         </button>
       </div>
-      {connected === 0 && state.step === 'idle' ? (
-        <p className="m-0 text-meta text-muted" data-testid="git-signup">
-          No GitHub account at all?{' '}
-          <ExternalLink href={GITHUB_SIGNUP_URL} className="text-accent underline">
-            Create one on GitHub
-          </ExternalLink>
-          , then come back and connect it.
+      {/* ONE grey paragraph: the sign-up words (only while nothing is connected) and the token way, never two lines. */}
+      {(signup || !typingToken) && (
+        <p className="m-0 text-meta text-muted" {...(signup ? { 'data-testid': 'git-signup' } : {})}>
+          {signup ? (
+            <>
+              No GitHub account at all?{' '}
+              <ExternalLink href={GITHUB_SIGNUP_URL} className="text-accent underline">
+                Create one on GitHub
+              </ExternalLink>
+              , then come back and connect it.{' '}
+            </>
+          ) : null}
+          {typingToken ? null : (
+            <>
+              <button
+                type="button"
+                className="m-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline"
+                data-testid="git-use-token"
+                onClick={() => setTypingToken(true)}
+              >
+                Use a token instead
+              </button>{' '}
+              for orgs that block apps.
+            </>
+          )}
         </p>
-      ) : null}
+      )}
       {typingToken ? (
         <TokenForm
           client={client}
@@ -132,19 +151,7 @@ export function ConnectPanel({
           onClose={() => setTypingToken(false)}
           {...(expectedLogin === undefined ? {} : { expectedLogin })}
         />
-      ) : (
-        <p className="m-0 text-meta text-faint">
-          <button
-            type="button"
-            className="m-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline"
-            data-testid="git-use-token"
-            onClick={() => setTypingToken(true)}
-          >
-            Use a token instead
-          </button>{' '}
-          for orgs that block apps.
-        </p>
-      )}
+      ) : null}
     </div>
   );
 }
