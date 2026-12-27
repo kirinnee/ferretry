@@ -67,15 +67,27 @@ interface Hold {
   readonly untilMs: number;
 }
 
-/** Repositories this project's watch could read (an account is there) and has not read yet: the first read of a big project takes a while. */
-const waiting = (watching: boolean, refs: readonly WatchedRepoRef[], snapshot: WatchSnapshot | undefined): number =>
-  !watching
-    ? 0
-    : refs.filter(
-        ref =>
-          ref.account !== undefined &&
-          !(snapshot?.repos ?? []).some(each => each.account === ref.account?.id && sameRepo(each.repo, ref.repo)),
-      ).length;
+/**
+ * Repositories this project's watch could read (an account is there) and has not read yet: the first read of a big project takes a
+ * while. A repository whose FIRST look failed (renamed, deleted, no access) is counted apart as `unreadable`: it is not "still to come".
+ */
+const unread = (
+  watching: boolean,
+  refs: readonly WatchedRepoRef[],
+  snapshot: WatchSnapshot | undefined,
+  failedFirst: ReadonlySet<string>,
+): { readonly waiting: number; readonly unreadable: number } => {
+  if (!watching) return { waiting: 0, unreadable: 0 };
+  const open = refs.filter(
+    ref =>
+      ref.account !== undefined &&
+      !(snapshot?.repos ?? []).some(each => each.account === ref.account?.id && sameRepo(each.repo, ref.repo)),
+  );
+  const unreadable = open.filter(
+    ref => ref.account !== undefined && failedFirst.has(lookKey(ref.account.id, ref.repo)),
+  ).length;
+  return { waiting: open.length - unreadable, unreadable };
+};
 
 /** A repository without the times of its looks: a look that found nothing new is not a move (and writes nothing, tells nobody). */
 const steady = ({ checkedAt: _at, runsAt: _runs, main, release, ...rest }: WatchedRepo) => ({
@@ -178,6 +190,8 @@ interface DueLook {
 export class WatchService {
   /** When each repository of each project was last asked about (by {@link lookKey}). */
   readonly #lastLook = new Map<string, number>();
+  /** Repositories (by {@link lookKey}) whose first look failed and that nothing was ever kept of: told apart from "not read yet". */
+  readonly #failedFirst = new Set<string>();
   /** When each repository's default branch name and newest release were last asked: they are asked at most every five minutes. */
   readonly #slowAsked = new Map<string, number>();
   /** The looks the edge asked for ({@link WatchService.poke}). */
@@ -443,8 +457,10 @@ export class WatchService {
       if (!seen.ok) {
         // Keep the last good look and say why this one did not answer (a code of ours).
         if (earlier !== undefined) repos.push({ ...earlier, problem: seen.error.code });
+        else this.#failedFirst.add(key);
         continue;
       }
+      this.#failedFirst.delete(key);
       const entry: WatchedRepo = {
         repo,
         account: account.id,
@@ -543,6 +559,7 @@ export class WatchService {
       const snapshot = await this.#snapshot(project.id);
       const refs = reposOf(project, accounts);
       const known = new Set(accounts.map(account => account.id));
+      const counts = unread(settings.watch, refs, snapshot, this.#failedFirst);
       // The accounts it reads as, not only those with something kept: a first read that was refused still shows why.
       const paused = accountIdsOf(refs)
         .map(id => this.deps.github.budget.pausedUntil(id as GitAccountId, 'rest'))
@@ -555,7 +572,8 @@ export class WatchService {
         // A snapshot of an account that is gone is not shown (its next look drops it).
         repos: (snapshot?.repos ?? []).filter(repo => known.has(repo.account)),
         needsAccount: refs.filter(ref => ref.account === undefined).map(ref => ref.repo),
-        ...(waiting(settings.watch, refs, snapshot) === 0 ? {} : { waiting: waiting(settings.watch, refs, snapshot) }),
+        ...(counts.waiting === 0 ? {} : { waiting: counts.waiting }),
+        ...(counts.unreadable === 0 ? {} : { unreadable: counts.unreadable }),
         ...(paused.length === 0 ? {} : { pausedUntil: new Date(Math.max(...paused)).toISOString() }),
       });
     }

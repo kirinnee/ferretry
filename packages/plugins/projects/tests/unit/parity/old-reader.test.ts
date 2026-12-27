@@ -39,8 +39,11 @@ describe('the registry of 60 repositories and the older build', () => {
     const old = folder.port([OLD_STATE]);
     const read = await old.read(OLD_STATE);
     expect(read.ok).toBe(false);
-    if (!read.ok) expect(read.error.reason).toContain('newer Ferretry');
-    const changed = await old.update(OLD_STATE, current => current ?? { format: 1, projects: [] });
+    if (!read.ok) {
+      expect(read.error.reason).toBe('higher_format');
+      expect(read.error.sentence).toContain('newer Ferretry');
+    }
+    const changed = await old.update(OLD_STATE, () => ({ format: 1 as const, projects: [] }));
     expect(changed.ok).toBe(false);
     expect(folder.raw(PROJECTS_STATE)).toBe(written);
   });
@@ -51,8 +54,9 @@ describe('the registry of 60 repositories and the older build', () => {
     const read = await folder.port([PROJECTS_STATE]).read(PROJECTS_STATE);
     expect(read.ok).toBe(true);
     if (read.ok) {
-      expect(read.value.projects).toHaveLength(1);
-      expect(read.value.projects[0]?.repos).toHaveLength(60);
+      const projects = read.value?.projects as { repos?: unknown[] }[] | undefined;
+      expect(projects).toHaveLength(1);
+      expect(projects?.[0]?.repos).toHaveLength(60);
     }
   });
 });

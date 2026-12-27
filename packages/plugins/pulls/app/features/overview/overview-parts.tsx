@@ -397,9 +397,9 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
           {CUT_BY_BYTES_WORDS}
         </p>
       )}
-      {read.view.waiting !== undefined && (
+      {(read.view.waiting !== undefined || read.view.unreadable !== undefined) && (
         <p className="m-0 text-meta text-muted" data-overview-waiting="" role="status">
-          {readSoFar(models.length, read.view.waiting)}
+          {readSoFar(models.length, read.view.waiting ?? 0, read.view.unreadable ?? 0)}
         </p>
       )}
       {layout === 'wide' && !one ? (

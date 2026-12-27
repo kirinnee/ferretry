@@ -134,4 +134,24 @@ describe('the project on a screen is looked at first', () => {
     for (const query of refused) expect((await host.request('GET', '/v1/pulls/watch', { query })).status).toBe(400);
     expect((await host.request('GET', '/v1/pulls/watch', { query: { project: A } })).status).toBe(200);
   });
+
+  test('a repository GitHub refuses from the first look (renamed, deleted, no access) is counted apart, never "not read yet" for ever', async () => {
+    const github = new FakeGithub();
+    // Eight of bravo's twelve answer; the other four are not there at all.
+    for (let n = 0; n < 8; n += 1) serve(github, 'bravo', n);
+    for (let n = 0; n < 12; n += 1) serve(github, 'alpha', n);
+    const host = await boot(github);
+    for (let pass = 0; pass < 6; pass += 1) {
+      await host.request('GET', '/v1/pulls/watch', { query: { passive: '1', project: B } });
+      await host.runJob('pulls-watch');
+      await host.clock.advance(5_000);
+    }
+    const answer = (await host.request('GET', '/v1/pulls/watch', { query: { passive: '1', project: B } })).body as {
+      projects: { project: string; repos: unknown[]; waiting?: number; unreadable?: number }[];
+    };
+    const bravo = answer.projects.find(each => each.project === B);
+    expect(bravo?.repos).toHaveLength(8);
+    expect(bravo?.unreadable).toBe(4);
+    expect(bravo?.waiting).toBeUndefined();
+  });
 });

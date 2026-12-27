@@ -7,7 +7,7 @@
  */
 import { defineConfig, defineEvent, defineState, neverLoosens, type ConfigFileDef } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { addMainRunsRelease } from './watch.upgrade.ts';
+import { widenWatchLimits } from './watch.upgrade.ts';
 import { CI_STATES, PullSummarySchema, RepoRefSchema } from './wire.ts';
 
 // ─── what can notify ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -238,9 +238,10 @@ export const WATCH_STATE = defineState({
   name: 'watch',
   path: 'watch/*.json',
   store: 'json',
-  format: 2,
-  // Format 1 had no runs, main or release: all optional now, so the step passes the body on (docs/upgrade-step.md).
-  upgrade: { from: 1, run: addMainRunsRelease },
+  format: 3,
+  // Format 2 held at most 50 repositories and no `bytesCut`; both only widen, so the step passes the body on (docs/upgrade-step.md).
+  // A format 1 file is one step too old (the Ferretry in between does that step), as the kernel's one-step rule says.
+  upgrade: { from: 2, run: widenWatchLimits },
   schema: WatchSnapshotSchema,
   // 8 MiB. The schema's own bounds (`max(MAX_WATCHED_REPOS)`, `max(100)` PRs) allow far more than this, so the DAEMON cuts a snapshot
   // to `SNAPSHOT_BUDGET_BYTES` (6 MiB, newest PRs kept, the repository says `morePulls`) BEFORE it writes: the store's refusal is the
@@ -284,6 +285,8 @@ export const WatchProjectViewSchema = z.strictObject({
    * is paced to GitHub's limit). Absent when none: the list is whole. The screen says "read N of M, the rest follows".
    */
   waiting: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
+  /** Repositories whose first look failed (renamed, deleted, no access): not "still to come". The screen says they could not be read. */
+  unreadable: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
 });
 export type WatchProjectView = z.infer<typeof WatchProjectViewSchema>;
 

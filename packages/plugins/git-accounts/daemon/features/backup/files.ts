@@ -20,6 +20,7 @@ import {
 import { z } from 'zod';
 import {
   BACKUP_FILE_MAX_BYTES,
+  fitsTheDoor,
   BACKUP_MARKER_PATH,
   BACKUP_MARKER_TEXT,
   BACKUP_PROJECTS_FOLDER,
@@ -171,7 +172,7 @@ export function buildBackup(
     const path = backupFileName(project);
     const text = backupYaml(backupDocument(project, settings, home));
     if (looksSecret(text)) secret.push(path);
-    else if (Buffer.byteLength(text) > BACKUP_FILE_MAX_BYTES) large.push(path);
+    else if (Buffer.byteLength(text) > BACKUP_FILE_MAX_BYTES || !fitsTheDoor(text)) large.push(path);
     else files.set(path, text);
   }
   return { ok: true, files, left: { large, secret } };

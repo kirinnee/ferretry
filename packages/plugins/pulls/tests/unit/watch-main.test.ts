@@ -4,7 +4,7 @@ import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/te
 import { testHost } from '@ferretry/kernel/testing';
 import { WATCH_STATE, WatchSnapshotSchema, type WatchOverview } from '../../contract/index.ts';
 import { WatchStore } from '../../daemon/features/watch/store.ts';
-import { addMainRunsRelease } from '../../contract/watch.upgrade.ts';
+import { widenWatchLimits } from '../../contract/watch.upgrade.ts';
 import daemon from '../../daemon/index.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
 
@@ -210,9 +210,9 @@ describe('watch: main, runs and release', () => {
       ],
     };
     expect(WatchSnapshotSchema.safeParse(old).success).toBe(true);
-    // The format 1 -> 2 step hands the body on (every new part is optional) and refuses what is not a snapshot.
-    expect(WatchSnapshotSchema.safeParse(addMainRunsRelease(old)).success).toBe(true);
-    expect(() => addMainRunsRelease({ nothing: true })).toThrow();
+    // The format 2 -> 3 step hands the body on (every new part is optional) and refuses what is not a snapshot.
+    expect(WatchSnapshotSchema.safeParse(widenWatchLimits(old)).success).toBe(true);
+    expect(() => widenWatchLimits({ nothing: true })).toThrow();
   });
 
   test('COST: a quiet repository costs 7 questions on the first look and 7 on a later one, all later ones conditional (before: 2)', async () => {
@@ -327,21 +327,21 @@ describe('watch: main, runs and release', () => {
       ],
     });
 
-  test('UPDATE: a real format 1 file keeps its PR whole, so a change after the update is told ONCE and nothing is told again', async () => {
+  test('UPDATE: a real format 2 file keeps its PR whole, so a change after the update is told ONCE and nothing is told again', async () => {
     const github = new FakeGithub();
     servePr(github, [{ status: 'completed', conclusion: 'failure' }]);
     const sent: unknown[] = [];
     const host = await boot(github, sent);
-    host.state('pulls').plant(WATCH_STATE, stored(1), P1);
+    host.state('pulls').plant(WATCH_STATE, stored(2), P1);
     await host.runJob('pulls-watch');
-    // The held PR was running (format 1, read through the step); GitHub now says failing: told once, because the baseline was READ.
+    // The held PR was running (format 2, read through the step); GitHub now says failing: told once, because the baseline was READ.
     expect(sent.length).toBe(1);
     const repo = await view(host);
     expect([repo?.pulls[0]?.number, repo?.pulls[0]?.mine, repo?.pulls[0]?.ci]).toEqual([7, true, 'failing']);
     await host.clock.advance(STEP);
     await host.runJob('pulls-watch');
     expect(sent.length).toBe(1);
-    expect(JSON.parse(host.state('pulls').raw(WATCH_STATE, P1) ?? '{}').format).toBe(2);
+    expect(JSON.parse(host.state('pulls').raw(WATCH_STATE, P1) ?? '{}').format).toBe(3);
   });
 
   test('THE WAY BACK: a file of a newer format is not used by a build that does not know it: a silent baseline, and the watch goes on', async () => {
@@ -349,20 +349,20 @@ describe('watch: main, runs and release', () => {
     servePr(github, [{ status: 'completed', conclusion: 'failure' }]);
     const sent: unknown[] = [];
     const host = await boot(github, sent);
-    host.state('pulls').plant(WATCH_STATE, stored(3), P1);
+    host.state('pulls').plant(WATCH_STATE, stored(4), P1);
     await host.runJob('pulls-watch');
     // Nothing is told (the first look is a baseline), and the PR is held from GitHub's own answer.
     expect(sent.length).toBe(0);
     expect((await view(host))?.pulls[0]?.ci).toBe('failing');
   });
 
-  test('the REAL bytes a format 1 release wrote (tests/fixtures/upgrade/watch.v1.json) open through the step with both PRs whole', async () => {
+  test('the REAL bytes a format 2 release wrote (tests/fixtures/upgrade/watch.v2.json) open through the step with both PRs whole', async () => {
     const github = new FakeGithub();
     servePr(github, [{ status: 'completed', conclusion: 'success' }]);
     const host = await boot(github);
     host
       .state('pulls')
-      .plant(WATCH_STATE, readFileSync(new URL('../fixtures/upgrade/watch.v1.json', import.meta.url), 'utf8'), P1);
+      .plant(WATCH_STATE, readFileSync(new URL('../fixtures/upgrade/watch.v2.json', import.meta.url), 'utf8'), P1);
     const held = await new WatchStore(host.state('pulls').port([WATCH_STATE]), quiet).read(P1);
     expect(held?.repos[0]?.pulls.map(each => [each.number, each.mine, each.ci])).toEqual([
       [7, true, 'running'],
