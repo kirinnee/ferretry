@@ -188,6 +188,17 @@ describe('the question page before the machine has answered', () => {
     expect(find('[data-express-looking]')).not.toBeNull();
     expect(find('[data-step-back]')).not.toBeNull();
   });
+
+  it('a read that fails says "Your computer did not answer" with Try again, not "Looking" for ever', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'ask' }));
+    await draw({
+      call: () => Promise.reject(new Error('no answer')),
+      subscribe: () => () => undefined,
+    } as unknown as Call);
+    expect(text()).toContain('Your computer did not answer');
+    expect(find('[data-express-try]')).not.toBeNull();
+    expect(find('[data-step-back]')).not.toBeNull();
+  });
 });
 
 describe('the first question says what Express installs (E1)', () => {

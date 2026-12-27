@@ -399,7 +399,7 @@ function Ask({
   useEffect(() => {
     if (view !== undefined && plan === undefined && !asking) acts.current.go(acts.current.onward);
   }, [view, plan, asking]);
-  if (view === undefined || plan === undefined) return <LookingPage onBack={back} />;
+  if (view === undefined || plan === undefined) return <LookingPage onBack={back} failed={tools.settled && view === undefined} onTry={() => void refresh()} />;
   const shown =
     job !== undefined && over.includes(job.id)
       ? (() => {
