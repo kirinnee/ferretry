@@ -22,9 +22,11 @@ import {
   type StartAttempt,
   startAttemptFor,
   startIsOver,
+  startWasRefused,
   startFerret,
 } from './new-ferret-draft.ts';
 import { MoreOptions } from './more-options.tsx';
+import { openForm, useKeptForm } from './use-kept-form.ts';
 import { type FolderRead, LOADING_FOLDERS, readRecentFolders } from './recent-folders.ts';
 import { type AccountSlotProps, ShellAccountSlot } from './shell-account-slot.tsx';
 
@@ -188,6 +190,8 @@ export interface NewFerretPageProps {
   readonly initialPrompt?: string;
   /** Open on the list of past conversations (`?continue=1`: the Runtimes and setup links to it). */
   readonly initialContinue?: boolean;
+  /** Which history entry shows this page (the router's `entryKey`): what tells a reload from the same link pressed again. */
+  readonly entry?: string;
   /** What draws the runtime field's slot. The shell's by default; a test hands a stand-in. */
   readonly AccountSlot?: ComponentType<AccountSlotProps>;
 }
@@ -210,24 +214,48 @@ export function NewFerretPage({
   initialFolder,
   initialPrompt,
   initialContinue = false,
+  entry,
   AccountSlot = ShellAccountSlot,
 }: NewFerretPageProps) {
-  const [draft, setDraft] = useState<NewFerretDraft>(() => ({
-    ...emptyNewFerretDraft,
-    ...(initialFolder === undefined ? {} : { folder: initialFolder, folderExact: initialFolder }),
-    ...(initialPrompt === undefined ? {} : { prompt: initialPrompt }),
-  }));
+  // What was typed here before a reload stands in the box again; nothing starts from it.
+  const [opened] = useState(() =>
+    openForm(
+      daemon,
+      {
+        ...(entry === undefined ? {} : { entry }),
+        ...(initialAgent === undefined ? {} : { agent: initialAgent }),
+        ...(initialFolder === undefined ? {} : { folder: initialFolder }),
+      },
+      initialPrompt,
+    ),
+  );
+  const [draft, setDraft] = useState<NewFerretDraft>(opened.draft);
   const [submitting, setSubmitting] = useState(false);
-  const attempt = useRef<StartAttempt | undefined>(undefined);
+  const attempt = useRef<StartAttempt | undefined>(opened.kept?.attempt);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<{ readonly id: string; readonly notice: string } | null>(null);
   const [chosenRuntime, setChosenRuntime] = useState<ChosenFerretAccount | null>(null);
   const [noRunnableAccount, setNoRunnableAccount] = useState(false);
   const [folders, setFolders] = useState<FolderRead>(LOADING_FOLDERS);
   // A past conversation picked from the Continue list: it fills the form, and Start starts with it named so it resumes.
-  const [picked, setPicked] = useState<ContinuePick | null>(null);
+  const [picked, setPicked] = useState<ContinuePick | null>(opened.picked);
   // Which of the two ways in the page is on: a fresh conversation, or one picked from the Continue list.
-  const [starting, setStarting] = useState<'new' | 'continue'>(initialContinue ? 'continue' : 'new');
+  const [starting, setStarting] = useState<'new' | 'continue'>(
+    initialContinue || opened.picked !== null ? 'continue' : 'new',
+  );
+  const kept = useKeptForm({
+    daemon,
+    client,
+    opened,
+    draft,
+    picked,
+    onStartedBefore: () => {
+      attempt.current = undefined;
+      setPicked(null);
+      setStarting('new');
+      setDraft(current => ({ ...emptyNewFerretDraft, runtime: current.runtime }));
+    },
+  });
   const continueOffered = useSlotHasPanels(NEW_FERRET_CONTINUE_SLOT);
   const whereOffered = useSlotHasPanels(NEW_FERRET_PROJECT_SLOT);
   // THE FORM IS DRAWN ONCE, FROM WHAT THE FIELDS READ. The runtime roster and the registered projects decide what the
@@ -374,17 +402,22 @@ export function NewFerretPage({
       // request (same id), so the daemon answers the ferret it already started instead of starting a second one.
       const tried = startAttemptFor(sent, attempt.current);
       attempt.current = tried;
+      kept.sending(tried);
       const { id, notice } = await startFerret(client, sent, attempt.current).catch(async (failure: unknown) => {
         // The daemon proved that id's ferret failed at its start and is over: the same words go once more, as a new start.
         if (!startIsOver(failure)) throw failure;
-        attempt.current = startAttemptFor(sent, attempt.current === tried ? undefined : attempt.current);
-        return await startFerret(client, sent, attempt.current);
+        const again = startAttemptFor(sent, attempt.current === tried ? undefined : attempt.current);
+        attempt.current = again;
+        kept.sending(again);
+        return await startFerret(client, sent, again);
       });
       attempt.current = undefined;
+      kept.started(sent);
       // The ferret is running, just without something it asked for (Fast): say so in one line and let the person open it.
       if (notice !== undefined) setStarted({ id, notice });
       else onNavigate(ferretChatHref(daemon, id));
     } catch (caught) {
+      if (startWasRefused(caught)) kept.refusedStart();
       setError(caught instanceof Error ? caught.message : String(caught));
       setSubmitting(false);
     }
@@ -463,6 +496,10 @@ export function NewFerretPage({
         </button>
       </p>
     );
+  // The ferret this page started, or the one a start before the reload turned out to have started.
+  const said =
+    started ??
+    (kept.startedBefore === null ? null : { id: kept.startedBefore, notice: 'Your ferret has already started.' });
   const outcome = (
     <>
       {error ? (
@@ -473,16 +510,21 @@ export function NewFerretPage({
           {error}
         </div>
       ) : null}
-      {started === null ? null : (
+      {kept.refused ? (
+        <p className="m-0 mt-2 text-meta leading-base text-warn" data-new-ferret-unkept="" role="status">
+          This device has no room to keep this text. A reload would lose it.
+        </p>
+      ) : null}
+      {said === null ? null : (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-sm">
           <p
             className="m-0 min-w-0 basis-full text-ui leading-base text-fg-soft [overflow-wrap:anywhere] sm:basis-0 sm:flex-1"
             data-new-ferret-notice=""
             role="status"
           >
-            {started.notice}
+            {said.notice}
           </p>
-          <Button onClick={() => onNavigate(ferretChatHref(daemon, started.id))} type="button" variant="primary">
+          <Button onClick={() => onNavigate(ferretChatHref(daemon, said.id))} type="button" variant="primary">
             Open ferret
           </Button>
         </div>
