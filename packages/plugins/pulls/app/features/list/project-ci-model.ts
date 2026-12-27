@@ -177,13 +177,20 @@ export function ciTab(view: WatchProjectView, scope: CiScope = {}): CiTab {
     const mine: CiCommitRow[] = [];
     // The held runs are the newest 30: a commit whose runs reach the edge of a FULL list may have lost workflows, so a green for it is not said.
     const cut = runsCutAt(watched);
+    const firstId = runs.reduce((id, each) => Math.min(id, each.id), Number.POSITIVE_INFINITY);
     for (const [key, all] of groups) {
       const tries = newestTry(all);
       const worst = [...tries].sort(
         (a, b) => rank(a.ci) - rank(b.ci) || b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id,
       )[0];
       if (worst === undefined) continue;
-      const reachesEdge = cut !== undefined && tries.concat(all).some(each => each.startedAt <= cut);
+      // At the edge of a full list: a run that started at it, the run with the smallest id (a restarted last run starts late),
+      // or a commit of main whose own time is before the edge (its push runs may have fallen off while a later PR run is held).
+      const knownCommit = watched.main?.commits.find(each => each.sha === worst.headSha);
+      const reachesEdge =
+        cut !== undefined &&
+        (all.some(each => each.startedAt <= cut || each.id === firstId) ||
+          (knownCommit !== undefined && !(cut < knownCommit.at)));
       if (reachesEdge && !mayStillSay(worst.ci)) continue;
       const going = tries.some(each => each.ci === 'running' || each.ci === 'queued');
       const updatedAt = tries.reduce((at, each) => (each.updatedAt > at ? each.updatedAt : at), '');
