@@ -216,6 +216,7 @@ const PAGED = {
     need: 'Pick the place for the table.',
     basis: 'Forty neighbours said they will come, and the plan has room for one long table.',
     around: '- Last year the table stood in the sun.\n- Nobody sat there before five.',
+    idea: true,
     leftOut: [],
     tabs: [],
   },

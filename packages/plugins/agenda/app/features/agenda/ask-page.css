@@ -697,10 +697,14 @@
   .fy-ask-part__box {
     padding-block: 7px;
   }
-  /* A wide box: the name in a column of its own, 156 px, the words beside it. */
+  /* A wide box: the name in a column of its own, one fixed width for every part (so the words stand below each other) that holds the longest name, "The ferret's own idea",
+     with room to spare; the "More" button of a folded part stands in line with the words. */
+  .fy-ask-part__box {
+    --seg-column: 184px;
+  }
   .fy-ask-part__box .fy-ask-part__text {
     display: grid;
-    grid-template-columns: 156px minmax(0, 1fr);
+    grid-template-columns: var(--seg-column) minmax(0, 1fr);
     font-size: 15px;
     line-height: 23px;
   }
@@ -719,6 +723,6 @@
     min-width: 0;
   }
   .fy-ask-part__box > .fy-ask-part__more {
-    margin-inline-start: 156px;
+    margin-inline-start: var(--seg-column);
   }
 }

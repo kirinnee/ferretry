@@ -780,10 +780,41 @@ for (const [width, big] of [
           cut: true,
           firstScreen: true,
           sideways: false,
-          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 156 }),
+          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 184 }),
         });
         expect(run.errors).toEqual([]);
       }),
+  );
+
+// EVERY name (also "The ferret's own idea", the longest) ends at least 8 px left of its words, on a wide page and in a box just over 640 px (a side panel).
+for (const boxed of [false, true])
+  check(`every name stands 8 px or more left of its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
+    scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&item=3');
+      await page.waitForSelector('.fy-ask-choice');
+      if (boxed)
+        await page.evaluate(() => {
+          const column = document.querySelector('.fy-ask-page') as HTMLElement | null;
+          if (column !== null) Object.assign(column.style, { width: '690px', maxWidth: '690px' });
+        });
+      await settled(page);
+      const seen = await page.evaluate(() => {
+        const parts = [...document.querySelectorAll('[data-seg]')].map(part => {
+          const label = part.querySelector('.fy-ask-part__label');
+          const words = part.querySelector('.fy-ask-part__prose');
+          const range = document.createRange();
+          if (label !== null) range.selectNodeContents(label);
+          return {
+            name: label?.textContent ?? '',
+            gap: Math.round((words?.getBoundingClientRect().left ?? 0) - range.getBoundingClientRect().right),
+          };
+        });
+        return { names: parts.map(each => each.name), least: Math.min(...parts.map(each => each.gap)) };
+      });
+      expect(seen.names).toContain('The ferret\u2019s own idea');
+      expect(seen.least).toBeGreaterThanOrEqual(8);
+      expect(run.errors).toEqual([]);
+    }),
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
