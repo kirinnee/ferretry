@@ -16,6 +16,8 @@ export interface WriterTimings {
   /** The wait before looking again at a full pipe: starts at the first, doubles up to the second, back after any write. */
   readonly retryMinMs: number;
   readonly retryMaxMs: number;
+  /** What one turn hands to the kernel before it gives the event loop back (an argument for tests). Absent: 256 KiB. */
+  readonly turnBytes?: number;
 }
 
 /** One thing to write. The fence is not a caller's message, so the outbox never counts it. */
@@ -115,7 +117,7 @@ export class HeldWriter {
   /** Writes as much as the pipe takes now (bounded per turn), then looks again later: never waits on the pipe. */
   #pump(): void {
     if (this.#timer !== undefined || this.#fd === undefined) return;
-    let budget = TURN_BYTES;
+    let budget = this.timings.turnBytes ?? TURN_BYTES;
     while (budget > 0) {
       const head = this.#queue[0];
       if (head === undefined) {

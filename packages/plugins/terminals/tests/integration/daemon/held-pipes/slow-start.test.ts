@@ -42,3 +42,13 @@ test('"not started" after the deadline means the agent is gone: the pane ended a
   // An agent that came up in the meantime has been ended, not left beside the next launch.
   if (pid > 0) expect(await hostProof.startOf(pid)).toBeUndefined();
 });
+
+test('a script that cannot be written is its own refusal and starts nothing', async () => {
+  const w = await heldWorld();
+  worlds.push(w);
+  w.files.writeRun = async () => {
+    throw new Error('the disk is full');
+  };
+  expect(await w.pipes.launch(w.spec())).toEqual({ ok: false, error: 'no-folder' });
+  expect(await w.pipes.alive(w.ferret)).toBe(false);
+});

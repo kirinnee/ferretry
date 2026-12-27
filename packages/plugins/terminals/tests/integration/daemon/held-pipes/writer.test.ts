@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { closeSync, constants, openSync, readSync } from 'node:fs';
 import { mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,6 +66,52 @@ test('it opens only a real pipe, and never follows a link', async () => {
   expect(HeldWriter.open(path, realClock, timings, limits, true)).toBeUndefined();
 });
 
+test('a pipe nobody reads any more breaks the writer for good: later sends are refused', async () => {
+  const { path } = await fifo();
+  const reader = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  const writer = HeldWriter.open(path, realClock, timings, limits, true);
+  if (writer === undefined) throw new Error('no writer');
+  closeSync(reader);
+  writer.send('{"id":1}\n');
+  expect(() => writer.send('{"id":2}\n')).toThrow();
+});
+
+test('a turn is bounded: a message bigger than one turn goes on at the next look, not in one long loop', async () => {
+  const { path } = await fifo();
+  const reader = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const { clock, waits, fire } = manualClock();
+    const writer = HeldWriter.open(path, clock, { ...timings, turnBytes: 1_000 }, limits, true);
+    if (writer === undefined) throw new Error('no writer');
+    writer.send('x'.repeat(5_000));
+    // The first turn gave up its budget and asked to be called again at once.
+    expect(waits).toContain(0);
+    for (let turn = 0; turn < 8; turn += 1) fire();
+    let total = 0;
+    const buffer = new Uint8Array(65_536);
+    for (;;) {
+      try {
+        const got = readSync(reader, buffer);
+        if (got === 0) break;
+        total += got;
+      } catch {
+        break;
+      }
+    }
+    // The fence and the whole message arrived, across several turns.
+    expect(total).toBe(5_001);
+    writer.close();
+  } finally {
+    closeSync(reader);
+  }
+});
+
+/** What the agent has read so far: the file is made only by its first byte. */
+const readLog = async (log: string): Promise<string> =>
+  await Bun.file(log)
+    .text()
+    .catch(() => '');
+
 test('the first start sends no fence: the agent sees its first message and nothing before it; a reattach does fence', async () => {
   const w = await heldWorld();
   const log = join(w.root, 'read-by-agent.log');
@@ -76,14 +123,14 @@ test('the first start sends no fence: the agent sees its first message and nothi
     await waitFor(() => lines.lines.includes('{"ready":true}'), 'agent ready');
     first.write('{"id":1}\n');
     await waitFor(
-      async () => (await Bun.file(log).text()) === '{"id":1}\n',
+      async () => (await readLog(log)) === '{"id":1}\n',
       'exactly the first message, no empty line before it',
     );
     await first.detach();
     const again = await w.pipes.reattach(w.ferret, { generation: first.generation, offset: lines.offset });
     if (!again.ok || again.value?.kind !== 'held') throw new Error('reattach failed');
     again.value.write('{"id":2}\n');
-    await waitFor(async () => (await Bun.file(log).text()) === '{"id":1}\n\n{"id":2}\n', 'a reattach fences first');
+    await waitFor(async () => (await readLog(log)) === '{"id":1}\n\n{"id":2}\n', 'a reattach fences first');
     await again.value.stop();
   } finally {
     await w.cleanup();

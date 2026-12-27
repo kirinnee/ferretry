@@ -34,7 +34,7 @@ export function shellWord(word: string): string {
 
 /** The programs the script runs by their own path, found by the daemon: the pane's PATH is the ferret's, which may hold none of them. */
 export const HELD_TOOLS = ['sh', 'setsid', 'sleep', 'du', 'stat', 'mv', 'rm'] as const;
-export type HeldTool = (typeof HELD_TOOLS)[number];
+type HeldTool = (typeof HELD_TOOLS)[number];
 export type HeldTools = Readonly<Record<HeldTool, string>>;
 
 /**
