@@ -155,6 +155,7 @@ export const AcpLaunchSchema = z.strictObject({
   mcpServers: z.array(McpServerSchema).max(64),
   resume: z.enum(['session/resume', 'session/load']),
   permissions: z.enum(['ask', 'allow-once']),
+  runsOn: z.boolean().optional(),
   config: z
     .strictObject({
       model: z.string().min(1).optional(),

@@ -289,7 +289,13 @@ export async function world(
         cwd: fenced(agentDir),
         env: emptyChildEnvironment(),
         harness: 'fake-acp',
-        acp: { mcpServers: [], resume: 'session/resume', permissions: 'ask', ...launch },
+        acp: {
+          mcpServers: [],
+          resume: 'session/resume',
+          permissions: 'ask',
+          ...(held === undefined ? {} : { runsOn: true }),
+          ...launch,
+        },
       };
     },
     records: async ferret => await runner.records(ferret ?? FERRET, 200),

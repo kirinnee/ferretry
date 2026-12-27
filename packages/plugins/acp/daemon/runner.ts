@@ -464,7 +464,8 @@ export class AcpRunner implements Runner, AcpApi {
       return err('failed');
     // The agent lives in a holder of its own where this host can hold pipes (it then outlives the daemon); the daemon's own child only
     // where held pipes answer `unsupported` or `no-erase`. Any other refusal starts nothing at all.
-    const pipes = oldWay ? undefined : this.deps.held?.pipes();
+    // Only an agent whose harness says it was tried that way (`runsOn`) is held; every other stays a child of the daemon, as before.
+    const pipes = oldWay || launch.data.runsOn !== true ? undefined : this.deps.held?.pipes();
     let pipe: HeldPipe | undefined;
     if (pipes?.supported === true) {
       const argv: readonly [string, ...string[]] = [program as string, ...args];

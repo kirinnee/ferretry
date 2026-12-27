@@ -373,3 +373,23 @@ describe('only words of work are a sign that a prompt arrived', () => {
     );
   });
 });
+
+describe('only an agent whose harness says it runs on is held', () => {
+  test('without the word the agent is a child of the daemon: no held pipe, no run file', async () => {
+    const { w, pipes, journals } = await open();
+    const result = await w.runner.start(
+      await w.spec({ prompts: [[{ update: text('hi') }, { end: 'end_turn' }]] }, { runsOn: false }),
+    );
+    if (!result.ok) throw new Error(w.logLines());
+    expect(pipes.launched).toBe(0);
+    expect(journals.runs.size).toBe(0);
+    await w.runner.stop(result.value.handle, 'now');
+  });
+
+  test('with the word it is held and its run file is there', async () => {
+    const { w, pipes, journals } = await open();
+    await started(w);
+    expect(pipes.launched).toBe(1);
+    expect(journals.runs.has(FERRET)).toBe(true);
+  });
+});
