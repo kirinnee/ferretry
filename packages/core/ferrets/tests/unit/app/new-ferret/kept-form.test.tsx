@@ -48,6 +48,9 @@ const reload = (h: Harness, options: PageOptions = {}): Harness => {
   h.view.unmount();
   return page({ ...options, reloaded: true, props: { entry: 'e1', ...options.props } });
 };
+/** The Mode picker of the page. */
+const modeOf = (h: Harness) =>
+  h.view.root.findAll(node => node.props.id === 'fy-new-ferret-mode' && Array.isArray(node.props.options))[0];
 /** The page opened by a press: another place in the history, whatever its address is. */
 const pressed = (h: Harness, props: PageOptions['props'] = {}): Harness =>
   reload(h, { props: { entry: 'e2', ...props } });
@@ -66,12 +69,68 @@ const requestOf = (call: Call | undefined): string | undefined => call?.headers?
 const form = (id: string, prompt: string): KeptForm => ({ id, prompt, title: '', folder: '/w' });
 
 describe('what is typed on New ferret', () => {
-  it('stands there again after a reload: the words and the folder, and the runtime is picked anew', () => {
-    const again = reload(typed());
+  it('stands there again after a reload, with everything chosen beside it; a page opened anew chooses anew', () => {
+    const h = typed();
+    type(h, 'model', 'opus');
+    run(() => modeOf(h)?.props.onChange('interactive'));
+    const again = reload(h);
     expect(shown(again, 'prompt')).toBe('Port the page');
     expect(shown(again, 'folder')).toBe('/work/garden');
-    expect(shown(again, 'runtime')).toBe('');
+    expect(shown(again, 'runtime')).toBe('claude-a');
+    expect(shown(again, 'model')).toBe('opus');
+    expect(modeOf(again)?.props.value).toBe('interactive');
     expect(posts(again)).toHaveLength(0);
+    const anew = pressed(again);
+    expect(shown(anew, 'prompt')).toBe('Port the page');
+    expect(shown(anew, 'folder')).toBe('/work/garden');
+    expect(shown(anew, 'runtime')).toBe('');
+    expect(shown(anew, 'model')).toBe('');
+    expect(modeOf(anew)?.props.value).toBe('auto');
+  });
+
+  it('stays filed where it was typed while a page opened by a link only fills its own fields in', () => {
+    const linked = pressed(typed(), { initialAgent: 'claude-b' });
+    run(() => linked.slot()?.onValueChange('claude-b'));
+    expect(keptForm(HERE)?.chosen?.runtime).toBe('claude-a');
+    expect(keptForm(HERE)?.link?.entry).toBe('e1');
+  });
+
+  it.each([
+    ['the runtime', (h: Harness) => run(() => h.slot()?.onValueChange('claude-c')), 'runtime', 'claude-c'],
+    ['the model', (h: Harness) => type(h, 'model', 'haiku'), 'model', 'haiku'],
+    ['the folder', (h: Harness) => type(h, 'folder', '/work/pond'), 'folder', '/work/pond'],
+  ])('stands with %s alone changed on a page a Launch button opened', (_what, change, field, value) => {
+    const props = { initialAgent: 'claude-b' };
+    const launched = pressed(typed(), props);
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    change(launched);
+    const again = reload(launched, { props: { entry: 'e2', ...props } });
+    expect(shown(again, field)).toBe(value);
+    expect(shown(again, 'prompt')).toBe('Port the page');
+  });
+
+  it('stands with a runtime picked after the one a Launch button named ran out in the open page', () => {
+    const props = { initialAgent: 'claude-b' };
+    const launched = pressed(typed(), props);
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    run(() => launched.slot()?.onValueChange(''));
+    // The page's own emptying, and the same one coming back, are no person's doing.
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    expect(keptForm(HERE)?.link?.entry).toBe('e1');
+    run(() => launched.slot()?.onValueChange(''));
+    run(() => launched.slot()?.onValueChange('claude-c'));
+    const again = reload(launched, { props: { entry: 'e2', ...props } });
+    expect(shown(again, 'runtime')).toBe('claude-c');
+  });
+
+  it('keeps the chosen runtime while its login is spent, and names it as the person’s own pick', () => {
+    const h = typed();
+    // The picker empties a pick that cannot start.
+    run(() => h.slot()?.onValueChange(''));
+    const again = reload(h);
+    expect(again.slot()).toMatchObject({ value: 'claude-a', preferred: 'claude-a' });
+    run(() => again.slot()?.onValueChange(''));
+    expect(keptForm(HERE)?.chosen?.runtime).toBe('claude-a');
   });
 
   it('is kept however long it is', () => {
@@ -260,6 +319,17 @@ describe('a reload in the middle of a start', () => {
     expect(launched.slot()).toMatchObject({ value: '', preferred: 'claude-b' });
   });
 
+  it('does not come back after a Launch button of another runtime was pressed and a word changed there', async () => {
+    const props = { initialAgent: 'claude-b' };
+    const launched = pressed(await sentAndLost(), props);
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    type(launched, 'prompt', 'Port the page, please');
+    const again = reload(launched, { props: { entry: 'e2', ...props } });
+    expect(shown(again, 'runtime')).toBe('claude-b');
+    expect(shown(again, 'prompt')).toBe('Port the page, please');
+    expect(keptForm(HERE)?.attempt).toBeUndefined();
+  });
+
   it('is another request once the words are changed', async () => {
     const h = await sentAndLost();
     const first = requestOf(posts(h)[0]);
@@ -359,7 +429,7 @@ describe('a reload in the middle of a start', () => {
     expect(keptForm(HERE)).toMatchObject({ prompt: 'The next one' });
   });
 
-  it('brings the conversation back that the start was to continue, and passes over a body it cannot read', () => {
+  it('brings the conversation back that was picked to continue, for a reload and for an open start', () => {
     const picked: ContinuePick = {
       key: 'k',
       harness: 'codex',
@@ -367,30 +437,25 @@ describe('a reload in the middle of a start', () => {
       folder: '/work/garden',
       title: 'The garden',
     };
-    const attempt = startAttemptFor({
+    const chosen = {
       runtime: 'codex-b',
-      folder: '/work/garden',
       model: '',
-      mode: 'auto',
+      mode: 'auto' as const,
       fast: true,
-      remoteControl: true,
-      title: 'Beds',
-      prompt: 'Go on',
+      remoteControl: false,
       harnessConversation: 'c1',
-      conversationSource: { kind: 'computer', row: 'a'.repeat(64) },
-      harness: 'codex',
-    });
-    const kept = { ...form('a', 'Go on'), folder: '/work/garden', title: 'Beds', picked };
-    keepForm(HERE, { ...kept, attempt });
-    const opened = openForm(HERE, {});
+      conversationSource: { kind: 'computer' as const, row: 'a'.repeat(64) },
+      harness: 'codex' as const,
+    };
+    const words = { prompt: 'Go on', title: 'Beds', folder: '/work/garden' };
+    const attempt = startAttemptFor({ ...chosen, ...words });
+    keepForm(HERE, { id: 'a', ...words, chosen, picked, link: { entry: 'e1' } });
+    expect(openForm(HERE, { entry: 'e1' })).toMatchObject({ picked, attempt: undefined });
+    expect(openForm(HERE, { entry: 'e2' })).toMatchObject({ picked: null, draft: { prompt: 'Go on', runtime: '' } });
+    keepForm(HERE, { id: 'a', ...words, chosen, picked, attempt, link: { entry: 'e1' } });
+    const opened = openForm(HERE, { entry: 'e2' });
     expect(opened.picked).toEqual(picked);
-    expect(startAttemptFor(opened.draft, attempt)).toBe(attempt);
-    for (const payload of ['{', '{"runtime":7}']) {
-      keepForm(HERE, { ...kept, attempt: { requestId: 'r', payload } });
-      const plain = openForm(HERE, {});
-      expect(plain.picked).toBeNull();
-      expect(plain.draft).toMatchObject({ prompt: 'Go on', runtime: '' });
-    }
+    expect(startAttemptFor(opened.draft, opened.attempt)).toEqual(attempt);
   });
 });
 

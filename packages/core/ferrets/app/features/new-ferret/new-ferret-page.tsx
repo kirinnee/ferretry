@@ -231,7 +231,7 @@ export function NewFerretPage({
   );
   const [draft, setDraft] = useState<NewFerretDraft>(opened.draft);
   const [submitting, setSubmitting] = useState(false);
-  const attempt = useRef<StartAttempt | undefined>(opened.kept?.attempt);
+  const attempt = useRef<StartAttempt | undefined>(opened.attempt);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<{ readonly id: string; readonly notice: string } | null>(null);
   const [chosenRuntime, setChosenRuntime] = useState<ChosenFerretAccount | null>(null);
@@ -386,7 +386,12 @@ export function NewFerretPage({
     noAccounts: (
       <NoFerretAccounts onOpenSettings={() => onNavigate(addLoginHref(daemon))} onShown={setNoRunnableAccount} />
     ),
-    ...(initialAgent === undefined ? {} : { preferred: initialAgent }),
+    // The runtime this form was kept with is the person's own pick, as one a Launch button named is: never moved for them.
+    ...(opened.draft.runtime !== ''
+      ? { preferred: opened.draft.runtime }
+      : initialAgent === undefined
+        ? {}
+        : { preferred: initialAgent }),
     ...(picked === null ? {} : { harness: picked.harness }),
   };
 
