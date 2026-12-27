@@ -81,11 +81,11 @@ const size = (kilobytes: number): string =>
     ? `${(kilobytes / 1024 / 1024).toFixed(1)} GB`
     : `${String(Math.max(1, Math.round(kilobytes / 1024)))} MB`;
 
-/** "There are 3 copies of your data now, 4.1 GB together. Nothing deletes them." */
+/** "There are 3 copies of your data now, 4.1 GB together. Nothing deletes them by itself: Settings, Updates in the app can." */
 export const copiesSentence = (copies: { readonly count: number; readonly kilobytes: number }): string | undefined =>
   copies.count === 0
     ? undefined
-    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`;
+    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. Nothing deletes ${copies.count === 1 ? 'it' : 'them'} by itself${copies.count > 3 ? ': Settings, Updates in the app deletes the older ones' : ''}.`;
 
 /**
  * What both scripts say at their end: `✅ <what is true now>`, or `❌ NOT done. <what is true now>` after a `❌ <why>`. The report holds
