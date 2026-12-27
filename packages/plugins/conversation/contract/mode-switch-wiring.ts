@@ -1,9 +1,11 @@
-import { ferretOf } from '@ferretry/core-gate/contract';
+import { callerIsAgent, ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   ApiError,
   type CallContext,
+  callerOf,
   decodeParameter,
+  isPerson,
   jsonResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
@@ -92,7 +94,7 @@ export function modeSwitchRoutes<const Key extends string>(
   modes: ModeSwitchService,
   ferrets: Pick<FerretsApi, 'mayTouch'>,
   changed: (ferret: string, enabled: boolean) => void = () => undefined,
-  /** Said to a ferret that presses the part ON: set, only the owner turns it on (a ferret may still turn its own off). Topics holds back a right, so it sets it. */
+  /** Said to every caller but a person who presses the part ON: set, only the owner turns it on (a ferret may still turn its own off). Topics holds back a right, so it sets it. */
   ownerTurnsOn?: string,
 ): Record<`GET /v1/ferrets/:ferretId/${Key}-mode` | `PATCH /v1/ferrets/:ferretId/${Key}-mode`, RouteHandler> {
   const mayTouch = (call: CallContext, target: string): void => {
@@ -100,6 +102,9 @@ export function modeSwitchRoutes<const Key extends string>(
     if (caller !== undefined && !ferrets.mayTouch(caller, target as FerretId))
       throw new ApiError(403, `a ferret may switch only its own ${key} mode (a lead also its helpers’)`, 'forbidden');
   };
+  // Asked as "is it a person", never as "is it no ferret": the Warden, a connector and an agent with no usable id name no ferret either.
+  const byPerson = (call: CallContext): boolean =>
+    isPerson(callerOf(call, call.request)) && !callerIsAgent(call.credential, call.actor);
   const failure = (error: unknown): never => {
     if (error instanceof ModeSwitchError) throw new ApiError(404, error.message, 'not-found');
     throw error;
@@ -116,7 +121,7 @@ export function modeSwitchRoutes<const Key extends string>(
     const parsed = ModePatchSchema.safeParse(text === '' ? {} : JSON.parse(text));
     if (!parsed.success) throw new ApiError(400, 'say {"enabled": true} or {"enabled": false}', 'invalid');
     // Already on and asked for on is the same refusal: no special case, and the file is not touched.
-    if (ownerTurnsOn !== undefined && parsed.data.enabled && ferretOf(call) !== undefined)
+    if (ownerTurnsOn !== undefined && parsed.data.enabled && !byPerson(call))
       throw new ApiError(403, ownerTurnsOn, 'forbidden');
     const outcome = await modes.set(ferret, parsed.data.enabled).catch(failure);
     changed(ferret, parsed.data.enabled);

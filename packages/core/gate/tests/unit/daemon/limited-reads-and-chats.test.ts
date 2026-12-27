@@ -35,6 +35,7 @@ const ANSWER_DOORS = [
   'POST /v1/agenda/notices',
   'POST /v1/lessons/proposals/:id',
   // Whether a ferret's questions come to the agenda at all, and whether it makes tasks and topics of its own.
+  // Topics ON is a person's alone on top of this grant: the route itself refuses every other caller (`mode-switch.test.ts`).
   'PATCH /v1/ferrets/:ferretId/agenda-mode',
   'PATCH /v1/ferrets/:ferretId/work-mode',
   'PATCH /v1/ferrets/:ferretId/topics-mode',
