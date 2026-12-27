@@ -18,7 +18,7 @@ import { useId, useRef, useState } from 'react';
 import { Button, cn, Spinner } from '@ferretry/app/ui';
 import type { FolderEntry, FolderListing } from '../../../contract/index.ts';
 import { BROAD_ROOT_WARNING } from '../../lib/registration-model.ts';
-import { FolderBar } from './folder-bar.tsx';
+import { BAR_HEIGHT, FolderBar } from './folder-bar.tsx';
 import { ExplorerEntries } from './explorer-entries.tsx';
 import {
   childPath,
@@ -157,10 +157,10 @@ export function FolderExplorer(props: FolderExplorerProps) {
             if (pathRefusal !== null) onOpen(listing.path);
           }}
         />
-        <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:h-[max(var(--control-h),var(--target-floor,0px))] [@container(min-width:640px)]:min-h-0">
+        <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:min-h-0 [@container(min-width:640px)]:h-[max(36px,var(--target-floor,0px))]">
           <Button
             type="button"
-            className="order-first shrink-0 [@container(min-width:640px)]:order-last"
+            className={cn(BAR_HEIGHT, 'order-first shrink-0 [@container(min-width:640px)]:order-last')}
             icon={<FolderPlus size={14} aria-hidden="true" />}
             onClick={() => setCreating(true)}
             aria-haspopup="dialog"
@@ -282,7 +282,7 @@ function ToolToggle({ on, icon: Icon, label, title, onPress, ...marks }: ToolTog
     <button
       type="button"
       className={cn(
-        'inline-flex aspect-square min-h-control items-center justify-center rounded-control border focus-visible:ring-2 focus-visible:ring-focus',
+        `inline-flex aspect-square ${BAR_HEIGHT} items-center justify-center rounded-control border focus-visible:ring-2 focus-visible:ring-focus`,
         on ? 'border-accent bg-accent-soft text-accent' : 'border-border text-muted hover:border-accent hover:text-fg',
       )}
       aria-label={label}

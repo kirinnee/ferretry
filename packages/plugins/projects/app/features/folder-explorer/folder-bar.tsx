@@ -14,6 +14,7 @@
 import { ArrowUp, Check, ChevronRight, Ellipsis, Pencil } from 'lucide-react';
 import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { ContextMenu, type MenuAnchor, cn } from '@ferretry/app/ui';
+import { spellPath } from './explorer-model.ts';
 
 /** More crumbs than this fold their FRONT into a "…" menu; the last two always stand. */
 const FOLD_AFTER = 4;
@@ -43,7 +44,7 @@ export interface FolderBarProps {
   readonly onRestore: () => void;
 }
 
-const BAR_HEIGHT = 'h-[max(var(--control-h),var(--target-floor,0px))]';
+export const BAR_HEIGHT = 'h-[max(36px,var(--target-floor,0px))]';
 const INNER_BUTTON =
   'inline-flex h-full shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-focus aspect-square';
 
@@ -65,15 +66,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
   const text = edit ?? current;
   const { folded, tail } = foldCrumbs(crumbs);
   // The whole path is readable without typing: a title on the bar and on every crumb says the path up to it, the way the field spells it.
-  const home = crumbs[0]?.path;
-  const shown = (path: string): string =>
-    home === undefined
-      ? path
-      : path === home
-        ? '~'
-        : path.startsWith(`${home}/`)
-          ? `~${path.slice(home.length)}`
-          : path;
+  const shown = (path: string): string => spellPath(crumbs, path);
 
   useEffect(() => {
     if (!typing) return;
