@@ -3,6 +3,18 @@ import { nixBinDirs, whichWithNix } from '../../../daemon/lib/nix-path.ts';
 
 const folders = nixBinDirs('/h/.ferretry', '/h');
 
+// Same literal as packages/core/kernel/tests/unit/host/nix-path.test.ts: each package keeps its own copy of the fact.
+describe("the folders match the kernel's own literal", () => {
+  test('the same four folders, in the same order, as the kernel test names for the default home', () => {
+    expect([...nixBinDirs('/h/.local/share/ferretry', '/h')]).toEqual([
+      '/h/.local/share/ferretry/nix/now/bin',
+      '/h/.nix-profile/bin',
+      '/nix/var/nix/profiles/default/bin',
+      '/run/current-system/sw/bin',
+    ]);
+  });
+});
+
 describe('programs from Nix are looked for at the end, when the folder exists, at every read', () => {
   test('no home of ours known: only the person’s and the system’s folders', () => {
     expect(nixBinDirs(undefined, '/h')).toEqual([
