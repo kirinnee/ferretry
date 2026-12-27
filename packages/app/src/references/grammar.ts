@@ -2,10 +2,11 @@
  * One canonical reference grammar and proof gate for every Markdown surface.
  *
  * References are authored as plain sigil tokens:
- *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `~loop`  `+project`  `%surface:key`
+ *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `#topic`  `~loop`  `+project`  `%surface:key`
  *   `/skill` or `$skill`
  *
  * `^A3` is the attention sigil; the old `!A3` is still READ (an alias) and never written.
+ * `#T12` names a topic. Topics are numbered with the asks, so its id is `A12`; `^A12` is an item's sign and names no topic.
  * `~L12` names a loop. It is lexical until the Loops plugin supplies a `loop` resolver: with none it is plain prose.
  *
  * A reference is a TOKEN, never a Markdown link. `[label](#fy-reference?…)`
@@ -55,7 +56,15 @@
  * Ported from kteam's `src/lib/references.ts`.
  */
 
-import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS, askReference } from '@ferretry/core-asks/contract';
+import {
+  ASK_REFERENCE_SIGIL,
+  ASK_REFERENCE_SIGIL_CLASS,
+  askIdOfTopicReference,
+  askReference,
+  TOPIC_REFERENCE_BODY,
+  TOPIC_REFERENCE_SIGIL,
+  topicReference,
+} from '@ferretry/core-asks/contract';
 
 /** An agenda item id: `A` and a positive number (`^A3`). */
 export type AgendaId = string;
@@ -96,6 +105,12 @@ interface TaskReference {
 
 interface AgendaReference {
   readonly kind: 'attention';
+  readonly id: AgendaId;
+}
+
+/** A topic, by the id it is kept under (`#T12` is `A12`): machine-wide like an ask. */
+interface TopicReference {
+  readonly kind: 'topic';
   readonly id: AgendaId;
 }
 
@@ -159,6 +174,7 @@ export type Reference =
   | FileReference
   | TaskReference
   | AgendaReference
+  | TopicReference
   | LoopReference
   | ProjectReference
   | SurfaceReference
@@ -189,6 +205,7 @@ export type ResolvedReference =
   | FileReference
   | TaskReference
   | AgendaReference
+  | TopicReference
   | LoopReference
   | ResolvedProjectReference
   | ResolvedSurfaceReference
@@ -288,6 +305,7 @@ const CANDIDATE_ALTERNATIVES = [
   `:${AGENT_NAME_BODY}${BOUNDARY_AFTER}`,
   `&${TASK_ID_BODY}${BOUNDARY_AFTER}`,
   `${ATTENTION_SIGIL_CLASS}${AGENDA_ID_BODY}${BOUNDARY_AFTER}`,
+  `${TOPIC_REFERENCE_SIGIL}${TOPIC_REFERENCE_BODY}${BOUNDARY_AFTER}`,
   `${LOOP_SIGIL}${LOOP_ID_BODY}${BOUNDARY_AFTER}`,
   `\\${PROJECT_SIGIL}${PROJECT_HANDLE_BODY}${BOUNDARY_AFTER}`,
   `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
@@ -409,6 +427,10 @@ export function parseReferenceToken(raw: string): Reference | null {
   const agenda = raw.match(AGENDA_TOKEN);
   if (agenda?.[1]) return { kind: 'attention', id: agenda[1] as AgendaId };
 
+  // A bare `T12` is a word a command takes, never a reference in a text.
+  const topic = raw.startsWith(TOPIC_REFERENCE_SIGIL) ? askIdOfTopicReference(raw) : undefined;
+  if (topic !== undefined) return { kind: 'topic', id: topic };
+
   const loop = raw.match(LOOP_TOKEN);
   if (loop?.[1]) return { kind: 'loop', id: loop[1] };
 
@@ -476,6 +498,8 @@ export type AgentReferenceResolver = (lookup: AgentReferenceLookup) => ResolvedA
 type FileReferenceResolver = (candidatePath: string) => string | null | undefined;
 export type TaskReferenceResolver = (id: string) => boolean;
 export type AgendaReferenceResolver = (id: AgendaId) => boolean;
+/** Answers whether the machine holds this TOPIC (an item's number proves nothing here). */
+export type TopicReferenceResolver = (id: AgendaId) => boolean;
 /** Answers whether the Loops plugin knows this loop. Absent, nothing proves a `~L` token and it stays prose. */
 export type LoopReferenceResolver = (id: LoopId) => boolean;
 /**
@@ -523,6 +547,7 @@ export interface ReferenceResolvers {
   readonly file?: FileReferenceResolver;
   readonly task?: TaskReferenceResolver;
   readonly attention?: AgendaReferenceResolver;
+  readonly topic?: TopicReferenceResolver;
   readonly loop?: LoopReferenceResolver;
   readonly project?: ProjectReferenceResolver;
   readonly surface?: SurfaceReferenceResolver;
@@ -565,6 +590,9 @@ export function formatReference(reference: Reference | ResolvedReference): strin
     case 'attention':
       if (!AGENDA_ID.test(reference.id)) throw new TypeError('invalid attention reference');
       return askReference(reference.id);
+    case 'topic':
+      if (!AGENDA_ID.test(reference.id)) throw new TypeError('invalid topic reference');
+      return topicReference(reference.id);
     case 'loop':
       if (!LOOP_ID.test(reference.id)) throw new TypeError('invalid loop reference');
       return `${LOOP_SIGIL}${reference.id}`;
@@ -663,6 +691,8 @@ export function resolveReference(reference: Reference, resolvers: ReferenceResol
         return resolvers.task?.(reference.id) ? reference : null;
       case 'attention':
         return resolvers.attention?.(reference.id) ? reference : null;
+      case 'topic':
+        return resolvers.topic?.(reference.id) ? reference : null;
       case 'loop':
         return LOOP_ID.test(reference.id) && resolvers.loop?.(reference.id) ? reference : null;
       case 'project':
@@ -715,6 +745,10 @@ export function referenceHref(reference: ResolvedReference): string {
       break;
     case 'attention':
       if (!AGENDA_ID.test(reference.id)) throw new TypeError('invalid resolved attention reference');
+      query.set('id', reference.id);
+      break;
+    case 'topic':
+      if (!AGENDA_ID.test(reference.id)) throw new TypeError('invalid resolved topic reference');
       query.set('id', reference.id);
       break;
     case 'loop':
@@ -785,6 +819,11 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
     const id = one(query, 'id');
     return id && AGENDA_ID.test(id) ? { kind: 'attention', id: id as AgendaId } : null;
   }
+  if (kind === 'topic') {
+    if (!exactKeys(query, ['kind', 'id'])) return null;
+    const id = one(query, 'id');
+    return id && AGENDA_ID.test(id) ? { kind: 'topic', id } : null;
+  }
   if (kind === 'loop') {
     if (!exactKeys(query, ['kind', 'id'])) return null;
     const id = one(query, 'id');
@@ -825,6 +864,8 @@ export function referenceIdentity(reference: ResolvedReference): string {
       return `task:${reference.id}`;
     case 'attention':
       return `attention:${reference.id}`;
+    case 'topic':
+      return `topic:${reference.id}`;
     case 'loop':
       return `loop:${reference.id}`;
     case 'project':
@@ -863,6 +904,8 @@ export function revalidateReference(
         return resolvers.task?.(reference.id) ? reference : null;
       case 'attention':
         return resolvers.attention?.(reference.id) ? reference : null;
+      case 'topic':
+        return resolvers.topic?.(reference.id) ? reference : null;
       case 'loop':
         return LOOP_ID.test(reference.id) && resolvers.loop?.(reference.id) ? reference : null;
       case 'project': {
@@ -902,6 +945,8 @@ export function referenceTitle(reference: ResolvedReference): string {
       return `Open task &${reference.id}`;
     case 'attention':
       return `Open agenda item ${askReference(reference.id)}`;
+    case 'topic':
+      return `Open topic ${topicReference(reference.id)}`;
     case 'loop':
       return `Open loop ${LOOP_SIGIL}${reference.id}`;
     case 'project':

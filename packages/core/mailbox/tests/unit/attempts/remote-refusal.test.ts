@@ -63,6 +63,7 @@ function world() {
     notify: async (_sender: string, sendId: string) => {
       notices.push(sendId);
     },
+    arrived: async () => {},
     returnRefused: async () => false,
     remoteRefused: async () => true,
   };

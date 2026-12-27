@@ -71,6 +71,7 @@ rule exists so a model cannot fabricate a destination by writing one.
 | `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                                                                                            |
 | `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
 | `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
+| `#TN`                     | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
 | `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
 | `+handle`                 | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
 | `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
@@ -133,6 +134,27 @@ command** in Claude Code and Codex, and an agent that typed one there ran it. Th
   transcripts, agenda messages and notes already written carry it. It is never offered by a picker and
   never emitted, and it is read-only forever rather than "for one release".
 
+### The topic sigil is `#T`
+
+A topic is `#TN`. Kirin asked for a sign of its own (26 December 2026: "topic should use a different sigil"): an agenda item asks
+something, a topic never does, and one sign for both made every topic read as a question.
+
+- **The number is the ask's.** Topics are kept among the asks and share their counter, so `#T12` is the topic kept as `A12`: the
+  store and the wire hold `A12`. In a text and in a command only `#T12` (a command also takes `T12`) names it. `^A12` where `A12` is a topic is
+  plain text, and a command that gets `A12` for a topic says to write `T12`. The helpers are `topicReference`, `askIdOfTopicReference` and
+  `requireTopicId` beside `askReference`.
+- **Proved by a topic only.** `#T3` where `A3` is an item stays text.
+- **No picker.** `#` is not in `DIRECT_REFERENCE_SIGILS` yet: a ferret's topics are not in the composer's catalog. A typed `#T12` links.
+- **`#` is a mark with a history here**: `#F12` became `&F12`, and projects chose `+` because `#` needs quoting. It comes back because every
+  better sign is taken (`^ + ~ % @ : & / $`), `!` and `?` mean something to the composers, and `=` breaks in zsh. The `T` keeps it apart
+  from a Markdown heading (which needs a space), a colour and a GitHub number, and `#F12` is still no reference. What it costs is paid
+  at the two places where words would vanish:
+  - **A shell** drops an unquoted `#T12` and everything behind it. A command takes `T12`, without the sign, and prints commands so; a
+    `fy topic` verb that was given no topic is an error that says this, and never picks one.
+  - **YAML** reads ` #T12 …` outside quotes and `|` text as a comment. Where `fy` reads a document a ferret wrote (an item, a topic, a
+    task's patch) such a line is refused and named, and nothing is stored (`lostWordsIn` in `packages/std/src/lost-words.ts`). `# a real note` is fine, and
+    a machine's own configuration files are not read through this rule.
+
 ### The loop sigil is `~`
 
 A loop (repeating work toward one outcome, the Loops plugin) is `~LN`: `L` and a positive number of up to nine digits, no
@@ -185,6 +207,7 @@ never rewritten.
 | `@file`      | A file tab in the session workspace, scrolled to the referenced line or range                                     |
 | `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too                             |
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
+| `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
 | `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
 | `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not            |
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
@@ -377,17 +400,17 @@ as prose, because silently reprinting the token would leave the reader and the a
 still share a shell. No listing at all still proves nothing, and stays prose. In short: a shell or page is a tombstone once the read that asks about it is back and lacks it; it is prose while that read runs and when it failed (a failed read also takes back a tombstone it had drawn, until a read comes back); and a skill is never a tombstone: a name no catalog holds is simply prose.
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
-name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.skill` (Skills), `.terminal`
+name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
 (Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
-says whether it showed it, as a topic named in a chat opens in that chat's Topic tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
+says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
-through the same layer as the other five) and spreads them into its one surface, so both readers, and code spans, prove
+through the same layer as the other six) and spreads them into its one surface, so both readers, and code spans, prove
 alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:
 
 - **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the
   kinds in it are watched once however many texts hold them, and the last to leave gives the read back **after 30 seconds**, so a
-  reply being written (a new text every 150 ms) holds one read and its link never blinks to prose. A chat with no `&F12`, `^A3`,
+  reply being written (a new text every 150 ms) holds one read and its link never blinks to prose. A chat with no `&F12`, `^A3`, `#T12`,
   `/skill`, `+project`, `%terminal:` or `%browser:` in it asks its daemon nothing for them. A read that only SHOWS a kind is quiet (no
   passkey prompt); a click is not.
 - **Naming a thing the held list lacks costs one read, never one per message.** Every key the texts of one moment name shares ONE
@@ -454,7 +477,7 @@ Rules:
 
 ### Why `+` for projects
 
-A project is the one thing the others already sit in, and it needed a mark that composers never use: `+` has no meaning in a Markdown line beyond a list marker (which needs a space after it), carries no shell quoting (unlike `#`, `*`, `$`, `!`, `&`), and reads as "add" the way todo.txt writes `+project`. `#` was rejected (the old task mark and a Markdown heading), `=` and `*` (Markdown emphasis and setext, and `*` globs). The handle is owned by the daemon (Projects): the app never derives one, a rename keeps up to ten old handles as aliases that are never given to another project (a deleted project's stay taken while its record is kept), and a record written before handles existed is given one at its next read or write. A project keeps its last ten old handles: **after ten more renames the oldest one is free again**, so a very old message may then point at another project that took the name, or stay plain text.
+A project is the one thing the others already sit in, and it needed a mark that composers never use: `+` has no meaning in a Markdown line beyond a list marker (which needs a space after it), carries no shell quoting (unlike `#`, `*`, `$`, `!`, `&`), and reads as "add" the way todo.txt writes `+project`. `#` was rejected (the old task mark and a Markdown heading; topics took it later as `#T12`, and what that costs is written above), `=` and `*` (Markdown emphasis and setext, and `*` globs). The handle is owned by the daemon (Projects): the app never derives one, a rename keeps up to ten old handles as aliases that are never given to another project (a deleted project's stay taken while its record is kept), and a record written before handles existed is given one at its next read or write. A project keeps its last ten old handles: **after ten more renames the oldest one is free again**, so a very old message may then point at another project that took the name, or stay plain text.
 
 ### `+handle` in the work search
 

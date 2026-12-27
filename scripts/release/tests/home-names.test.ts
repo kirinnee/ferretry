@@ -23,7 +23,7 @@ const namesIn = (text: string): string[] => [
 
 describe('every whole home a script puts beside the live one is inside the fence', () => {
   for (const [script, expected] of [
-    ['update.sh', ['-before-']],
+    ['update.sh', ['-before-', '-newer-', '-back-']],
     ['nix-update.sh', ['-before-', '-newer-', '-back-']],
   ] as const)
     test(script, () => {

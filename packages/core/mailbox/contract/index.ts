@@ -42,6 +42,14 @@ export type {
   SendSettlement,
   SessionQueueStore,
 } from './stores.ts';
+export {
+  AGENDA_NOTES,
+  carriedNote,
+  carriedNoteId,
+  isCarriedNote,
+  isCarriedNoteSend,
+  withoutCarriedNotes,
+} from './carried-note.ts';
 export * from './turn-handoff.ts';
 export * from './wire-send.ts';
 // The transcript shapes the send proof reads. The wire has its own `TranscriptEvent`, so this one leaves as `ObservedTranscriptEvent`.

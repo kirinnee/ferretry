@@ -261,7 +261,7 @@ describe('an item projects to the plain version of the build before it', () => {
       after: 'd',
     });
     const projection = projectItem(item, CONTEXT);
-    expect(projection.context).toBe('See the topic ^A1, page Plan\n\nSee the spec of &F12');
+    expect(projection.context).toBe('See the topic #T1, page Plan\n\nSee the spec of &F12');
     expect(projection.page.tabs).toEqual([
       { id: 'one', fromTopic: 'plan' },
       { id: 'two', fromWork: 'spec', task: 'F12' },
@@ -295,7 +295,7 @@ describe('what a ferret is refused for, in a sentence that names the field and t
   test('the topic is named at most once; whether one must be named is the daemon\u2019s to say, and a page of a topic needs one', () => {
     expect(problem({ topic: undefined })).toBe('ACCEPTED');
     expect(problem({ topic: undefined, tabs: [{ id: 'plan', 'from-topic': 'plan' }] })).toContain(
-      'it needs `topic: A12`',
+      'it needs `topic: T12`',
     );
     expect(problem({ newTopic: 'Another' })).toContain('not both');
   });

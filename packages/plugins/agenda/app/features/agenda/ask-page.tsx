@@ -45,9 +45,9 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
+import { type Correct, noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
-import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
+import { choiceSent, NOT_SURE, refusedLine, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
   askAnswers,
@@ -87,7 +87,9 @@ import {
   useEnterPause,
   useFerretWorkspace,
   useOverlayOwnChat,
-  useProjectReferences,
+  useReferenceProofs,
+  useOpenBeside,
+  requestSidePanel,
   useReferenceSurface,
   useRouter,
   useSlotHasUsablePanels,
@@ -123,6 +125,7 @@ import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
+import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -155,6 +158,8 @@ export interface AskPageProps {
    * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
    */
   readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
+  /** An old link, or the search, named a TOPIC: it is no item, so the page goes to where topics are read. Without it the topic's words stand here. */
+  readonly onTopic?: ((topic: { readonly id: string; readonly from?: string | undefined }) => void) | undefined;
 }
 
 /** What the ask's words may link to: the ferrets this machine names, the projects it holds and, for an ask from a ferret, that ferret's files. */
@@ -169,28 +174,35 @@ function AskReferences({
 }) {
   const { navigate } = useRouter();
   const workspace = useFerretWorkspace();
+  const daemon = runtime.connection.daemonId;
+  // A file (no address) is shown by its ferret's workspace, which is the page UNDER an item laid over a chat: `useOpenBeside` takes the item away.
+  const beside = useOpenBeside(daemon, ferret);
   const subject = useMemo(
     () =>
       ferret === undefined
         ? undefined
         : {
             id: ferret,
-            showFiles: () => {
-              if (workspace?.ferret === ferret) workspace.showPanel('files');
-            },
+            showFiles: () =>
+              beside(() => {
+                if (workspace?.ferret === ferret) workspace.showPanel('files');
+                else requestSidePanel({ daemon, ferret, panelId: 'files' });
+              }),
           },
-    [ferret, workspace],
+    [ferret, workspace, beside, daemon],
   );
   const facts = useAgendaReferenceFacts(runtime, navigate, subject);
   const outer = useReferenceSurface();
-  // `+project`: proved by the owner of the project list on THIS machine, unless the surface the ask sits in already proves it.
-  const projects = useProjectReferences(facts.daemonId, ferret, navigate);
+  // The chat's own readers, once: task, item, topic, project, skill, terminal and page are proved by their owners on THIS machine, and a
+  // surface the ask sits in that already proves a kind keeps its own (it comes last).
+  const proofs = useReferenceProofs(daemon, ferret, navigate);
   const surface = useMemo(
     () => ({
-      ...(outer.projectReferenceResolver === undefined ? projects : {}),
+      ...proofs.props,
+      referenceAnswers: proofs.answers,
       ...agendaReferenceSurface(outer, facts),
     }),
-    [outer, facts, projects],
+    [outer, facts, proofs],
   );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }
@@ -230,6 +242,7 @@ export function AskPage({
   onSkip,
   closeLabel: listLabel = 'Back to the agenda',
   ofRequest,
+  onTopic,
   deck,
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
@@ -303,7 +316,13 @@ export function AskPage({
   );
   const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
+  useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told once per topic; the callback is a new one on each draw
+  useEffect(() => {
+    if (topicAt !== undefined) onTopic?.(topicAt);
+  }, [topicAt?.id]);
   const request = subject?.request === undefined ? undefined : ofRequest;
   const onBack = request?.leave ?? backToList;
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
@@ -520,13 +539,16 @@ export function AskPage({
   const deliver = async (post: () => Promise<PostedAnswer>, said: string, sent: Sent | undefined): Promise<void> => {
     // Asked for before the item leaves its list.
     const go = deck === undefined ? (onAnswering?.() ?? onBack) : undefined;
-    const leave = (): void => {
+    const title = plainTitle(subject?.title ?? '');
+    /** Goes on, and answers how to take back the line it said (a deck says its own). */
+    const leave = (): Correct | undefined => {
       if (deck !== undefined) {
         deck.onSent(id, sent);
-        return;
+        return undefined;
       }
-      noteAnswered(plainTitle(subject?.title ?? ''), sent);
+      const correct = noteAnswered(title, sent);
       if (here.current) go?.();
+      return correct;
     };
     giving.current = true;
     setHint(null);
@@ -540,7 +562,14 @@ export function AskPage({
       };
       if (posted.kept) {
         emptyBox(said);
-        leave();
+        const correct = leave();
+        // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
+        posted.outcome.then(
+          outcome => {
+            if (outcome === 'maybe') correct?.(refusedLine(title, NOT_SURE));
+          },
+          (failure: unknown) => correct?.(refusedLine(title, wordsOf(failure))),
+        );
         // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
         posted.outcome
           .then(outcome => {
@@ -744,7 +773,9 @@ export function AskPage({
     );
   }
 
-  // A topic opens here from an old link, the Log or the search: while topics are off it says that, and shows nothing of the topic.
+  if (topicAt !== undefined) return null;
+
+  // A topic opens here from an old link or the search: while topics are off it says that, and shows nothing of the topic.
   if (topicsOff && subject.type === 'topic')
     return (
       <section

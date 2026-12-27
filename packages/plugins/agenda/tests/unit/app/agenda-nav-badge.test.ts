@@ -124,6 +124,29 @@ describe('the Agenda door’s count', () => {
     stop();
   });
 
+  it('counts a notice that waits for a Got it, and reads on past rows that do not count, so the number is exact', async () => {
+    const client = {
+      ...askWorld().client(),
+      conditional: async (_route: string, _params: unknown, init?: { query?: Record<string, string> }) => {
+        const body =
+          init?.query?.requests === 'only'
+            ? page([], null)
+            : init?.query?.cursor === undefined
+              ? page(
+                  [row(1, { type: 'notice', noticeAs: 'counts' }), row(2, { type: 'notice', noticeAs: 'old' })],
+                  'c2',
+                )
+              : page([row(3), row(4, { type: 'notice', noticeAs: 'told' })], null);
+        return { status: 200, etag: JSON.stringify(init?.query ?? {}), body };
+      },
+    };
+    const badge = inboxBadgeOf(client as never, immediate);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect([badge.count(), badge.partial()]).toEqual([2, false]);
+    stop();
+  });
+
   it('reads a few more pages when the first holds nobody on the owner’s turn, so a notice-only page is not a false nothing', async () => {
     const asked: (string | undefined)[] = [];
     const client = {

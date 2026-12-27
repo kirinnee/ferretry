@@ -177,3 +177,45 @@
   justify-content: center;
   min-width: 44px;
 }
+
+/* HOW STRICT (lock-mark.tsx): the mark is a button with its word; its menu opens UPWARD. 28 px high for a mouse, 44 px for a finger
+   (the press area grows over the strip, never wider than its own word and icon). Theme tokens only. */
+.fy-speaker-mark__button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--text-sm, 0.875rem);
+  gap: var(--gap-xs, 4px);
+  min-height: 28px;
+  padding: 0 var(--gap-sm);
+}
+.fy-speaker-mark__button:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .fy-speaker-mark__button,
+  .fy-composer .fy-composer-row button.fy-speaker-mark__button {
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    width: auto;
+  }
+}
+/* The menu itself is the app's own ContextMenu, drawn in the browser's top layer; the tooltip steps aside while it is open. */
+.fy-speaker-mark:has(.fy-ctx-menu) .fy-speaker-mark__tip,
+.fy-speaker-mark__button[aria-expanded='true'] ~ .fy-speaker-mark__tip {
+  display: none;
+}
+/* A narrow window: the lock is the icon alone (44 px on a finger), its word stays in the name, on hover and in the menu. The call's keys
+   share one row with + and Send, and the word does not fit there (`.fy-speaker-mark__word` is the class the dock's own row query hides too). */
+@media (max-width: 439px) {
+  .fy-speaker-mark__word {
+    display: none;
+  }
+}

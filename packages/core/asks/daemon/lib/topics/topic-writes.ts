@@ -14,6 +14,7 @@ import {
   digestOf,
   isOwner,
   requireOwnerOrRaiser,
+  topicReference,
 } from '../../../contract/v2/index.ts';
 import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { idText } from '../store/rows.ts';
@@ -60,7 +61,9 @@ export async function createTopic(
                 { title: write.title, ask: write.premise, from: by, card: undefined },
                 await nearOpen(ctx, by, 'topic', undefined),
               );
-              return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic');
+              return verdict === undefined
+                ? undefined
+                : nearSentence(verdict, topicReference(verdict.item.id), 'fy', 'topic');
             },
           },
         }

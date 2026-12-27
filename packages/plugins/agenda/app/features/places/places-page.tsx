@@ -12,7 +12,7 @@ import { usePageWidth } from '../../hooks/use-page-width.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
-import { openRequest, useRequestCardAsks } from '../../shell.ts';
+import { openRequest, topicAddress, useRequestCardAsks, useRouter } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxHead } from './inbox-head.tsx';
@@ -36,6 +36,7 @@ const NO_ROWS: readonly AskRow[] = [];
 
 export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
+  const { navigate } = useRouter();
   const width = usePageWidth();
   const topicsOff = useTopicsOff(daemon);
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
@@ -86,12 +87,17 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   const openAsk = (row: AskRow): void => onOpen(row, boardOf(row));
   const openRequestRow = (row: AskRow): void =>
     row.type === 'input' || cards.has(row.id) ? openRequest({ daemon, ask: row.id }) : openAsk(row);
+  // A topic stands beside its ferret's chat, never on a page by itself: Back leads to this place again.
   const openTopic = (row: AskRow): void => {
     seen.markOpened(row.id, row.at);
-    openAsk(row);
+    navigate(topicAddress({ daemon, ferret: row.from, topic: row.id }));
   };
-  const openHit = (hit: SearchOpen): void =>
-    hit.kind === 'ask' ? onOpen({ id: hit.ask }, hit.ferret) : onOpenCard(hit.id);
+  const openHit = (hit: SearchOpen): void => {
+    const topic = hit.kind === 'ask' ? topicRows.get(hit.ask) : undefined;
+    if (topic !== undefined) openTopic(topic);
+    else if (hit.kind === 'ask') onOpen({ id: hit.ask }, hit.ferret);
+    else onOpenCard(hit.id);
+  };
   const searchable = (body: ReactNode): ReactNode => (
     <PlaceSearch
       client={runtime.client}
@@ -115,7 +121,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows, requests.rows)}
+          counts={inboxCounts(open.list.rows, requests.rows, requests.parked)}
           cut={cut}
           filter={filter}
           menu={
