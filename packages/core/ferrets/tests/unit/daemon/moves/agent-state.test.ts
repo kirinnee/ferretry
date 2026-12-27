@@ -10,7 +10,8 @@ const HANDLE = '%1' as RunnerHandle;
 const FERRET = 'wren' as FerretId;
 
 const rest: RunnerLook = { frame: 'f', working: false, atPrompt: true, permission: false };
-const askedOf = (runner: Pick<Runner, 'quiet' | 'look'> | undefined) => agentStateOf(runner, HANDLE, FERRET);
+const askedOf = (runner: Pick<Runner, 'quiet' | 'look' | 'identify'> | undefined) =>
+  agentStateOf(runner, HANDLE, FERRET);
 
 describe('an agent on a runner that says whether it is at rest', () => {
   test('is believed, and nothing live behind the handle is gone', async () => {
@@ -47,6 +48,29 @@ describe('an agent in a pane (a runner that only looks)', () => {
       await askedOf({
         look: async () => {
           throw new Error('the pane could not be read');
+        },
+      }),
+    ).toBe('unanswered');
+  });
+});
+
+describe('a pane whose look saw nothing', () => {
+  const unseen = async () => undefined;
+
+  test('goes when the runner proves it gone, or keeps only a dead one with no root process (an ended ferret)', async () => {
+    expect(await askedOf({ look: unseen, identify: async () => 'gone' })).toBe('gone');
+    expect(await askedOf({ look: unseen, identify: async () => ({ handle: HANDLE }) })).toBe('gone');
+  });
+
+  test('is refused when a root process is there, when the runner cannot tell, or when asking throws', async () => {
+    expect(await askedOf({ look: unseen, identify: async () => ({ handle: HANDLE, pid: 42 }) })).toBe('unanswered');
+    expect(await askedOf({ look: unseen, identify: async () => undefined })).toBe('unanswered');
+    expect(await askedOf({ look: unseen })).toBe('unanswered');
+    expect(
+      await askedOf({
+        look: unseen,
+        identify: async () => {
+          throw new Error('the pane could not be identified');
         },
       }),
     ).toBe('unanswered');
