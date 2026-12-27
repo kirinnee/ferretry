@@ -138,7 +138,7 @@ describe('the press by way of Nix', () => {
     expect(w.runs.map(run => run.program)).toEqual(['/usr/bin/sudo', '/bin/sh']);
     expect(w.runs[0]?.text).toContain('flock -n 9');
     expect(w.runs[1]?.text).toContain('profile install');
-    expect(w.calls).toEqual(['download', 'note:began', 'note:done', 'cleanup', 'switch']);
+    expect(w.calls).toEqual(['choose:nix', 'download', 'note:began', 'note:done', 'cleanup', 'switch']);
     expect(job.nix).toEqual({ state: 'ready' });
     expect(job.tools.map(tool => [tool.id, tool.state])).toEqual([
       ['tmux', 'here'],
@@ -153,7 +153,7 @@ describe('the press by way of Nix', () => {
     expect(w.runs).toHaveLength(1);
     expect(w.runs[0]?.text).not.toContain('flock');
     expect(job.nix).toBeUndefined();
-    expect(w.calls).toEqual(['switch']);
+    expect(w.calls).toEqual(['choose:nix', 'switch']);
     expect(job.tools.every(tool => tool.state === 'here')).toBe(true);
   });
 
@@ -418,7 +418,7 @@ describe('Nix is recommended: row.get stays the system text', () => {
       }),
     });
     const tmux = view.tools.find(tool => tool.id === 'tmux');
-    expect(JSON.stringify(tmux?.get)).toContain('apt-get');
+    expect(JSON.stringify(tmux?.get)).toContain('$apt');
     expect(JSON.stringify(tmux?.get)).not.toContain('nix profile');
     expect(tmux?.nixGet?.command).toContain('nix');
   });
@@ -489,7 +489,7 @@ describe('a /nix that does not answer', () => {
   test('ours (our installer broke off): the system way keeps its press, as before', async () => {
     const view = await readHalf(true)();
     const tmux = view.tools.find(row => row.id === 'tmux');
-    expect(tmux?.get).toMatchObject({ command: expect.stringContaining('apt-get') });
+    expect(tmux?.get).toMatchObject({ command: expect.stringContaining('$apt') });
   });
 });
 
