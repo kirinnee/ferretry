@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { WATCH_STATE, WatchSnapshotSchema, type WatchOverview } from '../../contract/index.ts';
+import { WatchStore } from '../../daemon/features/watch/store.ts';
 import { addMainRunsRelease } from '../../contract/watch.upgrade.ts';
 import daemon from '../../daemon/index.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
@@ -14,6 +16,8 @@ const RUNS = `${BASE}/actions/runs?per_page=30`;
 const SHA = 'abcdef1234567890abcdef1234567890abcdef12';
 const STEP = 301_000;
 const AT = '2026-12-26T20:10:00Z';
+
+const quiet: never = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet } as never;
 
 const project = {
   id: P1,
@@ -350,5 +354,19 @@ describe('watch: main, runs and release', () => {
     // Nothing is told (the first look is a baseline), and the PR is held from GitHub's own answer.
     expect(sent.length).toBe(0);
     expect((await view(host))?.pulls[0]?.ci).toBe('failing');
+  });
+
+  test('the REAL bytes a format 1 release wrote (tests/fixtures/upgrade/watch.v1.json) open through the step with both PRs whole', async () => {
+    const github = new FakeGithub();
+    servePr(github, [{ status: 'completed', conclusion: 'success' }]);
+    const host = await boot(github);
+    host
+      .state('pulls')
+      .plant(WATCH_STATE, readFileSync(new URL('../fixtures/upgrade/watch.v1.json', import.meta.url), 'utf8'), P1);
+    const held = await new WatchStore(host.state('pulls').port([WATCH_STATE]), quiet).read(P1);
+    expect(held?.repos[0]?.pulls.map(each => [each.number, each.mine, each.ci])).toEqual([
+      [7, true, 'running'],
+      [9, false, 'passing'],
+    ]);
   });
 });
