@@ -1,0 +1,139 @@
+/**
+ * THE NUMBER ON A FERRET'S ROW (lizzette via maleigha, 2026-12-26): where the Agenda says where a press goes (`needsYou.oldest`, asked AT the press), the
+ * number is a link of its own BESIDE the row's link (never inside it), with the chat's address; a plain press goes to that item over the ferret's chat,
+ * and Ctrl, Cmd, Shift, Alt keep what a browser does with the row's link. No function: the number stays text, as before.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ScreenHrefProvider } from '@ferretry/app';
+import { FerretRow } from '../../../../app/features/list/ferret-row.tsx';
+import type { FerretNeedsYou } from '../../../../contract/index.ts';
+import { interact, type Mounted, mount, must } from '../support/dom.ts';
+import { summary as ferretSummary } from './support.ts';
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const href = (daemon: unknown, plugin: unknown, screen: unknown, params?: Record<string, string>): string => {
+  const { ferret, ask } = params ?? {};
+  return `/d/${String(daemon)}/${String(plugin)}/${String(screen)}/${ferret}/${ask}`;
+};
+
+const entry = (oldest?: FerretNeedsYou['oldest'], count = 3): FerretNeedsYou => ({
+  count,
+  latestAt: '2026-08-01T12:00:00.000Z',
+  ask: 'Which branch?',
+  ...(oldest === undefined ? {} : { oldest }),
+});
+
+const draw = async (needsYou: FerretNeedsYou, over: { readonly active?: boolean; readonly navigate?: false } = {}) => {
+  const went: string[] = [];
+  mounted = await mount(
+    <ScreenHrefProvider href={href as never}>
+      <ul>
+        <FerretRow
+          active={over.active ?? false}
+          daemon="alpha"
+          ferret={ferretSummary('p', { title: 'Parked' })}
+          needsYou={needsYou}
+          {...(over.navigate === false ? {} : { onNavigate: (to: string) => went.push(to) })}
+        />
+      </ul>
+    </ScreenHrefProvider>,
+  );
+  return { went, root: mounted.container };
+};
+const target = { plugin: 'agenda', screen: 'agenda-ask', params: { ferret: 'p', ask: 'A7' } };
+const press = (root: Element, init: MouseEventInit = {}) =>
+  interact(() => {
+    must(root.querySelector('[data-sbar-number-link]'), 'the number link').dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init }),
+    );
+  });
+
+describe('the number on a ferret row', () => {
+  it('is a link of its own beside the row link, never inside it, with the chat’s address and its own spoken name', async () => {
+    const { root } = await draw(entry(() => target));
+    const link = must(root.querySelector('[data-sbar-number-link]'), 'the number link');
+    expect(link.tagName).toBe('A');
+    expect(link.closest('[data-sbar-session]'), 'not inside the row’s link').toBeNull();
+    expect(link.getAttribute('href')).toMatch(/\/ferrets\/p\/chat$|chat/u);
+    expect(link.textContent).toBe('3 open items, open the oldest');
+  });
+
+  it('says "1 open item" for one', async () => {
+    const { root } = await draw(entry(() => target, 1));
+    expect(root.querySelector('[data-sbar-number-link]')?.textContent).toBe('1 open item, open the oldest');
+  });
+
+  it('a plain press opens the chat of THIS ferret and then the item over it (the chat stands under the item)', async () => {
+    const { root, went } = await draw(entry(() => target));
+    await press(root);
+    expect(went).toHaveLength(2);
+    expect(went[0]).toMatch(/chat/u);
+    expect(went[1]).toBe('/d/alpha/agenda/agenda-ask/p/A7');
+  });
+
+  it('on the ferret’s own open chat a plain press opens only the item', async () => {
+    const { root, went } = await draw(
+      entry(() => target),
+      { active: true },
+    );
+    await press(root);
+    expect(went).toEqual(['/d/alpha/agenda/agenda-ask/p/A7']);
+  });
+
+  it('is asked AT the press: nothing left (answered or put off elsewhere meanwhile) opens the chat, never an empty window', async () => {
+    let calls = 0;
+    const { root, went } = await draw(
+      entry(() => {
+        calls += 1;
+        return undefined;
+      }),
+    );
+    expect(calls, 'not asked while drawing').toBe(0);
+    await press(root);
+    expect(calls).toBe(1);
+    expect(went).toHaveLength(1);
+    expect(went[0]).toMatch(/chat/u);
+  });
+
+  it('Ctrl, Cmd, Shift and Alt keep what a browser does with a link: nothing is taken, the function is not asked', async () => {
+    let calls = 0;
+    const { root, went } = await draw(
+      entry(() => {
+        calls += 1;
+        return target;
+      }),
+    );
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
+      await press(root, init);
+    expect(went).toEqual([]);
+    expect(calls).toBe(0);
+  });
+
+  it('is text, as before, where no function is given or the page cannot step its router', async () => {
+    const plain = await draw(entry(undefined));
+    expect(plain.root.querySelector('[data-sbar-number-link]')).toBeNull();
+    expect(plain.root.querySelector('[data-sbar-unread]')?.textContent).toBe('3');
+    await mounted?.unmount();
+    const norouter = await draw(
+      entry(() => target),
+      { navigate: false },
+    );
+    expect(norouter.root.querySelector('[data-sbar-number-link]')).toBeNull();
+  });
+
+  it('leaves the row’s own press alone: it still opens the chat', async () => {
+    const { root, went } = await draw(entry(() => target));
+    await interact(() => {
+      must(root.querySelector('[data-sbar-session]'), 'the row').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+      );
+    });
+    expect(went).toHaveLength(1);
+    expect(went[0]).toMatch(/chat/u);
+  });
+});

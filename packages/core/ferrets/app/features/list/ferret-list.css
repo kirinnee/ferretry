@@ -666,3 +666,26 @@
 [data-sbar-density='minimal'] .fy-sbar__detail {
   display: none;
 }
+
+/* THE NUMBER'S OWN LINK: a press target over the count badge (the badge is drawn inside the row's link, and a link must not stand inside a link).
+   At least the control floor (24px on a wide screen, 44px under a finger), centred on the badge, so the title is no shorter and the row no higher;
+   it is a sibling before the sub-ferret chevron, the pin and the menu, which lie at the line's right end and are never under it. A sign on hover and
+   on keyboard focus that it is a target of its own. */
+.fy-sbar__number-link {
+  position: absolute;
+  z-index: 1;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+}
+.fy-sbar__number-link:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+.fy-sbar__number-link:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
+}
