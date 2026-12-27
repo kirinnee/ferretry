@@ -34,7 +34,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
 - `about`: their wish, one short line, as above, or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
 - `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
-- An answered item sleeps. Ask anew on that same item (`put`), not beside it, rewritten for their answer; a field asked again keeps its `id`.
+- An answered item sleeps. Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.
 - A `got-it` on an answered item says if they must press:
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.
   - `ack: false`, it sleeps on: they decided, by button or in words ("yes, go on"), and it is done; or you are still on it.
