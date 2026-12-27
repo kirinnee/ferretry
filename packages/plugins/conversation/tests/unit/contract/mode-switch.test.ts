@@ -6,7 +6,7 @@ import {
   TOPICS_SWITCH,
   WORK_SWITCH,
 } from '../../../contract/mode-switch.ts';
-import { isCarriedNote, partOfNote } from '@ferretry/core-mailbox/contract';
+import { AGENDA_NOTES, isCarriedNote, partOfNote, TOPICS_NOTES, WORK_NOTES } from '@ferretry/core-mailbox/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { deviceStanding, ferretStanding, ownerStanding, wardenStanding } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
@@ -74,6 +74,22 @@ describe('the three sentences', () => {
     const old = 'Agenda is now ON for you. The agenda part of your instructions holds again, from this message on.';
     expect(isCarriedNote(old)).toBe(true);
     expect(partOfNote(old)).toBe('Agenda');
+  });
+
+  test('every ON line names the command that gives the part a ferret started without it, and the old ON sentences of Work and Topics still come off', () => {
+    for (const [notes, part] of [
+      [AGENDA_NOTES, 'agenda'],
+      [WORK_NOTES, 'work'],
+      [TOPICS_NOTES, 'topics'],
+    ] as const)
+      expect(notes.on).toContain(`fy instructions --text ${part}`);
+    for (const old of [
+      'Work is now ON for you. The work part of your instructions holds again, from this message on.',
+      'Topics are now ON for you. The topics part of your instructions holds again, from this message on.',
+    ]) {
+      expect(isCarriedNote(old)).toBe(true);
+      expect(partOfNote(old)).toBe(old.startsWith('Work') ? 'Work' : 'Topics');
+    }
   });
 });
 
