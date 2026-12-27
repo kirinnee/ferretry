@@ -1,0 +1,195 @@
+/**
+ * WHAT CHANGED ON AN ITEM, in the words of the page. The terminal's text (`agendaChanges` in Asks' contract) names a round, an action and an option
+ * by its id: that is right for a terminal and wrong for a person. This is the page's own list: the SAME parts, names and order as the item's page
+ * (What you wanted, Based on, Context, Where we are, What I need, The answers; the names are the one table of `ui/segments.tsx`), and the answers
+ * one line each, the name in bold and then its detail, only those that differ. It is PURE, and it takes the item's `page` from both versions when
+ * both have one; when only one version has a page it compares the plain fields of both (never a page with nothing).
+ */
+
+import { itemPageOf } from './item-page.ts';
+import { segmentById } from '../shell.ts';
+
+/** One version of an item as "What changed" reads it: the plain document and, when it was written as an item, its page. */
+export interface ItemDoc {
+  readonly agenda: {
+    readonly title: string;
+    readonly premise: string;
+    readonly context: string;
+    readonly whereWeAre: string;
+    readonly rounds: readonly { readonly action: unknown }[];
+    readonly links: {
+      readonly tasks: readonly string[];
+      readonly artifacts: readonly { readonly kind: string; readonly title: string; readonly ref: string }[];
+    };
+  };
+  readonly page?: unknown;
+}
+
+/** One part that differs; a side that is missing was not there in that version. */
+export interface ItemChange {
+  readonly key: string;
+  readonly label: string;
+  readonly before?: string | undefined;
+  readonly after?: string | undefined;
+}
+
+/** "You asked:" and "Not asked by you:" begin what an older item wrote into `about`: the name says it, so those words are not shown. */
+const ASKED = /^\s*(?:you asked|not asked by you)\s*:\s*/iu;
+/** The word a ferret writes for a part that is not useful this time. */
+const NOT_NEEDED = 'not-needed';
+
+const words = (text: string | undefined): string | undefined => {
+  const plain = text?.replace(ASKED, '').trim();
+  return plain === undefined || plain === '' || plain === NOT_NEEDED ? undefined : plain;
+};
+
+const name = (id: 'wanted' | 'based' | 'around' | 'where'): string => segmentById(id).name;
+
+interface Action {
+  readonly type?: string;
+  readonly options?: readonly { readonly id: string; readonly label: string; readonly detail?: string }[];
+  readonly recommended?: string;
+  readonly why?: string;
+  readonly fields?: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly options?: readonly { readonly label: string; readonly description?: string }[];
+  }[];
+}
+
+interface Line {
+  readonly key: string;
+  readonly text: string;
+}
+
+const bold = (label: string, detail: string | undefined): string =>
+  `**${label}**${detail === undefined || detail === '' ? '' : ` — ${detail}`}`;
+
+/** The answers of an action, one line each, by what a person reads: no ids, no types, no round. */
+const answerLines = (action: Action | undefined): readonly Line[] => {
+  if (action === undefined) return [];
+  switch (action.type) {
+    case 'got-it':
+      return [{ key: 'got-it', text: '**Got it**' }];
+    case 'later':
+      return [{ key: 'later', text: '**Later**' }];
+    case 'choice': {
+      const options = action.options ?? [];
+      const pick = options.find(option => option.id === action.recommended);
+      return [
+        ...options.map(option => ({ key: `option:${option.id}`, text: bold(option.label, option.detail) })),
+        ...(pick === undefined
+          ? []
+          : [{ key: 'pick', text: `My pick: ${pick.label}${action.why === undefined ? '' : `. ${action.why}`}` }]),
+      ];
+    }
+    case 'form':
+      return (action.fields ?? []).map(field => ({
+        key: `field:${field.id}`,
+        text: bold(
+          field.label,
+          (field.options ?? []).length === 0 ? undefined : (field.options ?? []).map(option => option.label).join(', '),
+        ),
+      }));
+    default:
+      return [];
+  }
+};
+
+/** Only the answers that differ: a line that is the same on both sides is not shown; a line on one side only is. */
+const answersChange = (before: Action | undefined, after: Action | undefined): readonly ItemChange[] => {
+  const was = answerLines(before);
+  const now = answerLines(after);
+  const same = (line: Line, others: readonly Line[]): boolean =>
+    others.some(other => other.key === line.key && other.text === line.text);
+  const removed = was.filter(line => !same(line, now)).map(line => line.text);
+  const added = now.filter(line => !same(line, was)).map(line => line.text);
+  if (removed.length === 0 && added.length === 0) return [];
+  return [
+    {
+      key: 'answers',
+      label: 'The answers',
+      ...(removed.length === 0 ? {} : { before: removed.join('\n\n') }),
+      ...(added.length === 0 ? {} : { after: added.join('\n\n') }),
+    },
+  ];
+};
+
+const part = (key: string, label: string, before: string | undefined, after: string | undefined): ItemChange[] =>
+  before === after
+    ? []
+    : [{ key, label, ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }) }];
+
+const linksText = (links: ItemDoc['agenda']['links']): string | undefined => {
+  const lines = [
+    ...(links.tasks.length === 0 ? [] : [`Tasks: ${links.tasks.join(', ')}`]),
+    ...links.artifacts.map(artifact => `${artifact.title} — ${artifact.ref}`),
+  ];
+  return lines.length === 0 ? undefined : lines.join('\n\n');
+};
+
+const lastAction = (doc: ItemDoc): Action | undefined => doc.agenda.rounds.at(-1)?.action as Action | undefined;
+
+/** What the item's own page adds to the plain fields: the parts a ferret wrote on their own. */
+const pageText = (doc: ItemDoc) => {
+  const page = itemPageOf({ page: doc.page });
+  if (page === undefined) return undefined;
+  const own = page.tabs.flatMap(tab => (tab.kind === 'own' ? [tab] : []));
+  return {
+    about: page.leftOut.has('about') ? undefined : words(doc.agenda.premise),
+    basis: words(page.basis),
+    around: words(page.around),
+    where: page.leftOut.has('where') ? undefined : words(doc.agenda.whereWeAre),
+    need: page.leftOut.has('need') ? undefined : words(page.need),
+    steps:
+      page.steps.length === 0
+        ? undefined
+        : page.steps.map(step => `- ${step.text}${step.detail === undefined ? '' : ` — ${step.detail}`}`).join('\n'),
+    sections:
+      page.sections.length === 0
+        ? undefined
+        : page.sections.map(section => `**${section.title}**\n\n${section.body}`).join('\n\n'),
+    tabs: own,
+  };
+};
+
+/**
+ * What changed between two versions of an item, in the order the item's page draws its parts. Both versions have a page: its parts are compared
+ * one by one (Based on and Context are two parts, and only the one that changed is shown). Otherwise the plain fields of both are compared under
+ * the same names wherever they fit.
+ */
+export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChange[] => {
+  const was = pageText(before);
+  const now = pageText(after);
+  const head = part('title', 'Title', before.agenda.title, after.agenda.title);
+  const tail = [
+    ...answersChange(lastAction(before), lastAction(after)),
+    ...part('links', 'Links', linksText(before.agenda.links), linksText(after.agenda.links)),
+  ];
+  if (was === undefined || now === undefined)
+    return [
+      ...head,
+      ...part('premise', name('wanted'), words(before.agenda.premise), words(after.agenda.premise)),
+      ...part('around', name('around'), words(before.agenda.context), words(after.agenda.context)),
+      ...part('where-we-are', name('where'), words(before.agenda.whereWeAre), words(after.agenda.whereWeAre)),
+      ...tail,
+    ];
+  const tabIds = [...new Set([...now.tabs, ...was.tabs].map(tab => tab.id))];
+  return [
+    ...head,
+    ...part('premise', name('wanted'), was.about, now.about),
+    ...part('basis', name('based'), was.basis, now.basis),
+    ...part('around', name('around'), was.around, now.around),
+    ...part('where-we-are', name('where'), was.where, now.where),
+    ...part('need', 'What I need', was.need, now.need),
+    ...part('steps', 'Steps', was.steps, now.steps),
+    ...part('sections', 'Sections', was.sections, now.sections),
+    ...tabIds.flatMap(id => {
+      const old = was.tabs.find(tab => tab.id === id);
+      const next = now.tabs.find(tab => tab.id === id);
+      const shown = next ?? old;
+      return part(`tab:${id}`, `Page: ${shown?.title ?? id}`, old?.body, next?.body);
+    }),
+    ...tail,
+  ];
+};

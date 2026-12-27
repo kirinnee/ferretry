@@ -99,12 +99,7 @@ function Part({
         {note === undefined ? null : <span className="fy-changes__note"> ({note})</span>}
       </h3>
       {changeSegments(compare(change.before ?? '', change.after ?? '')).map((segment, index) =>
-        segment.kind === 'same' ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: segments are replaced whole
-          <p className="fy-changes__same" key={index}>
-            {segment.blocks === 1 ? '1 unchanged block' : `${segment.blocks} unchanged blocks`}
-          </p>
-        ) : (
+        segment.kind === 'same' ? null : (
           // biome-ignore lint/suspicious/noArrayIndexKey: segments are replaced whole
           <Moved docKey={`changes:${of}:${change.key}:${index}`} key={index} segment={segment} />
         ),
