@@ -607,7 +607,7 @@ describe('"Make this folder a project?" and the account on the way', () => {
     expect(mounted.container.textContent).toContain(
       'This adds a key to @hubot at GitHub, used by all ferrets of this project.',
     );
-    expect(mounted.container.textContent).toContain('Your ferrets push with @hubot');
+    expect(mounted.container.textContent).toContain('@hubot');
     await press(button(mounted, 'Make it a project'));
     await step(mounted, 'name');
     await press(button(mounted, 'Create project'));

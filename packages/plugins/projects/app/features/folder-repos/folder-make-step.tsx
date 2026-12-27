@@ -346,7 +346,7 @@ function CardRow({
         {sign}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="break-all text-ui font-semibold text-fg">{title}</span>
+        <span className="break-words text-ui font-semibold text-fg">{title}</span>
         <span className="text-meta leading-tight text-muted">{quiet}</span>
       </span>
       {act}
