@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import {
   type AgyRig,
   ask,
@@ -24,8 +22,11 @@ setDefaultTimeout(120_000);
  * Ten tools allowed by the launch mode over a restart (each once, none hangs); a message sent in the second of the stop (heard once, or
  * still held, never lost); a permission asked while no daemon is there (a card again, same id over another restart, answered once);
  * and an agent that goes on without a yes (the card closes, the chat and the security log say so once).
+ *
+ * All the tests share one agent log, so each counts from where the log stood when it began.
  */
 let rig: AgyRig;
+const PROMPT = '"method":"session/prompt"';
 const sends = async (id: string): Promise<{ sendId: string; fate: string }[]> =>
   ((await rig.daemon.call('GET', `/v1/ferrets/${id}/sends`)).json?.sends ?? []) as { sendId: string; fate: string }[];
 
@@ -43,11 +44,12 @@ describe('tools the launch mode allows by itself, over a restart (SIT)', () => {
       Array.from({ length: to - from + 1 }, (_, n) => [ask(`quick-${from + n}`), done(`quick-${from + n}`)]).flat();
     await rig.script([[...quick(1, 5), { wait: 6_000 }, ...quick(6, 10), say('J-DONE-ALL'), { end: 'end_turn' }]]);
     const agents = await heldAgents(rig);
+    const answersBefore = await inLog(rig, 'permissionAnswer');
     const id = await startFerret(rig, 'Run ten tools.');
     await waitFor(
       rig,
       'five tools were allowed',
-      () => inLog(rig, 'permissionAnswer'),
+      async () => (await inLog(rig, 'permissionAnswer')) - answersBefore,
       count => count >= 5,
     );
     await rig.daemon.restart();
@@ -64,7 +66,7 @@ describe('tools the launch mode allows by itself, over a restart (SIT)', () => {
       () => stateOf(rig, id),
       state => state === 'idle',
     );
-    expect(await inLog(rig, 'permissionAnswer')).toBe(10);
+    expect((await inLog(rig, 'permissionAnswer')) - answersBefore).toBe(10);
     expect(await inChat(rig, 'J-DONE-ALL'), JSON.stringify(await hits(rig, 'J-DONE-ALL'))).toBe(1);
   });
 });
@@ -75,6 +77,7 @@ describe('a message sent in the second of the stop (SIT)', () => {
       [say('K-FIRST-REPLY'), { end: 'end_turn' }],
       [say('K-SECOND-REPLY'), { end: 'end_turn' }],
     ]);
+    const promptsBefore = await inLog(rig, PROMPT);
     const id = await startFerret(rig, 'First.');
     await waitFor(
       rig,
@@ -122,21 +125,21 @@ describe('a message sent in the second of the stop (SIT)', () => {
       state => state === 'idle',
     );
     expect(await inChat(rig, 'K-SECOND-REPLY'), JSON.stringify(await hits(rig, 'K-SECOND-REPLY'))).toBe(1);
-    expect(await inLog(rig, 'in the last second')).toBeLessThanOrEqual(1);
+    // The agent was prompted exactly twice (the first message and this one), and the person's words stand once in the chat.
+    expect((await inLog(rig, PROMPT)) - promptsBefore).toBe(2);
+    expect(await inChat(rig, 'in the last second')).toBe(1);
   });
 });
 
 describe('a permission asked while the daemon is away (SIT)', () => {
   it('is a card when it comes back, keeps its id over another restart, and is answered once', async () => {
-    // From here the agent ASKS (the launch mode no longer allows by itself): tightening takes effect at once.
-    await writeFile(
-      path.join(rig.daemon.home, 'config/harness-antigravity.yaml'),
-      `binary: ${path.join(path.dirname(rig.daemon.root), 'x')}\n`,
-    ).catch(() => undefined);
+    // From here the agent ASKS (the launch mode no longer allows by itself): a tightening, in force at once.
+    await rig.permissionMode('auto');
     await rig.script([
       [{ wait: 5_500 }, { permission: ask('echo hello-from-held') }, say('Permission-AFTER done'), { end: 'end_turn' }],
     ]);
     const agents = await heldAgents(rig);
+    const answersBefore = await inLog(rig, 'permissionAnswer');
     const id = await startFerret(rig, 'Run a command.');
     await waitFor(
       rig,
@@ -155,7 +158,7 @@ describe('a permission asked while the daemon is away (SIT)', () => {
       found => found !== undefined,
     );
     expect(card?.id).toBeDefined();
-    expect(await inLog(rig, 'permissionAnswer')).toBe(0);
+    expect((await inLog(rig, 'permissionAnswer')) - answersBefore).toBe(0);
     await rig.daemon.restart(undefined, { signal: 'SIGKILL' });
     const again = await waitFor(
       rig,
@@ -192,13 +195,14 @@ describe('a permission asked while the daemon is away (SIT)', () => {
     expect(await inChat(rig, 'Permission-AFTER done'), JSON.stringify(await hits(rig, 'Permission-AFTER done'))).toBe(
       1,
     );
-    expect(await inLog(rig, 'permissionAnswer')).toBe(1);
+    expect((await inLog(rig, 'permissionAnswer')) - answersBefore).toBe(1);
     expect(await heldAgents(rig)).toBe(agents + 1);
   });
 });
 
 describe('a yes nobody gave (SIT)', () => {
   it('is seen: the card closes, the chat and the security log say the agent went on without a yes, once', async () => {
+    await rig.permissionMode('auto');
     await rig.script([
       [
         { permission: ask('forged-tool'), proceed: true },

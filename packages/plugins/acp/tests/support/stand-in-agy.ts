@@ -27,6 +27,8 @@ export interface AgyRig {
   readonly logPath: string;
   /** Sets what the next agent that starts will do (one list of steps per prompt). */
   readonly script: (prompts: readonly Record<string, unknown>[][]) => Promise<void>;
+  /** The launch mode of the NEXT ferrets: `auto` means the agent ASKS (a tightening, in force at once); `skip` (the default) allows once by itself. */
+  readonly permissionMode: (mode: 'auto' | 'skip') => Promise<void>;
   readonly stop: () => Promise<void>;
 }
 
@@ -117,6 +119,13 @@ export async function startAgyRig(): Promise<AgyRig> {
         path.join(projectFolder, 'script.json'),
         JSON.stringify({ log: logPath, received: path.join(projectFolder, 'script.received'), prompts }),
       );
+    },
+    permissionMode: async mode => {
+      await writeFile(
+        path.join(daemon.home, 'config/harness-antigravity.yaml'),
+        `binary: ${agyPath}\npermissionMode: ${mode}\n`,
+      );
+      await Bun.sleep(1_500);
     },
     stop: async () => await daemon.stop(),
   };

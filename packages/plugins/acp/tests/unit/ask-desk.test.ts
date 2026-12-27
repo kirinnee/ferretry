@@ -631,6 +631,14 @@ describe('an act that comes in while a step is being saved', () => {
     expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
   });
 
+  test('a request of another method is answered "method not found", and rejects when that was not written', async () => {
+    const r = rig();
+    await r.desk.request(1, 'fs/read_text_file', {});
+    expect(r.log).toEqual(['error 1 -32601']);
+    r.written.on = false;
+    await expect(r.desk.request(2, 'fs/read_text_file', {})).rejects.toBeInstanceOf(AnswerNotWritten);
+  });
+
   test('a question refused or cancelled while nothing can be written leaves no "closed" commit behind it', async () => {
     const r = rig();
     const making = hold(r, 'hold');

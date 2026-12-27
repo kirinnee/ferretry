@@ -50,7 +50,6 @@ export interface AskDeskPorts {
   readonly log: Log;
 }
 
-/** The sentence said in the chat when the agent goes on with a question nobody answered. */
 /**
  * What `request()` REJECTS with when its answer to the agent was not written (a restart is letting go, or the writer is gone): nothing was
  * committed, so whoever reads the agent's lines must not move its place behind this one; the line is read again at the join.
@@ -62,6 +61,7 @@ export class AnswerNotWritten extends Error {
   }
 }
 
+/** The sentence said in the chat when the agent goes on with a question nobody answered. */
 export const WENT_ON_WITHOUT_YES = 'The agent went on without a yes from Ferretry.';
 
 /** Said on a card whose answer was on its way when the daemon was away: nothing is sent again by itself. */
@@ -129,15 +129,16 @@ export class AskDesk {
     return this.#tail;
   }
 
+  /** An answer to the agent that was not written is not an answer: the request rejects, nothing is committed behind it. */
+  #written(ok: boolean): void {
+    if (!ok) throw new AnswerNotWritten();
+  }
+
   /**
    * One step, in order. With nothing in flight the port is called AT ONCE, inside the call that changed the line: whoever gathers the
    * steps of one line of the agent's output (the journal's one commit per line) then has this change with the line's own records, and a
    * word that closes a card never lands a commit behind the place that was saved for its line.
    */
-  #written(ok: boolean): void {
-    if (!ok) throw new AnswerNotWritten();
-  }
-
   #commit(event: SessionEvent | undefined, line: AskLine): Promise<void> {
     let done: Promise<void>;
     if (this.#inFlight === 0) {
@@ -167,7 +168,7 @@ export class AskDesk {
    */
   request(id: string | number, method: string, params: unknown): Promise<void> {
     if (method !== 'session/request_permission') {
-      this.ports.respondError(id, -32601, 'method not found');
+      if (!this.ports.respondError(id, -32601, 'method not found')) return Promise.reject(new AnswerNotWritten());
       return Promise.resolve();
     }
     const parsed = PermissionParamsSchema.safeParse(params);
