@@ -145,6 +145,13 @@ describe('create a project', () => {
       await noSideways(tab);
       await tab.waitForSelector('[data-explorer-state="ready"]');
       expect(await tab.locator('[data-create-sheet]').getAttribute('data-create-sheet')).toBe('page');
+      // The Close pill and the progress row have air between them (the pill's bottom is above the row's top).
+      const gap = await tab.evaluate(() => {
+        const close = document.querySelector('[data-create-close]')?.getBoundingClientRect();
+        const row = document.querySelector('[data-step-progress]')?.getBoundingClientRect();
+        return close === undefined || row === undefined ? -1 : row.top - close.bottom;
+      });
+      expect(gap, 'Close does not touch the progress row').toBeGreaterThanOrEqual(4);
       await tab.locator('[data-explorer-entry="work"]').click();
       await tab.waitForSelector('[data-explorer-crumb="/home/sam/work"]');
       await pageSettled(tab);
