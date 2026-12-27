@@ -2587,9 +2587,9 @@ button.fy-context-ring::after {
     display: none;
   }
 }
-/* UNDER 340 PX OF ROW (a folded cover; the ROW's width, never the window's): 4 px between readouts instead of 10, so the sum fits with the name
+/* UNDER 380 PX OF ROW (every phone, 390 included: measured at 390 the name got 50 px with all three rings and the number, natalie asks 60; the rings alone give it about 106; the ROW's width, never the window's): 4 px between readouts instead of 10, so the sum fits with the name
    at its smallest. The rings' own narrow rule (ring alone) is in composer-quota.css. */
-@container fy-composer-actions (max-width: 339.98px) {
+@container fy-composer-actions (max-width: 379.98px) {
   .fy-composer-actions {
     gap: var(--flow-1) 4px;
   }
