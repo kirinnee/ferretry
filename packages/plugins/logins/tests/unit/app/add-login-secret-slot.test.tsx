@@ -1,20 +1,24 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
-import { isSecretReference, SECRET_VALUE_SENTENCE } from '../../../app/lib/secret-slot.ts';
+import { isSecretReference } from '../../../app/lib/secret-slot.ts';
 import type { ProviderPresetView } from '../../../contract/index.ts';
 import { loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { typeInto } from './support/typing.ts';
 
-// The full preset form's secret slot holds a `${secret:NAME}` reference. A value that is not one is a key pasted by
-// mistake: the field masks it, no request is made, and nothing on screen or on the wire repeats it.
+// The full preset form's secret slot holds a `${secret:NAME}` reference, or takes a pasted KEY: the field masks it, the key
+// goes to the Vault under the name the slot shows, and the login holds the reference. Nothing on screen or in a login
+// request repeats the key.
 
 const RAW = 'SENTINEL-sk-or-v1-0123456789abcdef0123456789abcdef';
 const LIST = 'GET /v1/logins';
 const GRANTS = 'GET /v1/grants';
 const STAGE = 'POST /v1/logins/changes';
 const APPLY = 'POST /v1/logins/changes/:changeId/apply';
+const HELD = 'GET /v1/secrets';
+const FILE = 'POST /v1/secrets';
+const NONE_HELD = { v: 1, health: 'ready', secrets: [], references: [] };
 const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
 const staged = {
   id: 'chg1',
@@ -25,7 +29,7 @@ const staged = {
   state: 'pending',
 };
 
-// No default base URL, so the tile opens the full form straight away.
+// A model the person must type (nothing fills it in), so the tile opens the full form straight away.
 const NEEDY: ProviderPresetView = {
   id: 'zai-glm',
   label: 'GLM / Z.ai',
@@ -35,7 +39,7 @@ const NEEDY: ProviderPresetView = {
   origin: 'built-in',
   variables: [
     {
-      name: 'ANTHROPIC_BASE_URL',
+      name: 'ANTHROPIC_MODEL',
       kind: 'plain',
       required: true,
       allowEmpty: false,
@@ -71,12 +75,14 @@ const press = async (element: Element | null, what: string): Promise<void> => {
   await interact(() => target.click());
 };
 
-const openForm = async (calls: Call[]) => {
+const openForm = async (calls: Call[], held: unknown = NONE_HELD, preset: ProviderPresetView = NEEDY) => {
   const client = scripted(
     {
-      'GET /v1/logins/presets': { presets: [NEEDY] },
+      'GET /v1/logins/presets': { presets: [preset] },
       [LIST]: loginList(),
       [GRANTS]: OPEN,
+      [HELD]: held,
+      [FILE]: { name: 'ZAI_API_KEY' },
       [STAGE]: staged,
       [APPLY]: { outcome: 'applied' },
     },
@@ -113,31 +119,96 @@ describe('what a secret slot accepts', () => {
 });
 
 describe('the full form’s secret slot', () => {
-  it('masks a pasted raw key, sends no request, and repeats it nowhere', async () => {
+  it('files a pasted key in the Vault under the slot’s name, and the login holds the reference only', async () => {
     const calls: Call[] = [];
     const { view, c, field } = await openForm(calls);
-    await typeInto(field('ANTHROPIC_BASE_URL'), 'https://api.z.ai/api/anthropic');
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
     const slot = field('ANTHROPIC_AUTH_TOKEN');
     expect(slot.type).toBe('text');
     expect(slot.value).toBe('${secret:ZAI_API_KEY}');
     await typeInto(slot, RAW);
     expect(slot.type).toBe('password');
     await press(c.querySelector('[data-change-submit]'), 'Add');
-    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
-    expect(c.querySelector('[data-change-refusal]')?.textContent).toContain(SECRET_VALUE_SENTENCE);
-    expect(calls.some(call => call.route === STAGE || call.route === APPLY || call.route === LIST)).toBe(false);
-    expect(JSON.stringify(calls)).not.toContain(RAW);
-    // The refused value is dropped from the form too: not in a field, an attribute or a sentence.
-    expect(field('ANTHROPIC_AUTH_TOKEN').value).toBe('');
+    await until(() => calls.some(call => call.route === STAGE), 'the staging request');
+    expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
+      { name: 'ZAI_API_KEY', value: RAW, onlyNew: true },
+    ]);
+    expect(calls.find(call => call.route === STAGE)?.body).toMatchObject({
+      env: { ANTHROPIC_MODEL: 'glm-5.4', ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' },
+    });
+    expect(JSON.stringify(calls.filter(call => call.route !== FILE))).not.toContain(RAW);
     expect(c.innerHTML).not.toContain(RAW);
     expect(c.textContent).not.toContain(RAW);
+    await view.unmount();
+  });
+
+  it('asks once when the Vault already holds that name, and files nothing before the answer', async () => {
+    const calls: Call[] = [];
+    const held = {
+      v: 1,
+      health: 'ready',
+      secrets: [{ name: 'ZAI_API_KEY', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }],
+      references: [],
+    };
+    const { view, c, field } = await openForm(calls, held);
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
+    await typeInto(field('ANTHROPIC_AUTH_TOKEN'), RAW);
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => c.querySelector('[data-add-login-held]') !== null, 'the question');
+    expect(calls.filter(call => call.route === FILE)).toHaveLength(0);
+    await press(c.querySelector('[data-add-login-keep]'), 'keep');
+    await until(() => calls.some(call => call.route === STAGE), 'the staging request');
+    expect(calls.filter(call => call.route === FILE)).toHaveLength(0);
+    expect(calls.find(call => call.route === STAGE)?.body).toMatchObject({
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' },
+    });
+    expect(JSON.stringify(calls)).not.toContain(RAW);
+    await view.unmount();
+  });
+
+  it('gives the key of an endpoint of their own a name of its own instead of asking', async () => {
+    const calls: Call[] = [];
+    const held = {
+      v: 1,
+      health: 'ready',
+      secrets: [{ name: 'ZAI_API_KEY', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }],
+      references: [],
+    };
+    const own = {
+      ...NEEDY,
+      variables: [
+        {
+          name: 'ANTHROPIC_BASE_URL',
+          kind: 'plain',
+          required: true,
+          allowEmpty: false,
+          description: 'the address',
+          harnesses: ['claude-code'],
+        },
+        { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
+        ...NEEDY.variables.filter(variable => variable.kind === 'secret'),
+      ],
+    } as ProviderPresetView;
+    const { view, c, field } = await openForm(calls, held, own);
+    await typeInto(field('ANTHROPIC_BASE_URL'), 'https://gw.example.test');
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
+    await typeInto(field('ANTHROPIC_AUTH_TOKEN'), RAW);
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => calls.some(call => call.route === STAGE), 'the staging request');
+    expect(c.querySelector('[data-add-login-held]')).toBeNull();
+    expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
+      { name: 'ZAI_API_KEY_2', value: RAW, onlyNew: true },
+    ]);
+    expect(calls.find(call => call.route === STAGE)?.body).toMatchObject({
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY_2}' },
+    });
     await view.unmount();
   });
 
   it('sends a valid reference unchanged, as text', async () => {
     const calls: Call[] = [];
     const { view, c, field } = await openForm(calls);
-    await typeInto(field('ANTHROPIC_BASE_URL'), 'https://api.z.ai/api/anthropic');
+    await typeInto(field('ANTHROPIC_MODEL'), 'glm-5.4');
     const slot = field('ANTHROPIC_AUTH_TOKEN');
     await typeInto(slot, '${secret:WORK_KEY}');
     expect(slot.type).toBe('text');
@@ -147,7 +218,7 @@ describe('the full form’s secret slot', () => {
       kind: 'login.add',
       store: 'environment',
       preset: 'zai-glm',
-      env: { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic', ANTHROPIC_AUTH_TOKEN: '${secret:WORK_KEY}' },
+      env: { ANTHROPIC_MODEL: 'glm-5.4', ANTHROPIC_AUTH_TOKEN: '${secret:WORK_KEY}' },
     });
     await view.unmount();
   });

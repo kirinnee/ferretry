@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { QuickKeyForm, quickKeyVariable } from '../../../app/features/quick-key-form.tsx';
+import { QuickKeyForm, quickKeyFields } from '../../../app/features/quick-key-form.tsx';
 import type { ProviderPresetView } from '../../../contract/index.ts';
 import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { typeInto } from './support/typing.ts';
+
+/** The variable that names the key in the quick form (the full form has none). */
+const keyOf = (preset: ProviderPresetView) => quickKeyFields(preset)?.key;
 
 // One key field for every maker: several secret variables filed under the SAME Vault name are ONE key. The presets here
 // are the REAL ones (the wire view of the shipped catalog), so a maker added tomorrow is held to the same rows.
@@ -68,19 +71,28 @@ describe('which makers get the one key field', () => {
   // The rule, row by row over EVERY real maker (no list by hand): one Vault name for all its secrets = one field.
   for (const maker of PRESETS) {
     const names = new Set(maker.variables.filter(variable => variable.kind === 'secret').map(nameOf));
+    // A value only the person knows keeps the full form, except the address of their own endpoint.
     const typed = maker.variables.some(
       variable =>
-        variable.kind === 'plain' && variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
+        variable.kind === 'plain' &&
+        variable.required &&
+        !variable.allowEmpty &&
+        (variable.value ?? '').trim() === '' &&
+        !/(BASE_URL|_RESOURCE)$/u.test(variable.name),
     );
     const one = names.size === 1 && maker.cloudCredential === undefined && !typed;
     it(`${maker.id}: ${one ? 'one field for the key' : 'the full form'} (${[...names].join(', ') || 'no secret'})`, () => {
-      expect(quickKeyVariable(maker) !== undefined).toBe(one);
+      expect(keyOf(maker) !== undefined).toBe(one);
     });
   }
 
-  it('the makers Kirin named are all one field', () => {
+  it('the makers Kirin named are all one field, and the endpoints of their own are an address and a key', () => {
+    for (const id of ['custom-gateway', 'litellm', 'azure-openai', 'microsoft-foundry-api-key'])
+      expect(quickKeyFields(preset(id))?.addresses.length, id).toBe(1);
+    for (const id of ['vercel-ai-gateway', 'minimax', 'zai-glm'])
+      expect(quickKeyFields(preset(id))?.addresses, id).toEqual([]);
     for (const id of ['minimax', 'deepseek', 'kimi', 'openrouter', 'zai-glm', 'qwen-coding-plan', 'mistral'])
-      expect(quickKeyVariable(preset(id)), id).toBeDefined();
+      expect(keyOf(preset(id)), id).toBeDefined();
   });
 
   it('two different secret names stay the full form', () => {
@@ -93,7 +105,7 @@ describe('which makers get the one key field', () => {
       allowEmpty: false,
       harnesses: ['codex'],
     };
-    expect(quickKeyVariable({ ...base, variables: [...base.variables, second] } as ProviderPresetView)).toBeUndefined();
+    expect(keyOf({ ...base, variables: [...base.variables, second] } as ProviderPresetView)).toBeUndefined();
   });
 });
 
@@ -114,7 +126,7 @@ describe('the one key reaches every variable', () => {
       <QuickKeyForm
         client={client}
         preset={maker}
-        variable={must(quickKeyVariable(maker), 'the key')}
+        variable={must(keyOf(maker), 'the key')}
         onAdded={id => added.push(id)}
         onCancel={() => undefined}
         onMore={() => undefined}
@@ -190,7 +202,7 @@ describe('the one key reaches every variable', () => {
       <QuickKeyForm
         client={client}
         preset={maker}
-        variable={must(quickKeyVariable(maker), 'the key')}
+        variable={must(keyOf(maker), 'the key')}
         onAdded={() => undefined}
         onCancel={() => undefined}
         onMore={() => undefined}
@@ -206,6 +218,101 @@ describe('the one key reaches every variable', () => {
     expect(c.querySelectorAll('[data-quick-key-held]')).toHaveLength(1);
     expect(calls.filter(call => call.route === FILE)).toHaveLength(0);
     await view.unmount();
+  });
+});
+
+describe('an endpoint of their own: an Address and a Key, and nothing else', () => {
+  const mountOwn = async (maker: ProviderPresetView, held: readonly string[], calls: Call[], added: string[]) => {
+    const client = scripted(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [HELD]: {
+          v: 1,
+          health: 'ready',
+          secrets: held.map(name => ({
+            name,
+            createdAt: '2026-11-01T00:00:00.000Z',
+            updatedAt: '2026-11-01T00:00:00.000Z',
+          })),
+          references: [],
+        },
+        [FILE]: { name: 'x' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const fields = must(quickKeyFields(maker), 'the fields');
+    return mount(
+      <QuickKeyForm
+        client={client}
+        preset={maker}
+        variable={fields.key}
+        addresses={fields.addresses}
+        onAdded={id => added.push(id)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+      />,
+    );
+  };
+  const typeAddress = async (view: { container: HTMLElement }, text: string): Promise<void> =>
+    typeInto(
+      must(view.container.querySelector<HTMLInputElement>('[data-quick-key-address] input'), 'the address'),
+      text,
+    );
+
+  it('the custom gateway: two fields, Add waits for the address, the model is not asked, no variable name is drawn', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const view = await mountOwn(preset('custom-gateway'), [], calls, added);
+    const c = view.container;
+    expect(c.querySelectorAll('input')).toHaveLength(2);
+    expect(c.textContent).toContain('Address');
+    expect(c.textContent).not.toMatch(/ANTHROPIC_|GATEWAY_API_KEY|\$\{secret/u);
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    expect((c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled).toBe(true);
+    await typeAddress(view, 'https://gw.example.test');
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    const env = stagedEnv(calls);
+    expect(env.ANTHROPIC_BASE_URL).toBe('https://gw.example.test');
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(`\${secret:GATEWAY_API_KEY}`);
+    expect(env.ANTHROPIC_API_KEY).toBe('');
+    expect(env).not.toHaveProperty('ANTHROPIC_MODEL');
+    expect(JSON.stringify(calls.filter(call => call.route !== FILE))).not.toContain(KEY);
+    await view.unmount();
+  });
+
+  it('a second gateway gets a Vault name of its own, with no question', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const view = await mountOwn(preset('custom-gateway'), ['GATEWAY_API_KEY'], calls, added);
+    const c = view.container;
+    await typeAddress(view, 'https://gw2.example.test');
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    expect(c.querySelector('[data-quick-key-held]')).toBeNull();
+    expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
+      { name: 'GATEWAY_API_KEY_2', value: KEY, onlyNew: true },
+    ]);
+    expect(stagedEnv(calls).ANTHROPIC_AUTH_TOKEN).toBe(`\${secret:GATEWAY_API_KEY_2}`);
+    await view.unmount();
+  });
+
+  it('LiteLLM shows its own address as the start of the field, and Azure asks for a resource name', async () => {
+    const view = await mountOwn(preset('litellm'), [], [], []);
+    expect(
+      must(view.container.querySelector<HTMLInputElement>('[data-quick-key-address] input'), 'the address').value,
+    ).toBe('http://localhost:4000');
+    await view.unmount();
+    const azure = await mountOwn(preset('azure-openai'), [], [], []);
+    expect(azure.container.textContent).toContain('Resource name');
+    expect(azure.container.querySelectorAll('input')).toHaveLength(2);
+    await azure.unmount();
   });
 });
 

@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
-import { QuickKeyForm, quickKeyVariable } from '../../../app/features/quick-key-form.tsx';
+import { QuickKeyForm, quickKeyFields } from '../../../app/features/quick-key-form.tsx';
 import type { ProviderPresetView } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { typeInto } from './support/typing.ts';
+
+/** The variable that names the key in the quick form (the full form has none). */
+const keyOf = (preset: ProviderPresetView) => quickKeyFields(preset)?.key;
 
 // The one-click provider form: it asks only for the key, files it in the Vault under the preset's secret name, and the
 // login holds a `${secret:NAME}` reference — the key reaches no field, sentence or login file.
@@ -97,7 +100,7 @@ const routes = (held: unknown, calls: Call[]) =>
   );
 
 const mountForm = async (client: ReturnType<typeof routes>, added: string[] = [], more: string[] = []) => {
-  const variable = must(quickKeyVariable(ZAI), 'the key variable');
+  const variable = must(keyOf(ZAI), 'the key variable');
   return mount(
     <QuickKeyForm
       client={client}
@@ -119,20 +122,21 @@ afterEach(() => {
 
 describe('which providers get the key-only form', () => {
   it('picks the one secret of a preset that asks for nothing else a person must type', () => {
-    expect(quickKeyVariable(ZAI)?.name).toBe('ANTHROPIC_AUTH_TOKEN');
+    expect(keyOf(ZAI)?.name).toBe('ANTHROPIC_AUTH_TOKEN');
   });
 
   it('leaves a preset that needs a typed value, a second key or a cloud credential to the full form', () => {
     const url = must(ZAI.variables[0], 'the base URL');
     const token = must(ZAI.variables[1], 'the key');
     const timeout = must(ZAI.variables[2], 'the timeout');
-    const typed = { ...ZAI, variables: [{ ...url, value: undefined }, token, timeout] } as ProviderPresetView;
-    expect(quickKeyVariable(typed)).toBeUndefined();
+    // A value only the person knows (not the address of their own endpoint) is another field: the full form.
+    const typed = { ...ZAI, variables: [url, token, { ...timeout, required: true }] } as ProviderPresetView;
+    expect(keyOf(typed)).toBeUndefined();
     const second = { ...ZAI, variables: [...ZAI.variables, { ...token, name: 'OTHER_KEY', secret: 'OTHER' }] };
-    expect(quickKeyVariable(second as ProviderPresetView)).toBeUndefined();
+    expect(keyOf(second as ProviderPresetView)).toBeUndefined();
     const cloud = { ...ZAI, cloudCredential: { kinds: ['aws'], suggested: 'aws-main' } };
-    expect(quickKeyVariable(cloud as unknown as ProviderPresetView)).toBeUndefined();
-    expect(quickKeyVariable({ ...ZAI, variables: [url] } as ProviderPresetView)).toBeUndefined();
+    expect(keyOf(cloud as unknown as ProviderPresetView)).toBeUndefined();
+    expect(keyOf({ ...ZAI, variables: [url] } as ProviderPresetView)).toBeUndefined();
   });
 });
 
@@ -525,7 +529,7 @@ const mountBoth = async (calls: Call[], added: string[]) => {
     <QuickKeyForm
       client={client}
       preset={BOTH}
-      variable={must(quickKeyVariable(BOTH), 'the key variable')}
+      variable={must(keyOf(BOTH), 'the key variable')}
       onAdded={id => added.push(id)}
       onCancel={() => undefined}
       onMore={() => undefined}
@@ -597,7 +601,7 @@ describe('a preset that drives several CLIs', () => {
       <QuickKeyForm
         client={client}
         preset={BOTH}
-        variable={must(quickKeyVariable(BOTH), 'the key variable')}
+        variable={must(keyOf(BOTH), 'the key variable')}
         lock="ferretry-free"
         spenderTool
         onAdded={id => added.push(id)}
@@ -703,7 +707,7 @@ describe('a provider only another tool spends (a GitHub Copilot token)', () => {
       <QuickKeyForm
         client={client}
         preset={copilot}
-        variable={must(quickKeyVariable(copilot), 'the token variable')}
+        variable={must(keyOf(copilot), 'the token variable')}
         onAdded={id => added.push(id)}
         onCancel={() => undefined}
         onMore={() => undefined}

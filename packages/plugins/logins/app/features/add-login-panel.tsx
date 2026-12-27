@@ -25,14 +25,15 @@ import { harnessKeyOfCommand, harnessName, harnessWords, isSupportedHarnessKey }
 import { planOfHarness } from '../../contract/login-names.ts';
 import { HARNESSES, type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { type Prefill, withheldSentence } from '../lib/paste-model.ts';
-import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../lib/secret-slot.ts';
+import { isSecretReference } from '../lib/secret-slot.ts';
+import { freeVaultName, heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
 import { ToolTiles, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
-import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
+import { QuickKeyForm, quickKeyFields } from './quick-key-form.tsx';
 
 /** The panel subjects that lock the panel to one tool: a page names the tool in the subject it mounts the panel with. */
 const HARNESS_SUBJECT_PREFIX = 'harness:';
@@ -127,22 +128,35 @@ function PresetForm({
     ),
   );
   const [cloud, setCloud] = useState(preset.cloudCredential?.suggested ?? '');
+  /** The Vault names a pasted key would land on and the person has been asked about. */
+  const [asking, setAsking] = useState<readonly string[] | null>(null);
+  const inFlight = useRef(false);
   // The secrets a paste carried, by NAME only: Continue already filed each key in the Vault, and this form
   // takes a `${secret:NAME}` reference — a key's value never reaches this screen.
   const pastedSecrets = prefill?.secrets ?? [];
   const withheld = withheldSentence(prefill?.withheld ?? []);
 
-  const secretSlots = preset.variables.filter(variable => variable.kind === 'secret').map(variable => variable.name);
-
-  const add = async (): Promise<void> => {
-    // A secret slot holds a reference. Anything else is a key pasted by mistake: it is cleared from the form, named by
-    // slot only, and no request is made — the value is not sent, kept or repeated.
-    const refused = nonReferenceSlots(secretSlots, env);
-    if (refused.length > 0) {
-      setEnv(current => ({ ...current, ...Object.fromEntries(refused.map(name => [name, ''])) }));
-      changes.refuse(`${SECRET_VALUE_SENTENCE} (${refused.join(', ')})`);
-      return;
+  /** The keys typed into secret slots, by the Vault name each is filed under; a name two slots disagree on is `conflict`. */
+  const typedKeys = (): { readonly keys: ReadonlyMap<string, string>; readonly conflict: boolean } => {
+    const keys = new Map<string, string>();
+    let conflict = false;
+    for (const variable of preset.variables) {
+      const value = env[variable.name] ?? '';
+      if (variable.kind !== 'secret' || isSecretReference(variable.name, value)) continue;
+      const name = variable.secret ?? variable.name;
+      const earlier = keys.get(name);
+      if (earlier !== undefined && earlier !== value.trim()) conflict = true;
+      else keys.set(name, value.trim());
     }
+    return { keys, conflict };
+  };
+  /** Whether this maker is the person's own endpoint (an address of theirs): its key never shares a name with another's. */
+  const ownAddress = preset.variables.some(
+    variable => variable.kind === 'plain' && /(BASE_URL|_RESOURCE)$/u.test(variable.name) && variable.required,
+  );
+
+  /** Adds the login with these slot values (the keys, if any, are in the Vault by now). */
+  const addWith = async (slots: Readonly<Record<string, string>>): Promise<void> => {
     let taken: ReadonlySet<string>;
     try {
       taken = new Set((await readLogins(client)).logins.map(login => login.id));
@@ -154,7 +168,7 @@ function PresetForm({
     // A variable the preset leaves empty on purpose is sent as its `''`; any other empty one is left out.
     const kept = new Set(preset.variables.filter(variable => variable.allowEmpty).map(variable => variable.name));
     const given = Object.fromEntries(
-      Object.entries(env).filter(([name, value]) => value.trim() !== '' || kept.has(name)),
+      Object.entries(slots).filter(([name, value]) => value.trim() !== '' || kept.has(name)),
     );
     const result = await changes.apply({
       kind: 'login.add',
@@ -169,6 +183,83 @@ function PresetForm({
       ...(cloud.trim() === '' ? {} : { cloudCredential: cloud.trim() }),
     });
     if (result.kind === 'applied') onAdded(id);
+  };
+
+  /**
+   * Files each typed key in the Vault (the one the person said, or under a name of its own for an endpoint of theirs), writes
+   * the reference into its slots, empties what was typed, and adds the login. `answer` is what the person said about a name
+   * the Vault already holds.
+   */
+  const fileAndAdd = async (
+    keys: ReadonlyMap<string, string>,
+    names: ReadonlyMap<string, string>,
+    write: 'new' | 'replace' | 'keep',
+  ): Promise<void> => {
+    setAsking(null);
+    if (write !== 'keep') {
+      changes.clear();
+      try {
+        for (const [base, value] of keys) {
+          const answer = await saveSecret(client, names.get(base) ?? base, value, write === 'replace');
+          if (answer === 'exists') {
+            // Saved from somewhere else since the Vault was asked: the same question as if it had been there all along.
+            setAsking([...keys.keys()]);
+            return;
+          }
+        }
+      } catch (error) {
+        changes.refuse(refusalSentence(error));
+        return;
+      }
+    }
+    const slots = { ...env };
+    for (const variable of preset.variables) {
+      const base = variable.secret ?? variable.name;
+      if (variable.kind === 'secret' && keys.has(base)) slots[variable.name] = `\${secret:${names.get(base) ?? base}}`;
+    }
+    setEnv(slots);
+    await addWith(slots);
+  };
+
+  const exclusive = async (work: () => Promise<void>): Promise<void> => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await work();
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  const add = async (): Promise<void> => {
+    // A secret slot holds a reference, or a KEY the person pasted: the key goes to the Vault under the name the slot shows
+    // and the slot then holds the reference. The value is read here, filed, and dropped; no sentence ever carries it.
+    const { keys, conflict } = typedKeys();
+    if (conflict) {
+      changes.refuse('One key is written in two places with two different values. Paste it once.');
+      return;
+    }
+    if (keys.size === 0) {
+      await addWith(env);
+      return;
+    }
+    changes.clear();
+    let held: ReadonlySet<string>;
+    try {
+      held = await heldSecretNames(client);
+    } catch (error) {
+      // Unable to tell what the Vault holds: nothing is written without knowing.
+      changes.refuse(refusalSentence(error));
+      return;
+    }
+    const clash = [...keys.keys()].filter(name => held.has(name));
+    if (clash.length > 0 && !ownAddress) {
+      setAsking(clash);
+      return;
+    }
+    // An endpoint of their own gets a free name: another endpoint's key is never taken or replaced by this one.
+    const names = new Map(clash.map(name => [name, freeVaultName(name, held)]));
+    await fileAndAdd(keys, names, 'new');
   };
 
   return (
@@ -206,7 +297,7 @@ function PresetForm({
             />
             <span className="fy-lg-field__hint text-meta leading-base text-muted">
               {variable.kind === 'secret'
-                ? `A secret: write the NAME it is stored under as \${secret:NAME}, never the key itself.`
+                ? `Paste the key here: it goes to the secret store, and the login only holds its name. Or write the name of a saved secret as \${secret:NAME}.`
                 : (variable.description ?? (variable.required ? 'Needed.' : 'Optional.'))}
             </span>
           </label>
@@ -232,20 +323,49 @@ function PresetForm({
           />
         </label>
       </div>
-      <ChangeApplyPanel
-        machineName="this machine"
-        authority={changes.authority}
-        busy={changes.busy}
-        busyLabel="Adding…"
-        refusal={changes.refusal}
-        submitLabel={`Add ${preset.label}`}
-        onSubmit={() => void add()}
-        answerRow
-      >
-        <Button type="button" onClick={onCancel}>
-          Cancel
-        </Button>
-      </ChangeApplyPanel>
+      {asking === null ? (
+        <ChangeApplyPanel
+          machineName="this machine"
+          authority={changes.authority}
+          busy={changes.busy}
+          busyLabel="Adding…"
+          refusal={changes.refusal}
+          submitLabel={`Add ${preset.label}`}
+          onSubmit={() => void exclusive(add)}
+          answerRow
+        >
+          <Button type="button" onClick={onCancel}>
+            Cancel
+          </Button>
+        </ChangeApplyPanel>
+      ) : (
+        <div className="flex flex-col gap-2" data-add-login-held={asking.join(' ')}>
+          <p role="status" className="m-0 break-words text-cell leading-base text-warn">
+            <span className="font-mono">{asking.join(', ')}</span> {asking.length === 1 ? 'is' : 'are'} already in the
+            secret store. Keep the key that is there, or replace it with the one you typed?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="primary"
+              data-add-login-keep=""
+              onClick={() => void exclusive(() => fileAndAdd(typedKeys().keys, new Map(), 'keep'))}
+            >
+              Use the one already there
+            </Button>
+            <Button
+              type="button"
+              data-add-login-replace=""
+              onClick={() => void exclusive(() => fileAndAdd(typedKeys().keys, new Map(), 'replace'))}
+            >
+              Replace it with mine
+            </Button>
+            <Button type="button" onClick={() => setAsking(null)}>
+              Back
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -465,8 +585,8 @@ function AddAnyLogin({
       setMore(null);
     };
     // A paste's prefill, or More fields…, goes to the full form; otherwise a key-only preset asks for its key alone.
-    const keyVariable =
-      more === picked.id || (held !== undefined && held.presetId === picked.id) ? undefined : quickKeyVariable(picked);
+    const keyFields =
+      more === picked.id || (held !== undefined && held.presetId === picked.id) ? undefined : quickKeyFields(picked);
     return (
       <section className="flex min-w-0 flex-col gap-3" data-add-login="">
         <div className="fy-lg-group" data-add-login-preset={picked.id}>
@@ -480,11 +600,12 @@ function AddAnyLogin({
               Works with {worksWith(picked)}.
             </span>
           ) : null}
-          {keyVariable !== undefined ? (
+          {keyFields !== undefined ? (
             <QuickKeyForm
               client={client}
               preset={picked}
-              variable={keyVariable}
+              variable={keyFields.key}
+              addresses={keyFields.addresses}
               onAdded={done}
               onCancel={close}
               onMore={() => setMore(picked.id)}
