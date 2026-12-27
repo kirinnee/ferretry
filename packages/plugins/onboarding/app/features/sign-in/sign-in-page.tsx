@@ -100,8 +100,13 @@ export function SignInPage({
 }): ReactNode {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   const [chosen, setChosen] = useState<string | undefined>(undefined);
-  /** The way the person opened, and for WHICH row: it never follows the selection on to the next row (Claude done must not start Codex). */
-  const [opened, setOpened] = useState<{ readonly key: string; readonly way: Way } | undefined>(undefined);
+  /**
+   * THE ONE TRUTH FOR THE WAY: for each row, the way that was opened (by the page as the row came to need a login, or by the person). It never
+   * follows the selection on to the next row (Claude done must not start Codex), it is kept for each tool (a key chosen for Claude is still
+   * there after a look at Codex) and it stays while a login is "checking", so a flow under way is never unmounted.
+   */
+  const [opened, setOpened] = useState<Readonly<Record<string, Way>>>({});
+  const openWay = (key: string, way: Way): void => setOpened(previous => ({ ...previous, [key]: way }));
   const host = useRef(step);
   host.current = step;
   const decided = useRef(false);
@@ -111,7 +116,7 @@ export function SignInPage({
   /** The command each machine sign-in tool answered when its Sign in was pressed; `null` means it could not say. */
   const [commands, setCommands] = useState<Readonly<Record<string, string | null>>>({});
   const press = (row: SignInRow): void => {
-    setOpened({ key: row.key, way: 'sign-in' });
+    openWay(row.key, 'sign-in');
     if (row.state.kind !== 'machine') return;
     // A command answer that never comes ends the wait: after a few seconds the box shows the plain steps (short name, Check again).
     const giveUp = setTimeout(
@@ -232,15 +237,16 @@ export function SignInPage({
   const currentRow = rows.find(row => row.key === current);
   // THE OPEN ROW IS PREPARED: the sign-in of the row that is open starts as it opens (the daemon's own flow, inside Logins' panel), once
   // for each tool in a visit; a person never presses "Sign in" in the setup. A row that takes keys only shows its keys.
-  const prepared = useRef<Set<string>>(new Set());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `press` only reads what this effect already holds; the set makes it once per tool.
+  // A row counts as prepared only when something was really started: its way is opened (and a machine tool's command asked) the moment it has one
+  // (as it opens, or when it goes from "missing" to a tool with a way), and never again while that way stands.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `press` only reads what this effect already holds; `opened` makes it once per tool.
   useEffect(() => {
-    if (currentRow === undefined || !needsLogin(currentRow) || currentRow.state.kind === 'checking') return;
-    if (prepared.current.has(currentRow.key)) return;
-    prepared.current.add(currentRow.key);
+    if (currentRow === undefined || !needsLogin(currentRow)) return;
+    if (currentRow.state.kind === 'checking' || currentRow.state.kind === 'missing') return;
+    if (opened[currentRow.key] !== undefined) return;
     if (offersSignIn(currentRow)) press(currentRow);
-    else if (offersKey(currentRow)) setOpened({ key: currentRow.key, way: 'key' });
-  }, [currentRow]);
+    else if (offersKey(currentRow)) openWay(currentRow.key, 'key');
+  }, [currentRow, opened]);
   if (read.kind === 'reading' || passed) return null;
   if (read.kind === 'failed')
     return (
@@ -252,16 +258,7 @@ export function SignInPage({
       </p>
     );
 
-  // Never empty: a row that was opened and left shows its sign-in again (the person's own choice of way, else the row's default way).
-  const defaultWay: Way | undefined =
-    currentRow === undefined || !needsLogin(currentRow)
-      ? undefined
-      : offersSignIn(currentRow)
-        ? 'sign-in'
-        : offersKey(currentRow)
-          ? 'key'
-          : undefined;
-  const way = opened?.key === current ? opened?.way : defaultWay;
+  const way: Way | undefined = current === null ? undefined : opened[current];
   const optionOf = (row: SignInRow): ChoiceListOption => {
     const { state } = row;
     // The detail stays while the row needs a login, so a flow that is under way (its login "checking" for a moment) is never unmounted.
@@ -317,7 +314,7 @@ export function SignInPage({
                       <Button
                         type="button"
                         variant="quiet"
-                        onClick={() => setOpened({ key: row.key, way: 'key' })}
+                        onClick={() => openWay(row.key, 'key')}
                         data-sign-in-way="key"
                       >
                         Use a key instead
@@ -334,11 +331,7 @@ export function SignInPage({
                       </Button>
                     ) : null}
                     {!offersSignIn(row) && way !== 'key' ? (
-                      <Button
-                        variant="quiet"
-                        onClick={() => setOpened({ key: row.key, way: 'key' })}
-                        data-sign-in-way="key"
-                      >
+                      <Button variant="quiet" onClick={() => openWay(row.key, 'key')} data-sign-in-way="key">
                         {LOGIN_ACTION_LABEL['add-key']}
                       </Button>
                     ) : null}

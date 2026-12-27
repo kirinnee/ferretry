@@ -87,7 +87,9 @@ interface Options {
 const opened: { row: string; way: string }[] = [];
 /** Whether the daemon drives Antigravity's sign-in (its plugin fills a panel): off, the page falls back to the terminal steps alone. */
 let drivenAgy = false;
-const flowOf: FlowOf = (row, way, _refresh, extra): ReactNode => {
+let lastRefresh: (() => void) | undefined;
+const flowOf: FlowOf = (row, way, refresh, extra): ReactNode => {
+  lastRefresh = refresh;
   if (row.key === 'antigravity') return drivenAgy ? <div data-fake-driven="antigravity" /> : null;
   // One entry per change of (row, way): the page draws a flow every render, the count is of the flows that were OPENED.
   if (opened.at(-1)?.row !== row.key || opened.at(-1)?.way !== way) opened.push({ row: row.key, way });
@@ -637,22 +639,25 @@ describe('no open row is ever empty (way 2: the command answer has not come)', (
 });
 
 describe('a tool whose sign-in the daemon can look at (Antigravity)', () => {
-  it('seen signed in: its row says Signed in, needs nothing, and the page passes itself over', async () => {
-    const { calls } = await mountPage({
+  it('seen signed in ALONE: the row says so, but the page is still shown once and Next is not lit by it', async () => {
+    const { calls, acts } = await mountPage({
       tools: [{ ...AGY, signedIn: 'yes' }],
       memory: { agentsOn: 'antigravity' },
       commandOf: async () => PINNED,
     });
-    expect(calls).toEqual(['notNeeded']);
+    expect(calls).not.toContain('notNeeded');
+    expect(calls).toContain('ready');
+    expect(row('antigravity')).toContain('Signed in on this computer');
+    expect(acts.some(act => act?.disabled === true)).toBe(false);
   });
 
-  it('seen signed in beside another tool that needs a login: Signed in counts as ready, so Next is lit', async () => {
+  it('seen signed in beside a tool that needs a login: it does NOT light Next by itself (the file is only seen)', async () => {
     const { acts } = await mountPage({
       tools: [CODEX, { ...AGY, signedIn: 'yes' }],
       memory: { agentsOn: 'codex,antigravity' },
     });
     expect(row('antigravity')).toContain('Signed in');
-    expect(acts.at(-1)).toBeNull();
+    expect(acts.at(-1)?.disabled).toBe(true);
   });
 
   it('cannot say: never held on Next, and says so instead of "can wait"', async () => {
@@ -690,5 +695,79 @@ describe('a command answer that never comes ends the wait', () => {
     } finally {
       clock.restore();
     }
+  });
+});
+
+describe('one truth for the way (opened), sha 1b', () => {
+  const click = (key: string) =>
+    interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
+
+  it('a tool installed on this very page: its command stands there (it was "Looking up…" for ever)', async () => {
+    const options: Options = {
+      tools: [{ ...AGY, install: { found: false, reason: 'not here' } }],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: async () => PINNED,
+    };
+    await mountPage(options);
+    expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
+    (options as { tools: readonly HarnessView[] }).tools = [AGY];
+    await interact(async () => lastRefresh?.());
+    await settle();
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+  });
+
+  it('a tool installed on this page whose command answer never comes ends in the plain steps, not "Looking up…"', async () => {
+    const clock = installManualClock();
+    try {
+      const options: Options = {
+        tools: [{ ...AGY, install: { found: false, reason: 'not here' } }],
+        memory: { agentsOn: 'antigravity' },
+        commandOf: () => new Promise<string | undefined>(() => undefined),
+      };
+      await mountPage(options);
+      (options as { tools: readonly HarnessView[] }).tools = [AGY];
+      await interact(async () => lastRefresh?.());
+      await settle();
+      expect(view?.container.querySelector('[data-sign-in-reading]')).not.toBeNull();
+      await interact(async () => {
+        for (let left = 4100; left > 0; left -= 100) {
+          clock.advance(100);
+          for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+        }
+      });
+      expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it('leave a row, come back, its login goes "checking": the SAME panel node stays (a flow under way is never taken off)', async () => {
+    const { current } = await mountPage();
+    await click('codex');
+    await click('claude-code');
+    const before = view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]');
+    expect(before).not.toBeNull();
+    current.read = () =>
+      loginList(
+        sampleLogin('claude-code-main', {
+          harness: 'claude-code',
+          harnesses: ['claude-code'],
+          status: status('checking'),
+        }),
+      );
+    await interact(() => {
+      for (const notify of subscribers) notify();
+    });
+    await settle();
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).toBe(before ?? null);
+  });
+
+  it('the way the person chose is kept for each tool: a key for Claude is still a key after a look at Codex', async () => {
+    await mountPage();
+    await press('key');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:key"]')).not.toBeNull();
+    await click('codex');
+    await click('claude-code');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:key"]')).not.toBeNull();
   });
 });

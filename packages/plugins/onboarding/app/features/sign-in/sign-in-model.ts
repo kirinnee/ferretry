@@ -75,7 +75,7 @@ export const signsInHere = (tool: Pick<HarnessView, 'key' | 'signIn'>): boolean 
 export type Way = 'sign-in' | 'key';
 
 type RowState =
-  | { readonly kind: 'ready'; readonly words: string }
+  | { readonly kind: 'ready'; readonly words: string; readonly seenOnly?: true }
   | { readonly kind: 'checking' }
   | { readonly kind: 'needs-sign-in'; readonly words: string }
   | { readonly kind: 'machine'; readonly words: string; readonly seen?: 'no' }
@@ -120,7 +120,11 @@ export function rowOf(
   keys: readonly string[] = [tool.key],
 ): SignInRow {
   if (tool.signIn === 'machine' && tool.signedIn === 'yes')
-    return { key: tool.key, label: tool.label, state: { kind: 'ready', words: 'Signed in' } };
+    return {
+      key: tool.key,
+      label: tool.label,
+      state: { kind: 'ready', words: 'Signed in on this computer', seenOnly: true },
+    };
   if (tool.signIn === 'machine')
     return {
       key: tool.key,
@@ -218,10 +222,12 @@ export function rowsOf(
 export const needsLogin = (row: SignInRow): boolean => row.state.kind !== 'ready';
 
 /** Whether the page has nothing to ask: no ticked tool, or every one of them already works. */
-export const nothingToAsk = (rows: readonly SignInRow[]): boolean => !rows.some(needsLogin);
+export const nothingToAsk = (rows: readonly SignInRow[]): boolean =>
+  !rows.some(needsLogin) && !rows.some(row => row.state.kind === 'ready' && row.state.seenOnly === true);
 
 /** A row that COUNTS toward Next: a login Ferretry can read. A machine sign-in cannot be read, so it never counts (it never holds Next). */
-const counts = (row: SignInRow): boolean => row.state.kind !== 'machine';
+const counts = (row: SignInRow): boolean =>
+  row.state.kind !== 'machine' && !(row.state.kind === 'ready' && row.state.seenOnly === true);
 
 /** Next is DARK only while no ticked tool that counts has a login that works: one ready tool is enough, the others can be signed in later in Settings. */
 export const nextIsDark = (rows: readonly SignInRow[]): boolean => {

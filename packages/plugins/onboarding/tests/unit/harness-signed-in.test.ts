@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { HarnessView } from '../../contract/index.ts';
-import { withSignedIn } from '../../daemon/lib/harnesses.ts';
+import { withoutSignedIn, withSignedIn } from '../../daemon/lib/harnesses.ts';
 
 const AGY: HarnessView = {
   key: 'agy',
@@ -42,5 +42,11 @@ describe('withSignedIn', () => {
   });
   it('no look offered: the view is left as it is', async () => {
     expect(await withSignedIn([AGY], runtimeOf(undefined))).toEqual([AGY]);
+  });
+});
+
+describe('withoutSignedIn (what a ferret that asks is told)', () => {
+  it('drops the look and keeps everything else', () => {
+    expect(withoutSignedIn([{ ...AGY, signedIn: 'yes' }, CODEX])).toEqual([AGY, CODEX]);
   });
 });
