@@ -131,6 +131,20 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).toEqual(['Look at it later']);
   });
 
+  it('has "Answer quickly" in the head and as the first line of the list, both with the number of rows the deck really opens, under every tab', async () => {
+    const { root } = await draw({ open: OPEN });
+    const count = (which: string): string | undefined =>
+      root.querySelector(`[data-answer-quickly="${which}"] .fy-inbox-head__n`)?.textContent ?? undefined;
+    expect(root.querySelector('[data-answer-quickly="line"]')).not.toBeNull();
+    expect(root.querySelector('[data-answer-quickly="head"]')).not.toBeNull();
+    for (const filter of ['needs', 'updates']) {
+      await click(root, `[data-inbox-filter="${filter}"]`);
+      expect(count('head'), `the head and the line say one number under ${filter}`).toBe(count('line'));
+      expect(count('head'), 'a number, and not the Requests-inclusive one of Needs you').toMatch(/^[1-9]\d*$/u);
+      expect(count('head')).not.toBe('3');
+    }
+  });
+
   it('is fed by one read of the items and one of the Requests, never mixed (the topics read is the only other list)', async () => {
     const { world } = await draw({ open: OPEN });
     expect(
