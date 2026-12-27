@@ -581,6 +581,7 @@ const SURFACE_WORDS: Readonly<Record<InputRequest['target']['kind'], string>> = 
   terminal: 'terminal',
   secret: 'secret store',
   secrets: 'secret store',
+  'sign-in': 'page',
 };
 
 const reboundWords = (kind: InputRequest['target']['kind'] | undefined): string =>

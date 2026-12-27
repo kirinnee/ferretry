@@ -197,7 +197,7 @@ describe('SignInRuns: opening', () => {
 
   it('should refuse when a saved account signs in on this address', async () => {
     const t = build({
-      signIns: [{ id: 'si_1', account: 'acct', place: { kind: 'site', match: ['login.example.com'] } }],
+      signIns: [{ id: 'si_1', account: 'acct', place: { kind: 'site', domains: ['login.example.com'], match: [] } }],
     });
 
     should(((await t.service.signIns.open(FERRET, ASK)) as { error?: string }).error).equal(OPEN_REFUSALS.savedHere);
@@ -360,7 +360,9 @@ describe('SignInRuns: the owner and the ferret', () => {
 
     should(t.holds.decide(ARGS, 'read', 'ferret')).eql({ refused: 'input_pending' });
     should(t.holds.decide({ kind: 'page', key: 'page-2' } as never, 'read', 'ferret')).equal('allow');
-    should((await t.service.list(HOST, OTHER)).every(request => request.signIn?.steps.length === 0)).equal(true);
+    const others = await t.service.list(HOST, OTHER);
+    should(others.length).equal(1);
+    should(others[0]?.signIn?.steps).eql([]);
   });
 });
 

@@ -1706,7 +1706,10 @@ export class InputRequestService {
     if (Date.parse(event.expiresAt) <= now) return;
     const prompt = await this.deps.agenda.promptOf(event.sessionId, event.agendaItemId);
     if (prompt === undefined || this.held.has(event.requestId)) return;
-    const target: InputTarget = { kind: event.target.kind, key: event.target.key };
+    const target: InputTarget =
+      event.target.kind === 'sign-in'
+        ? { kind: 'sign-in', key: 'run' }
+        : { kind: event.target.kind, key: event.target.key };
     const request: InputRequest = {
       id: event.requestId,
       sessionId: event.sessionId,

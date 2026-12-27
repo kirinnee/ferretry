@@ -214,7 +214,7 @@ export class SignInRuns {
       },
       board: {
         show: async view => {
-          held.request = { ...held.request, signIn: view.card, fields: [...view.fields], observedDigest: view.digest };
+          held.request = this.#shown(held.request, view);
           await host.journal(held.request, 'requested').catch(() => undefined);
         },
         settle: async (end, final) => await this.#settle(active, end, final),
@@ -229,6 +229,7 @@ export class SignInRuns {
       },
     });
     active.run = run;
+    held.request = this.#shown(held.request, run.view());
     this.#active.set(requestId, active);
     host.held.set(requestId, held);
     host.noteRaise(sessionId, now);
@@ -241,6 +242,12 @@ export class SignInRuns {
       })
       .catch(() => undefined);
     return run;
+  }
+
+  /** The request with the card now on it. A card with no box asked (typing, a person's step, the Save question) keeps the last boxes: a request always has one. */
+  #shown(request: InputRequest, view: ReturnType<VaultSignInRun['view']>): InputRequest {
+    const fields = view.fields.length > 0 ? [...view.fields] : request.fields;
+    return { ...request, signIn: view.card, fields, observedDigest: view.digest };
   }
 
   // ─── the owner's press ───────────────────────────────────────────────────────────────────────────────────────────
