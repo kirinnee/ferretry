@@ -8009,8 +8009,9 @@ int	0.4	packages/plugins/warden/tests/integration/mcp-behind.test.ts
 int	0.1	packages/plugins/warden/tests/integration/mcp-token-expiry-real.test.ts
 int	0.1	packages/plugins/warden/tests/integration/move-approval-veto.test.ts
 int	0.2	packages/plugins/warden/tests/integration/offline-ci.test.ts
+int	14.7	packages/plugins/warden/tests/integration/offline-silent.test.ts
 int	0.0	packages/plugins/warden/tests/integration/offline-teller.test.ts
-int	27.3	packages/plugins/warden/tests/integration/offline.test.ts
+int	16.4	packages/plugins/warden/tests/integration/offline.test.ts
 int	0.5	packages/plugins/warden/tests/integration/one-dialog-raiser.test.ts
 int	0.3	packages/plugins/warden/tests/integration/outage-adapters.test.ts
 int	0.0	packages/plugins/warden/tests/integration/paced-time-zone.test.ts
