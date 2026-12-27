@@ -291,6 +291,15 @@ describe('every other event the fold records', () => {
     expect(view.phase).toBe('exited');
   });
 
+  test('a line that closes the message still merging writes its words and nothing else', () => {
+    const { view, records } = fold([chunk('half a '), chunk('sentence'), { t: 'closed', at: AT }]);
+    expect(records.map(record => record.kind)).toEqual(['assistant']);
+    expect(records.map(record => ('text' in record ? record.text : ''))).toEqual(['half a sentence']);
+    // Nothing is merging any more: the next words are a message of their own.
+    const next = reduce(view, chunk('and more'));
+    expect(next.records).toEqual([]);
+  });
+
   test('a payload over the cap is cut and says so', () => {
     expect(payload('x'.repeat(20_000))?.endsWith('…[truncated]')).toBe(true);
   });
