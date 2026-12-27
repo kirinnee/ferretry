@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const view of mounted.splice(0)) await view.unmount();
 });
 
-type Store = { readonly save: (scope: unknown, text: string) => void };
+type Store = { readonly save: (scope: unknown, text: string) => boolean };
 
 /** One device's storage shared by every store view, as two tabs share localStorage. */
 const device = () => {
@@ -33,6 +33,7 @@ const device = () => {
     save: (to: unknown, text: string) => {
       saves.push(text);
       saved.set(JSON.stringify(to), text);
+      return true;
     },
   });
   return { saves, saved, view };
@@ -52,8 +53,13 @@ const Box = ({
   readonly text: string;
   readonly to?: typeof scope;
 }) => {
-  useSavedDraft(store, to, text);
-  return <p>{text}</p>;
+  const unkept = useSavedDraft(store, to, text);
+  return (
+    <div>
+      {text}
+      {unkept}
+    </div>
+  );
 };
 
 const draw = async (store: Store, text: string, to = scope): Promise<Mounted> => {
@@ -68,6 +74,31 @@ const typed = async (view: Mounted, store: Store, text: string, to = scope): Pro
 const wait = (ms: number): Promise<void> => clock.wait(ms);
 
 const clock = pageClock();
+
+describe('words this device cannot keep', () => {
+  test('one line says so while it is so, for that ferret alone, and an emptied box says nothing', async () => {
+    const long = 'x'.repeat(16_001);
+    // A browser that keeps nothing at all: words the machine's shared draft holds are not lost, only longer ones are.
+    const store: Store = { save: () => false };
+    const said = (view: Mounted): number => view.container.querySelectorAll('[data-composer-unkept]').length;
+    const view = await draw(store, '');
+    await typed(view, store, long);
+    await interact(() => wait(400));
+    expect(said(view)).toBe(1);
+    await typed(view, store, 'short');
+    await interact(() => wait(400));
+    expect(said(view)).toBe(0);
+    await typed(view, store, long);
+    await interact(() => wait(400));
+    await typed(view, store, '');
+    await interact(() => wait(400));
+    expect(said(view)).toBe(0);
+    await typed(view, store, long);
+    await interact(() => wait(400));
+    await typed(view, store, 'theirs', other);
+    expect(said(view)).toBe(0);
+  });
+});
 
 describe('useSavedDraft flushes before the page goes', () => {
   test('pagehide writes the words typed inside the 400 ms window', async () => {
