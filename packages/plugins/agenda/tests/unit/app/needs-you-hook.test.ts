@@ -50,7 +50,7 @@ describe('the ferrets.needs-you provider', () => {
     expect(daemon.listeners.size).toBe(0);
   });
 
-  it('says which ferrets wait on the owner, with the count, the oldest ask and when the newest began', async () => {
+  it('says which ferrets wait on the owner, with the count, the first ask and when the newest began', async () => {
     const daemon = scripted(() => [
       row(1, { from: 'asking', title: 'Which branch?', at: '2026-08-01T10:00:00.000Z' }),
       row(2, { from: 'asking', at: '2026-08-01T12:00:00.000Z' }),
@@ -64,7 +64,7 @@ describe('the ferrets.needs-you provider', () => {
       count: 2,
       latestAt: '2026-08-01T12:00:00.000Z',
       ask: 'Which branch?',
-      oldest: expect.any(Function),
+      first: expect.any(Function),
       waitingOnOwner: 2,
       lineShown: true,
     });
@@ -87,6 +87,9 @@ describe('the ferrets.needs-you provider', () => {
     await settle();
     expect(hook.needing().get('asking')).toMatchObject({ count: 1, ask: 'Run the watering script', waitingOnOwner: 0 });
     expect(hook.needing().get('typing')).toMatchObject({ count: 2, waitingOnOwner: 1 });
+    // Only a Request (a permission) waits for this ferret: there is no item to open, so no function: the number stays text.
+    expect(hook.needing().get('asking')?.first, 'only Requests: no function').toBeUndefined();
+    expect(hook.needing().get('typing')?.first, 'an item waits: a function').toBeDefined();
     release();
   });
 
@@ -178,7 +181,7 @@ describe('the ferrets.needs-you provider', () => {
     expect(needsYouOf(daemon.client)).not.toBe(needsYouOf(scripted(() => []).client));
   });
 
-  describe('oldest: where a plain press on a ferret’s number goes', () => {
+  describe('first: where a plain press on a ferret’s number goes', () => {
     const open = (daemon: ReturnType<typeof scripted>, rows: () => ReturnType<typeof row>[]) => {
       const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
       return { hook, rows };
@@ -193,7 +196,7 @@ describe('the ferrets.needs-you provider', () => {
       const { hook } = open(daemon, () => rows);
       const release = hook.watch();
       await settle();
-      const target = hook.needing().get('f')?.oldest?.();
+      const target = hook.needing().get('f')?.first?.();
       expect(target?.plugin).toBe('agenda');
       expect(target?.screen).toBe('agenda-ask');
       const { ferret, ask } = target?.params ?? {};
@@ -212,8 +215,8 @@ describe('the ferrets.needs-you provider', () => {
       const { hook } = open(daemon, () => rows);
       const release = hook.watch();
       await settle();
-      const oldest = hook.needing().get('f')?.oldest;
-      expect(oldest?.()?.params.ask).toBe('A1');
+      const first = hook.needing().get('f')?.first;
+      expect(first?.()?.params.ask).toBe('A1');
       // The first is put off elsewhere and the machine has said so; the number on the screen is still the old one.
       rows = [
         row(1, { from: 'f', title: 'One', waiting: 'snoozed', at: '2026-08-01T10:00:00.000Z' }),
@@ -221,11 +224,11 @@ describe('the ferrets.needs-you provider', () => {
       ];
       daemon.announce();
       await settle();
-      expect(oldest?.()?.params.ask, 'put off elsewhere: the next one that waits').toBe('A2');
+      expect(first?.()?.params.ask, 'put off elsewhere: the next one that waits').toBe('A2');
       rows = [];
       daemon.announce();
       await settle();
-      expect(oldest?.(), 'none left').toBeUndefined();
+      expect(first?.(), 'none left').toBeUndefined();
       release();
     });
 
@@ -234,11 +237,11 @@ describe('the ferrets.needs-you provider', () => {
       const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
       const release = hook.watch();
       await settle();
-      const first = hook.needing().get('f')?.oldest;
-      expect(first).toBeDefined();
+      const kept = hook.needing().get('f')?.first;
+      expect(kept).toBeDefined();
       daemon.announce();
       await settle();
-      expect(hook.needing().get('f')?.oldest).toBe(first);
+      expect(hook.needing().get('f')?.first).toBe(kept);
       release();
     });
   });
