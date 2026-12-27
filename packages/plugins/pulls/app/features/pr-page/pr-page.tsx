@@ -119,7 +119,8 @@ function Body({
       enqueueSend={enqueueSend}
       chat={chat}
       foot={foot}
-      keepKey={keptKey(daemon, address, chat === undefined ? 'page' : 'side')}
+      key={keptKey(daemon, address)}
+      keepKey={keptKey(daemon, address)}
       headSha={pull.headSha}
       onChanged={refresh}
       pullUrl={pull.url}

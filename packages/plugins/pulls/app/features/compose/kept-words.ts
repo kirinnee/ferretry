@@ -1,34 +1,53 @@
 /**
- * Words a person wrote and did not send, kept OUTSIDE the component that shows them: a PR comment half written and the line
- * comments waiting for a review. The side panel can take its page away at any moment (Escape, Back, another PR, another
- * ferret); what is typed and not sent is never lost. Kept in memory per computer, PR address and surface (the whole page and the
- * panel are two memories: they never write over each other); taken up again when the PR is opened again; gone when GitHub
- * answers that it was posted, when the person discards it, or when the computer is unpaired.
+ * The words a person wrote and did not send, and the state of their send: a PR comment (or comment on lines) being written,
+ * the line comments waiting for a review, and the review's own summary and verdict. THE STORE IS THE ONE OWNER: the dock reads
+ * and writes them here and keeps no copy of its own, so a page that goes away (Escape, Back, another PR, another ferret) and
+ * comes back finds exactly what the store holds, and a send that was answered while the page was away has already been settled.
+ * Memory only, per computer and PR address; gone when posted, when discarded, or when the computer is unpaired.
  *
- * A SEND OUTLIVES ITS PAGE. The answer of GitHub settles the store by its key itself, whether the dock still stands or not: a
- * person who sends and then leaves does not find the same words ready to be sent a second time. While a send is on its way the
- * store says so (an opened page shows "Sending…" and offers no second Send); a send that failed leaves the words and the reason.
+ * A SEND OUTLIVES ITS PAGE. At the press the store notes what was sent. GitHub's answer takes away WHAT WAS SENT and nothing
+ * typed or added meanwhile, whether the dock stands or not. While a send is on its way the store says so (an opened page shows
+ * "Sending…" and offers no second Send). A send that was refused leaves the words and the reason. A send whose answer is not
+ * known (the carrier went, the daemon cannot say) is no longer "sending": the store keeps "not sure it was posted", which lets
+ * the person look and post again.
  */
+import type { ReviewEvent } from '../../../contract/index.ts';
 import type { PullAddress } from '../../lib/client.ts';
-import type { DiffRange } from './quote.ts';
 import type { PendingEntry } from './pending.ts';
+import type { DiffRange } from './quote.ts';
 
 export type Draft =
   | { readonly kind: 'comment'; readonly text: string }
   /** `commitId` is the head the lines were selected on: the comment is made against THAT commit, never a later one. */
   | { readonly kind: 'line'; readonly range: DiffRange; readonly commitId: string; readonly text: string };
 
-/** What can be on its way: the comment (or line comment) being written, or the whole review. */
 export type Part = 'comment' | 'review';
+
+export interface ReviewWords {
+  readonly body: string;
+  readonly event: ReviewEvent;
+}
+
+/** What was handed over at the press: the part of the words that GitHub's yes spends. */
+interface Sent {
+  readonly text: string;
+  readonly keys: readonly string[];
+}
 
 export interface Kept {
   readonly draft: Draft | undefined;
   readonly pending: readonly PendingEntry[];
-  /** The parts whose send is on its way now. */
+  readonly review: ReviewWords;
   readonly sending: readonly Part[];
+  /** Parts whose answer is not known: it may be on GitHub. */
+  readonly unknown: readonly Part[];
+  readonly sent: Readonly<Partial<Record<Part, Sent>>>;
   /** Why the last send of a part did not go. */
   readonly failure?: { readonly part: Part; readonly message: string };
 }
+
+const NO_REVIEW: ReviewWords = { body: '', event: 'COMMENT' };
+const NOTHING: Kept = { draft: undefined, pending: [], review: NO_REVIEW, sending: [], unknown: [], sent: {} };
 
 const kept = new Map<string, Kept>();
 const listeners = new Set<() => void>();
@@ -36,9 +55,9 @@ const changed = (): void => {
   for (const listener of [...listeners]) listener();
 };
 
-/** The key of one PR on one computer, on one surface. */
-export const keptKey = (daemon: string, address: PullAddress, surface: 'page' | 'side'): string =>
-  JSON.stringify([daemon, address.project, address.owner, address.name, address.number, surface]);
+/** The key of one PR on one computer. */
+export const keptKey = (daemon: string, address: PullAddress): string =>
+  JSON.stringify([daemon, address.project, address.owner, address.name, address.number]);
 
 export const keptWordsOf = (key: string): Kept | undefined => kept.get(key);
 
@@ -49,57 +68,116 @@ export const subscribeKept = (notify: () => void): (() => void) => {
   };
 };
 
-const empty = (words: Kept): boolean =>
-  (words.draft === undefined || words.draft.text.trim() === '') &&
+const isEmpty = (words: Kept): boolean =>
+  words.draft === undefined &&
   words.pending.length === 0 &&
-  words.sending.length === 0;
+  words.review.body === '' &&
+  words.review.event === 'COMMENT' &&
+  words.sending.length === 0 &&
+  words.unknown.length === 0 &&
+  words.failure === undefined;
 
 const put = (key: string, words: Kept): void => {
-  if (empty(words)) kept.delete(key);
+  if (isEmpty(words)) kept.delete(key);
   else kept.set(key, words);
   changed();
 };
+const update = (key: string, change: (words: Kept) => Kept): void => {
+  const before = kept.get(key) ?? NOTHING;
+  const after = change(before);
+  if (after !== before) put(key, after);
+};
 
-/** What the dock holds now; the send marks and the failure that are in the store stay as they are. */
-export function keepWords(
+export const setDraftWords = (key: string, next: (draft: Draft | undefined) => Draft | undefined): void =>
+  update(key, words => {
+    const draft = next(words.draft);
+    return draft === words.draft
+      ? words
+      : { ...words, draft, ...(words.failure?.part === 'comment' ? { failure: undefined } : {}) };
+  });
+
+export const setPendingWords = (
   key: string,
-  held: { readonly draft: Draft | undefined; readonly pending: readonly PendingEntry[] },
-): void {
-  const before = kept.get(key);
-  if (before !== undefined && before.draft === held.draft && before.pending === held.pending) return;
-  put(key, {
-    ...held,
-    sending: before?.sending ?? [],
-    ...(before?.failure === undefined ? {} : { failure: before.failure }),
-  });
-}
+  next: (pending: readonly PendingEntry[]) => readonly PendingEntry[],
+): void => update(key, words => ({ ...words, pending: next(words.pending) }));
 
-/** A send of this part starts: no second Send until it is answered. */
+export const setReviewWords = (key: string, next: (review: ReviewWords) => ReviewWords): void =>
+  update(key, words => {
+    const review = next(words.review);
+    return review === words.review ? words : { ...words, review };
+  });
+
+/** A send of this part starts: what is held now is what it carries; no second Send until it is answered. */
 export function markSending(key: string, part: Part): void {
-  const before = kept.get(key) ?? { draft: undefined, pending: [], sending: [] };
-  put(key, {
-    draft: before.draft,
-    pending: before.pending,
-    sending: [...before.sending.filter(p => p !== part), part],
+  update(key, words => {
+    const sent: Sent =
+      part === 'comment'
+        ? { text: words.draft?.text ?? '', keys: [] }
+        : { text: words.review.body, keys: words.pending.map(entry => entry.key) };
+    const { failure, ...rest } = words;
+    return {
+      ...rest,
+      ...(failure !== undefined && failure.part !== part ? { failure } : {}),
+      sending: [...words.sending.filter(p => p !== part), part],
+      unknown: words.unknown.filter(p => p !== part),
+      sent: { ...words.sent, [part]: sent },
+    };
   });
 }
 
-/** GitHub said yes: the words of this part are spent, whether the page that sent them stands or not. */
-export function clearSent(key: string, part: Part): void {
-  const before = kept.get(key);
-  if (before === undefined) return;
-  put(key, {
-    draft: part === 'comment' ? undefined : before.draft,
-    pending: part === 'review' ? [] : before.pending,
-    sending: before.sending.filter(p => p !== part),
+/** What is left of `now` once `sent` (its start) is spent: typed-on words stay, and nothing else is guessed. */
+const rest = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trim() : now);
+
+/**
+ * GitHub said yes: what was sent is spent, whether the page that sent it stands or not. `keepShell` leaves an emptied comment box
+ * open (the page that sent it is still there and shows "Posted").
+ */
+export function clearSent(key: string, part: Part, keepShell = false): void {
+  update(key, words => {
+    const sent = words.sent[part] ?? { text: '', keys: [] };
+    const others = { ...words.sent };
+    delete others[part];
+    const base = {
+      ...words,
+      sending: words.sending.filter(p => p !== part),
+      unknown: words.unknown.filter(p => p !== part),
+      sent: others,
+    };
+    if (part === 'comment') {
+      const text = words.draft === undefined ? '' : rest(words.draft.text, sent.text);
+      const draft = words.draft === undefined || (text === '' && !keepShell) ? undefined : { ...words.draft, text };
+      return { ...base, draft };
+    }
+    const body = rest(words.review.body, sent.text);
+    return {
+      ...base,
+      pending: words.pending.filter(entry => !sent.keys.includes(entry.key)),
+      review: body === '' ? NO_REVIEW : { ...words.review, body },
+    };
   });
 }
 
 /** The send did not go: the words stay, with the reason. */
 export function markFailed(key: string, part: Part, message: string): void {
-  const before = kept.get(key);
-  if (before === undefined) return;
-  put(key, { ...before, sending: before.sending.filter(p => p !== part), failure: { part, message } });
+  update(key, words => ({
+    ...words,
+    sending: words.sending.filter(p => p !== part),
+    failure: { part, message },
+  }));
+}
+
+/** The answer is not known: no longer "sending", and the store keeps that it is not sure. */
+export function markUnknown(key: string, part: Part): void {
+  update(key, words => ({
+    ...words,
+    sending: words.sending.filter(p => p !== part),
+    unknown: [...words.unknown.filter(p => p !== part), part],
+  }));
+}
+
+/** Takes one key's words away (a page that kept none of its own, or a PR that is closed for good). */
+export function dropKept(key: string): void {
+  if (kept.delete(key)) changed();
 }
 
 /** Drops every kept word of one computer (it was unpaired). */

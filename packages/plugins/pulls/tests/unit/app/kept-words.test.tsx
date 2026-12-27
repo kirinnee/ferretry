@@ -5,7 +5,17 @@ import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from
 import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
 import { ComposeDock } from '../../../app/features/compose/index.ts';
 import { useCompose } from '../../../app/features/compose/context.tsx';
-import { forgetKeptWords, keptKey, keptWordsOf } from '../../../app/features/compose/kept-words.ts';
+import {
+  clearSent,
+  dropKept,
+  forgetKeptWords,
+  keptKey,
+  keptWordsOf,
+  markSending,
+  setDraftWords,
+  setPendingWords,
+  setReviewWords,
+} from '../../../app/features/compose/kept-words.ts';
 import { FerretPrStrip } from '../../../app/features/ferret-pr/strip.tsx';
 import { forgetPullsOf } from '../../../app/lib/forget.ts';
 import { openPrKey, setOpenPull } from '../../../app/features/project-side/open-pr.ts';
@@ -63,7 +73,7 @@ const press = async (mounted: Mounted, selector: string): Promise<void> => {
 
 describe('unsent words stay when the page goes away', () => {
   it('a half comment and waiting line comments are all there when the PR is opened again, and not in another PR or computer', async () => {
-    const key = keptKey('studio', ADDRESS, 'side');
+    const key = keptKey('studio', ADDRESS);
     const first = await mount(dock(key));
     await press(first, '[data-add-line]');
     await press(first, '[data-add-line]');
@@ -77,7 +87,7 @@ describe('unsent words stay when the page goes away', () => {
     );
     await again.unmount();
     // Another computer or another PR has nothing of it.
-    const other = await mount(dock(keptKey('laptop', ADDRESS, 'side')));
+    const other = await mount(dock(keptKey('laptop', ADDRESS)));
     expect(other.container.querySelector('[data-pending-count]')?.textContent).toBe('0');
     expect(other.container.querySelector('[data-compose-box]')).toBeNull();
     await other.unmount();
@@ -91,7 +101,7 @@ describe('unsent words stay when the page goes away', () => {
   it('forgetting a computer takes its open PRs (store and memory) and its unsent words, and leaves another computer alone', async () => {
     setOpenPull('studio', 'zoe', ADDRESS, { byPress: true });
     setOpenPull('laptop', 'zoe', ADDRESS);
-    const key = keptKey('studio', ADDRESS, 'side');
+    const key = keptKey('studio', ADDRESS);
     const mounted = await mount(dock(key));
     await press(mounted, '[data-add-line]');
     await mounted.unmount();
@@ -145,7 +155,7 @@ describe('the strip beside a workspace without the panel', () => {
   });
 });
 
-describe('a send outlives its page', () => {
+describe('a send outlives its page: the end of the send x where the page is', () => {
   const deferred = () => {
     let resolve!: (value: unknown) => void;
     let reject!: (error: unknown) => void;
@@ -171,86 +181,118 @@ describe('a send outlives its page', () => {
       <Hands />
     </ComposeDock>
   );
+  const postButton = (mounted: Mounted): HTMLButtonElement | undefined =>
+    [...mounted.container.querySelectorAll('button')].find(b => b.textContent?.startsWith('Post as'));
   const send = async (mounted: Mounted): Promise<void> => {
     await press(mounted, '[data-open-comment]');
     await type(must(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]'), 'box'), 'my comment');
-    await settleUntil(
-      () =>
-        [...mounted.container.querySelectorAll('button')].some(
-          b => b.textContent?.startsWith('Post as') && !b.disabled,
-        ),
-      'the Post button',
-      interact,
-    );
-    const post = [...mounted.container.querySelectorAll('button')].find(b => b.textContent?.startsWith('Post as'));
-    await interact(() => (post as HTMLButtonElement).click());
+    await settleUntil(() => postButton(mounted)?.disabled === false, 'the Post button', interact);
+    await interact(() => postButton(mounted)?.click());
   };
+  const boxValue = (mounted: Mounted): string =>
+    mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]')?.value ?? '';
+  const ends = {
+    yes: (answer: ReturnType<typeof deferred>) => answer.resolve({ kind: 'posted', id: '1', replayed: false }),
+    no: (answer: ReturnType<typeof deferred>) =>
+      answer.reject(Object.assign(new Error('GitHub refused: the commit is gone'), { code: 'refused' })),
+    'not sure': (answer: ReturnType<typeof deferred>) =>
+      answer.reject(Object.assign(new Error('the carrier went'), { carrier: true })),
+  } as const;
+  const wheres = ['stays open', 'closed, opened after the answer', 'closed, opened before the answer'] as const;
 
-  it('send, close, GitHub says yes, open: the words are gone and cannot be posted twice', async () => {
-    const key = keptKey('studio', ADDRESS, 'side');
-    const answer = deferred();
-    const first = await mount(
-      dockWith(
-        key,
-        sender(() => answer.promise),
-      ),
-    );
-    await send(first);
-    await first.unmount();
-    // Opened again while it is on its way: it says so and offers no second Send.
-    const between = await mount(
-      dockWith(
-        key,
-        sender(() => answer.promise),
-      ),
-    );
-    expect(
-      between.container.querySelector('[data-compose-stale], [data-compose-blocked]')?.textContent ?? '',
-    ).toContain('Sending');
-    await between.unmount();
-    answer.resolve({ kind: 'posted', id: '1', replayed: false });
-    await interact(async () => {
-      await answer.promise;
-    });
-    expect(keptWordsOf(key)).toBeUndefined();
-    const after = await mount(
-      dockWith(
-        key,
-        sender(() => answer.promise),
-      ),
-    );
-    expect(after.container.querySelector('[data-compose-box]')).toBeNull();
-    await after.unmount();
+  for (const end of Object.keys(ends) as (keyof typeof ends)[]) {
+    for (const where of wheres) {
+      it(`${end}, page ${where}`, async () => {
+        const key = keptKey('studio', ADDRESS);
+        const answer = deferred();
+        let view = await mount(
+          dockWith(
+            key,
+            sender(() => answer.promise),
+          ),
+        );
+        await send(view);
+        if (where !== 'stays open') await view.unmount();
+        if (where === 'closed, opened before the answer') {
+          view = await mount(
+            dockWith(
+              key,
+              sender(() => answer.promise),
+            ),
+          );
+          // On its way: it says so, and offers no second Send.
+          expect(view.container.textContent).toContain('Sending');
+          expect(postButton(view)?.disabled ?? true).toBe(true);
+        }
+        ends[end](answer);
+        await interact(async () => {
+          await answer.promise.catch(() => undefined);
+        });
+        await settleUntil(() => keptWordsOf(key)?.sending.length !== 1, 'the answer to settle', interact);
+        if (where === 'closed, opened after the answer')
+          view = await mount(
+            dockWith(
+              key,
+              sender(() => answer.promise),
+            ),
+          );
+        const words = keptWordsOf(key);
+        if (end === 'yes') {
+          // Spent: nothing left to be posted a second time, whatever the page did.
+          expect(words?.draft?.text ?? '').toBe('');
+          expect(words?.sending ?? []).toEqual([]);
+          expect(boxValue(view)).toBe('');
+        } else if (end === 'no') {
+          expect(words?.draft?.text).toBe('my comment');
+          expect(words?.sending).toEqual([]);
+          expect(boxValue(view)).toBe('my comment');
+          expect(view.container.querySelector('[data-send-failed]')?.textContent).toContain('the commit is gone');
+        } else {
+          expect(words?.draft?.text).toBe('my comment');
+          expect(words?.sending).toEqual([]);
+          expect(words?.unknown).toEqual(['comment']);
+          expect(boxValue(view)).toBe('my comment');
+          expect(view.container.querySelector('[data-send-unsure]')).not.toBeNull();
+          // The words can be posted again (not locked for good).
+          if (where !== 'stays open') expect(postButton(view)?.disabled).toBe(false);
+        }
+        await view.unmount();
+      });
+    }
+  }
+});
+
+describe('what was sent is spent and what came after stays', () => {
+  const key = keptKey('studio', ADDRESS);
+  const entry = (n: number) => ({
+    key: 'k' + String(n),
+    commitId: 'b'.repeat(40),
+    comment: { body: 'line ' + String(n), path: 'a.ts', side: 'right' as const, line: n },
   });
-
-  it('send, close, GitHub says no: the words are all there, with the reason', async () => {
-    const key = keptKey('studio', ADDRESS, 'page');
-    const answer = deferred();
-    const first = await mount(
-      dockWith(
-        key,
-        sender(() => answer.promise),
-      ),
-    );
-    await send(first);
-    await first.unmount();
-    answer.reject(Object.assign(new Error('GitHub refused: the commit is gone'), { code: 'refused' }));
-    await interact(async () => {
-      await answer.promise.catch(() => undefined);
-    });
-    const kept = keptWordsOf(key);
-    expect(kept?.draft?.text).toBe('my comment');
-    expect(kept?.sending).toEqual([]);
-    const after = await mount(
-      dockWith(
-        key,
-        sender(() => answer.promise),
-      ),
-    );
-    expect(must(after.container.querySelector<HTMLTextAreaElement>('[data-compose-box]'), 'box').value).toBe(
-      'my comment',
-    );
-    expect(after.container.querySelector('[data-send-failed]')?.textContent).toContain('the commit is gone');
-    await after.unmount();
+  it('words typed on while the comment is on its way stay, and only they', () => {
+    setDraftWords(key, () => ({ kind: 'comment', text: 'first' }));
+    markSending(key, 'comment');
+    setDraftWords(key, draft => (draft === undefined ? draft : { ...draft, text: draft.text + ' and more' }));
+    clearSent(key, 'comment');
+    expect(keptWordsOf(key)?.draft?.text).toBe('and more');
+    dropKept(key);
+  });
+  it('line comments added while the review is on its way stay; the summary is spent with the review', () => {
+    setPendingWords(key, () => [entry(1), entry(2)]);
+    setReviewWords(key, () => ({ body: 'summary', event: 'APPROVE' }));
+    markSending(key, 'review');
+    setPendingWords(key, current => [...current, entry(3)]);
+    clearSent(key, 'review');
+    expect(keptWordsOf(key)?.pending.map(each => each.key)).toEqual(['k3']);
+    expect(keptWordsOf(key)?.review).toEqual({ body: '', event: 'COMMENT' });
+    dropKept(key);
+  });
+  it('the review summary and the verdict outlive the sheet, and unpairing takes them all', () => {
+    setPendingWords(key, () => [entry(1)]);
+    setReviewWords(key, () => ({ body: 'summary typed', event: 'REQUEST_CHANGES' }));
+    setDraftWords(key, () => ({ kind: 'comment', text: 'half' }));
+    expect(keptWordsOf(key)?.review).toEqual({ body: 'summary typed', event: 'REQUEST_CHANGES' });
+    forgetKeptWords('studio');
+    expect(keptWordsOf(key)).toBeUndefined();
   });
 });

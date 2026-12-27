@@ -1,5 +1,5 @@
 import { composerQuoteTarget, type DaemonFerretScope, requestSidePanel } from '@ferretry/app';
-import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { PendingComment } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
@@ -12,9 +12,24 @@ import { FerretComposer } from './ferret-composer.tsx';
 import { ferretMessage } from './ferret-message.ts';
 import type { PendingEntry } from './pending.ts';
 import { type DiffRange, quoteOf, whereText, withQuote } from './quote.ts';
-import { clearSent, type Draft, keepWords, keptWordsOf, markFailed, markSending, subscribeKept } from './kept-words.ts';
+import {
+  clearSent,
+  type Draft,
+  dropKept,
+  keptWordsOf,
+  markFailed,
+  markSending,
+  markUnknown,
+  type Part,
+  setDraftWords,
+  setPendingWords,
+  setReviewWords,
+  subscribeKept,
+} from './kept-words.ts';
 import { ReviewSheet } from './review-sheet.tsx';
 import { mintRequestId } from './use-post.ts';
+
+const EMPTY_PENDING: readonly PendingEntry[] = [];
 
 /** What a line comment says when the PR moved under it. */
 const STALE_LINES_SENTENCE =
@@ -62,46 +77,67 @@ export function ComposeDock({
   const { poster, recheck } = usePoster(client, address);
   const [threadsReload, setThreadsReload] = useState(0);
   const reloadThreads = useCallback(() => setThreadsReload(count => count + 1), []);
-  const [draft, setDraft] = useState<Draft | undefined>(() =>
-    keepKey === undefined ? undefined : keptWordsOf(keepKey)?.draft,
+  // THE STORE IS THE ONE OWNER of the draft, the waiting line comments, the review's words and the state of a send
+  // (kept-words.ts); this dock reads it and writes to it and holds no copy. A dock given no key keeps its words under a key of its own.
+  const ownKey = useId();
+  const key = keepKey ?? ownKey;
+  useEffect(
+    () => () => {
+      if (keepKey === undefined) dropKept(ownKey);
+    },
+    [keepKey, ownKey],
+  );
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const store = useSyncExternalStore(
+    subscribeKept,
+    () => keptWordsOf(key),
+    () => undefined,
+  );
+  const draft: Draft | undefined = store?.draft;
+  const pending: readonly PendingEntry[] = store?.pending ?? EMPTY_PENDING;
+  const setDraft = useCallback(
+    (next: Draft | undefined | ((current: Draft | undefined) => Draft | undefined)) =>
+      setDraftWords(key, current => (typeof next === 'function' ? next(current) : next)),
+    [key],
   );
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [done, setDone] = useState<string | undefined>(undefined);
-  const [pending, setPending] = useState<readonly PendingEntry[]>(() =>
-    keepKey === undefined ? [] : (keptWordsOf(keepKey)?.pending ?? []),
-  );
-  useEffect(() => {
-    if (keepKey !== undefined) keepWords(keepKey, { draft, pending });
-  }, [keepKey, draft, pending]);
-  // What the store says of a send that is on its way or was refused, also one made before this page was opened.
-  const store = useSyncExternalStore(
-    subscribeKept,
-    () => (keepKey === undefined ? undefined : keptWordsOf(keepKey)),
-    () => undefined,
-  );
-  const sendHooks = (part: 'comment' | 'review') =>
-    keepKey === undefined
-      ? {}
-      : {
-          onSending: () => markSending(keepKey, part),
-          onFailed: (message: string) => markFailed(keepKey, part, message),
-        };
-  const sentHeld = (part: 'comment' | 'review'): string | undefined =>
+  const sendHooks = (part: Part) => ({
+    onSending: () => markSending(key, part),
+    onFailed: (message: string) => markFailed(key, part, message),
+    onUnknown: () => markUnknown(key, part),
+  });
+  const sentHeld = (part: Part): string | undefined =>
     store?.sending.includes(part) === true
       ? 'Sending… it is on its way to GitHub, so it cannot be sent again yet.'
       : undefined;
+  const notSure = (part: Part): boolean => store?.unknown.includes(part) === true;
+  // Opened again with an answer not known: the thread is read again, so the person can see whether it is there.
+  const unsure = store?.unknown.length ?? 0;
+  const firstLook = useRef(true);
+  useEffect(() => {
+    if (!firstLook.current) return;
+    firstLook.current = false;
+    if (unsure > 0) reloadThreads();
+  }, [unsure, reloadThreads]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [ferretDraft, setFerretDraft] = useState<
     { readonly text: string; readonly kept: Range | undefined } | undefined
   >(undefined);
   const addPending = useCallback(
     (comment: PendingComment) =>
-      setPending(current => [...current, { key: mintRequestId(), commitId: headSha, comment }]),
-    [headSha],
+      setPendingWords(key, current => [...current, { key: mintRequestId(), commitId: headSha, comment }]),
+    [headSha, key],
   );
   const removePending = useCallback(
-    (key: string) => setPending(current => current.filter(entry => entry.key !== key)),
-    [],
+    (entryKey: string) => setPendingWords(key, current => current.filter(entry => entry.key !== entryKey)),
+    [key],
   );
   const openReview = useCallback(() => {
     setDone(undefined);
@@ -162,18 +198,21 @@ export function ComposeDock({
     },
     [chat, repoName, address.number],
   );
-  const quote = useCallback((selected: string, range?: DiffRange) => {
-    const text = quoteOf(selected, range);
-    if (text === '') return;
-    setNotice(undefined);
-    setDraft(
-      current =>
-        ({
-          ...(current ?? { kind: 'comment' as const }),
-          text: withQuote(current?.text ?? '', text),
-        }) as Draft,
-    );
-  }, []);
+  const quote = useCallback(
+    (selected: string, range?: DiffRange) => {
+      const text = quoteOf(selected, range);
+      if (text === '') return;
+      setNotice(undefined);
+      setDraft(
+        current =>
+          ({
+            ...(current ?? { kind: 'comment' as const }),
+            text: withQuote(current?.text ?? '', text),
+          }) as Draft,
+      );
+    },
+    [setDraft],
+  );
   const commentOnLines = useCallback(
     (range: DiffRange): boolean => {
       if (draft !== undefined && draft.text.trim() !== '') {
@@ -184,13 +223,13 @@ export function ComposeDock({
       setDraft({ kind: 'line', range, commitId: headSha, text: '' });
       return true;
     },
-    [draft, headSha],
+    [draft, headSha, setDraft],
   );
   const stale = draft?.kind === 'line' && draft.commitId !== headSha;
   const openComment = useCallback(() => {
     setNotice(undefined);
     setDraft(current => current ?? { kind: 'comment', text: '' });
-  }, []);
+  }, [setDraft]);
 
   const value = useMemo<ComposeValue>(
     () => ({
@@ -310,6 +349,12 @@ export function ComposeDock({
         </p>
       )}
       {chatNoteNode !== null && (foot === undefined || foot === null ? chatNoteNode : createPortal(chatNoteNode, foot))}
+      {notSure('comment') || notSure('review') ? (
+        <p className="m-0 text-meta text-warn" data-send-unsure="" role="status">
+          Not sure the last send reached GitHub. Look at the thread; if it is not there, post again. Your words are
+          still here.
+        </p>
+      ) : null}
       {store?.failure === undefined ? null : (
         <p className="m-0 text-meta text-warn" data-send-failed={store.failure.part} role="status">
           The last send did not go, and your words are still here: {store.failure.message}
@@ -323,12 +368,16 @@ export function ComposeDock({
       <ReviewSheet
         held={sentHeld('review')}
         {...sendHooks('review')}
+        words={{
+          body: store?.review.body ?? '',
+          event: store?.review.event ?? 'COMMENT',
+          set: next => setReviewWords(key, current => ({ ...current, ...next })),
+        }}
         headSha={headSha}
         onClose={() => setReviewOpen(false)}
         open={reviewOpen}
         onSubmitted={() => {
-          if (keepKey !== undefined) clearSent(keepKey, 'review');
-          setPending([]);
+          clearSent(key, 'review');
           setReviewOpen(false);
           setDone('Review sent.');
         }}
@@ -347,9 +396,8 @@ export function ComposeDock({
         <div className="sticky bottom-0 z-10 bg-bg pt-xs" data-compose-dock={draft.kind}>
           <Composer
             {...sendHooks('comment')}
-            onPosted={() => {
-              if (keepKey !== undefined) clearSent(keepKey, 'comment');
-            }}
+            clearsItself
+            onPosted={() => clearSent(key, 'comment', mounted.current)}
             onAddToReview={
               draft.kind === 'line' && !stale
                 ? text => {

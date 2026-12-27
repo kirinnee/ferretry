@@ -1,6 +1,7 @@
-import { Badge, ExternalLink, RouteLink } from '@ferretry/app/ui';
+import { Badge, ContextMenu, ExternalLink, type MenuAnchor } from '@ferretry/app/ui';
 import { ArrowLeft, Ellipsis, ExternalLink as ExternalIcon, RefreshCw, SquareArrowOutUpRight } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
+import { safeGithubUrl } from '../threads/place.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import { CI_STATUS } from '../list/pull-row.tsx';
 import { agoLabel, CI_ROW_WORDS } from '../list/model.ts';
@@ -49,10 +50,9 @@ export function PullHeaderCompact({
 }) {
   const state = pull.draft && pull.state === 'open' ? 'Draft' : pull.state === 'open' ? '' : STATE_WORDS[pull.state];
   const ci = CI_STATUS[pull.ci];
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<MenuAnchor | undefined>(undefined);
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const icon = 'inline-flex size-control items-center justify-center rounded-control text-muted hover:text-fg';
-  const item =
-    'flex min-h-control w-full items-center gap-xs px-control-x text-left text-ui text-fg no-underline hover:bg-hover-fill';
   return (
     <header className="grid gap-xs" data-pull-header="" data-pull-compact="">
       <div className="flex min-w-0 items-start gap-xs">
@@ -69,48 +69,61 @@ export function PullHeaderCompact({
         <h2 className="m-0 min-w-0 flex-1 break-words py-1 text-ui font-semibold leading-snug">
           <VisibleText text={pull.title} />
         </h2>
-        <div className="relative">
+        <div>
           <button
-            aria-expanded={menu}
+            aria-expanded={menu !== undefined}
             aria-haspopup="menu"
             aria-label="More"
             className={icon}
             data-pull-more=""
-            onClick={() => setMenu(open => !open)}
+            onClick={event => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setMenu(current => (current === undefined ? { x: box.left, y: box.bottom, end: box.right } : undefined));
+            }}
+            ref={trigger}
             title="More"
             type="button"
           >
             <Ellipsis aria-hidden="true" size={16} />
           </button>
-          {menu && (
-            <div
-              className="absolute right-0 z-20 mt-1 grid min-w-[12rem] rounded-control border border-border-soft bg-surface py-xs shadow-none"
-              data-pull-menu=""
-              onKeyDown={event => {
-                if (event.key === 'Escape') setMenu(false);
-              }}
-              role="menu"
-            >
-              <button
-                className={item}
-                disabled={refreshing}
-                onClick={() => {
-                  setMenu(false);
-                  onRefresh();
-                }}
-                role="menuitem"
-                type="button"
-              >
-                <RefreshCw aria-hidden="true" size={14} /> Refresh
-              </button>
-              <RouteLink className={item} data-pull-whole="" onClick={() => setMenu(false)} role="menuitem" to={whole}>
-                <SquareArrowOutUpRight aria-hidden="true" size={14} /> Open the whole page
-              </RouteLink>
-              <ExternalLink className={item} href={pull.url} role="menuitem">
-                <ExternalIcon aria-hidden="true" size={14} /> Open at GitHub
-              </ExternalLink>
-            </div>
-          )}
+          <ContextMenu
+            anchor={menu ?? { x: 0, y: 0 }}
+            ariaLabel="More about this pull request"
+            items={[
+              {
+                key: 'refresh',
+                label: 'Refresh',
+                icon: <RefreshCw aria-hidden="true" size={14} />,
+                disabled: refreshing,
+                onSelect: onRefresh,
+              },
+              {
+                key: 'whole',
+                label: 'Open the whole page',
+                icon: <SquareArrowOutUpRight aria-hidden="true" size={14} />,
+                onSelect: () => {
+                  const link = document.createElement('a');
+                  link.href = whole;
+                  link.dataset.pullWhole = '';
+                  document.body.append(link);
+                  link.click();
+                  link.remove();
+                },
+              },
+              {
+                key: 'github',
+                label: 'Open at GitHub',
+                icon: <ExternalIcon aria-hidden="true" size={14} />,
+                onSelect: () => {
+                  const url = safeGithubUrl(pull.url);
+                  if (url !== undefined) window.open(url, '_blank', 'noopener,noreferrer');
+                },
+              },
+            ]}
+            onClose={() => setMenu(undefined)}
+            open={menu !== undefined}
+            triggerRef={trigger}
+          />
         </div>
       </div>
       <div className="flex items-center gap-xs">

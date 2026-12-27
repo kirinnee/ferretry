@@ -30,6 +30,8 @@ export interface PostHooks {
   /** The send starts (the daemon may already have it), and the send ended with a refusal that sent nothing. */
   readonly onSending?: () => void;
   readonly onFailed?: (message: string) => void;
+  /** The answer is not known (the carrier went, or the daemon cannot say): it may be on GitHub. */
+  readonly onUnknown?: () => void;
 }
 
 /** One id per tap's worth of text, minted when there is none: a repeat of the same tap carries the same one. */
@@ -108,16 +110,17 @@ export function usePost(
   const [phase, setPhase] = useState<PostPhase>({ status: 'idle' });
   const busy = useRef(false);
   const held = useRef<{ readonly key: string; readonly id: string } | undefined>(undefined);
-  const { onChanged, onThreadsChanged, onAccountChanged, onPosted, onSending, onFailed } = hooks;
+  const { onChanged, onThreadsChanged, onAccountChanged, onPosted, onSending, onFailed, onUnknown } = hooks;
 
   /** The follow-up after an unknown: both places are read again, and the phase says whether the thread could be read. */
   const check = useCallback(async (): Promise<void> => {
     setPhase({ status: 'unknown', check: 'reading' });
+    onUnknown?.();
     onChanged();
     onThreadsChanged();
     const read = await readWhereItWouldBe(client, address, payload);
     setPhase({ status: 'unknown', check: read ? 'read' : 'unread' });
-  }, [client, address, payload, onChanged, onThreadsChanged]);
+  }, [client, address, payload, onChanged, onThreadsChanged, onUnknown]);
 
   const post = useCallback(
     async (body: string, postAnyway = false): Promise<void> => {

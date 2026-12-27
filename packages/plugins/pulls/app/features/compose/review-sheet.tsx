@@ -40,8 +40,19 @@ export function ReviewSheet({
   onSubmitted,
   onSending,
   onFailed,
+  onUnknown,
   held,
+  words,
 }: {
+  readonly onUnknown?: (() => void) | undefined;
+  /** The summary and verdict, kept by their owner (kept-words.ts) so they outlive this sheet; without it the sheet keeps its own. */
+  readonly words?:
+    | {
+        readonly body: string;
+        readonly event: ReviewEvent;
+        readonly set: (next: { body?: string; event?: ReviewEvent }) => void;
+      }
+    | undefined;
   /** The send starts / was refused: the dock keeps the words by this (kept-words.ts). */
   readonly onSending?: (() => void) | undefined;
   readonly onFailed?: ((message: string) => void) | undefined;
@@ -55,8 +66,12 @@ export function ReviewSheet({
 }) {
   const { client, address, poster, recheckPoster, changed, reloadThreads, author, pending, removePending } =
     useCompose();
-  const [event, setEvent] = useState<ReviewEvent>('COMMENT');
-  const [body, setBody] = useState('');
+  const [ownEvent, setOwnEvent] = useState<ReviewEvent>('COMMENT');
+  const [ownBody, setOwnBody] = useState('');
+  const event = words?.event ?? ownEvent;
+  const body = words?.body ?? ownBody;
+  const setEvent = (next: ReviewEvent): void => (words === undefined ? setOwnEvent(next) : words.set({ event: next }));
+  const setBody = (next: string): void => (words === undefined ? setOwnBody(next) : words.set({ body: next }));
   const login = poster === undefined || poster === null ? poster : poster.login;
   const own = typeof login === 'string' && author !== '' && author.toLowerCase() === login.toLowerCase();
   const stale = staleEntries(pending, headSha);
@@ -75,9 +90,13 @@ export function ReviewSheet({
     onAccountChanged: recheckPoster,
     ...(onSending === undefined ? {} : { onSending }),
     ...(onFailed === undefined ? {} : { onFailed }),
+    ...(onUnknown === undefined ? {} : { onUnknown }),
     onPosted: () => {
-      setBody('');
-      setEvent('COMMENT');
+      // With kept words their owner spends what was sent; a sheet that keeps its own empties it.
+      if (words === undefined) {
+        setOwnBody('');
+        setOwnEvent('COMMENT');
+      }
       onSubmitted();
     },
   });
