@@ -62,6 +62,18 @@ describe.skipIf(process.platform !== 'linux')('the priority of each thread of th
       const behind = [...after.entries()].filter(([tid, nice]) => !before.has(tid) && nice > level);
       expect(behind.length).toBeGreaterThanOrEqual(1);
       for (const [, nice] of behind) expect(nice).toBe(Math.min(19, level + 10));
+      // For a reader: the names of the threads that are behind while the hash runs (and which are not), printed once.
+      const names = async (tids: number[]): Promise<string> =>
+        (
+          await Promise.all(
+            tids.map(async tid =>
+              (await readFile(`/proc/${String(pid)}/task/${String(tid)}/comm`, 'utf8').catch(() => '?')).trim(),
+            ),
+          )
+        ).join(', ');
+      console.log(
+        `voice host level ${String(level)}; behind (${String(behind.length)}): ${await names(behind.map(([tid]) => tid))}; at the level (${String(before.size)}): ${await names([...before.keys()])}`,
+      );
       await hashing.catch(() => undefined);
       await host.terminate();
     } finally {
