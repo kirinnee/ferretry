@@ -1438,3 +1438,36 @@ describe('the read model, kind by kind (round 2)', () => {
     }
   });
 });
+
+describe('a wake-up that comes after the first read found nothing', () => {
+  it('shows the request on the second wake-up, with no polling: the ask is announced before the request is held', async () => {
+    let held: RequestCard[] = [];
+    let wake: (() => void) | undefined;
+    const kind: RequestKind = {
+      list: async () => held,
+      subscribe: listener => {
+        wake = listener;
+        return () => {
+          wake = undefined;
+        };
+      },
+    };
+    const mounted = await mount(<Machine daemon="m" kind={kind} />);
+    const drawn = (): boolean =>
+      document.body.querySelector('[data-requests-modal-card], [data-requests-bar]') !== null;
+    try {
+      await settle();
+      // The announcement: the machine does not hold the request yet, so the read finds a list without it.
+      await interact(() => wake?.());
+      await settle();
+      expect(drawn()).toBe(false);
+      // Nothing else reads by itself while nothing is on screen: only the second wake-up, sent once it is held, does.
+      held = [card('a')];
+      await interact(() => wake?.());
+      await settle();
+      expect(drawn()).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
