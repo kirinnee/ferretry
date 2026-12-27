@@ -104,6 +104,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
+    // The card on screen that left the list before its own answer (the daemon tells the list BEFORE it answers a Send): the window
+    // keeps it, as last read, until its answer comes or the owner closes it, and no other card takes its place.
+    leftKey: undefined as string | undefined,
     // How many held requests pages had let go of at the last read: more now means one was sent there, or the owner went on.
     released: heldReleaseCount(daemon),
     // Set by Next: the card chosen next is the owner's pick.
@@ -132,6 +135,26 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       dismissed: now.dismissed,
       pinnedAsk: pinned,
     });
+    // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
+    // its way. Nothing else opens by itself from now on, and when another card would take its place and nobody chose that (no
+    // tap, no Next), the window keeps this one, as last read, until its answer comes or the owner closes it.
+    const kept = now.kept;
+    if (
+      now.currentKey !== undefined &&
+      now.currentKey === now.shownKey &&
+      pinned === undefined &&
+      !now.ownerStep &&
+      now.settledKey !== now.currentKey &&
+      kept?.key === now.currentKey &&
+      !list.some(card => card.key === now.currentKey) &&
+      (kept.ask === undefined || !now.onScreen.has(kept.ask))
+    ) {
+      setAfterSend(true);
+      if (key !== undefined && key !== now.currentKey) {
+        now.leftKey = now.currentKey;
+        return;
+      }
+    }
     if (read && pinned !== undefined && list.some(card => card.key === key && card.ask === pinned))
       now.pinnedAsk = undefined;
     if (
@@ -289,7 +312,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   const card =
     cards.find(each => each.key === currentKey) ??
-    (currentKey !== undefined && settledKey === currentKey ? live.current.kept : undefined);
+    (currentKey !== undefined && (settledKey === currentKey || live.current.leftKey === currentKey)
+      ? live.current.kept
+      : undefined);
   if (card !== undefined && card.key === currentKey) live.current.kept = card;
   const settled = card !== undefined && settledKey === card.key;
   // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
@@ -339,6 +364,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const now = live.current;
     if (card !== undefined) now.dismissed.add(card.key);
     now.ownerStep = true;
+    now.leftKey = undefined;
     now.currentKey = undefined;
     now.kept = undefined;
     setCurrentKey(undefined);
