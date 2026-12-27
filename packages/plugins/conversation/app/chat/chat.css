@@ -2572,47 +2572,26 @@ button.fy-context-ring::after {
     inset: -6px -2px;
     position: absolute;
   }
-  /* THE PICKER KEEPS ITS CHIPS WHOLE; THE MODEL'S NAME GIVES WAY FIRST (fransisco, measured on the joined foot: the picker was narrower than
-     its chips, so they ran under the rings). The picker never goes below the width of its chips, the model chip is the one that shrinks
-     (an ellipsis), and the speed is its icon alone on a phone: its word stays in its name and its menu. */
-  .fy-composer-actions .fy-runtime-picker {
-    min-width: min-content;
-  }
-  /* The picker's width is the sum of its chips, so the model's name must be capped to what the rest of the row leaves (a container query unit
-     on the row itself, never the screen): thinking, speed (its icon), the three rings and the number take about 332 px (276 on a folded cover, below); the name gets the
-     rest, never less than the chip's own 44 px, and ends in an ellipsis. */
+  /* THE MODEL'S NAME GIVES WAY FIRST, BY FLEX AND NOTHING ELSE (josey, natalie): no fixed sum is taken off the row, because a row with no rings, no
+     agenda number or no usage has room and the name then stands whole. The picker is `flex: 0 1 auto; min-width: 0` (above), its name chip shrinks
+     to its own 44 px finger area and ends in the span's ellipsis; thinking and speed, the rings and the agenda number are `flex: none`. The speed is
+     its icon alone on a phone: its word stays in its name and its menu. The row is the container the rings' narrow rule asks (composer-quota.css). */
   .fy-composer[data-composer-layout='phone'] .fy-composer-actions {
     container: fy-composer-actions / inline-size;
   }
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
-    max-width: max(44px, calc(100cqw - 332px));
+  .fy-composer-actions .fy-agenda-number,
+  .fy-composer-actions .fy-composer-agenda {
+    flex: none;
   }
   .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='speed'] > span {
     display: none;
   }
 }
-/* A FOLDED COVER (344 px) HOLDS THE THREE RINGS TOO, AND THE AGENDA NUMBER, in the same one line: measured with the rings joined (the number ran 48 px
-   off the right edge). Everything that can say less gives a little: 4 px between readouts instead of 8, the thinking level as its icon alone (its word
-   is in its name and its menu, as the speed's already is), the icon-only chips 36 px wide (their band is still 40), the number with half its side padding. */
-@media (max-width: 380px) {
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions {
+/* UNDER 340 PX OF ROW (a folded cover; the ROW's width, never the window's): 4 px between readouts instead of 10, so the sum fits with the name
+   at its smallest. The rings' own narrow rule (ring alone) is in composer-quota.css. */
+@container fy-composer-actions (max-width: 339.98px) {
+  .fy-composer-actions {
     gap: var(--flow-1) 4px;
-  }
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-rings {
-    gap: 4px;
-  }
-  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='effort'] > span {
-    display: none;
-  }
-  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='effort'],
-  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='speed'] {
-    min-width: 36px;
-  }
-  .fy-composer-actions .fy-agenda-number {
-    padding-inline: 4px;
-  }
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
-    max-width: max(44px, calc(100cqw - 280px));
   }
 }
 

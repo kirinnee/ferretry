@@ -75,6 +75,24 @@
 .fy-composer[data-composer-layout='phone'] .fy-ring__word--short {
   display: inline;
 }
+/* UNDER 340 PX OF ROW (the row's container, `fy-composer-actions` in chat.css; never the window): the ring alone, 16 px in a 28 px key, three of them 84 px
+   instead of 148. Colour and arc say it, a press opens the sheet with the numbers, and the spoken name keeps "5 h 12%". Gaps are 4 px, so the finger
+   areas (key + 4 px) touch and never lie over each other. */
+@container fy-composer-actions (max-width: 339.98px) {
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring {
+    justify-content: center;
+    min-width: 28px;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring .fy-ring__word--short {
+    display: none;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring::after {
+    width: calc(100% + 4px);
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-rings {
+    gap: 4px;
+  }
+}
 .fy-ring__alert {
   color: var(--warn);
   font-size: 12px;
