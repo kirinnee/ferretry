@@ -31,8 +31,21 @@ const childrenOf = (pid: number): { pid: number; name: string }[] =>
       return [];
     }
   });
+/** What a person does with the passkey window: reads it, presses its button. Says its words. */
+const confirm = async (): Promise<void> => {
+  const dialog = page.locator('[data-step-up-dialog]');
+  for (let round = 0; round < 3; round += 1) {
+    if (!(await dialog.waitFor({ timeout: round === 0 ? 15_000 : 1500 }).then(() => true, () => false))) return;
+    say(`passkey window: ${(await dialog.innerText()).replace(/\s+/gu, ' ')}`);
+    if (round === 0) await page.screenshot({ path: join(shots === '' ? '/tmp' : shots, 'passkey-390.jpg'), type: 'jpeg', quality: 78 });
+    const button = dialog.getByRole('button', { name: /^(Add|Use|Confirm|Continue)/u }).filter({ visible: true }).first();
+    say(`passkey button: ${await button.innerText({ timeout: 5000 })}`);
+    await button.click({ timeout: 10_000 });
+    await dialog.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => undefined);
+  }
+};
 const settings = async (): Promise<void> => {
-  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/updates/updates`);
+  await page.goto(`${world.siteOrigin.replace('127.0.0.1', 'localhost')}/d/${encodeURIComponent(world.daemonId)}/settings/updates/updates`);
   await page.locator('[data-older-copies]').waitFor({ timeout: 90_000 }).catch(async () => {
     say(`NO ROW at ${new URL(page.url()).pathname.replace(/\/d\/[^/]+/u, '/d/…')}: ${(await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 600)}`);
     throw new Error('the row of the copies was never drawn');
@@ -57,13 +70,19 @@ beforeAll(async () => {
   process.env.RIG_PORT = String(probe.port);
   await probe.stop(true);
   world = await startWorld({ seed: 7, board: false, daemonBinary: process.env.PRESS_DAEMON ?? '' });
-  ({ page } = await world.phone());
+  const phone = await world.phone();
+  page = phone.page;
+  const cdp = await phone.context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable', { enableUI: false });
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message.slice(0, 200)));
   page.on('console', line => (line.type() === 'error' || line.type() === 'warning' ? errors.push(line.text().slice(0, 200)) : undefined));
   const target = await world.pairTarget();
   const clean = (text: string): string => text.replaceAll(target.code, '[code]').replaceAll(target.fragment, '[link]').replace(/\s+/gu, ' ').slice(0, 700);
-  await page.goto(target.url);
+  await page.goto(target.url.replace('127.0.0.1', 'localhost'));
   await page.evaluate(fragment => {
     window.location.hash = fragment;
   }, target.fragment);
@@ -117,13 +136,16 @@ test('a real press, cut off in the middle, then again', async () => {
   const run = JSON.parse(await readFile(join(world.daemon.home, 'run', 'daemon.json'), 'utf8')) as { pid: number };
   const pressed = performance.now();
   await page.getByRole('button', { name: 'Delete for good' }).click();
+  const confirmed = confirm();
   let remover: { pid: number; name: string } | undefined;
-  while (remover === undefined && performance.now() - pressed < 30_000) {
+  while (remover === undefined && performance.now() - pressed < 60_000) {
     remover = childrenOf(run.pid).find(child => child.name === 'rm');
     if (remover === undefined) await Bun.sleep(5);
   }
   say(`3 after the press: rm ${remover === undefined ? 'NEVER SEEN' : 'runs'}, ${String(Math.round(performance.now() - pressed))} ms; page: ${await row()}`);
+  if (remover === undefined) say(`page at the end: ${(await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 900)}`);
   expect(remover).toBeDefined();
+  void confirmed.catch(() => undefined);
   await Bun.sleep(150);
   // Cut off: the program first, so it cannot try again, then its rm. Both are children of this test.
   process.kill(run.pid, 'SIGKILL');
@@ -148,6 +170,7 @@ test('a real press, cut off in the middle, then again', async () => {
   await page.getByRole('button', { name: /Delete older copies/u }).click();
   say(`7 asked again: ${await row()}`);
   await page.getByRole('button', { name: 'Delete for good' }).click();
+  await confirm();
   const until = performance.now() + 300_000;
   let last = await state();
   while ((last.deleting === true || (last.unfinishedKilobytes as number) > 0) && performance.now() < until) {
