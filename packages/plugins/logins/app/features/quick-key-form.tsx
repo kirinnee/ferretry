@@ -137,8 +137,11 @@ export interface QuickKeyFormProps {
   readonly addresses?: readonly PresetVariable[];
   readonly onAdded: (id: string) => void;
   readonly onCancel: () => void;
-  /** Open today's full form for this provider. */
-  readonly onMore: () => void;
+  /**
+   * Open today's full form for this provider. Gets what was typed in the key field, so the full form's key field starts with it:
+   * the text goes in the page's memory only (never into a store, an address or a login), and is taken away the moment it is used.
+   */
+  readonly onMore: (typedKey: string) => void;
   /** The tool the panel is locked to: the login is made for it and the form never asks which. */
   readonly lock?: HarnessKind;
   /** Keys for a tool that spends the login by its provider variables: every half, and no "Use it with" picker. */
@@ -373,7 +376,7 @@ export function QuickKeyForm({
         >
           {/* On a phone: Add as wide as the page, and under it the two quiet buttons side by side. Wide: one row. */}
           <div className="flex w-full gap-2 sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none">
-            <Button type="button" data-quick-key-more="" onClick={onMore}>
+            <Button type="button" data-quick-key-more="" onClick={() => onMore(field.read())}>
               More fields…
             </Button>
             <Button type="button" onClick={onCancel}>
