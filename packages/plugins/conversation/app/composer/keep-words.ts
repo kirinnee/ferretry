@@ -36,6 +36,9 @@ interface Late {
 }
 const late = new Map<string, Late>();
 
+/** Whether words were kept for this scope and its box has not had its first answer yet (the box's text is then partly those words). */
+export const hasLateWords = (key: string): boolean => late.has(key);
+
 /** Puts `words` at the end of the unsent words of `scope`; returns the new text. */
 export const keepWords = (
   store: Pick<DaemonDraftStore, 'load' | 'save'>,

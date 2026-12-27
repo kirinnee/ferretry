@@ -88,6 +88,11 @@ export interface SharedDraftSyncState {
    */
   readonly typed?: true;
   /**
+   * The text of this box when it was drawn, if it was put together by words that a dictation finished after its box had gone (`keep-words.ts`): at
+   * first contact the machine's older text is taken and those words are added behind it, so they are not offered back as a conflict.
+   */
+  readonly explained?: string;
+  /**
    * Edits of this device's the daemon never answered, dropped by a refusal or a re-read (`sent`: one of them was a send's).
    * The words in `text` are then newer than the snapshot that ends the re-read, and stay. `epoch` is the message the
    * oldest of them was made in.
@@ -108,11 +113,16 @@ export interface SharedDraftStep {
   readonly resync?: true;
 }
 
-export const initialSharedDraftState = (text: string, items: readonly DraftItem[] = []): SharedDraftSyncState => ({
+export const initialSharedDraftState = (
+  text: string,
+  items: readonly DraftItem[] = [],
+  explained?: string,
+): SharedDraftSyncState => ({
   text,
   items,
   serverItems: [],
   resyncing: false,
+  ...(explained === undefined ? {} : { explained }),
 });
 
 /** Mints the id an edit travels under; injected so a test can predict it. */
@@ -398,7 +408,11 @@ const fromSnapshot = (
     };
   }
   const offered =
-    mine !== snapshot.text && !firstPush && mine.trim() !== '' && (state.position === undefined || unanswered);
+    mine !== snapshot.text &&
+    !firstPush &&
+    mine.trim() !== '' &&
+    mine !== state.explained &&
+    (state.position === undefined || unanswered);
   const conflict = offered ? mine : undefined;
   const op = firstPush ? diffToTextOp('', mine) : identity(snapshot.text);
   if (!firstPush && readd.length === 0)

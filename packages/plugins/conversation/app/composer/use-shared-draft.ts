@@ -18,6 +18,7 @@
  * The stream reconnects on its own with a growing wait. GAP(app-shell): a reconnect reads the whole draft, since the
  * client socket cannot say where this copy stood (`./seam-drafts.ts`).
  */
+import { hasLateWords } from './keep-words.ts';
 import {
   applyTextOp,
   composeTextOps,
@@ -427,7 +428,9 @@ export function useSharedDraft({
     stateScope.current = copyKey;
     // Only a copy of the very words in the box: anything else changed it since, and it starts again from those words.
     state.current =
-      left !== undefined && left.text === textNow.current ? left : initialSharedDraftState(textNow.current);
+      left !== undefined && left.text === textNow.current
+        ? left
+        : initialSharedDraftState(textNow.current, [], hasLateWords(copyKey) ? textNow.current : undefined);
     // A send pressed in the ferret before is not this ferret's: its mark goes with it, and a send
     // waiting to name its clear stops waiting now.
     marked.current = null;
