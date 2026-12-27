@@ -792,7 +792,7 @@ describe('Pack mode teaching', () => {
       'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
       'Label sends: `--kind blocker|action|fyi` (fyi rarely)',
       '`zz status --subtree` instead of asking them',
-      'Delegate screenshot review to a sub-agent and keep only its verdict.',
+      'Delegate screenshot review to a sub-ferret and keep only its verdict.',
       '`zz stop children',
     ])
       should(teaching).containEql(step);

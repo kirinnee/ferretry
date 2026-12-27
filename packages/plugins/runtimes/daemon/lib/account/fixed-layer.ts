@@ -186,13 +186,6 @@ export const CLAUDE_PROMPTS_SEEN = {
 } as const;
 
 /**
- * Owner !A527 (was O3): the tool that asks a question is withheld from EVERY agent ferret, an interactive one
- * included, so none stops on a form only the pane shows; it asks through the agenda. The wrapper
- * (`../wrappers.ts`) applies the flag at exec time.
- */
-export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
-
-/**
  * Codex's question feature switched explicitly OFF (owner !A527), as the `-c` value the wrapper prepends: an override
  * beats `config.toml`, where a selected settings component may have turned `default_mode_request_user_input` on.
  * Copied from the Codex plugin's `CODEX_QUESTIONS_OFF` (a plugin never imports another's daemon code).
@@ -274,12 +267,12 @@ export { PACK_ENV };
 /** The Pack mode teaching. Short on purpose — it is in every prompt. */
 export const PACK_INSTRUCTION = (fy: string): string =>
   [
-    `Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.`,
+    `Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Your own helper tools are off here: a tool-not-available answer is final, so start a sub-ferret instead; do small things yourself. Pick models by the Routing line.`,
     `1. \`${fy} recommend\` lists usable models, most quota first, with start commands.`,
     `2. \`${fy} new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"\` starts one (\`${fy} new --auto "<brief>"\`: Ferretry chooses). Always pass \`--name\` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.`,
     `3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.`,
     `4. \`${fy} wait <id>\` prints its result; check it, then combine. Done ends a helper; to go on: \`${fy} resume <id> "<message>"\`. Label sends: \`--kind blocker|action|fyi\` (fyi rarely).`,
-    `Check your children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.`,
+    `Check your children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.`,
     `Stop unneeded sub-ferrets: \`${fy} stop children <your id> --yes\`.`,
   ].join('\n');
 

@@ -1,4 +1,5 @@
 /** Copied from the current account fixed layer: machine permission, trust, notices and terminal mode. */
+import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import { FERRETRY_MCP_ARGS, FERRETRY_MCP_ENV_VARS, FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { tomlInline, tomlString } from './toml.ts';
@@ -106,6 +107,22 @@ export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
  */
 export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_QUESTIONS_FEATURE}=false`];
 
+/** The variable Pack sets to `1` at every launch of a ferret in Pack mode (`packs/daemon/lib/hooks.ts`). */
+export const CODEX_PACK_ENV = 'FY_PACK';
+
+/**
+ * The features that start a helper of Codex's own, switched OFF while Pack mode is on (owner point 92). MEASURED on
+ * codex-cli 0.170.0: `codex features list` shows `multi_agent` (deprecated, ON) and `multi_agent_v2` (stable, off); both
+ * are given because either name may be the live one in a given release. An unknown feature key is accepted without an
+ * error (measured: `-c features.<unknown>=false` still prints the list), so a release that has neither name is never
+ * stopped from starting by this. NOT tried on 0.174.0 (the pinned wire version): only 0.170.0 is installed here.
+ */
+export const CODEX_HELPER_FEATURES: readonly string[] = ['multi_agent', 'multi_agent_v2'];
+
+/** The `-c` pairs, as the argv carries them; one builder for the harness launch and the wrapper. */
+export const codexHelpersOff = (): readonly string[] =>
+  CODEX_HELPER_FEATURES.flatMap(feature => ['-c', `features.${feature}=false`]);
+
 /**
  * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
  * Codex ferret has no Ferretry tools at all. The FULL table is pinned (command, args, env_vars and `enabled`): a `-c`
@@ -134,3 +151,7 @@ export function codexToolsServerArguments(fyCommand: string): readonly string[] 
     ...set('enabled', 'true'),
   ];
 }
+
+/** Whether Pack mode told this launch it is on: an environment part carries `FY_PACK=1`. */
+export const codexPackOn = (parts: readonly LaunchPart[]): boolean =>
+  parts.some(part => (part.kind === 'env' || part.kind === 'pane-env') && part.env[CODEX_PACK_ENV] === '1');

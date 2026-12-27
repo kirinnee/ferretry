@@ -306,6 +306,8 @@ export interface CommandInputs {
   readonly readable?: readonly string[] | undefined;
   /** The approved project settings the launch is pinned to ({@link projectPinOf}); absent: Claude reads the project's own files. */
   readonly pin?: ProjectPin | undefined;
+  /** Pack mode is on for this launch (`FY_PACK=1`): the helper tools are refused too ({@link claudeDisallowedToolsFlag}). */
+  readonly helpersOff?: boolean | undefined;
 }
 
 /**
@@ -442,7 +444,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     `${inputs.home}/${HOME_FILES.overlay}`,
     '--permission-mode',
     inputs.permissionMode === 'skip' ? 'bypassPermissions' : 'auto',
-    CLAUDE_NO_QUESTIONS_FLAG,
+    claudeDisallowedToolsFlag(inputs.helpersOff === true),
     // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
     // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
     // and the file named below always holds at least Ferretry's own tools server.
@@ -465,4 +467,25 @@ export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
  * interactive or auto, with no setting to turn it back on, so none stops on a form only the pane shows; an agent asks
  * through the agenda instead. Not part of the fixed layer's fingerprint, so it never reads a ferret as outdated.
  */
-export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
+/** The question tool's name: withheld from every ferret (see {@link claudeDisallowedToolsFlag}). */
+export const CLAUDE_QUESTION_TOOL = 'AskUserQuestion';
+
+/**
+ * The tools that start a helper of Claude's own, refused while Pack mode is on (owner point 92, 2026-12-26): `Task` is the
+ * name in 2.1.353, `Agent` its newer one, `Workflow` runs helpers too. MEASURED on 2.1.353: with these three denied the
+ * start's tool list has no `Task` and no `Workflow`, and `WebFetch` and `WebSearch` stay.
+ */
+export const CLAUDE_HELPER_TOOLS: readonly string[] = ['Task', 'Agent', 'Workflow'];
+
+/** The variable Pack sets to `1` at every launch of a ferret in Pack mode (`packs/daemon/lib/hooks.ts`). */
+export const CLAUDE_PACK_ENV = 'FY_PACK';
+
+/**
+ * THE one list of refused tools: the question tool always, the helper tools too when `helpersOff` (Pack mode on). One flag
+ * with a comma list; a person's own `--disallowed-tools` stays on the line beside it (MEASURED: repeated flags ADD).
+ */
+export const claudeDisallowedToolsFlag = (helpersOff: boolean): string =>
+  `--disallowed-tools=${[CLAUDE_QUESTION_TOOL, ...(helpersOff ? CLAUDE_HELPER_TOOLS : [])].join(',')}`;
+
+/** The flag with no helpers refused: what every ferret outside Pack mode gets, as before. */
+export const CLAUDE_NO_QUESTIONS_FLAG = claudeDisallowedToolsFlag(false);

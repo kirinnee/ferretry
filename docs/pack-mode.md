@@ -128,12 +128,12 @@ far above a server's text. The runtime wrapper composes it per ferret at exec ti
 called `fy`:
 
 ```text
-Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.
+Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Your own helper tools are off here: a tool-not-available answer is final, so start a sub-ferret instead; do small things yourself. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
-Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.
+Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
 ```
 
@@ -148,7 +148,7 @@ double quote becomes a single one, and a backslash or control character is delet
 only when `FY_PACK=1`, and deletes any quote, backslash or control character again first, so a value nobody
 checked cannot break either harness's quoting.
 
-Built-in subagents are **discouraged, not blocked**: nothing is taken away from the harness.
+Built-in helpers are **off while Pack mode is on** (owner, 2026-12-26: "just disable sub-agents all together when pack mode is enabled"): `FY_PACK=1`, set at every launch, is the one switch, and each harness's launch reads it. **Claude Code**: its `--disallowed-tools` flag is ONE list, `AskUserQuestion` always plus `Task`, `Agent` and `Workflow` (the helper tools: `Task` is the name in 2.1.353, `Agent` the newer one) — measured on 2.1.353, the tool list then has no helper tool and keeps `WebFetch` and `WebSearch`; a person's own `--disallowed-tools` adds to it, never replaced. **Codex**: `-c features.multi_agent=false` and `-c features.multi_agent_v2=false` (an unknown key is accepted, so a release without them still starts). **Other agents**: see the table below. A running ferret hears it at its next launch (it shows "outdated" like any launch setting), never by force. Pack off = exactly as before.
 
 **Size.** Every Ferretry instruction together is at most about 8 KB (≈ 2,000 tokens) with every section on
 and the longest routing prompt:
@@ -186,7 +186,7 @@ paid for by tightening the Agenda section's other lines: agenda 1,285 → 1,276,
 separators). The agenda body rule (keep the body a one-screen summary; link the full report) then took the agenda
 section 1,276 → 1,319 (cap 1,290 → 1,330). With the send-label rule that took Pack to 1,026, the measured total is 7,814
 (7,828 counting the separators), leaving 36 characters under the 7,850 cap (22 counting the separators). The
-pack-status rule (`fy status --subtree`, screenshot review by a sub-agent) then took Pack to 1,166 and the total to 7,954, over both
+pack-status rule (`fy status --subtree`, screenshot review by a sub-ferret) then took Pack to 1,166 and the total to 7,954, over both
 caps; the Pack wording was tightened (1,166 → 1,046, no rule dropped), so the measured total is 7,834 (7,848 counting the
 separators), leaving 16 characters under the 7,850 cap (2 counting the separators). The merge of that with the agenda model tightened
 the Agenda section's own wording (the repeated "unsure: closest", `done <id>` → `done`, `"<the ask>"` → `"<ask>"`, the form's
@@ -521,7 +521,7 @@ cy       gpt-6.1-sol  ended 25m  &F768 Done       #320 merged      [25m] merged;
   `last`, `endedAt`).
 
 The route is `fleet.use` ([grants.md](grants.md)). The lead's instruction line is: check your children with
-`fy status --subtree` instead of asking them; delegate screenshot review to a sub-agent and keep only its verdict.
+`fy status --subtree` instead of asking them; delegate screenshot review to a sub-ferret and keep only its verdict.
 
 ## Sub-ferret limits
 
