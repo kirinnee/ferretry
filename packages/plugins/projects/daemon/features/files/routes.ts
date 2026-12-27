@@ -1,4 +1,5 @@
-import { type FerretsApi, FerretSearchQuerySchema } from '@ferretry/core-ferrets/contract';
+import { type FerretsApi, FerretSearchQuerySchema, isSharedSecretRoot } from '@ferretry/core-ferrets/contract';
+import type { SecretPathBase } from '@ferretry/std';
 import { isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
@@ -150,12 +151,12 @@ const hasUnusableCharacter = (text: string): boolean =>
     return code < 0x20 || code === 0x7f || character === '\\';
   });
 
-/** What a path below a project folder may look like before anything is opened: relative, no NUL, no `..` segment. */
+/** What a path below a project folder may look like before anything is opened: relative, no NUL, no `.` or `..` segment. */
 function contentPathOf(raw: string | undefined): string {
   const bad = new ApiError(400, 'that path is not usable', 'invalid_path');
   if (raw === undefined || raw === '' || raw.length > 4096 || raw.startsWith('/') || hasUnusableCharacter(raw))
     throw bad;
-  if (raw.split('/').some(segment => segment === '..' || segment === '')) throw bad;
+  if (raw.split('/').some(segment => segment === '.' || segment === '..' || segment === '')) throw bad;
   return raw;
 }
 
@@ -164,18 +165,22 @@ function contentPathOf(raw: string | undefined): string {
  * (it must be the registered place and not private), then EVERY folder on the way to the file. A private one is refused
  * with the list's words; one that could not be judged is not opened. The folder is held only for the look and closed again.
  */
-async function mayShow(pins: FolderPins, folder: string, path: string): Promise<void> {
+async function mayShow(pins: FolderPins, folder: string, path: string): Promise<SecretPathBase | undefined> {
   const held = await pins.project(folder);
   if (!held.ok) throw new ProjectFolderRefused(held.reason === 'private' ? 'private' : 'unavailable');
-  const base = held.root.rootReal;
+  const rootReal = held.root.rootReal;
   await held.root.close().catch(() => undefined);
-  let real = base;
+  // The folder itself is a key store or a secret name: nothing beneath it is innocent (as the list's build says).
+  if (isSharedSecretRoot(rootReal.split('/').filter(Boolean).join('/'))) throw new ProjectFolderRefused('private');
+  let real = rootReal;
   for (const name of path.split('/').slice(0, -1)) {
     real = join(real, name);
     const verdict = await pins.descendant(real);
     if (verdict === 'private') throw new ProjectFolderRefused('private');
     if (verdict !== undefined) throw new ProjectFolderRefused('unavailable');
   }
+  // The same base the list judges names with (the real root and the home), so the two never disagree about a home-only secret.
+  return pins.home === undefined ? undefined : { root: rootReal, home: pins.home };
 }
 
 /**
@@ -211,9 +216,9 @@ export const fileContentRoute =
         'file_reader_unavailable',
       );
     await admit(call, cache, project, place).catch(refusal);
-    await mayShow(await pins(), project.path, path).catch(refusal);
+    const base = await mayShow(await pins(), project.path, path).catch(refusal);
     // What the list never shows to anyone (a key, a sign-in file, a private folder's name wherever it sits) is not opened either.
-    if (visibilityOf(path) === 'secret')
+    if (visibilityOf(path, base) === 'secret')
       throw new ApiError(403, 'this file is private and is not shown', 'project_file_private');
     return jsonResponse(await read(project.path, path, isFerretCall(call)));
   };

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
+import { visibilityOf } from '../../../daemon/features/folders/fence.ts';
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
 import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
 import type { FolderPins } from '../../../daemon/features/files/pins.ts';
@@ -37,9 +38,25 @@ const failure = async (run: () => Promise<unknown>) => {
   throw new Error('the route answered');
 };
 
+/** The status a call came to: 200 when it answered. */
+const statusOf = async (run: () => Promise<unknown>): Promise<number> => {
+  try {
+    await run();
+    return 200;
+  } catch (error) {
+    return (error as { status: number }).status;
+  }
+};
+
 type Verdict = 'private' | 'unreadable' | 'partial' | 'spent' | undefined;
 const world = async (
-  options: { place?: FilePlace; project?: 'ok' | 'private' | 'unavailable'; verdicts?: Record<string, Verdict> } = {},
+  options: {
+    place?: FilePlace;
+    project?: 'ok' | 'private' | 'unavailable';
+    verdicts?: Record<string, Verdict>;
+    rootReal?: string;
+    home?: string;
+  } = {},
 ) => {
   const base = registryOver(fakeMachine(['/work/alpha']));
   const made = await base.registry.register({ kind: 'existing-folder', path: '/work/alpha' });
@@ -58,7 +75,10 @@ const world = async (
     return {
       project: async () =>
         project === 'ok'
-          ? { ok: true, root: { rootReal: '/work/alpha', close: async () => void closed.count++ } as never }
+          ? {
+              ok: true,
+              root: { rootReal: options.rootReal ?? '/work/alpha', close: async () => void closed.count++ } as never,
+            }
           : { ok: false, reason: project },
       nested: async () => ({ ok: false, reason: 'unavailable' }),
       descendant: async (real: string) => {
@@ -66,6 +86,7 @@ const world = async (
         return options.verdicts?.[real];
       },
       settled: async () => undefined,
+      ...(options.home === undefined ? {} : { home: options.home }),
     } as unknown as FolderPins;
   };
   const cache = new ProjectIndexCache(
@@ -101,6 +122,8 @@ describe('GET /v1/projects/:id/files/content', () => {
     ['absolute', '/etc/passwd'],
     ['climbing', '../x'],
     ['climbing in the middle', 'a/../../x'],
+    ['a dot segment', 'src/./a.ts'],
+    ['a dot inside a secret pair', '.docker/./config.json'],
     ['a trailing slash', 'src/'],
     ['a doubled slash', 'src//a.ts'],
     ['a line break', 'a\nb.ts'],
@@ -154,5 +177,36 @@ describe('GET /v1/projects/:id/files/content', () => {
     expect((await failure(() => deep.route()(callWith(deep.id, { path: 'a/b/c/f.txt' })))).status).toBe(404);
     expect(deep.judged).toEqual(['/work/alpha/a', '/work/alpha/a/b']);
     expect([...priv.asked, ...deep.asked]).toEqual([]);
+  });
+
+  test('whatever the list leaves out as secret, the route refuses: judged with the same base (root and home)', async () => {
+    const paths = [
+      'src/a.ts',
+      '.claude/settings.json',
+      '.codex/config.toml',
+      '.docker/config.json',
+      '.config/gh/hosts.yml',
+      'app/.claude/x.json',
+      '.env',
+      'docs/readme.md',
+    ];
+    // Where the project folder IS where the home's own folders lie: the home-only names are secret there and only there.
+    const atHome = await world({ home: '/work/alpha' });
+    const elsewhere = await world({ home: '/home/other' });
+    for (const [place, base] of [
+      [atHome, { root: '/work/alpha', home: '/work/alpha' }],
+      [elsewhere, { root: '/work/alpha', home: '/home/other' }],
+    ] as const) {
+      for (const path of paths) {
+        const refused = (await statusOf(async () => await place.route()(callWith(place.id, { path })))) === 403;
+        expect([path, refused]).toEqual([path, visibilityOf(path, base) === 'secret']);
+      }
+    }
+  });
+
+  test('a project folder that is itself a key store (its real place is ~/.ssh) is private and nothing is read', async () => {
+    const w = await world({ rootReal: '/home/owner/.ssh', home: '/home/owner' });
+    expect((await failure(() => w.route()(callWith(w.id, { path: 'config' })))).status).toBe(403);
+    expect(w.asked).toEqual([]);
   });
 });

@@ -116,7 +116,7 @@ import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
   KernelDiffScratch,
   KernelSessionRootPinner,
-  projectFileReader,
+  projectFileMember,
   RunnerSessionGit,
   realHomeOf,
 } from './adapters/session/filesystem/index.ts';
@@ -1376,17 +1376,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         }),
         ingestEvidence: ingestEvidenceOf,
         // Projects' file reader ALONE gets the person's masked read below a registered folder (the same service, pinner and answer as fs/file).
-        ...(needer.id === 'projects'
-          ? {
-              readProjectFileAsPerson: projectFileReader({
-                roots: kernel.roots,
-                git: sessionGit,
-                redaction: kernel.redaction,
-                nowMs: () => kernel.clock.nowMs(),
-                home: () => home.current(),
-              }),
-            }
-          : {}),
+        ...projectFileMember(needer.id, {
+          roots: kernel.roots,
+          git: sessionGit,
+          redaction: kernel.redaction,
+          nowMs: () => kernel.clock.nowMs(),
+          home: () => home.current(),
+        }),
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
         archivedFerrets: sinceMs =>
           hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,

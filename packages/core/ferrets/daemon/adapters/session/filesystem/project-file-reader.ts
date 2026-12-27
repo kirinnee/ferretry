@@ -5,7 +5,7 @@ import { readFileAsPerson } from '../../../lib/runtime/mounts/session-filesystem
 import { type SessionGit, SessionFilesystem } from '../../../lib/session/filesystem/index.ts';
 import { KernelSessionRootPinner } from './kernel-root-pinner.ts';
 
-export interface ProjectFileReaderDeps {
+interface ProjectFileReaderDeps {
   readonly roots: Pick<KernelPorts['roots'], 'root'>;
   readonly git: SessionGit;
   readonly redaction: Pick<Redaction, 'read'>;
@@ -20,7 +20,7 @@ export interface ProjectFileReaderDeps {
  * parent at the moment of the read (a folder swapped for a link after Projects looked is refused); the service, the pinner,
  * the path policy and the masking are the file browser's own. A call a ferret made is refused before anything is opened.
  */
-export function projectFileReader(deps: ProjectFileReaderDeps): NonNullable<FerretsApi['readProjectFileAsPerson']> {
+function projectFileReader(deps: ProjectFileReaderDeps): NonNullable<FerretsApi['readProjectFileAsPerson']> {
   return async (folder, path, byFerret) => {
     if (byFerret === true)
       throw new ApiError(403, 'a project file is read by a person, not by a ferret', 'person_only');
@@ -32,4 +32,18 @@ export function projectFileReader(deps: ProjectFileReaderDeps): NonNullable<Ferr
     );
     return await readFileAsPerson(filesystem, deps.redaction, folder, path);
   };
+}
+
+/** The ONE plugin whose port carries the project file read. */
+const PROJECT_FILE_NEEDER = 'projects';
+
+/**
+ * What a needer's Ferrets port gains: `readProjectFileAsPerson` for `projects` alone, nothing for any other plugin (a plugin
+ * that asks for the member finds it absent, so it cannot read a folder it names).
+ */
+export function projectFileMember(
+  needer: string,
+  deps: ProjectFileReaderDeps,
+): { readonly readProjectFileAsPerson?: NonNullable<FerretsApi['readProjectFileAsPerson']> } {
+  return needer === PROJECT_FILE_NEEDER ? { readProjectFileAsPerson: projectFileReader(deps) } : {};
 }

@@ -6,7 +6,7 @@ import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { platformRootPinner } from '../../../../../../kernel/host/adapters/pinned/index.ts';
 import { PinRegistry } from '../../../../../../kernel/host/pins.ts';
-import { projectFileReader } from '../../../../../daemon/adapters/session/filesystem/index.ts';
+import { projectFileMember } from '../../../../../daemon/adapters/session/filesystem/index.ts';
 import { FakeSessionGit } from '../../../../unit/daemon/session/filesystem/support.ts';
 
 /**
@@ -18,6 +18,13 @@ const parents: string[] = [];
 afterEach(async () => {
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
+
+/** The reader as Ferrets hands it to Projects: through the member, so what a test reads is what the port carries. */
+const projectFileReader = (deps: Parameters<typeof projectFileMember>[1]) => {
+  const member = projectFileMember('projects', deps).readProjectFileAsPerson;
+  if (member === undefined) throw new Error('the member is absent for projects');
+  return member;
+};
 
 const scope: RedactionScope = { text: text => text, cells: grid => grid, lines: lines => lines };
 const redaction: Pick<Redaction, 'read'> = { read: async fn => await fn(scope) };
@@ -146,6 +153,43 @@ describe('a person reads one file below a project folder, over a real disk', () 
       expect(got.served?.content).toBeUndefined();
       expect(got.refused?.[0]).toBeGreaterThanOrEqual(400);
       expect(got.refused?.[0]).toBeLessThan(500);
+    }
+  });
+
+  test('a binary file and a file over the size limit answer with a flag and no bytes', async () => {
+    const w = await world();
+    await writeFile(join(w.project, 'blob.bin'), Buffer.from([0, 1, 2, 3, 0, 255, 254]));
+    await writeFile(join(w.project, 'big.txt'), Buffer.alloc(5 * 1024 * 1024, 'a'));
+    const binary = await w.attempt(w.project, 'blob.bin');
+    const big = await w.attempt(w.project, 'big.txt');
+    expect([binary.served?.binary, binary.served?.content, binary.served?.base64]).toEqual([
+      true,
+      undefined,
+      undefined,
+    ]);
+    expect([big.served?.tooLarge, big.served?.content, big.served?.base64]).toEqual([true, undefined, undefined]);
+  });
+
+  test('only the projects plugin has the member; any other plugin finds it absent', async () => {
+    const w = await world();
+    const deps = {
+      roots: rootsPortFor(
+        nodeFs(() => crypto.randomUUID()),
+        { home: w.stateHome, plugin: 'ferrets', worktrees: `${w.stateHome}-w` },
+        ['imports'],
+        () => undefined,
+        {
+          pins: new PinRegistry(() => platformRootPinner()),
+        },
+      ),
+      git: new FakeSessionGit({}),
+      redaction,
+      nowMs: () => Date.now(),
+      home: () => w.home,
+    };
+    expect(typeof projectFileMember('projects', deps).readProjectFileAsPerson).toBe('function');
+    for (const other of ['conversation', 'mcp', 'pulls', 'Projects', 'projects ', '']) {
+      expect(projectFileMember(other, deps)).toEqual({});
     }
   });
 });
