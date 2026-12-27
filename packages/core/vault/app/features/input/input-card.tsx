@@ -79,6 +79,7 @@ import { CodeButtons, CodesSlot } from './code-offers.tsx';
 import { FieldShot, FoldedFieldShot } from './field-shot.tsx';
 import { FormAsk } from './form-ask.tsx';
 import { SecretSetCard } from './secret-set-card.tsx';
+import { SignInCard } from './sign-in-card.tsx';
 import { SettledSlot } from './settled-slot.tsx';
 
 /** The style hook of the input box: a class name, kept as it is (not owner text). */
@@ -813,6 +814,7 @@ function SealedPasteSection({
  * and login card below. Split here, before any hook, so each keeps its hooks to itself.
  */
 export function InputCard(props: InputCardProps) {
+  if (props.request.signIn !== undefined) return <SignInCard {...props} />;
   return props.request.target.kind === 'secrets' ? <SecretSetCard {...props} /> : <OneInputCard {...props} />;
 }
 

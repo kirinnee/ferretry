@@ -4,6 +4,8 @@ import {
   InputRequestFiles,
   type InputRequestRecord,
   InputSetFiles,
+  InputSignInFiles,
+  InputSignInRecordSchema,
   InputRequestRecordSchema,
   InputSetRecordSchema,
 } from '../../../contract/index.ts';
@@ -67,7 +69,19 @@ export class InputStateJournal implements InputJournal {
     private readonly restoreCard?: (requestId: string) => Promise<AgendaId | undefined>,
     /** A request ended (any final state, however it ended): make the producer's pieces match, whether or not its card closed. */
     private readonly ended?: (requestId: string) => Promise<void>,
+    /** One line for a record that was skipped: its name, never what it held. */
+    private readonly log: (line: string) => void = () => undefined,
   ) {}
+
+  /**
+   * The ferret of every stored request, for the machine's list of sessions that ever raised one. An unreadable record of the two
+   * older folders fails the walk (as it always did); an unreadable sign-in record is skipped.
+   */
+  async ferrets(): Promise<readonly string[]> {
+    const ferrets: string[] = [];
+    for await (const record of this.records()) ferrets.push(record.ferret);
+    return ferrets;
+  }
 
   async publish(sessionId: string, event: InputEvent, request?: InputRequest): Promise<void> {
     const current = await this.record(event.requestId);
@@ -211,16 +225,18 @@ export class InputStateJournal implements InputJournal {
 
   /** The boot-only producer-record stream, shared by history replay and desired-key reconciliation. */
   private async *records(): AsyncGenerator<InputRequestRecord> {
-    for (const files of [InputRequestFiles, InputSetFiles])
+    for (const files of [InputRequestFiles, InputSetFiles, InputSignInFiles])
       for (const name of await this.state.list(files)) {
         const record = await this.record(name);
         if (record !== undefined) yield record;
       }
   }
 
-  /** A card of rows is kept in its own folder: a build that does not know the kind never reads it. */
+  /** A card of rows and a sign-in are each kept in their own folder: a build that does not know the kind never reads it. */
   private async put(record: InputRequestRecord): Promise<void> {
-    if (record.raise.target.kind === 'secrets')
+    if (record.raise.target.kind === 'sign-in')
+      await this.state.write(InputSignInFiles, InputSignInRecordSchema.parse(record), record.id);
+    else if (record.raise.target.kind === 'secrets')
       await this.state.write(InputSetFiles, InputSetRecordSchema.parse(record), record.id);
     else await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), record.id);
   }
@@ -231,7 +247,15 @@ export class InputStateJournal implements InputJournal {
     if (read.value !== undefined) return read.value;
     const set = await this.state.read(InputSetFiles, id);
     if (!set.ok) throw new Error('input request record cannot be read');
-    return set.value;
+    if (set.value !== undefined) return set.value;
+    const signIn = await this.state.read(InputSignInFiles, id);
+    // A sign-in's record is worth nothing after a restart (its values were RAM only): a file that cannot be read is left behind,
+    // never a reason to close the whole Vault.
+    if (!signIn.ok) {
+      this.log(`vault: a sign-in record could not be read and was skipped: ${id}`);
+      return undefined;
+    }
+    return signIn.value;
   }
 }
 
