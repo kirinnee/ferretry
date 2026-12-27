@@ -68,9 +68,10 @@ throws: the editor says, beside that draft, that it is kept only while the page 
 **The New ferret page is another, plainer kind.** Its first message, name and folder are kept in this browser's `localStorage`
 (`fy:ferrets:new-ferret:<daemon>`), **not sealed**, like the unsent words of a chat's box: anybody who can read this browser's
 files can read them. Up to ten per machine. One goes when its ferret has started or its box is emptied; all of a machine's go when
-it is unpaired. Runtime, model, mode and switches are not kept, except beside a start that was sent and not yet confirmed: its
-request id and exact body stay with the words, so pressing Start again after a reload is the same request and never a second
-ferret. Where the browser has no room, one line on the page says that a reload would lose the text.
+it is unpaired. The runtime, model, mode and
+switches chosen beside the words are kept with them and stand again only over a reload; a page opened anew chooses anew. A start
+that was sent and not yet confirmed keeps its request id and exact body there too, so pressing Start again after a reload is the
+same request and never a second ferret. Where the browser has no room, one line on the page says that a reload would lose the text.
 
 **Declared gaps.**
 

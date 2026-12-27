@@ -3,13 +3,7 @@
 import type { ContinuePick } from '@ferretry/core-ferrets/contract';
 import { useEffect, useRef, useState } from 'react';
 import type { FerretsClient } from '../../lib/client.ts';
-import {
-  draftOfAttempt,
-  emptyNewFerretDraft,
-  type NewFerretDraft,
-  type StartAttempt,
-  startedByAttempt,
-} from './new-ferret-draft.ts';
+import { emptyNewFerretDraft, type NewFerretDraft, type StartAttempt, startedByAttempt } from './new-ferret-draft.ts';
 import { dropForm, keepForm, type KeptForm, keptForm } from './new-ferret-kept.ts';
 
 /** How the page was opened: what its address names (a Launch button's runtime, the folder of "Start a ferret here"), and where. */
@@ -22,9 +16,13 @@ export interface FormLink {
 
 export interface OpenedForm {
   readonly link: FormLink;
+  /** Opened again where the kept words were typed: a reload, or Back. */
+  readonly again: boolean;
   readonly draft: NewFerretDraft;
   /** The kept form it was opened from, if any. */
   readonly kept: KeptForm | undefined;
+  /** The start still open for this form: the same press is the same request. A form opened by another link has none. */
+  readonly attempt: StartAttempt | undefined;
   readonly picked: ContinuePick | null;
 }
 
@@ -43,17 +41,23 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
   if (kept === undefined)
     return {
       link,
+      again,
       draft: { ...emptyNewFerretDraft, ...linked, prompt: handed ?? '' },
       kept,
+      attempt: undefined,
       picked: null,
     };
-  // A start is on its way for these words: the whole form stands as it was sent, so the same press is the same request.
-  const whole = again || (link.agent === undefined && link.folder === undefined);
-  const sent = kept.attempt === undefined || !whole ? undefined : draftOfAttempt(kept.attempt);
+  // A start is open for these words: the whole form stands as it was sent on a page that names nothing else, too, so the
+  // same press is the same request.
+  const plain = link.agent === undefined && link.folder === undefined;
+  const whole = again || (plain && kept.attempt !== undefined);
+  const chosen = whole ? kept.chosen : undefined;
   return {
     link,
+    again,
     draft: {
-      ...(sent ?? emptyNewFerretDraft),
+      ...emptyNewFerretDraft,
+      ...chosen,
       prompt: kept.prompt,
       title: kept.title,
       folder: kept.folder,
@@ -61,7 +65,8 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
       ...linked,
     },
     kept,
-    picked: sent === undefined ? null : (kept.picked ?? null),
+    attempt: whole ? kept.attempt : undefined,
+    picked: chosen === undefined ? null : (kept.picked ?? null),
   };
 }
 
@@ -72,7 +77,7 @@ export interface KeptFormHandle {
   readonly startedBefore: string | null;
   /** A start is about to be sent: kept first, so a reload in the middle of it finds the same request. */
   readonly sending: (attempt: StartAttempt) => void;
-  /** The start itself was refused (`startWasRefused`): no ferret came of it, so nothing of it is brought back but the words. */
+  /** The start itself was refused (`startWasRefused`): no ferret came of it, so its request is over. */
   readonly refusedStart: () => void;
   /** The ferret has started: what was sent is not kept any more. Words changed while it started are the next one's. */
   readonly started: (sent: NewFerretDraft) => void;
@@ -89,12 +94,12 @@ export function useKeptForm(options: {
 }): KeptFormHandle {
   const { daemon, client, opened, draft, picked } = options;
   const [id] = useState(() => opened.kept?.id ?? crypto.randomUUID());
-  const attempt = useRef<StartAttempt | undefined>(opened.kept?.attempt);
+  const attempt = useRef<StartAttempt | undefined>(opened.attempt);
   const over = useRef(false);
-  const written = useRef({ prompt: opened.draft.prompt, title: opened.draft.title, folder: opened.draft.folder });
+  const written = useRef({ draft: opened.draft, picked: opened.picked });
   const [refused, setRefused] = useState(false);
   const [startedBefore, setStartedBefore] = useState<string | null>(null);
-  const { prompt, title, folder, folderExact } = draft;
+  const { prompt, title, folder, folderExact, ...chosen } = draft;
 
   // An interactive ferret may be started with no words at all: that start is kept too, or a reload would start a second one.
   const write = (sending = false): void => {
@@ -112,7 +117,9 @@ export function useKeptForm(options: {
       folder,
       ...(folderExact === undefined ? {} : { folderExact }),
       link: opened.link,
-      ...(pending === undefined ? {} : { attempt: pending, ...(picked === null ? {} : { picked }) }),
+      chosen,
+      ...(picked === null ? {} : { picked }),
+      ...(pending === undefined ? {} : { attempt: pending }),
     });
     setRefused(!kept);
   };
@@ -121,16 +128,18 @@ export function useKeptForm(options: {
   latest.current = { write, prompt, title, onStartedBefore: options.onStartedBefore };
 
   // Written at every change, not a moment later: a page that is loaded again gives no notice. A page that only opened
-  // writes nothing, and a folder alone is a pick, not words.
+  // writes nothing, and a choice alone is no words: the page fills the runtime and the folder in by itself, which is no
+  // reason to keep words nobody has touched here, nor to file older ones under this place.
+  const touched = useRef(opened.again);
   useEffect(() => {
     const before = written.current;
-    if (before.prompt === prompt && before.title === title && before.folder === folder) return;
-    // The folder the page fills in by itself is no reason to keep words nobody has touched.
-    const typed = before.prompt !== prompt || before.title !== title;
-    if (!typed && keptForm(daemon)?.id !== id) return;
-    written.current = { prompt, title, folder };
+    if (before.draft === draft && before.picked === picked) return;
+    const moved = before.draft.folder !== '' && draft.folder !== '' && before.draft.folder !== draft.folder;
+    if (moved || before.draft.prompt !== draft.prompt || before.draft.title !== draft.title) touched.current = true;
+    if (!touched.current) return;
+    written.current = { draft, picked };
     latest.current.write();
-  }, [daemon, id, prompt, title, folder]);
+  }, [draft, picked]);
 
   // Asked once, only after a reload that met an unconfirmed start: did that ferret start? No answer changes nothing.
   const before = opened.kept;
@@ -139,7 +148,9 @@ export function useKeptForm(options: {
     if (before === undefined || sent === undefined) return undefined;
     let live = true;
     void startedByAttempt(client, sent).then(ferret => {
-      if (!live || over.current || ferret === undefined || attempt.current?.requestId !== sent.requestId) return;
+      if (!live || over.current || ferret === undefined) return;
+      // Pressed again meanwhile: that press answers by itself.
+      if (attempt.current !== undefined && attempt.current.requestId !== sent.requestId) return;
       attempt.current = undefined;
       setStartedBefore(ferret);
       // Words changed since are the next ferret's, and stay.
