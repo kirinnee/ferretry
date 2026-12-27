@@ -139,7 +139,7 @@ export const onACloud = (env: Readonly<Record<string, string>>, secretNames: Ite
   [...secretNames].some(name => CLOUD_SWITCH.test(name));
 
 /** A model name that is Claude's own: bare, with a maker's prefix (`anthropic/claude-…`) or a cloud's (`us.anthropic.claude-…`). */
-const CLAUDES_OWN_NAME = /(?:^|[/.])claude-/iu;
+export const CLAUDES_OWN_NAME = /(?:^|[/.])claude-/iu;
 
 /**
  * The `fable` slot of a login that sends Claude Code to another company's address and pins the opus slot, but has no catalog that

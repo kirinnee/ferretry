@@ -140,6 +140,41 @@ describe('launchModelEnvironment: the fable slot', () => {
     };
     expect(launchModelEnvironment(glm)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.3');
   });
+  test('a gateway whose opus value is itself a Claude name writes no fable; the same gateway with a maker\u2019s model does', () => {
+    const gateway = {
+      ...DEEPSEEK,
+      defaultModel: 'glm-5.4',
+      models: [],
+      modelCatalog: { id: 'gateway', label: 'Gateway', customIds: true },
+      launchEnv: {
+        ANTHROPIC_BASE_URL: 'https://litellm.example.test',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6',
+      },
+    };
+    expect(launchModelEnvironment(gateway)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    expect(launchModelEnvironment(gateway)?.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('claude-opus-5-6');
+    const prefixed = {
+      ...gateway,
+      launchEnv: { ...gateway.launchEnv, ANTHROPIC_DEFAULT_OPUS_MODEL: 'anthropic/claude-opus-5-6' },
+    };
+    expect(launchModelEnvironment(prefixed)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');
+    const maker = { ...gateway, launchEnv: { ...gateway.launchEnv, ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' } };
+    expect(launchModelEnvironment(maker)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('glm-5.4');
+  });
+  test('OpenRouter\u2019s row that has its fable already keeps it, Claude-named opus and all', () => {
+    const openrouter = {
+      ...DEEPSEEK,
+      defaultModel: '~anthropic/claude-opus-latest[1m]',
+      models: [],
+      modelCatalog: { id: 'openrouter', label: 'OpenRouter', customIds: false },
+      launchEnv: {
+        ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: '~anthropic/claude-opus-latest[1m]',
+        ANTHROPIC_DEFAULT_FABLE_MODEL: '~anthropic/claude-opus-latest[1m]',
+      },
+    };
+    expect(launchModelEnvironment(openrouter)?.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('~anthropic/claude-opus-latest[1m]');
+  });
   test('a cloud switched on, in the file or in the secret store, writes no fable slot even with an address', () => {
     const foundry = { ...DEEPSEEK, launchEnv: { ...DEEPSEEK.launchEnv, CLAUDE_CODE_USE_FOUNDRY: '1' } };
     expect(launchModelEnvironment(foundry)).not.toHaveProperty('ANTHROPIC_DEFAULT_FABLE_MODEL');

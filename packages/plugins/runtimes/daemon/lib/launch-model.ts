@@ -20,7 +20,13 @@ import { type HarnessKind, signInCatalogOf } from './harness-kind.ts';
 import { loginModelCatalog, type ModelCatalogSources } from './models/catalog.ts';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { FleetManifestAccount } from './manifest.ts';
-import { CLAUDE_OWN_CATALOGS, CLAUDE_TIER_VARIABLES, FABLE_VARIABLE, onACloud } from './models/schema.ts';
+import {
+  CLAUDE_OWN_CATALOGS,
+  CLAUDE_TIER_VARIABLES,
+  CLAUDES_OWN_NAME,
+  FABLE_VARIABLE,
+  onACloud,
+} from './models/schema.ts';
 
 /** The variable that names Claude Code's model when no flag does. */
 export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
@@ -73,6 +79,8 @@ export function launchModelEnvironment(
     FABLE_VARIABLE in launchEnv ||
     FABLE_VARIABLE in secretEnv ||
     !opus ||
+    // A gateway (LiteLLM, a custom one) whose opus value is itself a Claude name serves Claude and may serve the real Fable.
+    CLAUDES_OWN_NAME.test(opus) ||
     CLAUDE_OWN_CATALOGS.has(modelCatalog.id) ||
     onACloud(launchEnv, Object.keys(secretEnv))
       ? launchEnv
