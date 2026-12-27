@@ -98,7 +98,7 @@ describe('the empty project question after a press', () => {
     const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
     await settleUntil(
       () => mounted.container.querySelector('[data-choice="1"]') !== null,
-      'the list on the question',
+      () => `the list on the question; the page says: ${(mounted.container.textContent ?? '').slice(0, 300)}`,
       interact,
     );
     await interact(async () =>
