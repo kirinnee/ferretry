@@ -636,6 +636,14 @@ describe('held for the owner', () => {
   });
 });
 
+test('failed, parked and on again: it goes with the yes it had, and nothing is taken off', async () => {
+  const w = world({ stage: 'failed', spec: APPROVED_SPEC });
+  await w.say('parked');
+  await w.say('work');
+  expect(w.stage()).toBe('work');
+  expect(w.task().work.spec?.approved).toBeDefined();
+});
+
 describe('dropped', () => {
   const drop = (kind: 'owner' | 'ferret') => ({
     dropped: { reason: 'not now', at: NOW },
@@ -648,7 +656,7 @@ describe('dropped', () => {
         type: 'dropped',
         reason: 'not now',
       },
-    ] as never,
+    ] as unknown as Task['history'],
   });
 
   test('a ferret takes its own drop back as far as the plan, and the yes stays behind', async () => {
@@ -662,6 +670,38 @@ describe('dropped', () => {
   test('what the owner dropped stays dropped', async () => {
     const w = world({ stage: 'dropped' }, drop('owner'));
     for (const to of ['triage', 'spec', 'work'] as const) expect(await w.no(to)).toContain('the owner dropped');
+  });
+
+  test('parked is no way round the yes: refused from work and from built, for a harmless task and for a deed', async () => {
+    const deed = { kind: 'act' as const, triage: triage({ kind: 'act' }) };
+    for (const work of [{}, deed])
+      for (const left of ['work', 'built'] as const) {
+        const w = world({ stage: 'dropped', resumeTo: left, spec: APPROVED_SPEC, ...work } as never, drop('ferret'));
+        const [first, last] = drop('ferret').history;
+        const at = { seq: 2, at: NOW, actor: first?.actor, type: 'staged', from: 'spec', to: left, reason: null };
+        const stored = { ...w.task(), history: [first, { ...at, lane: 'doing' }, { ...last, seq: 3 }] } as never;
+        w.store.cards.set(ID, stored);
+        for (const to of ['parked', 'stalled', 'work', 'done'] as const) await w.no(to, WHY);
+        expect(await w.no('parked', WHY)).toContain('at spec');
+        expect(w.task().dropped).not.toBeNull();
+        await w.say('spec');
+        expect(w.task().work.spec?.approved).toBeUndefined();
+        await w.say('parked');
+        expect(await w.no('work', WHY)).toContain('no approved spec');
+      }
+  });
+
+  test('a drop nobody can read any more stays too', async () => {
+    const w = world({ stage: 'dropped' }, { ...drop('ferret'), history: drop('ferret').history.slice(0, 1) });
+    expect(await w.no('spec')).toContain('only the owner brings it back');
+  });
+
+  test('a helper does not undo what its lead dropped; the lead does', async () => {
+    const w = world({ stage: 'dropped' }, { ...drop('ferret'), assignee: 'child' });
+    await expect(w.say('spec', WHY, { kind: 'ferret', ferret: 'child' })).rejects.toThrow(BoardError);
+    expect(w.stage()).toBe('dropped');
+    await w.say('spec');
+    expect(w.stage()).toBe('spec');
   });
 });
 
@@ -765,6 +805,51 @@ describe('what would say something false', () => {
     for (const to of ['failed', 'superseded', 'dropped'] as const) await world({ stage: 'spec' }).no(to);
     expect(await world({ stage: 'superseded' }).no('spec')).toContain('newer task');
     expect(await world({ stage: 'triage' }).no('stalled')).toContain('park it');
+  });
+});
+
+describe('two moves, with a side stage between them, are no way round a yes', () => {
+  const HOW = ['parked', 'stalled'] as const;
+  const AFTER = ['work', 'built', 'done'] as const;
+  /** Every way of two moves from one start; answers the ones that brought the task further than its plan. */
+  const through = async (work: Partial<WorkBlock>, over: Partial<Task>, to: readonly CardStage[]): Promise<string[]> => {
+    const past: string[] = [];
+    for (const side of HOW)
+      for (const last of to) {
+        const w = world(work, over);
+        for (const stage of [side, last]) await w.say(stage).catch((error: unknown) => expect(error).toBeInstanceOf(BoardError));
+        if (to.includes(w.stage())) past.push(`${side} ${last}: at ${w.stage()}`);
+      }
+    return past;
+  };
+  const DEED = { kind: 'act' as const, triage: triage({ kind: 'act' }) };
+  const FERRETS_DROP = {
+    dropped: { reason: 'not now', at: NOW },
+    history: [
+      { seq: 1, at: NOW, actor: { kind: 'daemon' }, type: 'created', laneId: 'new' },
+      { seq: 2, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'dropped', reason: 'not now' },
+    ] as unknown as Task['history'],
+  };
+
+  test('a deed with no yes, from every start', async () => {
+    for (const [name, start] of STARTS)
+      expect({ name, past: await through({ ...start, ...DEED }, {}, AFTER) }).toEqual({ name, past: [] });
+  });
+
+  test('a deed whose yes was used: never back to work', async () => {
+    for (const stage of ['built', 'done'] as const)
+      expect(await through({ stage, ...DEED, spec: APPROVED_SPEC }, {}, ['work'])).toEqual([]);
+  });
+
+  test('what a ferret dropped, a deed and a harmless one, wherever it stood and with the yes it had', async () => {
+    for (const kind of [{ triage: triage() }, DEED])
+      for (const resumeTo of [...BEFORE, 'work', 'built'] as const)
+        expect(await through({ stage: 'dropped', resumeTo, spec: APPROVED_SPEC, ...kind }, FERRETS_DROP, AFTER)).toEqual([]);
+  });
+
+  test('beside them: with a yes that counts it goes, parked at work and failed at work', async () => {
+    expect(await through({ stage: 'work', ...DEED, spec: APPROVED_SPEC }, {}, ['work'])).toHaveLength(2);
+    expect(await through({ stage: 'failed', resumeTo: 'work', ...DEED, spec: APPROVED_SPEC }, {}, ['work'])).not.toEqual([]);
   });
 });
 
