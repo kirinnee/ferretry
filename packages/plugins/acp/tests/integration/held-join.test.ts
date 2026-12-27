@@ -73,7 +73,7 @@ describe('a held agent: every step one commit', () => {
     // No streaming word wrote anything on its own: only whole steps went in.
     expect(
       journals.steps.every(
-        step => step.records.length > 0 || step.run.place !== first.place || step.run.prompt !== undefined,
+        step => step.records.length > 0 || step.run.place !== placeAtStart || step.run.prompt !== undefined,
       ),
     ).toBe(true);
   });
@@ -391,5 +391,50 @@ describe('only an agent whose harness says it runs on is held', () => {
     await started(w);
     expect(pipes.launched).toBe(1);
     expect(journals.runs.has(FERRET)).toBe(true);
+  });
+});
+
+describe('the moment of letting go', () => {
+  test('a tool that completes with a question open: the record, the closed card and the place are ONE commit', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, {
+      prompts: [
+        [
+          { permission: asking('t1'), proceed: true },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' } },
+          { wait: 300 },
+          { end: 'end_turn' },
+        ],
+      ],
+    });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    const completing = journals.steps.filter(step =>
+      step.records.some(record => record.kind === 'update' && JSON.stringify(record).includes('completed')),
+    );
+    expect(completing).toHaveLength(1);
+    expect(completing[0]?.run.asks).toHaveLength(0);
+    expect(completing[0]?.records.some(record => record.kind === 'error')).toBe(true);
+  });
+
+  test('a message sent in the very moment of the stop is heard exactly once', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, { prompts: [[{ update: text('heard') }, { wait: 100 }, { end: 'end_turn' }]] });
+    expect(await w.runner.deliver(handle, { text: 'in the last second' })).toBe('turn-started');
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true });
+    await until(async () => (await next.look(handle))?.atPrompt === true);
+    expect((journals.chat.get(FERRET) ?? []).filter(record => record.kind === 'user')).toHaveLength(1);
+    expect(said(journals)).toEqual(['heard']);
+  });
+
+  test('a new message is refused while the daemon lets go', async () => {
+    const { w } = await open();
+    const handle = await started(w);
+    const stopping = w.runner.shutdown();
+    await expect(w.runner.deliver(handle, { text: 'too late' })).rejects.toBeDefined();
+    await stopping;
   });
 });

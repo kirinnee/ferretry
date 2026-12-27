@@ -52,12 +52,13 @@ import { type HeldLine, HeldAgentChild, RunSteps } from './adapters/held-agent.t
 import { HeldJoins } from './held-join.ts';
 import {
   BIG_PROMPT_BYTES,
-  ERASE_EVERY_BYTES,
   endExact,
   queueHasRoom,
   runFits,
   ferretOfHandle,
+  giveBack,
   type HeldDeps,
+  placeBehind,
   SAID,
   withoutPrompt,
   WORK_UPDATES,
@@ -706,45 +707,19 @@ export class AcpRunner implements Runner, AcpApi {
    * the line, or the start of the message still being merged, so a restart reads that message again from its first word. A line that
    * makes no record and moves nothing makes no commit. A question closes the message that was merging, in this same step.
    */
-  /** The place behind a line: the start of the block still being merged, else its end (the same rule for the line's own commit and for a question's). */
-  #placeBehind(live: Live, line: HeldLine): number {
-    const merging = live.view.merging;
-    if (merging === undefined) live.mergeFrom = undefined;
-    else if (live.mergeFrom?.block !== merging.started) live.mergeFrom = { block: merging.started, at: line.start };
-    return live.mergeFrom?.at ?? line.end;
-  }
-
   async #stepEnd(live: Live, line: HeldLine): Promise<void> {
     const steps = live.steps;
     if (steps === undefined) return;
     // A word of this line that closes a card goes through the desk's own chain: its commit (with the place) is made before this one.
     await live.desk.settled();
-    const place = this.#placeBehind(live, line);
+    const place = placeBehind(live, line);
     if (steps.run !== undefined && steps.run.place !== place) steps.change(run => ({ ...run, place }));
     steps.gather(false);
     await steps.commit();
-    this.#erase(live);
+    giveBack(live, this.#erased);
   }
 
   /** A run that cannot be saved must never hang its agent: it is ended, exactly this one, and the conversation is resumed. */
-  /** Gives the disk back for what the chat file holds already: about every 1 MB, and at rest, only up to the settled place. */
-  #erase(live: Live): void {
-    const place = live.steps?.run?.place;
-    const journal = live.steps?.journal;
-    const keeper = live.keeper;
-    if (place === undefined || journal === undefined || keeper === undefined) return;
-    const from = this.#erased.get(live) ?? 0;
-    if (place - from < (live.view.phase === 'busy' ? ERASE_EVERY_BYTES : 1)) return;
-    this.#erased.set(live, place);
-    void journal
-      .settled()
-      .then(async settled => await keeper.erase(Math.min(settled, place)))
-      .then(result => {
-        if (!result.ok) this.#erased.set(live, from);
-      })
-      .catch(() => this.#erased.set(live, from));
-  }
-
   #commitFailed(ferret: FerretId, _error?: unknown): void {
     this.deps.log.warn("a held ACP agent's step could not be saved, so it was ended", { ferret });
     for (const live of this.#owned) if (live.ferret === ferret) live.keeper?.kill('SIGKILL');
@@ -829,12 +804,12 @@ export class AcpRunner implements Runner, AcpApi {
         // A question inside a line: the place behind that line goes in the SAME commit, never a later one (a kill between two would read
         // a message again from its first word).
         const inLine = now.keeper?.current;
-        const place = inLine === undefined ? undefined : this.#placeBehind(now, inLine);
+        const place = inLine === undefined ? undefined : placeBehind(now, inLine);
         now.steps.change(run => ({ ...run, asks: line.all(), ...(place === undefined ? {} : { place }) }));
         await now.steps.commit();
       },
-      respond: (rpcId, result) => live().child?.respond(rpcId, result),
-      respondError: (rpcId, code, message) => live().child?.respondError(rpcId, code, message),
+      respond: (rpcId, result) => live().child?.respond(rpcId, result) ?? false,
+      respondError: (rpcId, code, message) => live().child?.respondError(rpcId, code, message) ?? false,
       hold: async (rpcId, params) =>
         await this.deps.redaction.read(scope =>
           holdRequest(
@@ -896,12 +871,13 @@ export class AcpRunner implements Runner, AcpApi {
     }
     const at = this.deps.clock.now();
     const update = SessionUpdateSchema.safeParse(envelope.data.update);
+    let wentOn: (() => void) | undefined;
     if (update.success) {
       const opaque =
         'toolCallId' in update.data && typeof update.data.toolCallId === 'string'
           ? live.correlateTool(update.data.toolCallId)
           : undefined;
-      if (opaque !== undefined) live.desk.wentOn(opaque, (update.data as { status?: string }).status);
+      if (opaque !== undefined) wentOn = () => live.desk.wentOn(opaque, (update.data as { status?: string }).status);
       this.#record(live, {
         t: 'update',
         update: {
@@ -922,6 +898,8 @@ export class AcpRunner implements Runner, AcpApi {
         compaction: meta.compaction,
         ...(meta.seq === undefined ? {} : { seq: meta.seq }),
       });
+    // A word of the tool that closes a card comes AFTER the line's own records: the desk's step then holds them all and the place.
+    wentOn?.();
   }
 
   #record(live: Live, event: SessionEvent): void {
@@ -1101,6 +1079,8 @@ export class AcpRunner implements Runner, AcpApi {
 
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {
     await this.#held.ready(handle);
+    // The daemon is letting go: no new prompt starts now, so Mailbox keeps the message.
+    if (this.#closing) throw notReady('busy');
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     if (live.view.phase === 'busy') throw notReady('busy');
@@ -1113,6 +1093,7 @@ export class AcpRunner implements Runner, AcpApi {
 
   async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
     await this.#held.ready(handle);
+    if (this.#closing) throw notReady('busy');
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     if (live.view.phase === 'idle' && live.desk.head === undefined) {
@@ -1128,6 +1109,7 @@ export class AcpRunner implements Runner, AcpApi {
 
   async send(ferret: string, text: string): Promise<AcpSendOutcome> {
     await this.#held.ready(ferret);
+    if (this.#closing) return 'unavailable';
     const live = this.#byFerret.get(ferret as FerretId);
     if (live === undefined || live.view.phase === 'exited') return 'unavailable';
     if (live.view.phase === 'idle' && live.desk.head === undefined) {
@@ -1443,6 +1425,8 @@ export class AcpRunner implements Runner, AcpApi {
     const { keeper, steps } = live;
     if (keeper === undefined || steps === undefined) return;
     const { clock } = this.deps;
+    // A prompt on its way is written (or given up) first, as a Stop waits for it: never lost between its save and its write.
+    if (live.sending !== undefined) await bounded(live.sending, clock, SETTLE_WRITES_MS);
     await bounded(
       steps.commit().catch(() => undefined),
       clock,
@@ -1452,7 +1436,10 @@ export class AcpRunner implements Runner, AcpApi {
     if (left === undefined || left.torn || left.unsent > 0)
       steps.change(run => (run.prompt === undefined ? run : { ...run, prompt: { ...run.prompt, sent: false } }));
     // A clean let-go (nothing torn, nothing unsent) means every byte of the prompt is in the pipe: it arrived.
-    else steps.change(run => (run.prompt === undefined ? run : { ...run, prompt: { ...run.prompt, heard: true } }));
+    else
+      steps.change(run =>
+        run.prompt === undefined || !run.prompt.sent ? run : { ...run, prompt: { ...run.prompt, heard: true } },
+      );
     await bounded(
       steps
         .commit()

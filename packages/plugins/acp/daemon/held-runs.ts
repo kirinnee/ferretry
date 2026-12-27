@@ -3,7 +3,7 @@ import type { HeldPipesApi } from '@ferretry/plugin-terminals/contract';
 import type { RunnerHandle, RunningFerret } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import type { AcpRecord, AcpRun, RunJournal, RunJournals } from '../contract/index.ts';
-import type { RunSteps } from './adapters/held-agent.ts';
+import type { HeldLine, RunSteps } from './adapters/held-agent.ts';
 import type { TranscriptFiles } from './adapters/transcripts.ts';
 import { FRESH_VIEW } from './lib/session.ts';
 import type { AskDesk } from './lib/ask-desk.ts';
@@ -211,3 +211,29 @@ export const WORK_UPDATES: ReadonlySet<string> = new Set([
   'tool_call_update',
   'plan',
 ]);
+
+/** The place behind a line: the start of the block still being merged, else its end (one rule for the line's commit and a question's). */
+export function placeBehind(live: Live, line: HeldLine): number {
+  const merging = live.view.merging;
+  if (merging === undefined) live.mergeFrom = undefined;
+  else if (live.mergeFrom?.block !== merging.started) live.mergeFrom = { block: merging.started, at: line.start };
+  return live.mergeFrom?.at ?? line.end;
+}
+
+/** Gives the disk back for what the chat file holds already: about every 1 MB, and at rest, only up to the settled place. */
+export function giveBack(live: Live, erased: WeakMap<Live, number>): void {
+  const place = live.steps?.run?.place;
+  const journal = live.steps?.journal;
+  const keeper = live.keeper;
+  if (place === undefined || journal === undefined || keeper === undefined) return;
+  const from = erased.get(live) ?? 0;
+  if (place - from < (live.view.phase === 'busy' ? ERASE_EVERY_BYTES : 1)) return;
+  erased.set(live, place);
+  void journal
+    .settled()
+    .then(async settled => await keeper.erase(Math.min(settled, place)))
+    .then(result => {
+      if (!result.ok) erased.set(live, from);
+    })
+    .catch(() => erased.set(live, from));
+}
