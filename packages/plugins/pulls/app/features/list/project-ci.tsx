@@ -109,7 +109,7 @@ export function ProjectRuns({
               />
             ))}
           </ul>
-          <div className="flex min-w-0 flex-wrap items-center gap-xs" data-ci-filters="">
+          <div className="grid min-w-0 gap-xs sm:flex sm:flex-wrap sm:items-center" data-ci-filters="">
             <div aria-label="Show" className="flex min-w-0 flex-wrap gap-xs" role="toolbar">
               {chips.map(chip => (
                 <button
@@ -124,12 +124,9 @@ export function ProjectRuns({
                 </button>
               ))}
             </div>
-            <div
-              className="grid w-full min-w-0 grid-cols-2 gap-xs md:ml-auto md:flex md:w-auto md:flex-wrap"
-              data-ci-menus=""
-            >
+            <div className="grid min-w-0 grid-cols-2 gap-xs sm:ml-auto sm:w-[28rem]" data-ci-menus="">
               <SelectBox
-                className="w-full min-w-0 md:w-auto"
+                className="min-w-0"
                 label="Repository"
                 onChange={repo =>
                   onNavigate(withCiScope(pathname, search, { repo: repo === '' ? undefined : repo, branch: undefined }))
@@ -141,7 +138,7 @@ export function ProjectRuns({
                 value={scope.repo ?? ''}
               />
               <SelectBox
-                className="w-full min-w-0 md:w-auto"
+                className="min-w-0"
                 label="Branch"
                 onChange={branch =>
                   onNavigate(withCiScope(pathname, search, { branch: branch === '' ? undefined : branch }))

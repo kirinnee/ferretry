@@ -241,7 +241,7 @@ export function ciTab(view: WatchProjectView, scope: CiScope = {}): CiTab {
 
 // ─── words of the CI tab's rows ───────────────────────────────────────────────────────────────────────────────────
 
-/** "3 min", "2 h", "4 d": how long ago, in the one short form the CI rows use ("now" under a minute). */
+/** "3 min ago", "2 h ago", "4 d ago": when it happened, in the one short form the CI rows use ("just now" under a minute). */
 export function ageWords(now: number, instant: string): string {
   const at = Date.parse(instant);
   if (Number.isNaN(at)) return instant;
