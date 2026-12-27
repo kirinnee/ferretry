@@ -89,14 +89,27 @@ const NOT_A_REPO: ProjectIndexDeps['git'] = {
   listFiles: async () => ({ paths: [], truncated: false }),
 };
 
+/** `below` as the kernel pins answer it: the setup's own `descendant` verdict, then the device of the folder held open. */
+const pinsOf = (world: Disk, over: Partial<FolderPins> = {}): FolderPins => {
+  const pins: FolderPins = {
+    project: async () => ({ ok: true, root: heldRoot(world) }),
+    nested: async (path: string) => ({ ok: true, root: heldRoot(world, path) }),
+    descendant: async () => undefined,
+    below: async (root, rel) => {
+      const refusal = await pins.descendant(`${root.rootReal}/${rel}`);
+      if (refusal !== undefined) return { refusal };
+      const target = await root.open(rel, { wantDirectory: true }).catch(() => undefined);
+      const device = target?.identities.at(-1)?.dev.toString();
+      return device === undefined ? { refusal: 'unreadable' } : { device };
+    },
+    ...over,
+  };
+  return pins;
+};
+
 const build = (world: Disk, setup: Setup = {}) =>
   buildProjectIndex('/p', {
-    pins: async () => ({
-      project: async () => ({ ok: true, root: heldRoot(world) }),
-      nested: async (path: string) => ({ ok: true, root: heldRoot(world, path) }),
-      descendant: async () => undefined,
-      ...setup.pins,
-    }),
+    pins: async () => pinsOf(world, setup.pins),
     git: setup.git ?? NOT_A_REPO,
     nowMs: setup.nowMs ?? (() => 0),
     ...(setup.limits === undefined ? {} : { limits: setup.limits }),
@@ -278,6 +291,48 @@ describe('one deadline covers the whole build, pinning included', () => {
     expect(paths(index)).toEqual([]);
     expect(index.summary.coverage).toBe('partial');
     expect(skip(index, 'truncated')).toBeGreaterThanOrEqual(1);
+    // Told apart from a cap that bit: only this one can hold more when it is given longer.
+    expect(index.late).toBe(true);
+  });
+
+  test('a build that ended inside its time is not called late', async () => {
+    expect((await build(disk({ 'a.txt': file() }))).late).toBeUndefined();
+  });
+});
+
+describe('the folders of a Git list are judged several at once', () => {
+  test('a shared ancestor is looked at once, and what is under a private one is dropped whatever ended first', async () => {
+    const folders = Array.from({ length: 40 }, (_, at) => `src/d${at}`);
+    const files = [...folders.map(folder => `${folder}/a.ts`), 'vault/deep/b.ts'];
+    const world = disk({
+      src: dir(),
+      vault: dir(),
+      'vault/deep': dir(),
+      'vault/deep/b.ts': file(),
+      ...Object.fromEntries(folders.flatMap(folder => [[folder, dir()] as const, [`${folder}/a.ts`, file()] as const])),
+    });
+    const looked: string[] = [];
+    let running = 0;
+    let most = 0;
+    const index = await build(world, {
+      git: { isInsideWorkTree: async () => true, listFiles: async () => ({ paths: files, truncated: false }) },
+      pins: {
+        below: async (_root, rel) => {
+          looked.push(rel);
+          most = Math.max(most, ++running);
+          await new Promise(done => setTimeout(done, 1));
+          running -= 1;
+          return rel === 'vault' ? { refusal: 'private' } : { device: '1' };
+        },
+      },
+    });
+
+    expect(paths(index)).toEqual(folders.map(folder => `${folder}/a.ts`).sort());
+    expect(skip(index, 'denied')).toBe(1);
+    expect(looked.filter(rel => rel === 'src')).toHaveLength(1);
+    expect(looked).not.toContain('vault/deep');
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(16);
   });
 });
 
@@ -417,5 +472,99 @@ describe('the Files list never holds a private name (the ONE predicate in fence.
 
     expect(paths(index).sort()).toEqual([...KEPT, 'deep/ok.ts'].sort());
     expect(skip(index, 'denied')).toBe(7);
+  });
+});
+
+describe('the repositories a walk finds are indexed a few at a time', () => {
+  const names = Array.from({ length: 9 }, (_, at) => `r${at}`);
+  const world = () =>
+    disk(
+      Object.fromEntries(
+        names.flatMap(name => [
+          [name, dir()] as const,
+          [`${name}/.git`, dir()] as const,
+          ...['a.ts', 'b.ts', 'c.ts'].map(leaf => [`${name}/${leaf}`, file()] as const),
+        ]),
+      ),
+    );
+  const run = async (limits?: ProjectIndexDeps['limits'], list?: () => Promise<void>) => {
+    const held = world();
+    const log = { running: 0, most: 0, rootClosed: 0, runningAtClose: -1 };
+    const index = build(held, {
+      ...(limits === undefined ? {} : { limits }),
+      pins: {
+        project: async () => ({
+          ok: true,
+          root: {
+            ...heldRoot(held),
+            close: async () => {
+              log.rootClosed += 1;
+              log.runningAtClose = log.running;
+            },
+          },
+        }),
+        // Each repository is held as a root of its own: its files are named below it.
+        nested: async path => ({
+          ok: true,
+          root: heldRoot(disk({ 'a.ts': file(), 'b.ts': file(), 'c.ts': file() }), path),
+        }),
+      },
+      git: {
+        isInsideWorkTree: async () => false,
+        listFiles: async () => {
+          log.most = Math.max(log.most, ++log.running);
+          await new Promise(done => setTimeout(done, 2));
+          log.running -= 1;
+          await list?.();
+          return { paths: ['a.ts', 'b.ts', 'c.ts'], truncated: false };
+        },
+      },
+    });
+    return { index, log };
+  };
+
+  test('four together at the most, every one whole, and the project folder is let go only after the last', async () => {
+    const { index, log } = await run();
+
+    expect(paths(await index)).toEqual(names.flatMap(name => ['a.ts', 'b.ts', 'c.ts'].map(leaf => `${name}/${leaf}`)));
+    expect(log).toEqual({ running: 0, most: 4, rootClosed: 1, runningAtClose: 0 });
+  });
+
+  test('the one allowance of names holds across those that run together', async () => {
+    // Nine folders are names too; six are left for the files of nine repositories that hold three each.
+    const { index } = await run({ ...DEFAULT_PROJECT_INDEX_LIMITS, maxCandidates: 15 });
+    const built = await index;
+
+    expect(built.files).toHaveLength(6);
+    expect(built.summary.coverage).toBe('partial');
+  });
+
+  test('a pin that fails for one of them fails the build, after the others have stopped', async () => {
+    const held = world();
+    let running = 0;
+    let atClose = -1;
+    const failing = build(held, {
+      pins: {
+        project: async () => ({
+          ok: true,
+          root: {
+            ...heldRoot(held),
+            close: async () => {
+              atClose = running;
+            },
+          },
+        }),
+        nested: async path => {
+          if (path === '/p/r0') throw new Error('the disk is gone');
+          running += 1;
+          await new Promise(done => setTimeout(done, 3));
+          running -= 1;
+          return { ok: false, reason: 'unavailable' };
+        },
+      },
+    });
+
+    await expect(failing).rejects.toThrow('the disk is gone');
+    expect(atClose).toBe(0);
   });
 });

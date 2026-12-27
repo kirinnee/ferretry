@@ -1,4 +1,11 @@
-import type { PinnedFileKind, PinnedRoot, PinnedTarget, SpawnBudget, WorkBudget } from '@ferretry/kernel/contract';
+import type {
+  PinnedFileKind,
+  PinnedFileProbe,
+  PinnedRoot,
+  PinnedTarget,
+  SpawnBudget,
+  WorkBudget,
+} from '@ferretry/kernel/contract';
 import { isSecretFileName, isSecretFolderName, isSecretPath, type SecretPathBase } from '@ferretry/std';
 import type { TreeGit } from './tree-git.ts';
 import {
@@ -49,12 +56,12 @@ export const MAX_INDEX_DIRECTORIES = 4_000;
 export const MAX_INDEX_LIST_BYTES = 8 * 1024 * 1024;
 
 /**
- * The same bounds at PROJECT scale (&F6061 U5): a project holds many repositories, so its finder keeps 2.5× the files a
- * ferret's does (owner decision D2), with the candidate ratio the ferret index already uses (2:1). The ceilings are
+ * The same bounds at PROJECT scale (&F6061 U5): a project holds many repositories, so its finder keeps 5× the files a
+ * ferret's does (owner decision D2; a large folder can hold more than 50,000 files), with the candidate ratio the ferret index already uses (2:1). The ceilings are
  * opted into with {@link TreeIndexBounds.scale}; a route that says nothing runs under the ferret ceilings above.
  */
-export const MAX_PROJECT_INDEX_FILES = 50_000;
-export const MAX_PROJECT_INDEX_CANDIDATES = 100_000;
+export const MAX_PROJECT_INDEX_FILES = 100_000;
+export const MAX_PROJECT_INDEX_CANDIDATES = 200_000;
 
 /** Which ceilings a read runs under, and the order it keeps names in when a ceiling bites. */
 export type TreeIndexScale = 'session' | 'project';
@@ -73,6 +80,12 @@ export const MAX_INDEX_FOLDER_ENTRIES = 2_000;
  * call, because a per-operation timeout multiplied by an unbounded operation count is not a bound at all.
  */
 export const MAX_INDEX_WALL_MS = 15_000;
+
+/**
+ * The same at PROJECT scale, for a build NOBODY WAITS FOR: a project's index is kept in memory and rebuilt behind its
+ * readers, so a build that runs out of time under {@link MAX_INDEX_WALL_MS} may be followed by one that is given longer.
+ */
+export const MAX_PROJECT_INDEX_WALL_MS = 60_000;
 
 /**
  * How much of a tree one index read may look at, and for how long.
@@ -189,6 +202,12 @@ export interface TreeIndexDeps {
 const INDEX_PROBE_BATCH = 256;
 
 /**
+ * How many batches a PROJECT's read proves together (a ferret's proves one after the other). Each probe is a chain of short
+ * waits on the disk, so a few of them share the time.
+ */
+const PROJECT_INDEX_PROBES = 4;
+
+/**
  * Roots a filename search never enters, even when they are not ignored.
  *
  * This is intentionally INDEX policy rather than the filesystem denylist: a person may explicitly open an ordinary
@@ -230,7 +249,7 @@ function comparePath(left: string, right: string): number {
 /** How many folders deep a root-relative file path sits (`README.md` is 0). */
 function folderDepth(rel: string): number {
   let depth = 0;
-  for (const character of rel) if (character === '/') depth += 1;
+  for (let slash = rel.indexOf('/'); slash >= 0; slash = rel.indexOf('/', slash + 1)) depth += 1;
   return depth;
 }
 
@@ -257,6 +276,7 @@ function resolveBounds(bounds: TreeIndexBounds): {
   readonly maxCandidates: number;
   readonly maxDirectories: number;
   readonly budgetMs: number;
+  readonly probes: number;
   readonly order: (left: string, right: string) => number;
 } {
   const project = bounds.scale === 'project';
@@ -268,7 +288,11 @@ function resolveBounds(bounds: TreeIndexBounds): {
       'index candidate limit',
     ),
     maxDirectories: indexLimit(bounds.maxDirectories, MAX_INDEX_DIRECTORIES, 'index directory limit'),
-    budgetMs: indexLimit(bounds.budgetMs, MAX_INDEX_WALL_MS, 'index time budget'),
+    budgetMs: Math.min(
+      indexLimit(bounds.budgetMs, project ? MAX_PROJECT_INDEX_WALL_MS : MAX_INDEX_WALL_MS, 'index time budget'),
+      bounds.budgetMs ?? MAX_INDEX_WALL_MS,
+    ),
+    probes: project ? PROJECT_INDEX_PROBES : 1,
     order: project ? compareShallowFirst : comparePath,
   };
 }
@@ -397,7 +421,7 @@ export async function indexPinnedTree(
   deps: TreeIndexDeps,
   bounds: TreeIndexBounds = {},
 ): Promise<SessionFileIndex> {
-  const { maxFiles, maxCandidates, maxDirectories, budgetMs, order } = resolveBounds(bounds);
+  const { maxFiles, maxCandidates, maxDirectories, budgetMs, probes, order } = resolveBounds(bounds);
   // First, before any budget answer: a root that is a key store is refused whatever the caller's policy or fence says.
   // The pinned REAL path is judged, so a symlink to a key store cannot launder it.
   if (isSharedSecretRoot(pinned.rootReal.split('/').filter(Boolean).join('/'))) throw new TreeRootDeniedError();
@@ -421,9 +445,25 @@ export async function indexPinnedTree(
     return { root: pinned.rootReal, files: [], coverage: coverageOf(skips), skipped: skipRecord(skips) };
   }
   const files = inside
-    ? await indexTracked(pinned, deps, maxFiles, maxCandidates, skips, budget, order)
+    ? await indexTracked(pinned, deps, maxFiles, maxCandidates, skips, budget, probes, order)
     : await indexWalk(pinned, deps, maxFiles, maxCandidates, maxDirectories, skips, budget, bounds.fenced, order);
   return { root: pinned.rootReal, files, coverage: coverageOf(skips), skipped: skipRecord(skips) };
+}
+
+/** One batch asked of one probe: its kinds, or `undefined` when the probe could not answer at all. */
+async function classified(
+  probe: PinnedFileProbe | undefined,
+  batch: readonly SessionFileIndexEntry[],
+  budget: WorkBudget,
+): Promise<readonly PinnedFileKind[] | undefined> {
+  try {
+    return await probe?.classify(
+      batch.map(entry => entry.path),
+      budget,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -440,6 +480,7 @@ async function indexTracked(
   maxCandidates: number,
   skips: SkipTally,
   budget: SpawnBudget,
+  atOnce: number,
   order: (left: string, right: string) => number,
 ): Promise<SessionFileIndexEntry[]> {
   const { policy } = deps;
@@ -463,12 +504,15 @@ async function indexTracked(
   if (candidates.length > maxCandidates) overflow += candidates.length - maxCandidates;
   const considered = candidates.slice(0, maxCandidates);
   // `git ls-files --cached` can name a deleted file and either half can be a symlink. The pinned walk is therefore the
-  // final authority, never Git's pathname — asked through ONE probe, so the directories it walks are walked once for
-  // every file beneath them rather than once per file.
-  const probe = pinned.probe();
+  // final authority, never Git's pathname — asked through a FEW probes, each of which walks a directory once for every
+  // file beneath it rather than once per file, and which fill one another's waits on the disk.
+  const probes = Array.from({ length: Math.min(atOnce, Math.ceil(considered.length / INDEX_PROBE_BATCH)) }, () =>
+    pinned.probe(),
+  );
   try {
     let position = 0;
-    while (position < considered.length) {
+    let spent = false;
+    while (position < considered.length && !spent) {
       // `maxFiles` belongs here rather than only in the response bound: the candidates are already in the
       // comparator's order, so once that many rows are accepted every remaining one sorts after all of them and would
       // be sliced off after being proved for nothing.
@@ -476,56 +520,64 @@ async function indexTracked(
         overflow += considered.length - position;
         break;
       }
-      // The cheap refusals are pure and cost nothing to ask, so they are settled while the batch is gathered. A batch
-      // never asks for more than the response still has room for.
-      const batch: SessionFileIndexEntry[] = [];
-      const room = Math.min(INDEX_PROBE_BATCH, maxFiles - files.length);
-      while (position < considered.length && batch.length < room) {
-        const path = considered[position] ?? '';
-        position += 1;
-        if (isIndexExcludedPath(path)) {
-          excluded += 1;
+      // The cheap refusals are pure and cost nothing to ask, so they are settled while the batches are gathered. Together
+      // they never ask for more than the response still has room for.
+      let room = maxFiles - files.length;
+      const batches: SessionFileIndexEntry[][] = [];
+      while (batches.length < probes.length && room > 0 && position < considered.length) {
+        const batch: SessionFileIndexEntry[] = [];
+        while (position < considered.length && batch.length < Math.min(INDEX_PROBE_BATCH, room)) {
+          const path = considered[position] ?? '';
+          position += 1;
+          if (isIndexExcludedPath(path)) {
+            excluded += 1;
+            continue;
+          }
+          if (isWithheld(policy, path, base)) {
+            denied += 1;
+            continue;
+          }
+          const entry = indexEntry(policy, path);
+          // The gates are asked again of the name the walk will prove, because normalising is what could turn an
+          // innocent spelling into a gated one.
+          if (entry === undefined || isIndexExcludedPath(entry.path) || isWithheld(policy, entry.path, base))
+            unsupported += 1;
+          else batch.push(entry);
+        }
+        if (batch.length === 0) continue;
+        room -= batch.length;
+        batches.push(batch);
+      }
+      const answers = await Promise.all(
+        batches.map((batch, index) =>
+          // A probe that cannot answer at all proved none of these names; it says nothing about the next.
+          classified(probes[index], batch, budget),
+        ),
+      );
+      for (const [index, batch] of batches.entries()) {
+        const kinds = answers[index];
+        if (kinds === undefined) {
+          tally(skips, 'unreadable', batch.length);
           continue;
         }
-        if (isWithheld(policy, path, base)) {
-          denied += 1;
-          continue;
+        for (const [at, kind] of kinds.entries()) {
+          const entry = batch[at];
+          if (entry === undefined) continue;
+          if (kind === 'file') files.push(entry);
+          else if (kind === 'unsupported') unsupported += 1;
+          else tally(skips, 'unreadable', 1);
         }
-        const entry = indexEntry(policy, path);
-        // The gates are asked again of the name the walk will prove, because normalising is what could turn an
-        // innocent spelling into a gated one.
-        if (entry === undefined || isIndexExcludedPath(entry.path) || isWithheld(policy, entry.path, base))
-          unsupported += 1;
-        else batch.push(entry);
+        // A short answer is a spent budget. What it never reached and everything after it were not looked at, which is
+        // the same position for a reader and so the same word.
+        if (kinds.length < batch.length) {
+          overflow += batch.length - kinds.length;
+          spent = true;
+        }
       }
-      if (batch.length === 0) continue;
-      let kinds: readonly PinnedFileKind[];
-      try {
-        kinds = await probe.classify(
-          batch.map(entry => entry.path),
-          budget,
-        );
-      } catch {
-        // A probe that cannot answer at all proved none of these names; it says nothing about the next.
-        tally(skips, 'unreadable', batch.length);
-        continue;
-      }
-      for (const [index, kind] of kinds.entries()) {
-        const entry = batch[index];
-        if (entry === undefined) continue;
-        if (kind === 'file') files.push(entry);
-        else if (kind === 'unsupported') unsupported += 1;
-        else tally(skips, 'unreadable', 1);
-      }
-      // A short answer is a spent budget. What it never reached and everything after it were not looked at, which is
-      // the same position for a reader and so the same word.
-      if (kinds.length < batch.length) {
-        overflow += batch.length - kinds.length + (considered.length - position);
-        break;
-      }
+      if (spent) overflow += considered.length - position;
     }
   } finally {
-    await probe.close();
+    for (const probe of probes) await probe.close();
   }
   tally(skips, 'denied', denied);
   tally(skips, 'excluded', excluded);
