@@ -11,7 +11,7 @@
 /** The phone schedules a sound this long after it arrives (the player's lead): a unit later than the end of the last, less this, leaves a gap. */
 export const PHONE_LEAD_MS = 150;
 /** A hole shorter than this is not heard as one (the order's rule). */
-export const GAP_MIN_MS = 30;
+const GAP_MIN_MS = 30;
 
 export interface CallCounts {
   /** Lines made whole, and pieces made. */
