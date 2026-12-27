@@ -90,6 +90,32 @@ describe('agenda off for one ferret', () => {
     ]);
   });
 
+  test('a PROGRAM raises its permission as before (spend, tools, warden, accounts): it is shown open, approve runs its apply once, reject closes it', async () => {
+    const program = rig.service().view('program-a');
+    const owner = rig.service().view('agenda');
+    const applied: string[] = [];
+    program.registerSource({
+      apply: async (...given: unknown[]) => {
+        applied.push(JSON.stringify(given).includes('approve') ? 'approve' : 'other');
+        return 'applied';
+      },
+    });
+    const yes = await program.raise(
+      { kind: 'permission', title: 'Spend it?', why: 'A paid call.', raisedBy: 'daemon' },
+      { requestId: 'prog-yes' },
+    );
+    expect((await program.show(yes))?.state).toBe('open');
+    await owner.answer(yes, { effect: 'approve' }, { requestId: 'prog-yes-a', by: 'host' });
+    expect((await program.show(yes))?.state).toBe('closed');
+    expect(applied.length).toBe(1);
+    const no = await program.raise(
+      { kind: 'permission', title: 'Spend more?', why: 'Another call.', raisedBy: 'daemon' },
+      { requestId: 'prog-no' },
+    );
+    await owner.answer(no, { effect: 'reject' }, { requestId: 'prog-no-a', by: 'host' });
+    expect((await program.show(no))?.state).toBe('closed');
+  });
+
   test('a notice still goes out, and so does everything of another ferret and of the owner', async () => {
     expect(
       (await add(OFF, agentIn(OFF), { notice: true, subject: 'The pond leaks', kind: 'info', ask: undefined })).status,
