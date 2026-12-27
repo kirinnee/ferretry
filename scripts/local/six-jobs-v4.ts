@@ -85,7 +85,7 @@ async function main(): Promise<void> {
     const attention = async (ferret: string, args: string[]): Promise<void> => {
       const done = await env.runFy(['attention', 'add', ...args], { ...connection, FY_SESSION_ID: ferret });
       log(
-        `attention add ${args[0]} -> ${done.code} ${done.out.trim().slice(0, 600)} ERR: ${done.err.trim().slice(-600)}`,
+        `attention add ${args[0]} -> ${done.code} ${done.out.trim().slice(0, 600)} ERR: ${done.err.trim().slice(0, 300).replace(/\n/gu, ' / ')}`,
       );
     };
     const [garden, picnic, budget] = FERRETS.map(f => f.id) as [string, string, string];
@@ -213,43 +213,6 @@ async function main(): Promise<void> {
       page.waitForSelector('[data-pairing-stage]', { state: 'detached', timeout: 45_000 }),
     ]);
     log('paired');
-    const dump = async (label: string, url: string, width: number, height: number): Promise<void> => {
-      await page.setViewportSize({ width, height });
-      await page.goto(url, { waitUntil: 'networkidle', timeout: 45_000 });
-      await Bun.sleep(3_000);
-      await page.evaluate(`document.querySelector('[aria-label="Cancel the passkey confirmation"]')?.click()`);
-      await Bun.sleep(500);
-      await page.screenshot({ path: join(OUT, `${label}-${String(width)}.png`) });
-      const text = await page.evaluate<string>('document.body.innerText');
-      const controls = await page.evaluate<string>(
-        `JSON.stringify([...document.querySelectorAll('button,a,[role=tab],input,textarea,[data-testid]')].slice(0,120).map(e=>({t:e.tagName,txt:(e.innerText||e.value||e.getAttribute('aria-label')||'').slice(0,50),a:[...e.attributes].filter(x=>x.name.startsWith('data-')||x.name==='href'||x.name==='role').map(x=>x.name+'='+x.value.slice(0,40)).join(' ')})))`,
-      );
-      await writeFile(join(OUT, `${label}-${String(width)}.txt`), `URL ${page.url()}\n\n${text}\n\n${controls}\n`);
-      log(`dumped ${label} ${String(width)}`);
-    };
-    const base = `${appOrigin}/d/${fingerprint}`;
-    for (const width of [390, 1280]) {
-      const height = width === 390 ? 844 : 900;
-      await dump('list', base, width, height);
-      await dump('chat-garden', `${base}/session/${garden}`, width, height);
-      await dump('agenda', `${base}/agenda`, width, height);
-    }
-    for (const width of [390, 1280]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await page.goto(base, { waitUntil: 'networkidle', timeout: 45_000 });
-      await Bun.sleep(2_000);
-      await page.evaluate(`document.querySelector('[aria-label="Cancel the passkey confirmation"]')?.click()`);
-      await page.evaluate(`document.querySelector('[data-app-tab=attention]')?.click()`);
-      await Bun.sleep(3_000);
-      await page.screenshot({ path: join(OUT, `inbox-${String(width)}.png`) });
-      const controls = await page.evaluate<string>(
-        `JSON.stringify([...document.querySelectorAll('a,button,[role=tab],input,textarea')].slice(0,160).map(e=>({t:e.tagName,txt:(e.innerText||e.value||e.getAttribute('aria-label')||'').slice(0,60),a:[...e.attributes].filter(x=>x.name.startsWith('data-')||x.name==='href').map(x=>x.name+'='+x.value.slice(0,70)).join(' ')})))`,
-      );
-      await writeFile(
-        join(OUT, `inbox-${String(width)}.txt`),
-        `URL ${page.url()}\n${await page.evaluate<string>('document.body.innerText')}\n\n${controls}`,
-      );
-    }
     const snap = async (label: string, width: number): Promise<void> => {
       await Bun.sleep(1_500);
       await page.screenshot({ path: join(OUT, `${label}-${String(width)}.png`) });
@@ -268,7 +231,6 @@ async function main(): Promise<void> {
     };
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await page.goto(base, { waitUntil: 'networkidle', timeout: 45_000 });
       await Bun.sleep(2_000);
       await page.evaluate(`document.querySelector('[aria-label="Cancel the passkey confirmation"]')?.click()`);
       await clickText('Inbox');
