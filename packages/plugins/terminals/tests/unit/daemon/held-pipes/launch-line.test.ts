@@ -124,7 +124,9 @@ describe('runScript', () => {
     should(text).containEql('__fy_held_QUIET=3');
     should(text).containEql('__fy_held_EVERY=1');
     should(text).containEql('( watch ) & __fy_held_WATCHER=$!');
-    should(text).containEql('write_atomic ./ended "$__fy_held_REASON"; kill -s HUP "$__fy_held_HOLDER"');
+    // The reason is written ONCE, then the HUP is repeated at every look, each time after the parent is proved again.
+    should(text).containEql('write_atomic ./ended "$__fy_held_REASON"; while :; do kill -s HUP "$__fy_held_HOLDER"');
+    should(text.split('write_atomic ./ended').length - 1).equal(1);
     should(text).containEql('end_watcher');
   });
 

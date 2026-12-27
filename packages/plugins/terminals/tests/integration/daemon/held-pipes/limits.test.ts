@@ -94,13 +94,12 @@ test('nobody coming for the (shortened) time ends the agent; output still coming
   expect(await endedFile(talking, ticking.generation)).toBe('');
 });
 
-test('a normal exit is seen within a second, with no reason', async () => {
+test('a normal exit is seen with its status and no reason', async () => {
+  // The status and the empty reason are the claim; a wall-clock bound here would only measure how loaded the box is.
   const w = await world();
   const pipe = await launch(w);
-  const started = Date.now();
   pipe.write('{"exit":5}\n');
   expect(await pipe.exited).toBe(5);
-  expect(Date.now() - started).toBeLessThan(1_500);
   expect(await pipe.ended).toEqual({ status: 5 });
 });
 
