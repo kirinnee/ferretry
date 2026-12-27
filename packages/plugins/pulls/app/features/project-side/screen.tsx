@@ -15,7 +15,8 @@ import { ProjectPulls } from '../list/project-section.tsx';
 import { PullPageView } from '../pr-page/pr-page.tsx';
 import { escapeClosesPr } from './escape.ts';
 import { usePanelShown } from './panel-shown.ts';
-import { addressOfLink, setOpenPull, useOpenPull } from './open-pr.ts';
+import { addressOfLink, setOpenPull } from './open-pr.ts';
+import { useOpenPull } from './use-open-pr.ts';
 
 export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
   function ProjectSidePanel({ subject }: PanelProps) {
@@ -78,8 +79,9 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
         </p>
       );
     return (
-      <div className="min-w-0 p-xs" data-project-side="list">
+      <div className="min-w-0 p-xs" data-project-side="list" ref={setFrame}>
         <ProjectPulls
+          reading={shown ? 'active' : 'passive'}
           client={client}
           daemon={daemon}
           onNavigate={to => {

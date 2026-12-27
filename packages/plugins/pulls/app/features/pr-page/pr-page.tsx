@@ -10,6 +10,7 @@ import { changesThisPull } from '../../lib/live.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { useEnqueueSend } from '../../lib/enqueue-send.ts';
 import { ComposeDock, ReviewButton } from '../compose/index.ts';
+import { keptKey } from '../compose/kept-words.ts';
 import { CiTab } from './ci-tab.tsx';
 import { Conversation } from './conversation.tsx';
 import { NarrowFrame } from '../diff/use-wide.ts';
@@ -91,7 +92,9 @@ function Body({
   chat,
   side,
   refreshing,
+  foot,
 }: {
+  readonly foot?: HTMLElement | null | undefined;
   readonly chat?: DaemonFerretScope | undefined;
   readonly side?: { readonly onBack: () => void; readonly whole: string } | undefined;
   readonly refreshing: boolean;
@@ -115,6 +118,8 @@ function Body({
       client={client}
       enqueueSend={enqueueSend}
       chat={chat}
+      foot={foot}
+      keepKey={keptKey(daemon, address)}
       headSha={pull.headSha}
       onChanged={refresh}
       pullUrl={pull.url}
@@ -204,10 +209,27 @@ export function PullPageView({
 }) {
   const { reading, refresh, changes } = useReading(client, address);
   const page = reading.status === 'ready' ? reading.page : reading.status === 'paused' ? reading.page : undefined;
-  const frame = (node: ReactNode) => (side === undefined ? node : <NarrowFrame>{node}</NarrowFrame>);
+  // The foot of the sheet (beside a chat): the dock puts "In the message box" there, outside what scrolls.
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
+  const frame = (node: ReactNode) =>
+    side === undefined ? (
+      node
+    ) : (
+      <NarrowFrame>
+        <div className="flex h-full min-h-0 flex-col">
+          {node}
+          <div
+            className="shrink-0 border-t border-border-soft bg-bg px-xs empty:hidden"
+            data-pull-foot=""
+            ref={setFoot}
+          />
+        </div>
+      </NarrowFrame>
+    );
+  const Page = side === undefined ? 'main' : 'section';
   return frame(
-    <main
-      className={`h-full min-h-0 overflow-y-auto ${side === undefined ? 'p-panel' : 'p-xs'}`}
+    <Page
+      className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel' : 'flex-1 p-xs'}`}
       data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
       data-pull-side={side === undefined ? undefined : ''}
     >
@@ -265,9 +287,10 @@ export function PullPageView({
             chat={side?.chat}
             refreshing={reading.status === 'loading'}
             side={side === undefined ? undefined : { onBack: side.onBack, whole: side.whole }}
+            foot={foot}
           />
         )}
       </div>
-    </main>,
+    </Page>,
   );
 }

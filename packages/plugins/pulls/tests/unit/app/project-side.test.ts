@@ -46,7 +46,8 @@ describe('a quote with where it is from', () => {
 
 describe('Back and a restored PR', () => {
   it('a press of this visit may be closed by Back; a PR restored from the store never adds a step', async () => {
-    const { setOpenPull, useOpenPull } = await import('../../../app/features/project-side/open-pr.ts');
+    const { setOpenPull } = await import('../../../app/features/project-side/open-pr.ts');
+    const { useOpenPull } = await import('../../../app/features/project-side/use-open-pr.ts');
     const { mount } = await import('@ferretry/app/testing');
     const { createElement } = await import('react');
     const address = { project: PROJECT, owner: 'octo', name: 'demo', number: 9 };

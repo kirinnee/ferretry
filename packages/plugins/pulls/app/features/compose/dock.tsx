@@ -1,5 +1,6 @@
 import { composerQuoteTarget, type DaemonFerretScope, requestSidePanel } from '@ferretry/app';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PendingComment } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
 import type { PostPayload } from './api.ts';
@@ -11,13 +12,9 @@ import { FerretComposer } from './ferret-composer.tsx';
 import { ferretMessage } from './ferret-message.ts';
 import type { PendingEntry } from './pending.ts';
 import { type DiffRange, quoteOf, whereText, withQuote } from './quote.ts';
+import { type Draft, keepWords, keptWordsOf } from './kept-words.ts';
 import { ReviewSheet } from './review-sheet.tsx';
 import { mintRequestId } from './use-post.ts';
-
-type Draft =
-  | { readonly kind: 'comment'; readonly text: string }
-  /** `commitId` is the head the lines were selected on: the comment is made against THAT commit, never a later one. */
-  | { readonly kind: 'line'; readonly range: DiffRange; readonly commitId: string; readonly text: string };
 
 /** What a line comment says when the PR moved under it. */
 const STALE_LINES_SENTENCE =
@@ -36,6 +33,8 @@ export function ComposeDock({
   author = '',
   enqueueSend,
   chat,
+  keepKey,
+  foot,
   onChanged,
   children,
 }: {
@@ -53,16 +52,27 @@ export function ComposeDock({
    * meanwhile is the new one.
    */
   readonly chat?: DaemonFerretScope | undefined;
+  /** Where unsent words are kept (`kept-words.ts`): a comment half written and the line comments waiting for a review survive the page going away. */
+  readonly keepKey?: string | undefined;
+  /** The foot of the sheet beside the chat: the "In the message box" line stands there, over the full width, under the content. */
+  readonly foot?: HTMLElement | null | undefined;
   readonly onChanged: () => void;
   readonly children: ReactNode;
 }) {
   const { poster, recheck } = usePoster(client, address);
   const [threadsReload, setThreadsReload] = useState(0);
   const reloadThreads = useCallback(() => setThreadsReload(count => count + 1), []);
-  const [draft, setDraft] = useState<Draft | undefined>(undefined);
+  const [draft, setDraft] = useState<Draft | undefined>(() =>
+    keepKey === undefined ? undefined : keptWordsOf(keepKey)?.draft,
+  );
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [done, setDone] = useState<string | undefined>(undefined);
-  const [pending, setPending] = useState<readonly PendingEntry[]>([]);
+  const [pending, setPending] = useState<readonly PendingEntry[]>(() =>
+    keepKey === undefined ? [] : (keptWordsOf(keepKey)?.pending ?? []),
+  );
+  useEffect(() => {
+    if (keepKey !== undefined) keepWords(keepKey, { draft, pending });
+  }, [keepKey, draft, pending]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [ferretDraft, setFerretDraft] = useState<
     { readonly text: string; readonly kept: Range | undefined } | undefined
@@ -106,6 +116,19 @@ export function ComposeDock({
   const [chatNote, setChatNote] = useState<{ readonly kind: 'in-box' | 'no-box'; readonly text: string } | undefined>(
     undefined,
   );
+  useEffect(() => {
+    if (chatNote?.kind !== 'in-box' || chat === undefined) return undefined;
+    const quoted = chatNote.text;
+    const check = (): void => {
+      const target = composerQuoteTarget(chat);
+      if (target === null || !target.draft().includes(quoted)) setChatNote(undefined);
+    };
+    const events = ['focusin', 'pointerup', 'keyup'] as const;
+    for (const name of events) document.addEventListener(name, check);
+    return () => {
+      for (const name of events) document.removeEventListener(name, check);
+    };
+  }, [chatNote, chat]);
   const quoteToChat = useCallback(
     (selected: string, range?: DiffRange) => {
       if (chat === undefined) return;
@@ -215,6 +238,52 @@ export function ComposeDock({
     [draft],
   );
 
+  const chatNoteNode =
+    chatNote === undefined ? null : (
+      <p
+        className="m-0 flex flex-wrap items-center gap-xs bg-bg py-xs text-meta text-muted"
+        data-quote-chat={chatNote.kind}
+        role="status"
+      >
+        {chatNote.kind === 'in-box' ? (
+          <>
+            In the message box
+            <button
+              className="kt-btn kt-btn--sm"
+              data-quote-chat-go=""
+              onClick={() => {
+                if (chat === undefined) return;
+                setChatNote(undefined);
+                // The chat first (a phone shows it behind a tab, wide may have the column widened), then the focus once it is on
+                // screen: a hidden box takes none. Taken at the press: the box of the ferret this panel stands beside NOW.
+                requestSidePanel({ daemon: chat.daemonId, ferret: chat.ferretId, panelId: 'chat' });
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    const target = composerQuoteTarget(chat);
+                    target?.replaceDraft(target.draft());
+                  }),
+                );
+              }}
+              type="button"
+            >
+              Go there
+            </button>
+          </>
+        ) : (
+          <>
+            This ferret has no message box open right now. Nothing was lost.
+            <button
+              className="kt-btn kt-btn--sm"
+              onClick={() => void navigator.clipboard?.writeText(chatNote.text)}
+              type="button"
+            >
+              Copy
+            </button>
+          </>
+        )}
+      </p>
+    );
+
   return (
     <ComposeFrame value={value}>
       {children}
@@ -223,49 +292,7 @@ export function ComposeDock({
           {done}
         </p>
       )}
-      {chatNote !== undefined && (
-        <p
-          className="sticky bottom-0 z-10 m-0 flex flex-wrap items-center gap-xs bg-bg py-xs text-meta text-muted"
-          data-quote-chat={chatNote.kind}
-          role="status"
-        >
-          {chatNote.kind === 'in-box' ? (
-            <>
-              In the message box
-              <button
-                className="kt-btn kt-btn--sm"
-                data-quote-chat-go=""
-                onClick={() => {
-                  if (chat === undefined) return;
-                  // The chat first (a phone shows it behind a tab, wide may have the column widened), then the focus once it is on
-                  // screen: a hidden box takes none. Taken at the press: the box of the ferret this panel stands beside NOW.
-                  requestSidePanel({ daemon: chat.daemonId, ferret: chat.ferretId, panelId: 'chat' });
-                  requestAnimationFrame(() =>
-                    requestAnimationFrame(() => {
-                      const target = composerQuoteTarget(chat);
-                      target?.replaceDraft(target.draft());
-                    }),
-                  );
-                }}
-                type="button"
-              >
-                Go there
-              </button>
-            </>
-          ) : (
-            <>
-              This ferret has no message box open right now. Nothing was lost.
-              <button
-                className="kt-btn kt-btn--sm"
-                onClick={() => void navigator.clipboard?.writeText(chatNote.text)}
-                type="button"
-              >
-                Copy
-              </button>
-            </>
-          )}
-        </p>
-      )}
+      {chatNoteNode !== null && (foot === undefined || foot === null ? chatNoteNode : createPortal(chatNoteNode, foot))}
       {notice !== undefined && (
         <p className="m-0 text-meta text-warn" data-compose-notice="" role="status">
           {notice}

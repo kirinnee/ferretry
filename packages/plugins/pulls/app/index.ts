@@ -6,6 +6,7 @@ import manifest from '../manifest.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
+import { forgetPullsOf } from './lib/forget.ts';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which is also why the
@@ -105,6 +106,7 @@ export default provideToShell(
   }),
   {
     commands: pullsCommands,
+    forget: forgetPullsOf,
     hooks: {
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
       [RUNS_HOOK]: ({ client }) => projectRuns(client),

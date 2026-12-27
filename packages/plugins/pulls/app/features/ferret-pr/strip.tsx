@@ -5,7 +5,7 @@
  * jobs, each cut with an ellipsis, then "+N more" (a link to the PR's CI tab); the whole strip has a height cap and scrolls
  * inside it, so a red main never pushes the conversation or the composer off a phone.
  */
-import { hasSidePanelListener, requestSidePanel, useScreenHref } from '@ferretry/app';
+import { hasSidePanelListener, requestSidePanel, useFerretWorkspace, useScreenHref } from '@ferretry/app';
 import { Badge, RouteLink } from '@ferretry/app/ui';
 import type { BadgeTone } from '@ferretry/app/ui';
 import { GitPullRequest } from 'lucide-react';
@@ -73,8 +73,11 @@ export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripPro
    * A plain press opens the PR beside the chat, where a side panel (or the phone's sheet) listens. A new-tab press, a middle
    * press, a copied address, or a page with no side panel stays the link it is and goes to the whole page.
    */
+  // The press is taken only where this workspace HAS the panel in its layout; a layout without it keeps the link.
+  const workspace = useFerretWorkspace();
   const openBeside = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (daemon === undefined || ferret === undefined || !hasSidePanelListener(daemon, ferret)) return;
+    if (workspace === null || !workspace.shows('project-side')) return;
     event.preventDefault();
     setOpenPull(
       daemon,

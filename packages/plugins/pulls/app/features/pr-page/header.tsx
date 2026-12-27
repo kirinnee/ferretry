@@ -1,7 +1,9 @@
 import { Badge, ExternalLink, RouteLink } from '@ferretry/app/ui';
-import { ArrowLeft, ExternalLink as ExternalIcon, RefreshCw, SquareArrowOutUpRight } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { agoLabel } from '../list/model.ts';
+import { ArrowLeft, Ellipsis, ExternalLink as ExternalIcon, RefreshCw, SquareArrowOutUpRight } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
+import { CI_STATUS } from '../list/pull-row.tsx';
+import { agoLabel, CI_ROW_WORDS } from '../list/model.ts';
 import type { BadgeTone } from '@ferretry/app/ui';
 import type { CiState, PullDetail } from '../../../contract/index.ts';
 import { VisibleText } from '../diff/visible-text.tsx';
@@ -23,10 +25,10 @@ const CI_TONE: Readonly<Record<CiState, BadgeTone>> = {
 };
 
 /**
- * The same facts in the Project panel beside a chat, where every line counts: line 1 the way back and the title, line 2
- * where it is, who and how long ago, line 3 the CI word and what the person may do (`actions`: Merge, Review). The branches,
- * dates and counts, the review word and "Open on GitHub" are on the whole page. Three small icon buttons with names: Refresh,
- * Open on GitHub, Open the whole page.
+ * The same facts in the Project panel beside a chat, where every line counts: line 1 the way back, the title and one button
+ * with three dots (Refresh, Open the whole page, Open at GitHub, each with its name); line 2 the CI sign and word from the
+ * one set, where it is, who and how long ago, with what the person may do (`actions`: Merge, Review) at the right. The
+ * branches, dates and counts and the review word are on the whole page.
  */
 export function PullHeaderCompact({
   pull,
@@ -46,7 +48,11 @@ export function PullHeaderCompact({
   readonly actions: ReactNode;
 }) {
   const state = pull.draft && pull.state === 'open' ? 'Draft' : pull.state === 'open' ? '' : STATE_WORDS[pull.state];
+  const ci = CI_STATUS[pull.ci];
+  const [menu, setMenu] = useState(false);
   const icon = 'inline-flex size-control items-center justify-center rounded-control text-muted hover:text-fg';
+  const item =
+    'flex min-h-control w-full items-center gap-xs px-control-x text-left text-ui text-fg no-underline hover:bg-hover-fill';
   return (
     <header className="grid gap-xs" data-pull-header="" data-pull-compact="">
       <div className="flex min-w-0 items-start gap-xs">
@@ -60,37 +66,62 @@ export function PullHeaderCompact({
         >
           <ArrowLeft aria-hidden="true" size={16} />
         </button>
-        <h1 className="m-0 min-w-0 flex-1 break-words py-1 text-ui font-semibold leading-snug">
+        <h2 className="m-0 min-w-0 flex-1 break-words py-1 text-ui font-semibold leading-snug">
           <VisibleText text={pull.title} />
-        </h1>
-        <button
-          aria-label="Refresh"
-          className={icon}
-          disabled={refreshing}
-          onClick={onRefresh}
-          title="Refresh"
-          type="button"
-        >
-          <RefreshCw aria-hidden="true" size={16} />
-        </button>
-        <ExternalLink aria-label="Open on GitHub" className={icon} href={pull.url} title="Open on GitHub">
-          <ExternalIcon aria-hidden="true" size={16} />
-        </ExternalLink>
-        <RouteLink
-          aria-label="Open the whole page"
-          className={icon}
-          data-pull-whole=""
-          title="Open the whole page"
-          to={whole}
-        >
-          <SquareArrowOutUpRight aria-hidden="true" size={16} />
-        </RouteLink>
+        </h2>
+        <div className="relative">
+          <button
+            aria-expanded={menu}
+            aria-haspopup="menu"
+            aria-label="More"
+            className={icon}
+            data-pull-more=""
+            onClick={() => setMenu(open => !open)}
+            title="More"
+            type="button"
+          >
+            <Ellipsis aria-hidden="true" size={16} />
+          </button>
+          {menu && (
+            <div
+              className="absolute right-0 z-20 mt-1 grid min-w-[12rem] rounded-control border border-border-soft bg-surface py-xs shadow-none"
+              data-pull-menu=""
+              onKeyDown={event => {
+                if (event.key === 'Escape') setMenu(false);
+              }}
+              role="menu"
+            >
+              <button
+                className={item}
+                disabled={refreshing}
+                onClick={() => {
+                  setMenu(false);
+                  onRefresh();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <RefreshCw aria-hidden="true" size={14} /> Refresh
+              </button>
+              <RouteLink className={item} data-pull-whole="" onClick={() => setMenu(false)} role="menuitem" to={whole}>
+                <SquareArrowOutUpRight aria-hidden="true" size={14} /> Open the whole page
+              </RouteLink>
+              <ExternalLink className={item} href={pull.url} role="menuitem">
+                <ExternalIcon aria-hidden="true" size={14} /> Open at GitHub
+              </ExternalLink>
+            </div>
+          )}
+        </div>
       </div>
       <div className="flex items-center gap-xs">
         <p className="m-0 min-w-0 flex-1 text-meta text-muted" data-pull-where="">
-          <Badge data-pull-ci={pull.ci} tone={CI_TONE[pull.ci]}>
-            {CI_WORDS[pull.ci]}
-          </Badge>{' '}
+          <span
+            className={`mr-xs inline-flex items-center gap-1 align-middle font-medium ${ci === undefined ? 'text-faint' : STATUS_TEXT[ci]}`}
+            data-pull-ci={pull.ci}
+          >
+            {ci !== undefined && <StatusIcon size={14} status={ci} />}
+            {CI_ROW_WORDS[pull.ci]}
+          </span>
           {pull.repo.name} · #{pull.number} · <bdi>{pull.author.login}</bdi> · {agoLabel(now, pull.updatedAt)}
           {state === '' ? '' : ` · ${state}`}
         </p>
