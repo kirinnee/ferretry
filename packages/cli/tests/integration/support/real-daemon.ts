@@ -56,7 +56,7 @@ export interface RealDaemon {
   /** The bearer a seeded ferret presents, for a raw request the CLI would refuse before sending (a fake value, this home only). */
   tokenOf(ferret: string): string;
   /** Runs `fy <args>` as a ferret (`actor` is its id) or as the owner (`'owner'`). */
-  fy(actor: string, args: readonly string[]): Promise<RanFy>;
+  fy(actor: string, args: readonly string[], folder?: string): Promise<RanFy>;
 }
 
 /**
@@ -268,12 +268,13 @@ export async function bootRealDaemon(
       return { status: response.status, text: await response.text() };
     },
     tokenOf: ferret => tokens[ferret] ?? '',
-    async fy(actor, args) {
+    async fy(actor, args, folder = ROOT) {
       const proc = Bun.spawn({
         cmd: [process.execPath, FY, ...args],
-        cwd: ROOT,
+        cwd: folder,
         env: {
           ...base,
+          PWD: folder,
           // Restartable: no pinned address; `fy` follows the run record to wherever a restart put the daemon.
           ...(options.restartable === true ? { FY_DAEMON_BIN: wrapper, ...launch.env } : { FY_URL: url }),
           ...(actor === 'owner' ? {} : { FY_SESSION_ID: actor, FY_SESSION_TOKEN: tokens[actor] ?? '' }),

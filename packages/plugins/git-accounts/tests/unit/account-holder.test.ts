@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { accountForFolder } from '../../daemon/lib/account-for-folder.ts';
+import { accountForFolder } from '../support/account-for-folder.ts';
 
 const AT = '2026-12-19T00:00:00.000Z' as ProjectInfo['createdAt'];
 const HOME = '/home/me';
