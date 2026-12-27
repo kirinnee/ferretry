@@ -52,6 +52,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
 import { composerApi } from '../composer/composer-api.ts';
+import type { FormFields } from '../composer/app-draft-note.tsx';
 import { Composer, type ComposerSent } from '../composer/composer.tsx';
 import { useComposerPreferences } from '../composer/use-composer-preferences.ts';
 import { daemonConnection, withReferencePrefix } from '../composer/seam.ts';
@@ -119,6 +120,8 @@ export interface AskReply {
   readonly answerForm?: (() => void) | undefined;
   /** Bumped when a pick on the open form changes, so the "nothing to send" line goes away with it. */
   readonly formChanges?: number | undefined;
+  /** What the item's own fields hold ({@link FormFields}): the arrow sends them with the words, also with an empty box. */
+  readonly fields?: FormFields | undefined;
   /** Told whether the box can take words now, at first and on every change. */
   readonly onUsable?: ((usable: boolean) => void) | undefined;
   /** Told the words in the box, at first and on every change. */
@@ -710,6 +713,7 @@ export function SessionChatPage({
                     ? {
                         // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
                         onFormSend: answerForm,
+                        ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
                         ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                       }
                     : {})}
@@ -721,7 +725,11 @@ export function SessionChatPage({
                   // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
                   {...(askId !== undefined && !undecided && !shutUnderAsk
                     ? aboutAsk
-                      ? { placeholder: 'Answer this item', answering: ask?.topic ?? 'this item' }
+                      ? {
+                          placeholder:
+                            ask?.fields === undefined || !forForm ? 'Answer this item' : 'Add words, or just send',
+                          answering: ask?.topic ?? 'this item',
+                        }
                       : { placeholder: `Reply to ${agentName}…` }
                     : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
