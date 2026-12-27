@@ -372,7 +372,8 @@ describe('the owner closes a topic', () => {
       topics.closeTopic('host', topic.id, 'one'),
       topics.closeTopic('host', topic.id, 'two'),
     ]);
-    expect(both.map(each => each.closed).sort()).toEqual([false, true]);
+    // The same request id and the same digest: the second is the first's answer, never a conflict.
+    expect(both).toEqual([{ closed: true }, { closed: true }]);
     expect(await stateOf(topic.id)).toBe('archived');
   });
   test('what is no topic is refused, to close and to open', async () => {
