@@ -10,8 +10,10 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
