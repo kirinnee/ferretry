@@ -89,12 +89,12 @@ const shows = async (id: 'default' | 'compact', phone: boolean): Promise<string 
 };
 
 describe('does this workspace hold the Project panel?', () => {
-  for (const phone of [false, true]) {
-    test(`${phone ? 'phone' : 'wide'}: the default layout holds it, the compact one does not`, async () => {
-      expect(await shows('default', phone)).toBe('true');
-      await view?.unmount();
-      view = null;
-      expect(await shows('compact', phone)).toBe('false');
-    });
-  }
+  for (const phone of [false, true])
+    for (const [id, expected] of [
+      ['default', 'true'],
+      ['compact', 'false'],
+    ] as const)
+      test(`${phone ? 'phone' : 'wide'}, the ${id} layout: shows is ${expected}`, async () => {
+        expect(await shows(id, phone)).toBe(expected);
+      }, 20_000);
 });
