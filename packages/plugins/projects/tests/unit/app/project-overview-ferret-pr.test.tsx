@@ -55,7 +55,7 @@ describe('a ferret on the Overview', () => {
 
   it('draws no PR line, and asks nothing, with no provider', async () => {
     const mounted = await mount(page({}));
-    await settleUntil(() => (mounted.container.textContent ?? '').includes('f1'), 'the ferret', interact);
+    await settleUntil(() => (mounted.container.textContent ?? '').toLowerCase().includes('f1'), 'the ferret', interact);
     expect(mounted.container.querySelector('[data-overview-ferret-pr]')).toBeNull();
     await mounted.unmount();
   });
