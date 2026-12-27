@@ -217,6 +217,9 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
           card: {
             ...body.card,
             laneId: 'doing',
+            lane: 'doing',
+            badges: [],
+            work: { kind: 'make', stage: 'work' },
             summary: SHORT_WORDS,
             history: [{ seq: 1, at, actor: { kind: 'owner' }, type: 'created', laneId: 'new' }],
             progress: { now: `Now: ${WORDS}.`, doneSoFar: `- done: ${WORDS}`, next: `- next: ${WORDS}` },
