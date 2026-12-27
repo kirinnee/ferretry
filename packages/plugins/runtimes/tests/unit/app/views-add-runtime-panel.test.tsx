@@ -45,13 +45,17 @@ describe('the Add runtime panel', () => {
     expect(view.container.querySelector('[data-add-runtime-name]')).not.toBeNull();
   });
 
-  it('opens on the login its subject names', async () => {
+  it('opens on the agent its subject names, with that agent’s accounts', async () => {
     const view = await draw(clientOf(READS()), { subject: 'codex' });
-    expect(view.container.querySelector('[data-add-runtime-credential-select]')?.textContent).toContain('ChatGPT');
-    expect(view.container.querySelector('[data-add-runtime-harness="codex"]')).not.toBeNull();
+    const row = must(view.container.querySelector<HTMLElement>('[data-add-runtime-account="codex"]'), 'the account');
+    expect(row.textContent).toContain('ChatGPT');
+    expect(row.querySelector<HTMLInputElement>('input')?.checked).toBe(true);
+    expect(view.container.querySelector('[data-add-runtime-account="claude-personal"]')).toBeNull();
+    // The agent is named by the subject, so it is not asked again.
+    expect(view.container.querySelector('[data-add-runtime-harness]')).toBeNull();
   });
 
-  it('tells the page which runtime it made, and tells nobody when none is listening', async () => {
+  it('tells the page which runtime it made when its ready page is left, and tells nobody when none is listening', async () => {
     const made: string[] = [];
     const routes = {
       ...READS(),
@@ -61,12 +65,16 @@ describe('the Add runtime panel', () => {
     const view = await draw(clientOf(routes), { onMade: (name: string) => made.push(name) });
     await interact(() => must(view.container.querySelector<HTMLElement>('[data-change-submit]'), 'submit').click());
     await settle();
+    expect(made, 'the ready page stands first').toEqual([]);
+    expect(view.container.querySelector('[data-add-runtime-done]')).not.toBeNull();
+    await interact(() => must(view.container.querySelector<HTMLElement>('[data-add-runtime-finish]'), 'back').click());
     expect(made).toHaveLength(1);
     expect(made[0]).toMatch(/^claude-/u);
 
     const quiet = await draw(clientOf(routes));
     await interact(() => must(quiet.container.querySelector<HTMLElement>('[data-change-submit]'), 'submit').click());
     await settle();
+    await interact(() => must(quiet.container.querySelector<HTMLElement>('[data-add-runtime-finish]'), 'back').click());
     expect(quiet.container.querySelector('[data-change-refusal]')).toBeNull();
   });
 

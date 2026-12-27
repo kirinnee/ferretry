@@ -77,6 +77,7 @@ import {
   type LoginFile,
   type LoginId,
   type LoginUsage,
+  labelBesidesEmail,
   type LoginList,
   LoginListSchema,
   type LoginSignOut,
@@ -84,6 +85,7 @@ import {
   type LoginUsageWindow,
   type LoginView,
   LoginViewSchema,
+  offeredFor,
   type LoginBudget,
   type LoginDisabled,
   type LoginLaunchStore,
@@ -482,11 +484,12 @@ function usageOf(usage: CredentialUsage): LoginView['usage'] {
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-/** Who a sentence names: the email and label, or whichever one there is, or the id. */
+/**
+ * Who a sentence names: the person's own label, else the login's id. NEVER the email: a sentence made here is stored in a proposal and read
+ * later by a ferret, so the address stays in its own field, which the door takes off (`email-door.ts`).
+ */
 function whoOf(entry: CredentialEntry, email: string | undefined): string {
-  const label = entry.credential.label;
-  if (email !== undefined) return label === undefined ? email : `${email} (${label})`;
-  return label ?? entry.id;
+  return labelBesidesEmail(entry.credential.label, email) ?? entry.id;
 }
 
 /** The sign-out confirm card's question, its consequences included (C7, E25). */
@@ -1068,10 +1071,21 @@ export class FleetCredentialsService {
   ): LoginView {
     const email = emails.get(entry.id);
     const status = view.status;
+    const harnesses = [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)];
+    const preset = environment?.presets.find(found => found.id === entry.credential.preset);
+    const offered = offeredFor({
+      harnesses,
+      catalog: preset?.catalog,
+      provider: entry.credential.provider,
+      ...(preset === undefined
+        ? {}
+        : { opencodeHalf: preset.opencode !== undefined || entry.credential.opencode !== undefined }),
+    });
     return LoginViewSchema.parse({
       id: entry.id,
       harness: harnessKey(entry.credential.harness),
-      harnesses: [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)],
+      harnesses,
+      ...(offered === undefined ? {} : { offeredFor: offered }),
       store: entry.credential.store,
       ...(email === undefined ? {} : { email }),
       ...(entry.credential.label === undefined ? {} : { label: entry.credential.label }),
