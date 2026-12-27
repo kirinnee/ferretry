@@ -3966,12 +3966,12 @@ unit	0.1	packages/plugins/logins/tests/unit/app/harness-sign-in-embed.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/index.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/keys-lock-tool.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/local-models.test.ts
-unit	0.0	packages/plugins/logins/tests/unit/app/locked-summary.test.tsx
 unit	0.2	packages/plugins/logins/tests/unit/app/login-changes.test.tsx
 unit	1.4	packages/plugins/logins/tests/unit/app/login-sign-in.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/login-test.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/logins-api.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/app/logins-view.test.ts
+unit	0.0	packages/plugins/logins/tests/unit/app/one-key-field.test.tsx
 unit	0.1	packages/plugins/logins/tests/unit/app/other-tools.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/paste-model.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/app/paste-variables.test.tsx

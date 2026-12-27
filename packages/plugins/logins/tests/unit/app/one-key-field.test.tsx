@@ -1,0 +1,219 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { QuickKeyForm, quickKeyVariable } from '../../../app/features/quick-key-form.tsx';
+import type { ProviderPresetView } from '../../../contract/index.ts';
+import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
+import { login, loginList } from '../cli/fakes.ts';
+import { interact, mount, must } from '../support/dom.ts';
+import { type Call, scripted } from './support/client.ts';
+import { typeInto } from './support/typing.ts';
+
+// One key field for every maker: several secret variables filed under the SAME Vault name are ONE key. The presets here
+// are the REAL ones (the wire view of the shipped catalog), so a maker added tomorrow is held to the same rows.
+
+const KEY = 'SENTINEL-sk-one-key-made-up';
+const LIST = 'GET /v1/logins';
+const GRANTS = 'GET /v1/grants';
+const STAGE = 'POST /v1/logins/changes';
+const APPLY = 'POST /v1/logins/changes/:changeId/apply';
+const HELD = 'GET /v1/secrets';
+const FILE = 'POST /v1/secrets';
+const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
+const NONE_HELD = { v: 1, health: 'ready', secrets: [], references: [] };
+const staged = {
+  id: 'chg1',
+  change: { kind: 'login.add', id: 'x', harness: 'claude-code' },
+  summary: 'Add x.',
+  consequences: [],
+  expiresAt: '2026-11-17T00:10:00.000Z',
+  state: 'pending',
+};
+
+const PRESETS: readonly ProviderPresetView[] = REAL_PROVIDER_PRESET_CATALOG.presets;
+const preset = (id: string): ProviderPresetView =>
+  must(
+    PRESETS.find(candidate => candidate.id === id),
+    id,
+  );
+const nameOf = (variable: ProviderPresetView['variables'][number]): string => variable.secret ?? variable.name;
+
+const until = async (shown: () => boolean, what: string): Promise<void> => {
+  for (let elapsed = 0; elapsed < 2_000 && !shown(); elapsed += 10)
+    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+  if (!shown()) throw new Error(`never shown: ${what}`);
+};
+
+/** The environment the staged login carries. */
+const stagedEnv = (calls: readonly Call[]): Record<string, string> =>
+  (
+    must(
+      calls.find(call => call.route === STAGE),
+      'the staged login',
+    ).body as { env: Record<string, string> }
+  ).env;
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('which makers get the one key field', () => {
+  it('reads the real catalog: the same number of makers as the shipped endpoint files', () => {
+    const files = readdirSync(join(import.meta.dir, '../../../daemon/data/endpoints')).filter(name =>
+      name.endsWith('.yaml'),
+    );
+    expect(PRESETS).toHaveLength(files.length);
+  });
+
+  // The rule, row by row over EVERY real maker (no list by hand): one Vault name for all its secrets = one field.
+  for (const maker of PRESETS) {
+    const names = new Set(maker.variables.filter(variable => variable.kind === 'secret').map(nameOf));
+    const typed = maker.variables.some(
+      variable =>
+        variable.kind === 'plain' && variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
+    );
+    const one = names.size === 1 && maker.cloudCredential === undefined && !typed;
+    it(`${maker.id}: ${one ? 'one field for the key' : 'the full form'} (${[...names].join(', ') || 'no secret'})`, () => {
+      expect(quickKeyVariable(maker) !== undefined).toBe(one);
+    });
+  }
+
+  it('the makers Kirin named are all one field', () => {
+    for (const id of ['minimax', 'deepseek', 'kimi', 'openrouter', 'zai-glm', 'qwen-coding-plan', 'mistral'])
+      expect(quickKeyVariable(preset(id)), id).toBeDefined();
+  });
+
+  it('two different secret names stay the full form', () => {
+    const base = preset('minimax');
+    const second = {
+      name: 'OTHER_KEY',
+      kind: 'secret',
+      secret: 'OTHER',
+      required: true,
+      allowEmpty: false,
+      harnesses: ['codex'],
+    };
+    expect(quickKeyVariable({ ...base, variables: [...base.variables, second] } as ProviderPresetView)).toBeUndefined();
+  });
+});
+
+describe('the one key reaches every variable', () => {
+  const mountMaker = async (maker: ProviderPresetView, calls: Call[], added: string[], spenderTool: boolean) => {
+    const client = scripted(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'MINIMAX_API_KEY' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    return mount(
+      <QuickKeyForm
+        client={client}
+        preset={maker}
+        variable={must(quickKeyVariable(maker), 'the key')}
+        onAdded={id => added.push(id)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+        {...(spenderTool ? { lock: 'ferretry-free', spenderTool } : {})}
+      />,
+    );
+  };
+
+  it('MiniMax on a tool that spends every half: one field, one filing, a reference for both variables', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const view = await mountMaker(preset('minimax'), calls, added, true);
+    const c = view.container;
+    expect(c.querySelectorAll('input')).toHaveLength(1);
+    expect(c.textContent).not.toContain('ANTHROPIC_API_KEY');
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    expect(calls.filter(call => call.route === FILE).map(call => call.body)).toEqual([
+      { name: 'MINIMAX_API_KEY', value: KEY, onlyNew: true },
+    ]);
+    const env = stagedEnv(calls);
+    expect(env.ANTHROPIC_API_KEY).toBe(`\${secret:MINIMAX_API_KEY}`);
+    expect(env.MINIMAX_API_KEY).toBe(`\${secret:MINIMAX_API_KEY}`);
+    expect(env.ANTHROPIC_BASE_URL).toBe('https://api.minimax.io/anthropic');
+    // The key is in no login call, no tree, no field.
+    expect(JSON.stringify(calls.filter(call => call.route !== FILE))).not.toContain(KEY);
+    expect(c.outerHTML).not.toContain(KEY);
+    await view.unmount();
+  });
+
+  it('OpenRouter keeps its deliberately empty ANTHROPIC_API_KEY: that is no key and no field', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const view = await mountMaker(preset('openrouter'), calls, added, true);
+    const c = view.container;
+    expect(c.querySelectorAll('input')).toHaveLength(1);
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    const env = stagedEnv(calls);
+    expect(env.ANTHROPIC_API_KEY).toBe('');
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe(`\${secret:OPENROUTER_API_KEY}`);
+    expect(env.OPENROUTER_API_KEY).toBe(`\${secret:OPENROUTER_API_KEY}`);
+    await view.unmount();
+  });
+
+  it('a name the Vault holds is asked once, and nothing is filed before the answer', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [HELD]: {
+          v: 1,
+          health: 'ready',
+          secrets: [
+            { name: 'MINIMAX_API_KEY', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' },
+          ],
+          references: [],
+        },
+        [FILE]: { name: 'MINIMAX_API_KEY' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const maker = preset('minimax');
+    const view = await mount(
+      <QuickKeyForm
+        client={client}
+        preset={maker}
+        variable={must(quickKeyVariable(maker), 'the key')}
+        onAdded={() => undefined}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+        lock="ferretry-free"
+        spenderTool
+      />,
+    );
+    const c = view.container;
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => c.querySelector('[data-quick-key-held="MINIMAX_API_KEY"]') !== null, 'the question');
+    expect(c.querySelectorAll('[data-quick-key-held]')).toHaveLength(1);
+    expect(calls.filter(call => call.route === FILE)).toHaveLength(0);
+    await view.unmount();
+  });
+});
+
+describe('a page speaks of the key, never of a tool', () => {
+  it('no shipped summary names Claude Code or Codex', () => {
+    const dir = join(import.meta.dir, '../../../daemon/data/endpoints');
+    for (const file of readdirSync(dir).filter(name => name.endsWith('.yaml'))) {
+      const parsed = Bun.YAML.parse(readFileSync(join(dir, file), 'utf8')) as { summary: string };
+      expect(parsed.summary, file).not.toMatch(/Claude Code|Codex|OpenCode|Copilot CLI/u);
+    }
+  });
+});

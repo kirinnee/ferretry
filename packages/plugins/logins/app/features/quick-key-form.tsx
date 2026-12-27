@@ -24,24 +24,28 @@ import { usableHarnesses } from './provider-grid.tsx';
 
 type PresetVariable = ProviderPresetView['variables'][number];
 
+/** The Vault name a preset files its key under. */
+const secretName = (variable: PresetVariable): string => variable.secret ?? variable.name;
+
 /**
- * The one secret variable a preset asks a person for, when the key is ALL it asks for: exactly one secret, no cloud
- * credential, and every other variable either filled in by the preset or optional. `undefined` means the full form.
+ * THE KEY a preset asks a person for, when the key is ALL it asks for: every secret variable is filed under ONE Vault
+ * name (a tool that spends every half of a provider sees one variable per half, ANTHROPIC_API_KEY and MINIMAX_API_KEY,
+ * and both are the same key), no cloud credential, and every other variable either filled in by the preset or optional.
+ * The answer is the variable that names the key to the person (the first, preferring one with words of its own);
+ * `undefined` means the full form: a second DIFFERENT secret is a second key, and one field cannot hold two.
  */
 export function quickKeyVariable(preset: ProviderPresetView): PresetVariable | undefined {
   const secrets = preset.variables.filter(variable => variable.kind === 'secret');
-  const [only] = secrets;
-  if (secrets.length !== 1 || only === undefined) return undefined;
+  const [first] = secrets;
+  if (first === undefined) return undefined;
+  if (secrets.some(variable => secretName(variable) !== secretName(first))) return undefined;
   if (preset.cloudCredential !== undefined) return undefined;
-  const others = preset.variables.filter(variable => variable !== only);
-  const needsTyping = others.some(
-    variable => variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
+  const needsTyping = preset.variables.some(
+    variable =>
+      variable.kind !== 'secret' && variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
   );
-  return needsTyping ? undefined : only;
+  return needsTyping ? undefined : (secrets.find(variable => variable.description !== undefined) ?? first);
 }
-
-/** The Vault name a preset files its key under. */
-const secretName = (variable: PresetVariable): string => variable.secret ?? variable.name;
 
 /**
  * The CLIs the quick form offers: the ones the preset can drive here that read the key. A preset that offers several
@@ -49,13 +53,17 @@ const secretName = (variable: PresetVariable): string => variable.secret ?? vari
  */
 const quickHarnesses = (preset: ProviderPresetView, key: PresetVariable): readonly HarnessKind[] => {
   const usable = usableHarnesses(preset);
-  const reading = usable.filter(harness => key.harnesses.includes(harness));
+  // The key is read by every CLI that has a variable filed under its name (one per half, MINIMAX_API_KEY for Codex).
+  const readers = preset.variables
+    .filter(variable => variable.kind === 'secret' && secretName(variable) === secretName(key))
+    .flatMap(variable => variable.harnesses);
+  const reading = usable.filter(harness => readers.includes(harness));
   return reading.length > 0 ? reading : usable;
 };
 
 /**
- * What the login is made with: each plain variable's own value (never a typed one) and the key's reference. A preset
- * that drives several CLIs sends only the chosen CLI's variables.
+ * What the login is made with: each plain variable's own value (never a typed one) and a reference to the key for EVERY
+ * variable filed under the key's Vault name. A preset that drives several CLIs sends only the chosen CLI's variables.
  */
 function loginEnvironment(
   preset: ProviderPresetView,
@@ -65,7 +73,8 @@ function loginEnvironment(
   const entries: [string, string][] = [];
   for (const variable of preset.variables) {
     if (harness !== undefined && !variable.harnesses.includes(harness)) continue;
-    if (variable === key) entries.push([variable.name, `\${secret:${secretName(variable)}}`]);
+    if (variable.kind === 'secret' && secretName(variable) === secretName(key))
+      entries.push([variable.name, `\${secret:${secretName(variable)}}`]);
     else if ((variable.value ?? '').trim() !== '' || variable.allowEmpty)
       entries.push([variable.name, variable.value ?? '']);
   }

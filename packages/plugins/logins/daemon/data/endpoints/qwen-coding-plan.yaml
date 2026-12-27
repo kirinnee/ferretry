@@ -1,7 +1,7 @@
 # Claude Code on Qwen with an Alibaba Cloud Model Studio Coding Plan key.
 label: Qwen (Alibaba Coding Plan)
 harness: claude
-summary: Claude Code on Qwen models with a Model Studio Coding Plan key. A Token Plan or pay-as-you-go key uses a different base URL — change it here.
+summary: Your Model Studio Coding Plan key. A Token Plan or pay-as-you-go key uses a different base URL — change it here.
 docs: https://www.alibabacloud.com/help/en/model-studio/claude-code
 verified: '2026-10-16'
 catalog: qwen

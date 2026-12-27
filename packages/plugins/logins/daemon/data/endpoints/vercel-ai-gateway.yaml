@@ -1,7 +1,7 @@
 # Claude Code through the Vercel AI Gateway.
 label: Vercel AI Gateway
 harness: claude
-summary: Claude Code through the Vercel AI Gateway, which lists the gateway's models in the model picker.
+summary: The Vercel AI Gateway, which lists the gateway's models in the model picker.
 docs: https://vercel.com/docs/ai-gateway/coding-agents/claude-code
 verified: '2026-10-16'
 catalog: vercel-ai-gateway

@@ -1,7 +1,7 @@
 # Claude Code on Microsoft Foundry, signed in with whoever `az login` signed in on this machine.
 label: Microsoft Foundry (Azure CLI)
 harness: claude
-summary: Claude Code through your Microsoft Foundry resource, signed in with the Azure CLI on this machine (Entra ID). Nothing is copied.
+summary: Your Microsoft Foundry resource, signed in with the Azure CLI on this machine (Entra ID). Nothing is copied.
 group: cloud
 docs: https://code.claude.com/docs/en/microsoft-foundry
 verified: '2026-10-16'

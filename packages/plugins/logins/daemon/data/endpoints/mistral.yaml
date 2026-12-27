@@ -1,7 +1,7 @@
 # Codex on Mistral (its Responses endpoint). Mistral has no Anthropic-compatible endpoint, so Claude Code is not offered.
 label: Mistral
 harness: codex
-summary: Codex on Mistral models with one Mistral API key, through Mistral's Responses API.
+summary: Your Mistral API key, through Mistral's Responses API.
 docs: https://docs.mistral.ai/studio/conversations/responses
 verified: '2026-11-27'
 unverified:
