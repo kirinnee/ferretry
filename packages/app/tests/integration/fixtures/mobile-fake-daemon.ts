@@ -708,6 +708,84 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
   },
   action: CARD_SPEC_ACTION,
 });
+/**
+ * `?cards=item-got-it|item-choice|item-form|item-long`: an item a FERRET wrote with a type (it carries a `page`), as the item page draws it: the four kinds Kirin looked at
+ * on 27 Dec 2026 ("the what i need from you is wrong"). A got-it whose need is left to the page (no words of its own) is the one of his picture; made-up garden words.
+ */
+const ITEM_KINDS = ['item-got-it', 'item-choice', 'item-form', 'item-long'] as const;
+const isItemKind = (kind: string): boolean => (ITEM_KINDS as readonly string[]).includes(kind);
+const ITEM_FIELDS = [
+  {
+    id: 'colour',
+    type: 'one',
+    label: 'Which colour?',
+    options: [{ label: 'Green' }, { label: 'Grey' }, { label: 'Blue' }],
+  },
+  { id: 'note', type: 'text', label: 'Anything to add?' },
+];
+const ITEM_SECTIONS = [
+  { id: 'colour', title: 'The colour', body: 'Pick a colour for the gate. Green fits the hedge; grey fits the fence.' },
+  { id: 'note', title: 'A note', body: 'Anything to add before the painter comes on Monday?' },
+];
+const itemRound = (kind: string) => {
+  const choice = {
+    type: 'choice',
+    options: [
+      { id: 'green', label: 'Green', detail: 'Matches the hedge, hides the dirt.' },
+      { id: 'grey', label: 'Grey', detail: 'Matches the fence, shows the rain.' },
+    ],
+    recommended: 'green',
+    why: 'It is the colour the hedge already has.',
+  };
+  const action =
+    kind === 'item-got-it'
+      ? { type: 'got-it' }
+      : kind === 'item-choice'
+        ? choice
+        : { type: 'form', fields: kind === 'item-long' ? ITEM_FIELDS : ITEM_FIELDS.slice(0, 1) };
+  const page =
+    kind === 'item-got-it'
+      ? {
+          type: 'got-it',
+          leftOut: [],
+          tabs: [{ id: 'report', title: 'Report', body: 'The pump was cleaned this morning.' }],
+        }
+      : kind === 'item-choice'
+        ? { type: 'choice', need: 'Pick the colour of the new gate.', leftOut: [], tabs: [] }
+        : kind === 'item-form'
+          ? { type: 'form', need: 'Tell me the colour of the new gate.', leftOut: [], tabs: [] }
+          : {
+              type: 'long-form',
+              need: 'Answer what you like.',
+              leftOut: [],
+              tabs: [],
+              sections: ITEM_SECTIONS,
+              ticks: { round: 1, done: {} },
+            };
+  return {
+    id: 'A1',
+    etag: 'etag-1',
+    state: 'open',
+    waiting: 'owner',
+    topic: 'A7',
+    agenda: {
+      title: kind === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
+      topic: 'A7',
+      premise:
+        kind === 'item-got-it'
+          ? 'You asked for the pond to run clear again. The pump was cleaned and it runs.'
+          : 'The old gate is gone and a new one stands in the garden.',
+      context: 'The pond pump keeps the water clear. It clogged with leaves last week, so the water turned green.',
+      whereWeAre: kind === 'item-got-it' ? 'The water runs again and is clearing.' : 'The gate is bare wood and dry.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [
+        { action, after: kind === 'item-got-it' ? 'I leave the pump alone.' : 'I paint the gate the colour you pick.' },
+      ],
+    },
+    action,
+    page,
+  };
+};
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return {};
   const ask: Record<string, unknown> =
@@ -754,20 +832,28 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
               howToResolve: undefined,
               options: undefined,
             }
-          : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
+          : isItemKind(CARD_KIND)
             ? {
                 ...CARD_ASK,
                 type: 'agenda',
-                title: 'Approve the spec of the badge colour',
-                state: CARD_KIND === 'closed' ? 'answered' : 'open',
+                title: CARD_KIND === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
               }
-            : CARD_ASK;
+            : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
+              ? {
+                  ...CARD_ASK,
+                  type: 'agenda',
+                  title: 'Approve the spec of the badge colour',
+                  state: CARD_KIND === 'closed' ? 'answered' : 'open',
+                }
+              : CARD_ASK;
   return {
     'GET /v1/agenda/asks/A1': () => ask,
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
     ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
       ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }
-      : {}),
+      : isItemKind(CARD_KIND)
+        ? { 'GET /v1/agendas/A1': () => itemRound(CARD_KIND) }
+        : {}),
   };
 };
 /** The project the rows below belong to, and what the board counts say about them. */

@@ -12,7 +12,20 @@ const scene = visualScene({
   shots: 'CARDS',
 });
 
-const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed', 'notice', 'said'] as const;
+const KINDS = [
+  'permission',
+  'merge',
+  'merge12',
+  'closed-permission',
+  'spec',
+  'closed',
+  'notice',
+  'said',
+  'item-got-it',
+  'item-choice',
+  'item-form',
+  'item-long',
+] as const;
 
 describe('the cards of an agenda item', () => {
   for (const scheme of ['dark', 'light'] as const)
