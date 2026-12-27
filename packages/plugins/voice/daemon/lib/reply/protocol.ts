@@ -39,7 +39,14 @@ export type ReplyRequest =
    * the event loop, and a terminated worker never has one. Measured: each load that was only terminated kept 0.5-0.7 GB.
    */
   | { readonly id: number; readonly kind: 'release' }
-  | { readonly id: number; readonly kind: 'speak'; readonly text: string; readonly speaker: number };
+  | {
+      readonly id: number;
+      readonly kind: 'speak';
+      readonly text: string;
+      readonly speaker: number;
+      /** The model's own speed for this line (its predicted sound lengths are divided by it, so the pitch stays); absent is 1.0. */
+      readonly speed?: number;
+    };
 
 /** A request before the thread numbers it. */
 export type ReplyCall = ReplyRequest extends infer R ? (R extends unknown ? Omit<R, 'id'> : never) : never;

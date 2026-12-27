@@ -78,8 +78,8 @@ export default fragment({
         title: 'Reading speed',
         says: ['voice', 'speech', 'reading', 'talk', 'talks', 'fast', 'slow', 'speed', 'rate'],
         value: { kind: 'number', min: 0.8, max: 2, step: 0.1, less: 'slower', more: 'faster', unit: 'x' },
-        // TRUE UNTIL the computer's own voice takes a speed (`daemon/worker/reply.worker.ts` speaks at a fixed 1.0).
-        note: 'This is for replies this device reads itself. The computer’s own voice, which speaks in voice mode, has no speed setting yet.',
+        // The computer's own voice has its own line, `replyVoice.speed` in `voice.yaml` (Settings, Voice, Voice mode, Computer's voice).
+        note: 'This is for replies this device reads itself. The computer’s own voice has its own line: Settings, Voice, Voice mode, Computer’s voice.',
         page: { tab: 'voice-reply' },
       }),
       settable('voice.voice', {
