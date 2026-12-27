@@ -49,6 +49,10 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   caption shown, the word marked, the cut). **A stop needs no answer from the machine:** the page silences its player in that call, a
   connection that is silent just then included, and never plays what still arrives. **When the stream drops,** what lay ready and was not heard is asked for again from
   the word after the last one heard: nothing twice, nothing left out. A line that failed never overtakes the sound before it.
+- **One line of counts at the end of a call** (`voice.stream.counts` in the daemon's log): how many holes inside a line and pauses between
+  lines, the longest hole, the first sound, the engine, seconds of work for a second of speech, the way the call arrived and the processors.
+  Numbers and fixed words only, never a word of the talk. **It sees the machine's side:** a sound that went down too late to be in time. A hole
+  that only the connection made, after the sound had left, is not in it.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
   commas. **The first piece of a line is cut short** (2026-12-25, owner: "the voice is VERY laggy"): a first piece of more than
   7 words ends at a comma, or just before a conjunction or a phrase ("in", "with", "and", "because"…), between 4 and 7 words and

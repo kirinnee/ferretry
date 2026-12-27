@@ -100,6 +100,15 @@ describe('sending ahead', () => {
     expect(r.ms()).toBe(6_000);
   });
 
+  test('the counts at the end of the call reckon with playing: sound sent ahead is no gap, a line that comes late is a pause', async () => {
+    const r = await rig();
+    await r.speak(0, SIX_SECONDS);
+    await r.run(8_000);
+    await r.speak(1, SIX_SECONDS);
+    await r.run(6_000);
+    expect(r.out.counts()).toMatchObject({ lines: 2, firstSoundMs: 0, gaps: 0, pauses: 1 });
+  });
+
   test('the two seconds are PLAYING time: speech made four times as fast (a quarter of the sound) is as far ahead', async () => {
     const r = await rig({ perChar: 400 });
     await r.speak(0, 'a'.repeat(240));
