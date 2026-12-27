@@ -112,8 +112,15 @@ export async function copyWorld(
   const kernel = {
     roots,
     spawn: restrictSpawn('git-accounts', programs, host, undefined, pins),
+    clock: {
+      after: (delay: number, fn: () => void) => {
+        const timer = setTimeout(fn, delay);
+        timer.unref();
+        return () => clearTimeout(timer);
+      },
+    },
     paths: { home: () => user },
-  } as unknown as Pick<KernelPorts, 'roots' | 'spawn' | 'paths'>;
+  } as unknown as Pick<KernelPorts, 'roots' | 'spawn' | 'paths' | 'clock'>;
   const real = kernelBrowser(kernel);
   const browser = {
     ...real,

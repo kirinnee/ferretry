@@ -18,7 +18,7 @@ import { minutes, seconds } from '@ferretry/std';
 import { GIT_COPY_WORDS } from '../../../contract/index.ts';
 import { isEmptyFolder, PART_PREFIX, PLACEMENT_NAMES } from './placement.ts';
 
-type Kernel = Pick<KernelPorts, 'roots' | 'spawn'>;
+type Kernel = Pick<KernelPorts, 'roots' | 'spawn' | 'clock'>;
 
 export interface CopyRun {
   readonly mode: 'straight-in' | 'own-folder';
@@ -195,7 +195,7 @@ export class CopyDisk {
     };
     const onAbort = (): void => {
       child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 10_000).unref();
+      this.kernel.clock.after(seconds(10), () => child.kill('SIGKILL'));
     };
     if (run.signal.aborted) onAbort();
     run.signal.addEventListener('abort', onAbort, { once: true });
