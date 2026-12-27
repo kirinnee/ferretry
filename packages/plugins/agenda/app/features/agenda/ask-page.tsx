@@ -18,6 +18,7 @@
  * by its RAISER (`ask-renderers.tsx`), in the place of the options.
  */
 
+import { INPUT_LIST_SUBJECT } from '@ferretry/core-asks/contract/v2';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -991,8 +992,13 @@ export function AskPage({
   const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
   const where = tabs.tabs.filter(isWhereTab);
   /** Every part once: words that stand in the title or in a part above are not drawn again (`saidOnce`). */
-  const title = plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
-  const askWords = owned ? undefined : need;
+  // A CLOSED secure entry says only what is true: it is closed. The list's fixed sentence ("A secure entry is waiting: open it to
+  // fill it in") and the two cards under it ask for something that can no longer be done; no ferret's own text is shown for it.
+  const closedEntry = subject.type === 'input' && subject.state !== 'open' && subject.title === INPUT_LIST_SUBJECT;
+  const title = closedEntry
+    ? 'Secure entry'
+    : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
+  const askWords = owned || closedEntry ? undefined : need;
   /**
    * Whether the item has a "What I need from you" card at all: every item that asks something does (its words, else its title); a notice asks nothing and a
    * topic only stands there. A CLOSED item keeps its question until "Your answer" says it (a later piece): without it nothing would say what was asked.
@@ -1005,7 +1011,13 @@ export function AskPage({
     title,
     readyRound !== undefined
       ? { ...roundWords(readyRound, askWords), asks }
-      : { about: cardHere ? undefined : shown?.why, need: askWords, where: where[0]?.body, background, asks },
+      : {
+          about: cardHere || closedEntry ? undefined : shown?.why,
+          need: askWords,
+          where: where[0]?.body,
+          background,
+          asks,
+        },
   );
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
   const given = tabs.tabs.filter(isLinksTab);

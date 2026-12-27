@@ -139,17 +139,25 @@ const click = async (element: Element | null): Promise<void> => {
 };
 const shown = (): string | null =>
   document.body.querySelector('[data-requests-modal-card]')?.getAttribute('data-requests-modal-card') ?? null;
+/** The quiet bar's Open: the window opens only when a person presses for it. */
+const openBar = async (): Promise<void> => {
+  await interact(() => (document.body.querySelector('[data-requests-bar-open]') as HTMLElement | null)?.click());
+  await settle();
+};
+const bar = (): Element | null => document.body.querySelector('[data-requests-bar]');
 const notNow = (): Element | null => document.body.querySelector('[aria-label="Not now"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
 
 // The slow reads and the waits for them run on a clock the test moves: no real time is spent.
 let clock: ManualClock;
 beforeEach(() => {
+  window.sessionStorage.clear();
   const date = Date.now;
   clock = installManualClock();
   Date.now = date; // the suite sets the system time itself (`setSystemTime`), which a card's freshness reads
 });
 afterEach(() => {
+  window.sessionStorage.clear();
   setSystemTime();
   clock.restore();
   tappedAsks.take('m');
@@ -181,6 +189,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('2 more waiting');
@@ -216,6 +225,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       await interact(() => clock.advance(10_000));
       expect(shown()).toBe('a'); // nothing was decided: it never leaves
       await click(document.body.querySelector('[data-fake-done]'));
@@ -238,6 +248,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       await click(document.body.querySelector('[data-fake-done]'));
       world.drop('a');
       await settle();
@@ -263,6 +274,7 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
+        await openBar();
         expect(shown()).toBe('a');
         await click(document.body.querySelector('[data-fake-done]'));
         await settle();
@@ -281,6 +293,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
       world.replace('a', card('a', { pending: false }));
       await settle();
@@ -290,15 +303,21 @@ describe('the Requests modal', () => {
     }
   });
 
-  it('comes up by itself when a card is raised while the app is open', async () => {
+  it('says so quietly when a card is raised while the app is open, and opens the window only for the person’s press', async () => {
     const world = rig([]);
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
       expect(shown()).toBeNull();
+      expect(bar()).toBeNull();
       await interact(() => world.raise(card('a')));
       await settle();
+      expect(dialogs()).toBe(0);
+      expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+      expect(bar()?.textContent).toContain('Card a');
+      await openBar();
       expect(shown()).toBe('a');
+      expect(bar()).toBeNull();
     } finally {
       await mounted.unmount();
     }
@@ -309,6 +328,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await interact(() => tappedAsks.want('m', 'A1'));
       await settle();
@@ -422,9 +442,11 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
-        expect(shown()).toBeNull();
+        expect(bar()).toBeNull();
         await interact(() => settleRequestComing('m', 'A1'));
         await settle();
+        expect(shown()).toBeNull();
+        await openBar();
         expect(shown()).toBe('a');
       } finally {
         await mounted.unmount();
@@ -439,9 +461,12 @@ describe('the Requests modal', () => {
         await settle();
         await interact(() => clock.advance(COMING_MS - 100));
         await settle();
-        expect(shown()).toBeNull();
+        expect(bar()).toBeNull();
         await interact(() => clock.advance(200));
         await settle();
+        // Nothing ever came: the ask is the bar's again, and the window opens for the person's press.
+        expect(shown()).toBeNull();
+        await openBar();
         expect(shown()).toBe('a');
       } finally {
         await mounted.unmount();
@@ -455,11 +480,14 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
-        // B (A2) is coming on this machine, so the window opens nothing by itself for A (A1) meanwhile; A1 drawn on
-        // ANOTHER machine holds nothing back here.
+        // B (A2) is coming on this machine, so no bar and no window for it meanwhile; A1 drawn on ANOTHER machine holds
+        // nothing back here: A waits in the bar.
         expect(shown()).toBeNull();
+        expect(bar()?.textContent).toContain('Card a');
         leave();
         await settle();
+        expect(bar()?.textContent).toContain('2 requests wait for you');
+        await openBar();
         expect(shown()).toBe('a');
       } finally {
         away();
@@ -499,6 +527,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
     } finally {
@@ -682,6 +711,7 @@ describe('the Requests modal', () => {
       let release: (() => void) | undefined;
       try {
         await settle();
+        await openBar();
         const up = shown();
         expect(up).not.toBeNull();
         const other = up === 'a' ? 'A2' : 'A1';
@@ -700,6 +730,7 @@ describe('the Requests modal', () => {
       let release: (() => void) | undefined;
       try {
         await settle();
+        await openBar();
         const up = shown();
         const others = ['a', 'b', 'c'].filter(key => key !== up);
         // The page draws one of the two that wait; the window keeps the one it shows.
@@ -734,6 +765,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
       expect(shown()).toBe('a');
@@ -760,6 +792,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       // The newest (b, fresh) is shown first: nothing is observed.
       expect(shown()).toBe('b');
       expect(observed).toEqual([]);
@@ -786,6 +819,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
@@ -809,6 +843,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await click(notNow());
       await settle();
@@ -816,7 +851,10 @@ describe('the Requests modal', () => {
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
       await interact(() => world.raise(code('d')));
       await settle();
-      expect(shown()).toBe('d');
+      // Raised later: the bar says so, and the window opens for the person's press only.
+      expect(shown()).toBeNull();
+      await openBar();
+      expect(shown()).toBe('c');
     } finally {
       await mounted.unmount();
     }
@@ -833,6 +871,165 @@ describe('the Requests modal', () => {
     release?.();
     await settle();
     expect(shown()).toBeNull();
+  });
+});
+
+describe('the quiet bar and what was put off', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+  afterEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it('stands once for three waiting requests, with one Open and one Put away, and opens no window', async () => {
+    const world = rig([card('a'), card('b'), card('c')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(document.body.querySelectorAll('[data-requests-bar]')).toHaveLength(1);
+      expect(bar()?.textContent).toContain('3 requests wait for you');
+      expect(bar()?.getAttribute('role')).toBe('status');
+      expect(dialogs()).toBe(0);
+      await openBar();
+      expect(dialogs()).toBe(1);
+      expect(bar()).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps a closed request closed after a reload, and a request raised later brings the bar back', async () => {
+    const world = rig([card('a')]);
+    let mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      await click(notNow());
+      await settle();
+      expect(shown()).toBeNull();
+      await mounted.unmount();
+      // A reload: the host is mounted again, and the window opens nothing by itself.
+      mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      await settle();
+      expect(dialogs()).toBe(0);
+      expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+      // Only ids are kept.
+      const kept = JSON.stringify(Object.fromEntries(Object.entries(window.sessionStorage)));
+      expect(kept).not.toContain('Card a');
+      // It is the person's press that opens it.
+      await openBar();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('puts the bar away for good in this tab, keeps the others, and forgets it when the request is settled', async () => {
+    const world = rig([card('a')]);
+    let mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await click(document.body.querySelector('[data-requests-bar-away]'));
+      await settle();
+      expect(bar()).toBeNull();
+      await mounted.unmount();
+      mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      await settle();
+      expect(bar()).toBeNull();
+      // A new request brings the bar back.
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(bar()?.textContent).toContain('Card b');
+      // The put-away one is settled: what was kept for it is forgotten.
+      await interact(() => world.drop('a'));
+      await settle();
+      expect(window.sessionStorage.getItem('fy.requests.closed.bar.m')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('opens exactly the request the line names, not an older one that was put away', async () => {
+    const world = rig([code('c')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await click(document.body.querySelector('[data-requests-bar-away]'));
+      await settle();
+      expect(bar()).toBeNull();
+      await interact(() => world.raise(card('b')));
+      await settle();
+      expect(bar()?.textContent).toContain('Card b');
+      await openBar();
+      expect(shown()).toBe('b');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('opens no window by itself when a request the person opened comes back from a page', async () => {
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      expect(shown()).toBe('a');
+      // A page begins to draw the same request: the window leaves it to the page.
+      const release = holdRequestOnScreen('m', 'A1');
+      await settle();
+      expect(dialogs()).toBe(0);
+      // The person leaves that page without answering: nobody pressed, so no window; the bar says it waits.
+      release();
+      await settle();
+      expect(dialogs()).toBe(0);
+      expect(bar()?.textContent).toContain('Card a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps what was put away for a kind that has not registered yet, until it has listed', async () => {
+    window.sessionStorage.setItem('fy.requests.closed.bar.m', JSON.stringify(['v']));
+    const early = rig([]);
+    const late = rig([card('v')]);
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="early" kind={early.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      // The early kind has listed and holds nothing: the late kind's id is not forgotten.
+      expect(window.sessionStorage.getItem('fy.requests.closed.bar.m')).toContain('v');
+      await mounted.render(
+        <>
+          <RequestsHost client={{} as never} daemon="m" />
+          <Registrar daemon="m" id="early" kind={early.kind} />
+          <Registrar daemon="m" id="late" kind={late.kind} />
+        </>,
+      );
+      await settle();
+      expect(bar()).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('opens no window on reading a request that waits on another page, after a page change', async () => {
+    const world = rig([card('a'), card('b')]);
+    const release = holdRequestOnScreen('m', 'A9');
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      release();
+      await settle();
+      expect(dialogs()).toBe(0);
+      expect(bar()?.textContent).toContain('2 requests wait for you');
+    } finally {
+      await mounted.unmount();
+    }
   });
 });
 
@@ -907,6 +1104,7 @@ describe('one modal at a time, app-wide', () => {
     );
     try {
       await settle();
+      await openBar();
       // Both lists resolved together: ONE dialog, and nothing in it is inert (each dialog used to mark the other inert).
       expect(dialogs()).toBe(1);
       expect(document.body.querySelectorAll('[data-requests-modal]')).toHaveLength(1);
@@ -914,6 +1112,11 @@ describe('one modal at a time, app-wide', () => {
       const firstShown = shown();
 
       await click(notNow());
+      await settle();
+      // The other machine's card waits in its own bar until the person presses for it (the last bar is that machine's).
+      await interact(() =>
+        [...document.body.querySelectorAll<HTMLElement>('[data-requests-bar-open]')].at(-1)?.click(),
+      );
       await settle();
       expect(dialogs()).toBe(1);
       expect(shown()).not.toBe(firstShown);
@@ -1058,6 +1261,7 @@ describe('a locked machine', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
       const note = document.body.querySelector('[data-requests-locked]')?.textContent ?? '';
       expect(note).toContain('locked');
@@ -1179,6 +1383,7 @@ describe('a kind that registers after the modal has mounted', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await interact(() => tappedAsks.want('m', 'A1'));
       await settle();
@@ -1199,6 +1404,7 @@ describe('a kind that registers after the modal has mounted', () => {
     const vault = await mount(<Registrar daemon="m" id="v" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
@@ -1207,8 +1413,9 @@ describe('a kind that registers after the modal has mounted', () => {
       await settle();
       await interact(() => world.raise(code('d')));
       await settle();
-      // The tap was given up: a card raised later comes up in the normal order.
-      expect(shown()).toBe('d');
+      // The tap was given up: a card raised later waits in the bar, and opens for the press.
+      await openBar();
+      expect(shown()).toBe('c');
     } finally {
       await vault.unmount();
       await host.unmount();
@@ -1226,6 +1433,7 @@ describe('a kind that registers after the modal has mounted', () => {
     const two = await mount(<Registrar daemon="m" id="stalled" kind={stalled.kind} />);
     try {
       await settle();
+      await openBar();
       await click(notNow());
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
@@ -1235,7 +1443,8 @@ describe('a kind that registers after the modal has mounted', () => {
       });
       await interact(() => ready.raise(code('d')));
       await settle();
-      expect(shown()).toBe('d');
+      await openBar();
+      expect(shown()).toBe('c');
     } finally {
       TAP_WAIT.ms = before;
       await two.unmount();
@@ -1259,6 +1468,7 @@ describe('each kind on its own', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
     } finally {
       await mounted.unmount();
@@ -1277,6 +1487,7 @@ describe('each kind on its own', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
       // Vault cannot be read now, and the sibling gains a card: the code is still the one in hand, nothing is dropped.
@@ -1342,6 +1553,7 @@ describe('the read model, kind by kind (round 2)', () => {
       // Every registered kind has listed and none had A99, yet the app cannot know the kinds are all registered.
       expect(shown()).toBeNull();
       await wait(150);
+      await openBar();
       expect(shown()).toBe('c');
     } finally {
       TAP_WAIT.boot = before;
@@ -1355,6 +1567,7 @@ describe('the read model, kind by kind (round 2)', () => {
     const vault = await mount(<Registrar daemon="m" id="vault" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
       expect(dialogs()).toBe(1);
       await vault.unmount();
@@ -1374,6 +1587,7 @@ describe('the read model, kind by kind (round 2)', () => {
     const one = await mount(<Registrar daemon="m" id="gone" kind={gone.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       loading.state.hang = true;
       const two = await mount(<Registrar daemon="m" id="loading" kind={loading.kind} />);
@@ -1406,7 +1620,10 @@ describe('the read model, kind by kind (round 2)', () => {
         await interact(() => busy.raise(card(String.fromCharCode(98 + i), { pending: false })));
         await wait(10);
         // The slow kind's answer shows while the busy kind is STILL announcing, not only after it goes quiet.
-        if (i === 12) expect(shown()).toBe('a');
+        if (i === 12) {
+          await openBar();
+          expect(shown()).toBe('a');
+        }
       }
       expect(shown()).toBe('a');
     } finally {
@@ -1432,6 +1649,7 @@ describe('the read model, kind by kind (round 2)', () => {
       expect(world.state.maxActive).toBe(1);
       // The read in flight, then ONE more for every change that came during it: the card raised last is shown.
       expect(world.state.lists).toBe(2);
+      await openBar();
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
