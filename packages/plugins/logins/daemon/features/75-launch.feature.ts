@@ -33,6 +33,14 @@ export default {
             return ambiguousLoginSentence(id);
           // The built-in agent spends what a provider plan can be made from, or says in one sentence why not.
           if (isFerretryKey(harness)) return ferretryLaunchRefusal(id, file);
+          // OpenCode on a login at another address than its preset's: asked first, before any other half of the login can answer for it.
+          if (
+            harness === 'opencode' &&
+            file !== undefined &&
+            file.store === 'environment' &&
+            opencodeAddressChanged(file)
+          )
+            return opencodeAddressSentence(file);
           const toolOnly =
             file !== undefined &&
             fileKind !== undefined &&
@@ -47,7 +55,6 @@ export default {
               : `Login ${id} cannot be spent by ${harness}`;
           }
           if (file === undefined) return 'Choose an API-key or endpoint login for OpenCode';
-          if (file.store === 'environment' && opencodeAddressChanged(file)) return opencodeAddressSentence(file);
           if (file.store === 'environment' && opencodeKeyMissing(file))
             return `Login ${id} gives OpenCode no provider key; add its OpenCode key in the login's environment`;
           return file.store === 'environment'
