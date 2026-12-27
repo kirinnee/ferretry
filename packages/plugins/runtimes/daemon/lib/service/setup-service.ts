@@ -993,9 +993,7 @@ export class FleetSetupService {
         ...(reused.length === 0 ? [] : [`Already signed in here, no new sign-in: ${reused.join(', ')}.`]),
         ...(busiest === undefined || busiest.runtimes.length === 0
           ? []
-          : [
-              `Sign in once for ${plural(busiest.runtimes.length, 'runtime')}: ${busiest.email ?? busiest.label ?? busiest.id}.`,
-            ]),
+          : [`Sign in once for ${plural(busiest.runtimes.length, 'runtime')}: ${busiest.label ?? busiest.id}.`]),
       ].join(' '),
       fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path], [], handed.digests),
     };

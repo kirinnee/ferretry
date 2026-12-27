@@ -146,6 +146,10 @@ export interface SessionMoveSubsystem {
     request: {
       readonly agent: string;
       readonly model?: string;
+      /** The thinking level to run on after the move (a model change in a chat names one). Never set by the route. */
+      readonly effort?: string;
+      /** A model or effort change in a chat, on the runtime the ferret is already on: relaunched with it, not refused as a Restart is. Never set by the route. */
+      readonly retune?: true;
       readonly allowContextDowngrade: boolean;
       readonly forceInflight: boolean;
       /** The validated source; checked under the same serial lock as manual moves. Never set by the route. */
