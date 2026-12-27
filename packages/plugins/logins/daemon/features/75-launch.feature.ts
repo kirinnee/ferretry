@@ -1,5 +1,5 @@
 import { err } from '@ferretry/std';
-import { LOGINS_CONFIG, opencodeKeyMissing } from '../../contract/index.ts';
+import { LOGINS_CONFIG, opencodeAddressChanged, opencodeAddressSentence, opencodeKeyMissing } from '../../contract/index.ts';
 import { environmentTemplates } from '../lib/profile-templates.ts';
 import { ferretryLaunchRefusal, isFerretryKey, planProvider, plannable } from '../lib/provider-plan/index.ts';
 import { ambiguousLoginSentence, credentialHarnessKeys, loginOwner, SPENDER_TOOLS } from '../lib/shared/halves.ts';
@@ -42,6 +42,7 @@ export default {
               : `Login ${id} cannot be spent by ${harness}`;
           }
           if (file === undefined) return 'Choose an API-key or endpoint login for OpenCode';
+          if (file.store === 'environment' && opencodeAddressChanged(file)) return opencodeAddressSentence(file);
           if (file.store === 'environment' && opencodeKeyMissing(file))
             return `Login ${id} gives OpenCode no provider key; add its OpenCode key in the login's environment`;
           return file.store === 'environment'

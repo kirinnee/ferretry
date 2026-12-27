@@ -167,11 +167,18 @@ opencode: # what OpenCode is given
   written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
 - **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
   the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did, plus — for a
-  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`) — that one
+  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`, `deepseek`,
+  `minimax`, `kimi`, `openrouter`, `mistral`) — that one
   key as the same whole `${secret:NAME}` reference the login already holds (`opencodeNativeEnv`). Nothing is mapped from a raw value,
   a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
   none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
   never disagree. To give a login its own key, add the `opencode:` half to it.
+  **Only while the login stands at its preset's own address.** OpenCode's half carries no address, it always talks to the maker's own, so
+  a login whose plain `ANTHROPIC_BASE_URL` (or Codex provider base) is another origin — another host, another port, another scheme, or an
+  address that cannot be read: a gateway, Kimi's China host, MiniMax's `minimaxi.com` — hands OpenCode **no** key, gets **no** `opencode:`
+  half from a preset, is not offered OpenCode, and a launch says "OpenCode uses ‹maker›'s own address, this login uses another one." The
+  whole origin is compared (`api.deepseek.com.example` is another host), one pure function (`standsAtPresetAddress`). A half somebody wrote
+  **by hand** stays: that is their choice.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.
@@ -237,11 +244,18 @@ opencode: # what OpenCode is given
   written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
 - **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
   the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did, plus — for a
-  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`) — that one
+  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`, `deepseek`,
+  `minimax`, `kimi`, `openrouter`, `mistral`) — that one
   key as the same whole `${secret:NAME}` reference the login already holds (`opencodeNativeEnv`). Nothing is mapped from a raw value,
   a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
   none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
   never disagree. To give a login its own key, add the `opencode:` half to it.
+  **Only while the login stands at its preset's own address.** OpenCode's half carries no address, it always talks to the maker's own, so
+  a login whose plain `ANTHROPIC_BASE_URL` (or Codex provider base) is another origin — another host, another port, another scheme, or an
+  address that cannot be read: a gateway, Kimi's China host, MiniMax's `minimaxi.com` — hands OpenCode **no** key, gets **no** `opencode:`
+  half from a preset, is not offered OpenCode, and a launch says "OpenCode uses ‹maker›'s own address, this login uses another one." The
+  whole origin is compared (`api.deepseek.com.example` is another host), one pure function (`standsAtPresetAddress`). A half somebody wrote
+  **by hand** stays: that is their choice.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.
