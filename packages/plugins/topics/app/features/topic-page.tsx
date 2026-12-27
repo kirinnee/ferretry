@@ -86,14 +86,16 @@ function TopicFrame({
 }) {
   const Box = onBack === undefined ? 'div' : 'main';
   return (
-    <Box className="fy-topic" data-state={state} data-topic={id}>
-      {onBack === undefined ? null : (
-        <Button onClick={onBack} type="button" variant="quiet">
-          Back
-        </Button>
-      )}
-      {children}
-    </Box>
+    <div className="fy-topic-box">
+      <Box className="fy-topic" data-state={state} data-topic={id}>
+        {onBack === undefined ? null : (
+          <Button onClick={onBack} type="button" variant="quiet">
+            Back
+          </Button>
+        )}
+        {children}
+      </Box>
+    </div>
   );
 }
 

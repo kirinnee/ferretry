@@ -115,3 +115,11 @@ export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';
 export { InTitleBar } from './in-title-bar.tsx';
+export {
+  SEGMENTS,
+  type SegmentId,
+  type SegmentSpec,
+  SegmentSign,
+  segmentById,
+  segmentOfPart,
+} from './segments.tsx';
