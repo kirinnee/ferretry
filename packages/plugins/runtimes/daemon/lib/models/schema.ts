@@ -65,7 +65,7 @@ export const catalogDefault = (half: CatalogHalf): CatalogModel =>
   half.models.find(model => model.default) as CatalogModel;
 
 /** Whether `fable` is pinned for a catalog: only one that is named and is not Claude's own. */
-export const fableIsPinned = (catalogId: string | undefined): boolean =>
+const fableIsPinned = (catalogId: string | undefined): boolean =>
   catalogId !== undefined && !CLAUDE_OWN_CATALOGS.has(catalogId);
 
 const fableEntry = (half: CatalogHalf): readonly (readonly [string, string])[] => {
