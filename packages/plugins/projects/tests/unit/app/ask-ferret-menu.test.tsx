@@ -12,7 +12,15 @@ const keeper = { keep: (id: string, words: string) => void kept.push([id, words]
 
 const menu = (navigated: string[], ferrets: Parameters<typeof AskFerretMenu>[0]['ferrets'], hook: unknown = keeper) => (
   <ShellContext.Provider
-    value={{ runtime: { appHook: () => hook, subscribe: () => () => undefined, version: () => 0 } } as never}
+    value={
+      {
+        runtime: {
+          appHook: () => (hook === null ? undefined : hook),
+          subscribe: () => () => undefined,
+          version: () => 0,
+        },
+      } as never
+    }
   >
     <AskFerretMenu
       daemon="workstation"
@@ -64,7 +72,7 @@ describe('Ask a ferret about this (the app’s own menu)', () => {
   });
 
   it('without Conversation no ferret row can be chosen and says why; "A new ferret" still can', async () => {
-    const view = await mount(menu([], [ferret('f-1', '/work/ferretry', { name: 'hayden' })], undefined));
+    const view = await mount(menu([], [ferret('f-1', '/work/ferretry', { name: 'hayden' })], null));
     await open(view);
     expect(rows(view)[0]).toBe(`hayden${NO_BOX_WORDS}`);
     expect(view.container.querySelector('[data-menu-key="f-1"]')?.hasAttribute('disabled')).toBe(true);
