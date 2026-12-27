@@ -1760,7 +1760,7 @@ export function AskPage({
             )}
             {readyRound === undefined ? null : (
               <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
-                <AgendaRoundRest daemon={daemon} id={id} round={readyRound} words={once} />
+                <AgendaRoundRest daemon={daemon} id={id} names={names} round={readyRound} words={once} />
               </ItemRound>
             )}
             {readyRound !== undefined || once.background === undefined ? null : (

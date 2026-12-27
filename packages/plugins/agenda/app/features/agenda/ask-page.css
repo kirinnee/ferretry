@@ -981,3 +981,27 @@
 .fy-ask-part__box > .fy-ask-need {
   margin-top: 12px;
 }
+
+/* "Said before, 3": one quiet line, closed; a press opens the earlier answers in place. */
+.fy-said-before {
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fy-said-before__toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  min-height: 24px;
+  font: inherit;
+  color: var(--muted, inherit);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.fy-said-before__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

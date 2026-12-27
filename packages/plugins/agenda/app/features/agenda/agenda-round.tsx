@@ -10,6 +10,7 @@ import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import type { FerretName } from '../../lib/ferret-names.ts';
 import { aheadOf } from '../../lib/read-ahead.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import type { PageWords } from '../../lib/ask-view.ts';
@@ -18,6 +19,7 @@ import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
+import { SaidBefore } from './said-before.tsx';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
@@ -163,6 +165,7 @@ export function AgendaRoundRest({
   round,
   words,
   allows = false,
+  names,
 }: {
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
@@ -172,6 +175,8 @@ export function AgendaRoundRest({
   readonly words: PageWords;
   /** A press under these parts ALLOWS something: none of them is folded (the page decides, `ask-page.tsx`). */
   readonly allows?: boolean;
+  /** Who the ferrets are, to say who answered a round said before. */
+  readonly names?: ReadonlyMap<string, FerretName>;
 }) {
   const { agenda } = round;
   const says = saysOf(round);
@@ -222,6 +227,7 @@ export function AgendaRoundRest({
           ))}
         </div>
       )}
+      {names === undefined ? null : <SaidBefore names={names} round={round} />}
     </div>
   );
 }
