@@ -4,9 +4,10 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
-import { interact, mount } from '@ferretry/app/testing';
+import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import { readFileSync } from 'node:fs';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { createWideTableMarks } from '../../../../app/hypermedia/use-wide-tables.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 /** A stylesheet of the plugin, without its comments. */
@@ -88,5 +89,106 @@ describe('a table in a message', () => {
         `.table-wrap:is([data-fy-more='${edge}'], [data-fy-more='both']) {\n  --fyhm-more-${edge}: 28px;`,
       );
     expect(theme).toMatch(/\.table-wrap\[data-fy-more\] \{\n {2}mask-image: linear-gradient\(/u);
+  });
+});
+
+describe('the marks of many tables in one frame', () => {
+  /** An observer that only remembers what it watches and lets the test deliver its call. */
+  const fakeObserver = () => {
+    const targets = new Set<Element>();
+    let deliver: ResizeObserverCallback = () => undefined;
+    class Fake {
+      constructor(callback: ResizeObserverCallback) {
+        deliver = callback;
+      }
+      observe(target: Element): void {
+        targets.add(target);
+      }
+      unobserve(target: Element): void {
+        targets.delete(target);
+      }
+      disconnect(): void {}
+    }
+    return {
+      Observer: Fake as unknown as typeof ResizeObserver,
+      targets,
+      deliver: () =>
+        deliver(
+          [...targets].map(target => ({ target }) as ResizeObserverEntry),
+          {} as ResizeObserver,
+        ),
+    };
+  };
+  /** A box that says what is read from it and what is written to it, in the order it happens. */
+  const recorded = (log: string[], room: number, table: number): HTMLElement => {
+    const box = document.createElement('div');
+    box.append(document.createElement('table'));
+    document.body.append(box);
+    for (const [name, value] of [
+      ['scrollLeft', 0],
+      ['clientWidth', room],
+      ['scrollWidth', table],
+    ] as const)
+      Object.defineProperty(box, name, {
+        configurable: true,
+        get: () => {
+          log.push('read');
+          return value;
+        },
+      });
+    const set = box.setAttribute.bind(box);
+    const remove = box.removeAttribute.bind(box);
+    box.setAttribute = (name: string, value: string): void => {
+      log.push('write');
+      set(name, value);
+    };
+    box.removeAttribute = (name: string): void => {
+      log.push('write');
+      remove(name);
+    };
+    return box;
+  };
+
+  it('measures nothing in the effect, then reads every box before it writes any mark, once for 30 messages', () => {
+    ensureDom();
+    const log: string[] = [];
+    const watched = fakeObserver();
+    const marks = createWideTableMarks(watched.Observer);
+    // 30 messages, each with a table box, each in its own effect; every other one is wider than its room.
+    const boxes = Array.from({ length: 30 }, (_, at) => recorded(log, 360, at % 2 === 0 ? 500 : 360));
+    for (const box of boxes) marks.watch([box]);
+    expect(log).toEqual([]);
+    expect(watched.targets.size).toBe(60);
+    watched.deliver();
+    const firstWrite = log.indexOf('write');
+    expect(firstWrite).toBeGreaterThan(0);
+    expect(log.lastIndexOf('read')).toBeLessThan(firstWrite);
+    expect(log.filter(entry => entry === 'write')).toHaveLength(15);
+    expect(boxes.map(box => box.dataset.fyMore)).toEqual(boxes.map((_, at) => (at % 2 === 0 ? 'end' : undefined)));
+    // Nothing moved since: the same call reads, and writes nothing.
+    log.length = 0;
+    watched.deliver();
+    expect(log.includes('write')).toBe(false);
+    expect(log.includes('read')).toBe(true);
+  });
+
+  it('settles the box that was scrolled and no other, and lets go of a box that leaves', () => {
+    ensureDom();
+    const log: string[] = [];
+    const watched = fakeObserver();
+    const marks = createWideTableMarks(watched.Observer);
+    const [first, second] = [recorded(log, 360, 500), recorded(log, 360, 500)] as [HTMLElement, HTMLElement];
+    const leave = marks.watch([first]);
+    marks.watch([second]);
+    log.length = 0;
+    first.dispatchEvent(new Event('scroll'));
+    expect(log).toEqual(['read', 'read', 'read', 'read', 'write']);
+    expect(first.dataset.fyMore).toBe('end');
+    expect(second.dataset.fyMore).toBeUndefined();
+    leave();
+    expect(watched.targets.size).toBe(2);
+    log.length = 0;
+    first.dispatchEvent(new Event('scroll'));
+    expect(log).toEqual([]);
   });
 });
