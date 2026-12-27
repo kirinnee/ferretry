@@ -136,7 +136,7 @@ export function InputCardHost({ client, value, agentName, onDone, onHold }: Inpu
   if (read.kind === 'gone')
     return (
       <p className="m-0 text-ui text-muted" data-input-gone="" role="status">
-        This request is no longer open.
+        This request is closed. There is nothing to fill in any more.
       </p>
     );
   if (read.kind === 'loading') return <Loading compact kind="page" label="Reading the request…" />;
