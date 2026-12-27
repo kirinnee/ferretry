@@ -91,10 +91,14 @@ describe('an item that asks needs its context', () => {
 
   test('never held against the owner, nor a part of the daemon that raises through the service', async () => {
     expect((await add(choice(), human)).status).toBe(200);
-    const own = await topics.createItem('asks', ItemCreateSchema.parse({ item: choice() }), {
-      requestId: 'ctx-service',
-      by: LEAD,
-    });
+    const own = await topics.createItem(
+      'asks',
+      ItemCreateSchema.parse({ item: choice(), newItem: { reason: 'fixture' } }),
+      {
+        requestId: 'ctx-service',
+        by: LEAD,
+      },
+    );
     expect(own.id).toMatch(/^A\d+$/u);
   });
 });
