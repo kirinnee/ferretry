@@ -36,6 +36,8 @@ interface World {
   readonly readFailsOnceStarted?: boolean;
   /** The data folder is asked about this many times without trouble, then the next question throws. */
   readonly homeAnswers?: number;
+  /** The download step breaks before it can even answer (it throws instead of saying no). */
+  readonly downloadBreaks?: boolean;
 }
 
 const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
@@ -84,6 +86,7 @@ function world(options: World) {
     audit: async () => {},
     nix: {
       download: async () => {
+        if (options.downloadBreaks === true) throw new Error('the download step broke');
         calls.push('download');
         return options.downloads === false ? undefined : { path: '/home/sam/.ferretry/nix/download/x', installer };
       },
@@ -108,7 +111,8 @@ function world(options: World) {
       },
       dataHome: async () => {
         asked.home += 1;
-        if (options.homeAnswers !== undefined && asked.home > options.homeAnswers) throw new Error('the kernel does not answer');
+        if (options.homeAnswers !== undefined && asked.home > options.homeAnswers)
+          throw new Error('the kernel does not answer');
         return options.home ?? '/home/sam/.ferretry';
       },
     },
@@ -649,6 +653,14 @@ describe('what a person is told when the press could not be finished', () => {
     ]);
   });
 
+  test('the Nix download step breaks before the press starts: Nix is left out with the installer sentence, tools never stay "waiting"', async () => {
+    const w = world({ downloadBreaks: true, root: () => ["echo '@@end'"] });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(job.state).toBe('finished');
+    expect(job.nix).toBeDefined();
+    expect(wordsOf(job).every(([, state]) => state === 'failed')).toBe(true);
+  });
+
   test('sudo said no and says nothing more: the tools say the system did not let the install start', async () => {
     const w = world({ root: () => ["echo '@@end'"] });
     const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
@@ -683,6 +695,8 @@ describe('what a person is told when the press could not be finished', () => {
     const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
     const tmux = job.tools.find(tool => tool.id === 'tmux');
     expect(tmux?.state).toBe('failed');
-    expect(tmux?.why).toBe('The install ran, but this program is still not on the computer. The line below is yours to run.');
+    expect(tmux?.why).toBe(
+      'The install ran, but this program is still not on the computer. The line below is yours to run.',
+    );
   });
 });
