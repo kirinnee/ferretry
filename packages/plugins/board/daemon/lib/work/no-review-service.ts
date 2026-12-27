@@ -24,6 +24,7 @@ import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
 import { builtFirstSteps } from './built-first.ts';
 import { needsRounds } from './needs-rounds.ts';
+import { lastStepBack } from './step-back.ts';
 import {
   type AskedWhy,
   NO_ROUNDS_REASON,
@@ -67,6 +68,10 @@ const newestOf = (change: RealChange): string => {
   return newest === undefined ? NO_COMMIT : shortSha(newest);
 };
 
+/** Whether the newest commit says all there is: work that is in no commit, or that nobody can read, may be other work than the owner took. */
+const sameWork = (change: RealChange): boolean =>
+  change.kind === 'read' && change.commits.length > 0 && change.uncommitted.length === 0;
+
 /** `no-review:<task>:v<plan version>:<reason>:<newest commit>`: one case, one item. */
 export const noReviewEntry = (task: Pick<Task, 'id' | 'work'>, why: AskedWhy, change: RealChange): string =>
   `${ofTask(task.id)}v${String(versionOf(task))}:${why}:${newestOf(change)}`;
@@ -96,10 +101,10 @@ export const asksAgainWords = (at: string): string =>
   at === NO_LOG ? 'a new version of the plan asks the owner again' : 'a new commit asks the owner again';
 
 /**
- * How an entry's item stands. `answered`: the owner left it open or dismissed it, so this case is settled. `again`: it ended without
+ * How an entry's item stands. `answered`: the owner left it open or dismissed it, so this case is settled. `accepted`: they took it without a review. `again`: it ended without
  * that (the board closed it, he asked back, or his yes did not move the task), so the case may be asked once more.
  */
-export type ItemState = 'none' | 'open' | 'answered' | 'again';
+export type ItemState = 'none' | 'open' | 'answered' | 'again' | 'accepted';
 
 /** An item that still waits; `close` takes it back, with the one sentence that says why. */
 export interface OpenItem {
@@ -262,11 +267,17 @@ export class NoReviewService {
     const other = await this.ports.otherwiseRefused(task);
     if (other !== undefined) throw other;
     const first = noReviewEntry(task, why, change);
+    const back = sameWork(change) ? lastStepBack(task) : undefined;
     let state: ItemState;
     try {
       let entry = first;
       state = await this.ports.items.state(entry);
-      for (let time = 1; state === 'again'; time += 1) {
+      for (let time = 1; ; time += 1) {
+        // They took this very work before (the same plan, the same newest commit), and the board was put right since: that yes still says what
+        // it said. Not for one of the four: a deed that went back is another one.
+        if (state === 'accepted' && why !== 'unseen' && back !== undefined)
+          return await this.acceptedBefore(task, why, entry, back.at);
+        if (state !== 'again' && state !== 'accepted') break;
         if (time >= MAX_AGAIN) throw new Error(`it was asked ${String(MAX_AGAIN)} times already`);
         entry = again(first, time);
         state = await this.ports.items.state(entry);
@@ -291,6 +302,16 @@ export class NoReviewService {
         'blocked-by',
         `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why as NoRoundsWhy]}), and the owner has answered that already: it stays at work. Ask nothing about it yourself; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
       );
+    return why;
+  }
+
+  /** The owner's own yes to the same work, counted again: the task ends as their act, and nobody is asked a second time. */
+  private async acceptedBefore(task: Task, why: AskedWhy, entry: string, since: string): Promise<AskedWhy> {
+    await this.ports.moveAsOwner(
+      task.id,
+      { stage: endOf(task), reason: 'the owner accepted the same work without a review before' },
+      `board.no-review.${entry}.${since}`,
+    );
     return why;
   }
 

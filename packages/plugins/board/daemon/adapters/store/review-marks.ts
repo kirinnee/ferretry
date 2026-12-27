@@ -1,7 +1,7 @@
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import type { ReviewMark, ReviewsFile } from '../../../contract/reviews-file.ts';
-import type { ReviewMarks } from '../../lib/work/review-marks.ts';
+import type { PassSince, ReviewMarks } from '../../lib/work/review-marks.ts';
 import type { ReviewStanding, WhyNoRounds } from '../../lib/work/review-gate.ts';
 import type { KernelLoopDecisions } from './loop-decisions.ts';
 
@@ -28,9 +28,9 @@ export class KernelReviewMarks implements ReviewMarks {
     readonly unseen?: (task: Task) => Promise<boolean>,
   ) {}
 
-  async standing(task: TaskId, stands?: number): Promise<ReviewStanding> {
+  async standing(task: TaskId, stands?: number, since?: PassSince): Promise<ReviewStanding> {
     const look = await this.look("a ferret's move to built is refused until they can");
-    return await look.standing(task, stands);
+    return await look.standing(task, stands, since);
   }
 
   /**
@@ -47,17 +47,26 @@ export class KernelReviewMarks implements ReviewMarks {
     const read = await this.state.read(this.file);
     if (!read.ok) this.diagnostics.warn(`the board review marks cannot be read; ${meanwhile}`);
     return {
-      standing: async (task, stands) => {
+      standing: async (task, stands, since) => {
         // An unreadable or absent decision is no "no loop": a review is asked for as before.
         if (typeof decided === 'function' && decided(task)?.loop === 'no') return { kind: 'no-loop' };
-        return read.ok ? await this.judge(task, read.value?.tasks[task], stands) : { kind: 'unreadable' };
+        return read.ok ? await this.judge(task, read.value?.tasks[task], stands, since) : { kind: 'unreadable' };
       },
     };
   }
 
-  private async judge(task: TaskId, row: ReviewMark | undefined, stands?: number): Promise<ReviewStanding> {
+  private async judge(
+    task: TaskId,
+    row: ReviewMark | undefined,
+    stands?: number,
+    since?: PassSince,
+  ): Promise<ReviewStanding> {
     // Asked whenever no round passed the spec version that STANDS (a pass for an older version is no pass).
-    if (row !== undefined && (stands === undefined || row.specVersion === stands))
+    if (
+      row !== undefined &&
+      (stands === undefined || row.specVersion === stands) &&
+      (since === undefined || since(row.at))
+    )
       return { kind: 'passed', specVersion: row.specVersion };
     const noRounds = await this.whyNoRounds?.(task).catch(() => undefined);
     return noRounds === undefined ? { kind: 'none' } : { kind: 'none', noRounds };
@@ -72,7 +81,11 @@ export class KernelReviewMarks implements ReviewMarks {
     const updated = await this.state.update(this.file, (held = EMPTY) => {
       const kept = Object.fromEntries(Object.entries(held.tasks).filter(([id]) => !gone.has(id)));
       const had = kept[task];
-      const next = had === undefined || had.specVersion < mark.specVersion ? mark : had;
+      const newer =
+        had === undefined ||
+        had.specVersion < mark.specVersion ||
+        (had.specVersion === mark.specVersion && had.sha !== mark.sha);
+      const next = newer ? mark : had;
       return { format: 1 as const, tasks: { ...kept, [task]: next } };
     });
     if (!updated.ok) {

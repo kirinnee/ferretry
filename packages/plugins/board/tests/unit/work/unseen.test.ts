@@ -134,8 +134,24 @@ describe('one of the four that nobody else has looked at', () => {
     should(await asked(task(), { kept: said('no', 'ferret') })).be.true();
     should(await asked(task(), { kept: said('no', 'ferret'), loops: true })).be.true();
     should(await asked(task(), { kept: 'unreadable' })).be.true();
-    // "Just do it": at work with no approved plan.
-    should(await asked(task({ spec: undefined }))).be.false();
+    // "Just do it": the move to work that quoted him. At work with no approved plan and no such move is no word of his.
+    const at = '2026-01-01T00:00:00.000Z';
+    const lead = { kind: 'ferret', ferret: 'lead', name: 'lead' };
+    const history = [
+      { seq: 1, at, actor: lead, type: 'created', laneId: 'new' },
+      {
+        seq: 2,
+        at,
+        actor: lead,
+        type: 'staged',
+        from: 'triage',
+        to: 'work',
+        reason: 'the owner said: "just do it"',
+        lane: 'doing',
+      },
+    ] as never;
+    should(await asked(task({ spec: undefined }, { history }))).be.false();
+    should(await asked(task({ spec: undefined }))).be.true();
   });
 
   it('should leave a task to its loop while loops run, and the harm of an emergency to be stopped first', async () => {

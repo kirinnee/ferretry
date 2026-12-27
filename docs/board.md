@@ -860,7 +860,7 @@ grant. This replaced the old `task-boards` access list. The code is `packages/da
 | `owner`         | the task's owner ferret                                           | the assignee's writes, plus re-plan                                                                                             |
 |                 |                                                                   | and, on an INTERNAL task, passing its gates                                                                                     |
 | `ancestor`      | a ferret above the task's OWNER in the `parent` chain of sessions | the same as the owner                                                                                                           |
-| `assignee-lead` | a ferret above the task's ASSIGNEE, but not above its owner       | drop and reassign the task, nothing else: never a gate, a close or a re-plan                                                    |
+| `assignee-lead` | a ferret above the task's ASSIGNEE, but not above its owner       | drop and reassign the task, and say where it really stands (`fy task stage`), nothing else: never a gate, a close or a re-plan  |
 | `assignee`      | the ferret doing it                                               | note, link, block, edit files, clarify                                                                                          |
 | `daemon`        | the daemon's own automation                                       | trigger moves, link cache, refile, note (a withheld alert on a public ancestor), relocate a removed lane's tasks (never closed) |
 | `reader`        | any other ferret                                                  | read; depend, but only from its own task                                                                                        |
@@ -1152,9 +1152,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
-- **The one way back to a plan.** A `make` task at work with the `quick` mark (it was tiny, or nobody triaged it), or begun on the owner’s "no plan", may go back to `spec`,
-  with a reason: `fy task stage <id> spec --reason "…"`. The mark goes, so from there it takes its spec, the yes and its rounds like every
-  other task. A task with an approved spec does not go back: that plan is superseded, with the owner's words.
+- **The board is wrong: say so.** A ferret puts a task where it really stands, forward or back, with one command and a reason (below).
 - **Triage** (`TriageRecordSchema`) gives a task with no block its first one: `kind`, stage `triage`, the record, and discovery's
   tracked assumption list started from triage's. It is written while the task stands at `triage` and refused past it (a change
   of mind is a new spec version), for a dropped task, a task in a closed lane, and a task that is not a feature (a bug, infra or
@@ -1199,7 +1197,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   table refuses, with the table's code in the sentence (`discovery-required`, `discovery-open`, `plans-required`, …), and these
   three by name: **`failed`** (written only by the scheduler when a deadline passes), **`superseded`** (a new spec version) and
   **`dropped`** (`fy task drop`, which keeps the reason). `parked` and `stalled` remember the stage they left (`work.resumeTo`),
-  and a task returns only there. Entering `built` records `milestones.builtAt`, `proven` records `provenAt`, and a make task is
+  and a task returns only there (a ferret says another stage by the correction below). Entering `built` records `milestones.builtAt`, `proven` records `provenAt`, and a make task is
   done only by `isDone`. A move into `work` or later is refused while a dependency of the task is not done (`blocked-by`): ONE
   rule (`daemon/lib/work/dependencies.ts`), asked inside the write of the task the write holds, shared by this move and the
   GitHub move. A tracked list that was never written starts from triage's assumptions, and a move never drops one; a stored
@@ -1211,6 +1209,28 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   request id is answered BEFORE any check that can change after the commit (standing, dependencies, children); a twin that
   commits between the probe and the checks is answered by probing again. A row whose answer holds no readable response is
   `unavailable`, never rebuilt from the task as it stands. Another body under the same id is refused.
+- **The board is wrong: say so** (the owner, 2026-12-26: "boards should be EASILY changed by ferrets"). `fy task stage <id> <stage> --reason "…"` by a FERRET
+  puts the task at any stage, forward or back (`daemon/lib/work/stage-correction.ts`). The strict table above stays for the Board's own moves, the owner's and the rounds'. Who may:
+  the `move` standings, and the lead of the ferret that holds it (the operation `correct`, for this command alone).
+  - **What is only written down.** A step left out, an open wait, an open question of its discovery, an open scoping or mitigation: the task moves, its story says "still open: …", and so does the
+    answer. Such a move starts nobody, and the wait itself stays: every start still asks it. The ordinary next step needs no reason, every other move does. The stage it has already is no error.
+  - **A jump goes the whole road.** `done` from `spec` is work, built, done: one move a stage, each with every check of its own. Refused half way, the task stands at the last true stage and the
+    refusal says which.
+  - **What stays a no**, from every stage, side stages too, because it would claim a yes of the owner's or say something false: work or later with no yes that counts; built with no review that
+    counts; proven with no proof check; done while its proof check has not passed, or while its own part is open; built or proven for a task that makes nothing; out of `superseded`; what the owner
+    dropped; a ferret's own drop beyond `spec` (the old yes does not come along); the owner's own ask that nobody triaged, past `spec`. The refusal names the nearest true stage with its command.
+  - **A yes that counts** (`daemon/lib/work/his-yes.ts`, the one question every road asks): an approved plan; the owner's "no plan", read from the move that quoted it; a tiny task; a mitigation that is
+    not hard to undo; a find-out that goes to `done`; a task a ferret made that nobody triaged, which begins as tiny. **For a deed** (an `act`, or a task about sign-in, money, deleting or going live)
+    **each of them serves once**: after it was built or done, going back means back to `spec`, the yes comes off, and the owner is asked anew. An older press or older words do not count a second time.
+  - **After a step back from built or done** (`daemon/lib/work/step-back.ts`) only what is younger counts: a review, a merge, a yes to a deed. `parked` and `stalled` count as the stage they left.
+    The card says "Moved back by <name>: why" until the task is built again, and each open task that waits on it hears it in its story.
+  - **Held for the owner stays held.** A step back of a task the rounds stopped is parked with the hold and goes on at that stage after the owner's answer; nothing goes forward before it.
+  - **The question about its plan goes with it.** Back before `spec` it is taken back (while the owner is just answering, nothing moves); at `spec` again it is asked again, never about a version
+    the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
+  - **A new triage after that makes a task bigger, never smaller**, once it had a plan or was at work: not its size, risk, tags or kind, and it does not become an emergency. Smaller is the owner's to say.
+  - **A tiny task parked at work** goes on, unless the owner wrote about one of the four since its triage: then it gets a plan first (`spec`).
+  - Declared gaps: a story longer than the board reads (60 moves) counts an old yes to a deed as used; words about one of the four that arrive while a tiny task is simply at work stop nothing yet; the
+    no-review and four-topics questions are still not raised while a wait is open.
 - **Discovery is recorded through the same call.** While a task stands in `discovery`, `fy task stage <id> discovery --clear
 --settle "<assumption>"` (or `--discovery-file`) settles assumptions by their exact text, adds ones it found and records how
   it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is

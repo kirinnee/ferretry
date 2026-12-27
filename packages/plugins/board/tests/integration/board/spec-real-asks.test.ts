@@ -485,6 +485,40 @@ describe('how the owner’s answer to a spec reads in the topic Log (review 4042
     expect(now).toMatchObject({ state: 'answered', closeReason: 'not-now', closedAt: recorded?.closedAt });
   });
 
+  test('a ferret puts the task back before its plan and at it again: the question goes, and one new one comes', async () => {
+    const { world, wiring, reply, drain, agendaOf } = await rigged([
+      { id: id(35), askedBy: 'person' },
+      { id: id(36), askedBy: 'person' },
+    ]);
+    const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+    const put = (at: TaskId, stage: 'triage' | 'spec'): void => {
+      const task = world.store.cards.get(at)!;
+      world.store.cards.set(at, { ...task, work: { ...task.work, stage } });
+    };
+    const open = async (entry: string) =>
+      (await boardView().find({ keyPrefix: `board.${entry}`, state: ['open'] })).rows.length;
+    await wiring.service.write(id(35), { markdown: spec() }, OWNER);
+    // At its plan already, with its question open: nothing to do.
+    expect(await wiring.service.arrived(id(35), LEAD)).toBeUndefined();
+
+    const askAgain = await wiring.service.leaving(world.store.cards.get(id(35))!, LEAD);
+    expect(await open('spec:F35:')).toBe(0);
+    put(id(35), 'triage');
+    put(id(35), 'spec');
+    expect(await wiring.service.arrived(id(35), LEAD)).toContain('The owner is asked about its plan');
+    expect(await open('spec:F35:')).toBe(1);
+    // A move that was not written puts its question back; here it is there already.
+    await askAgain();
+    expect(await open('spec:F35:')).toBe(1);
+
+    // Changes asked: this version is not asked about again.
+    await wiring.service.write(id(36), { markdown: spec() }, OWNER);
+    await reply(await agendaOf('board.spec:F36:v1'), 'change', 'make it smaller');
+    await drain();
+    expect(await wiring.service.arrived(id(36), LEAD)).toContain('write the next version');
+    expect(await open('spec:F36:')).toBe(0);
+  });
+
   test('the board hearing the same answer again changes nothing: the first outcome stands', async () => {
     const { made, wiring, drain, reply, agendaOf } = await rigged([{ id: id(34), askedBy: 'person' }]);
     await wiring.service.write(id(34), { markdown: spec() }, OWNER);

@@ -37,7 +37,9 @@ import {
   type WorkStageRequest,
   type WorkTriageRequest,
   formatTaskRef,
+  isTerminalStage,
   kindOfUntil,
+  MAX_TASK_NOTE_LENGTH,
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { BoardCaller, BoardStanding } from '../board/authority.ts';
@@ -53,13 +55,13 @@ import { isBornTitle } from '../board/task-title.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
 import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
-import { waitingOn } from './dependencies.ts';
+import { type Waiting, waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
 import { endOf } from './no-review-service.ts';
-import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
+import { isQuick, isUntriaged, quickRecord, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
-import { claimedGo, startedOnHisWord } from './owner-go.ts';
+import { claimedGo } from './owner-go.ts';
 import { builtByMerge } from './github-moves.ts';
 import {
   type LoopDecisions,
@@ -74,7 +76,9 @@ import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
-import { planBeforeOwner } from './spec-rules.ts';
+import { freeSpecDecision, planBeforeOwner } from './spec-rules.ts';
+import { type Correction, correctedWork, roadTo } from './stage-correction.ts';
+import { isFinished, isPhase, rank, standsAt } from './step-back.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -126,6 +130,9 @@ export type WorkPorts = Pick<
   readonly rounds?: RoundRuns;
   /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
   readonly loops?: LoopDecisions;
+  /** Says a line in the history of a task that waited on one that went back: by the board, as a note. Absent: nobody says it. */
+  readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
+  readonly warn?: (message: string) => void;
   /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
   readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** What the owner wrote beside a "Build it" that may be about this task (`besideWarning`), from `since` on. Absent: nobody looks. A read that fails throws. */
@@ -169,6 +176,34 @@ const equivalentWait = (dependency: BoardDependency): boolean =>
 const heldWait = (task: Task, on: TaskId): BoardDependency | undefined =>
   task.dependsOn.find(dependency => dependency.task.id === on && dependency.freedAt === undefined);
 
+/** The plan's own question to the owner, when a ferret says where the task really stands (`SpecService`). */
+export interface PlanQuestion {
+  /** Before the task leaves its plan: the question is taken back, so no yes goes to a task that stands elsewhere. Throws while the owner is just answering. The answer puts it back, for a move that was not written. */
+  leaving(task: Task, caller: BoardCaller): Promise<() => Promise<void>>;
+  /** The task came back to its plan: the owner is asked again when nobody answered, or the yes was used. What the ferret does now, if it has to do something. */
+  arrived(id: TaskId, caller: BoardCaller): Promise<string | undefined>;
+}
+
+/** The request id of one stage on the way to the one that was asked for. */
+const hop = (requestId: string | undefined, stage: string): string | undefined =>
+  requestId === undefined ? undefined : `${requestId}.${stage}`;
+
+/** The task with the record of a quick start, when nobody triaged it. */
+const quickly = (task: Task): Task =>
+  task.work.triage !== undefined
+    ? task
+    : {
+        ...task,
+        work: {
+          ...task.work,
+          triage: quickRecord(task.work.kind),
+          discovery: task.work.discovery ?? { outcome: null, assumptions: [] },
+        },
+      };
+
+/** What is still open after a ferret said where a task stands, as its story says it. */
+const openNote = (notes: readonly string[]): string => `still open: ${notes.join('; ')}`.slice(0, MAX_TASK_NOTE_LENGTH);
+
 export class WorkService {
   constructor(
     private readonly ports: WorkPorts,
@@ -187,6 +222,8 @@ export class WorkService {
       caller: BoardCaller,
       write: () => Promise<void>,
     ) => Promise<{ readonly notAsked?: 'write-again' | 'needs-check' }>,
+    /** The owner's open question about the plan, when a ferret moves the task out of its plan or back to it. Absent: nobody is asked anything. */
+    private readonly plans?: PlanQuestion,
   ) {}
 
   /**
@@ -234,7 +271,7 @@ export class WorkService {
         if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
-      return triageChildOf(task, (await this.judgedTriage(task, record)).route);
+      return triageChildOf(task, (await this.judgedTriage(task, record, caller)).route);
     });
     if ('twin' in planned) return planned.twin;
     // Loop or no loop is decided BEFORE the task is written, so a task that reaches work is never seen without it.
@@ -253,7 +290,7 @@ export class WorkService {
           const held = this.requireCard(current, id);
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
           await this.requireMayMove(caller, held);
-          const decided = await this.triagedOf(held, record);
+          const decided = await this.triagedOf(held, record, caller);
           if (!decided.ok) throw refusal(decided.error);
           // A title somebody set stays, whoever triages: judged here, on the row this write holds.
           const named =
@@ -357,18 +394,40 @@ export class WorkService {
     }
   }
 
+  /** The owner's own ask that nobody triaged is not a ferret's to begin: the triage says out loud how big it is. */
+  private async requireNotHisUntriaged(task: Task): Promise<void> {
+    const asNew: Task = { ...task, work: { ...task.work, stage: 'triage' } };
+    const held = holdSentence(
+      asNew,
+      [asNew, ...(await this.chainOf(task)).slice(1)],
+      this.ports.loops?.asked() === true,
+    );
+    if (held !== undefined) throw new BoardError('invalid', held);
+  }
+
   /**
    * A tiny task that did not go to work at its triage goes there now, with no plan and no yes: what the owner wrote beside "Build it" SINCE
    * that triage was never looked at, so it is looked at here, with the same sentence. Older words were judged with the triage.
    */
   private async requireStillTiny(task: Task): Promise<void> {
-    const { triage, spec, stage } = task.work;
-    // Only from triage: a task parked or stalled began already, and the triage this asks for is written at triage alone.
-    if (triage?.size !== 'tiny' || spec !== undefined || stage !== 'triage') return;
+    const { spec } = task.work;
+    const triage = task.work.triage ?? quickRecord(task.work.kind);
+    if (triage.size !== 'tiny' || spec !== undefined) return;
+    // At its plan it is no quick task any more: the yes to that plan is what it waits for.
+    if (task.work.stage === 'spec' && triage.quick !== true) return;
     const read = await this.withBesideOf(task, triage, task.history.findLast(event => event.type === 'triaged')?.at);
-    if (neverTinyBeside(read.beside ?? '') === undefined) return;
+    const beside = neverTinyBeside(read.beside ?? '');
+    // Nobody looked at a task nobody triaged: there its own words are judged too.
+    if (beside === undefined && task.work.triage !== undefined) return;
     const never = neverTinyRefusal(read, triage, this.ports.loops?.asked() === true);
-    if (never !== undefined) throw new BoardError('invalid', never);
+    if (never === undefined) return;
+    // It began already (parked, stalled, built), and a triage is written at triage alone: what it needs now is its plan.
+    if (beside !== undefined && task.work.stage !== 'triage')
+      throw new BoardError(
+        'invalid',
+        `the owner wrote about ${beside.what} ("${beside.words}") beside "Build it" since ${formatTaskRef(task)} was called tiny, so it gets a plan first: fy task stage ${task.id} spec --reason "…"`,
+      );
+    throw new BoardError('invalid', never);
   }
 
   /**
@@ -548,73 +607,188 @@ export class WorkService {
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkMoveResponse> {
-    let replayed = false;
-    const stamp =
-      requestId === undefined
-        ? undefined
-        : writeStamp(caller, requestId, { id, stage: request }, () => (replayed = true));
+    if (caller.kind === 'ferret') return await this.corrected(id, request, caller, requestId);
+    // A tiny task is over in one word: it is built first and then done, each move with every check of its own.
+    const standing = await this.ports.store.get(id);
+    if (
+      request.stage === 'done' &&
+      standing !== undefined &&
+      isQuick(standing) &&
+      standing.work.stage === 'work' &&
+      standing.work.kind === 'make' &&
+      (await this.answerOf(this.stampOf(id, request, caller, requestId))) === undefined
+    )
+      await this.moveOnce(id, { ...request, stage: 'built' }, caller, hop(requestId, 'built'));
+    return await this.moveOnce(id, request, caller, requestId);
+  }
+
+  /**
+   * A FERRET SAYS WHERE THE TASK REALLY STANDS, forward or back (`stage-correction.ts`). A jump goes the whole road, one move a stage, each
+   * with every check of its own: so nothing is built that was not at work, whatever it came from. A stage it does not reach leaves it at the last
+   * true one, and the refusal says where.
+   */
+  private async corrected(
+    id: TaskId,
+    request: WorkStageRequest,
+    caller: BoardCaller,
+    requestId: string | undefined,
+  ): Promise<WorkMoveResponse> {
+    const stamp = this.stampOf(id, request, caller, requestId);
     const seen = await this.answerOf(stamp);
     if (seen !== undefined) return this.repeated(seen.answer);
     const checked = await this.orTwin(stamp, async () => {
-      await this.requireMayMove(caller, await this.requireTask(id));
+      await this.requireMayMove(caller, await this.requireTask(id), 'correct');
     });
     if ('twin' in checked) return checked.twin;
-    // A tiny task is over in one word: it is built first and then done, each move with every check of its own.
-    const standing = await this.requireTask(id);
-    if (
-      request.stage === 'done' &&
-      isQuick(standing) &&
-      standing.work.stage === 'work' &&
-      standing.work.kind === 'make'
-    )
-      await this.move(
-        id,
-        { ...request, stage: 'built' },
-        caller,
-        requestId === undefined ? undefined : `${requestId}.built`,
+    const task = await this.requireTask(id);
+    if (request.stage === task.work.stage && request.discovery === undefined)
+      return await this.responseOf(task, [], {
+        made: [],
+        next: `${formatTaskRef(task)} is at ${request.stage} already: nothing was changed.`,
+      });
+    const road = roadTo(task, request.stage);
+    if (road.length > 1 && !isQuick(task) && (request.reason ?? '').trim() === '')
+      throw new BoardError(
+        'invalid',
+        `say why &${id} is at ${request.stage} and not at ${task.work.stage}: fy task stage ${id} ${request.stage} --reason "…"`,
       );
+    let reached: string | undefined;
+    const { discovery, ...plain } = request;
+    try {
+      for (const stage of road.slice(0, -1)) {
+        await this.moveOnce(
+          id,
+          reached === undefined ? { ...request, stage } : { ...plain, stage },
+          caller,
+          hop(requestId, stage),
+        );
+        reached = stage;
+      }
+      return await this.moveOnce(id, reached === undefined ? request : plain, caller, requestId);
+    } catch (error) {
+      if (reached === undefined || !(error instanceof BoardError)) throw error;
+      throw new BoardError(error.code, `${error.message}. &${id} is at ${reached} now`);
+    }
+  }
+
+  /** The stamp of one stage request; `onReplay`: told when the store finds that it was written before. */
+  private stampOf(
+    id: TaskId,
+    request: WorkStageRequest,
+    caller: BoardCaller,
+    requestId: string | undefined,
+    onReplay: () => void = () => undefined,
+  ): WriteStamp | undefined {
+    return requestId === undefined ? undefined : writeStamp(caller, requestId, { id, stage: request }, onReplay);
+  }
+
+  /** Its own parts that are not done: what its discovery fanned out into, and the tasks under it that it waits on. */
+  private async partsOf(task: Task, waiting: readonly Waiting[], holds: Holds): Promise<readonly Waiting[]> {
+    const local = waiting.filter(each => each.ref.machineId === undefined || each.ref.machineId === task.machineId);
+    const found = local.length === 0 ? [] : await this.ports.store.many(local.map(each => each.ref.id));
+    const ids = new Set([
+      ...holds.fanned.map(ref => ref.id),
+      ...found.filter(each => each.parent?.id === task.id).map(each => each.id),
+    ]);
+    return [...ids].map(each => ({ ref: { id: each } }));
+  }
+
+  /** What a ferret's correction gives the task: the rules with what the store says about it, on the row the write holds. */
+  private async correction(held: Task, request: WorkStageRequest, now: string, leave: boolean) {
+    const waiting = await waitingOn(held, this.ports);
+    const holds = await this.holdsOn(held);
+    const review =
+      request.stage === 'built' || (request.stage === 'done' && held.work.stage === 'work')
+        ? await reviewStandingOf(held, this.ports.reviews)
+        : undefined;
+    const parts = request.stage === 'done' ? await this.partsOf(held, waiting, holds) : [];
+    const decided = correctedWork(held, request, now, { waiting, holds, parts, review, leave });
+    if (!decided.ok) throw refusal(decided.error);
+    if (review !== undefined) await this.requireNothingHolds(held);
+    return decided.value;
+  }
+
+  private async moveOnce(
+    id: TaskId,
+    request: WorkStageRequest,
+    caller: BoardCaller,
+    requestId?: string,
+  ): Promise<WorkMoveResponse> {
+    const ferret = caller.kind === 'ferret';
+    let replayed = false;
+    const stamp = this.stampOf(id, request, caller, requestId, () => (replayed = true));
+    const seen = await this.answerOf(stamp);
+    if (seen !== undefined) return this.repeated(seen.answer);
+    const checked = await this.orTwin(stamp, async () => {
+      await this.requireMayMove(caller, await this.requireTask(id), ferret ? 'correct' : 'move');
+    });
+    if ('twin' in checked) return checked.twin;
+    const standing = await this.requireTask(id);
     const onHisWord = await this.beforeMove?.(id, request, caller);
-    if (caller.kind === 'ferret' && request.stage === 'work' && onHisWord === undefined)
-      await this.requireStillTiny(standing);
+    // The owner had taken this very work already, so it is there as their act: nothing is left to move.
+    const moved = ferret && standing.work.stage !== request.stage ? await this.ports.store.get(id) : undefined;
+    if (moved?.work.stage === request.stage)
+      return await this.responseOf(moved, [], {
+        made: [],
+        next: `The owner accepted the same work before, so ${formatTaskRef(moved)} is ${request.stage} on that yes.`,
+      });
+    if (ferret && request.stage === 'work' && standing.work.triage === undefined)
+      await this.requireNotHisUntriaged(standing);
+    if (ferret && request.stage === 'work' && onHisWord === undefined) await this.requireStillTiny(standing);
+    // Back before its plan, the owner is not asked about that plan any more.
+    const askAgain =
+      ferret && standing.work.stage === 'spec' && isPhase(request.stage) && rank(request.stage) < rank('spec')
+        ? await this.plans?.leaving(standing, caller)
+        : undefined;
     let queued = false;
+    let undone: Task | undefined;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
         id,
         async current => {
-          const held = this.requireCard(current, id);
+          const stored0 = this.requireCard(current, id);
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
-          await this.requireMayMove(caller, held);
+          await this.requireMayMove(caller, stored0, ferret ? 'correct' : 'move');
+          // A task a ferret made and nobody triaged begins as a quick start does: the smallest record that is true.
+          const held = ferret && request.stage === 'work' && stored0.dropped === null ? quickly(stored0) : stored0;
           const now = this.ports.clock.now();
-          // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
-          const waiting = await waitingOn(held, this.ports);
           const fannedInto = await this.fannedInto(held, request);
-          // Only a FERRET's move to built waits for a passed round: the owner and the daemon are not asked.
-          const review =
-            caller.kind === 'ferret' &&
-            (request.stage === 'built' || (request.stage === 'done' && held.work.stage === 'work'))
-              ? await reviewStandingOf(held, this.ports.reviews)
-              : undefined;
-          const holds = await this.holdsOn(held);
-          const decided =
-            onHisWord !== undefined && claimedGo(held, request.stage, request.reason) !== undefined
-              ? startedOnHisWord(held, request.reason, now, waiting, holds)
-              : stagedWork(held, request, now, waiting, holds, caller.kind === 'owner', review);
-          if (!decided.ok) throw refusal(decided.error);
-          if (review !== undefined) await this.requireNothingHolds(held);
-          const { work, from, to, reason } = decided.value;
+          const leave = onHisWord !== undefined && claimedGo(held, request.stage, request.reason) !== undefined;
+          let decided: Omit<Correction, 'notes'> & { readonly notes?: readonly string[] };
+          if (ferret && !(request.stage === held.work.stage && request.discovery !== undefined))
+            decided = await this.correction(held, request, now, leave);
+          else {
+            // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
+            const waiting = await waitingOn(held, this.ports);
+            const strict = stagedWork(held, request, now, waiting, await this.holdsOn(held), caller.kind === 'owner');
+            if (!strict.ok) throw refusal(strict.error);
+            decided = strict.value;
+          }
+          const { work, from, to, reason, notes = [] } = decided;
           const lane = workLaneOfTask({ work, assignee: held.assignee });
           const actor = await this.ports.actorOf(caller);
+          const left = ferret && standsAt(held) === 'spec' && isPhase(to) && to !== 'spec';
           let written: Task = withEvent(
-            { ...held, work, laneId: lane },
+            {
+              ...(left ? freeSpecDecision(held, now) : held),
+              work,
+              laneId: lane,
+              ...(held.dropped !== null && to !== 'dropped' ? { dropped: null } : {}),
+            },
             { type: 'staged', from, to, reason, lane },
             { now, actor },
           );
+          if (notes.length > 0) written = withEvent(written, { type: 'note', text: openNote(notes) }, { now, actor });
           // The task fanned out waits on each of them in this same write: it is not finished while one is not.
           for (const child of fannedInto) written = this.waitingOn(written, child.id, now, actor);
           const stored = this.ports.valid(written);
           queued = queueMoved(held, stored);
-          const response = await this.responseOf(stored, [], { made: [] });
+          undone = ferret && isPhase(to) && isFinished(standsAt(held)) && !isFinished(to) ? held : undefined;
+          const response = await this.responseOf(stored, [], {
+            made: [],
+            ...(notes.length === 0 ? {} : { next: `Still open: ${notes.join('; ')}.` }),
+          });
           return { task: stored, result: { task: stored, response }, answer: { response } };
         },
         stamp,
@@ -629,12 +803,41 @@ export class WorkService {
     // batch holds from its first cache write to its settle, and settles first when a write there left the queue owed: it can
     // never be admitted on waits the queue has not stored yet.
     const admitting = NEEDS_UNBLOCKED.includes(request.stage);
-    const next = await admitted(this.ports, this.host, fanning || admitting, write);
+    const next = await admitted(this.ports, this.host, fanning || admitting, write).catch(async (error: unknown) => {
+      await askAgain?.();
+      throw error;
+    });
     if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await onHisWord?.(next.task);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
-    return next.response;
+    if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
+    const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
+    if (asked === undefined) return next.response;
+    return { ...next.response, next: [next.response.next, asked].filter(Boolean).join(' ') };
+  }
+
+  /** A task that was built or done went back: one line in the story of each open task that waited on it. The move stands whatever fails here. */
+  private async tellWaiting(task: Task, reason: string | undefined): Promise<void> {
+    try {
+      const machineId = this.requireMachine();
+      const index = new BoardIndex(await this.ports.store.neighbourhood(task.id), machineId);
+      const key = `board.step-back.${task.id}.${String(task.history.at(-1)?.seq ?? 0)}`;
+      for (const dependent of index.dependents(task.id))
+        if (dependent.dropped === null && !isTerminalStage(dependent.work.stage))
+          await this.ports.note?.(
+            dependent.id,
+            `${formatTaskRef(task)}, which this one waited on, went back to ${task.work.stage}: ${reason ?? 'no reason was given'}`.slice(
+              0,
+              MAX_TASK_NOTE_LENGTH,
+            ),
+            `${key}.${dependent.id}`,
+          );
+    } catch (error) {
+      this.ports.warn?.(
+        `the tasks that waited on ${formatTaskRef(task)} do not say that it went back: ${String(error)}`,
+      );
+    }
   }
 
   /**
@@ -716,7 +919,8 @@ export class WorkService {
           } else {
             const waiting = await waitingOn(held, this.ports);
             const decided = stagedWork(
-              held,
+              // The rounds stopped it at work: that is where more rounds go on, also when a ferret put it further back meanwhile.
+              { ...held, work: { ...held.work, resumeTo: 'work' } },
               { stage: request.choice === 'more-rounds' ? 'work' : 'parked', reason },
               now,
               waiting,
@@ -841,8 +1045,8 @@ export class WorkService {
   }
 
   /** The record as the stage rules judge it. */
-  private async triagedOf(task: Task, record: TriageRecord) {
-    return triagedWork(task, record, await this.triageFacts(task));
+  private async triagedOf(task: Task, record: TriageRecord, caller: BoardCaller) {
+    return triagedWork(task, record, { ...(await this.triageFacts(task)), byOwner: caller.kind === 'owner' });
   }
 
   /** `task` and every task above it from the store, the top task last. */
@@ -904,14 +1108,14 @@ export class WorkService {
   }
 
   /** The caller may move this task: the board's own `move` standings, so a triage and a stage move never widen them. */
-  private async requireMayMove(caller: BoardCaller, task: Task): Promise<void> {
+  private async requireMayMove(caller: BoardCaller, task: Task, operation: 'move' | 'correct' = 'move'): Promise<void> {
     const standing = await this.host.standing(caller, task);
-    requireStanding('move', standing, task);
+    requireStanding(operation, standing, task);
   }
 
   /** Whether the record is acceptable for the task as it stands, before the write reserves anything for its route. */
-  private async judgedTriage(task: Task, record: TriageRecord) {
-    const decided = await this.triagedOf(task, record);
+  private async judgedTriage(task: Task, record: TriageRecord, caller: BoardCaller) {
+    const decided = await this.triagedOf(task, record, caller);
     if (!decided.ok) throw refusal(decided.error);
     return decided.value;
   }
