@@ -1,0 +1,110 @@
+name: Nix first, one try
+on:
+  push:
+    branches: [nixreal/nix-press]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm, ubuntu-24.04]
+        case: [good, nocache]
+    name: Case ${{ matrix.case }} on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      W: 920e6ad2c7849488eb5252c93cb70b202fa1b7d3
+      CASE: ${{ matrix.case }}
+      SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
+    steps:
+      - name: A user service manager, the relay off
+        run: |
+          uname -m
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          systemctl --user show-environment | grep FY_RELAY
+      - name: The files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52034162211 -R kirinnee/ferretry -n "files-$W" -D /tmp/w
+          cat /tmp/w/preview.txt
+          gh run download 52024181449 -R kirinnee/ferretry -n rolling-preview -D /tmp/o; chmod -R a+rX /tmp/o /tmp/w; ln -sfn /tmp/o /tmp/now
+      - name: A stand-in for the download page, only on this throwaway computer
+        run: |
+          mkdir -p /tmp/ca && cd /tmp/ca
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -subj '/CN=walk test CA' 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj '/CN=github.com' 2>/dev/null
+          printf 'subjectAltName=DNS:github.com' >ext.txt
+          openssl x509 -req -in s.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext.txt -out s.crt 2>/dev/null
+          sudo cp ca.crt /usr/local/share/ca-certificates/walk.crt && sudo update-ca-certificates 2>&1 | tail -1
+          cat >srv.mjs <<'JS'
+          import { createServer } from 'node:https';
+          import { createReadStream, existsSync, readFileSync, statSync, appendFileSync } from 'node:fs';
+          const base = '/kirinnee/ferretry/releases/download/v5-preview/';
+          createServer({ key: readFileSync('/tmp/ca/s.key'), cert: readFileSync('/tmp/ca/s.crt') }, (q, r) => {
+            const path = new URL(q.url, 'https://github.com').pathname, name = path.slice(base.length), file = '/tmp/now/' + name;
+            const ok = path.startsWith(base) && /^[A-Za-z0-9_.-]+$/.test(name) && existsSync(file);
+            appendFileSync('/tmp/ca/seen.txt', q.method + ' ' + path + ' ' + (ok ? 200 : 404) + '\n');
+            if (!ok) { r.writeHead(404); r.end(); return; }
+            r.writeHead(200, { 'content-length': statSync(file).size }); createReadStream(file).pipe(r);
+          }).listen(443, '127.0.0.1');
+          JS
+          sudo nohup "$(command -v node)" srv.mjs >/tmp/ca/log.txt 2>&1 &
+          for i in $(seq 1 30); do curl -sk --max-time 2 https://127.0.0.1/ >/dev/null && break; sleep 1; done
+          echo '127.0.0.1 github.com' | sudo tee -a /etc/hosts
+          curl -fsS https://github.com/kirinnee/ferretry/releases/download/v5-preview/preview.txt
+          systemctl --user set-environment NODE_EXTRA_CA_CERTS=/tmp/ca/ca.crt
+      - name: The press
+        run: |
+          set +e
+          sudo apt-get remove -y -qq tmux git gh xvfb x11vnc >/dev/null 2>&1; command -v jq || { sudo apt-get update -qq; sudo apt-get install -y -qq jq; } >/dev/null 2>&1; sudo mkdir -p /opt/w; sudo cp "$(command -v jq)" /opt/w/jq; sudo rm -f /usr/bin/jq; sudo apt-get remove -y -qq 'fonts-*' >/dev/null 2>&1; export PATH=/opt/w:$PATH; hash -r; echo "WALK my own jq: $(command -v jq) $(jq --version), jq of the system: $(ls /usr/bin/jq 2>&1 | tail -1), fonts left: $(find /usr/share/fonts -type f 2>/dev/null | wc -l)"
+          sudo useradd -m -s /bin/bash -G sudo kim && echo 'kim:tea-and-bread-9' | sudo chpasswd; sudo loginctl enable-linger kim; sleep 3
+          sudo -u kim mkdir -p /home/kim/.config/environment.d; echo 'FY_RELAY_DIRECTORY_ORIGIN=off' | sudo -u kim tee /home/kim/.config/environment.d/fy.conf >/dev/null
+          K=$(id -u kim); as() { sudo -u kim env -i -C /home/kim HOME=/home/kim FY_INSTALL_SKIP_PREFLIGHT=1 USER=kim LOGNAME=kim SHELL=/bin/bash XDG_RUNTIME_DIR=/run/user/$K DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$K/bus FY_RELAY_DIRECTORY_ORIGIN=off PATH=/home/kim/.local/bin:/usr/local/bin:/usr/bin:/bin "$@"; }
+          as systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          as sudo -n true 2>/dev/null && echo "WALK WRONG: kim needs no password" || echo "WALK kim's sudo wants a password"
+          as bash -c "curl -fsSL --max-time 60 $SITE/install.sh | CHANNEL=preview FY_INSTALL_PAIR=0 FY_INSTALL_SKIP_PREFLIGHT=1 bash" 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -3
+          sudo npm i -g @anthropic-ai/claude-code >/dev/null 2>&1; echo "WALK claude at $(command -v claude) $(as bash -c 'command -v claude')"
+          printf made-up-key-123 | as /home/kim/.local/bin/fy secret set DEEPSEEK_API_KEY 2>&1 | tail -1
+          printf 'harness: claude-code\nstore: environment\npreset: deepseek\nclaude:\n  env:\n    ANTHROPIC_BASE_URL: http://127.0.0.1:9/anthropic\n    ANTHROPIC_AUTH_TOKEN: ${secret:DEEPSEEK_API_KEY}\n' | as /home/kim/.local/bin/fy config write logins/standin.yaml 2>&1 | tail -1
+          ln -sfn /tmp/w /tmp/now; curl -fsSL --max-time 60 "https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh" -o /tmp/line.sh; chmod 644 /tmp/line.sh; as bash /tmp/line.sh </dev/null 2>&1 | grep -v '^ *$' | tail -8 | cut -c1-300 | sed 's/^/WALK update: /'
+          for v in o w; do mkdir -p /tmp/p$v; tar -xzf /tmp/$v/fy_linux_$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo amd64).tar.gz -C /tmp/p$v; done; ver() { for v in o w; do cmp -s /home/kim/.local/bin/fyd /tmp/p$v/fyd && echo "WALK version: $v"; done; }; ver; cmp -s /home/kim/.local/bin/fyd /tmp/pw/fyd || { echo "WALK WRONG: the new version is not on, stop here"; exit 1; }
+          ferret() { as /home/kim/.local/bin/fy start --agent standin --mode interactive --name "$1" "say hello" 2>&1 | tail -2 | sed 's/^/WALK start: /'; sleep 10; as /home/kim/.local/bin/fy ps 2>&1 | tail -2 | cut -c1-160 | sed 's/^/WALK ps: /'; for p in $(pgrep -u kim tmux); do echo "WALK a tmux runs from $(sudo readlink /proc/$p/exe)"; done; }
+          sudo sed -i '/github.com/d' /etc/hosts; ls -d /nix 2>/dev/null && echo "WALK WRONG: /nix is there before"
+          case $CASE in noinstaller) echo '127.0.0.1 releases.nixos.org' | sudo tee -a /etc/hosts >/dev/null ;; nocache) echo '127.0.0.1 cache.nixos.org' | sudo tee -a /etc/hosts >/dev/null ;; esac
+          cat >/tmp/kim.sh <<'KIM'
+          set +e
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus FY_RELAY_DIRECTORY_ORIGIN=off PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"; cd ~
+          CASE=$1; P=tea-and-bread-9; bad=0; T=$(cat ~/.ferretry/state/gate/admin-token); U=http://127.0.0.1:7457
+          get() { curl -sS --max-time 60 -H "Authorization: Bearer $T" $U/v1/onboarding/tools; }
+          press() { curl -sS --max-time 120 -H "Authorization: Bearer $T" -H 'content-type: application/json' -X POST $U/v1/onboarding/tools/install -d "{\"way\":\"nix\",\"tools\":[\"tmux\",\"git\",\"x11\",\"fonts\",\"gh\",\"jq\"],\"password\":\"$P\"}"; echo; }
+          show() { get >/tmp/kim.json; echo "WALK $1 nix: $(/opt/w/jq -c '.nix | del(.prelude,.end)' /tmp/kim.json | cut -c1-500)"; echo "WALK $1 tools: $(/opt/w/jq -c '[.. | objects | select(has("id") and (has("here") or has("state") or has("there"))) | [.id, (.here // .state // .there)]]' /tmp/kim.json | cut -c1-400)"; echo "WALK $1 job: $(/opt/w/jq -c '.job' /tmp/kim.json | cut -c1-1500)"; }
+          run() { B0=$(date +%s); echo "WALK $1 answer to the press: $(press | tee /tmp/kim-press.json | cut -c1-300)"; grep -q '"error"' /tmp/kim-press.json && { echo "WALK WRONG: the press was refused"; return; }; for i in $(seq 1 150); do sleep 4; s=$(get | /opt/w/jq -r '.job.state' 2>/dev/null); [ "$s" = finished ] && break; done; echo "WALK $1 finished=$s after $(( $(date +%s) - B0 )) s"; show "$1"; }
+          facts() { echo "WALK $1 facts: /nix $(ls -d /nix 2>/dev/null || echo absent), nix $(/nix/var/nix/profiles/default/bin/nix --version 2>/dev/null || echo none), trusted $(/nix/var/nix/profiles/default/bin/nix --extra-experimental-features nix-command config show trusted-users 2>/dev/null), now -> $(readlink ~/.ferretry/nix/now), tmux by path $(PATH="$PATH:$HOME/.ferretry/nix/now/bin" command -v tmux) $(~/.ferretry/nix/now/bin/tmux -V 2>/dev/null), ~/.local/bin/tmux -> $(readlink ~/.local/bin/tmux), download left: $(ls ~/.ferretry/nix/download 2>/dev/null | tr '\n' ' '), own nix profile: $(ls -d ~/.nix-profile 2>/dev/null || echo none)"; }
+          show before; facts before
+          I=$(case "$(uname -m)" in aarch64) echo nix-installer-aarch64-linux 37741238 ;; *) echo nix-installer-x86_64-linux 38859823 ;; esac); set -- $I
+          if [ $CASE = wrongfile ]; then mkdir -p ~/.ferretry/nix/download; head -c $2 /dev/urandom >~/.ferretry/nix/download/$1; echo "WALK a wrong file of the right size lies there"; fi
+          run press; facts after
+          if [ $CASE != good ]; then touch /tmp/kim-again; for i in $(seq 1 60); do [ -e /tmp/net-back ] && break; sleep 1; done; [ $CASE = nocache ] && sleep 70; run again; facts again; fi
+          touch /tmp/kim-done
+          KIM
+          chmod 755 /tmp/kim.sh; as bash /tmp/kim.sh $CASE 2>&1 & P=$!
+          while kill -0 $P 2>/dev/null; do if [ -e /tmp/kim-again ] && [ ! -e /tmp/net-back ]; then sudo sed -i '/nixos.org/d' /etc/hosts; touch /tmp/net-back; echo "WALK the network is whole again, pressed once more"; fi; sleep 2; done
+          echo "WALK sudo calls of kim: $(sudo journalctl --no-pager -t sudo 2>/dev/null | grep -c 'kim : .*COMMAND')"; echo "WALK apt since: $(grep -h '^Commandline' /var/log/apt/history.log | tail -4 | tr '\n' ';' | cut -c1-500)"; echo "WALK /var/lib/ferretry: $(sudo ls -lA /var/lib/ferretry | tr '\n' ' ' | cut -c1-300)"
+          if [ -x /nix/var/nix/profiles/default/bin/nix ]; then sudo /nix/var/nix/profiles/default/bin/nix-collect-garbage -d 2>&1 | tail -1; echo "WALK after a clean-up of the store as root: $(as /home/kim/.ferretry/nix/now/bin/tmux -V 2>&1), $(as /home/kim/.ferretry/nix/now/bin/git --version 2>&1)"; fi
+          as /home/kim/.local/bin/fy daemon restart >/dev/null 2>&1; sleep 5; as /home/kim/.local/bin/fy daemon status 2>&1 | head -6 | sed 's/^/WALK status: /'
+          as /home/kim/.local/bin/fy daemon logs 2>/dev/null | grep -a -c 'tea-and-bread' | sed 's/^/WALK the password in the log: /'
+          echo "WALK == a ferret with tmux from Nix"; ferret 'Tea ferret'
+          echo "WALK == back to today's version"; printf '\n' | as bash /tmp/line.sh back 2>&1 | grep -v '^ *$' | tail -1 | sed 's/^/WALK back: /'; ver; sudo pkill -u kim tmux; sleep 1; echo "WALK system tmux: $(ls /usr/bin/tmux 2>&1), link: $(sudo readlink /home/kim/.local/bin/tmux)"; ferret 'Pot ferret'
+          echo "WALK END"
