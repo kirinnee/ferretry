@@ -1,4 +1,12 @@
-import type { FencedPath, HeldRoot, KernelPorts, PinnedWorkingDirectory, SpawnBudget } from '@ferretry/kernel/contract';
+import {
+  type FencedPath,
+  FsError,
+  type HeldRoot,
+  type KernelPorts,
+  type PinnedTarget,
+  type PinnedWorkingDirectory,
+  type SpawnBudget,
+} from '@ferretry/kernel/contract';
 import {
   gitEnvironment,
   HARDENED_GIT_ARGUMENTS,
@@ -7,7 +15,9 @@ import {
   treeGit,
 } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
-import { folderPolicy } from '../folders/policy.ts';
+import { SIGN_IN_READ_LIMIT } from '../folders/adapter.ts';
+import { holdsSignIn } from '../folders/fence.ts';
+import { type FolderPolicy, folderPolicy } from '../folders/policy.ts';
 import type { FolderBrowser, FolderVerdict } from '../folders/port.ts';
 import type { FilePlace } from './routes.ts';
 
@@ -119,6 +129,11 @@ async function within<T>(
 
 type PinResult = { readonly ok: true; readonly root: HeldRoot } | { readonly ok: false; readonly reason: PinRefusal };
 
+/** What one look at a folder below a held one said: why it is not entered, or the device it is on. */
+type BelowLook =
+  | { readonly refusal: 'private' | 'unreadable' | 'partial' | 'spent' }
+  | { readonly refusal?: undefined; readonly device: string };
+
 /** The two ways the indexer holds a folder, both judged by the one privacy policy (`folders/policy.ts`). */
 export interface FolderPins {
   /**
@@ -137,6 +152,13 @@ export interface FolderPins {
    */
   descendant(real: string): Promise<'private' | 'unreadable' | 'partial' | 'spent' | undefined>;
   /**
+   * `descendant` for the folder `rel` of a root that is held open, and the device it is on, from ONE walk: the folder is opened
+   * once through the held root and its names are read from that descriptor. Asked of every folder of an index, so it must not
+   * cost what `descendant` does (that one resolves, stats, asks nine markers, pins and lists by path: about 13 ms a folder on
+   * a busy machine, and a project of 57,000 files has 13,000 folders).
+   */
+  below(root: HeldRoot, rel: string): Promise<BelowLook>;
+  /**
    * The person's home folder as the policy read it (resolved, no link on the way). The harness homes `.claude*` and
    * `.codex*` are secret only directly in it, so the build needs it to tell a repository's own `.claude/` from the person's.
    * Absent only where the pins were spent before the home arrived: nothing is held then, so no name is judged.
@@ -151,6 +173,57 @@ export interface FolderPins {
 }
 
 type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'clock'>;
+
+/** The held root's refusals that say "no such folder there", as against one it would not open. */
+const NOT_A_FOLDER: ReadonlySet<string> = new Set(['not_found', 'not_a_directory', 'not_a_file', 'escapes_root']);
+
+/** {@link FolderPins.below} without its deadline: every stage asks the budget first, and the opened folder is always closed. */
+async function lookBelow(
+  root: HeldRoot,
+  rel: string,
+  policy: FolderPolicy,
+  guarded: FolderBrowser,
+  budget: SpawnBudget,
+): Promise<BelowLook> {
+  const real = `${root.rootReal === '/' ? '' : root.rootReal}/${rel}`;
+  const spend = (): void => {
+    if (budget.expired()) throw new BudgetSpent();
+  };
+  let target: PinnedTarget | undefined;
+  const opened = async (): Promise<PinnedTarget> => {
+    spend();
+    target ??= await root.open(rel, { wantDirectory: true });
+    return target;
+  };
+  const names = async (): Promise<boolean | 'partial'> => {
+    try {
+      const folder = await opened();
+      spend();
+      const listing = await folder.list(SIGN_IN_READ_LIMIT, budget);
+      if (holdsSignIn(listing.entries.map(entry => entry.name))) return true;
+      if (!listing.truncated) return false;
+    } catch (error) {
+      if (error instanceof BudgetSpent) throw error;
+      // Nothing there to hold a sign-in (the open below says so); what is there and cannot be read is not proved free of one.
+      return !(error instanceof FsError && NOT_A_FOLDER.has(error.code));
+    }
+    spend();
+    // More names than one look reads: the known markers are asked for by name, as every other reader of the policy does.
+    return await guarded.holdsSignIn(real);
+  };
+  try {
+    const { verdict, complete } = await policy.heldLook(real, names);
+    if (verdict !== undefined) return { refusal: verdict === 'private' ? 'private' : 'unreadable' };
+    if (!complete) return { refusal: 'partial' };
+    const device = (await opened()).identities.at(-1)?.dev.toString();
+    return device === undefined ? { refusal: 'unreadable' } : { device };
+  } catch (error) {
+    if (error instanceof BudgetSpent) throw error;
+    return { refusal: 'unreadable' };
+  } finally {
+    await target?.close();
+  }
+}
 
 /**
  * Holds a folder open through the kernel's `imports` root and judges what is REALLY held.
@@ -265,6 +338,7 @@ export function kernelPins(kernel: Kernel, browser: FolderBrowser): (budget: Spa
         project: spent,
         nested: spent,
         descendant: async () => 'spent',
+        below: async () => ({ refusal: 'spent' }),
         settled: () => outstanding.settled(),
       };
     }
@@ -283,6 +357,17 @@ export function kernelPins(kernel: Kernel, browser: FolderBrowser): (budget: Spa
         if (budget.expired() && (verdict !== undefined || !complete)) return 'spent';
         if (verdict !== undefined) return 'unreadable';
         return complete ? undefined : 'partial';
+      },
+      below: async (root, rel) => {
+        const timed = await within(
+          kernel.clock,
+          budget,
+          () => lookBelow(root, rel, policy, guarded, budget),
+          outstanding,
+        );
+        if (!timed.done) return { refusal: 'spent' };
+        // A look that finished only because the time ran out saw nothing it can vouch for.
+        return timed.value.refusal !== undefined && budget.expired() ? { refusal: 'spent' } : timed.value;
       },
       settled: () => outstanding.settled(),
     };

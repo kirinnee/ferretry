@@ -149,15 +149,26 @@ sends it gets `403 home_folder_person_only`). The app says "This is your whole h
 
 ## The cap, and what "partial" means
 
-| Bound                                      | Value      |
-| ------------------------------------------ | ---------- |
-| Files kept per project (owner decision D2) | **50,000** |
-| Candidate names looked at, whole project   | 100,000    |
-| Folders opened (non-repository walk)       | 4,000      |
-| Walk depth below the project folder        | 5          |
-| Names read per folder (walk)               | 5,000      |
-| Git output per repository                  | 8 MiB      |
-| Scan budget per build                      | 15 s       |
+| Bound                                                          | Value       |
+| -------------------------------------------------------------- | ----------- |
+| Files kept per project (owner decision D2; doubled 2026-12-27) | **100,000** |
+| Candidate names looked at, whole project                       | 200,000     |
+| Folders opened (non-repository walk)                           | 10,000      |
+| Walk depth below the project folder                            | 5           |
+| Names read per folder (walk)                                   | 5,000       |
+| Git output per repository                                      | 8 MiB       |
+| Scan budget of a build a reader waits for                      | 15 s        |
+| Scan budget of every later build                               | 60 s        |
+
+**Two budgets.** The first read of a project waits for its build on an open connection, so that build has 15 s. If the time
+ran out, what it found is answered with `rebuilding: true` and a build with 60 s starts at once behind it (once; the page
+asks `status` and reads again when it is over). Every build behind an index already held has 60 s, because nobody waits for it.
+
+**Each folder is opened once.** Every folder of a Git list is judged by the shared folder policy (a sign-in file closes it).
+The look opens the folder through the held root and reads its names and its device from that one descriptor, 16 folders at a
+time, and four probes prove the names Git listed, and the walk indexes four repositories at a time. Until 2026-12-27 each look went by path (about 13 ms a folder on a busy
+machine), so a folder of 92 repositories and 13,000 folders ran out of its 15 s after about 10,000 files. A folder with more
+names than one look reads (5,000) is still asked by path for the known markers.
 
 The 15 s is a **scan budget**, not a hard stop on the work: when it runs out the build answers what it has and counts the
 rest `truncated`, but a read already in flight at that moment may still be running, and **it keeps the build's slot until

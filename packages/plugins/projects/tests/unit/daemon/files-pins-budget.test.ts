@@ -3,7 +3,7 @@
  * judging a descendant each list whole folders, and none of them may run on after the time is gone.
  */
 import { describe, expect, test } from 'bun:test';
-import type { KernelPorts, SpawnBudget } from '@ferretry/kernel/contract';
+import { FsError, type HeldRoot, type KernelPorts, type SpawnBudget } from '@ferretry/kernel/contract';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 import { kernelPins } from '../../../daemon/features/files/pins.ts';
 
@@ -44,6 +44,7 @@ describe('the pins are spent from the build’s deadline', () => {
     expect(await pins.project('/h/p')).toEqual({ ok: false, reason: 'spent' });
     expect(await pins.nested('/h/p/n')).toEqual({ ok: false, reason: 'spent' });
     expect(await pins.descendant('/h/p/x')).toBe('spent');
+    expect(await pins.below({} as HeldRoot, 'x')).toEqual({ refusal: 'spent' });
   }, 2_000);
 
   test('a descendant whose sign-in look never answers is "spent" at the deadline, not waited for', async () => {
@@ -393,5 +394,109 @@ describe('every path that rejects a held project root closes it: closes == opens
     expect(answer.ok).toBe(true);
     expect(world.log.pins).toBe(1);
     expect(world.log.closed).toBe(0);
+  }, 2_000);
+});
+
+/** `below`: one folder of a root already held open, judged from the ONE descriptor it is opened as. */
+describe('a folder below a held root is opened once, and judged and placed from that descriptor', () => {
+  interface Folder {
+    readonly names?: readonly string[];
+    readonly truncated?: boolean;
+    readonly open?: () => Promise<void>;
+    readonly list?: () => Promise<void>;
+  }
+  const rootOf = (folder: Folder) => {
+    const log = { opened: 0, closed: 0 };
+    const root = {
+      rootReal: '/h/p',
+      open: async () => {
+        await folder.open?.();
+        log.opened += 1;
+        return {
+          identities: [
+            { dev: 1n, ino: 1n },
+            { dev: 7n, ino: 2n },
+          ],
+          list: async () => {
+            await folder.list?.();
+            return {
+              entries: (folder.names ?? []).map(name => ({ name, type: 'file' })),
+              truncated: folder.truncated === true,
+            };
+          },
+          close: async () => {
+            log.closed += 1;
+          },
+        };
+      },
+    } as unknown as HeldRoot;
+    return { root, log };
+  };
+  const below = async (folder: Folder, rel = 'src', over: Partial<FolderBrowser> = {}, budget = budgetOf(5_000)) => {
+    const { root, log } = rootOf(folder);
+    const pins = await kernelPins(kernel(hang), browser(over))(budget);
+    const look = await pins.below(root, rel);
+    await pins.settled?.();
+    return { look, log };
+  };
+
+  test('an ordinary folder answers its device, from one open that is closed again', async () => {
+    expect(await below({ names: ['a.ts', 'b.ts'] })).toEqual({ look: { device: '7' }, log: { opened: 1, closed: 1 } });
+  }, 2_000);
+
+  test('a sign-in file, however it is spelled, makes it private; the disk is not asked by path', async () => {
+    const byPath = { holdsSignIn: () => Promise.reject(new Error('asked by path')) };
+    for (const name of ['id_rsa', 'Auth.JSON'])
+      expect((await below({ names: ['a.ts', name] }, 'src', byPath)).look).toEqual({ refusal: 'private' });
+  }, 2_000);
+
+  test('a place private by its name is not opened at all', async () => {
+    expect(await below({}, '.ssh')).toEqual({ look: { refusal: 'private' }, log: { opened: 0, closed: 0 } });
+  }, 2_000);
+
+  test('a folder with more names than one look reads is asked by path for the known markers', async () => {
+    const wide = { names: ['a.ts'], truncated: true };
+    const asked = async (answer: boolean | 'partial') =>
+      (await below(wide, 'src', { holdsSignIn: async () => answer })).look;
+
+    expect(await asked('partial')).toEqual({ refusal: 'partial' });
+    expect(await asked(true)).toEqual({ refusal: 'private' });
+    expect(await asked(false)).toEqual({ device: '7' });
+  }, 2_000);
+
+  test('nothing there is unreadable; one that is there and cannot be read is not proved free of a sign-in', async () => {
+    const refusing = (error: Error) => ({ open: () => Promise.reject(error) });
+    expect((await below(refusing(new FsError('not_found', 'gone')))).look).toEqual({ refusal: 'unreadable' });
+    expect((await below(refusing(new Error('EACCES')))).look).toEqual({ refusal: 'private' });
+    expect(await below({ list: () => Promise.reject(new Error('EIO')) })).toEqual({
+      look: { refusal: 'private' },
+      log: { opened: 1, closed: 1 },
+    });
+  }, 2_000);
+
+  test('a listing that outlasts the deadline is "spent", nothing starts after it, and the folder is closed', async () => {
+    let end: () => void = () => undefined;
+    const listing = new Promise<void>(done => {
+      end = done;
+    });
+    const { root, log } = rootOf({ names: ['a.ts'], truncated: true, list: () => listing });
+    let byPath = 0;
+    const pins = await kernelPins(
+      kernel(hang),
+      browser({
+        holdsSignIn: async () => {
+          byPath += 1;
+          return false;
+        },
+      }),
+    )(budgetOf(40));
+
+    expect(await pins.below(root, 'src')).toEqual({ refusal: 'spent' });
+    end();
+    await pins.settled?.();
+    expect(byPath).toBe(0);
+    expect(log).toEqual({ opened: 1, closed: 1 });
+    expect(await pins.below(root, 'other')).toEqual({ refusal: 'spent' });
+    expect(log.opened).toBe(1);
   }, 2_000);
 });

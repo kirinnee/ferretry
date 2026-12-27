@@ -72,7 +72,12 @@ export class ProjectIndexCache {
   }[] = [];
 
   constructor(
-    private readonly build: (path: string, holdSlot: (work: Promise<unknown>) => void) => Promise<ProjectIndex>,
+    /** `patient`: nobody waits for this build, so it may take longer (a first build has a reader on an open connection). */
+    private readonly build: (
+      path: string,
+      holdSlot: (work: Promise<unknown>) => void,
+      patient: boolean,
+    ) => Promise<ProjectIndex>,
     private readonly nowMs: () => number,
     private readonly staleMs: number = STALE_AFTER_MS,
   ) {}
@@ -115,7 +120,7 @@ export class ProjectIndexCache {
     const entry = this.entry(key);
     if (entry.index === undefined) {
       const index = await this.run(key, entry, path);
-      return { index, rebuilding: false };
+      return { index, rebuilding: entry.running !== undefined };
     }
     if (entry.running === undefined && due(entry, this.nowMs(), this.staleMs)) this.background(key, entry, path);
     return { index: entry.index, rebuilding: entry.running !== undefined };
@@ -177,7 +182,8 @@ export class ProjectIndexCache {
     };
     let started: Promise<ProjectIndex>;
     try {
-      started = this.build(path, work => void outliving.push(work));
+      // Whoever reads while there is no index yet waits for this very build; behind an index nobody does.
+      started = this.build(path, work => void outliving.push(work), entry.index !== undefined);
     } catch (error) {
       started = Promise.reject(error);
     }
@@ -190,6 +196,7 @@ export class ProjectIndexCache {
   private run(key: string, entry: Entry, path: string): Promise<ProjectIndex> {
     // What the build is told it is building for: a change that arrives after this is not covered by it.
     const changes = entry.changes;
+    const first = entry.index === undefined;
     entry.running ??= this.start(path, entry)
       .then(
         index => {
@@ -211,6 +218,9 @@ export class ProjectIndexCache {
       )
       .finally(() => {
         entry.running = undefined;
+        // The first build ran out of the time a reader can wait: what it found is answered, and one that may take longer
+        // follows at once, so a large project on a slow machine is whole a little later instead of never.
+        if (first && entry.index?.late === true && this.entries.get(key) === entry) this.background(key, entry, path);
       });
     return entry.running;
   }

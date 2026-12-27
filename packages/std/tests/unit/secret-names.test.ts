@@ -18,6 +18,21 @@ describe('foldName', () => {
     should(foldName('.ssh​')).eql('.ssh');
     should(foldName('ＩＤ_ＲＳＡ')).eql('id_rsa');
   });
+
+  it('folds an ASCII name the short way to exactly what the full fold gives, for every ASCII character', () => {
+    const full = (name: string): string =>
+      name
+        .normalize('NFKD')
+        .replace(/[\p{M}\p{Default_Ignorable_Code_Point}]/gu, '')
+        .toLowerCase();
+    for (let code = 0; code <= 0x7f; code += 1) {
+      const name = `a${String.fromCharCode(code)}B`;
+      should(foldName(name)).eql(full(name));
+    }
+    // One character past ASCII anywhere takes the full fold.
+    should(foldName('.ENV\u200B')).eql('.env');
+    should(foldName('\u00ADid_RSA')).eql('id_rsa');
+  });
 });
 
 describe('isSecretFileName', () => {

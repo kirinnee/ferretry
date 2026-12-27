@@ -4,9 +4,9 @@ import {
   indexPinnedTree,
   isIndexExcludedPath,
   isSharedSecretRoot,
-  MAX_INDEX_DIRECTORIES,
   MAX_PROJECT_INDEX_CANDIDATES,
   MAX_PROJECT_INDEX_FILES,
+  MAX_PROJECT_INDEX_WALL_MS,
   type SessionFileIndexEntry,
   SessionFileIndexEntrySchema,
   type SkipTally,
@@ -55,6 +55,15 @@ import { GitTimedOut, type FolderPins, type PinRefusal } from './pins.ts';
 /** How many folders below the project folder the non-repository walk opens (the project folder is 0). */
 const MAX_PROJECT_DEPTH = 5;
 
+/** How many folders are looked at together: each look is a few short disk calls, so several fill the wait of one another. */
+const LOOKS_AT_ONCE = 16;
+
+/** How many repositories the walk indexes together: most of a small one's time is spent waiting for Git and the disk. */
+const REPOSITORIES_AT_ONCE = 4;
+
+/** The most folders the walk opens and repositories it indexes: a folder of about a hundred repositories already has 3,200. */
+const MAX_PROJECT_FOLDERS = 10_000;
+
 /** The most names one folder of the walk reports; one past it makes the build partial. */
 const MAX_FOLDER_NAMES = 5_000;
 
@@ -70,9 +79,15 @@ export interface ProjectIndexLimits {
 export const DEFAULT_PROJECT_INDEX_LIMITS: ProjectIndexLimits = {
   maxFiles: MAX_PROJECT_INDEX_FILES,
   maxCandidates: MAX_PROJECT_INDEX_CANDIDATES,
-  maxFolders: MAX_INDEX_DIRECTORIES,
+  maxFolders: MAX_PROJECT_FOLDERS,
   maxDepth: MAX_PROJECT_DEPTH,
   budgetMs: MAX_INDEX_WALL_MS,
+};
+
+/** The same with the time of a build nobody waits for (`ProjectIndexCache`): what a busy or slow machine needs for a large project. */
+export const PATIENT_PROJECT_INDEX_LIMITS: ProjectIndexLimits = {
+  ...DEFAULT_PROJECT_INDEX_LIMITS,
+  budgetMs: MAX_PROJECT_INDEX_WALL_MS,
 };
 
 /** What a build needs from outside: the held folders, Git, a clock and the limits. */
@@ -97,6 +112,8 @@ export interface ProjectIndex {
   readonly base?: SecretPathBase;
   /** Shallow first, then byte order. */
   readonly files: readonly SessionFileIndexEntry[];
+  /** The build's time ran out, so a build given longer can hold more. */
+  readonly late?: true;
 }
 
 /** The project folder cannot be indexed at all: nothing verified is there, or the privacy policy refuses it. */
@@ -206,7 +223,8 @@ function refuse(state: State, verdict: Exclude<Verdict, 'ok'>, count = 1): void 
  * folder is asked once however many files it holds.
  */
 class Judge {
-  private readonly memo = new Map<string, Verdict>();
+  /** Kept as promises: folders are looked at several at once, and two that share an ancestor share its one look. */
+  private readonly memo = new Map<string, Promise<Verdict>>();
   constructor(
     private readonly pins: FolderPins,
     private readonly device: string,
@@ -221,16 +239,23 @@ class Judge {
     const known = this.memo.get(real);
     if (known !== undefined) return known;
     if (this.deadline.expired()) return 'spent';
-    const verdict = await this.judge(root, rel, real);
+    const verdict = this.judge(root, rel);
     this.memo.set(real, verdict);
-    return verdict;
+    return await verdict;
   }
 
-  private async judge(root: HeldRoot, rel: string, real: string): Promise<Verdict> {
-    const policy = await this.pins.descendant(real);
-    if (policy !== undefined) return policy;
-    const device = await deviceOf(root, rel);
-    return device === undefined ? 'unreadable' : device === this.device ? 'ok' : 'device';
+  /** Judges every folder of `rels`, {@link LOOKS_AT_ONCE} at a time, so that {@link dir} then answers each from memory. */
+  async all(root: HeldRoot, rels: readonly string[]): Promise<void> {
+    let next = 0;
+    const look = async (): Promise<void> => {
+      while (next < rels.length && !this.deadline.expired()) await this.dir(root, rels[next++] ?? '');
+    };
+    await Promise.all(Array.from({ length: Math.min(LOOKS_AT_ONCE, rels.length) }, look));
+  }
+
+  private async judge(root: HeldRoot, rel: string): Promise<Verdict> {
+    const look = await this.pins.below(root, rel);
+    return look.refusal ?? (look.device === this.device ? 'ok' : 'device');
   }
 }
 
@@ -287,7 +312,8 @@ export async function buildProjectIndex(path: string, deps: ProjectIndexDeps): P
   const deadline = new Deadline(deps.nowMs, limits.budgetMs);
   const pins = await deps.pins(deadline);
   try {
-    return await indexProject(path, deps, limits, deadline, pins);
+    const index = await indexProject(path, deps, limits, deadline, pins);
+    return deadline.expired() ? { ...index, late: true } : index;
   } finally {
     // The answer may come back at the deadline while a read the pins started is still in flight. It starts nothing more and
     // closes what it was handed, but until it stops the build's slot is not free: say so to whoever owns the slot.
@@ -347,9 +373,9 @@ async function indexProject(
  */
 async function indexRepository(pinned: HeldRoot, prefix: string, run: Run): Promise<void> {
   const { deps, state, limits, deadline } = run;
-  // What the project folder and the repositories before this one already looked at is spent: one budget, not one per repository.
-  const room = limits.maxCandidates - state.candidates;
-  if (room <= 0) return void tally(state.skips, 'truncated', 1);
+  // What the project folder and the other repositories already looked at is spent: one budget, not one per repository.
+  const left = (): number => Math.max(0, limits.maxCandidates - state.candidates);
+  if (left() === 0) return void tally(state.skips, 'truncated', 1);
   const nested: string[] = [];
   const git: Pick<TreeGit, 'isInsideWorkTree' | 'listFiles'> = {
     // Established by the caller: a `.git` folder is there, or Git already said so for the project folder.
@@ -365,6 +391,8 @@ async function indexRepository(pinned: HeldRoot, prefix: string, run: Run): Prom
       }
       // ONE allowance for every name looked at, nested repositories and plain files alike: what the shared candidate budget
       // has left is taken shallow first BEFORE either kind is admitted, so a folder past it is never inspected.
+      // Read and spent in one step, so repositories indexed at the same time never take the same names twice.
+      const room = left();
       const kept =
         listed.paths.length > room ? [...listed.paths].sort(compareShallowFirst).slice(0, room) : listed.paths;
       state.candidates += kept.length;
@@ -378,7 +406,7 @@ async function indexRepository(pinned: HeldRoot, prefix: string, run: Run): Prom
   const bounds: TreeIndexBounds = {
     scale: 'project',
     maxFiles: limits.maxFiles,
-    maxCandidates: room,
+    maxCandidates: left(),
     budgetMs: Math.ceil(deadline.remainingMs()),
   };
   try {
@@ -415,13 +443,12 @@ async function admitted(
   files: readonly SessionFileIndexEntry[],
   run: Run,
 ): Promise<SessionFileIndexEntry[]> {
+  // The ONE name predicate of the Files list (`fence.ts`): a key, a sign-in or a history is never held, so never searched.
+  const named = files.filter(file => !isSecretPath(join(prefix, file.path), run.base));
+  tally(run.state.skips, 'denied', files.length - named.length);
+  await run.judge.all(pinned, [...new Set(named.map(file => parentOf(file.path)))]);
   const kept: SessionFileIndexEntry[] = [];
-  for (const file of files) {
-    // The ONE name predicate of the Files list (`fence.ts`): a key, a sign-in or a history is never held, so never searched.
-    if (isSecretPath(join(prefix, file.path), run.base)) {
-      tally(run.state.skips, 'denied', 1);
-      continue;
-    }
+  for (const file of named) {
     const verdict = await run.judge.dir(pinned, parentOf(file.path));
     if (verdict === 'ok') kept.push(prefix === '' ? file : { path: join(prefix, file.path), name: file.name });
     else refuse(run.state, verdict);
@@ -472,6 +499,40 @@ function noteWorktree(state: State, rel: string): void {
   state.worktrees.push(rel);
 }
 
+/** Work done a few at a time beside the walk that found it. The first failure is the walk's, once everything has stopped. */
+class Lanes {
+  private readonly running = new Set<Promise<void>>();
+  private failure: { readonly error: unknown } | undefined;
+
+  async add(work: () => Promise<void>): Promise<void> {
+    while (this.running.size >= REPOSITORIES_AT_ONCE) await Promise.race(this.running);
+    const run: Promise<void> = work()
+      .catch((error: unknown) => {
+        this.failure ??= { error };
+      })
+      .finally(() => this.running.delete(run));
+    this.running.add(run);
+  }
+
+  /** Waits for all of it; nothing held by the walk may be closed before. */
+  async settle(): Promise<void> {
+    await Promise.all(this.running);
+    if (this.failure !== undefined) throw this.failure.error;
+  }
+}
+
+/**
+ * The walk outside a repository, and the repositories it finds: they are indexed beside it, and it ends when they have.
+ */
+async function walk(root: HeldRoot, run: Run): Promise<void> {
+  const repositories = new Lanes();
+  try {
+    await walkFolders(root, run, repositories);
+  } finally {
+    await repositories.settle();
+  }
+}
+
 /**
  * The walk outside a repository: breadth first, {@link ProjectIndexLimits.maxDepth} folders deep.
  *
@@ -479,7 +540,7 @@ function noteWorktree(state: State, rel: string): void {
  * leaves the project. A folder that cannot be opened costs its own subtree and nothing else. Hidden folders, the index's
  * noisy roots and secret-named entries are skipped and counted; a plain file met on the way is indexed.
  */
-async function walk(root: HeldRoot, run: Run): Promise<void> {
+async function walkFolders(root: HeldRoot, run: Run, repositories: Lanes): Promise<void> {
   const { state, limits, deadline } = run;
   const queue: { readonly rel: string; readonly depth: number }[] = [{ rel: '', depth: 0 }];
   walking: while (true) {
@@ -505,7 +566,7 @@ async function walk(root: HeldRoot, run: Run): Promise<void> {
       }
       const marker = await gitMarker(root, next.rel);
       if (marker === 'directory') {
-        await indexHeld(root, next.rel, next.rel, run);
+        await repositories.add(() => indexHeld(root, next.rel, next.rel, run));
         continue;
       }
       if (marker === 'file') {
