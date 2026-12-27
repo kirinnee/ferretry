@@ -308,6 +308,7 @@ describe('closing a topic', () => {
 
   it('reads one page for the number while the foot is shut, and the whole list only when it is opened', async () => {
     const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)]);
     world.archived = [row(40), row(41)];
     world.archivedMore = true;
     const root = await draw(client);
