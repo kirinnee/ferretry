@@ -27,6 +27,7 @@ export {
   Textarea,
   useBackDismiss,
   useDialogFocus,
+  useEnterPause,
   useInputModality,
 } from '@ferretry/app/ui';
 export {
@@ -46,6 +47,7 @@ export {
   ListRefresh,
   type ListRefreshEnvironment,
   openRequest,
+  PageStripPlace,
   PanelSlot,
   WorkProse,
   type ReferenceSurface,

@@ -113,6 +113,7 @@ export {
   useOwnOverlayHead,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
+export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
 export {
   type OpenedBy,
   type TabMenuGesture,
