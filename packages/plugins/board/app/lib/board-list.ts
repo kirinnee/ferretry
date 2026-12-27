@@ -6,7 +6,7 @@
  * so a task is never dropped for being unfamiliar: the tasks read are the tasks drawn or folded.
  */
 
-import { type LaneCategory, WORK_LANES } from '../../contract/index.ts';
+import { type LaneCategory, WORK_LANES, workLaneName } from '../../contract/index.ts';
 import type { BoardModel } from './board-model.ts';
 import { type BoardGroupOf, type BoardListRow, listRows } from './board-view.ts';
 
@@ -14,7 +14,6 @@ import { type BoardGroupOf, type BoardListRow, listRows } from './board-view.ts'
 const isActionCategory = (category: LaneCategory | null): boolean => category === 'verify';
 
 const WAITS_FOR_YOU = 'waits';
-const OTHER_STAGE = 'other';
 /** Stages whose group starts folded: what is finished is a count, not a page of rows. */
 const FOLDED_AT_START: ReadonlySet<string> = new Set(['done']);
 
@@ -42,14 +41,10 @@ const touchedAt = (row: BoardListRow): string => row.card.task.lastTouchedAt ?? 
 const newestFirst = (left: BoardListRow, right: BoardListRow): number =>
   touchedAt(right).localeCompare(touchedAt(left));
 
-const KNOWN_LANE = new Set(WORK_LANES.map(lane => lane.id as string));
+/** The group a row stands in: waits for the owner, or its own stage. (A stage this build does not know never gets here: the model holds such a task back and the page names it.) */
+const groupIdOf = (row: BoardListRow): string => (isActionCategory(row.category) ? WAITS_FOR_YOU : row.laneId);
 
-/** The group a row stands in: waits for the owner, its own stage, or "Other". */
-const groupIdOf = (row: BoardListRow): string =>
-  isActionCategory(row.category) ? WAITS_FOR_YOU : KNOWN_LANE.has(row.laneId) ? row.laneId : OTHER_STAGE;
-
-const titleOf = (id: string, rows: readonly BoardListRow[]): string =>
-  id === WAITS_FOR_YOU ? 'Waits for you' : id === OTHER_STAGE ? 'Other' : (rows[0]?.laneName ?? id);
+const titleOf = (id: string): string => (id === WAITS_FOR_YOU ? 'Waits for you' : workLaneName(id));
 
 /** Every model's tasks grouped by stage, a task in more than one model drawn once. */
 export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] => {
@@ -66,7 +61,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
     }
     for (const group of model.groups)
       for (const lane of group.lanes) {
-        const id = isActionCategory(lane.category) ? WAITS_FOR_YOU : KNOWN_LANE.has(lane.id) ? lane.id : OTHER_STAGE;
+        const id = isActionCategory(lane.category) ? WAITS_FOR_YOU : lane.id;
         const key = `${group.key}/${lane.id}`;
         const kept = laneTotals.get(key);
         laneTotals.set(key, { id, total: Math.max(kept?.total ?? 0, lane.total, lane.cards.length) });
@@ -81,7 +76,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
   const stageOrder = WORK_LANES.filter(lane => !isActionCategory(lane.category)).map(lane => lane.id as string);
   const totals = new Map<string, number>();
   for (const { id, total } of laneTotals.values()) totals.set(id, (totals.get(id) ?? 0) + total);
-  const order = [WAITS_FOR_YOU, ...stageOrder, OTHER_STAGE];
+  const order = [WAITS_FOR_YOU, ...stageOrder];
   return order.flatMap(id => {
     const own = byGroup.get(id) ?? [];
     const total = Math.max(totals.get(id) ?? 0, own.length);
@@ -91,7 +86,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
     return [
       {
         id,
-        title: titleOf(id, sorted),
+        title: titleOf(id),
         waits: id === WAITS_FOR_YOU,
         foldedAtStart: FOLDED_AT_START.has(id),
         total,

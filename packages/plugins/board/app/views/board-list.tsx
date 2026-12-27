@@ -134,6 +134,15 @@ export function BoardList({
   const empty = groups.length === 0;
   const noTask = !loading && empty;
   const foldedOf = (group: ListGroup): boolean => chosen?.[group.id] ?? group.foldedAtStart;
+  // The closed tasks are still being read and nothing is open: that is not an empty board, so it does not say so.
+  if (empty && loading)
+    return (
+      <div className="fy-board-list" data-board-list="">
+        <p className="fy-board-empty" role="status">
+          Reading the tasks…
+        </p>
+      </div>
+    );
   if (empty)
     return (
       <div className="fy-board-list" data-board-list="">

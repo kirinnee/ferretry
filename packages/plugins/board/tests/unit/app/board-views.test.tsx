@@ -192,24 +192,6 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(root.querySelector('[data-group="waits"]')?.hasAttribute('data-folded')).toBe(false);
   });
 
-  it('a stage nobody knows stands under Other, and is drawn (the model refuses one, so it is fed by hand)', async () => {
-    const base = await boardModelOf([
-      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
-      boardTask('F2', { laneId: 'spec', lane: 'spec' }),
-    ]);
-    const model = {
-      ...base,
-      groups: base.groups.map(group => ({
-        ...group,
-        lanes: group.lanes.map(lane => (lane.id === 'spec' ? { ...lane, id: 'mystery', name: 'mystery' } : lane)),
-      })),
-    } as BoardModel;
-    view = await mount(list(model));
-    const root = view.container;
-    expect(heads(root).at(-1)).toBe('Other:1');
-    expect(shown(root)).toContain('F2');
-  });
-
   it('the stage tag stands only in Waits for you, and a blocked or helper word is the one small word', async () => {
     const model = await boardModelOf([
       boardTask('F1', { laneId: 'proving', lane: 'proving' }),
@@ -310,6 +292,12 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     ]);
     view = await mount(list(model));
     expect(heads(view.container)[0]).toBe('Waits for you:1');
+  });
+
+  it('while the tasks are still being read it does not say the board is empty', async () => {
+    const empty = await boardModelOf([]);
+    view = await mount(list(empty, { loading: true }));
+    expect(view.container.querySelector('.fy-board-empty')?.textContent).toBe('Reading the tasks…');
   });
 
   it('with nothing to show it says so, and with a filter on it offers to clear it', async () => {
