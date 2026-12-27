@@ -61,13 +61,29 @@ const WORDS = [
   'zephyr',
   'orchid',
   'pebble',
+  'ladder',
+  'falcon',
+  'ginger',
+  'harvest',
+  'iceberg',
+  'juniper',
+  'kettle',
+  'lagoon',
+  'mosaic',
+  'nutmeg',
+  'oyster',
+  'pylon',
+  'quiver',
+  'riddle',
+  'sundial',
+  'trellis',
 ];
 let counter = 0;
 /** A topic of its own words each time: a ferret's create is refused when an open topic is near. */
 const made = async (title?: string) => {
   tick += 1;
   counter += 1;
-  const own = `${WORDS[counter % WORDS.length]} ${WORDS[(counter * 7 + 3) % WORDS.length]} ${String(counter)}`;
+  const own = `${WORDS[counter % WORDS.length]} ${WORDS[(counter * 7 + 3) % WORDS.length]} ${WORDS[(counter * 13 + 5) % WORDS.length]} ${String(counter)}`;
   // A ferret leads it (it raised it), so what it may write is the ferret's; the owner closes it.
   return await topics.createTopic(
     'asks',
@@ -346,7 +362,7 @@ describe('the owner closes a topic', () => {
           yes: ['allow'],
         },
       } as never,
-      meta('ferret-b'),
+      meta('ferret-a'),
     );
     const [stored] = await rig.store().rows<{ topic_id: number; ask_id: number }>({
       sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
@@ -361,7 +377,7 @@ describe('the owner closes a topic', () => {
       'asks',
       created.id as AskId,
       { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Still waiting.' } } as never,
-      meta('ferret-b'),
+      meta('ferret-a'),
     );
     expect(done.changed).toBe(true);
     expect(await stateOf(topic.id)).toBe('archived');
