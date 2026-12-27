@@ -7823,7 +7823,8 @@
       "guard": "none",
       "demand": {
         "capability": "fleet",
-        "axis": "configure"
+        "axis": "configure",
+        "act": "delete-older-copies"
       }
     },
     {
