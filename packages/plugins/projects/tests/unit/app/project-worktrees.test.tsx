@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
+import { ProjectWorktrees } from '../../../app/features/worktrees/project-worktrees.tsx';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { AtTab } from './support/at-tab.tsx';
 import { type Call, clickEvent, emit, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
@@ -49,6 +50,74 @@ const ready = async (mounted: Mounted): Promise<void> =>
   );
 
 describe('the project page: Branches & worktrees (F-120, F-121)', () => {
+  it('with 100 repositories never more than twelve lists are being read at once, so a Send always has a place', async () => {
+    let live = 0;
+    let most = 0;
+    const calls: Call[] = [];
+    const many = ProjectInfoSchema.parse({
+      ...PROJECT,
+      repos: Array.from({ length: 100 }, (_, n) => ({
+        path: `r${String(n)}`,
+        remote: `https://github.com/fake-org/r${String(n)}`,
+        provider: 'github',
+      })),
+    });
+    const client = page(
+      {
+        [LIST]: async (call: Call) => {
+          live += 1;
+          most = Math.max(most, live);
+          await new Promise<void>(resolve => setTimeout(resolve, 2));
+          live -= 1;
+          return listAnswer(call.query?.commonDir ?? '', []);
+        },
+      },
+      calls,
+      many,
+    );
+    const mounted = await mount(
+      <RouterProvider>
+        <ProjectWorktrees client={client} project={many} />
+      </RouterProvider>,
+    );
+    await settleUntil(
+      () => mounted.container.querySelectorAll('[data-project-worktree-state="ready"]').length === 100,
+      'all 100 read',
+      interact,
+    );
+    expect(calls.filter(call => call.route === LIST)).toHaveLength(100);
+    expect(most).toBeLessThanOrEqual(12);
+    expect(most).toBeGreaterThan(1);
+    await mounted.unmount();
+  });
+
+  it('a ferret list that fails does not hold the worktree reads, and one that never answers holds them only for the hold', async () => {
+    const failed: Call[] = [];
+    const first = await open(page({ 'GET /v1/ferrets': refusal(500, 'the daemon is away', 'away') }, failed));
+    await ready(first);
+    expect(failed.filter(call => call.route === LIST)).toHaveLength(2);
+    await first.unmount();
+
+    const silent: Call[] = [];
+    const never = await mount(
+      <RouterProvider>
+        <ProjectWorktrees
+          client={page({ 'GET /v1/ferrets': () => new Promise(() => undefined) }, silent)}
+          project={TWO}
+          start={false}
+          holdMs={30}
+        />
+      </RouterProvider>,
+    );
+    expect(silent.filter(call => call.route === LIST)).toHaveLength(0);
+    await settleUntil(
+      () => silent.filter(call => call.route === LIST).length === 2,
+      'the reads after the hold',
+      interact,
+    );
+    await never.unmount();
+  });
+
   it('asks for the ferret list first: no worktree list is read until it has answered, then every repository at once', async () => {
     const calls: Call[] = [];
     let release: (() => void) | undefined;

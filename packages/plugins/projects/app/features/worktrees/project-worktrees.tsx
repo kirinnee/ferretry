@@ -267,17 +267,30 @@ function RepoGroup({
   );
 }
 
+/** How long the worktree reads wait for the ferret list at most: a list that never answers (a computer that is away) does not hold them for ever. */
+export const WORKTREE_HOLD_MS = 4000;
+
 export function ProjectWorktrees({
   client,
   project,
-  start = true,
+  start: answered = true,
+  holdMs = WORKTREE_HOLD_MS,
 }: {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
+  readonly holdMs?: number;
   /** The Ferrets tab holds the reads back until its own list has answered, so 50 lists never stand in front of it. */
   readonly start?: boolean;
 }) {
   const sources = useMemo(() => worktreeSources(project), [project]);
+  // The ferret list answered (or failed): go. Else go anyway after the hold.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (answered) return undefined;
+    const timer = setTimeout(() => setWaited(true), holdMs);
+    return () => clearTimeout(timer);
+  }, [answered, holdMs]);
+  const start = answered || waited;
   const [listed, setListed] = useState<Readonly<Record<string, readonly string[]>>>({});
   const onListed = useCallback((commonDir: string, paths: readonly string[]) => {
     setListed(previous => {
