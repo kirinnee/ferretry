@@ -75,6 +75,8 @@ export function launchModelEnvironment(
       : { ...launchEnv, [FABLE_VARIABLE]: opus };
   const slots = Object.entries(fabled).flatMap(([name, value]) => {
     if (!TIERS.includes(name) || value === '') return [];
+    // A `fable` that is not the opus model was written by a person or a list: it is kept to the letter, whatever the runtime serves.
+    if (name === FABLE_VARIABLE && value !== opus) return [[name, value] as const];
     const named = serves(value) ? value : defaultModel;
     return named === null ? [] : [[name, named] as const];
   });
