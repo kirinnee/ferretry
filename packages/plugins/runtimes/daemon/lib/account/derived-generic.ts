@@ -14,7 +14,7 @@
  *
  * Pure: no filesystem, no clock.
  */
-import type { LoginView } from '@ferretry/plugin-logins/contract';
+import { type LoginView, planWarning } from '@ferretry/plugin-logins/contract';
 import type { RuntimeFile } from '../../../contract/index.ts';
 import { supportedKindOfKey } from '../harness-kind.ts';
 import { derivedRuntimeName, usable } from './derived-runtimes.ts';
@@ -62,8 +62,16 @@ export function deriveGenericRuntimes(from: {
     if (!usable(login) || removed.has(id) || named.has(id) || !isRuntimeName(id)) continue;
     const offered = login.offeredFor ?? login.harnesses;
     const standing = from.stands?.get(id);
+    // A maker's coding plan (GLM, Qwen) gets no row BY ITSELF on an agent its plan does not list (Copilot, Ferretry Free, Strict): nobody
+    // picked it and nobody read the warning. The plan's own lists are Logins' (`plan-rules.ts`); Add still offers it, with the warning.
+    const allowed = (candidate: string): boolean => planWarning(login, candidate) === undefined;
     let key: string | undefined;
-    if (standing !== undefined && spendable.has(standing) && login.harnesses.some(candidate => candidate === standing))
+    if (
+      standing !== undefined &&
+      spendable.has(standing) &&
+      allowed(standing) &&
+      login.harnesses.some(candidate => candidate === standing)
+    )
       key = standing;
     else {
       // Claude Code and Codex first: one that is installed takes the login, and it is `deriveRuntimes`'s.
@@ -72,7 +80,7 @@ export function deriveGenericRuntimes(from: {
         ofClaudeOrCodex.some(candidate => from.installedKinds === undefined || from.installedKinds.includes(candidate))
       )
         continue;
-      key = offered.find(candidate => spendable.get(candidate)?.installed === true);
+      key = offered.find(candidate => spendable.get(candidate)?.installed === true && allowed(candidate));
     }
     if (key === undefined) continue;
     const name = derivedRuntimeName(

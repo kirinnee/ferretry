@@ -1109,14 +1109,15 @@ export class GenericRuntimes {
       for (const [other, file] of this.#derived)
         if (other !== change.name && file.login === change.credential) documents.push(...(await this.realised(other)));
     // One write per file: two rows of one agent name the same plain profile.
-    const seen = new Set<string>();
+    const seen = new Map<unknown, Set<string | undefined>>();
     documents.splice(
       0,
       documents.length,
       ...documents.filter(document => {
-        const key = `${document.def.name}/${document.name ?? ''}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
+        const names = seen.get(document.def) ?? new Set<string | undefined>();
+        seen.set(document.def, names);
+        if (names.has(document.name)) return false;
+        names.add(document.name);
         return true;
       }),
     );

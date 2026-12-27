@@ -107,4 +107,25 @@ describe('deriveGenericRuntimes', () => {
   it('gives two keys two rows', () => {
     expect([...derive([login('a', ['kiro']), login('b', ['kiro'])]).keys()].sort()).toEqual(['a', 'b']);
   });
+
+  describe("a maker's coding plan", () => {
+    const plan = () =>
+      login('glm-plan', ['claude-code', 'codex', 'opencode', 'ferretry-free'], {
+        environment: {
+          preset: { id: 'zai-glm' },
+          variables: [{ name: 'ANTHROPIC_BASE_URL', kind: 'plain', value: 'https://api.z.ai/api/anthropic' }],
+        },
+      });
+    const free: GenericAgent = { key: 'ferretry-free', installed: true, machine: false };
+    it('gets no row by itself on an agent its plan does not list', () => {
+      expect(derive([plan()], { agents: [free], installedKinds: [] }).size).toBe(0);
+    });
+    it('gets ONE row on an agent its plan lists when only that one of its agents is installed', () => {
+      const rows = derive([plan()], { agents: [free, opencode], installedKinds: [] });
+      expect([...rows.values()].map(file => file.harness)).toEqual(['opencode']);
+    });
+    it('gets none when none of its listed agents is installed', () => {
+      expect(derive([plan()], { agents: [free, kiro], installedKinds: [] }).size).toBe(0);
+    });
+  });
 });
