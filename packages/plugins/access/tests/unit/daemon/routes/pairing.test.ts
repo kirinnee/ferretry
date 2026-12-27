@@ -28,6 +28,7 @@ import {
   type PairingId,
   STEP_UP_ACTS,
 } from '../../../../daemon/lib/wire.ts';
+import type { PairingMintBlock } from '../../../../daemon/lib/pairing/mint-block.ts';
 import manifest from '../../../../manifest.ts';
 import { fixture, passkeyStepUp, phone } from '../../../support/daemon/step-up-fixture.ts';
 import { type CallOverrides, call, jsonBody, oneFreshProof, respond } from '../../../support/daemon/call.ts';
@@ -76,6 +77,13 @@ class FakePairing implements PairingSubsystem {
 
   /** How many codes the subsystem was actually asked for, so a refusal before it is visible. */
   mints = 0;
+
+  /** Why no code could be redeemed, when a fixture says so: said to the person asking, before any code is made. */
+  block: PairingMintBlock | undefined = undefined;
+
+  mintBlock(): PairingMintBlock | undefined {
+    return this.block;
+  }
 
   /** What each mint asked a redeeming device to hold. */
   readonly grantSets: PairingGrantSet[] = [];
@@ -243,6 +251,31 @@ describe('pairing routes as declared (the boundary Gate enforces)', () => {
     should(fromHostCli.status).equal(201);
     should(jsonBody(fromDeviceUnconfirmed).code).equal('grant_step_up_required');
     should(subject.mints).equal(1);
+  });
+
+  it('P130 says why before a code is made when the list is full or the hour is spent, and makes none', async () => {
+    const subject = new FakePairing();
+    subject.block = { kind: 'devices', most: 32, unusedLongest: 'Old iPad' };
+    const full = await respond(mount(subject), 'POST /v1/pair/code', atHost);
+    subject.block = { kind: 'hour', most: 10, retryInMs: 23 * 60_000 - 1 };
+    const spent = await respond(mount(subject), 'POST /v1/pair/code', atHost);
+    should([full.status, spent.status]).deepEqual([409, 409]);
+    should(jsonBody(full).code).equal('pairing_not_possible');
+    should(jsonBody(full).error).equal(
+      'This computer has 32 devices, the most it can hold. Remove one first: Settings › Devices, or the device revoke command at the machine. The one unused longest is “Old iPad”.',
+    );
+    should(jsonBody(spent).error).equal(
+      '10 devices were added in the last hour, the most this computer takes. Try again in 23 minutes.',
+    );
+    // No code was made, and a device that has not confirmed is told the same BEFORE its passkey proof is spent.
+    should(subject.mints).equal(0);
+    subject.block = { kind: 'devices', most: 32 };
+    const fromDevice32 = await respond(mount(subject), 'POST /v1/pair/code', fromDevice());
+    should(fromDevice32.status).equal(409);
+    should(jsonBody(fromDevice32).error).not.containEql('unused longest');
+    should(subject.mints).equal(0);
+    subject.block = { kind: 'hour', most: 10, retryInMs: 1 };
+    should(jsonBody(await respond(mount(subject), 'POST /v1/pair/code', atHost)).error).containEql('in 1 minute.');
   });
 
   it('G54 ending a code and revoking a device are both on the use axis', () => {
