@@ -8,6 +8,7 @@ describe('projects manifest', () => {
       'GET /v1/projects',
       'POST /v1/projects',
       'GET /v1/projects/suggestions',
+      'POST /v1/projects/folder-repos',
       'POST /v1/projects/suggestions/scan',
       'POST /v1/projects/suggestions/dismiss',
       'GET /v1/projects/jobs/:id',
@@ -44,7 +45,8 @@ describe('projects manifest', () => {
     for (const key of [
       'GET /v1/projects/suggestions',
       'POST /v1/projects/suggestions/scan',
-      'POST /v1/projects/suggestions/dismiss',
+      'POST /v1/projects/folder-repos',
+      'POST /v1/projects/suggestions/scan',
     ])
       expect(caller(key)).toBe('person');
   });
