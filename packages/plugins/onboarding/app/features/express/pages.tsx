@@ -13,7 +13,7 @@ import {
   useOneCode,
   type WindowOpener,
 } from '@ferretry/app/ui';
-import { Check, ChevronRight, ExternalLink, Lock, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
+import { Check, ChevronRight, ExternalLink, Lock, Minus, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import { withWalkedSteps } from '../setup-flow/walked-steps.ts';
 import {
@@ -30,7 +30,7 @@ import {
 } from './express-model.ts';
 import { KeyField, type KeyFieldHandle } from './key-field.tsx';
 
-const progressAt = (stage: number): StepProgressProps => ({
+export const progressAt = (stage: number): StepProgressProps => ({
   segments: STAGES.map(label => ({ id: label, label })),
   current: STAGES[stage - 1] ?? STAGES[0],
   step: stage,
@@ -725,9 +725,14 @@ function Tasks({ tasks }: { readonly tasks: readonly Task[] }): ReactNode {
               <Spinner size={18} />
             ) : task.state === 'failed' ? (
               <TriangleAlert size={16} />
+            ) : task.state === 'left-out' ? (
+              <Minus size={16} />
             ) : null}
           </span>
-          <span>{task.words}</span>
+          <span>
+            {task.words}
+            {task.reason === undefined ? null : <span className="fy-ex-tasks__why">{task.reason}</span>}
+          </span>
         </li>
       ))}
     </ol>

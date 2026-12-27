@@ -72,6 +72,13 @@
   --tool-plan: #5b5bd6;
   --tool-wait: #696f7d;
   --tool-generic: #6e6e7c;
+  /* ---- the four segments of an item and of a topic: What you wanted, Based on, Context, Where we are (ui/segments.tsx).
+     A colour ROLE each, so a theme may change it; never the only sign of a segment (its name and sign stand beside it). ---- */
+  --seg-wanted: var(--accent);
+  /* Plum, not the patch tone: that one reads as an error, and red and amber stay for warnings. Light here, dark below. */
+  --seg-based: #a8437f;
+  --seg-around: var(--muted);
+  --seg-where: var(--src-codex);
   /* ---- syntax (consumed by highlight.css) ---- */
   --syn-comment: #61616f;
   --syn-keyword: #b81466;
@@ -167,4 +174,5 @@
 :root[data-mode='dark'],
 [data-swatch][data-mode='dark'] {
   color-scheme: dark;
+  --seg-based: #d58ac0;
 }

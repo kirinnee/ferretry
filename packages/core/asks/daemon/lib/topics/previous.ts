@@ -82,6 +82,7 @@ export const previousAgenda = (row: AskDb, topic: number, rows: readonly unknown
   const stored = JSON.parse(found.content_json) as Stored;
   const document = stored.document as Pick<AgendaBody, 'whereWeAre' | 'links'> & {
     readonly rounds: readonly AgendaRound[];
+    readonly page?: AgendaPreviousRead['page'];
   };
   const id = idText(row.id);
   return {
@@ -98,5 +99,6 @@ export const previousAgenda = (row: AskDb, topic: number, rows: readonly unknown
       rounds: document.rounds,
       links: document.links,
     },
+    ...(document.page === undefined ? {} : { page: document.page }),
   };
 };

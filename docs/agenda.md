@@ -147,7 +147,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
 - **What was typed and never sent comes back in the next round** (the owner: "why do we need to quote that? the ferret should always rewrite the whole agenda"; `lib/carry-words.ts`). A field with the
   same id and kind holds it again, else the one field with the very same label and kind, with a quiet "from before"; a text also when the question's words changed, a pick only under the same question
-  and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out. Never beside a choice: its yes
+  and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out; the line stands there again after a reload, until he changes them. Never beside a choice: its yes
   may allow something, and words beside such a yes make it none; there they wait for the next round that is no choice. The device forgets them only once the box holds them.
 - With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
   secret has no message box beside it**: a password typed there would go to the ferret as a message.
@@ -317,7 +317,9 @@ ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mo
 
 With it on, the chip above the composer says how many of the ferret's
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
-of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
+of the chip, over the dimmed messages and never over the message box. With exactly ONE open item, needing the owner, and nothing
+else in the list (not cut short, no new answer, nothing resting), the tap opens that item itself at once, over the chat: a list of one row is
+one press too many (lizzette, 2026-12-26: "one open item opens directly from the number"); the number's spoken name then ends "open it". The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog
 the chat itself shows is left out of the chip. A topic is no item ([topics.md](topics.md#topic)): it is never counted or listed there.
 The box "What I need from you" is drawn only when something stands in it.
@@ -1213,8 +1215,15 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
+**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Context**, `where` is
+**Where we are**. `basis` and `around` (1 to 320 characters, or `not-needed`) are optional: not written, there is no key in the store and nothing is
+drawn, so an item from before has the parts it has. In the store `about` stays `premise`; `basis`, `around` and `idea` are three optional keys of
+`page`, and the plain version carries the first two in its `context` under their headings. `--still-true` knows them by these names. `done --result`
+drops `basis` and `around` (the result is one line) and keeps `idea`.
+
 What `about` says is also fixed by the start text, not by the program: one short line, **the owner's wish** as it is (nothing before it: "You
-asked: …" is no longer taught, 26 December 2026) or "Not asked by you: …" when it is the ferret's own idea. Only what the owner wrote counts as a
+asked: …" is no longer taught, 26 December 2026). When it is the ferret's own idea the item says `idea: true`, a fact and never a way to begin a
+sentence; an item from before may still begin with "Not asked by you: …". Only what the owner wrote counts as a
 wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
 line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
 

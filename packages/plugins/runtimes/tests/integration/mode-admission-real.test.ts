@@ -130,7 +130,7 @@ esac
 `,
     0o700,
   );
-  // This executable never starts a server or a process. Its launch receipt proves admission reached the runner.
+  // This executable never starts a server or a process. It keeps every script it is handed: a ferret's `new-session` in there proves admission reached the runner.
   await put(
     join(root, 'bin/tmux'),
     `#!/bin/sh
@@ -138,7 +138,7 @@ case " $* " in
   *' -V '*) echo 'tmux 3.6a';;
   *' has-session '*) exit 1;;
   *' start-server '*) printf 'on\\nDISPLAY\\n';;
-  *' source-file '*) cat >/dev/null; echo launch >> '${root}/launches'; echo '%1|';;
+  *' source-file '*) cat >> '${root}/launches'; echo '%1|';;
   *' display-message '*) echo '3.6a';;
 esac
 `,
@@ -153,7 +153,9 @@ esac
   child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
     env: {
-      PATH: `${root}/bin:${process.env.PATH ?? ''}`,
+      // A short PATH: a test daemon refuses a launch whose PATH it cannot search to the end, and the kernel searches 64 folders at most. The dev shell,
+      // the pinned Chrome and the Nix folders the daemon adds are more, so nothing would start here for a reason that is not the row's.
+      PATH: `${root}/bin:${dirname(process.execPath)}:/usr/bin:/bin`,
       HOME: join(root, 'user-home'),
       FY_HOME: home,
       FY_PORT: String(port),
@@ -206,6 +208,25 @@ afterAll(async () => {
   if (root !== undefined) await rm(root, { recursive: true, force: true });
 });
 
+/** The `new-session` lines kept so far (the daemon hands tmux other scripts too, at its boot for one: those are no launch). */
+const newSessions = async (): Promise<readonly string[]> => {
+  const file = Bun.file(join(root, 'launches'));
+  return (await file.exists()) ? (await file.text()).split('\n').filter(line => line.includes('new-session')) : [];
+};
+
+/** Waits until THIS ferret was launched. When it never is, the failure says what the daemon knows: the ferret's record and its log lines. */
+const expectLaunched = async (answer: { readonly text: string }): Promise<void> => {
+  const { id } = JSON.parse(answer.text) as { id: string };
+  const launched = async () => (await newSessions()).some(line => line.includes(id));
+  const until = Date.now() + 10_000;
+  while (!(await launched()) && Date.now() < until) await Bun.sleep(30);
+  if (await launched()) return;
+  const record = await call('GET', `/v1/ferrets/${id}`);
+  const log = await readFile(join(home, 'logs/fyd.log'), 'utf8').catch(() => logs);
+  const said = log.split('\n').filter(line => line.includes(id) || line.includes('test mode refused'));
+  throw new Error(`${id} was never launched.\n${record.text}\n${said.slice(-20).join('\n')}`);
+};
+
 const start = (runtime: string, mode: 'auto' | 'interactive') =>
   call('POST', '/v1/ferrets', {
     folder: root,
@@ -218,14 +239,12 @@ const start = (runtime: string, mode: 'auto' | 'interactive') =>
 test('MUST 1: installed Claude without Auto admits normal launches and refuses auto through fyd', async () => {
   const normal = await start('play', 'interactive');
   expect(normal.status, `${normal.text}\n${logs}`).toBe(201);
-  const receiptBy = Date.now() + 3000;
-  while (!(await Bun.file(join(root, 'launches')).exists()) && Date.now() < receiptBy) await Bun.sleep(30);
-  const launches = await readFile(join(root, 'launches'), 'utf8');
-  expect(launches).toContain('launch');
+  await expectLaunched(normal);
+  const launches = await newSessions();
   const auto = await start('play', 'auto');
   expect(auto.status, auto.text).toBe(409);
   expect(auto.text).toContain('does not accept Auto mode');
-  expect(await readFile(join(root, 'launches'), 'utf8')).toBe(launches);
+  expect(await newSessions()).toEqual(launches);
 });
 
 test('MUST 2: former names retain published auto refusals on start', async () => {
@@ -258,13 +277,9 @@ test('R1: Codex without publication rows admits interactive and auto through fyd
   expect(manifest.accounts.every((account: { kind: string }) => account.kind !== 'codex')).toBe(true);
   expect(manifest.runtimes.every((runtime: { name: string }) => runtime.name !== 'code')).toBe(true);
   for (const mode of ['interactive', 'auto'] as const) {
-    const before = (await readFile(join(root, 'launches'), 'utf8')).length;
     const started = await start('code', mode);
     expect(started.status, started.text).toBe(201);
-    const receiptBy = Date.now() + 3000;
-    while ((await readFile(join(root, 'launches'), 'utf8')).length === before && Date.now() < receiptBy)
-      await Bun.sleep(30);
-    expect((await readFile(join(root, 'launches'), 'utf8')).length).toBeGreaterThan(before);
+    await expectLaunched(started);
   }
 });
 
