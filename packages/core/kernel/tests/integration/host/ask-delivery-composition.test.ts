@@ -133,7 +133,7 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
     const read = async () => {
       const at = `/v1/ferrets/${lead.id}`;
       const { messages } = (await w.h.request('GET', `${at}/queue`)).json<{
-        messages: { text: string; sender: string; by?: unknown }[];
+        messages: { text: string; sender: string; from?: string; by?: { kind: string } }[];
       }>();
       return messages.filter(message => message.text.includes('before the owner'));
     };
@@ -148,8 +148,8 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
     expect(text.split('I tried to put this item before the owner').length - 1).toBe(1);
     expect(text.split('I tried to put this notice before the owner').length - 1).toBe(1);
     // Never the owner's: the mailbox names the sub-ferret as who sent it.
-    expect(handed.map(({ sender, by }) => [sender, by])).toEqual(
-      handed.map(() => ['agent', { kind: 'ferret', name: child.address }]),
+    expect(handed.map(({ sender, from, by }) => [sender, from, by?.kind])).toEqual(
+      handed.map(() => ['agent', child.id, 'ferret']),
     );
     expect(text).toContain('Ship it?');
     const listed = await w.h.request('GET', `/v1/ferrets/${child.id}/agenda`);
