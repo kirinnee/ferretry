@@ -52,24 +52,23 @@ describe('allowedMove', () => {
   });
 
   it('should propose, not move, onto the row a key got by itself unless the owner marked that key too', () => {
-    // Arrange: a ferret on a plan login whose limit ran out, and a row a paid key of the same maker got by itself
-    // (a ready row on another agent). The row is in the runtimes list like any other; the mark decides, not the row.
-    const derived = runtime('paid-key', {
-      harness: 'opencode',
-      credential: { id: 'paid-key-login', store: 'ferretry' },
-    });
+    // Arrange: both logins sit on a third harness (the adapter keeps such a harness word as it is: no family can equal it,
+    // so a Claude Code or Codex ferret is never moved onto it); the row of the paid key is the one that key got by itself.
+    const third = 'opencode' as unknown as ReturnType<typeof runtime>['harness'];
+    const own = runtime('plan-key', { harness: third, credential: { id: 'plan-key-login', store: 'ferretry' } });
+    const derived = runtime('paid-key', { harness: third, credential: { id: 'paid-key-login', store: 'ferretry' } });
     const marked = (marks: Readonly<Record<string, boolean>>) =>
       facts({
-        runtimes: [runtime('claude-a'), derived],
+        runtimes: [own, derived],
         credentials: Object.entries(marks).map(([id, on]) => credential(id, on ? { allowAutoMove: true } : {})),
         tools: [tool('claude', true)],
       });
     // Act + Assert
     should(
-      allowedMove(marked({ 'claude-a-login': true, 'paid-key-login': false }), 'claude-a-wrapper', derived),
+      allowedMove(marked({ 'plan-key-login': true, 'paid-key-login': false }), 'plan-key-wrapper', derived),
     ).be.undefined();
     should(
-      allowedMove(marked({ 'claude-a-login': true, 'paid-key-login': true }), 'claude-a-wrapper', derived),
-    ).deepEqual({ from: 'claude-a-login', to: 'paid-key-login' });
+      allowedMove(marked({ 'plan-key-login': true, 'paid-key-login': true }), 'plan-key-wrapper', derived),
+    ).deepEqual({ from: 'plan-key-login', to: 'paid-key-login' });
   });
 });

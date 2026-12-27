@@ -2596,6 +2596,16 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
       const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
       expect(await ids(f)).toEqual(['key']);
       f.logins.setLogins([sampleLogin('key', { store: 'environment', harnesses: ['claude-code', 'codex', 'fourth'] })]);
+      f.logins.setTemplates([
+        {
+          id: 'key',
+          kind: 'templates',
+          harness: HarnessKeySchema.parse('fourth'),
+          env: { FOURTH_API_KEY: '${secret:FOURTH_API_KEY}' },
+          claude: { env: { ANTHROPIC_API_KEY: '${secret:FOURTH_API_KEY}' } },
+          codex: { env: { OPENAI_API_KEY: '${secret:FOURTH_API_KEY}' } },
+        },
+      ]);
       expect(await ids(f)).toEqual(['key']);
       expect(await f.api.get('key' as never)).toMatchObject({ id: 'key', harness: 'fourth' });
       const staged = await f.proposal({
