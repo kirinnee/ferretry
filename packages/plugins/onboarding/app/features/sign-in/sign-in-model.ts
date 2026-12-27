@@ -92,6 +92,8 @@ export interface SignInRow {
   readonly refusal?: string;
   /** The tool takes only a key, proxy or endpoint (the built-in Ferretry agent): the row never offers a subscription **Sign in**. */
   readonly keysOnly?: true;
+  /** The tool is not on this computer yet (its card installs it): its sign-in cannot wait, so the page's line never names it. */
+  readonly notHere?: true;
 }
 
 /** A login that is switched on: a switched-off one refuses every start, so it never counts. */
@@ -201,7 +203,10 @@ export function rowsOf(
   const builtin = shown.filter(isBuiltin);
   return shown.flatMap((tool, place) => {
     if (isMissingTool(tool)) return [missingRowOf(tool)];
-    if (!isBuiltin(tool)) return [rowOf(tool, list)];
+    if (!isBuiltin(tool)) {
+      const row = rowOf(tool, list);
+      return [tool.install?.found === true ? row : { ...row, notHere: true as const }];
+    }
     return shown.findIndex(isBuiltin) === place ? [builtinRowOf(builtin, list)] : [];
   });
 }
@@ -238,8 +243,9 @@ export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-
 /** What is said under the list: while Next is dark, what to sign in to ("Sign in to Claude Code and Codex."); once one tool is ready, that the open ones can wait ("Codex can be signed in later in Settings."). */
 export const missingLine = (rows: readonly SignInRow[]): string => {
   if (nextIsDark(rows)) return holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
-  const open = rows.filter(row => needsLogin(row));
-  return open.length === 0 ? '' : `${namesOf(open)} can be signed in later in Settings.`;
+  // Only a tool that is here and waits for its sign-in can wait: one not installed, or still being checked, is not said (the foot already says "later in Settings").
+  const open = rows.filter(row => needsLogin(row) && row.notHere !== true && row.state.kind !== 'missing' && row.state.kind !== 'checking');
+  return open.length === 0 ? '' : `${namesOf(open)} can wait.`;
 };
 
 const namesOf = (held: readonly SignInRow[]): string => {
