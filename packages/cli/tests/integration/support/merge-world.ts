@@ -40,7 +40,7 @@ const asked = async (daemon: RealDaemon, method: string, path: string, body?: un
 };
 
 /** The lead's folder is a checkout of the repository, and a project that uses the made-up account. */
-async function connectedProject(daemon: RealDaemon): Promise<void> {
+export async function connectedProject(daemon: RealDaemon): Promise<void> {
   const folder = checkoutOf(daemon);
   for (const args of [
     ['init', '-q', '-b', 'main'],

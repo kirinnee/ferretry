@@ -29,16 +29,17 @@ import type { ProjectInfo } from './wire.ts';
  * | 6t | within one of lines 2-6, several projects: the deepest that holds the FOLDER by path, then the deepest folder; an exact tie is ambiguous (as 1x) |  |  |
  * | 6c | the owner's rows that name C pin two different accounts                      | the owner                       | conflict                                 |
  * | 7  | nobody names C, and a project with a linked account that holds the folder by path has a scan row cut at its cap (an unlisted clone) | the path holder (`path`) | unlisted: no identity at all |
- * | 8a | there is no C, and a non-home project holds the folder by path: judged are its repository AT the folder (Git could not be read there), else those BELOW it, else (none below that another project links) ALL of them, attached ones too. One that another project owns by lines 1-6 is not counted | the path holder (`path`) | the ONE account they all have; the project's first account when it has no repository yet; none when none has one; several when they differ; unlisted when such a row is cut at its cap |
+ * | 8a | there is no C, and a non-home project holds the folder by path: judged are its repository AT the folder (Git could not be read there), else those BELOW it, else (none below that another project links) ALL of them, attached ones too. One that another project owns by lines 1-6 is not counted | the path holder (`path`) | the ONE account they all have; the project's first account when it has no repository yet; none when none has one; several when they differ |
  * | 8b | there is no C, 8a gives none, the folder is not the home folder or above, and repositories with an account of any project stand below it | the path holder, if any (`path`) | linked-below: none is lent, and a push to a linked repository is closed there |
  * | 8  | nobody names C (or there is no C): a project holds the folder by path (its named worktree folder, else the deepest folder or attached repository) | it (`path`) | none |
  * | 9  | nothing holds it                                                             | none (`none`)                   | none                                     |
  *
- * Not reached, declared: the home folder itself and above, and any folder outside every linked project with no linked repository below it.
+ * Not reached, declared: a repository the scan itself never listed (it stops at 50 repositories, at its folder limit and at its time);
+ * the home folder itself and above, and any folder outside every linked project with no linked repository below it.
  * They are line 8 or 9 and get none, so a ferret there pushes as the owner, also to a linked repository it walks to.
  *
  * "None" for an account is owner Q7: the ferret pushes on the owner's own Git setup, unchecked, exactly as outside Ferretry. Only
- * an unlisted answer (line 7, and 8a with a row cut at its cap) withholds every identity. What Git gets is fixed at the start, so where 8a says
+ * line 7 (unlisted) withholds every identity. What Git gets is fixed at the start, so where 8a says
  * several and 8b linked-below nobody guesses: the owner's setup stays and every push to a linked repository is closed. Line 7 only when NO project names the repository: a known owner with no account is line 1-6 and
  * pushes as Q7 says (Q1's home folder plus repositories from elsewhere is lines 1, 5 and 6). Path containment never outranks a
  * project that names C: a work tree made by hand under a broad folder is the repository's, wherever it stands.
@@ -272,11 +273,8 @@ const accountOfAll = <T extends OwningProject>(holder: T, repos: readonly RepoBe
   // A project with no repository yet: the first one it gets will have the project's first account.
   const [first, ...others] = new Set(repos.length === 0 ? [holder.accounts?.[0]] : repos.map(each => each.account));
   if (others.length > 0) return { kind: 'several', project: holder };
-  if (first === undefined) return { kind: 'none' };
-  // More clones than the row names: which of them the folder holds is not known, so nothing is said to be "all of them".
-  return repos.some(each => repoIsIncomplete(each.repo))
-    ? { kind: 'unlisted', project: holder }
-    : { kind: 'linked', account: first };
+  // A row cut at its cap is one repository all the same: a clone past the cap has its name and its account.
+  return first === undefined ? { kind: 'none' } : { kind: 'linked', account: first };
 };
 
 /** Lines 8a and 8b: a folder in no repository (or one Git could not read), held by path by `holder` or by nobody. */

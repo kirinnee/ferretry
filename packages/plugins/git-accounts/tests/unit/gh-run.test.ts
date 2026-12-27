@@ -469,11 +469,10 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
       }
     });
 
-    test('a list cut short: said from above, and inside a listed repository it goes', async () => {
+    test('a repository with more clones than its row names is one repository', async () => {
       const { world, ran } = await above([row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] })]);
       try {
-        expect(await ran(['pr', 'list'], '/w')).toContain('cut short. Listed are: acme/app as @octo-fake');
-        expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+        for (const cwd of ['/w', '/w/app-2']) expect(await ran(['pr', 'list'], cwd)).toBe('pr list -R acme/app');
       } finally {
         await world.host.stop();
       }

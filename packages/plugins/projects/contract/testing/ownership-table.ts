@@ -583,7 +583,7 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
   },
   {
     line: '8a',
-    name: 'a row cut at its cap below the folder is not "all of them"',
+    name: 'a row cut at its cap is one repository all the same, whichever of its clones the folder holds',
     projects: [
       project('p', '/srv/p', {
         accounts: ['acc-p'],
@@ -594,7 +594,7 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     commonDirectory: undefined,
     owner: 'p',
     via: 'path',
-    account: { kind: 'unlisted', project: 'p' },
+    account: linked('acc-p'),
   },
   {
     line: '8a',
@@ -711,7 +711,7 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
   },
   {
     line: '8a',
-    name: 'beside a list cut at its cap nothing is said to be all of them',
+    name: 'so it is for a folder beside it',
     projects: [
       project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'a', checkouts: 3, checkoutPaths: ['a', 'b'] }] }),
     ],
@@ -719,7 +719,7 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
     commonDirectory: undefined,
     owner: 'p',
     via: 'path',
-    account: { kind: 'unlisted', project: 'p' },
+    account: linked('acc-p'),
   },
   {
     line: '8a',
