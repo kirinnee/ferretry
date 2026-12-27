@@ -65,6 +65,35 @@ describe('the cards InputRequestService makes are understandable when raised thr
     for (const card of w.cards) expect((await adapter().raise('f1', card as never)).ok).toBe(true);
   });
 
+  /** A sign-in raised through the real adapter, and the item Asks keeps. */
+  const raisedSignIn = async () => {
+    const w = signInWorld();
+    await openSignIn(w);
+    const api = withOneOff(new StubAsksV2Store().view('vault'));
+    const asks = new InputAsksAdapter(api, { promptOf: async () => undefined });
+    const [card] = w.cards;
+    const raised = await asks.raise('f1', card as never);
+    if (!raised.ok) throw new Error(raised.message);
+    return { card, item: await api.show(raised.id as never) };
+  };
+
+  it('should title a sign-in "A ferret signs in", with no name, address or id in it', async () => {
+    const { card, item } = await raisedSignIn();
+
+    expect((card as { title: string }).title).toBe('A ferret signs in');
+    expect(item?.title).toBe('A ferret signs in');
+  });
+
+  it('should keep any sentence that sends the owner elsewhere out of a sign-in’s item', async () => {
+    const { item } = await raisedSignIn();
+
+    expect(item?.why).toBe('Sign-in');
+    expect(item?.howToResolve).toBeUndefined();
+    expect(JSON.stringify([item?.title, item?.why, item?.howToResolve])).not.toMatch(
+      /https?:|open|input form|terminal/iu,
+    );
+  });
+
   it('should say a hand-over of a long page name within the rules', async () => {
     const line = `Ferretry stopped asking for codes for ${'a-very-long-site-name.'.repeat(12)}example.com after 3 rejected codes in 10 minutes. Take the page to finish signing in.`;
     await adapter().handOver('f1', 'request1:stopped', line);

@@ -212,7 +212,11 @@ describe('sign_in: the answer is one of three', () => {
       switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
       machine: async () => ({ status: 'waiting', request: 'in_123' }),
     });
-    should(await tool.run('f1', { site: 'vercel.example' })).eql({ status: 'waiting', request: 'in_123' });
+    should(await tool.run('f1', { site: 'vercel.example' })).eql({
+      status: 'waiting',
+      request: 'in_123',
+      window: 'machine',
+    });
     should(open()).have.length(0);
   });
 
@@ -531,6 +535,10 @@ describe('sign_in: the tool door', () => {
 
   it('should word each of the three answers and mark a stop as an error', () => {
     should(signInWords({ status: 'waiting', request: 'ask1' })).containEql('ask1');
+    should(signInWords({ status: 'waiting', request: 'ask1' })).containEql('call sign_in again after they answer');
+    should(signInWords({ status: 'waiting', request: 'ask1', window: 'machine' })).equal(
+      'Waiting on the owner: request ask1 is open for them to answer. Wait with input_wait, then open the site with browser_open; its page is signed in.',
+    );
     should(signInWords({ status: 'stopped', login: 'x.example', step: 'run', why: 'because' })).containEql('because');
   });
 });

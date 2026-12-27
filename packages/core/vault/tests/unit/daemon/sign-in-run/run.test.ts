@@ -1330,7 +1330,10 @@ describe('fitOf: a split code is proved as one row from the Vault’s own look',
     should(fit(6, at({ visible: false }))).equal('by_hand');
     should(fit(6, at({ unread: true }))).equal('by_hand');
     should(fit(6, at({ frameId: 'frame-2' }))).equal('by_hand');
-    should(fit(6, at({ frameOrigin: 'https://elsewhere.example.net' }))).equal('elsewhere');
+    // The first box that is not on the address decides: an earlier box that cannot be proved alone must not hide it.
+    should(
+      fit(6, (box, index) => (index === 1 ? { ...box, frameOrigin: 'https://elsewhere.example.net' } : box)),
+    ).equal('elsewhere');
   });
 
   it('should judge a lone box as before: a marked one fits, and an unmarked one does not', () => {

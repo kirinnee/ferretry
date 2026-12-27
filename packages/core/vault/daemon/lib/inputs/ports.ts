@@ -222,6 +222,9 @@ export interface TypeOptions {
 export const PASTE_TITLE = 'Wants to paste a secure copy';
 
 /** The card the owner answers. The daemon words the title and ask; the agent's prompt rides as `prompt` only. */
+/** The title of a sign-in's card: the one wording the adapter knows a sign-in by, with no name, address or id in it. */
+export const SIGN_IN_TITLE = 'A ferret signs in';
+
 export interface InputCard {
   readonly requestId: string;
   readonly title: string;
