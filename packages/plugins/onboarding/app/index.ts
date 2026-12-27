@@ -30,6 +30,7 @@ const shellPanel =
       | 'createPermissionsPanel'
       | 'createHostToolsPanel'
       | 'createToolsLinePanel'
+      | 'createTunnelProgramPanel'
       | 'createMcpPanel',
   ) =>
   (client: PluginClient): AppComponent<PanelProps> =>
@@ -77,6 +78,8 @@ export default provideToShell(
           'host-tools-step': forSubject('onboarding.host-tools', shellPanel('createHostToolsPanel')(client)),
           // A computer's first page: no ferret can start while tmux is missing (one line, gone when tmux is there).
           'tools-line': shellPanel('createToolsLinePanel')(client),
+          // On Connections' card, where the tunnel lacks its program.
+          'tunnel-program': shellPanel('createTunnelProgramPanel')(client),
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),
           'mcp-step': forSubject('onboarding.mcp', shellPanel('createMcpPanel')(client)),
         },

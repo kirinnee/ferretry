@@ -27,6 +27,10 @@
  *   page of one ask, and a window for a different ask opened over it could take what was meant for the first. That other
  *   ask waits in Needs you with its count, and the window may open when the page goes. A window already open stays. What the
  *   owner presses (a tap, `openRequest`, Next) for another ask opens it as today.
+ * - AFTER A SEND, NO WINDOW BY ITSELF. Once a request of this machine was sent from its window (`settle`), or a request a page
+ *   HELD has been let go (sent there, or the owner went on), no other request opens a window by itself any more: it waits in
+ *   Needs you until the owner opens it (a tap, `openRequest`, Next). A second window opening, empty, at the very place of the
+ *   first sends a password typed again to the OTHER ferret's terminal.
  * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
  * - A DONE CARD stays to say what happened until Next or Close; one with `leaveAfterMs` closes by itself after that long, and
  *   only while nothing else waits (the owner is never moved to another card by a timer).
@@ -41,6 +45,7 @@ import {
   type BackgroundViewProps,
   type RequestCard,
   type RequestKind,
+  heldReleaseCount,
   isRequestOnScreen,
   publishRequestCards,
   useLockedDaemons,
@@ -73,6 +78,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const [tappedWait, setTappedWait] = useState<number | undefined>();
   // The card the owner asked for (a tap, openRequest, Next): it opens even while a page draws another request.
   const [askedKey, setAskedKey] = useState<string | undefined>();
+  // A request was sent (from the window, or on a page that has since let it go): no other opens by itself (see the head).
+  const [afterSend, setAfterSend] = useState(false);
   const locked = useLockedDaemons().includes(daemon);
   // What the choosing reads between renders. The card on screen is kept as last read: once it is sent the daemon stops
   // listing it, and the card must still say what happened rather than vanish.
@@ -97,6 +104,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
+    // The card on screen that left the list before its own answer (the daemon tells the list BEFORE it answers a Send): the window
+    // keeps it, as last read, until its answer comes or the owner closes it, and no other card takes its place.
+    leftKey: undefined as string | undefined,
+    // How many held requests pages had let go of at the last read: more now means one was sent there, or the owner went on.
+    released: heldReleaseCount(daemon),
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
   });
@@ -123,6 +135,26 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       dismissed: now.dismissed,
       pinnedAsk: pinned,
     });
+    // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
+    // its way. Nothing else opens by itself from now on, and when another card would take its place and nobody chose that (no
+    // tap, no Next), the window keeps this one, as last read, until its answer comes or the owner closes it.
+    const kept = now.kept;
+    if (
+      now.currentKey !== undefined &&
+      now.currentKey === now.shownKey &&
+      pinned === undefined &&
+      !now.ownerStep &&
+      now.settledKey !== now.currentKey &&
+      kept?.key === now.currentKey &&
+      !list.some(card => card.key === now.currentKey) &&
+      (kept.ask === undefined || !now.onScreen.has(kept.ask))
+    ) {
+      setAfterSend(true);
+      if (key !== undefined && key !== now.currentKey) {
+        now.leftKey = now.currentKey;
+        return;
+      }
+    }
     if (read && pinned !== undefined && list.some(card => card.key === key && card.ask === pinned))
       now.pinnedAsk = undefined;
     if (
@@ -220,9 +252,14 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   // The asks drawn on the page: the window leaves them out of its queue and its seat, and takes them back when the page goes.
   const onScreen = useRequestsOnScreen(daemon);
   useEffect(() => {
-    live.current.onScreen = onScreen;
+    const now = live.current;
+    // A request a page HELD has been let go: nothing else opens a window by itself from here on.
+    const released = heldReleaseCount(daemon);
+    if (released > now.released) setAfterSend(true);
+    now.released = released;
+    now.onScreen = onScreen;
     publish();
-  }, [onScreen, publish]);
+  }, [onScreen, publish, daemon]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
@@ -275,14 +312,17 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   const card =
     cards.find(each => each.key === currentKey) ??
-    (currentKey !== undefined && settledKey === currentKey ? live.current.kept : undefined);
+    (currentKey !== undefined && (settledKey === currentKey || live.current.leftKey === currentKey)
+      ? live.current.kept
+      : undefined);
   if (card !== undefined && card.key === currentKey) live.current.kept = card;
   const settled = card !== undefined && settledKey === card.key;
   // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
   // A page draws a request: no other ask opens a window by itself (see the head of this file).
   const pageBusy = onScreen.size > 0;
-  const mayOpen = card === undefined || !pageBusy || card.key === askedKey || card.key === live.current.shownKey;
+  const mayOpen =
+    card === undefined || card.key === askedKey || card.key === live.current.shownKey || (!pageBusy && !afterSend);
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
@@ -324,6 +364,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const now = live.current;
     if (card !== undefined) now.dismissed.add(card.key);
     now.ownerStep = true;
+    now.leftKey = undefined;
     now.currentKey = undefined;
     now.kept = undefined;
     setCurrentKey(undefined);
@@ -355,6 +396,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     next();
   };
   const settle = (key: string): void => {
+    setAfterSend(true);
     live.current.settledKey = key;
     setSettledKey(key);
     relist();

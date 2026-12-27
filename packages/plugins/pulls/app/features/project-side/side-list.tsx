@@ -47,7 +47,7 @@ function PanelNeeds({
   return (
     <nav
       aria-label="Needs you"
-      className="mb-xs grid min-w-0 rounded-panel border border-warn px-panel py-xs"
+      className="grid min-w-0 rounded-panel border border-warn px-panel py-xs"
       data-project-side-needs=""
     >
       {rows.slice(0, NEEDS_SHOWN).map(row => (
@@ -96,24 +96,28 @@ export function ProjectSideList({
 }) {
   const part = { client, daemon, project, layout: 'narrow', onNavigate } as const;
   // The panel on show is a screen the watch should know about; a hidden one reads what is kept.
-  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive');
+  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive', project);
   const view =
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   // With no repository in the answer the two parts would say only "No open PRs": the reason is the true sentence (no account, watch off, not read yet).
   // Only the project's own record can tell "no repository in the folder" from "not read yet": the reading carries it.
   const noRepo = reading.status === 'ready' && reading.projects.get(project)?.noRepo === true;
   const reason = view !== undefined && view.repos.length === 0 ? emptyReason(view, [], 'all', noRepo) : undefined;
-  if (reason !== undefined)
+  // A project's own repositories stand in the panel with no GitHub read behind them: they are listed, and the sentence is the part's own.
+  const hasLocal = reading.status === 'ready' && (reading.projects.get(project)?.local.length ?? 0) > 0;
+  if (reason !== undefined && !hasLocal)
     return (
       <p className="m-panel text-meta text-muted" data-project-side-empty={reason} role="status">
         {EMPTY_WORDS[reason]}
       </p>
     );
+  if (reason !== undefined) return <OverviewRepositories {...part} />;
+  // The same air between the parts as on the project page (22 px), so a heading never sticks to the card above it.
   return (
-    <>
+    <div className="grid min-w-0 gap-[22px]" data-project-side-parts="">
       <PanelNeeds daemon={daemon} onNavigate={onNavigate} project={project} view={view} />
       <OverviewRepositories {...part} />
       <OverviewOpenPulls {...part} />
-    </>
+    </div>
   );
 }

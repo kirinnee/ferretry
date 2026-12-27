@@ -38,6 +38,7 @@ describe('the feature, its routes and its settings entry', () => {
       'permissions-step',
       'host-tools-step',
       'tools-line',
+      'tunnel-program',
       'appearance-step',
       'mcp-step',
     ]);
@@ -51,6 +52,7 @@ describe('the feature, its routes and its settings entry', () => {
       'onboarding.step.appearance-step',
       'onboarding.step.mcp-step',
       'home.needs.tools-line',
+      'connections.tunnel-program.tunnel-program',
     ]);
     // The flow is drawn alone: no drawer, bars or side column.
     expect(manifest.ui?.screens?.find(screen => screen.id === 'flow')).toMatchObject({

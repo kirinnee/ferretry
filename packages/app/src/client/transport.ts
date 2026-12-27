@@ -55,6 +55,12 @@ export interface SocketListeners {
    * (what is sent before a stream is open is lost).
    */
   readonly extra?: 'wait' | 'ask';
+  /**
+   * The stream can be taken up again on another session without anybody noticing: its owner says what it wants in `onOpen`,
+   * from what it holds. When the page moves to a better way its next session is opened beside the old one, `onOpen` is called
+   * AGAIN, and from there every frame is the new one's. Without it a stream stays on the way it was opened on until it ends.
+   */
+  readonly moves?: true;
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;

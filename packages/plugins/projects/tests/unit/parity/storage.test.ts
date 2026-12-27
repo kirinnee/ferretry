@@ -6,9 +6,9 @@ import manifest from '../../../manifest.ts';
 import { fakeMachine } from '../daemon/support.ts';
 
 describe('storage parity', () => {
-  test('F-0286 the registry is a state file of this plugin, projects.json, format 1 first (suggestions.json and settings-proposals.json follow)', async () => {
+  test('F-0286 the registry is a state file of this plugin, projects.json, format 2 (suggestions.json and settings-proposals.json follow)', async () => {
     expect(manifest.data.state.map(file => [file.name, file.path, file.store, file.format])).toEqual([
-      ['projects', 'projects.json', 'json', 1],
+      ['projects', 'projects.json', 'json', 2],
       ['project-suggestions', 'suggestions.json', 'json', 1],
       ['project-settings-proposals', 'settings-proposals.json', 'json', 1],
     ]);
@@ -31,7 +31,7 @@ describe('storage parity', () => {
     const stored = JSON.parse(host.state('projects').raw(PROJECTS_STATE) as string) as Record<string, unknown>;
 
     expect(Object.keys(stored)[0]).toBe('format');
-    expect(stored).toEqual({ format: 1, projects: [record] });
+    expect(stored).toEqual({ format: 2, projects: [record] });
   });
 
   test('F-0286 a registry that is today’s bare array is damaged, never read as empty or converted', async () => {

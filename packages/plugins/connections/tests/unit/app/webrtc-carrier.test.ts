@@ -11,6 +11,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   browserWebRtcDialer,
+  OWN_TRAFFIC_BYTES,
   WEBRTC_CHANNEL_OPEN_DEADLINE_MS,
   WEBRTC_NO_PATH_REASON,
   WebRtcCarrier,
@@ -40,6 +41,10 @@ class ManualTimers implements WebRtcTimers {
     this.#due.delete(handle as number);
   }
 
+  now(): number {
+    return this.#now;
+  }
+
   /** Advance the clock, running every timer that comes due in order. */
   advance(milliseconds: number): void {
     const until = this.#now + milliseconds;
@@ -59,6 +64,7 @@ class ManualTimers implements WebRtcTimers {
 class FakeChannel implements WebRtcDataChannelLike {
   readyState = 'connecting';
   binaryType = 'blob';
+  bufferedAmount = 0;
   readonly sent: Array<ArrayBuffer | string> = [];
   closed = false;
   onopen: (() => void) | null = null;
@@ -364,6 +370,78 @@ describe('the WebRTC carrier, browser side', () => {
     await should(dial).be.rejectedWith('the WebRTC attempt was cancelled');
   });
 
+  it('should go on with a negotiation another dial still waits for when the first one is given up', async () => {
+    // Arrange
+    const built = harness();
+    const abort = new AbortController();
+    const first = built.subject.dial(abort.signal);
+    const second = built.subject.dial(new AbortController().signal);
+    await settle();
+
+    // Act
+    abort.abort();
+    await should(first).be.rejectedWith('the WebRTC attempt was cancelled');
+    built.peers[0]?.gatherComplete();
+    await settle();
+    built.peers[0]?.connect();
+    await second;
+
+    // Assert
+    should(built.peers.map(peer => peer.closed)).deepEqual([false]);
+    should(built.offers).have.length(1);
+  });
+
+  it('should start its own negotiation after one everybody gave up, and never keep the given-up one', async () => {
+    // Arrange — given up in the very moment its channel opened.
+    const built = harness();
+    const abort = new AbortController();
+    const first = built.subject.dial(abort.signal);
+    await settle();
+    built.peers[0]?.gatherComplete();
+    await settle();
+    built.peers[0]?.connect();
+
+    // Act
+    abort.abort();
+    await should(first).be.rejectedWith('the WebRTC attempt was cancelled');
+    await connected(built);
+
+    // Assert
+    should(built.peers.map(peer => peer.closed)).deepEqual([true, false]);
+  });
+
+  it('should give a running negotiation up when the connection is closed', async () => {
+    // Arrange
+    const built = harness();
+    const dial = built.subject.dial(new AbortController().signal);
+    await settle();
+    built.peers[0]?.gatherComplete();
+    await settle();
+
+    // Act
+    built.subject.close();
+
+    // Assert
+    await should(dial).be.rejectedWith('the WebRTC attempt was cancelled');
+    should(built.peers[0]?.closed).be.true();
+  });
+
+  it('should keep a connection that was heard while one more channel would not open', async () => {
+    // Arrange — a slow line: the new channel waits, the session beside it still hears the daemon.
+    const built = harness();
+    await connected(built);
+    const slow = built.subject.dial(new AbortController().signal);
+
+    // Act
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+    built.timers.advance(WEBRTC_CHANNEL_OPEN_DEADLINE_MS);
+
+    // Assert
+    await should(slow).be.rejectedWith('the peer-to-peer connection was too slow to open another channel');
+    should(built.peers.map(peer => peer.closed)).deepEqual([false]);
+    should(built.peers[0]?.channels.map(channel => channel.closed)).deepEqual([false, true]);
+  });
+
   it('should open every later session as a new channel on the same connection, with no signalling', async () => {
     // Arrange
     const built = harness();
@@ -436,6 +514,219 @@ describe('the WebRTC carrier, browser side', () => {
     // Assert
     should(built.peers.map(peer => peer.closed)).deepEqual([true, false]);
     should(built.offers).have.length(2);
+  });
+
+  /** One ping on a connected session's channel, answered after `ms`. */
+  const answeredAfter = async (built: Harness, ms: number) => {
+    const socket = await connected(built);
+    socket.sendText('fy-ping');
+    built.timers.advance(ms);
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+    return socket;
+  };
+
+  it.each([
+    ['a line whose pongs take 2 s keeps its connection, only the channel is given up', 2_000, false],
+    ['a pong that a sleeping page kept for a minute says nothing about the line', 60_000, true],
+  ])('when a channel does not open in time, %s', async (_name, pongMs, closed) => {
+    // Arrange
+    const built = harness();
+    await answeredAfter(built, pongMs);
+    const stalled = built.subject.dial(new AbortController().signal);
+
+    // Act
+    built.timers.advance(WEBRTC_CHANNEL_OPEN_DEADLINE_MS);
+    await should(stalled).be.rejected();
+
+    // Assert
+    should(built.peers[0]?.closed).equal(closed);
+  });
+
+  /** Chrome over a path that died: every new channel says it is open at once, and nothing is ever heard. */
+  const died = async (built: Harness) => {
+    const socket = await connected(built);
+    built.timers.advance(0);
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'ready' });
+    (built.peers[0] as FakePeer).opensAtOnce = true;
+    return socket;
+  };
+
+  it('should drop a silent connection with the first session that ends for want of a pong, though its close code says nothing', async () => {
+    // Arrange — another address the browser does not name: it still reads connected.
+    const built = harness();
+    const socket = await died(built);
+    const other = await built.subject.dial(new AbortController().signal);
+    built.peers[0]?.channels[1]?.onmessage?.({ data: 'fy-pong' });
+    const ends: string[] = [];
+    other.onClose = (_code, reason) => ends.push(reason);
+
+    // Act — both are asked; the first gives up at its deadline.
+    socket.sendText('fy-ping');
+    other.sendText('fy-ping');
+    built.timers.advance(5_000);
+    should(built.peers[0]?.closed).be.false();
+    socket.close(1000, 'no heartbeat');
+
+    // Assert
+    should(built.peers[0]?.closed).be.true();
+    // The other session hears it at once (the browser tells the channels of a connection it closes nothing).
+    should(ends).deepEqual(['the peer-to-peer channel closed']);
+    await connected(built);
+    // It is over: nothing it still does touches the new connection.
+    other.sendText('fy-ping');
+    built.timers.advance(5_000);
+    other.close(1000, 'late');
+    should(built.peers.map(peer => peer.closed)).deepEqual([true, false]);
+  });
+
+  it('should not keep a dead connection for dials that are each given up after a second', async () => {
+    // Arrange
+    const built = harness();
+    (await died(built)).close(1000, 'left');
+
+    // Act
+    for (let dial = 0; dial < 4; dial += 1) {
+      const socket = await built.subject.dial(new AbortController().signal);
+      built.timers.advance(1_000);
+      should(built.peers[0]?.closed).be.false();
+      socket.close(1000, 'another way answered first');
+    }
+
+    // Assert — the four seconds count from the first of them.
+    should(built.peers[0]?.closed).be.true();
+    should(built.peers).have.length(1);
+  });
+
+  it('should count dials given up before their channel opened the same way', async () => {
+    // Arrange
+    const built = harness();
+    (await connected(built)).close(1000, 'left');
+
+    // Act
+    for (let dial = 0; dial < 4; dial += 1) {
+      const abort = new AbortController();
+      const left = built.subject.dial(abort.signal);
+      built.timers.advance(1_000);
+      abort.abort();
+      await should(left).be.rejectedWith('the WebRTC attempt was cancelled');
+    }
+
+    // Assert
+    should(built.peers[0]?.closed).be.true();
+  });
+
+  it('should leave a slow line alone when a session is left with its ping open, unless it was the last one', async () => {
+    // Arrange — the pong takes longer than 4 s, and the person leaves a page meanwhile.
+    const built = harness();
+    const page = await died(built);
+    const chat = await built.subject.dial(new AbortController().signal);
+
+    // Act
+    page.sendText('fy-ping');
+    chat.sendText('fy-ping');
+    built.timers.advance(4_000);
+    page.close(1000, 'left');
+    const beside = built.peers[0]?.closed;
+    chat.close(1000, 'left');
+
+    // Assert
+    should(beside).be.false();
+    should(built.peers[0]?.closed).be.true();
+  });
+
+  it('should not count a dial given up before its answer against the sessions that stay', async () => {
+    // Arrange
+    const built = harness();
+    await died(built);
+    const page = await built.subject.dial(new AbortController().signal);
+    const abort = new AbortController();
+    (built.peers[0] as FakePeer).opensAtOnce = false;
+    const given = built.subject.dial(abort.signal);
+
+    // Act
+    abort.abort();
+    await should(given).be.rejectedWith('the WebRTC attempt was cancelled');
+    built.timers.advance(4_000);
+    page.close(1000, 'left');
+
+    // Assert — the first session is still on it.
+    should(built.peers[0]?.closed).be.false();
+  });
+
+  it('should wait as long as the slowest pong of the line says before a session that waited in vain drops the connection', async () => {
+    // Arrange — a phone in a train: the pong took 2 s, so 10 s of silence are nothing.
+    const built = harness();
+    const socket = await died(built);
+    const next = await built.subject.dial(new AbortController().signal);
+    await built.subject.dial(new AbortController().signal);
+    socket.sendText('fy-ping');
+    built.timers.advance(2_000);
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+
+    // Act
+    socket.sendText('fy-ping');
+    built.timers.advance(9_900);
+    next.close(1000, 'no session');
+    const patient = built.peers[0]?.closed;
+    built.timers.advance(200);
+    socket.close(1000, 'no heartbeat');
+
+    // Assert — another session is still on it.
+    should(patient).be.false();
+    should(built.peers[0]?.closed).be.true();
+  });
+
+  it('should drop a silent connection with a session the machine never began on it', async () => {
+    // Arrange
+    const built = harness();
+    await died(built);
+    const socket = await built.subject.dial(new AbortController().signal);
+
+    // Act
+    built.timers.advance(4_000);
+    socket.close(1000, 'no session');
+
+    // Assert
+    should(built.peers[0]?.closed).be.true();
+  });
+
+  it('should count the first words of a new channel as heard, though its session has not taken it over', async () => {
+    // Arrange
+    const built = harness();
+    const socket = await died(built);
+    socket.sendText('fy-ping');
+    const dialled = built.subject.dial(new AbortController().signal);
+    built.peers[0]?.channels[1]?.onmessage?.({ data: 'ready' });
+    const other = await dialled;
+
+    // Act
+    socket.close(1000, 'no heartbeat');
+    other.close(1000, 'no session');
+
+    // Assert
+    should(built.peers[0]?.closed).be.false();
+  });
+
+  it('should keep a connection that is heard while one session on it ends unanswered, and one that only waits for a slow request', async () => {
+    // Arrange
+    const built = harness();
+    const socket = await died(built);
+    const slow = await built.subject.dial(new AbortController().signal);
+
+    // Act — the slow session is never answered, the other one is heard every two seconds.
+    for (let round = 0; round < 5; round += 1) {
+      slow.sendText('fy-ping');
+      built.timers.advance(2_000);
+      built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+    }
+    slow.close(1000, 'no heartbeat');
+    // A request that takes long is no question the daemon answers at once.
+    socket.send(new Uint8Array([1]));
+    built.timers.advance(9_000);
+    (await built.subject.dial(new AbortController().signal)).close(1000, 'left');
+
+    // Assert
+    should(built.peers[0]?.closed).be.false();
   });
 
   it.each(['failed', 'closed'])('should forget a connection that %s, and renegotiate on the next dial', async state => {
@@ -727,22 +1018,100 @@ describe('the WebRTC dialer', () => {
     },
   );
 
-  it('should close a daemon’s connection when the router abandons its attempt', async () => {
-    // Arrange
-    const { subject, peers, attempt, connectNewest } = dialer();
-    const abort = new AbortController();
-    const dialled = subject.dial(attempt('daemon-a', abort.signal));
+  it('should end only the attempt the router abandons: the other sessions keep their connection', async () => {
+    // Arrange — a chat is left while its channel is still opening.
+    const { subject, peers, requests, attempt, connectNewest } = dialer();
+    const dialled = subject.dial(attempt('daemon-a'));
     await connectNewest();
     await dialled;
+    const abort = new AbortController();
+    const left = subject.dial(attempt('daemon-a', abort.signal));
 
     // Act
     abort.abort();
+    await should(left).be.rejectedWith('the WebRTC attempt was cancelled');
     const next = subject.dial(attempt('daemon-a'));
-    await connectNewest();
+    peers[0]?.channels[2]?.open();
     await next;
 
     // Assert
-    should(peers.map(peer => peer.closed)).deepEqual([true, false]);
+    should(peers.map(peer => peer.closed)).deepEqual([false]);
+    should(peers[0]?.channels.map(channel => channel.closed)).deepEqual([false, true, false]);
+    should(requests).have.length(1);
+  });
+
+  it('should say that the page’s own traffic was in the way of an answer, and only while it was', async () => {
+    // Arrange
+    const built = harness();
+    const { subject, timers } = built;
+    const nothingYet = subject.busy(3_000);
+    const socket = await connected(built);
+    timers.advance(60_000);
+    const channel = built.peers[0]?.channels[0] as FakeChannel;
+    const answered = (after: number): boolean => {
+      socket.sendText('fy-ping');
+      timers.advance(after);
+      channel.onmessage?.({ data: 'fy-pong' });
+      return subject.busy(after);
+    };
+
+    // Act
+    const quiet = answered(3_000);
+    timers.advance(60_000);
+    channel.bufferedAmount = OWN_TRAFFIC_BYTES;
+    socket.sendText('fy-ping');
+    channel.bufferedAmount = 0;
+    timers.advance(3_000);
+    const uploading = subject.busy(3_000);
+    timers.advance(60_000);
+    for (let part = 0; part < 4; part += 1) {
+      channel.onmessage?.({ data: new ArrayBuffer(OWN_TRAFFIC_BYTES / 4) });
+      timers.advance(1_500);
+    }
+    const downloading = subject.busy(3_000);
+    timers.advance(60_000);
+    const over = answered(3_000);
+    // What waited on a session that ended is in nobody's way.
+    channel.bufferedAmount = OWN_TRAFFIC_BYTES;
+    socket.close();
+    const ended = subject.busy(3_000);
+
+    // Assert
+    should({ nothingYet, quiet, uploading, downloading, over, ended }).deepEqual({
+      nothingYet: false,
+      quiet: false,
+      uploading: true,
+      downloading: true,
+      over: false,
+      ended: false,
+    });
+  });
+
+  it('should say a connection stands only while it is up, and only for the daemon it reaches', async () => {
+    // Arrange
+    const { subject, peers, attempt, connectNewest } = dialer();
+    const before = subject.standing('daemon-a');
+    const dialled = subject.dial(attempt('daemon-a'));
+    await settle();
+    const negotiating = subject.standing('daemon-a');
+
+    // Act
+    await connectNewest();
+    await dialled;
+
+    // Assert
+    should([before, negotiating, subject.standing('daemon-a'), subject.standing('daemon-b')]).deepEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    const channel = peers[0]?.channels[0] as FakeChannel;
+    channel.bufferedAmount = OWN_TRAFFIC_BYTES;
+    should([subject.busy('daemon-a', 3_000), subject.busy('daemon-b', 3_000)]).deepEqual([true, false]);
+    subject.release('daemon-a');
+    should(peers[0]?.closed).be.true();
+    should(subject.standing('daemon-a')).be.false();
   });
 
   it('should release one daemon’s connection and no other, and release nothing it never held', async () => {
@@ -878,12 +1247,11 @@ describe('the browser’s own WebRTC dialer', () => {
         }
       },
     });
-    const abort = new AbortController();
 
     // Act
     const dial = subject?.dial({
       daemon: { daemonId: 'daemon-a' },
-      signal: abort.signal,
+      signal: new AbortController().signal,
       request: async () => new Response(JSON.stringify({ sdp: 'answer' })),
     });
     await settle();
@@ -898,7 +1266,7 @@ describe('the browser’s own WebRTC dialer', () => {
     // Assert — announced on the real clock, after the dial resolved.
     await opened;
     should(made[0]?.iceServers).deepEqual([{ urls: 'stun:stun.cloudflare.com:3478' }]);
-    abort.abort();
+    subject?.release('daemon-a');
     should(made[0]?.closed).be.true();
   });
 });

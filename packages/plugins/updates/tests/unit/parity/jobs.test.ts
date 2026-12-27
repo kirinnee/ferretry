@@ -27,6 +27,8 @@ const refusingHost: UpdateHostPort = {
   launchUpdate: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
   launchPreview: async () => ({ kind: 'started' }),
   previewRun: async () => undefined,
+  homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
+  deleteOlderCopies: async () => ({ kind: 'started' }),
   launchRestart: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
 };
 

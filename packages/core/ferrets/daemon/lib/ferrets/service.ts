@@ -1453,6 +1453,34 @@ export class FerretsService
         );
         if (!staged.ok) return staged;
         try {
+          // The harness's own refusal of that conversation on this login, asked BEFORE the first write: nothing is recorded, and
+          // the copy just staged goes away again, so the next try looks at the owner's file anew.
+          if (named !== undefined && staged.value !== undefined) {
+            const asked = this.ports.now();
+            const unresumable = await this.resumeRefusalOn({
+              format: 1,
+              id,
+              name,
+              role,
+              harness: harnessKey,
+              runner: chosenRunner.runner,
+              ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
+              ...(login === undefined ? {} : { login }),
+              folder: folder.value,
+              state: 'starting',
+              harnessConversation: named,
+              createdAt: asked,
+              stateAt: asked,
+            });
+            // A question that could not be answered decides nothing here: the launch makes the same judgment again and refuses itself.
+            if (unresumable !== undefined && unresumable !== RESUME_UNJUDGED) {
+              await this.ports
+                .harness(harnessKey)
+                ?.takeBackImport?.(named)
+                .catch(() => undefined);
+              return failed('refused', `${unresumable}. The ferret was not started, so nothing was resumed.`);
+            }
+          }
           // The opening message with its attachments planned, still before the first write: a refusal leaves nothing behind.
           const opening = await this.openingFor(id, request.prompt, request.options?.initialAttachments);
           if (!opening.ok) return opening;

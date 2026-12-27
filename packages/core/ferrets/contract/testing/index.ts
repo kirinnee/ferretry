@@ -626,6 +626,10 @@ export class FakeHarness implements Harness {
     this.pool.add(input.id);
     return ok(undefined);
   }
+  /** The copy just staged taken back out of the pool (`Harness.takeBackImport`). */
+  async takeBackImport(conversation: string): Promise<void> {
+    this.pool.delete(conversation);
+  }
   /**
    * Makes `hasConversation` HONEST, as a real harness's is: `true` only for a conversation staged in the pool or written by
    * its own launches, `false` (proved absent) for any other. Without it the fake leaves `hasConversation` unset and every

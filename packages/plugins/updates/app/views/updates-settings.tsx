@@ -20,7 +20,7 @@ import {
 } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   type DaemonUpdateSettingsHeld,
   type DaemonUpdateView,
@@ -38,6 +38,7 @@ import {
   updateRequest,
 } from '../lib/behind.ts';
 import { pollUpdateStatus } from '../lib/poll-status.ts';
+import { OlderCopies } from './older-copies.tsx';
 
 export const createSettings = (client: PluginClient): AppComponent<SettingsProps> =>
   function UpdatesSettings() {
@@ -102,6 +103,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         door={door}
         note={note}
         readError={readError}
+        copies={view.previewBehind === undefined ? null : <OlderCopies client={client} />}
         onStart={(target, when) => void start(target, when)}
         onAutoInstall={next => void setAutoInstall(next)}
       />
@@ -160,6 +162,8 @@ export interface UpdatesViewProps {
   readonly door?: UpdateDoorHold | undefined;
   readonly note: string | null;
   readonly readError: string | null;
+  /** The row of the copies the updates left; only an install that follows the preview makes them. */
+  readonly copies?: ReactNode;
   readonly onStart: (target: string, when: 'now' | 'when-idle') => void;
   readonly onAutoInstall: (next: boolean) => void;
 }
@@ -191,6 +195,7 @@ export function UpdatesView({
   door,
   note,
   readError,
+  copies,
   onStart,
   onAutoInstall,
 }: UpdatesViewProps) {
@@ -273,6 +278,7 @@ export function UpdatesView({
           </SettingRow>
         ) : null}
         {view.job?.state === 'finished' ? <SettingRow name="Last update" hint={view.job.report.message} /> : null}
+        {copies}
       </SettingGroup>
       <SettingGroup label="This app">
         <SettingRow

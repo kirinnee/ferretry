@@ -44,8 +44,8 @@ export type ToolGet = z.infer<typeof ToolGetSchema>;
 export const ToolWaySchema = z.enum(['nix', 'system']);
 export type ToolWay = z.infer<typeof ToolWaySchema>;
 
-/** Where a program comes from, in a word the page can show: Nix, Google (Chrome's own signed source) or the system's own manager. */
-export const ToolSourceSchema = z.enum(['nix', 'google', 'apt', 'dnf', 'brew']);
+/** Where a program comes from, in a word the page can show: Nix, Google (Chrome's own signed source), Cloudflare (its release file) or the system's own manager. */
+export const ToolSourceSchema = z.enum(['nix', 'google', 'cloudflare', 'apt', 'dnf', 'brew']);
 export type ToolSource = z.infer<typeof ToolSourceSchema>;
 
 /** Where one program would come from under each way; a way with no key means that way does not carry it. */
@@ -80,6 +80,15 @@ export const ToolRowSchema = z.strictObject({
   sizeMb: z
     .strictObject({ nix: z.number().int().min(0).optional(), system: z.number().int().min(0).optional() })
     .optional(),
+  /**
+   * Ferretry loads this program itself, as the person: one release file with a fixed address, size and checksum, into a folder of its own.
+   * No command, no root, no password, whatever the way. On a tool that is `present` it is a newer release of the copy Ferretry installed.
+   */
+  load: z
+    .strictObject({ version: z.string().min(1), url: z.string().min(1), sizeMb: z.number().int().min(0) })
+    .optional(),
+  /** One plain sentence about this tool on this computer, shown under the list. */
+  note: z.string().min(1).optional(),
   /** True when the only way is OFFERED, never ticked by itself (Chromium from Nix where Google has no Chrome). */
   offered: z.literal(true).optional(),
 });

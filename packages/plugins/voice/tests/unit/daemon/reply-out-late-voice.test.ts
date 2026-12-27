@@ -47,6 +47,7 @@ const rig = (options: {
     clock,
     streamId: 'late1',
     log: { info: (message, fields) => void logs.push({ message, fields }) },
+    slowClass: () => false,
     ended: () => false,
     noteSoon: () => undefined,
     pauseMs: () => 1_000,
@@ -254,9 +255,11 @@ describe('a reply voice that is late or that failed once', () => {
     expect(parts).toEqual([16_000, 32_000]);
     let sent = 0;
     let failed: string | undefined;
-    for (let sound = r.out.nextSound(); sound !== undefined; sound = r.out.nextSound()) {
-      sent += sound.audio.samples;
-      failed ??= sound.audio.failed;
+    for (let tick = 0; tick < 10; tick += 1) {
+      const sound = r.out.nextSound();
+      sent += sound?.audio.samples ?? 0;
+      failed ??= sound?.audio.failed;
+      await r.clock.advance(200);
     }
     expect(sent).toBe(16_000);
     expect(failed).toBe('reply_voice_failed');

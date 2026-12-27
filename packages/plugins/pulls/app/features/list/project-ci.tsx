@@ -49,7 +49,7 @@ export function ProjectRuns({
 }: Props & { readonly onNavigate: (to: string) => void; readonly nowMs?: number }) {
   // A tab the person opened keeps its last good rows across tab changes, reads only while it is open and visible, and is an
   // active screen: it reads the one kept overview, and keeps the watch at its faster pace like the PR screens.
-  const { reading } = useStoredOverview(client, 'active');
+  const { reading } = useStoredOverview(client, 'active', project);
   const hrefOf = useScreenHref();
   const now = useNow(nowMs);
   // Which commit rows are open in place (a press opens one; a second press closes it).
@@ -82,7 +82,7 @@ export function ProjectRuns({
           { key: 'failed', label: `Failed ${tab.counts.failed}` },
         ];
   return (
-    <section aria-label="CI" className="grid gap-sm">
+    <section aria-label="CI" className="grid gap-md">
       {reading.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
           Couldn’t refresh ({reading.stale}). This is the last list that was read.
@@ -109,7 +109,7 @@ export function ProjectRuns({
               />
             ))}
           </ul>
-          <div className="flex min-w-0 flex-wrap items-center gap-xs" data-ci-filters="">
+          <div className="grid min-w-0 gap-xs sm:flex sm:flex-wrap sm:items-center" data-ci-filters="">
             <div aria-label="Show" className="flex min-w-0 flex-wrap gap-xs" role="toolbar">
               {chips.map(chip => (
                 <button
@@ -124,9 +124,9 @@ export function ProjectRuns({
                 </button>
               ))}
             </div>
-            <div className="grid w-full min-w-0 grid-cols-2 gap-xs md:ml-auto md:flex md:w-auto md:flex-wrap">
+            <div className="grid min-w-0 grid-cols-2 gap-xs sm:ml-auto sm:w-[28rem]" data-ci-menus="">
               <SelectBox
-                className="w-full min-w-0 md:w-auto"
+                className="min-w-0"
                 label="Repository"
                 onChange={repo =>
                   onNavigate(withCiScope(pathname, search, { repo: repo === '' ? undefined : repo, branch: undefined }))
@@ -138,7 +138,7 @@ export function ProjectRuns({
                 value={scope.repo ?? ''}
               />
               <SelectBox
-                className="w-full min-w-0 md:w-auto"
+                className="min-w-0"
                 label="Branch"
                 onChange={branch =>
                   onNavigate(withCiScope(pathname, search, { branch: branch === '' ? undefined : branch }))
@@ -189,12 +189,15 @@ function RowFace({
   ci,
   title,
   line,
+  age,
   word,
   warn = false,
 }: {
   readonly ci: CiState;
   readonly title: string;
   readonly line: string;
+  /** When it happened ("47 min ago"): drawn after the line and never cut by it. */
+  readonly age?: string;
   readonly word: string;
   readonly warn?: boolean;
 }) {
@@ -207,11 +210,14 @@ function RowFace({
         {status !== undefined && <StatusIcon status={status} />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-ui font-medium text-fg">
+        <span className="line-clamp-2 break-words text-ui font-medium text-fg">
           <bdi>{title}</bdi>
         </span>
-        <span className="block truncate text-meta text-muted">
-          <bdi>{line}</bdi>
+        <span className="flex min-w-0 text-meta text-muted">
+          <span className="min-w-0 truncate">
+            <bdi>{line}</bdi>
+          </span>
+          {age !== undefined && <span className="shrink-0 whitespace-pre"> · {age}</span>}
         </span>
       </span>
       <span
@@ -298,8 +304,11 @@ function MainRow({
       ? NO_COMMITS_WORD
       : facts.commit === undefined
         ? (facts.branch ?? '')
-        : `${facts.commit.line} · ${ageWords(now, facts.commit.at)}`;
-  const face = <RowFace ci={code} line={line} title={repoName(repo)} warn={unread !== undefined} word={word} />;
+        : facts.commit.line;
+  const age = facts.commit === undefined || facts.mainState === 'empty' ? undefined : ageWords(now, facts.commit.at);
+  const face = (
+    <RowFace age={age} ci={code} line={line} title={repoName(repo)} warn={unread !== undefined} word={word} />
+  );
   const single = row !== undefined && row.workflows.length === 1;
   return (
     <li className="grid min-w-0" data-ci-main={repoName(repo)}>
@@ -341,7 +350,8 @@ function CommitRow({
   const face = (
     <RowFace
       ci={row.ci}
-      line={`${row.repo.name} · ${where} · ${ageWords(now, row.updatedAt)}`}
+      age={ageWords(now, row.updatedAt)}
+      line={`${row.repo.name} · ${where}`}
       title={row.title}
       word={rowWord(row.ci, row.minutes, runningMinutes(row.workflows, now))}
     />

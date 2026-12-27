@@ -24,6 +24,15 @@ describe('pinnedHome', () => {
     expect(await pinnedHome(fsWith({ '/home/owner': '/data/owner' }), PIN, '/home/owner/.claude')).toBeUndefined();
   });
 
+  test('a file in the home itself is held by the home’s own real path, and by no other folder', async () => {
+    const pin = '/home/owner/.claude.json';
+    expect(await pinnedHome(fsWith({ '/home/owner': '/data/owner' }), pin, '/data/owner', '/home/owner')).toBe(
+      '/data/owner',
+    );
+    expect(await pinnedHome(fsWith({ '/home/owner': '/data/owner' }), pin, '/home', '/home/owner')).toBeUndefined();
+    expect(await pinnedHome(fsWith({}), pin, '/home/owner', '/home/owner')).toBeUndefined();
+  });
+
   test('a home that cannot be resolved holds nothing', async () => {
     expect(await pinnedHome(fsWith({}), PIN, '/home/owner/.claude')).toBeUndefined();
   });

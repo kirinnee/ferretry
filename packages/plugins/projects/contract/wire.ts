@@ -62,7 +62,7 @@ export const ProjectRefSchema = z.strictObject({ id: ProjectIdSchema, name: z.st
 export type ProjectRef = z.infer<typeof ProjectRefSchema>;
 
 /** The most projects a registration answers as `contains`: a folder is not asked to list a whole disk. */
-export const MAX_CONTAINED_PROJECTS = 50;
+export const MAX_CONTAINED_PROJECTS = 500;
 
 /**
  * What `POST /v1/projects` answers: the record, and — when the folder holds projects that were registered on their own
@@ -212,7 +212,7 @@ export const RegisterProjectRequestSchema = z.discriminatedUnion('kind', [
 export type RegisterProjectRequest = z.infer<typeof RegisterProjectRequestSchema>;
 
 /** `state/projects/projects.json`: the whole registry, `format` first (§9.2). */
-export const PROJECTS_FORMAT = 1;
+export const PROJECTS_FORMAT = 2;
 export const ProjectsFileSchema = z.strictObject({
   format: z.literal(PROJECTS_FORMAT),
   projects: ProjectListSchema,

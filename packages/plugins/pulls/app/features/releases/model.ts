@@ -4,6 +4,10 @@
  */
 import { PULLS_CODES, type PullsCode, type ReleaseEntry } from '../../../contract/index.ts';
 
+/** What the section says when the project holds more repositories than one answer lists. */
+export const notListedWords = (count: number): string =>
+  `${String(count)} more ${count === 1 ? 'repository is' : 'repositories are'} not listed here.`;
+
 /** A check older than this reads grey: the watcher's slowest pace (5 minutes), so grey means "it missed a beat". */
 export const OLD_AFTER_MS = 5 * 60_000;
 

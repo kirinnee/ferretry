@@ -152,7 +152,8 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
 - **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
   Only the one of the last update is kept; the older ones go when an update ended well.
-- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
+- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them by itself. Settings › Updates
+  shows them, and one press there (asked twice, with a fresh passkey) deletes the older ones. The newest three always stay, and so does the copy the way back would use, also when it is older than those.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
 
@@ -203,6 +204,14 @@ The updater proves it **from outside**, so it works from the first update and th
 `sqlite_master`; for each `.json` or `.jsonl` file its `format` (its first key). A database is read from a copy of the file and
 its `-wal`, made outside the home, so looking changes nothing on disk. Places another program writes in (a harness's own home,
 downloads, the shared history pool, conversation leases) and the update's own folder `state/updates/` are left out.
+
+**A project of more than 50 repositories closes the way back by the programs alone.** The limit is 500 (it was 50): an older build
+refuses the whole project list as soon as one project holds more than 50, and an older build reads a merge order of 100 lines at most
+(which is why a merge order never lists more). So the registry (`projects.json`) is format 2 since the limit moved, with a step that hands
+the old body on: the look above then sees a changed form, and an update that broke off half way keeps the NEW programs instead of putting
+the old ones over a list they refuse. Putting only the old programs back over the new data is no way back for such a computer; the way
+back that works is the one below: the copy of the Ferretry folder from before the update, put back WITH the old programs, holds the old
+list of at most 50. What was done after the update is not in it, as with every way back.
 
 | when                                                                | what is written                                                                                                      |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |

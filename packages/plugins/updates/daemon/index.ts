@@ -21,7 +21,7 @@ import { processSeams } from './adapters/process-seams.ts';
 import { updateHostUsable } from './lib/host.ts';
 import { updateNames } from './lib/names.ts';
 import { PreviewUpdates } from './lib/preview.ts';
-import { previewRoutes, updateRoutes } from './lib/routes.ts';
+import { copiesRoutes, previewRoutes, updateRoutes } from './lib/routes.ts';
 import { DaemonUpdateService, UPDATE_BACKSTOP_INTERVAL_MS } from './lib/service.ts';
 
 function statusOf(view: DaemonUpdateView): UpdateStatus {
@@ -115,6 +115,7 @@ export default implementDaemon(manifest, {
           launch: async () => await port.launchRestart(),
         }),
         ...previewRoutes(preview, ready),
+        ...copiesRoutes(port, ready),
       },
       provides: {
         updates: {

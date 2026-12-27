@@ -3217,7 +3217,8 @@ through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin i
 **The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
 when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
 each tool, because a ferret can write a file too. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
-Logins open exactly two files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and follows no link. The file is read and its
+Logins open exactly two sign-in files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and beside them only Claude Code's account
+file `~/.claude.json`, from which two ids (the account's and its organisation's, never a token) are taken when a conversation is continued on this sign-in; it follows no link. The file is read and its
 token used and dropped inside ONE function on the main thread (`host-sign-in-usage.ts`), not on the worker, whose protocol is kept
 without any field a sign-in could travel in; only percentages, reset times and the instant come back, no digest. Nothing is ever renewed or written there, and an
 expired sign-in sends no request. A Mac's keychain is not opened for it.
@@ -3700,7 +3701,7 @@ linked on this computer to a path that cannot exist, `/dev/null/start-this-ferre
 program or the network is asked. The person's own Git settings stay and count as before. The file is written at a start and when a project changes, so a
 repository linked later is closed too. More than about 200 linked repositories: no identity instead, and the ferret is told that `git push`, `pull`, `fetch` and
 `clone` over GitHub do not work there, a public repository included; a ferret that runs already keeps the list it had. A repository the scan of its
-project never listed (it stops at 50 repositories, at its folder limit and at its time) is not known, so it is not closed.
+project never listed (it stops at 500 repositories, at its folder limit and at its time) is not known, so it is not closed.
 **The file gone or broken while a ferret runs:** nothing opens. The start itself forbids Git ssh and https, and only the file allows them again
 (as the person has them), so without it every push and fetch ends with `transport 'ssh' not allowed`; a broken file ends every Git command with
 `bad config line`. The ferret is told what that means. The next start, or the next change of a project, writes the file again.
@@ -3786,6 +3787,23 @@ A ferret's `gh` is a shim (B10, below) that asks the daemon to run the real `gh`
 `{refused: "<one sentence>"}`. The daemon starts `gh` with the account's token in **that child's** environment only, in
 an empty private folder, with an empty `gh` config, through `GitAccountsApi.run` (the seam described under "A Git
 account's token"). The token is never in the ferret's environment, never in a response, a log or the audit.
+
+**What a ferret may do on GitHub: the rows (`acts` in `config/git-accounts.yaml`).** One table (`contract/gh-acts.ts`) names every
+`gh` command and REST write, and each row stands at Off, Ask me or On: a row the file does not name stands at its start value, so a
+machine with no file behaves as before. `gh api` follows the same rows as the command, and a GraphQL text needs every row that
+looks. The rows bind **ferrets only**: the person's own `fy gh` keeps the start values. Three places ask them, and the seam
+(`GitAccountsService.run`) is the authority: it reads the file in effect at each call, and again right before the send, so a row
+changed to Off while a run waits is seen. Ask me is refused with a sentence until the question exists. `merge` has no row in the file yet
+(its own consent gate decides), and Delete has no On.
+
+- **A change towards On is a loosening, held for the owner**, judged on the value in effect: removing a line, the `acts` key or the
+  file is a loosening for a row that stood at Off, and a first file that names a row above its start is held. The held change says which
+  row and from what to what. A change towards Off applies at once.
+- **A file that does not check** keeps its last good version, but never looser than the start value, row by row. With NO version in
+  effect (damage) every row that writes is closed, a merge included, with a sentence naming the file; the rows that only look stand as
+  they start.
+- **What this does not stop:** a ferret's shell runs as the same user, so a `gh` started by its full path with the person's own sign-in
+  on that computer, or the person's own SSH key, is outside Ferretry's `gh` and outside these rows, today and after.
 
 **Which account, which repository.**
 

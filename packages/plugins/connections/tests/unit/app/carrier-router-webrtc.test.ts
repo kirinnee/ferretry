@@ -2,6 +2,7 @@
  * WebRTC in the browser's carrier walk (`docs/relay-protocol.md` §16): the router dials it through a dialer, signals the
  * offer through an introducer, falls back to the relay with the dial's own sentence, passes it over untried where the
  * browser has no dialer, and never replays a write on a new path (R677, R685, R686).
+ * Under Auto the walk never waits for WebRTC: `auto-moves-once.test.ts`.
  *
  * Ported from v4's `pwa/tests/unit/relay-carrier-preference.test.ts` ("the reason a faster carrier is not carrying"),
  * onto the 5.0 walk: the real shell `connector`, sealed sessions and the real kernel session layer. The dialer is scripted
@@ -10,6 +11,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { ScriptedHost } from '../../support/browser-network.ts';
+import { KEEPALIVE_DEADLINE_MS, LIVENESS_CHECK_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
 import { ABSENT_BELIEVED_MS } from '../../../app/carriers/router.ts';
 import { reconnectDelayMs } from '../../../app/lib/connection-health.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
@@ -18,8 +20,6 @@ import { type Behaviour, PEER_HOST, scriptedDialer } from '../../support/scripte
 const DIRECT_HOST = 'laptop.example.test';
 const RELAY = 'wss://relay.example';
 const RELAY_HOST = new URL(RELAY).host;
-const TUNNEL = { kind: 'tunnel', url: 'https://k3x9.tunnels.example.com' };
-const TUNNEL_HOST = new URL(TUNNEL.url).host;
 
 interface Scenario {
   readonly hosts: Record<string, ScriptedHost>;
@@ -80,7 +80,7 @@ describe('R677 WebRTC through the dialer', () => {
     w.r.fx.layer.close();
   });
 
-  test('R677 with no channel in time the walk falls back to the relay and keeps WebRTC’s own sentence', async () => {
+  test('R677 with no channel in time the relay goes on carrying Auto, and keeps WebRTC’s own sentence', async () => {
     const w = await webrtcWalk({
       hosts: { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } },
       behaviour: 'fails',
@@ -89,13 +89,11 @@ describe('R677 WebRTC through the dialer', () => {
     });
 
     await w.transport.request({ method: 'GET', path: '/v1/projects' });
+    await new Promise(resolve => setTimeout(resolve, 20));
 
     const choice = w.r.router.choice(w.r.fx.daemonId);
     if (choice?.ok !== true) throw new Error('the relay did not carry the request');
-    const missed = choice.passedOver.find(skip => skip.method.kind === 'webrtc');
     expect(choice.method.kind).toBe('relay');
-    expect(missed?.untried).toBeUndefined();
-    expect(choice.fallbackReason).toBe(missed?.detail);
     expect(choice.fallbackReason).toContain('no direct path found in 8 s');
     w.r.fx.layer.close();
   });
@@ -117,20 +115,25 @@ describe('R677 WebRTC through the dialer', () => {
   });
 
   test('R677 with no introducer holding the machine the dial fails with the sentence that says so', async () => {
-    const w = await webrtcWalk({
-      hosts: { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } },
-      behaviour: 'needs-introducer',
-      preference: 'auto',
-      published: [{ kind: 'relay', url: RELAY }],
-      introduce: false,
-    });
+    const w = await webrtcWalk({ hosts: {}, behaviour: 'needs-introducer', introduce: false });
 
+    const failure = await w.transport.request({ method: 'GET', path: '/v1/projects' }).catch((error: unknown) => error);
+
+    expect((failure as Error).message).toContain('no carrier can introduce WebRTC to this machine');
+    w.r.fx.layer.close();
+  });
+
+  test('a new guess about the line asks a held session for life with its own time, never with the short check', async () => {
+    const w = await webrtcWalk({ hosts: { [PEER_HOST]: { kind: 'carries', carrier: 'webrtc' } } });
     await w.transport.request({ method: 'GET', path: '/v1/projects' });
+    const armed = (tell: () => void): readonly number[] => {
+      const before = w.r.timers.pending.length;
+      tell();
+      return w.r.timers.pending.slice(before).map(timer => timer.ms);
+    };
 
-    const choice = w.r.router.choice(w.r.fx.daemonId);
-    expect(choice?.ok === true ? choice.fallbackReason : undefined).toContain(
-      'no carrier can introduce WebRTC to this machine',
-    );
+    expect(armed(() => w.r.router.askForLife())).toEqual([KEEPALIVE_DEADLINE_MS]);
+    expect(armed(() => w.r.router.checkLiveness())).toEqual([LIVENESS_CHECK_DEADLINE_MS]);
     w.r.fx.layer.close();
   });
 
@@ -148,24 +151,20 @@ describe('R677 WebRTC through the dialer', () => {
   test('R677 the leg is abandoned, and the dial told to stop, when its deadline passes before a channel opens', async () => {
     // A dial that never resolves: the leg's own deadline ends it and aborts what the dial was waiting on.
     const w = await webrtcWalk({
-      hosts: { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } },
-      preference: 'auto',
-      published: [{ kind: 'relay', url: RELAY }],
+      hosts: {},
       introduce: () => new Promise<Response>(() => undefined),
       behaviour: 'needs-introducer',
     });
 
-    const pending = w.transport.request({ method: 'GET', path: '/v1/projects' });
+    const pending = w.transport.request({ method: 'GET', path: '/v1/projects' }).catch((error: unknown) => error);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(w.script?.attempts).toHaveLength(1);
     expect(w.script?.attempts[0]?.signal.aborted).toBe(false);
     // The deadline is the largest armed timer: gathering cap + ICE deadline + handshake.
     w.r.timers.fire(15_000);
-    const answer = await pending;
 
-    expect(answer.status).toBe(200);
+    expect(await pending).toBeInstanceOf(Error);
     expect(w.script?.attempts[0]?.signal.aborted).toBe(true);
-    expect(carriedOver(w.r.fx)).toEqual(['/v1/projects relay']);
     w.r.fx.layer.close();
   });
 });
@@ -219,175 +218,34 @@ describe('a relay that has just said the machine is away', () => {
 });
 
 describe('a WebRTC offer that got no answer', () => {
-  /** A machine that is away: nothing carries, and the offer (which rides the same carriers) gets no answer. */
-  const away = async (
-    preference: 'auto' | 'webrtc',
-    published: readonly unknown[] = [{ kind: 'relay', url: RELAY }],
-  ) => {
-    const hosts: Record<string, ScriptedHost> = {
-      [DIRECT_HOST]: { kind: 'dead' },
-      [RELAY_HOST]: { kind: 'absent', code: 4404 },
-      [PEER_HOST]: { kind: 'carries', carrier: 'webrtc' },
-    };
+  test('is sent every time under "WebRTC only": it is the only way back', async () => {
     const machine = { back: false };
     let offers = 0;
-    // A second passes before every question: a relay's last "no daemon here" is always old.
-    const clock = { at: 0 };
     const w = await webrtcWalk({
-      now: () => clock.at,
-      hosts,
+      hosts: { [PEER_HOST]: { kind: 'carries', carrier: 'webrtc' } },
       behaviour: 'needs-introducer',
-      preference,
-      published,
       introduce: async () => {
         offers += 1;
         if (!machine.back) throw new Error('the connection was lost');
         return new Response('{}');
       },
     });
-    const ask = (transport = w.transport) => {
-      clock.at += 1_000;
-      return transport.request({ method: 'GET', path: '/v1/projects' }).then(
+    const ask = () =>
+      w.transport.request({ method: 'GET', path: '/v1/projects' }).then(
         answer => answer.status,
         () => 'no answer',
       );
-    };
-    const comesBack = () => {
-      machine.back = true;
-      hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay' };
-    };
-    const goesAway = () => {
-      machine.back = false;
-    };
-    const relayDies = () => {
-      hosts[RELAY_HOST] = { kind: 'dead' };
-    };
-    /** One more session of the page, as a stream or another lane opens one. */
-    const another = async () => {
-      const next = await w.r.connect();
-      if (next === undefined) throw new Error('no transport');
-      return await ask(next);
-    };
-    return { ...w, hosts, clock, ask, another, comesBack, goesAway, relayDies, offers: () => offers };
-  };
-
-  test('is not sent again under Auto until the machine is reached: each one would cost the relay a second arrival', async () => {
-    const w = await away('auto');
-    expect(await w.ask()).toBe('no answer');
-    expect(w.offers()).toBe(1);
-    for (let i = 0; i < 3; i += 1) expect(await w.ask()).toBe('no answer');
-    expect(w.offers()).toBe(1);
-
-    w.comesBack();
-    expect(await w.ask()).toBe(200);
-    expect(carriedOver(w.r.fx)).toEqual(['/v1/projects relay']);
-    expect(w.offers()).toBe(1);
-
-    // Reached. That relay stood in for a WebRTC nobody tried, so it is not what the page chose: the next session offers.
-    expect(await w.another()).toBe(200);
-    expect(w.offers()).toBe(2);
-    expect(await w.another()).toBe(200);
-    expect(carriedOver(w.r.fx).slice(1)).toEqual(['/v1/projects webrtc', '/v1/projects webrtc']);
-    const choice = w.r.router.choice(w.r.fx.daemonId);
-    expect(choice?.ok === true && choice.method.kind).toBe('webrtc');
-    w.r.fx.layer.close();
-  });
-
-  test('with a tunnel published too, a relay that is back first is not the page’s either', async () => {
-    const w = await away('auto', [{ kind: 'relay', url: RELAY }, TUNNEL]);
-    w.hosts[TUNNEL_HOST] = { kind: 'dead' };
-    expect(await w.ask()).toBe('no answer');
-    w.comesBack();
-    expect(await w.ask()).toBe(200);
-    expect(await w.another()).toBe(200);
-    expect(carriedOver(w.r.fx)).toEqual(['/v1/projects relay', '/v1/projects webrtc']);
-    w.r.fx.layer.close();
-  });
-
-  test('a tunnel that carried is kept: it has room for every page, and nothing is gained by moving', async () => {
-    const w = await away('auto', [{ kind: 'relay', url: RELAY }, TUNNEL]);
-    w.hosts[TUNNEL_HOST] = { kind: 'dead' };
-    expect(await w.ask()).toBe('no answer');
-    w.comesBack();
-    w.hosts[TUNNEL_HOST] = { kind: 'carries', carrier: 'tunnel' };
-    expect(await w.ask()).toBe(200);
-    expect(await w.another()).toBe(200);
-    expect(carriedOver(w.r.fx)).toEqual(['/v1/projects tunnel', '/v1/projects tunnel']);
-    expect(w.offers()).toBe(1);
-    w.r.fx.layer.close();
-  });
-
-  test('where WebRTC is tried again and finds no path, the relay is the page’s winner and is dialled first from then on', async () => {
-    const w = await away('auto');
-    expect(await w.ask()).toBe('no answer');
-    w.comesBack();
-    w.hosts[PEER_HOST] = { kind: 'dead' };
-    expect(await w.ask()).toBe(200);
-    expect(await w.another()).toBe(200);
-    expect(w.offers()).toBe(2);
-    expect(await w.another()).toBe(200);
-    expect(w.offers()).toBe(2);
-    expect(carriedOver(w.r.fx)).toEqual(['/v1/projects relay', '/v1/projects relay', '/v1/projects relay']);
-    w.r.fx.layer.close();
-  });
-
-  test('an offer lost while other sessions are alive is repeated half a minute later: the machine was not away', async () => {
-    const w = await away('auto');
-    expect(await w.ask()).toBe('no answer');
-    w.comesBack();
-    expect(await w.ask()).toBe(200);
-    // The offer finds no place at a full relay, though a session to the machine is alive.
-    w.goesAway();
-    expect(await w.another()).toBe(200);
-    expect(w.offers()).toBe(2);
-    // No session inside the half minute asks again, however many get in, one on the control lane included.
-    for (let i = 0; i < 3; i += 1) {
-      expect(await w.another()).toBe(200);
-      const transport = await w.r.connect();
-      await transport?.request({ method: 'POST', path: '/v1/webrtc/offer' });
-      expect(w.offers()).toBe(2);
-    }
-
-    w.comesBack();
-    w.clock.at += 30_000;
-    expect(await w.another()).toBe(200);
-    expect(w.offers()).toBe(3);
-    expect(carriedOver(w.r.fx).at(-1)).toBe('/v1/projects webrtc');
-    w.r.fx.layer.close();
-  });
-
-  test('that was called off is no silence of the machine: Auto offers again', async () => {
-    const w = await away('auto');
-    expect(await w.ask()).toBe('no answer');
-    w.comesBack();
-    expect(await w.ask()).toBe(200);
-    // A later offer over the request the dialer kept, given up by this browser before the machine answered.
-    const kept = w.script?.attempts[0]?.request;
-    if (kept === undefined) throw new Error('no offer was made');
-    w.goesAway();
-    await kept('/v1/webrtc/offer', { method: 'POST', signal: AbortSignal.abort() }).catch(() => undefined);
-    w.comesBack();
-    w.relayDies();
-    const next = await w.r.connect();
-    if (next === undefined) throw new Error('no transport');
-    expect(await w.ask(next)).toBe(200);
-    expect(carriedOver(w.r.fx).at(-1)).toBe('/v1/projects webrtc');
-    w.r.fx.layer.close();
-  });
-
-  test('is sent every time under "WebRTC only": it is the only way back', async () => {
-    const w = await away('webrtc');
-    for (let i = 0; i < 3; i += 1) expect(await w.ask()).toBe('no answer');
-    expect(w.offers()).toBe(3);
-    w.comesBack();
-    expect(await w.ask()).toBe(200);
+    for (let i = 0; i < 3; i += 1) expect(await ask()).toBe('no answer');
+    expect(offers).toBe(3);
+    machine.back = true;
+    expect(await ask()).toBe(200);
     expect(carriedOver(w.r.fx)).toEqual(['/v1/projects webrtc']);
     w.r.fx.layer.close();
   });
 });
 
 describe('R686 an untried WebRTC is no fallback reason', () => {
-  test('R686 a build with no dialer passes WebRTC over untried, says so, and gives no reason to the relay that won', async () => {
+  test('R686 under Auto a build with no dialer never names WebRTC, and gives no reason to the relay that won', async () => {
     const w = await webrtcWalk({
       hosts: { [DIRECT_HOST]: { kind: 'dead' }, [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } },
       preference: 'auto',
@@ -399,7 +257,7 @@ describe('R686 an untried WebRTC is no fallback reason', () => {
 
     const choice = w.r.router.choice(w.r.fx.daemonId);
     if (choice?.ok !== true) throw new Error('the relay did not carry the request');
-    expect(choice.passedOver.some(skip => skip.method.kind === 'webrtc' && skip.untried === true)).toBe(true);
+    expect(choice.passedOver).toEqual([]);
     expect(choice.fallbackReason).toBeUndefined();
     w.r.fx.layer.close();
   });

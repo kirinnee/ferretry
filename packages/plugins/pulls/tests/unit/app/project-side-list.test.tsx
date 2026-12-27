@@ -64,7 +64,7 @@ describe('the project panel beside a chat', () => {
     );
     const needs = must(mounted.container.querySelector('[data-project-side-needs]'), 'the needs box');
     expect(needs.textContent).toContain('demo: CI fails on main');
-    expect(needs.textContent).toContain('#1 needs your Yes');
+    expect(needs.textContent).toContain('Add the export button (#1) needs your Yes');
     expect(mounted.container.querySelector('[data-overview-part="repositories"]')).not.toBeNull();
     expect(text(mounted)).toContain('Add the export button');
     // a press on a thing that needs the person goes where its address says (a PR opens in place through the caller)
@@ -155,6 +155,56 @@ describe('the project panel beside a chat', () => {
       interact,
     );
     expect(text(mounted)).toBe('No GitHub repository was found inside this project’s folder.');
+    await mounted.unmount();
+  });
+
+  it('a project whose repositories are local only lists them anyway, says why there is no more, and offers to link an account', async () => {
+    const record = (repos: unknown[]) => [{ id: PROJECT, name: 'harbor', path: '/work/harbor', repos }];
+    const repos = [
+      { path: 'web', remote: 'https://github.com/octo/web.git' },
+      { path: 'tools/scratch' },
+      { path: '.' },
+    ];
+    const cases: readonly [WatchOverview, string, boolean][] = [
+      [
+        overview(view({ watch: false, watchedBy: 'default', repos: [] })),
+        'No GitHub account is linked, so CI and pull requests are not shown.',
+        true,
+      ],
+      [
+        overview(view({ watch: false, watchedBy: 'you', repos: [] })),
+        'You stopped watching this project, so CI and pull requests are not shown.',
+        false,
+      ],
+      [overview(view({ repos: [] })), 'Not read from GitHub yet. CI and pull requests follow.', false],
+    ];
+    for (const [answer, why, link] of cases) {
+      const navigated: string[] = [];
+      const mounted = await mount(list(fake(answer, record(repos)), navigated));
+      await settleUntil(
+        () => mounted.container.querySelector('[data-overview-local]') !== null,
+        'the local rows',
+        interact,
+      );
+      expect(mounted.container.querySelectorAll('[data-overview-local]')).toHaveLength(3);
+      expect(mounted.container.querySelector('[data-overview-local="octo/web"]')?.textContent).toContain('octo/web');
+      expect(mounted.container.querySelector('[data-overview-local="path:tools/scratch"]')?.textContent).toContain(
+        'scratch',
+      );
+      expect(mounted.container.querySelector('[data-overview-local-why]')?.textContent).toContain(why);
+      expect(mounted.container.querySelector('[data-overview-link-account]') !== null).toBe(link);
+      expect(mounted.container.querySelector('[data-project-side-empty]')).toBeNull();
+      await mounted.unmount();
+    }
+    // More than eight say so, and "All N" lists the rest.
+    const many = Array.from({ length: 12 }, (_, n) => ({ path: `r${String(n)}` }));
+    const mounted = await mount(list(fake(overview(view({ repos: [] })), record(many)), []));
+    await settleUntil(() => mounted.container.querySelector('[data-overview-local]') !== null, 'the rows', interact);
+    expect(mounted.container.querySelectorAll('[data-overview-local]')).toHaveLength(8);
+    await interact(() =>
+      must(mounted.container.querySelector<HTMLElement>('[data-overview-all="local"]'), 'All 12').click(),
+    );
+    expect(mounted.container.querySelectorAll('[data-overview-local]')).toHaveLength(12);
     await mounted.unmount();
   });
 });

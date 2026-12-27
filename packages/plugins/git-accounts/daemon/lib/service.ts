@@ -22,6 +22,9 @@ import {
   type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
+  GITHUB_DOOR_BODY_MAX_CHARS,
+  type GhRules,
+  START_RULES,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
@@ -33,7 +36,7 @@ import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
 import { fitLeftOnProvider } from './left-on-provider.ts';
 
-const MAX_BODY_BYTES = 256 * 1024;
+const MAX_BODY_BYTES = GITHUB_DOOR_BODY_MAX_CHARS;
 
 /** The provider an id names (`github-1` is GitHub's): all a stranded token has to say where it came from. */
 const providerOfId = (id: GitAccountId): GitProvider => {
@@ -67,6 +70,8 @@ export class GitAccountsService {
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
     private readonly ghProgram: () => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
+    /** The rules a FERRET's `gh` is judged by, read from the config file in effect at each call (never cached, never from a request). */
+    private readonly rules: () => GhRules,
   ) {}
 
   async list(): Promise<readonly GitAccount[]> {
@@ -271,7 +276,12 @@ export class GitAccountsService {
   async help(args: readonly string[]): Promise<GitRunResult> {
     if (ghHelpArgs(args) === undefined)
       throw new ApiError(403, 'Only gh help or --version runs without an account.', GIT_ACCOUNT_CODES.invalidRequest);
-    return this.#run(undefined, { program: 'gh', args });
+    return this.#run(undefined, { program: 'gh', args, forFerret: false });
+  }
+
+  /** A ferret's rules are read now; the person's own `fy gh` keeps the start values. */
+  #rulesFor(spec: GitRunSpec): GhRules {
+    return spec.forFerret ? this.rules() : START_RULES;
   }
 
   async #run(id: GitAccountId | undefined, spec: GitRunSpec): Promise<GitRunResult> {
@@ -279,7 +289,7 @@ export class GitAccountsService {
       throw new ApiError(403, 'only gh runs with an account', GIT_ACCOUNT_CODES.invalidRequest);
     const help = ghHelpArgs(spec.args);
     const { argv, filter } = splitGhFormat(help ?? spec.args);
-    if (help === undefined) checkGhArgs(argv);
+    if (help === undefined) checkGhArgs(argv, this.#rulesFor(spec), spec.forFerret);
     // Which program runs is settled BEFORE the token is read: a `gh` that cannot be trusted never sees one.
     const launch = await this.ghProgram();
     const { program, path, verify } = launch;
@@ -341,6 +351,8 @@ export class GitAccountsService {
           'GitHub client unavailable: gh or git changed since selection.',
           GIT_ACCOUNT_CODES.invalidRequest,
         );
+      // The last look before the send: the run may have waited (a lock, the scratch folder, the program check) while the person changed a row.
+      if (help === undefined) checkGhArgs(argv, this.#rulesFor(spec), spec.forFerret);
       const result = await this.spawn.runBytes(program, [...argv], {
         env,
         sealed: true,

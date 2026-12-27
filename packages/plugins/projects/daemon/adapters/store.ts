@@ -1,9 +1,9 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { PROJECTS_STATE, type ProjectsFile } from '../../contract/index.ts';
+import { PROJECTS_FORMAT, PROJECTS_STATE, type ProjectsFile } from '../../contract/index.ts';
 import type { RegistryStore } from '../lib/ports.ts';
 
 const DAMAGED = 'the project registry is damaged and cannot be read';
-const EMPTY: ProjectsFile = { format: 1, projects: [] };
+const EMPTY: ProjectsFile = { format: PROJECTS_FORMAT, projects: [] };
 
 /** The registry file through the kernel's state port: atomic writes, one serialization chain, format checked. */
 export function kernelStore(state: StatePort): RegistryStore {

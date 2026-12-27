@@ -345,9 +345,14 @@ describe('the Requests modal', () => {
       second();
       await settle();
       expect(shown()).toBeNull();
-      // The last page goes: the ask is the window's again.
+      // The last page goes (its request was sent, or the owner went on): the other ask opens no window by itself.
       release();
       release = undefined;
+      await settle();
+      expect(shown()).toBeNull();
+      expect(dialogs()).toBe(0);
+      // It opens for the person's own press.
+      await interact(() => openRequest({ daemon: 'm', ask: other === 'a' ? 'A1' : 'A2' }));
       await settle();
       expect(shown()).toBe(other);
     } finally {
@@ -475,11 +480,13 @@ describe('the Requests modal', () => {
       // while the page draws one.
       expect(shown()).toBeNull();
       expect(dialogs()).toBe(0);
-      // The page goes: both are ordinary waiting cards again, one on screen and one behind it.
+      // The page goes: both wait in Needs you, and no window opens by itself.
       release();
       await settle();
+      expect(dialogs()).toBe(0);
+      await interact(() => openRequest({ daemon: 'm', ask: 'A2' }));
+      await settle();
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
-      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
     } finally {
       release();
       await mounted.unmount();
@@ -531,13 +538,17 @@ describe('the Requests modal', () => {
         expect(dialogs()).toBe(0);
         release();
         await settle();
+        // The page's request was sent (or left): the code waits for a person, and opens only for their press.
+        expect(dialogs()).toBe(0);
+        await interact(() => openRequest({ daemon: 'm', ask: 'A3' }));
+        await settle();
         expect(shown()).toBe('c');
       } finally {
         await mounted.unmount();
       }
     });
 
-    it('opens the other ask when the page goes', async () => {
+    it('opens no window for the other ask when the page lets its request go (a Send there), and opens it for the person’s own press', async () => {
       const world = rig([card('a'), card('b')]);
       const release = holdRequestOnScreen('m', 'A1');
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -545,6 +556,103 @@ describe('the Requests modal', () => {
         await settle();
         expect(dialogs()).toBe(0);
         release();
+        await settle();
+        await interact(() => clock.advance(8_000));
+        expect(dialogs()).toBe(0);
+        expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+        await interact(() => openRequest({ daemon: 'm', ask: 'A2' }));
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps the open card when the list drops it before its answer, and never draws the other one in its place', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        // The daemon tells the list BEFORE it answers the Send: A is gone, B waits, the answer has not come yet.
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+        // The answer comes: the card says what happened, and still no other card is drawn.
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-fake-done]'), 'the answer').click());
+        await settle();
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+        // The person's own press opens the other one.
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-requests-next]'), 'Next').click());
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('opens nothing by itself for a request raised after the list dropped the only open card, before its answer', async () => {
+      const world = rig([card('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => world.raise(card('b')));
+        await settle();
+        await interact(() => clock.advance(8_000));
+        await settle();
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('does not put another card in the place of one its ferret withdrew while the person types', async () => {
+      const world = rig([card('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(8_000));
+        await settle();
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
+        // The person closes it: nothing opens by itself after it.
+        await click(notNow());
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('opens no window by itself for a request that waits after a Send in the window, and opens it for the person’s own press', async () => {
+      const world = rig([card('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-fake-done]'), 'Send').click());
+        await settle();
+        await interact(() => world.raise(card('b')));
+        await settle();
+        await interact(() => clock.advance(8_000));
+        // The window says what happened to the first and shows nothing of the second.
+        expect(shown()).toBe('a');
+        // The person's own press (Next) opens the second.
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-requests-next]'), 'Next').click());
         await settle();
         expect(shown()).toBe('b');
       } finally {

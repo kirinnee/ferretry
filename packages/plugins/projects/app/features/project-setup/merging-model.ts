@@ -73,6 +73,8 @@ export const MergeConsentAnswerSchema = z.looseObject({
       note: z.string().optional(),
     }),
   ),
+  /** Repositories past the answer's cut, not listed. */
+  notListed: z.number().int().positive().optional(),
 });
 export type MergeConsentAnswer = z.infer<typeof MergeConsentAnswerSchema>;
 export type MergeConsentRow = MergeConsentAnswer['repos'][number];

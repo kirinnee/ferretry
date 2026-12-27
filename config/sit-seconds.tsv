@@ -47,6 +47,7 @@
 3.0	packages/plugins/onboarding/tests/sit/tools-password.sit.test.ts
 2.6	packages/plugins/projects/tests/sit/existing-repos.sit.test.ts
 2.5	packages/plugins/projects/tests/sit/rename.sit.test.ts
+3.0	packages/plugins/projects/tests/sit/many-repos.sit.test.ts
 7.1	packages/plugins/relocate/tests/sit/import.sit.test.ts
 16.7	packages/plugins/relocate/tests/sit/two-daemons.sit.test.ts
 6.6	packages/plugins/runtimes/tests/sit/fresh-machine-first-run.sit.test.ts

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PathsPort, SpawnPort } from '@ferretry/kernel/contract';
+import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import { kernelProbe, platformOf } from '../../../daemon/adapters/kernel-probe.ts';
 
 type Deps = Parameters<typeof kernelProbe>[0];
@@ -9,6 +10,7 @@ const make = (over: {
   readonly throws?: boolean;
   readonly located?: Awaited<ReturnType<PathsPort['locate']>>;
   readonly platform?: string;
+  readonly tunnel?: TunnelProgramView;
 }) => {
   const ran: string[] = [];
   const deps: Deps = {
@@ -29,6 +31,7 @@ const make = (over: {
       },
     } as unknown as Pick<SpawnPort, 'run'>,
     counters: { platform: over.platform ?? 'darwin' },
+    ...(over.tunnel === undefined ? {} : { tunnel: async () => over.tunnel }),
   };
   return { probe: kernelProbe(deps), ran };
 };
@@ -68,5 +71,15 @@ describe('kernelProbe', () => {
         located: { kind: 'override_unusable', variable: 'FY_CLOUDFLARED', path: '/nope' },
       }).probe.cloudflared(),
     ).toBe('unusable');
+  });
+
+  test('with Connections on, its own answer counts and the search path is not asked', async () => {
+    const said = async (view: TunnelProgramView) =>
+      await make({ tunnel: view, located: { kind: 'found', path: '/other', via: 'path' } }).probe.cloudflared();
+    expect(await said({ state: 'here', waiting: false, path: '/own/cf', source: 'ferretry' })).toEqual({
+      path: '/own/cf',
+    });
+    expect(await said({ state: 'missing', waiting: false })).toBe('absent');
+    expect(await said({ state: 'unusable', waiting: false, path: '/nope' })).toBe('unusable');
   });
 });
