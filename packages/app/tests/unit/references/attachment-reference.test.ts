@@ -6,6 +6,7 @@ interface MdTree {
   type: string;
   value?: string;
   url?: string;
+  title?: string;
   children?: MdTree[];
   data?: { hProperties?: Record<string, string> };
 }
