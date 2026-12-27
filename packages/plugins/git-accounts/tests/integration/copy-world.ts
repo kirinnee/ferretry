@@ -17,8 +17,16 @@ import { CopyDisk, type CopyRun } from '../../daemon/features/copy/disk.ts';
 
 const ADDRESS = 'git@github.com:octo-fake/home-manager.git';
 
+/** No settings of the machine the test runs on (a required git-lfs filter in the system config would make `git add` fail): none of the system's or the person's git config reaches a child. */
+const NO_MACHINE_SETTINGS = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } as const;
+
 export const execute = async (program: string, args: readonly string[], cwd?: string, env?: Record<string, string>) => {
-  const child = Bun.spawn([program, ...args], { cwd, env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn([program, ...args], {
+    cwd,
+    env: { ...process.env, ...NO_MACHINE_SETTINGS, ...env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
@@ -27,6 +35,15 @@ export const execute = async (program: string, args: readonly string[], cwd?: st
   return { stdout, stderr, exitCode, signal: null };
 };
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
+
+/** Builds the world's repository: a step that does not end with 0 throws, so an empty world can never look like a finding. */
+const build = async (program: string, args: readonly string[], cwd?: string): Promise<void> => {
+  const done = await execute(program, args, cwd);
+  if (done.exitCode !== 0)
+    throw new Error(
+      `the test world could not be built: ${program} ${args.join(' ')} ended with ${String(done.exitCode)}: ${done.stderr.trim()}`,
+    );
+};
 
 interface Call {
   readonly program: string;
@@ -43,9 +60,9 @@ export async function copyWorld(
   const bare = join(outside, 'source.git');
   const work = join(outside, 'work');
   for (const path of [user, outside, work, join(parent, 'fy-home')]) await mkdir(path, { recursive: true });
-  await execute('git', ['init', '--bare', '-b', 'main', bare]);
+  await build('git', ['init', '--bare', '-b', 'main', bare]);
   if (options.commit !== false) {
-    await execute('git', ['init', '-b', 'main', work]);
+    await build('git', ['init', '-b', 'main', work]);
     await mkdir(join(work, 'sub'));
     await writeFile(join(work, 'a.txt'), 'from the repository');
     await writeFile(join(work, 'sub', 'b.txt'), 'b');
@@ -63,9 +80,9 @@ export async function copyWorld(
       if (n % 100 === 0) await mkdir(dir, { recursive: true });
       await writeFile(join(dir, `${'x'.repeat(60)}-${String(n)}.txt`), '');
     }
-    await execute('git', [...ID, 'add', '.'], work);
-    await execute('git', [...ID, 'commit', '-m', 'one'], work);
-    await execute('git', ['push', bare, 'main'], work);
+    await build('git', [...ID, 'add', '.'], work);
+    await build('git', [...ID, 'commit', '-m', 'one'], work);
+    await build('git', ['push', bare, 'main'], work);
   }
   const calls: Call[] = [];
   /** A hook runs just BEFORE a child starts (synchronous on purpose: what it does is done before the child's first step). 'sleep' makes that child only wait. */
