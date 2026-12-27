@@ -426,6 +426,51 @@ describe('Runtimes tab: the agents', () => {
   });
 });
 
+describe('Runtimes tab: the account count of an agent', () => {
+  const routesWith = (...logins: Record<string, unknown>[]) => ({
+    ...reads([]),
+    'GET /v1/logins': credentialsOf(...logins),
+    'GET /v1/logins/presets': {
+      presets: [],
+      tools: [
+        { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic'] },
+        { key: 'opencode', label: 'OpenCode', accepts: ['api-key'] },
+      ],
+    },
+  });
+  const both = machine({
+    tools: [
+      { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+      { harness: 'opencode', label: 'OpenCode', installed: true, command: '/usr/local/bin/opencode' },
+    ],
+  });
+  const key = (id: string, offeredFor: readonly string[]) =>
+    credential({
+      id,
+      store: 'environment',
+      email: undefined,
+      harnesses: ['claude-code', 'opencode'],
+      offeredFor,
+      usedBy: [],
+    });
+
+  it('does not count an Anthropic key (offered for Claude Code only) as an OpenCode account: the button still asks for a key', async () => {
+    const view = await open({ routes: routesWith(key('anthropic-key', ['claude-code'])), machine: both });
+    expect(text(view.container, '[data-add-agent="opencode"]')).toBe('Add key');
+    expect(text(view.container, '[data-add-agent="claude-code"]')).toBe('Add runtime');
+    await view.unmount();
+  });
+
+  it('counts a key that is offered for OpenCode, and the button turns into Add runtime', async () => {
+    const view = await open({
+      routes: routesWith(key('anthropic-key', ['claude-code']), key('glm-key', ['claude-code', 'opencode'])),
+      machine: both,
+    });
+    expect(text(view.container, '[data-add-agent="opencode"]')).toBe('Add runtime');
+    await view.unmount();
+  });
+});
+
 /** The form that adds a runtime is reached by the detail `add:<agent>:<account>`: a link from an agent's Add, or from an account's page. */
 const ADD_ON_PERSONAL = '#machines/studio-mac/runtimes/add%3Aclaude-code%3Aclaude-personal';
 

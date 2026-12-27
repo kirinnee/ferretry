@@ -977,6 +977,127 @@ describe('Add runtime: an account that drives both agents', () => {
   });
 });
 
+describe('Add runtime: an account is offered only for the agents the daemon offers it for', () => {
+  const OPENCODE_MACHINE = machine({
+    tools: [
+      { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+      { harness: 'opencode', label: 'OpenCode', installed: true, command: '/usr/local/bin/opencode' },
+    ],
+  });
+  /** An Anthropic key: it can run both agents, but is offered for Claude Code only. */
+  const ANTHROPIC = credential({
+    id: 'anthropic-key',
+    label: 'Anthropic',
+    store: 'environment',
+    email: undefined,
+    harnesses: ['claude-code', 'opencode'],
+    offeredFor: ['claude-code'],
+    usedBy: [],
+  });
+  const GLM = credential({
+    id: 'glm-key',
+    label: 'GLM',
+    store: 'environment',
+    email: undefined,
+    harnesses: ['claude-code', 'opencode'],
+    offeredFor: ['claude-code', 'opencode'],
+    usedBy: [],
+  });
+  /** A login that cannot run OpenCode at all. */
+  const CLAUDE_ONLY = credential({ id: 'claude-only', label: 'Only', harnesses: ['claude-code'], usedBy: [] });
+  const dataOf = (...logins: Record<string, unknown>[]): MachineData => ({
+    ...DATA,
+    credentials: credentialsOf(...logins),
+    runtimes: { ...DATA.runtimes, runtimes: [] },
+  });
+  const picked = (container: ParentNode): string[] =>
+    accountRows(container)
+      .filter(row => row.querySelector<HTMLInputElement>('input')?.checked === true)
+      .map(row => row.getAttribute('data-add-runtime-account') ?? '');
+  const listed = (container: ParentNode): string[] =>
+    accountRows(container).map(row => row.getAttribute('data-add-runtime-account') ?? '');
+
+  it('with only an Anthropic key, Add on OpenCode lists no account and asks for one', async () => {
+    const view = await mountHost({ data: dataOf(ANTHROPIC), machine: OPENCODE_MACHINE, on: 'opencode' });
+    expect(listed(view.container)).toEqual([]);
+    expect(text(view.container, '[data-add-runtime-no-logins]')).toBe(
+      'There is no account for OpenCode on studio-mac yet. Add one below.',
+    );
+    expect(view.container.querySelector('[data-add-runtime-name]')).toBeNull();
+    expect(submit(view.container).disabled).toBe(true);
+  });
+
+  it('with an Anthropic key and a GLM key, Add on OpenCode lists only GLM and picks it', async () => {
+    const view = await mountHost({ data: dataOf(ANTHROPIC, GLM), machine: OPENCODE_MACHINE, on: 'opencode' });
+    expect(listed(view.container)).toEqual(['glm-key']);
+    expect(picked(view.container)).toEqual(['glm-key']);
+    // The same two keys on Claude Code: both are offered.
+    const claude = await mountHost({ data: dataOf(ANTHROPIC, GLM), machine: OPENCODE_MACHINE, on: 'claude-code' });
+    expect(listed(claude.container).toSorted()).toEqual(['anthropic-key', 'glm-key']);
+  });
+
+  it('a link that names the Anthropic key on OpenCode opens on it, because the agent can run it', async () => {
+    const view = await mountHost({
+      data: dataOf(ANTHROPIC, GLM),
+      machine: OPENCODE_MACHINE,
+      on: 'opencode:anthropic-key',
+    });
+    expect(picked(view.container)).toEqual(['anthropic-key']);
+    expect(listed(view.container)).toContain('anthropic-key');
+  });
+
+  it('a link that names an account the agent cannot run picks none: the person chooses', async () => {
+    const view = await mountHost({
+      data: dataOf(CLAUDE_ONLY, GLM),
+      machine: OPENCODE_MACHINE,
+      on: 'opencode:claude-only',
+    });
+    expect(listed(view.container)).toEqual(['glm-key']);
+    expect(picked(view.container)).toEqual([]);
+    expect(view.container.querySelector('[data-add-runtime-name]')).toBeNull();
+    expect(submit(view.container).disabled).toBe(true);
+    await pickLogin(view.container, 'glm-key');
+    expect(picked(view.container)).toEqual(['glm-key']);
+    expect(nameInput(view.container).value).not.toBe('');
+  });
+
+  it('typing in Name after a first account was added cancels the automatic Add', async () => {
+    const calls: Call[] = [];
+    const NEEDS: MachineData = {
+      ...DATA,
+      credentials: credentialsOf(
+        credential({ id: 'claude-new', label: 'new', ...withStatus('needs_sign_in'), usedBy: [] }),
+      ),
+    };
+    const READY: MachineData = {
+      ...DATA,
+      credentials: credentialsOf(credential({ id: 'claude-new', label: 'new', usedBy: [] })),
+    };
+    let signedIn = false;
+    const view = await mountHost({
+      data: NO_LOGINS,
+      slots: PLACED,
+      calls,
+      routes: STAGED_ROUTES(READY),
+      get after() {
+        return signedIn ? READY : NEEDS;
+      },
+    });
+    await click(view.container, '[data-add-row="login"]');
+    await click(view.container, '[data-fake-add]');
+    await settle();
+    // The new account needs a sign-in, so nothing is made yet; the person types a name of their own.
+    await typeName(view.container, 'Mine');
+    signedIn = true;
+    await click(view.container, '[data-fake-signed-in]');
+    await settle();
+    expect(proposed(calls), 'typing took the Add out of the page’s hands').toEqual([]);
+    expect(view.container.querySelector('[data-add-runtime-done]')).toBeNull();
+    expect(nameInput(view.container).value).toBe('Mine');
+    expect(submit(view.container).disabled).toBe(false);
+  });
+});
+
 describe('Add runtime: the page that holds the form', () => {
   it('leaves for the list on the way back', async () => {
     const finishes: string[] = [];
