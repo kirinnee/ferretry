@@ -673,6 +673,15 @@ const CARD_SPEC_ACTION = {
   recommended: 'approve',
   why: 'Approve starts the work when you say yes.',
 };
+/** `?cards=said`: the same item after two answered rounds, so "Said before, 2" has something to open. */
+const SAID_EARLIER = [
+  { choice: 'change', at: 120 },
+  { choice: 'not-now', at: 90 },
+].map(each => ({
+  action: CARD_SPEC_ACTION,
+  after: 'Approve starts the work, Change sends it back, Not now parks it.',
+  reply: { at: ago(each.at), by: 'host', answer: { effect: 'choose', choice: each.choice } },
+}));
 const cardSpecRound = (state: 'open' | 'answered') => ({
   id: 'A1',
   etag: 'etag-1',
@@ -687,6 +696,7 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
     whereWeAre: 'Task F1 waits at spec version 1: nothing starts until you say yes.',
     links: { tasks: ['F1'], artifacts: [] },
     rounds: [
+      ...(CARD_KIND === 'said' ? SAID_EARLIER : []),
       {
         action: CARD_SPEC_ACTION,
         after: 'Approve starts the work, Change sends it back, Not now parks it.',
@@ -744,7 +754,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
               howToResolve: undefined,
               options: undefined,
             }
-          : CARD_KIND === 'spec' || CARD_KIND === 'closed'
+          : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
             ? {
                 ...CARD_ASK,
                 type: 'agenda',
@@ -755,7 +765,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
   return {
     'GET /v1/agenda/asks/A1': () => ask,
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
-    ...(CARD_KIND === 'spec' || CARD_KIND === 'closed'
+    ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
       ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }
       : {}),
   };
