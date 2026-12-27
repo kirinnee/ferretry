@@ -1057,6 +1057,24 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
         onLimit: () => {
           if (session !== null) void finish(token, session);
         },
+        // The page went to the background mid-take: the take is finished with what was heard, as Stop would, never thrown away; a take still
+        // asking for the microphone has nothing to finish and ends as before.
+        onHidden: () => {
+          if (
+            session !== null &&
+            isCurrent(token) &&
+            liveSessionRef.current === session &&
+            phaseRef.current === 'recording'
+          )
+            void finish(token, session);
+          else if (isCurrent(token)) {
+            invalidate();
+            setLive(NO_LIVE_WORDS);
+            setError(null);
+            setReview(null);
+            setPhase('idle');
+          }
+        },
       };
       if (onMachine && machine !== null) {
         machineTakeRef.current = token;
