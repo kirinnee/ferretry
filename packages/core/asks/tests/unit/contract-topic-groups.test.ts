@@ -93,6 +93,11 @@ describe('the group in use', () => {
     expect(groupSpoken(group(tabs), 'b')).toBe('Plan, 3 pages, open: Costs');
     expect(groupSpoken(group(tabs), undefined)).toBe('Plan, 3 pages');
   });
+  test('a group with no page of its own, and nothing open, never says "open: Plan"', () => {
+    const below = [t('b', 'Plan / Costs'), t('c', 'Plan / Dates')];
+    expect(groupSpoken(group(below), undefined)).toBe('Plan, 2 pages');
+    expect(groupSpoken(group(below), 'c')).toBe('Plan, 2 pages, open: Dates');
+  });
   test('a link to a page below finds its group (tab and list are marked)', () => {
     expect(groupOf(tabs, 'c')?.name).toBe('Plan');
     expect(groupOf(tabs, 'z')).toBeUndefined();
