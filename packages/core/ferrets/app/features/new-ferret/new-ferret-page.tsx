@@ -480,8 +480,10 @@ export function NewFerretPage({
         async (failure: unknown) => {
           // The daemon proved that id's ferret failed at its start and is over: the same words go once more, as a new start.
           if (!startIsOver(failure)) throw failure;
-          // Taken before anything is awaited: a second press at once finds this attempt and is the same request.
-          const next = startAttemptFor(sent, attempt.current === keptTried ? undefined : attempt.current, initial);
+          // Taken before anything is awaited: a second press at once finds this attempt and is the same request. What is held is "the same"
+          // when it carries the id that is over (compared by id: a press at once holds an equal copy, not this object).
+          const held = attempt.current;
+          const next = startAttemptFor(sent, held?.requestId === keptTried.requestId ? undefined : held, initial);
           attempt.current = next;
           const again = await sealedAttempt(next);
           const againKept = words === undefined ? again : { ...again, words };
