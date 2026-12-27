@@ -138,7 +138,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
       aria-busy={loading}
     >
       <div
-        className="grid min-w-0 gap-xs [@container(min-width:640px)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:640px)]:items-center [@container(min-width:640px)]:gap-sm"
+        className="grid min-w-0 gap-xs [@container(min-width:640px)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:640px)]:items-start [@container(min-width:640px)]:gap-sm"
         data-explorer-toolbar=""
       >
         <FolderBar
@@ -157,7 +157,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
             if (pathRefusal !== null) onOpen(listing.path);
           }}
         />
-        <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:min-h-0">
+        <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:h-[max(var(--control-h),var(--target-floor,0px))] [@container(min-width:640px)]:min-h-0">
           <Button
             type="button"
             className="order-first shrink-0 [@container(min-width:640px)]:order-last"

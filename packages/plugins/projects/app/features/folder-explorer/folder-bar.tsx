@@ -7,7 +7,7 @@
  * The bar only ASKS. The daemon decides whether a path may be opened (the fence stays there), so a refusal comes back as the
  * daemon's own sentence under the bar while the typed text and the old listing stay where they are.
  *
- * A long path stays on ONE line with no measuring: past `FOLD_AFTER` crumbs the middle folds into "…", which opens them as a
+ * A long path stays on ONE line with no measuring: past `FOLD_AFTER` crumbs the FRONT folds into "…", which opens them as a
  * menu (the last two always stand); the last folder never shrinks before the ones in front of it. The tick that replaces the
  * pencil while typing sends the path; a refused path keeps its text until Escape, also when the field is left.
  */
@@ -51,6 +51,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
   const errorId = useId();
   const field = useRef<HTMLInputElement>(null);
   const foldRef = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [typing, setTyping] = useState(false);
   const [fold, setFold] = useState<MenuAnchor | null>(null);
   // An edit belongs to the folder it was typed in: the moment another folder is open the edit is dropped and the crumbs return.
@@ -63,6 +64,16 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
   }
   const text = edit ?? current;
   const { folded, tail } = foldCrumbs(crumbs);
+  // The whole path is readable without typing: a title on the bar and on every crumb says the path up to it, the way the field spells it.
+  const home = crumbs[0]?.path;
+  const shown = (path: string): string =>
+    home === undefined
+      ? path
+      : path === home
+        ? '~'
+        : path.startsWith(`${home}/`)
+          ? `~${path.slice(home.length)}`
+          : path;
 
   useEffect(() => {
     if (!typing) return;
@@ -75,6 +86,14 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     const onKey = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.key.toLowerCase() !== 'l' || !(event.ctrlKey || event.metaKey)) return;
       if (event.altKey || event.shiftKey) return;
+      const mine = root.current;
+      if (mine === null) return;
+      // Not while another window lies over the explorer (New folder): only a dialog that holds this bar may keep the key.
+      const over = [...document.querySelectorAll('[aria-modal="true"]')].some(modal => !modal.contains(mine));
+      if (over) return;
+      // With two explorers drawn, the one that has the focus; or the only one.
+      const bars = document.querySelectorAll('[data-explorer-bar]').length;
+      if (bars > 1 && !mine.contains(document.activeElement)) return;
       event.preventDefault();
       setEdit(current);
       setTyping(true);
@@ -102,24 +121,32 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
   const crumb = (item: BarCrumb, last: boolean, first: boolean) => (
     <li key={item.path} className={cn('flex items-center gap-0.5', last ? 'max-w-full shrink-0' : 'min-w-0 shrink')}>
       {!first && <ChevronRight className="shrink-0 text-faint" size={12} aria-hidden="true" />}
-      <button
-        type="button"
-        className={cn(
-          'h-[calc(100%-4px)] min-h-0 min-w-0 max-w-full truncate rounded-control px-1.5 text-ui hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-focus',
-          last ? 'font-semibold text-fg' : 'text-muted',
-        )}
-        aria-current={last ? 'page' : undefined}
-        data-explorer-crumb={item.path}
-        title={item.name}
-        onClick={() => onOpen(item.path)}
-      >
-        {item.name}
-      </button>
+      {last ? (
+        // Where you stand: plain text, no button to itself.
+        <span
+          className="min-w-0 max-w-full truncate px-1.5 text-ui font-semibold text-fg"
+          aria-current="page"
+          data-explorer-crumb={item.path}
+          title={shown(item.path)}
+        >
+          {item.name}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="h-[calc(100%-4px)] min-h-0 min-w-0 max-w-full truncate rounded-control px-1.5 text-ui text-muted hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-focus"
+          data-explorer-crumb={item.path}
+          title={shown(item.path)}
+          onClick={() => onOpen(item.path)}
+        >
+          {item.name}
+        </button>
+      )}
     </li>
   );
 
   return (
-    <div className="grid gap-1" data-explorer-path-box="" data-explorer-bar="">
+    <div ref={root} className="grid gap-1" data-explorer-path-box="" data-explorer-bar="">
       <div
         className={cn(
           'flex w-full min-w-0 items-center gap-0.5 rounded-control border border-border bg-surface-2 p-0.5',
@@ -144,7 +171,9 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
           <input
             ref={field}
             type="text"
-            className="mono h-full min-w-0 flex-1 border-0 bg-transparent px-1.5 text-ui text-fg outline-none"
+            className="mono h-full min-w-0 flex-1 px-1.5 text-ui text-fg"
+            // Only the BOX wears the focus ring: the field itself draws no frame of its own, whatever the theme gives an input.
+            style={{ outline: 'none', boxShadow: 'none', border: 0, background: 'transparent' }}
             aria-label="Folder path"
             aria-invalid={refusal === null ? undefined : true}
             aria-describedby={refusal === null ? undefined : errorId}
@@ -168,8 +197,9 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
               }
             }}
             // Leaving the field goes back to the old path, except after a refusal: that typing stays until Escape.
+            // Leaving the WINDOW (to copy a path in another app) blurs the field while it is still the active element: keep everything.
             onBlur={() => {
-              if (refusal === null) stopTyping();
+              if (refusal === null && document.activeElement !== field.current) stopTyping();
             }}
           />
         ) : (
@@ -177,6 +207,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
           <nav
             aria-label="Folder path"
             className="flex h-full min-w-0 flex-1 cursor-text items-center"
+            title={current}
             onClick={(event: MouseEvent<HTMLElement>) => {
               if ((event.target as HTMLElement).closest('button') === null) startTyping();
             }}
@@ -188,10 +219,10 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
                     ref={foldRef}
                     type="button"
                     className={cn(INNER_BUTTON, 'aspect-auto px-1.5')}
-                    aria-label={`${folded.length} folders in between`}
+                    aria-label={`${folded.length} ${folded.length === 1 ? 'folder' : 'folders'} above`}
                     aria-haspopup="menu"
                     aria-expanded={fold !== null}
-                    title="Folders in between"
+                    title="Folders above"
                     data-explorer-fold=""
                     onClick={() => {
                       const box = foldRef.current?.getBoundingClientRect();
@@ -231,11 +262,13 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
       <ContextMenu
         open={fold !== null}
         anchor={fold ?? { x: 0, y: 0 }}
-        ariaLabel="Folders in between"
+        ariaLabel="Folders above"
         triggerRef={foldRef}
         items={folded.map(item => ({
           key: item.path,
           label: item.name,
+          // A long name is cut in the label, so the path wraps in full under it (readable at 390).
+          hint: shown(item.path),
           onSelect: () => onOpen(item.path),
         }))}
         onClose={() => setFold(null)}

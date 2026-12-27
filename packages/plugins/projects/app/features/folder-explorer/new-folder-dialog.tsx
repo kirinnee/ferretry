@@ -77,6 +77,8 @@ function NewFolderForm({ parent, onMake, onClose }: Pick<NewFolderDialogProps, '
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
+    // This form is drawn in a portal, and React hands its submit on to a form AROUND the explorer (Start, Next): not this one.
+    event.stopPropagation();
     if (name === '' || busy || newFolderProblem(name) !== null) return;
     setBusy(true);
     void onMake(name).then(sentence => {

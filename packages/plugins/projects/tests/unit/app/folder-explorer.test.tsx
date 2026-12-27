@@ -409,7 +409,7 @@ describe('FolderExplorer bar', () => {
     const mounted = await open();
     await toText(mounted);
     await type(mounted, '/home/k/work');
-    await interact(() => pathInput(mounted).dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    await interact(() => pathInput(mounted).blur());
     expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
     expect(crumbs(mounted)).toEqual(['/home/k']);
     await toText(mounted);
@@ -428,13 +428,84 @@ describe('FolderExplorer bar', () => {
     expect(crumbs(mounted)).toEqual([]);
     expect(pathInput(mounted).value).toBe('/etc');
     // Leaving the field does not throw the refused words away.
-    await interact(() => pathInput(mounted).dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    await interact(() => pathInput(mounted).blur());
     expect(pathInput(mounted).value).toBe('/etc');
     await key(pathInput(mounted), 'Escape');
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') === null, 'the refusal cleared');
     expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
     expect(crumbs(mounted)).toEqual(['/home/k']);
     await mounted.unmount();
+  });
+
+  it('leaving the WINDOW (the field stays the active element) keeps the typed words', async () => {
+    const mounted = await open();
+    await toText(mounted);
+    await type(mounted, '/home/k/work');
+    await interact(() => pathInput(mounted).dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(pathInput(mounted).value).toBe('/home/k/work');
+    await mounted.unmount();
+  });
+
+  it('the last crumb is where you stand: plain text, no button', async () => {
+    const mounted = await open();
+    const here = must(mounted.container.querySelector('[data-explorer-crumb]'), 'the last crumb');
+    expect(here.tagName).toBe('SPAN');
+    expect(here.getAttribute('aria-current')).toBe('page');
+    await mounted.unmount();
+  });
+
+  it('Ctrl+L does nothing while the New folder window lies over the explorer', async () => {
+    const mounted = await open();
+    await press(button(mounted, 'New folder'));
+    await interact(() =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('Enter in New folder never presses a form around the explorer', async () => {
+    let outer = 0;
+    const client = scripted({ [LIST]: listingFor, [MAKE]: () => ({ path: '/home/k/fresh2' }) });
+    const mounted = await mount(
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          outer += 1;
+        }}
+      >
+        <FolderPicker client={client} />
+      </form>,
+    );
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(mounted, 'New folder'));
+    const form = must(document.querySelector('[data-explorer-new-folder]'), 'the window form');
+    await interact(() => typeInto(must(form.querySelector<HTMLInputElement>('input'), 'the field'), 'fresh2'));
+    await interact(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(outer).toBe(0);
+    await mounted.unmount();
+  });
+
+  it('says the whole path as a title on the free part of the bar and on every crumb', async () => {
+    const mounted = await open();
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work');
+    expect(
+      must(mounted.container.querySelector('nav[aria-label="Folder path"]'), 'the bar').getAttribute('title'),
+    ).toBe('~/work');
+    const titles = [...mounted.container.querySelectorAll('[data-explorer-crumb]')].map(node =>
+      node.getAttribute('title'),
+    );
+    expect(titles).toEqual(['~', '~/work']);
+    await mounted.unmount();
+  });
+
+  it('says the folded front as folders above', () => {
+    const crumbsOf = (names: readonly string[]) =>
+      names.map((name, index) => ({ name, path: `/${names.slice(0, index + 1).join('/')}` }));
+    expect(foldCrumbs(crumbsOf(['~', 'a', 'b', 'c', 'd'])).folded.length).toBe(3);
   });
 
   it('Ctrl+L types the path, as the browser address bar key would', async () => {
