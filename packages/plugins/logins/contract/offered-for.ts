@@ -26,8 +26,12 @@ import { isSupportedHarnessKey } from './harness-words.ts';
  */
 const MAKERS_AGENT: Readonly<Record<string, string>> = { anthropic: 'claude-code', openai: 'codex' };
 
-/** The catalogs of the makers whose presets carry no `opencode:` half today: the ones a preset's missing half is read for. */
+/**
+ * The catalogs whose OpenCode half a login may lack: the makers whose presets carry no `opencode:` half, and the ones whose half a login
+ * has only at its preset's own address (`standsAtPresetAddress`). A login without it is not offered OpenCode.
+ */
 const MAKERS_WITHOUT_OPENCODE_KEY: ReadonlySet<string> = new Set([
+  'zai',
   'deepseek',
   'minimax',
   'kimi',

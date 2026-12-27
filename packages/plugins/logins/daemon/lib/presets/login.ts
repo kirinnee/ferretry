@@ -21,7 +21,7 @@ import { harnessName } from '../../../contract/harness-words.ts';
 import { COPILOT_NAME } from '../shared/copilot-half.ts';
 import { OPENCODE_NAME } from '../shared/opencode-half.ts';
 import { copilotEnvIssues } from '../../../contract/copilot-provider.ts';
-import { opencodeEnvIssues } from '../../../contract/opencode-provider.ts';
+import { opencodeEnvIssues, standsAtPresetAddress } from '../../../contract/opencode-provider.ts';
 import { type PresetVariable, type ProviderPreset, presetHarnesses } from './schema.ts';
 
 /** What a person sends to add a login from a preset. */
@@ -59,13 +59,22 @@ const wantsCopilot = (preset: ProviderPreset, input: Pick<PresetLoginInput, 'hal
   preset.unavailable === undefined &&
   (input.copilot !== undefined || input.halves === undefined);
 
-/** Whether the login gets the preset's opencode half: it has one, is offered, and the input did not leave it out. */
+/**
+ * Whether the addresses the person gave stand at another origin than the preset's own: the ONE question of the contract
+ * (`standsAtPresetAddress`), asked of the login's by-name variables. OpenCode's half carries no address (it always talks to the maker's
+ * default), so a login gets the preset's opencode half only at the preset's own address.
+ */
+const atAnotherAddress = (preset: ProviderPreset, input: Pick<PresetLoginInput, 'env'>): boolean =>
+  !standsAtPresetAddress({ preset: preset.id, env: input.env });
+
+/** Whether the login gets the preset's opencode half: it has one, is offered, the input did not leave it out, and the address is the preset's own. */
 const wantsOpencode = (
   preset: ProviderPreset,
-  input: Pick<PresetLoginInput, 'halves' | 'copilot' | 'opencode'>,
+  input: Pick<PresetLoginInput, 'halves' | 'copilot' | 'opencode' | 'env'>,
 ): boolean =>
   preset.opencode !== undefined &&
   preset.unavailable === undefined &&
+  !atAnotherAddress(preset, input) &&
   (input.opencode !== undefined || (input.halves === undefined && input.copilot === undefined));
 
 /**
@@ -130,6 +139,8 @@ export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInp
   if (preset.unavailable !== undefined) return `${preset.label} is not offered here: ${preset.unavailable}`;
   if (input.copilot !== undefined && !wantsCopilot(preset, input))
     return `${preset.label} does not drive ${COPILOT_NAME}`;
+  if (input.opencode !== undefined && preset.opencode !== undefined && atAnotherAddress(preset, input))
+    return `${OPENCODE_NAME} uses ${preset.label}'s own address, this login uses another one.`;
   if (input.opencode !== undefined && !wantsOpencode(preset, input))
     return `${preset.label} does not drive ${OPENCODE_NAME}`;
   const halves = loginHalves(preset, input.halves);
