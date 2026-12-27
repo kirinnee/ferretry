@@ -1,5 +1,10 @@
 import { err } from '@ferretry/std';
-import { LOGINS_CONFIG, opencodeKeyMissing } from '../../contract/index.ts';
+import {
+  LOGINS_CONFIG,
+  opencodeAddressChanged,
+  opencodeAddressSentence,
+  opencodeKeyMissing,
+} from '../../contract/index.ts';
 import { environmentTemplates } from '../lib/profile-templates.ts';
 import { ferretryLaunchRefusal, isFerretryKey, planProvider, plannable } from '../lib/provider-plan/index.ts';
 import { ambiguousLoginSentence, credentialHarnessKeys, loginOwner, SPENDER_TOOLS } from '../lib/shared/halves.ts';
@@ -28,6 +33,14 @@ export default {
             return ambiguousLoginSentence(id);
           // The built-in agent spends what a provider plan can be made from, or says in one sentence why not.
           if (isFerretryKey(harness)) return ferretryLaunchRefusal(id, file);
+          // OpenCode on a login at another address than its preset's: asked first, before any other half of the login can answer for it.
+          if (
+            harness === 'opencode' &&
+            file !== undefined &&
+            file.store === 'environment' &&
+            opencodeAddressChanged(file)
+          )
+            return opencodeAddressSentence(file);
           const toolOnly =
             file !== undefined &&
             fileKind !== undefined &&

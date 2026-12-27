@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom } from '@ferretry/app/testing';
 import type { ContinuePick } from '@ferretry/core-ferrets/contract';
 import ferretsApp from '../../../../app/index.ts';
@@ -18,11 +18,26 @@ import { type Harness, page, type PageOptions } from './page-support.tsx';
 const HERE = 'daemon/a';
 const KEY = `fy:ferrets:new-ferret:${HERE}`;
 
+/** Every hash the page asked for: it is made on another thread, so no number of turns of this one says when it is there. */
+let hashing: Promise<unknown>[] = [];
+let restoreHash = (): void => undefined;
 beforeEach(() => {
   ensureDom();
   localStorage.clear();
+  hashing = [];
+  const { subtle } = globalThis.crypto;
+  const real = subtle.digest.bind(subtle);
+  const spy = spyOn(subtle, 'digest').mockImplementation((...asked: Parameters<typeof real>) => {
+    const hash = real(...asked);
+    hashing.push(hash);
+    return hash;
+  });
+  restoreHash = () => spy.mockRestore();
 });
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  restoreHash();
+  localStorage.clear();
+});
 
 const box = (h: Harness, field: string) => {
   const found = h.view.root.findAll(
@@ -40,7 +55,12 @@ const start = async (h: Harness): Promise<void> => await runAsync(async () => aw
 const marked = (h: Harness, mark: string): number => h.view.root.findAllByProps({ [mark]: '' }).length;
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
-    for (let turn = 0; turn < 20; turn += 1) await new Promise(done => setImmediate(done));
+    const turns = async (): Promise<void> => {
+      for (let turn = 0; turn < 20; turn += 1) await new Promise(done => setImmediate(done));
+    };
+    await turns();
+    await Promise.all(hashing);
+    await turns();
   });
 
 /** The page as the browser draws it again after a reload: the old one is gone with everything in memory. */
@@ -284,12 +304,15 @@ describe('a reload in the middle of a start', () => {
     expect(requestOf(posts(again)[0])).toBe(requestOf(posts(h)[0]));
   });
 
+  /** How often the page has asked which ferret its request started, and was answered. */
+  let answered = 0;
   const answering = (record: unknown, during?: Promise<void>): PageOptions => ({
     props: {
       client: scripted({
         'GET /v1/ferrets': [],
         'GET /v1/ferrets/by-request/:requestId': async () => {
           await during;
+          answered += 1;
           return record;
         },
       }) as never,
@@ -317,11 +340,15 @@ describe('a reload in the middle of a start', () => {
 
   it('keeps the words while that ferret is still starting, or never ran', async () => {
     const h = await sentAndLost();
+    answered = 0;
     const starting = reload(h, answering({ id: 'f7', state: 'starting' }));
     await settle();
+    // Nothing changes here, so the row proves first that the page has asked and heard.
+    expect(answered).toBe(1);
     expect(shown(starting, 'prompt')).toBe('Port the page');
     const stopped = reload(starting, answering({ id: 'f7', state: 'stopped' }));
     await settle();
+    expect(answered).toBe(2);
     expect(shown(stopped, 'prompt')).toBe('Port the page');
     expect(marked(stopped, 'data-new-ferret-notice')).toBe(0);
   });

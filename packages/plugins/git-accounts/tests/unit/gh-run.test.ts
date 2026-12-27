@@ -64,7 +64,10 @@ async function boot(
   options: {
     projects?: readonly object[];
     ferretFolders?: Record<string, string>;
+    /** Checkouts no project names, by folder. */
+    trees?: Record<string, string>;
     standing?: () => CallStanding;
+    secrets?: readonly string[];
     spawn?: (call: Call) => SpawnResult | Promise<SpawnResult>;
     bindProgram?: PathsPort['bindProgram'];
     /** The daemon's PATH, the executables the kernel finds, and what it says is in the state home (default: a plain /usr/bin/gh). */
@@ -78,12 +81,13 @@ async function boot(
   const gate = new FakeGate();
   const calls: Call[] = [];
   const host = await testHost({
-    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never) })],
+    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never, options.trees) })],
     ...ghHost(
       options.where?.path,
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
     ),
     ...(options.bindProgram === undefined ? {} : { bindProgram: options.bindProgram }),
+    ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ...(options.where?.held === undefined ? {} : { stateHomeHolding: options.where.held }),
     gate: new StandInAdmission(() => (connecting ? ownerStanding() : (options.standing ?? (() => ownerStanding()))())),
     fakes: { sealed, gate },
@@ -152,7 +156,7 @@ describe('project write checks on the mounted routes', () => {
       ])
         expect((await world.gh(argv, '/w')).json()).toEqual({
           refused:
-            'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+            'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.',
         });
       expect(world.calls).toHaveLength(0);
       expect((await world.gh(['pr', 'comment', '1', '--body', 'hello'], '/w')).json()).toMatchObject({ exitCode: 0 });
@@ -200,7 +204,7 @@ describe('project write checks on the mounted routes', () => {
     try {
       expect((await ssh({ argv: ['git@github.com', "git-receive-pack 'acme/other'"] })).json()).toEqual({
         refused:
-          'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+          'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.',
       });
       expect((await ssh({ argv: ['git@github.com', 'sh'] })).json()).toHaveProperty('refused');
       expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/other'"] })).json()).toEqual({
@@ -416,6 +420,136 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
     expect(world.calls).toHaveLength(1);
   });
 
+  describe('a ferret in the folder above its repositories', () => {
+    const row = (path: string, extra: object = {}) => ({
+      path,
+      remote: `https://github.com/acme/${path}`,
+      provider: 'github',
+      ...extra,
+    });
+    const above = async (repos: object[], more: readonly object[] = []) => {
+      const world = await boot({
+        projects: [linked('/w', { repos }), ...more],
+        ferretFolders: { mine: '/w' },
+        standing: () => ferretStanding('mine' as never),
+      });
+      const ran = async (argv: string[], cwd: string) => {
+        const before = world.calls.length;
+        const { refused } = (await world.gh(argv, cwd)).json<{ refused?: string }>();
+        return (
+          refused ??
+          world.calls
+            .slice(before)
+            .map(call => call.args.join(' '))
+            .join('; ')
+        );
+      };
+      return { world, ran };
+    };
+
+    test('one repository is taken by itself: from above, from a plain folder beside it, and inside it', async () => {
+      const { world, ran } = await above([row('app')]);
+      try {
+        for (const cwd of ['/w', '/w/notes', '/w/app', '/w/app/src'])
+          expect(await ran(['pr', 'list'], cwd)).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('several are named in the refusal; inside one, or with -R, it goes', async () => {
+      const { world, ran } = await above([row('app'), row('api')]);
+      try {
+        const said = await ran(['pr', 'list'], '/w');
+        expect(said).toContain('acme/app as @octo-fake, acme/api as @octo-fake');
+        expect(said).toContain('-R OWNER/NAME');
+        expect(await ran(['pr', 'list'], '/w/api')).toBe('pr list -R acme/api');
+        expect(await ran(['pr', 'list', '-R', 'acme/app'], '/w')).toBe('pr list -R acme/app');
+        expect(await ran(['pr', 'comment', '1', '-R', 'acme/other', '--body', 'x'], '/w')).toContain('not a repo of');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a repository with more clones than its row names is one repository', async () => {
+      const { world, ran } = await above([row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] })]);
+      try {
+        for (const cwd of ['/w', '/w/app-2']) expect(await ran(['pr', 'list'], cwd)).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a ferret in a clone past the cut is in no listed repository, and goes into none', async () => {
+      const world = await boot({
+        projects: [
+          linked('/w', { repos: [row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] }), row('app-3/lib')] }),
+        ],
+        ferretFolders: { mine: '/w/app-3' },
+        trees: { '/w/app-3': '/w/app-3' },
+        standing: () => ferretStanding('mine' as never),
+      });
+      try {
+        const { refused } = (await world.gh(['pr', 'list'], '/w/app-3/lib')).json<{ refused?: string }>();
+        expect(refused).toContain('only for the folder this ferret works in');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('ten are named, the rest are counted', async () => {
+      const { world, ran } = await above(Array.from({ length: 12 }, (_, at) => row(`r${String(at)}`)));
+      try {
+        const said = await ran(['pr', 'list'], '/w');
+        expect(said).toContain('acme/r9 as @octo-fake, and 2 more. Go into one');
+        expect(said).not.toContain('acme/r10');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a repository that joined the project after the start is known at the next call', async () => {
+      const repos = [row('app')];
+      const { world, ran } = await above(repos);
+      try {
+        expect(await ran(['pr', 'list'], '/w')).toBe('pr list -R acme/app');
+        repos.push(row('api'));
+        expect(await ran(['pr', 'list'], '/w')).toContain('acme/api');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('two accounts below: nothing is guessed from above, and inside a repository its own account is used', async () => {
+      const { world, ran } = await above([row('app'), row('api', { account: 'github-gone' })]);
+      try {
+        const said = await ran(['pr', 'list'], '/w');
+        expect(said).toContain('acme/app as @octo-fake, acme/api with no account');
+        expect(said).not.toContain('-R OWNER/NAME');
+        expect(await ran(['pr', 'list', '-R', 'acme/app'], '/w')).toContain('do not all use the same');
+        expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+        expect(await ran(['pr', 'list'], '/w/api')).toContain('no account here');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('the repository of another project below stays closed, with one account or two', async () => {
+      const inner = { ...linked('/w/inner'), id: '00000000-0000-4000-8000-000000000002', name: 'inner' };
+      for (const repos of [[row('app')], [row('app'), row('api', { account: 'github-gone' })]]) {
+        const { world, ran } = await above(
+          [...repos, row('inner')],
+          [{ ...inner, git: { commonDirectory: '/w/inner/.git' } }],
+        );
+        try {
+          expect(await ran(['pr', 'list'], '/w/inner')).toContain('only for the folder this ferret works in');
+        } finally {
+          await world.host.stop();
+        }
+      }
+    });
+  });
+
   test('a remote that is not a github.com repository is not used', async () => {
     const { root } = projectFolder();
     const world = await boot({
@@ -465,18 +599,21 @@ describe('what is refused is answered with a sentence, audited as refused, and n
     expect(everything(world)).not.toContain(FAKE_TOKEN);
   });
 
-  test('GAP made visible: what the plan wanted but the B1 seam still refuses is passed on as its sentence, nothing is run', async () => {
+  test('a closed row, a Vault value and a branch nobody could read are refused as sentences; an open row runs', async () => {
     const { root } = projectFolder();
-    const world = await boot({ projects: [linked(root)] });
-    for (const argv of [
-      ['repo', 'create', 'new-thing'],
-      ['secret', 'list'],
-      ['pr', 'ready', '3'],
-    ]) {
-      const refused = (await world.gh(argv, root)).json<{ refused: string }>();
-      expect(refused.refused).toContain('gh is not run that way');
-    }
+    const world = await boot({
+      projects: [linked(root)],
+      ferretFolders: { mine: root },
+      standing: () => ferretStanding('mine' as never),
+      secrets: ['kept-in-the-vault'],
+    });
+    const said = async (...argv: string[]) => (await world.gh(argv, root)).json<{ refused?: string }>();
+    expect((await said('pr', 'comment', '3', '--body', 'x kept-in-the-vault')).refused).toContain('keeps secret');
+    expect((await said('repo', 'create', 'new-thing')).refused).toContain('"Make a repository" is not open');
+    expect((await said('pr', 'update-branch', '3')).refused).toContain('was not updated');
     expect(world.calls).toHaveLength(0);
+    expect((await said('pr', 'ready', '3')).refused).toBeUndefined();
+    expect(world.calls.at(-1)?.args).toEqual(['pr', 'ready', '-R', 'acme/app', '3']);
   });
 });
 
