@@ -28,6 +28,7 @@ interface Told {
 let told: Told[] = [];
 let looks: Record<string, RaiserLook | undefined | 'unreadable'> = {};
 let tellFails = false;
+let today = '';
 let rig: AsksRig;
 let call: ReturnType<typeof routeDispatcher>;
 
@@ -55,6 +56,7 @@ beforeAll(async () => {
       if (tellFails) throw new Error('the store is full');
       told.push({ to, text, sendId, from });
     },
+    now: () => today,
   });
   call = routeDispatcher({
     ...askRoutes(
@@ -76,6 +78,7 @@ afterAll(async () => await rig.dispose());
 beforeEach(() => {
   told = [];
   tellFails = false;
+  today = '2026-12-26T18:00:00.000Z';
   looks = {
     [LEAD]: { background: false, live: true },
     [HELPER]: { background: true, live: true },
@@ -112,7 +115,7 @@ const add = (ferret: string, extra: Record<string, unknown> = {}) =>
     context: 'The old coat is gone.',
     ask: { kind: 'multiple-choice', options: [{ label: 'Green' }, { label: 'Red' }] },
     recommendation: { decision: 'Red', why: 'it lasts' },
-    tabs: [{ name: 'Prices', body: 'Green 12, red 14.' }],
+    tabs: [{ id: 'prices', name: 'Prices', body: 'Green 12, red 14.' }],
     ...extra,
   });
 const NOTICE = { notice: true, subject: 'The pond leaks', kind: 'info', ask: undefined, recommendation: undefined };
@@ -210,13 +213,15 @@ describe('a ferret that has a lead', () => {
     expect(told[0]?.text).toContain('The pond leaks');
   });
 
-  test('the same words again, under another request id, are the same message; other words are another', async () => {
+  test('the same words again, under another request id, are the same message; other words, or another day, are another', async () => {
     await item(HELPER);
     await item(HELPER);
     await item(HELPER, { title: 'The colour of the door' });
-    const [first, second, third] = told.map(({ sendId }) => sendId);
+    today = '2026-12-27T18:00:00.000Z';
+    await item(HELPER);
+    const [first, second, ...others] = told.map(({ sendId }) => sendId);
     expect(second).toBe(first as string);
-    expect(third).not.toBe(first);
+    expect(new Set([first, ...others]).size).toBe(3);
   });
 
   test('a lead that has ended, or that nobody knows, gets nothing: the words belong in its own result', async () => {
@@ -251,10 +256,10 @@ describe('a ferret with no lead', () => {
 
   test('what blocks it still reaches the owner: an approval', async () => {
     const answer = await add(ALONE, {
-      ask: { kind: 'permission', action: 'Open the gate', scope: 'The garden' },
+      ask: { kind: 'permission' },
       recommendation: undefined,
     });
-    expect(answer.status).not.toBe(409);
+    expect(answer.status).toBe(200);
   });
 
   test('one that the owner started, one nobody can look up, and the owner are never refused', async () => {

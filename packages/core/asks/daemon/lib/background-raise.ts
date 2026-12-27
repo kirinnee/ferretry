@@ -34,6 +34,8 @@ export interface RaiseRefusalDeps {
   readonly look?: (ferret: string) => Promise<RaiserLook | undefined>;
   /** Hands words to a ferret as another's message, once per `sendId`; it never starts a stopped one. */
   readonly tell?: (to: string, text: string, sendId: string, from: string) => Promise<unknown>;
+  /** The time now (an ISO instant). */
+  readonly now?: () => string;
 }
 
 /** Throws when this ferret may put nothing before the owner. `blocks`: the raise is a value to type or an approval it cannot go on without. */
@@ -64,7 +66,7 @@ export const handedOnText = ({ what, text }: RaisedWords): string =>
     text,
   ].join('\n');
 
-export function raiseRefusal({ subFerrets, look, tell }: RaiseRefusalDeps): RefuseRaise {
+export function raiseRefusal({ subFerrets, look, tell, now }: RaiseRefusalDeps): RefuseRaise {
   return async (ferret, words, options) => {
     const refused = await subFerretRefusal(subFerrets, ferret, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
     if (refused === null) {
@@ -85,8 +87,9 @@ export function raiseRefusal({ subFerrets, look, tell }: RaiseRefusalDeps): Refu
     );
     if (!found) throw new NoEffectError(403, leadEndedRefusal(said.what, address), 'forbidden');
     const text = handedOnText(said);
-    // One message for the same words, however often they are tried and under whatever request id.
-    const sendId = `handed-on:${digestOf('handed-on', [lead, ferret, text])}`;
+    // One message a day for the same words, however often they are tried and under whatever request id: said again tomorrow, they are news.
+    const day = now?.().slice(0, 10) ?? '';
+    const sendId = `handed-on:${digestOf('handed-on', [lead, ferret, day, text])}`;
     const handed = await tell(lead, text, sendId, ferret).then(
       () => true,
       () => false,

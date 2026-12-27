@@ -129,23 +129,29 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
         headers: { 'x-fy-request-id': crypto.randomUUID() },
       });
     w.as('owner');
-    const read = () => w.runner.deliveries.filter(({ delivery }) => delivery.text.includes('before the owner'));
-    for (let i = 0; i < 100 && !read().some(({ delivery }) => delivery.text.includes('The pond leaks')); i += 1) {
+    // What waits for the lead, or was typed: words of several lines reach the pane as a file to read, so the mailbox is read, not the pane.
+    const read = async () => {
+      const at = `/v1/ferrets/${lead.id}`;
+      const { messages } = (await w.h.request('GET', `${at}/queue`)).json<{
+        messages: { text: string; sender: string; by?: unknown }[];
+      }>();
+      return messages.filter(message => message.text.includes('before the owner'));
+    };
+    let handed = await read();
+    for (let i = 0; i < 100 && !handed.some(message => message.text.includes('The pond leaks')); i += 1) {
       await w.h.runJob('asks-drain');
       await w.h.settle();
       await Bun.sleep(20);
+      handed = await read();
     }
-    const text = read()
-      .map(({ delivery }) => delivery.text)
-      .join('\n');
+    const text = handed.map(message => message.text).join('\n');
     expect(text.split('I tried to put this item before the owner').length - 1).toBe(1);
     expect(text.split('I tried to put this notice before the owner').length - 1).toBe(1);
-    expect(text).toContain(`from ferret ${child.address}`);
+    // Never the owner's: the mailbox names the sub-ferret as who sent it.
+    expect(handed.map(({ sender, by }) => [sender, by])).toEqual(
+      handed.map(() => ['agent', { kind: 'ferret', name: child.address }]),
+    );
     expect(text).toContain('Ship it?');
-    const sends = (await w.h.request('GET', `/v1/ferrets/${lead.id}/sends`)).json<{
-      sends: { senderKind?: string; from?: string }[];
-    }>().sends;
-    expect(sends.map(send => send.senderKind)).toEqual(sends.map(() => 'agent'));
     const listed = await w.h.request('GET', `/v1/ferrets/${child.id}/agenda`);
     expect(listed.json<{ items: unknown[] }>().items).toHaveLength(0);
     expect((await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ items: unknown[] }>().items).toHaveLength(
@@ -173,7 +179,7 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
 
   test('`auto` alone refuses nobody: the owner’s ferret from the page’s defaults may ask, a job of the daemon may not', async () => {
     const w = await open();
-    const own = await w.start({ folder: '/work/lead', prompt: 'Lead the work.', options: { mode: 'auto' } });
+    const own = await w.start({ folder: '/work/lead', prompt: 'Lead the work.', mode: 'auto' });
     const job = await w.h
       .provided(FerretsPort, 'board')
       .start(

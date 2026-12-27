@@ -143,6 +143,7 @@ export default implementDaemon(manifest, {
         const masked = await kernel.redaction.read(async scope => scope.text(text));
         return await v2.tell('asks', to, masked, sendId, { hold: true, from });
       },
+      now,
     });
     const topics = new TopicsService({
       topicsLive,
