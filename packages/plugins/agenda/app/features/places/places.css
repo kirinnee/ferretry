@@ -432,11 +432,26 @@
   --fade-end: 24px;
 }
 .fy-inbox-head__filters .kt-tab {
-  flex: none;
   min-height: 2.25rem;
   /* Little side space, the words unchanged: all four tabs fit at 390 beside the three tools with a number on each (Needs you 30, Updates 12, Later 3). */
   padding-inline: 0.09375rem;
   scroll-margin-inline: 28px;
+  /* On a phone the tabs SHARE the free room (with three numbers there is none and nothing changes; with one, the words get air). */
+  flex: 1 0 auto;
+  text-align: center;
+}
+/* Wide (the head's OWN width from 480 px, never the window): the words stand apart again and the number is at the word's size. */
+.fy-inbox-head {
+  container: inbox-head / inline-size;
+}
+@container inbox-head (min-width: 480px) {
+  .fy-inbox-head__filters .kt-tab {
+    flex: none;
+    padding-inline: 0.5rem;
+  }
+  .fy-inbox-head__n {
+    font-size: 1em;
+  }
 }
 /* The number is a little shorter than the word (the word keeps its size), so three numbers still leave room for the four words. */
 .fy-inbox-head__n {

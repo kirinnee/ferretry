@@ -323,6 +323,34 @@ check('an old address of the Topics or the Log is the Inbox', () =>
  * THE TYPED YES: the word field and the button it wakes share ONE warning edge and no fill, locked and awake, and the awake words read at 4.5:1.
  * With `FY_INBOX_SHOTS_DIR` set it photographs both states at 390 and 1280.
  */
+/**
+ * THE INBOX TABS have air: the words of two neighbours stand at least 12 px apart at 1280 and at least 8 px apart at 390 (the scene's own counts),
+ * and every tab is still seen whole (the line slides sideways only when it must).
+ */
+for (const [width, least] of [
+  [1280, 12],
+  [390, 8],
+] as const)
+  check(`the Inbox tabs have air between the words (${least} px) at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
+      await page.waitForSelector('[data-inbox-filter]');
+      await settled(page);
+      const gaps = await page.evaluate(() => {
+        const tabs = [...document.querySelectorAll('.fy-inbox-head__filters [data-inbox-filter]')];
+        const words = tabs.map(tab => {
+          const range = document.createRange();
+          range.selectNodeContents(tab);
+          const box = range.getBoundingClientRect();
+          return { left: box.left, right: box.right };
+        });
+        return words.slice(1).map((each, at) => Math.round((each.left - (words[at]?.right ?? 0)) * 10) / 10);
+      });
+      expect(Math.min(...gaps), `gaps between the words: ${gaps.join(', ')}`).toBeGreaterThanOrEqual(least);
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 for (const width of [390, 1280]) {
   for (const [look, mode, query] of [
     ['paint', 'dark', 'theme=watercolour-dark&style=paint'],
