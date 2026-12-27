@@ -83,9 +83,11 @@ export const sincePushShort = (pushedAt: string | null, now: number): string => 
 };
 
 /** A row that cannot be ticked: the repository is in the project already (its small word says so). */
-export const alreadyThere = (word: string | undefined): boolean => word === IN_PROJECT;
+/** Rows with no tick box: what the project holds, and what lies on this computer already (the link comes in round 2; the words say it). */
+export const alreadyThere = (word: string | undefined): boolean => word === IN_PROJECT || word === ON_COMPUTER;
 
 const IN_PROJECT = 'in this project';
+const ON_COMPUTER = 'on this computer';
 
 const sizeWords = (kb: number): string => {
   const gb = kb / (1024 * 1024);
@@ -96,7 +98,7 @@ const sizeWords = (kb: number): string => {
 export interface PickContext {
   /** GitHub ids of repositories this project already has (linked, never copied again). */
   readonly here: ReadonlySet<number>;
-  /** GitHub ids of repositories whose copy lies on this computer already (linked, not copied again; they can be ticked). */
+  /** GitHub ids of repositories whose copy lies on this computer already (not copied again; no tick: the link comes in round 2). */
   readonly onComputer?: ReadonlySet<number>;
   /** Folder names already taken in the place a copy would lie. */
   readonly takenFolders: ReadonlySet<string>;
@@ -113,7 +115,7 @@ export const smallWord = (
   context: PickContext,
 ): string | undefined => {
   if (context.here.has(row.id)) return IN_PROJECT;
-  if (context.onComputer?.has(row.id) === true) return 'on this computer';
+  if (context.onComputer?.has(row.id) === true) return ON_COMPUTER;
   // A folder of that name lies there and is another thing: the word says what comes out, from the start.
   if (context.takenFolders.has(row.name)) return `will be ${row.owner}-${row.name}`;
   const twin =
@@ -152,7 +154,7 @@ export const footLine = (
 };
 
 /** A clock time in the PERSON's own zone (this is a public program: no zone is named, the browser's own is used). */
-const clockTime = (at: number): string =>
+export const clockTime = (at: number): string =>
   new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(at));
 
 export interface ProblemWords {

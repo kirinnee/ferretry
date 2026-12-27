@@ -166,9 +166,9 @@ describe('short time and rows that cannot be ticked', () => {
     expect(sincePushShort(at(400), NOW)).toBe('1 y');
     expect(sincePushShort(null, NOW)).toBe('never');
   });
-  it('only "in this project" is not tickable', () => {
+  it('"in this project" and "on this computer" are not tickable', () => {
     expect(alreadyThere('in this project')).toBe(true);
-    expect(alreadyThere('on this computer')).toBe(false);
+    expect(alreadyThere('on this computer')).toBe(true);
     expect(alreadyThere(undefined)).toBe(false);
   });
 });

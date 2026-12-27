@@ -90,7 +90,7 @@ const open = async (routes: Record<string, unknown>, extra?: Record<string, unkn
 };
 
 describe('Choose from GitHub', () => {
-  it('asks, presses with the exact placement, follows the jobs until here, and offers no Cancel', async () => {
+  it('asks, presses with the exact placement, follows the jobs until here', async () => {
     let asked = 0;
     const { mounted, calls } = await open({
       [COPY]: { project: PROJECT.id, jobs: [job('next', 'Next.')], words: 'x' },
@@ -104,7 +104,7 @@ describe('Choose from GitHub', () => {
       'the row is here',
       interact,
     );
-    expect(mounted.container.querySelector('[data-repo-cancel]')).toBeNull();
+    expect(mounted.container.querySelector('[data-repo-cancel="1"]')).toBeNull();
     const copy = calls.find(call => call.route === COPY);
     const body = copy?.body as { ids: number[]; placement: { base: string } };
     expect(body.ids).toEqual([1]);
@@ -321,5 +321,64 @@ describe('Choose from GitHub', () => {
         expect(mounted.container.textContent).toContain('It will lie in /home/anna/work/harbour/anna-harbour now.');
       await mounted.unmount();
     }
+  });
+
+  it('Cancel names the job and its own account, then shows the daemon words; a limit gets its time in the person own zone', async () => {
+    const calls: Call[] = [];
+    const CANCEL = 'DELETE /v1/git-accounts/:id/repositories/copy/:job';
+    const client = scripted(
+      {
+        [ACCOUNTS]: [],
+        [CANCEL]: {
+          ...job('cancelled', 'A part of the copy is left in /w/x/harbour. Nothing else was changed.'),
+          account: 'github-2',
+          login: 'bea',
+        },
+        [STATE]: { jobs: [], words: 'Nothing is running.' },
+      },
+      calls,
+    );
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [
+          { ...job('copying', 'Copying.'), account: 'github-2', login: 'bea' },
+          {
+            ...job('not-copied', "GitHub's limit for @bea is used up, so the copies still waiting were not started."),
+            id: '7a1f6b0e-0a37-4a53-9d8a-0d8f1cd3a222',
+            repositoryId: 2,
+            account: 'github-2',
+            login: 'bea',
+            until: '2026-12-27T20:30:00.000Z',
+          },
+        ],
+        words: 'x',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-repo-cancel="1"]') !== null, 'Cancel', interact);
+    expect(mounted.container.textContent).toMatch(/It opens again at \d{1,2}:30/u);
+    await interact(async () =>
+      must(mounted.container.querySelector('[data-repo-cancel="1"]'), 'Cancel').dispatchEvent(clickEvent()),
+    );
+    await settleUntil(
+      () => (mounted.container.textContent ?? '').includes('A part of the copy is left in /w/x/harbour'),
+      'the words',
+      interact,
+    );
+    const call = calls.find(one => one.route === CANCEL);
+    expect(call).toBeDefined();
+    expect(JSON.stringify(call)).toContain('github-2');
+    expect(JSON.stringify(call)).toContain('6f1f6b0e-0a37-4a53-9d8a-0d8f1cd3a111');
+    await mounted.unmount();
   });
 });

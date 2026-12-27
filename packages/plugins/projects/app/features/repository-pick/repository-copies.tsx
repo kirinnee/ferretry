@@ -14,6 +14,8 @@ export interface RepositoryCopiesProps {
   readonly login: string;
   /** Absent = no Cancel is offered (the daemon's cancel comes later). */
   readonly onCancel?: (id: number) => void;
+  /** The rows Cancel may press (absent = all): a job whose id is not known gets none. */
+  readonly cancellable?: ReadonlySet<number>;
   readonly onRetry: (id: number) => void;
   /** The rows Try again may press (absent = all): a job whose account is not known gets none. */
   readonly retryable?: ReadonlySet<number>;
@@ -27,6 +29,7 @@ export function RepositoryCopies({
   rows,
   login,
   onCancel,
+  cancellable,
   onRetry,
   retryable,
   stillLinked = true,
@@ -60,7 +63,9 @@ export function RepositoryCopies({
                   <span>{rowWords(row.state)}</span>
                 </span>
               </span>
-              {action === 'cancel' && onCancel !== undefined ? (
+              {action === 'cancel' &&
+              onCancel !== undefined &&
+              (cancellable === undefined || cancellable.has(row.id)) ? (
                 <Button size="sm" onClick={() => onCancel(row.id)} data-repo-cancel={row.id}>
                   Cancel
                 </Button>

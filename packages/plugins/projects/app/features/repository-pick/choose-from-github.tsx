@@ -19,6 +19,7 @@ import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import { useGitAccounts } from '../create-project/use-git-accounts.ts';
 import type { CopyRow } from './copies-model.ts';
 import {
+  cancelCopy,
   changedPlacement,
   type CopyAnswer,
   type CopyJob,
@@ -37,6 +38,8 @@ const NO_PROJECT_FACTS = { here: new Set<number>(), takenFolders: new Set<string
 const POLL_MS = 1500;
 const LOST_MS = 5000;
 const STILL_GOING = new Set(['next', 'copying']);
+/** A row that is not going well: the daemon's words about the whole (still linked, cut short, a part left) are shown with it. */
+const problemRow = (kind: string): boolean => kind !== 'here' && kind !== 'next' && kind !== 'copying';
 
 interface Shown {
   readonly login: string;
@@ -85,6 +88,8 @@ export function ChooseFromGithub({
   );
   // The path each row last showed (the placement it was pressed with, or the job's own): a single Try again compares with it.
   const shownPaths = useRef(new Map<number, string>());
+  // The daemon's job id of each row (what Cancel names), as the answers told it.
+  const jobIds = useRef(new Map<number, string>());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -105,6 +110,7 @@ export function ChooseFromGithub({
       if (job.account !== undefined)
         owners.current.set(job.repositoryId, { accountId: job.account, login: job.login ?? '' });
       if (job.path !== undefined) shownPaths.current.set(job.repositoryId, job.path);
+      jobIds.current.set(job.repositoryId, job.id);
       mark(job.repositoryId, rowStateOf(job));
     }
     setShown(current => (current === null ? current : { ...current, words: answer.words }));
@@ -135,7 +141,10 @@ export function ChooseFromGithub({
     if (resume === null || resume === undefined || resumed.current) return;
     resumed.current = true;
     const jobs = latestPerRepository(resume.answer.jobs);
-    for (const job of jobs) if (job.path !== undefined) shownPaths.current.set(job.repositoryId, job.path);
+    for (const job of jobs) {
+      if (job.path !== undefined) shownPaths.current.set(job.repositoryId, job.path);
+      jobIds.current.set(job.repositoryId, job.id);
+    }
     for (const job of jobs)
       if (job.account !== undefined)
         owners.current.set(job.repositoryId, { accountId: job.account, login: job.login ?? '' });
@@ -232,6 +241,23 @@ export function ChooseFromGithub({
     setBusy(false);
   };
 
+  /** Cancel: the daemon's DELETE with the job's own account, then its words as they stand (a part left in a folder is named). */
+  const cancel = (id: number): void => {
+    const owner = owners.current.get(id);
+    const job = jobIds.current.get(id);
+    if (owner === undefined || job === undefined) return;
+    void (async () => {
+      try {
+        const ended = await cancelCopy(client, owner.accountId, job);
+        mark(id, rowStateOf(ended));
+        const answer = await readCopyState(client, owner.accountId, project.id);
+        if (alive.current) absorb(answer);
+      } catch (cause) {
+        mark(id, { kind: 'failed', reason: reasonOf(cause) });
+      }
+    })();
+  };
+
   const retry = (id: number): void => {
     const owner = owners.current.get(id);
     if (owner === undefined) return;
@@ -246,11 +272,14 @@ export function ChooseFromGithub({
     void runGroup(owner.accountId, [id], 0, undefined);
   };
 
+  const cancellable = new Set(
+    shown?.rows.filter(row => owners.current.has(row.id) && jobIds.current.has(row.id)).map(row => row.id) ?? [],
+  );
   const retryable = new Set(shown?.rows.filter(row => owners.current.has(row.id)).map(row => row.id) ?? []);
   const copiesView =
     shown === null ? null : (
       <div className="grid gap-sm">
-        {halfCopiedWords(shown.words) ? (
+        {halfCopiedWords(shown.words) || shown.rows.some(row => problemRow(row.state.kind)) ? (
           <p className="m-0 text-meta text-warn" data-repo-copy-words="">
             {shown.words}
           </p>
@@ -260,8 +289,10 @@ export function ChooseFromGithub({
             rows={shown.rows}
             login={shown.login}
             onRetry={retry}
+            onCancel={cancel}
+            cancellable={cancellable}
             retryable={retryable}
-            stillLinked={/is still linked/u.test(shown.words)}
+            stillLinked={false}
           />
         )}
         {lost ? (

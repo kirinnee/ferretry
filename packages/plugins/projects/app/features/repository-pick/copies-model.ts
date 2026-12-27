@@ -12,8 +12,8 @@ export type CopyState =
   | { readonly kind: 'copying'; readonly percent?: number; readonly size?: string }
   /** Did not copy: the plain reason; Try again starts the copy anew. */
   | { readonly kind: 'failed'; readonly reason: string }
-  /** Cancelled by the person. */
-  | { readonly kind: 'cancelled' }
+  /** Cancelled by the person; `words` are the daemon's own when it says more than "Cancelled." (a part left in a folder is named). */
+  | { readonly kind: 'cancelled'; readonly words?: string }
   /** The repository is there but files are missing (the daemon lists them): Try again. */
   | { readonly kind: 'missing'; readonly files: readonly string[] }
   /** The daemon says the repository is in the folder but not all files are: its own words, Try again. */
@@ -50,7 +50,7 @@ export const rowWords = (state: CopyState): string => {
     case 'failed':
       return `Not copied: ${state.reason}`;
     case 'cancelled':
-      return 'Not copied: you cancelled it';
+      return state.words ?? 'Not copied: you cancelled it';
     case 'incomplete':
       return state.words;
     case 'missing':

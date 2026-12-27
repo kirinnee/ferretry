@@ -420,6 +420,7 @@ describe('the repository picker', () => {
     expect(text(mounted)).toContain('on this computer');
     expect(text(mounted)).toContain('in this project');
     expect(mounted.container.querySelector<HTMLInputElement>('[data-choice="3"] input')?.disabled).toBe(true);
+    expect(mounted.container.querySelector<HTMLInputElement>('[data-choice="1"] input')?.disabled).toBe(true);
     expect(mounted.container.querySelector<HTMLInputElement>('[data-choice="2"] input')?.disabled).toBe(false);
     expect(must(mounted.container.querySelector('[data-repo-before]'), 'the text').textContent).toBe(
       'Each gets its own folder in ~/work/harbour. A repository added later from elsewhere will use @harbour-bot.',

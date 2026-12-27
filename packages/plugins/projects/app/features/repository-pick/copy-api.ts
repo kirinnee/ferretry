@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import type { ProjectsClient } from '../../lib/client.ts';
+import { clockTime } from './pick-model.ts';
 import { type Placed, type PlacementTarget, parsePlaced } from './placement-api.ts';
 import type { CopyRow } from './copies-model.ts';
 
@@ -23,10 +24,16 @@ const JobSchema = z.looseObject({
   path: z.string().optional(),
   words: z.string(),
   progress: z.number().int().min(0).max(100).optional(),
+  /** When a used-up GitHub limit opens again: an instant, written for the person in their own zone. */
+  until: z.string().optional(),
 });
 const AnswerSchema = z.looseObject({ project: z.string().optional(), jobs: z.array(JobSchema), words: z.string() });
 export type CopyJob = z.infer<typeof JobSchema>;
 export type CopyAnswer = z.infer<typeof AnswerSchema>;
+
+/** "It opens again at 3:05 PM." for a job's `until` (an instant), in the person's own zone; nothing when it is not a time. */
+const opensAgain = (until: string | undefined): string =>
+  until === undefined || Number.isNaN(Date.parse(until)) ? '' : ` It opens again at ${clockTime(Date.parse(until))}.`;
 
 /** What a job means as a row: its state and the daemon's own sentence for anything that went wrong. */
 export const rowStateOf = (job: CopyJob): CopyRow['state'] => {
@@ -38,11 +45,11 @@ export const rowStateOf = (job: CopyJob): CopyRow['state'] => {
     case 'here':
       return { kind: 'here', folder: job.path ?? '' };
     case 'cancelled':
-      return { kind: 'cancelled' };
+      return job.words === 'Cancelled.' ? { kind: 'cancelled' } : { kind: 'cancelled', words: job.words };
     case 'incomplete':
       return { kind: 'incomplete', words: job.words };
     default:
-      return { kind: 'failed', reason: job.words };
+      return { kind: 'failed', reason: `${job.words}${opensAgain(job.until)}` };
   }
 };
 
@@ -86,3 +93,9 @@ export const latestPerRepository = (jobs: readonly CopyJob[]): readonly CopyJob[
   for (const job of jobs) byId.set(job.repositoryId, job);
   return [...byId.values()];
 };
+
+const CANCEL_ROUTE = 'DELETE /v1/git-accounts/:id/repositories/copy/:job';
+
+/** Cancels one copy (next or copying) with the job's own account; the answer is the job as it stands now. */
+export const cancelCopy = async (client: ProjectsClient, accountId: string, jobId: string): Promise<CopyJob> =>
+  JobSchema.parse(await client.call(CANCEL_ROUTE, { params: { id: accountId, job: jobId } }));
