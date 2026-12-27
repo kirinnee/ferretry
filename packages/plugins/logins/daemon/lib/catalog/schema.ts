@@ -78,6 +78,13 @@ const CatalogLongContextSchema = z.strictObject({
   cacheWrite: UsdPerMillionSchema.optional(),
 });
 
+const CatalogIntroductorySchema = z.strictObject({
+  until: z.string().regex(YYYY_MM_DD, { message: 'write the date as YYYY-MM-DD' }),
+  input: UsdPerMillionSchema,
+  output: UsdPerMillionSchema,
+  cacheRead: UsdPerMillionSchema,
+});
+
 export const CatalogPriceSchema = z
   .strictObject({
     provider: AnalyticsPricingProviderSchema,
@@ -89,6 +96,8 @@ export const CatalogPriceSchema = z
     cacheWrite1h: UsdPerMillionSchema.optional(),
     reasoning: UsdPerMillionSchema.optional(),
     longContext: CatalogLongContextSchema.optional(),
+    /** The lower price that holds until a day (UTC, that day counts); the numbers above apply from the day after. */
+    introductory: CatalogIntroductorySchema.optional(),
     /** The provider's own pricing page, where these numbers were read: https, no credential, no fragment. */
     source: AnalyticsPricingSourceUrlSchema,
     /** When they were read there. */

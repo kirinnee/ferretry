@@ -1,3 +1,4 @@
+import { loginBilling } from '@ferretry/plugin-logins/contract';
 import type { AccountUsage, LoginUsageWindow, LoginView } from '../../../contract/index.ts';
 import type { PaneLimit } from './pane-limit.ts';
 import { providerAccountFields } from './provider-quota/account.ts';
@@ -108,6 +109,7 @@ function usageRow(agent: string, credential: LoginView, limit?: PaneLimit): Acco
     ...(weekly === undefined ? {} : { weeklyPercent: weekly }),
     ...(fiveHourReset === undefined ? {} : { fiveHourResetAt: fiveHourReset }),
     ...(weeklyReset === undefined ? {} : { weeklyResetAt: weeklyReset }),
+    billing: loginBilling(credential),
     ...(credential.usage.at === undefined ? {} : { readAt: credential.usage.at }),
     ...(credential.usage.provider === undefined ? {} : providerExtras(credential.usage.provider)),
   };

@@ -15,6 +15,17 @@ const CatalogLongContextSchema = z.strictObject({
   cacheWrite: UsdPerMillionSchema.optional(),
 });
 
+/**
+ * A price that holds only until a day ("introductory"): the numbers of the price it sits in are what applies from the NEXT day on.
+ * Dates are UTC days; the last day counts. Not for long-context or cache-write splits: those follow the main price.
+ */
+const CatalogIntroductorySchema = z.strictObject({
+  until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+  input: UsdPerMillionSchema,
+  output: UsdPerMillionSchema,
+  cacheRead: UsdPerMillionSchema,
+});
+
 /** List price in dollars per million tokens, as today's catalog states it (cache-write rules are the port's). */
 export const CatalogPriceSchema = z.strictObject({
   provider: z.enum([
@@ -37,6 +48,8 @@ export const CatalogPriceSchema = z.strictObject({
   cacheWrite1h: UsdPerMillionSchema.optional(),
   reasoning: UsdPerMillionSchema.optional(),
   longContext: CatalogLongContextSchema.optional(),
+  /** The lower price that holds until a day; the numbers above apply from the day after (the maker's own page says both). */
+  introductory: CatalogIntroductorySchema.optional(),
   source: z.url(),
   verified: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
 });

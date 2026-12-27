@@ -16,7 +16,7 @@ import {
   type AnalyticsRawSession,
   type CostFigure,
   figureKind,
-  listPriceWorth,
+  costOfLoginWords,
   partlyRead,
   sessionsMissing,
 } from '../../contract/index.ts';
@@ -392,9 +392,7 @@ export function FerretUsageInfoPanel({
               </Muted>
             ) : (
               <>
-                {windows.length > 0 || row.harness?.toLowerCase() === 'copilot'
-                  ? listPriceWorth(formatUsd(row.equivalentApiCostUsdMicros), row.harness)
-                  : formatUsd(row.equivalentApiCostUsdMicros)}
+                {costOfLoginWords(formatUsd(row.equivalentApiCostUsdMicros), quota?.billing, row.harness)}
                 <Muted>this ferret</Muted>
               </>
             )}

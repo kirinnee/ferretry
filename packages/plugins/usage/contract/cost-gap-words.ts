@@ -75,3 +75,16 @@ export function listPriceWorth(usd: string, harness?: string | null): string {
   const worth = `worth ${usd} at list price`;
   return harness?.toLowerCase() === 'copilot' ? `${worth}. Copilot counts premium requests.` : worth;
 }
+
+/** What the login is to the money, as the daemon states it; `undefined` when the login is not known. */
+export type LoginBilling = 'plan' | 'key' | undefined;
+
+/**
+ * The cost of a ferret in words, by what its login IS: a plan (or Copilot's premium requests) shows list price as a value ("worth
+ * $4.10 at list price"), a key paid by use shows the plain amount, and a login not known shows the amount with "at list price" so it
+ * is never read as a bill. `usd` is the amount already written.
+ */
+export function costOfLoginWords(usd: string, billing: LoginBilling, harness?: string | null): string {
+  if (billing === 'plan' || harness?.toLowerCase() === 'copilot') return listPriceWorth(usd, harness);
+  return billing === 'key' ? usd : `${usd} at list price`;
+}

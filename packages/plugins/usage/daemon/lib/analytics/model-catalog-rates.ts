@@ -72,19 +72,27 @@ export function dottedSpellings(modelId: string): readonly string[] {
   return match === null ? [] : [`${match[1]}-${match[2]}.${match[3]}`];
 }
 
+/** The first instant of the UTC day after `day` (YYYY-MM-DD): where a price that held "until day" stops holding. */
+function dayAfter(day: string): string {
+  const next = new Date(Date.parse(`${day}T00:00:00.000Z`) + 86_400_000);
+  return next.toISOString();
+}
+
 const micros = (usd: number): number => Math.round(usd * 1_000_000);
 
 /** A stable key under the contract's bound, however long the model id. */
-function pricingKey(catalog: string, modelId: string): string {
-  const key = `model-catalog:${catalog}:${modelId}`;
+function pricingKey(catalog: string, modelId: string, part = ''): string {
+  const key = `model-catalog:${catalog}:${modelId}${part}`;
   return key.length <= 128
     ? key
-    : `model-catalog:${catalog}:${createHash('sha256').update(modelId).digest('hex').slice(0, 32)}`;
+    : `model-catalog:${catalog}:${createHash('sha256').update(modelId).digest('hex').slice(0, 32)}${part}`;
 }
 
 interface Candidate {
   readonly catalog: string;
   readonly rate: AnalyticsPricingRate;
+  /** The introductory rate that holds until the day before `rate` begins, when the price states one. */
+  readonly earlier?: AnalyticsPricingRate;
 }
 
 /** Each tier name Anthropic's own catalog pins, mapped to the identity of the model it pins it to. */
@@ -149,17 +157,42 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
                   },
                 }),
           },
-          validFrom: MODEL_CATALOG_PRICE_VALID_FROM,
+          validFrom:
+            price.introductory === undefined ? MODEL_CATALOG_PRICE_VALID_FROM : dayAfter(price.introductory.until),
           validThrough: null,
           verifiedAt: `${price.verified}T00:00:00.000Z`,
           lastSyncedAt: null,
         });
         if (!parsed.success) continue;
+        const intro = price.introductory;
+        const earlier =
+          intro === undefined
+            ? undefined
+            : AnalyticsPricingRateSchema.safeParse({
+                ...parsed.data,
+                pricingKey: pricingKey(catalog.id, modelId, ':introductory'),
+                rates: {
+                  ...parsed.data.rates,
+                  input: micros(intro.input),
+                  output: micros(intro.output),
+                  cachedInput: micros(intro.cacheRead),
+                  reasoning: micros(intro.output),
+                },
+                // The introductory rate holds for the days before the list price; the long-context tier is the list price's own.
+                source: { ...parsed.data.source, longContext: undefined },
+                validFrom: MODEL_CATALOG_PRICE_VALID_FROM,
+                validThrough: `${intro.until}T23:59:59.999Z`,
+              });
+        if (earlier !== undefined && !earlier.success) continue;
         const identity = identityOf(modelId);
         const candidates = byIdentity.get(identity) ?? [];
         // One catalog listing a model in both halves is one price, read once.
         if (!candidates.some(candidate => candidate.catalog === catalog.id))
-          candidates.push({ catalog: catalog.id, rate: parsed.data });
+          candidates.push({
+            catalog: catalog.id,
+            rate: parsed.data,
+            ...(earlier?.success === true ? { earlier: earlier.data } : {}),
+          });
         byIdentity.set(identity, candidates);
       }
     }
@@ -167,10 +200,12 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
   const tierAliases = anthropicTierAliases(catalogs);
   return [...byIdentity.entries()]
     .filter(([identity]) => !tierAliases.has(identity))
-    .map(([identity, candidates]) => {
+    .flatMap(([identity, candidates]) => {
       const maker = candidates.find(candidate => candidate.catalog === MAKER_CATALOGS[candidate.rate.provider]);
-      const rate = (maker ?? (candidates[0] as Candidate)).rate;
+      const chosen = maker ?? (candidates[0] as Candidate);
       const aliases = [...tierAliases.entries()].filter(([, target]) => target === identity).map(([name]) => name);
-      return maker !== undefined && aliases.length > 0 ? { ...rate, aliases: [...rate.aliases, ...aliases] } : rate;
+      const named = (rate: AnalyticsPricingRate): AnalyticsPricingRate =>
+        maker !== undefined && aliases.length > 0 ? { ...rate, aliases: [...rate.aliases, ...aliases] } : rate;
+      return [named(chosen.rate), ...(chosen.earlier === undefined ? [] : [named(chosen.earlier)])];
     });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { costGapSentence, listPriceWorth } from '../../../contract/index.ts';
+import { costGapSentence, costOfLoginWords, listPriceWorth } from '../../../contract/index.ts';
 
 describe('costGapSentence', () => {
   test('names the model a price is missing for', () => {
@@ -25,5 +25,19 @@ describe('listPriceWorth', () => {
   test('is a value, not a bill; Copilot adds what it counts', () => {
     expect(listPriceWorth('$4.10')).toBe('worth $4.10 at list price');
     expect(listPriceWorth('$4.10', 'copilot')).toBe('worth $4.10 at list price. Copilot counts premium requests.');
+  });
+});
+
+describe('costOfLoginWords', () => {
+  test('a plan, a key and a login not known each get their own words', () => {
+    expect(costOfLoginWords('$2.00', 'plan')).toBe('worth $2.00 at list price');
+    expect(costOfLoginWords('$2.00', 'key')).toBe('$2.00');
+    expect(costOfLoginWords('$2.00', undefined)).toBe('$2.00 at list price');
+  });
+
+  test('Copilot says what it counts, key or not', () => {
+    expect(costOfLoginWords('$2.00', 'key', 'copilot')).toBe(
+      'worth $2.00 at list price. Copilot counts premium requests.',
+    );
   });
 });

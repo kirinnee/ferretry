@@ -64,6 +64,8 @@ export interface ResolvedQuota {
   readonly balance?: ProviderQuotaBalance;
   /** This month's equivalent cost from the daemon's transcripts, when no provider endpoint answers. */
   readonly spendUsd?: number;
+  /** What the login is to the money (a plan or a key paid by use); absent when the daemon did not say. */
+  readonly billing?: 'plan' | 'key';
 }
 
 /**
@@ -134,6 +136,7 @@ export class DaemonUsageIndex {
         authOk: account.authOk,
         ...(account.balance === undefined ? {} : { balance: account.balance }),
         ...(account.spendUsd === undefined ? {} : { spendUsd: account.spendUsd }),
+        ...(account.billing === undefined ? {} : { billing: account.billing }),
       });
     }
     this.#feeds.set(daemonId, parsed.data);

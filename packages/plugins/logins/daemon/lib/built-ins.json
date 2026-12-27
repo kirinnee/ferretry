@@ -1696,7 +1696,7 @@
         "Google does not rank the Gemini 4 family, so each model's tier and the default follow its list price (https://ai.google.dev/gemini-api/docs/pricing); a person's own file can re-rank them.",
         "No reasoning effort is listed: the API takes a thinking budget or level per model, which this catalog does not model yet.",
         "Prices are the Gemini API standard (paid tier) list prices read 2026-12-26; a model the price page does not list says why in \"noPrice\". Cache writes are not priced: Google charges none until 2027-01-12 (then 1.25x the input price), and Gemini 4 caching is implicit only.",
-        "Gemini 3.8 Flash is at its introductory price (input 0.75, output 3.75, cached 0.075 per million tokens) through 2026-12-31; from 2027-01-01 Google lists 1.50, 7.50 and 0.15. Update it then: a list price applies to every session however old.",
+        "Gemini 3.8 Flash carries both prices Google states: introductory through 2026-12-31, the list price from 2027-01-01 (days read as UTC; Google does not name a zone). A session is priced at the one in force on the day it ran.",
         "Ids were read on the Gemini API models page and cross-checked against models.dev (provider google), 2026-11-23."
       ],
       "customIds": true,
@@ -1773,9 +1773,15 @@
             "default": false,
             "price": {
               "provider": "google",
-              "input": 0.75,
-              "output": 3.75,
-              "cacheRead": 0.075,
+              "input": 1.5,
+              "output": 7.5,
+              "cacheRead": 0.15,
+              "introductory": {
+                "until": "2026-12-31",
+                "input": 0.75,
+                "output": 3.75,
+                "cacheRead": 0.075
+              },
               "source": "https://ai.google.dev/gemini-api/docs/pricing",
               "verified": "2026-12-26"
             }

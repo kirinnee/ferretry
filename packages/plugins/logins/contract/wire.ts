@@ -158,6 +158,21 @@ export const ProviderQuotaSourceSchema = z.enum([
 ]);
 export type ProviderQuotaSource = z.infer<typeof ProviderQuotaSourceSchema>;
 
+/** The quota sources that are a PLAN the person pays for by the month, not a key paid by use: the one list "plan or key" is decided from. */
+export const PLAN_QUOTA_SOURCES: readonly ProviderQuotaSource[] = ['zai-coding-plan', 'minimax-token-plan'];
+
+/**
+ * What a login IS to the money: a `plan` (a sign-in, or a key whose quota source is a plan) or a `key` (every other key, paid by
+ * use). Decided from what the login is, never from whether a quota window happens to be read. Pure.
+ */
+export const loginBilling = (login: {
+  readonly store: 'host' | 'ferretry' | 'environment';
+  readonly environment?: { readonly quotaSource: ProviderQuotaSource } | undefined;
+}): 'plan' | 'key' =>
+  login.store !== 'environment' || PLAN_QUOTA_SOURCES.includes(login.environment?.quotaSource ?? 'none')
+    ? 'plan'
+    : 'key';
+
 /**
  * One window of a provider's quota, in the common shape every adapter maps to. Each field is present
  * only when the provider said it: a missing `used` is unknown, never 0.
