@@ -33,7 +33,7 @@ describe('Codex kit launch line', () => {
   it('should switch the question tool explicitly off', () => {
     expect(wrapper().questionLines()).toEqual([
       'set -- -c features.default_mode_request_user_input=false "$@"',
-      'if [ "${FY_PACK:-0}" = 1 ]; then set -- -c agents.enabled=false "$@"; fi',
+      'if [ "${FY_PACK:-0}" = 1 ]; then set -- -c agents.enabled=false -c features.multi_agent_v2=false "$@"; fi',
     ]);
   });
 

@@ -118,12 +118,25 @@ export const CODEX_PACK_ENV = 'FY_PACK';
  * release Ferretry installs on a new computer) AND 0.170.0 (the tests' pin): `spawn_agent`, `wait_agent`, `followup_task`,
  * `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone, `exec` stays. The features
  * `multi_agent` and `multi_agent_v2` do NOT do it (the tools stay on both versions), so they are not used. An older
- * release was not tried.
+ * release: 0.145.0, 0.156.1 and 0.166.0 start with it and lose the tools; 0.140.0 REFUSES to read its settings with it (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while it starts without (owner decision: no version gate, one docs line).
  */
 export const CODEX_HELPERS_OFF_OVERRIDE = 'agents.enabled=false';
 
-/** The `-c` pair, as the argv carries it; one builder for the harness launch and the wrapper. */
-export const codexHelpersOff = (): readonly string[] => ['-c', CODEX_HELPERS_OFF_OVERRIDE];
+/**
+ * The second half: a person's own `features.multi_agent_v2 = true` (plain or as a table) makes `multi_agent_version_override` skip
+ * `agents.enabled` (source, tag rust-v0.174.0), so the helper tools stay. MEASURED on codex-cli 0.174.0 with such a config.toml:
+ * `agents.enabled=false` alone leaves `spawn_agent` (6 hits), together with `features.multi_agent_v2=false` it is gone, for the
+ * plain key and the table alike. Both overrides are given or neither.
+ */
+export const CODEX_MULTI_AGENT_V2_OFF_OVERRIDE = 'features.multi_agent_v2=false';
+
+/** The `-c` pairs, as the argv carries them; one builder for the harness launch and the wrapper. */
+export const codexHelpersOff = (): readonly string[] => [
+  '-c',
+  CODEX_HELPERS_OFF_OVERRIDE,
+  '-c',
+  CODEX_MULTI_AGENT_V2_OFF_OVERRIDE,
+];
 
 /**
  * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
