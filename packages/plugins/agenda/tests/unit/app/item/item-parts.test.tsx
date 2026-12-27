@@ -470,7 +470,7 @@ describe('tabs', () => {
     ]);
     expect(root.querySelector('[data-step]')).not.toBeNull();
     expect(root.textContent).toContain('Fern notes live here.');
-    await click(root, '[data-item-tab="garden"]');
+    await click(root, '[data-item-tab="plants"]');
     expect(root.textContent).not.toContain('Fern notes live here.');
     await click(root, '[data-item-tab="notes"]');
     expect(root.textContent).toContain('Fern notes live here.');
