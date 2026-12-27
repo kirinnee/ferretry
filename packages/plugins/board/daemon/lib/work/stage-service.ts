@@ -1122,7 +1122,8 @@ export class WorkService {
   /** The caller may move this task: the board's own `move` standings, so a triage and a stage move never widen them. */
   private async requireMayMove(caller: BoardCaller, task: Task, operation: 'move' | 'correct' = 'move'): Promise<void> {
     const standing = await this.host.standing(caller, task);
-    requireStanding(operation, standing, task);
+    // Only who may drop a task takes a drop back: a helper does not undo what its lead dropped.
+    requireStanding(operation === 'correct' && task.dropped !== null ? 'drop' : operation, standing, task);
   }
 
   /** Whether the record is acceptable for the task as it stands, before the write reserves anything for its route. */

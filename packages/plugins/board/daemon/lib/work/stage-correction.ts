@@ -107,12 +107,14 @@ const noYes = (task: Task, to: CardPhase, used: boolean): string => {
   return `&${task.id} has no approved spec: write it (fy task spec) and get its yes (fy task approve) before it moves to ${to}${task.work.stage === 'spec' ? '' : `. ${nearest(task.id, 'spec')}`}`;
 };
 
-/** What a drop allows: his own drop stands, a ferret's own may be taken back as far as the plan. */
+/** What a drop allows: only one that is KNOWN to be a ferret's may be taken back, as far as the plan. The owner's stands, and so does one nobody can read any more. */
 const droppedRefusal = (task: Task, to: CardStage): string | undefined => {
   if (task.dropped === null) return undefined;
-  if (task.history.findLast(event => event.type === 'dropped')?.actor.kind === 'owner')
-    return `the owner dropped &${task.id}: only the owner brings it back`;
-  return isPhase(to) && rank(to) > rank('spec')
+  const by = task.history.findLast(event => event.type === 'dropped')?.actor.kind;
+  if (by !== 'ferret')
+    return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}: only the owner brings it back`;
+  // Not parked either: from there it would go on as what it was before the drop, with nobody's yes.
+  return !isPhase(to) || rank(to) > rank('spec')
     ? `&${task.id} was dropped, and what was agreed about it is over. ${nearest(task.id, 'spec')}`
     : undefined;
 };
@@ -209,6 +211,9 @@ export const correctedWork = (
     return refuse(
       `stalled says that a task waits for a free place to work, and &${task.id} is at ${stands}: park it (fy task stage ${task.id} parked --reason "…")`,
     );
+  // Parked, a failed task goes on where it was: with no yes that counts it would come to work past the question below.
+  if (!isPhase(to) && from === 'failed' && rank(stands) >= rank('work') && yesThatCounts(task, 'work') === undefined)
+    return refuse(noYes(task, 'work', work.spec?.approved !== undefined), 'blocked-by');
   if (isPhase(to)) {
     if (rank(to) >= rank('plans')) {
       if (work.triage === undefined)
