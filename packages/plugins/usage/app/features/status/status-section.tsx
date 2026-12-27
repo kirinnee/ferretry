@@ -48,7 +48,8 @@ export function burnViews(burn: LoginBurn, now: number, zone?: string): Readonly
     const claude = maker.kind === 'claude';
     const speed = ultrasNeeded({ days }, maker.held);
     const needed = speed === undefined ? undefined : Math.round(speed.needed * 10) / 10;
-    views.set(maker.kind, {
+    // The page calls the OpenAI block by its account's name.
+    views.set(maker.kind === 'codex' ? 'chatgpt' : maker.kind, {
       hours,
       days,
       unit: claude ? 'one Ultra week' : 'one week',

@@ -47,14 +47,14 @@ describe('burnViews', () => {
     );
     expect(views.get('claude')?.line).toBeUndefined();
     expect(views.get('claude')?.unknown).toEqual(['x']);
-    expect(views.get('codex')?.line).toBeUndefined();
+    expect(views.get('chatgpt')?.line).toBeUndefined();
   });
   it('Codex is one week of its own, with no Ultra word', () => {
     const view = burnViews(
       { format: 1, makers: [maker({ kind: 'codex', held: 1, rises: [{ at: NOW - HOUR, points: 50 }] })] },
       NOW,
       ZONE,
-    ).get('codex');
+    ).get('chatgpt');
     expect(view?.unit).toBe('one week');
     expect(view?.line).toBe('At this speed the week needs 0.5 weeks; you have 1.');
     expect(JSON.stringify(view)).not.toContain('Ultra');
@@ -66,7 +66,7 @@ describe('burnViews', () => {
     const views = burnViews({ format: 1, makers: [maker(), maker({ kind: 'codex' })] }, after, ZONE);
     expect(views.get('claude')?.dayMark).toBe(11);
     expect(views.get('claude')?.hourMark).toBeUndefined();
-    expect(views.get('codex')?.dayMark).toBeUndefined();
+    expect(views.get('chatgpt')?.dayMark).toBeUndefined();
     const sameDay = Date.parse('2027-01-04T01:30:00Z');
     expect(burnViews({ format: 1, makers: [maker()] }, sameDay, ZONE).get('claude')?.hourMark).toBe(22);
   });
