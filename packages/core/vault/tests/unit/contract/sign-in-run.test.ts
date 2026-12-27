@@ -4,6 +4,7 @@ import {
   SignInOriginSchema,
   SignInPageStepSchema,
   SignInSaveBodySchema,
+  SignInSaveOfferSchema,
   SignInWaySchema,
 } from '../../../contract/index.ts';
 
@@ -76,6 +77,13 @@ describe('what crosses the seam', () => {
   test('the answer at the end carries no value', () => {
     expect(SignInSaveBodySchema.safeParse({ choice: 'save', name: 'Example', codeFrom: 'app' }).success).toBe(true);
     expect(SignInSaveBodySchema.safeParse({ choice: 'save', password: 'x' }).success).toBe(false);
+  });
+
+  test('the words of a pressed button are one short line, or just that one was pressed', () => {
+    const offer = { origin: START, name: 'Example', askCodeFrom: false, until: '2026-12-27T08:00:00.000Z' };
+    const ok = (pressed: unknown): boolean => SignInSaveOfferSchema.safeParse({ ...offer, pressed }).success;
+    expect([ok(true), ok('Not now'), ok('x'.repeat(40))]).toEqual([true, true, true]);
+    expect([ok('x'.repeat(41)), ok('Not\nnow'), ok('Not\u202enow'), ok('')]).toEqual([false, false, false, false]);
   });
 
   test('a card can not carry a typed value beside a step', () => {
