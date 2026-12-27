@@ -55,6 +55,15 @@ export function gitSshInvocation(argv: readonly string[], host: string): GitSshI
 }
 
 /**
+ * A ferret can clone anything into its folder, so a clone alone opens no push: only the person's look at the project's page takes it in
+ * (owner's rule: a ferret writes in the project's own repositories). A second clone of a repository the project has is that repository.
+ */
+const notInProject = (repository: string, name: string): string => {
+  const project = name.replace(/\p{Cc}/gu, ' ').slice(0, 200);
+  return `Refused: ${repository} is not a repo of project ${project}. The person can add it: Projects, ${project}, Settings, Repos, Scan again. Every ferret of the project may then push to it.`;
+};
+
+/**
  * A write goes out as the TARGET repository's account: its explicit pin, else its project's default (first linked) account. A
  * pin is authoritative, including a removed account. The ferret's own account (the one its checkout resolved to, which a
  * sibling checkout pinned elsewhere makes a different one) is only what is being compared: a write as any other account is refused.
@@ -69,8 +78,7 @@ export function projectWriteRefusal(
   const standing = project.accounts?.[0];
   // A repository from elsewhere names no account of its own: it writes as the project's default account.
   const extra = (project.extraRepos ?? []).some(each => remoteRepository(each.remote, account.host) === repository);
-  if (matches.length === 0 && !extra)
-    return `Refused: ${repository} is not a repo of project ${project.name.replace(/\p{Cc}/gu, ' ').slice(0, 200)}. Add it to the project, or push from its own project.`;
+  if (matches.length === 0 && !extra) return notInProject(repository, project.name);
   const expected = [
     ...matches.map(repo => ({ id: repo.account ?? standing, pinned: repo.account !== undefined })),
     ...(extra ? [{ id: standing, pinned: false }] : []),

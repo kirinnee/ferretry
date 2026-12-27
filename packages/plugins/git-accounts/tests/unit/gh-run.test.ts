@@ -156,7 +156,7 @@ describe('project write checks on the mounted routes', () => {
       ])
         expect((await world.gh(argv, '/w')).json()).toEqual({
           refused:
-            'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+            'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.',
         });
       expect(world.calls).toHaveLength(0);
       expect((await world.gh(['pr', 'comment', '1', '--body', 'hello'], '/w')).json()).toMatchObject({ exitCode: 0 });
@@ -204,7 +204,7 @@ describe('project write checks on the mounted routes', () => {
     try {
       expect((await ssh({ argv: ['git@github.com', "git-receive-pack 'acme/other'"] })).json()).toEqual({
         refused:
-          'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+          'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.',
       });
       expect((await ssh({ argv: ['git@github.com', 'sh'] })).json()).toHaveProperty('refused');
       expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/other'"] })).json()).toEqual({
