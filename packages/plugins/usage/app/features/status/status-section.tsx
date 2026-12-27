@@ -37,8 +37,8 @@ export const checkLoginOn = async (client: UsageClient, loginId: string): Promis
 
 type Read =
   | { readonly status: 'reading' }
-  /** `leftAt` is when the read LEFT, which is what decides whether it is of now (`isOfNow`); `at` is when it answered. */
-  | { readonly status: 'answered'; readonly list: LoginList; readonly leftAt: number; readonly at: number }
+  /** `leftAt` is when the read LEFT, which is what decides whether it is of now (`isOfNow`). */
+  | { readonly status: 'answered'; readonly list: LoginList; readonly leftAt: number }
   | { readonly status: 'failed' };
 
 export interface StatusSectionProps {
@@ -60,7 +60,7 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
     setRead({ status: 'reading' });
     const leftAt = now().getTime();
     request(connection).then(
-      list => live && setRead({ status: 'answered', list, leftAt, at: now().getTime() }),
+      list => live && setRead({ status: 'answered', list, leftAt }),
       () => live && setRead({ status: 'failed' }),
     );
     return () => {
@@ -78,7 +78,7 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
     let live = true;
     const leftAt = now().getTime();
     request(connection).then(
-      list => live && setRead({ status: 'answered', list, leftAt, at: now().getTime() }),
+      list => live && setRead({ status: 'answered', list, leftAt }),
       () => undefined,
     );
     return () => {
@@ -109,7 +109,7 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
     const fresh = await request(connection).catch(() => undefined);
     if (fresh !== undefined) {
       const at = now().getTime();
-      setRead({ status: 'answered', list: fresh, leftAt: at, at });
+      setRead({ status: 'answered', list: fresh, leftAt: at });
     }
     if (result.kind !== 'number') setSaid(result.words);
   }, [checkIds, checkLogin, connection, now, request, signedOut]);
@@ -137,7 +137,11 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
             </ActionButton>
           )
         }
-        readAgo={read.status === 'answered' ? readAgoWords(read.at, Math.max(tick, read.at)) : undefined}
+        readAgo={
+          together.total.oldestReadAt === undefined
+            ? undefined
+            : readAgoWords(together.total.oldestReadAt, Math.max(tick, now().getTime()))
+        }
         said={said}
         total={together.total}
       />

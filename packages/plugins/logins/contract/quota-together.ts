@@ -177,6 +177,11 @@ export interface TotalTogether {
   readonly back?: { readonly logins: number; readonly points: number };
   /** The one line that says how the number is made. */
   readonly line: string;
+  /**
+   * When the OLDEST of the counted readings was taken (the daemon keeps a login's last reading, so this is not when the page asked).
+   * Absent when no login counts, or when any counted one has no known age: the page then says no time rather than a wrong one.
+   */
+  readonly oldestReadAt?: number;
   /** Every login a press of "Check now" can read. */
   readonly checkIds: readonly string[];
 }
@@ -657,6 +662,9 @@ function totalOf(
               (every.reduce((sum, row) => sum + row.left, 0) + 100 * today.length) / (every.length + today.length),
             ) - percent,
         };
+  const ages = every.map(row => row.entry.facts.at);
+  const oldestReadAt =
+    ages.length === 0 || ages.some(age => age === undefined) ? undefined : Math.min(...(ages as number[]));
   const checkIds = leftOut.filter(out => CHECKABLE.has(out.reason) && canCheck.get(out.id) === true).map(out => out.id);
   return {
     ...(percent === undefined ? {} : { percent }),
@@ -684,6 +692,7 @@ function totalOf(
         }),
     ...(back === undefined ? {} : { back }),
     line: TOTAL_LINE,
+    ...(oldestReadAt === undefined ? {} : { oldestReadAt }),
     checkIds,
   };
 }

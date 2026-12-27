@@ -895,3 +895,22 @@ describe('the one total (Status)', () => {
     expect(rows[1]?.size).toBeUndefined();
   });
 });
+
+describe('the age of the total', () => {
+  it('is the OLDEST counted reading, and absent when any counted one has no known age', () => {
+    const week = { used: 40, reset: NOW + 3 * DAY };
+    const aged = quotaTogether(
+      [claude('ada', 'ada', { ...week, at: NOW - 5 * HOUR }), claude('bo', 'bo', { ...week, at: NOW - MIN })],
+      NOW,
+      ZONE,
+    );
+    expect(aged.total.oldestReadAt).toBe(NOW - 5 * HOUR);
+    const unknown = quotaTogether(
+      [claude('ada', 'ada', week), claude('bo', 'bo', { ...week, at: NOW - MIN })],
+      NOW,
+      ZONE,
+    );
+    expect(unknown.total.oldestReadAt).toBeUndefined();
+    expect(quotaTogether([], NOW, ZONE).total.oldestReadAt).toBeUndefined();
+  });
+});

@@ -14,11 +14,21 @@ const NOW = Date.parse('2026-11-01T18:00:00.000Z');
 const DAY = 86_400_000;
 const connection = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'https://a.example.test', deviceId: 'a' });
 
-const claude = (id: string, used: number, extra: Partial<LoginView> = {}): LoginView =>
+const HOUR = 3_600_000;
+const claude = (
+  id: string,
+  used: number,
+  extra: Partial<LoginView> = {},
+  readAt: number | undefined = undefined,
+): LoginView =>
   sampleLogin(id, {
     store: 'ferretry',
     label: id,
-    usage: { fiveHour: {}, weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() as Instant } },
+    usage: {
+      fiveHour: {},
+      weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() as Instant },
+      ...(readAt === undefined ? {} : { at: new Date(readAt).toISOString() as Instant }),
+    },
     ...extra,
   });
 const list = (...logins: LoginView[]): LoginList => ({ format: 1, machine: 'x', logins }) as LoginList;
@@ -111,6 +121,39 @@ describe('a number is never shown without its time', () => {
     expect(readAgoWords(5_000, 1_000)).toBe('Read just now');
   });
 
+  it('says the age of the OLDEST counted reading, never the moment the page asked', async () => {
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(NOW)}
+        request={async () => list(claude('ada', 60, {}, NOW - 5 * HOUR), claude('bo', 40, {}, NOW - 60_000))}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(textOf(renderer.toJSON())).toContain('Read 5 h ago');
+    expect(textOf(renderer.toJSON())).not.toContain('Read just now');
+  });
+
+  it('says no time at all where a counted reading has no known age, and days past a day', async () => {
+    const none = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(NOW)}
+        request={async () => list(claude('ada', 60), claude('bo', 40, {}, NOW - 60_000))}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(none);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(textOf(none.toJSON())).not.toContain('Read ');
+    expect(readAgoWords(0, 2 * 24 * HOUR + HOUR)).toBe('Read 2 days ago');
+    expect(readAgoWords(0, 25 * HOUR)).toBe('Read 1 day ago');
+  });
+
   it('draws the time on the page, and reads again when the tab is shown again after a while', async () => {
     let clock = NOW;
     let reads = 0;
@@ -121,7 +164,7 @@ describe('a number is never shown without its time', () => {
         now={() => new Date(clock)}
         request={async () => {
           reads += 1;
-          return list(claude('ada', reads === 1 ? 60 : 20));
+          return list(claude('ada', reads === 1 ? 60 : 20, {}, clock));
         }}
         timeZone="UTC"
       />,

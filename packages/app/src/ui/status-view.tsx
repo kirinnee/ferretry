@@ -62,12 +62,15 @@ const plural = (count: number, word: string): string => `${String(count)} ${word
 export const nextWords = (next: NonNullable<StatusTotalView['next']>): string =>
   `Next: +${String(next.points)} % at ${next.when}`;
 
-/** When the numbers were read, in words a person reads: "Read just now", "Read 2 min ago", "Read 3 h ago". */
+/** When a number was read, in words a person reads: "Read just now", "Read 2 min ago", "Read 3 h ago", "Read 2 days ago". */
 export const readAgoWords = (at: number, now: number): string => {
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
   if (minutes < 1) return 'Read just now';
   if (minutes < 60) return `Read ${String(minutes)} min ago`;
-  return `Read ${String(Math.floor(minutes / 60))} h ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Read ${String(hours)} h ago`;
+  const days = Math.floor(hours / 24);
+  return `Read ${String(days)} ${days === 1 ? 'day' : 'days'} ago`;
 };
 
 /** One bar of what is LEFT. */
