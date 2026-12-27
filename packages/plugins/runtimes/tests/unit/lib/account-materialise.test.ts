@@ -12,6 +12,7 @@ import {
   RUNTIME_STATE_DIRECTORY,
 } from '../../../daemon/lib/account/materialise.ts';
 import { type AccountModel, type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { launchModelEnvironment } from '../../../daemon/lib/launch-model.ts';
 import { starterModelsOf } from '../../../daemon/lib/models/catalog.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../../daemon/lib/provisioning.ts';
@@ -1455,6 +1456,62 @@ describe('materialiseFleet', () => {
           'codex-work': { harness: 'codex', store: 'ferretry' },
         },
       });
+
+    // TWO PLACES THAT MUST AGREE: the launcher script and the launch that reads the published row. Each login kind, with a Claude opus
+    // and with a maker's: a Claude name writes no fable in either; a maker's model is written by at least one, and the same by both.
+    describe.each([
+      ['a login made by hand', undefined],
+      ['a custom gateway', 'custom-gateway'],
+      ['LiteLLM', 'litellm'],
+      ['GLM', 'zai-glm'],
+      ['OpenRouter', 'openrouter'],
+    ] as const)('the script and the launch agree on fable: %s', (_label, preset) => {
+      const run = (opus: string) => {
+        const result = plan(
+          modelOf({
+            credentials: {
+              loge: {
+                harness: 'claude',
+                store: 'environment',
+                ...(preset === undefined ? {} : { preset }),
+                env: {
+                  ANTHROPIC_BASE_URL: 'https://gateway.example.test/anthropic',
+                  ANTHROPIC_AUTH_TOKEN: '${secret:GATEWAY_KEY}',
+                  ANTHROPIC_DEFAULT_OPUS_MODEL: opus,
+                },
+              },
+            },
+            runtimes: { 'claude-loge': { credential: 'loge', profile: 'default' } },
+          }),
+          { modelCatalogs: sources },
+        );
+        const exported = wrapperExports(wrapperOf(result, 'claude-loge'));
+        const account = result.manifest.accounts[0] as NonNullable<(typeof result.manifest.accounts)[number]>;
+        return {
+          script: exported.ANTHROPIC_DEFAULT_FABLE_MODEL,
+          launch: launchModelEnvironment(account)?.ANTHROPIC_DEFAULT_FABLE_MODEL,
+          opus: exported.ANTHROPIC_DEFAULT_OPUS_MODEL,
+        };
+      };
+      it('a Claude opus value writes no fable in either place, unless the maker’s own list pins it', () => {
+        const { script, launch, opus } = run('claude-opus-5-6');
+        if (preset === 'openrouter' || preset === 'zai-glm') {
+          // The list pins the slots itself and lays them over the person's value: fable is the list's opus, in both places.
+          should(script).equal(opus);
+          if (launch !== undefined) should(launch).equal(script);
+        } else {
+          should(script).be.undefined();
+          should(launch).be.undefined();
+        }
+      });
+      it('a maker’s opus value gives fable that model, and where both write it they write the same', () => {
+        const { script, launch, opus } = run('glm-5.4');
+        const effective = launch ?? script;
+        should(effective).not.be.undefined();
+        if (script !== undefined && launch !== undefined) should(launch).equal(script);
+        should(effective).equal(opus);
+      });
+    });
 
     it('should keep a fable model the person wrote on the login to the letter', () => {
       const wrapper = wrapperOf(
