@@ -24,7 +24,7 @@ import {
 } from '../../../contract/index.ts';
 
 /** The whole question gets one time limit (as the folder scan has): what was not asked is `unknown`, with its cause. */
-export const REACH_TIMEOUT_MS = 8000;
+const REACH_TIMEOUT_MS = 8000;
 
 export interface ReachDeps {
   readonly accounts: {
