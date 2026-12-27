@@ -85,6 +85,43 @@ describe('the cards of an agenda item', () => {
               expect(order.name).toBe('Your answer');
               expect(order.before, 'it stands before every other card').toBe(true);
             }
+            const air = await page.evaluate(() => {
+              const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
+              const firstCard = document.querySelector<HTMLElement>('[data-seg], .fy-your-answer');
+              const gaps = [...document.querySelectorAll<HTMLElement>('.fy-ask-part[data-seg]')].map(card => {
+                const label = card.querySelector<HTMLElement>('.fy-ask-part__label');
+                const body = card.querySelector<HTMLElement>('.fy-ask-part__prose, .fy-ask-need__body');
+                const first = body?.firstElementChild as HTMLElement | null | undefined;
+                return {
+                  name: label?.textContent ?? '',
+                  nameToBody:
+                    label && body ? body.getBoundingClientRect().top - label.getBoundingClientRect().bottom : 0,
+                  insideTop: body && first ? first.getBoundingClientRect().top - body.getBoundingClientRect().top : 0,
+                };
+              });
+              const after = document.querySelector<HTMLElement>('[data-agenda-after]');
+              const context = document.querySelector<HTMLElement>(
+                '[data-ask-part="background"] p, [data-ask-part="about"] p',
+              );
+              return {
+                top:
+                  sheet && firstCard ? firstCard.getBoundingClientRect().top - sheet.getBoundingClientRect().top : null,
+                gaps,
+                afterColour: after ? getComputedStyle(after).color : null,
+                wordsColour: context ? getComputedStyle(context).color : null,
+              };
+            });
+            if (air.top !== null)
+              expect(air.top, 'air before the first card: 18 px (22 wide)').toBeGreaterThanOrEqual(
+                width === 390 ? 18 : 22,
+              );
+            if (width === 390)
+              for (const gap of air.gaps) {
+                expect(gap.nameToBody, `${gap.name}: one gap between name and words`).toBeLessThanOrEqual(9);
+                expect(gap.insideTop, `${gap.name}: the first paragraph brings no margin`).toBeLessThanOrEqual(1);
+              }
+            if (air.afterColour !== null && air.wordsColour !== null)
+              expect(air.afterColour, 'what happens after is in the colour of the words').toBe(air.wordsColour);
             expect(run.errors).toEqual([]);
           }));
 });

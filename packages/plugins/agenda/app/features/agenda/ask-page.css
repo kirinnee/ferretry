@@ -885,3 +885,85 @@
 .fy-ask-part[data-ask-part='links'] .fy-ask-part__text {
   line-height: 1.5;
 }
+
+/* ---- AIR AND INK INSIDE THE CARDS (natalie, josey: Dec 27) ---- */
+/* The words bring their paragraph margins along: the first child of a card's words starts at the top, the last one ends at the bottom, two paragraphs are 8 px apart. */
+.fy-ask-page
+  :is(
+    .fy-ask-part__prose,
+    .fy-ask-need__words,
+    .fy-ask-need__facts,
+    .fy-your-answer__question,
+    .fy-your-answer__facts,
+    .fy-ask-need__body
+  )
+  :is(p, ul, ol, dl, table, pre, blockquote, h1, h2, h3, h4, h5, h6):first-child {
+  margin-block-start: 0;
+}
+.fy-ask-page
+  :is(
+    .fy-ask-part__prose,
+    .fy-ask-need__words,
+    .fy-ask-need__facts,
+    .fy-your-answer__question,
+    .fy-your-answer__facts,
+    .fy-ask-need__body
+  )
+  :is(p, ul, ol, dl, table, pre, blockquote, h1, h2, h3, h4, h5, h6):last-child {
+  margin-block-end: 0;
+}
+.fy-ask-page
+  :is(.fy-ask-part__prose, .fy-ask-need__words, .fy-ask-need__facts, .fy-your-answer__question, .fy-your-answer__facts)
+  p
+  + p {
+  margin-block-start: 8px;
+}
+/* ONE gap between a name and its words in every card: 5 px on the phone (the head's own minimum height is for a part that folds). */
+.fy-ask-part__box .fy-ask-part__head {
+  min-height: 0;
+}
+/* Before the first card 18 px (22 wide): Kirin's own "more space on top". */
+.fy-ask-sheet > .fy-ask-parts {
+  padding-top: 18px;
+}
+@container ask-page (min-width: 640px) {
+  .fy-ask-sheet > .fy-ask-parts {
+    padding-top: 22px;
+  }
+}
+/* What happens after: the words in the full text colour and the size of the other cards. */
+.fy-ask-part[data-ask-part='after'] .fy-ask-page__line,
+.fy-ask-part[data-ask-part='after'] [data-agenda-after] {
+  color: var(--fg);
+  font-size: inherit;
+}
+/* One baseline at 1280: the name and the first line of its words; the name's sign stands in the middle of the name. */
+@container (min-width: 640px) {
+  .fy-ask-part__box .fy-ask-part__text {
+    align-items: baseline;
+  }
+  .fy-ask-part__box .fy-ask-part__head {
+    align-self: baseline;
+  }
+  .fy-ask-part__box .fy-ask-part__label {
+    align-items: center;
+    line-height: 1.5;
+  }
+  .fy-ask-part__box .fy-ask-part__sign {
+    height: auto;
+  }
+}
+/* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
+.fy-your-answer__text[data-note] {
+  font-size: 16px;
+  font-weight: 400;
+}
+/* Closed at a program's question: the exact command, folder or branch (the question) is clear, the sentence around it (the facts the ferret wrote) is quiet. */
+.fy-your-answer[data-program] .fy-your-answer__question {
+  color: var(--fg);
+  font-size: 16px;
+}
+.fy-your-answer[data-program] .fy-your-answer__facts {
+  color: var(--muted);
+  font-size: 14px;
+}

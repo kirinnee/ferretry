@@ -96,6 +96,14 @@ export const AfterLine = ({ words }: { readonly words: string }) => {
   );
 };
 
+/** The small print of an answer, unless it only says the label again. */
+const detailOfChoice = (choice: AskChoice): string | undefined =>
+  choice.detail === undefined || repeats(choice.detail, [choice.label]) ? undefined : choice.detail;
+
+/** The choices say more than their buttons (they stand in words, the buttons being on the message box): they are a card of their own, "Your choices". */
+export const choicesStandAlone = (choices: readonly AskChoice[], asWords: boolean): boolean =>
+  asWords && choices.some(choice => detailOfChoice(choice) !== undefined);
+
 /** The need's card: its name and sign over (or beside, from 640 px) its words and its answers. Without a card (a notice, a part that is titled elsewhere) there is no frame at all. */
 function NeedFrame({ card, children }: { readonly card: boolean; readonly children: ReactNode }) {
   if (!card) return <>{children}</>;
@@ -154,6 +162,25 @@ export function AskNeed({
       : reason;
   const picked = whyLabel === 'Why:' && why !== undefined ? recommended : undefined;
   const card = titled && !asksNothing;
+  const choicesCard = card && said;
+  const choicesList = said ? (
+    <ul className="fy-ask-said" data-ask-said="">
+      {choices.map(choice => (
+        <li key={choice.key}>
+          <span className="fy-ask-choice__top">
+            <span className="fy-ask-choice__label">{choice.label}</span>
+            {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
+          </span>
+          {detailOf(choice) === undefined ? null : <span className="fy-ask-choice__detail">{detailOf(choice)}</span>}
+          {choice === picked ? (
+            <span className="fy-ask-choice__why" data-ask-recommend="">
+              Because {because(why as string)}.
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : null;
   return (
     <>
       <section
@@ -166,26 +193,7 @@ export function AskNeed({
         <NeedFrame card={card}>
           {children}
           {owned}
-          {said ? (
-            <ul className="fy-ask-said" data-ask-said="">
-              {choices.map(choice => (
-                <li key={choice.key}>
-                  <span className="fy-ask-choice__top">
-                    <span className="fy-ask-choice__label">{choice.label}</span>
-                    {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
-                  </span>
-                  {detailOf(choice) === undefined ? null : (
-                    <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
-                  )}
-                  {choice === picked ? (
-                    <span className="fy-ask-choice__why" data-ask-recommend="">
-                      {why}
-                    </span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          {choicesCard ? null : choicesList}
           {choices.length === 0 || asWords ? null : (
             <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined}>
               {choices.map(choice => (
@@ -234,7 +242,7 @@ export function AskNeed({
                       )}
                       {listed && choice === picked ? (
                         <span className="fy-ask-choice__why" data-ask-recommend="">
-                          {why}
+                          Because {because(why as string)}.
                         </span>
                       ) : null}
                     </span>
@@ -268,7 +276,24 @@ export function AskNeed({
           )}
         </NeedFrame>
       </section>
-      {after === undefined || afterInside ? null : <AfterLine words={after} />}
+      {choicesCard ? (
+        <section aria-label="Your choices" className="fy-ask-part" data-ask-part="choices" data-seg="choices">
+          <div className="fy-ask-part__box">
+            <div className="fy-ask-part__text">
+              <div className="fy-ask-part__head">
+                <h2 className="fy-ask-part__label">
+                  <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="choices">
+                    <SegmentSign segment={segmentById('choices')} />
+                  </span>
+                  Your choices
+                </h2>
+              </div>
+              <div className="fy-ask-part__prose">{choicesList}</div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+      {after === undefined || (afterInside && !choicesCard) ? null : <AfterLine words={after} />}
     </>
   );
 }

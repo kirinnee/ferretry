@@ -113,7 +113,7 @@ import {
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers, MOST_IN_DOCK } from './dock-answers.tsx';
-import { AfterLine, type AskChoice, AskNeed } from './ask-need.tsx';
+import { AfterLine, type AskChoice, AskNeed, choicesStandAlone } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -1444,7 +1444,7 @@ export function AskPage({
               {who}
             </p>
           ) : null}
-          {!open ? (
+          {!open && (!yours || approvedStays !== null) ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
             </p>
@@ -1627,7 +1627,9 @@ export function AskPage({
                     />
                   </div>
                 ) : null}
-                {program && after !== undefined && !itemAnswers ? <AfterLine words={after} /> : null}
+                {program && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
+                  <AfterLine words={after} />
+                ) : null}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (
                   <p className="fy-ask-page__line" data-ask-form-reading="" role="status">

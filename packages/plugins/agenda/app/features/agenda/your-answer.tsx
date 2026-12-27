@@ -124,7 +124,13 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
   const time = at === undefined || Number.isNaN(new Date(at).getTime()) ? undefined : pacificMoment(at);
   const formed = action?.type === 'form';
   return (
-    <section aria-label={name} className="fy-your-answer" data-ask-given="" data-ask-part="yours">
+    <section
+      aria-label={name}
+      className="fy-your-answer"
+      data-ask-given=""
+      data-ask-part="yours"
+      data-program={facts === undefined ? undefined : ''}
+    >
       <div className="fy-your-answer__head">
         <h2 className="fy-ask-part__label">{name}</h2>
         <span className="fy-your-answer__when">
@@ -154,6 +160,7 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
           <p
             className="fy-your-answer__text"
             data-long={formed || line.words.length > 120 || /\n\s*\n/u.test(line.words) ? '' : undefined}
+            data-note={line.key === 'text' && !formed && lines.length > 1 ? '' : undefined}
           >
             {line.words}
           </p>

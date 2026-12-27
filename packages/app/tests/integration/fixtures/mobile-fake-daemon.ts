@@ -729,9 +729,9 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
                 ? Array.from(
                     { length: 12 },
                     (_, line) =>
-                      `Line ${line + 1}: merge pull request 41 of kirinnee/garden into main, bench file number ${line + 1}.`,
+                      `Line ${line + 1}: merge pull request 41 of anna/garden into main, bench file number ${line + 1}.`,
                   ).join('\n\n')
-                : 'Merge pull request 41 of kirinnee/garden into main (a new bench for the lawn).',
+                : 'Merge pull request 41 of anna/garden into main (a new bench for the lawn).',
             howToResolve: 'Merge it?',
             options: [{ label: 'Merge' }, { label: 'Not now' }],
           }
