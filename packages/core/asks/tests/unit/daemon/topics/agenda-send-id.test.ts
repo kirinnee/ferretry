@@ -115,8 +115,9 @@ test('the page works out the id of the real delivery, after one round and after 
   }
 });
 
-test('the id of a round is fixed: one value written down, so that neither half can drift alone', () => {
-  expect(agendaAnswerId('A12', 2)).toMatch(/^an_[0-9a-f]{24}$/u);
-  expect(deliverySendId(agendaAnswerId('A12', 2))).toBe(`deliver:${agendaAnswerId('A12', 2)}`);
+test('the id of a round is fixed: the VALUE is written down, so that a change of the rule turns this red', () => {
+  // made by `printf 'agenda\0A12\0%s' 2 | sha256sum | cut -c1-24` and by bun: the same
+  expect(agendaAnswerId('A12', 2)).toBe('an_49ad09a06adfc548f00ca6ea');
+  expect(deliverySendId(agendaAnswerId('A12', 2))).toBe('deliver:an_49ad09a06adfc548f00ca6ea');
   expect(agendaAnswerPreimage('A12', 2)).toBe('agenda\u0000A12\u00002');
 });
