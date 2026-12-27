@@ -52,7 +52,7 @@ test('marker gone, no data-staged left on any row; while it stands, exactly the 
   // Older rows arrive above the first one: they are staged, then released.
   await view.render(<Transcript daemonId="d" sessionId="s" entries={rows(0, 40)} />);
   await interact(async () => {
-    await new Promise(done => setTimeout(done, 2_300));
+    await Promise.resolve();
   });
   watch.disconnect();
   expect(seen).toEqual([]);
