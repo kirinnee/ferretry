@@ -427,6 +427,22 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(dim()).toBeNull();
     await click(root, '[data-agenda-line]');
     expect(dim()).not.toBeNull();
+    // A press ON the dim closes the list (it lies in the layer, but it is the messages' place, not the sheet's).
+    await interact(() => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.assign(event, { clientY: -1 });
+      dim()?.dispatchEvent(event);
+    });
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).not.toBeNull();
+    // A press inside the sheet leaves it open.
+    await interact(() => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.assign(event, { clientY: -1 });
+      root.querySelector('[data-agenda-drawer] h2')?.dispatchEvent(event);
+    });
+    expect(dim()).not.toBeNull();
     await click(root, '[data-agenda-line]');
     expect(dim()).toBeNull();
   });

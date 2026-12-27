@@ -109,7 +109,8 @@ export function AgendaDrawer({
   useEffect(() => {
     const outside = (event: PointerEvent): void => {
       const at = layer.current;
-      if (at === null || (event.target instanceof Node && at.contains(event.target))) return;
+      // A press in the SHEET is the sheet's; a press on the dim (the layer's too, but the messages' place) is outside and closes.
+      if (at === null || (event.target instanceof Node && sheet.current?.contains(event.target) === true)) return;
       // A row's menu is drawn at the end of the page, not in here: a press in it, or beside it to close it, is the menu's alone.
       if (
         event.target instanceof Element &&
