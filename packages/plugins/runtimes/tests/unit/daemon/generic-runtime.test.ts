@@ -2672,6 +2672,8 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
     f.logins.list = () => new Promise(() => undefined);
     const clock = f.kernel.clock as unknown as { advance(by: number): Promise<void> };
     const asked = f.api.list();
+    // The request has to be waiting (its timer set) before time moves.
+    await Bun.sleep(50);
     await clock.advance(5000);
     expect((await asked).map(row => row.id as string)).toEqual([]);
     // Kept for a while: the next request does not wait again.
