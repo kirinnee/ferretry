@@ -808,7 +808,7 @@
 .fy-phone-title__back:empty {
   display: none;
 }
-.fy-phone-title:has(.fy-phone-title__back > .fy-settings-back) .fy-phone-title__text {
+.fy-phone-title:has(.fy-phone-title__back > *) .fy-phone-title__text {
   display: none;
 }
 .fy-phone-title .fy-settings-back {
