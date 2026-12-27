@@ -46,16 +46,23 @@ const job = (state: 'waiting' | 'installing' | 'here' | 'failed', why?: string, 
 
 const open = async (reads: ToolsView[], install: () => Promise<InstallJob>) => {
   let told = 0;
+  const states: string[] = [];
   let last = reads[0] as ToolsView;
   const read = async () => {
     last = reads.shift() ?? last;
     return last;
   };
   mounted = await mount(
-    <TunnelProgramPanel read={read} install={install} onInstalled={() => (told += 1)} pollMs={1} />,
+    <TunnelProgramPanel
+      read={read}
+      install={install}
+      onInstalled={() => (told += 1)}
+      onState={state => states.push(state)}
+      pollMs={1}
+    />,
   );
   await wait();
-  return { told: () => told };
+  return { told: () => told, states };
 };
 const wait = async () => await interact(async () => void (await new Promise(resolve => setTimeout(resolve, 30))));
 const text = () => mounted?.container.textContent ?? '';
@@ -75,12 +82,13 @@ describe('the press on the Connection card', () => {
         return job('waiting');
       },
     );
-    expect(text()).toContain('From Cloudflare: version 9.9.9, 40 MB.');
+    expect(text()).toContain('From Cloudflare, version 9.9.9, 40 MB.');
     expect(button()?.textContent).toBe(TUNNEL_INSTALL_LABEL);
     expect(page.told()).toBe(0);
     await press();
     await wait();
     expect([installs, page.told()]).toEqual([1, 1]);
+    expect(page.states.slice(0, 2)).toEqual(['ready', 'installing']);
   });
 
   it('a page loaded while an install runs, or after one, tells nothing: only its own press does', async () => {
@@ -96,7 +104,37 @@ describe('the press on the Connection card', () => {
     await press();
     expect(text()).toContain('It was not the file we expect.');
     expect(button()?.disabled).toBe(false);
+    expect(button()?.textContent).toBe('Try again');
+    // What happened stands under the button, and the card is told, so the other ways open.
+    expect(mounted?.container.querySelector('[data-tunnel-program]')?.lastElementChild?.getAttribute('role')).toBe(
+      'alert',
+    );
+    expect(page.states).toEqual(['ready', 'installing', 'failed']);
     expect(page.told()).toBe(0);
+  });
+
+  it('while it installs the button turns its sign and cannot be pressed', async () => {
+    const page = await open([view(row(), job('installing'))], async () => job('installing'));
+    await press();
+    expect(button()?.textContent).toBe('Installing…');
+    expect(button()?.disabled).toBe(true);
+    expect(button()?.querySelector('[data-spinner]')).not.toBeNull();
+    expect(page.states.at(-1)).toBe('installing');
+  });
+
+  it('a machine that does not answer gets no button, and the card is told', async () => {
+    const states: string[] = [];
+    mounted = await mount(
+      <TunnelProgramPanel
+        read={async () => await Promise.reject(new Error('gone'))}
+        install={async () => job('here')}
+        onInstalled={() => undefined}
+        onState={state => states.push(state)}
+      />,
+    );
+    await wait();
+    expect(text()).toBe('');
+    expect(states).toEqual(['none']);
   });
 
   it('another job runs: it says so, nothing was changed', async () => {
@@ -120,8 +158,9 @@ describe('the press on the Connection card', () => {
     const noRelease = row();
     delete (noRelease as { load?: unknown }).load;
     for (const shown of [view(noRelease), view(undefined), view(row({ state: 'present', load: undefined }))]) {
-      await open([shown], async () => job('here'));
+      const page = await open([shown], async () => job('here'));
       expect(text()).toBe('');
+      expect(page.states).toEqual(['none']);
       await mounted?.unmount();
       mounted = null;
     }

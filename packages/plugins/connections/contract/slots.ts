@@ -8,18 +8,26 @@
  */
 export const TUNNEL_PROGRAM_SLOT = 'connections.tunnel-program' as const;
 
-/** What the slot hands its panels: plain data and one callback (no framework type: this is a contract). */
+/**
+ * Where the panel stands, for what the card shows beside it: `none` it draws nothing (nothing to load, or no right), `ready` its button
+ * waits, `installing` it works, `failed` it says why not.
+ */
+export type TunnelProgramPanelState = 'none' | 'ready' | 'installing' | 'failed';
+
+/** What the slot hands its panels: plain data and two callbacks (no framework type: this is a contract). */
 export interface TunnelProgramSlotProps {
   /**
    * Told ONCE, carrying nothing, when the program is on the machine by a press made in THIS panel: the card then tries the tunnel again,
    * as if the person had pressed "Try again". Never told for an install somebody else pressed.
    */
   readonly onInstalled: () => void;
+  /** Told where the panel stands, each time that changes. */
+  readonly onState: (state: TunnelProgramPanelState) => void;
 }
 
 /** A narrowing for the panels: the props are untyped at the shell, so the panel checks what it reads. */
 export function isTunnelProgramSlotProps(props: unknown): props is TunnelProgramSlotProps {
-  return (
-    typeof props === 'object' && props !== null && typeof (props as Record<string, unknown>).onInstalled === 'function'
-  );
+  if (typeof props !== 'object' || props === null) return false;
+  const { onInstalled, onState } = props as Record<string, unknown>;
+  return typeof onInstalled === 'function' && typeof onState === 'function';
 }

@@ -7,9 +7,9 @@
  * A device that may not install, and a machine with nothing to load, draws nothing here: the card's own sentence and link stand.
  */
 import { DaemonCallError } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { Button, Spinner } from '@ferretry/app/ui';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { isTunnelProgramSlotProps } from '@ferretry/plugin-connections/contract';
+import { isTunnelProgramSlotProps, type TunnelProgramPanelState } from '@ferretry/plugin-connections/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type InstallJob,
@@ -22,12 +22,13 @@ import { isTickable, FAILED_WORDS } from './tools-model.ts';
 
 const PROGRAM = 'cloudflared' as const;
 export const TUNNEL_INSTALL_LABEL = 'Install and turn on the tunnel';
-const TUNNEL_INSTALLING_WORDS = 'Installing cloudflared…';
+const TUNNEL_INSTALLING_WORDS = 'Installing…';
+const TUNNEL_AGAIN_WORDS = 'Try again';
 export const TUNNEL_OTHER_JOB_WORDS = 'Another install is running on this computer. Nothing was changed.';
 
 /** What the press gets, before it is pressed: where from and how much. */
 const sourceWords = (row: ToolRow): string =>
-  row.load === undefined ? 'From Homebrew.' : `From Cloudflare: version ${row.load.version}, ${row.load.sizeMb} MB.`;
+  row.load === undefined ? 'From Homebrew.' : `From Cloudflare, version ${row.load.version}, ${row.load.sizeMb} MB.`;
 
 const wordsOf = (cause: unknown): string =>
   cause instanceof DaemonCallError || (cause instanceof Error && cause.message.trim() !== '')
@@ -38,14 +39,18 @@ export function TunnelProgramPanel({
   read,
   install,
   onInstalled,
+  onState,
   pollMs = 1000,
 }: {
   readonly read: () => Promise<ToolsView>;
   readonly install: () => Promise<InstallJob>;
   readonly onInstalled: () => void;
+  readonly onState: (state: TunnelProgramPanelState) => void;
   readonly pollMs?: number;
 }): ReactNode {
   const [row, setRow] = useState<ToolRow | undefined>();
+  /** The machine answered, or did not: until then nothing is said of the press. */
+  const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | undefined>();
   /** The job this panel's own press started; only its end is told to the card, and only once. */
@@ -57,9 +62,13 @@ export function TunnelProgramPanel({
     live.current = true;
     read().then(
       view => {
-        if (live.current) setRow(view.tools.find(tool => tool.id === PROGRAM));
+        if (!live.current) return;
+        setRow(view.tools.find(tool => tool.id === PROGRAM));
+        setAsked(true);
       },
-      () => undefined,
+      () => {
+        if (live.current) setAsked(true);
+      },
     );
     return () => {
       live.current = false;
@@ -124,15 +133,18 @@ export function TunnelProgramPanel({
     );
   }, [busy, install, heard]);
 
-  if (row === undefined || !isTickable(row, 'system')) return null;
+  const offered = row !== undefined && isTickable(row, 'system');
+  const state = offered ? (busy ? 'installing' : said === undefined ? 'ready' : 'failed') : asked ? 'none' : undefined;
+  const tellState = useRef(onState);
+  tellState.current = onState;
+  useEffect(() => {
+    if (state !== undefined) tellState.current(state);
+  }, [state]);
+
+  if (row === undefined || !offered) return null;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-tunnel-program="">
       <p className="m-0 text-meta leading-tight text-muted">{sourceWords(row)}</p>
-      {said === undefined ? null : (
-        <p className="m-0 text-meta leading-tight text-err" role="alert" data-tunnel-program-said="">
-          {said}
-        </p>
-      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -143,9 +155,15 @@ export function TunnelProgramPanel({
           onClick={press}
           data-tunnel-program-install=""
         >
-          {busy ? TUNNEL_INSTALLING_WORDS : TUNNEL_INSTALL_LABEL}
+          {busy ? <Spinner size={14} /> : null}
+          {busy ? TUNNEL_INSTALLING_WORDS : said === undefined ? TUNNEL_INSTALL_LABEL : TUNNEL_AGAIN_WORDS}
         </Button>
       </div>
+      {said === undefined ? null : (
+        <p className="m-0 text-meta leading-tight text-err" role="alert" data-tunnel-program-said="">
+          {said}
+        </p>
+      )}
     </div>
   );
 }
@@ -157,7 +175,7 @@ export const createTunnelProgramPanel = (client: PluginClient) => {
     InstallJobSchema.parse(await client.call('POST /v1/onboarding/tools/install', { body: { tools: [PROGRAM] } }));
   return function TunnelProgramSlotPanel(props: PanelProps): ReactNode {
     return isTunnelProgramSlotProps(props) ? (
-      <TunnelProgramPanel read={read} install={install} onInstalled={props.onInstalled} />
+      <TunnelProgramPanel read={read} install={install} onInstalled={props.onInstalled} onState={props.onState} />
     ) : null;
   };
 };

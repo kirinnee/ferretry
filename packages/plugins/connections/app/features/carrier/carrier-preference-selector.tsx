@@ -135,14 +135,9 @@ const TUNNEL_COMING_DETAIL = 'This page changes over to it by itself.';
 /** How often a switch that waits for the owner is asked about: they may approve it on another device. */
 const HELD_ASK_MS = 5_000;
 const TUNNEL_CANNOT_RUN_TITLE = 'The tunnel cannot start on this machine';
-const TUNNEL_PROGRAM_TITLE = 'cloudflared was not found on this machine';
+const TUNNEL_PROGRAM_TITLE = 'The tunnel needs a program: cloudflared';
 const TUNNEL_PROGRAM_CHANGED_TITLE = 'Ferretry’s cloudflared was changed on this machine';
 const TUNNEL_PROGRAM_CHANGED_DETAIL = 'It is not the file Ferretry put there, so it was not started. Install it again.';
-const TUNNEL_PROGRAM_DETAIL = 'The tunnel needs Cloudflare’s program cloudflared.';
-const TUNNEL_PROGRAM_ELSEWHERE =
-  'Got it another way? Press Try again. If it is still not found, set FY_CLOUDFLARED to its full path and restart the daemon.';
-const CLOUDFLARED_DOWNLOADS =
-  'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/';
 const TUNNEL_ARRIVED_TITLE = {
   'in-use': 'The tunnel is on, and this page uses it now',
   on: 'The tunnel is on',
@@ -341,46 +336,41 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
     };
     return (
       <section className={FOLLOWS} data-tunnel-state="unavailable">
-        <p role="alert" className="m-0 text-ui font-semibold text-err">
-          {changed ? TUNNEL_PROGRAM_CHANGED_TITLE : missing ? TUNNEL_PROGRAM_TITLE : TUNNEL_CANNOT_RUN_TITLE}
-        </p>
-        <p className="m-0 text-meta leading-tight text-fg [overflow-wrap:anywhere]" data-tunnel-remedy="">
-          {changed ? TUNNEL_PROGRAM_CHANGED_DETAIL : missing ? TUNNEL_PROGRAM_DETAIL : cannotRunReason(offer.sentence)}
-        </p>
-        {missing && offer.daemon !== undefined ? (
-          <TunnelProgram daemon={offer.daemon} onInstalled={() => void again()} />
-        ) : null}
-        {missing ? (
-          <p className="m-0 text-meta leading-tight text-fg">
-            With Homebrew: <code className="font-mono">brew install cloudflared</code>.{' '}
-            <a
-              className="inline-flex min-h-[44px] items-center text-accent underline sm:min-h-0"
-              href={CLOUDFLARED_DOWNLOADS}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              Other ways to install it
-            </a>
+        {missing && !changed ? (
+          // Nothing is broken: a program is still to come, so this is said in ordinary ink.
+          <p role="status" className="m-0 text-ui font-semibold text-fg">
+            {TUNNEL_PROGRAM_TITLE}
           </p>
-        ) : null}
-        {missing ? <p className="m-0 text-meta leading-tight text-muted">{TUNNEL_PROGRAM_ELSEWHERE}</p> : null}
+        ) : (
+          <p role="alert" className="m-0 text-ui font-semibold text-err">
+            {changed ? TUNNEL_PROGRAM_CHANGED_TITLE : TUNNEL_CANNOT_RUN_TITLE}
+          </p>
+        )}
+        {missing && !changed ? null : (
+          <p className="m-0 text-meta leading-tight text-fg [overflow-wrap:anywhere]" data-tunnel-remedy="">
+            {changed ? TUNNEL_PROGRAM_CHANGED_DETAIL : cannotRunReason(offer.sentence)}
+          </p>
+        )}
+        {missing ? <TunnelProgram daemon={offer.daemon} onInstalled={() => void again()} onAgain={again} /> : null}
         {error === undefined ? null : (
           <p role="alert" className="m-0 text-meta leading-tight text-err">
             {error}
           </p>
         )}
-        <div className="mt-1">
-          <ActionButton
-            type="button"
-            variant={missing ? 'secondary' : 'primary'}
-            size="sm"
-            className="min-h-[44px]"
-            busyLabel="Trying…"
-            onAction={again}
-          >
-            Try again
-          </ActionButton>
-        </div>
+        {missing ? null : (
+          <div className="mt-1">
+            <ActionButton
+              type="button"
+              variant="primary"
+              size="sm"
+              className="min-h-[44px]"
+              busyLabel="Trying…"
+              onAction={again}
+            >
+              Try again
+            </ActionButton>
+          </div>
+        )}
       </section>
     );
   }

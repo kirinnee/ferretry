@@ -102,14 +102,15 @@ test('while the tunnel is off "Turn on" is there under every setting, the defaul
 
 test('a machine without cloudflared says what is missing and how to get it, and offers to try again', async () => {
   const mounted = await mount(selector('default', MISSING));
-  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe(
-    'cloudflared was not found on this machine',
-  );
+  // Nothing is broken, so nothing is said in red; with no press placed the other ways stand open.
+  expect(text(mounted)).toContain('The tunnel needs a program: cloudflared');
+  expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
+  expect(mounted.container.querySelector<HTMLDetailsElement>('[data-tunnel-other-ways]')?.open).toBe(true);
   expect(text(mounted)).toContain('brew install cloudflared');
   // Installed where the daemon does not look gives the same answer, so the way out of that is said too.
   expect(text(mounted)).toContain('FY_CLOUDFLARED');
   expect(mounted.container.querySelector('a[href*="cloudflare-tunnel/downloads"]')).not.toBeNull();
-  expect(buttonIn(mounted, 'Try again')).toBeDefined();
+  expect(buttonIn(mounted, 'Check again')).toBeDefined();
   await mounted.unmount();
 });
 
@@ -121,7 +122,7 @@ const SlotPanels = WithSlotPanels as unknown as FunctionComponent<{
 test('the card offers the press where it is placed, and an install tries the tunnel again once', async () => {
   let turnedOn = 0;
   let answer: 'applied' | 'held' = 'applied';
-  let handed: { onInstalled?: () => void } = {};
+  let handed: { onInstalled?: () => void; onState?: (state: string) => void } = {};
   const card = (daemon: string | undefined) =>
     createElement(
       SlotPanels,
@@ -161,6 +162,19 @@ test('the card offers the press where it is placed, and an install tries the tun
   const mounted = await mount(card(DAEMON));
   expect(mounted.container.querySelector('[data-fake-press]')).not.toBeNull();
   expect(turnedOn).toBe(0);
+  // One closed line under the press; out of sight, its place kept, while the press works; open once it failed or draws nothing.
+  const ways = () => mounted.container.querySelector<HTMLDetailsElement>('[data-tunnel-other-ways]');
+  const look = async (state: string) => {
+    await interact(async () => handed.onState?.(state));
+    return [ways()?.open, ways()?.classList.contains('invisible')];
+  };
+  expect(ways()?.open).toBe(false);
+  expect(await look('ready')).toEqual([false, false]);
+  expect(await look('installing')).toEqual([false, true]);
+  expect(await look('failed')).toEqual([true, false]);
+  expect(await look('installing')).toEqual([true, true]);
+  expect(await look('ready')).toEqual([false, false]);
+  expect(await look('none')).toEqual([true, false]);
   await interact(async () => handed.onInstalled?.());
   expect(turnedOn).toBe(1);
   // The computer holds the switch for the owner's OK: the card says so and how, and it is no failure.
@@ -335,13 +349,13 @@ test('a page that is not on the relay, or is set never to use a tunnel, is not m
   }
 });
 
-test('a machine without cloudflared: "Turn on" ends in what is missing, and "Try again" asks the machine again', async () => {
+test('a machine without cloudflared: "Turn on" ends in what is missing, and "Check again" asks the machine again', async () => {
   const p = await page({ answers: [MISSING, view('provisioning')] });
   await press(p.mounted, 'Turn on');
-  expect(text(p.mounted)).toContain('cloudflared was not found on this machine');
+  expect(text(p.mounted)).toContain('The tunnel needs a program: cloudflared');
   await p.later(20_000);
   expect(p.asked.filter(each => each === 'PUT').length).toBe(1);
-  await press(p.mounted, 'Try again');
+  await press(p.mounted, 'Check again');
   expect(p.asked.filter(each => each === 'PUT').length).toBe(2);
   expect(text(p.mounted)).toContain('The tunnel is connecting…');
   await p.mounted.unmount();
