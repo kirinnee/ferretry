@@ -13,6 +13,7 @@ accounts:accounts.json	json	1	0	967339e7592940d5dfc011828ec85522f30bec0ae7af6e0f
 accounts:copy-rules.json	json	1	0	69502b5f006e96defbc863f5dbdee6963eafae27827f7a15f36499eaad5a9d2f	initial
 accounts:identity-links.json	json	1	0	bc75674e8ff9916eee04aa8e0f5c313a7d8073239da7267bab920c683097e358	initial
 accounts:sign-in-rules.json	json	1	0	511356a937a0e5e58975eafda5934e3f4a7939f2467c6078117ad4ea6393dedb	initial
+accounts:sign-in-ways.json	json	1	0	dce7fe33a0fc20c88f5efe17d3b205883f20d3be84416ff308cefc5e302d191b	initial
 acp:children/*.json	json	1	0	bd41bef5474a3a586624097adc614374afdfea6022bd46a6e1ea61879813e1e4	initial
 acp:harness-entries.json	json	1	0	8449ac32590283b9af59895306c45a8271e9ebced606921034c4543eadf0bc09	initial
 acp:highseq/*.json	json	1	0	22ceedc081ed8380c09bebb354a30eaae6a666b4a52f21ab4a2369e5a9d95944	initial
