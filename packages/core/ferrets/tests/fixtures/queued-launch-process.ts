@@ -75,7 +75,35 @@ f.ports.decide = async (input: StartDecideInput) => {
     autoChildren: 1,
   });
 };
-f.ports.launchParts = () => [gate.parts];
+// The ticks of a New ferret: a stand-in for the plugins' own mode files (one JSON file, only what is pressed or ticked), asked through the real
+// launch-part hooks (`adopt`, `without`) and the real choice of texts. Made-up texts: a base text and one each for Work (board) and Topics.
+const modesFile = join(directory, 'modes.json');
+const readModes = async (): Promise<Record<string, boolean>> => {
+  try {
+    return JSON.parse(await readFile(modesFile, 'utf8'));
+  } catch {
+    return {};
+  }
+};
+const PLUGIN_OF: Record<string, string> = { agenda: 'agenda', work: 'board', topics: 'topics' };
+const modesSource = {
+  parts: async () => [],
+  without: async () =>
+    Object.entries(await readModes()).flatMap(([mode, on]) =>
+      on === false && PLUGIN_OF[mode] !== undefined ? [PLUGIN_OF[mode]!] : [],
+    ),
+  adopt: async (_ferret: string, modes: Readonly<Record<string, boolean>>) => {
+    await writeFile(modesFile, JSON.stringify({ ...(await readModes()), ...modes }));
+  },
+};
+f.ports.launchParts = () => [gate.parts, ...(scenario === 'ticks' ? [modesSource] : [])];
+if (scenario === 'ticks') {
+  const entry = (plugin: string, text: string) => ({ plugin, id: text, text, when: {} }) as never;
+  const texts = [entry('base', 'rules'), entry('board', 'work-chat'), entry('topics', 'topics-chat')];
+  f.ports.instructions = () => texts;
+  f.ports.instructionVariants = () => ({ variants: texts, runs: ['base', 'board', 'topics'] });
+  f.ports.adoptModes = async (ferret, modes) => await modesSource.adopt(ferret, modes);
+}
 const queueFile = join(directory, 'start-queue.json');
 const recordFile = join(directory, 'ferret.json');
 f.ports.save = async record => {
@@ -111,6 +139,7 @@ if (restoring) {
       options: {
         model: 'm',
         compactAt: 200_000,
+        ...(scenario === 'ticks' ? { modes: { agenda: true, work: false, topics: true } } : {}),
         ...(scenario === 'queued-notice' || scenario === 'restored-notice' ? { fast: true } : {}),
       },
     },
@@ -142,6 +171,12 @@ console.log(
             login: f.harness.launched[0].login,
           },
     parts: f.harness.launched[0]?.parts ?? [],
+    texts: f.harness.launched[0]?.instructions?.map(each => each.id),
+    queuedRequestOptions:
+      scenario === 'ticks'
+        ? JSON.parse(await readFile(queueFile, 'utf8').catch(() => 'null'))?.request?.options
+        : undefined,
+    modes: scenario === 'ticks' ? await readModes() : undefined,
     fast: f.harness.launched[0]?.options?.fast,
     notice: (await f.service.get(id))?.notice,
     state: f.registry.get(id)?.state,

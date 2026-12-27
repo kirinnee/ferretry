@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,6 +37,9 @@ async function step(directory: string, action: string, harness: string, scenario
     identity?: { harness: string; runtime?: string; login?: string };
     state: string;
     queue: number;
+    texts?: string[];
+    queuedRequestOptions?: object;
+    modes?: Record<string, boolean>;
     result?: { ok: boolean; error?: { code: string; reason: string } };
     history: { type: string; data: { reason?: string; code?: string; settled?: boolean } }[];
   };
@@ -246,3 +249,24 @@ for (const harness of ['claude-code', 'codex', 'other-harness']) {
     }
   });
 }
+
+test('the New ferret ticks are kept once: Work off at the start, Topics pressed off while it waits, a restart, the release: both off, and the first texts are without both', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'fy-queued-ticks-'));
+  try {
+    const first = await step(directory, 'queue', 'codex', 'ticks');
+    expect(first).toMatchObject({ starts: 0, queue: 1 });
+    // The waiting request holds no ticks at all; they went to the plugins' own files when the start was accepted.
+    expect(first.queuedRequestOptions).not.toHaveProperty('modes');
+    expect(first.modes).toEqual({ agenda: true, work: false, topics: true });
+    // Kirin turns Topics off while it waits (the plugin's own file, as a press writes it).
+    await writeFile(join(directory, 'modes.json'), JSON.stringify({ ...first.modes, topics: false }));
+    const second = await step(directory, 'release', 'codex', 'ticks');
+    expect(second.pid).not.toBe(first.pid);
+    expect(second).toMatchObject({ starts: 1, queue: 0, result: { ok: true } });
+    // Not written again over the press: both stay off, and neither part's text is in what the ferret first reads.
+    expect(second.modes).toEqual({ agenda: true, work: false, topics: false });
+    expect(second.texts).toEqual(['rules']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
