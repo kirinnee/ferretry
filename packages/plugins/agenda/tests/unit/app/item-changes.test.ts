@@ -191,3 +191,73 @@ describe('what changed on an item: the corners', () => {
     expect(itemChanges({ ...before, request: {} }, { ...before, request: {} })).toEqual([]);
   });
 });
+
+describe('what changed on an item: every kind of part', () => {
+  const pg = (extra: Record<string, unknown> = {}) => ({
+    type: 'todo',
+    leftOut: [],
+    tabs: [],
+    ticks: { round: 1, done: {} },
+    ...extra,
+  });
+  const labels = (a: ItemDoc, b: ItemDoc) => itemChanges(a, b).map(change => change.label);
+
+  it('says steps, sections, the need and a part left out', () => {
+    const a = doc({ type: 'got-it' }, {}, pg({ need: 'Do it', steps: [{ id: 's1', text: 'One' }] }));
+    const b = doc(
+      { type: 'got-it' },
+      {},
+      pg({
+        need: 'Do it now',
+        steps: [{ id: 's1', text: 'One', detail: 'with care' }],
+        sections: [{ id: 'k', title: 'Cost', body: 'Cheap.' }],
+      }),
+    );
+    expect(labels(a, b)).toEqual(['What I need', 'Steps', 'Cost']);
+    const left = doc({ type: 'got-it' }, {}, pg({ leftOut: ['where', 'need', 'about'] }));
+    expect(itemChanges(left, left)).toEqual([]);
+  });
+
+  it('says a Got it and a Later by name, and an answer that went away or came', () => {
+    const got = doc({ type: 'got-it' });
+    const later = doc({ type: 'later' });
+    const choice = doc({
+      type: 'choice',
+      options: [
+        { id: 'north-quay', label: 'North quay' },
+        { id: 'south-quay', label: 'South quay' },
+      ],
+    });
+    expect(JSON.stringify(itemChanges(got, later))).toContain('**Later**');
+    expect(JSON.stringify(itemChanges(later, got))).toContain('**Got it**');
+    const gone = itemChanges(choice, got);
+    expect(gone[0]).toMatchObject({ label: 'The answers', before: expect.stringContaining('**North quay**') });
+    expect(itemChanges(got, choice)[0]?.after).toContain('**South quay**');
+  });
+
+  it('says links, tasks and a changed title', () => {
+    const a = doc({ type: 'got-it' }, { title: 'Old' });
+    const b = doc(
+      { type: 'got-it' },
+      { title: 'New', links: { tasks: ['F12'], artifacts: [{ kind: 'plan', title: 'Plan', ref: 'docs/p.md' }] } },
+    );
+    const text = JSON.stringify(itemChanges(a, b));
+    expect(text).toContain('Linked tasks: F12');
+    expect(text).toContain('Plan — docs/p.md');
+    expect(itemChanges(a, b)[0]).toMatchObject({ label: 'Title', before: 'Old', after: 'New' });
+  });
+
+  it('says a tab that came, went, moved to a topic or to work, and one this app does not know', () => {
+    const tabs = (...list: object[]) => doc({ type: 'got-it' }, {}, pg({ tabs: list }));
+    const a = tabs({ id: 'a', title: 'Plan', body: 'Old.' }, { id: 'u', mystery: true, title: 'Odd' });
+    const b = tabs(
+      { id: 'a', title: 'Plan', body: 'New.' },
+      { id: 'w', fromWork: 'spec', task: 'F12' },
+      { id: 'c', fromWork: 'cards', task: 'F13' },
+    );
+    const text = JSON.stringify(itemChanges(a, b));
+    expect(text).toContain('Tab: Plan');
+    expect(text).toContain('The plan of F12 is shown here');
+    expect(text).toContain('The task list of F13 is shown here');
+  });
+});
