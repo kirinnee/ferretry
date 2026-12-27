@@ -347,6 +347,27 @@ for (const [width, least] of [
         return words.slice(1).map((each, at) => Math.round((each.left - (words[at]?.right ?? 0)) * 10) / 10);
       });
       expect(Math.min(...gaps), `gaps between the words: ${gaps.join(', ')}`).toBeGreaterThanOrEqual(least);
+      // Wide the number is the word's size; on a phone each word stands in the middle of its tab (room left and right within 1 px).
+      const shape = await page.evaluate(() => {
+        const tab = document.querySelector<HTMLElement>('.fy-inbox-head__filters [data-inbox-filter="needs"]');
+        const n = tab?.querySelector<HTMLElement>('.fy-inbox-head__n');
+        if (tab === null || tab === undefined) return null;
+        const range = document.createRange();
+        range.selectNodeContents(tab);
+        const words = range.getBoundingClientRect();
+        const box = tab.getBoundingClientRect();
+        return {
+          number: n === null || n === undefined ? null : getComputedStyle(n).fontSize,
+          word: getComputedStyle(tab).fontSize,
+          unevenBy: Math.abs(words.left - box.left - (box.right - words.right)),
+        };
+      });
+      if (width >= 480) expect(shape?.number, 'wide: the number is at the size of the word').toBe(shape?.word);
+      else
+        expect(
+          shape?.unevenBy ?? 99,
+          'phone: the room left and right of the words differs by 1 px at most',
+        ).toBeLessThanOrEqual(1);
       expect(run.errors).toEqual([]);
     }),
   );

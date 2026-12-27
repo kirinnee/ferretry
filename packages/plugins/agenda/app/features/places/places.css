@@ -438,9 +438,17 @@
   scroll-margin-inline: 28px;
   /* On a phone the tabs SHARE the free room (with three numbers there is none and nothing changes; with one, the words get air). */
   flex: 1 0 auto;
-  text-align: center;
+  /* The tab is a flex box: the words are centred by justify-content, text-align does nothing there. */
+  justify-content: center;
 }
-/* Wide (the head's OWN width from 480 px, never the window): the words stand apart again and the number is at the word's size. */
+/* The number is a little shorter than the word (the word keeps its size), so three numbers still leave room for the four words. */
+.fy-inbox-head__n {
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  word-spacing: -0.1em;
+}
+/* This block stands AFTER the number's own rule above (the same weight: the later one wins). Wide (the head's OWN width from 480 px, never the window): the words stand apart again and the number is at the word's size. */
 .fy-inbox-head {
   container: inbox-head / inline-size;
 }
@@ -451,14 +459,9 @@
   }
   .fy-inbox-head__n {
     font-size: 1em;
+    letter-spacing: normal;
+    word-spacing: normal;
   }
-}
-/* The number is a little shorter than the word (the word keeps its size), so three numbers still leave room for the four words. */
-.fy-inbox-head__n {
-  font-size: 0.8em;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  word-spacing: -0.1em;
 }
 /* The chosen filter is seen at one glance. */
 .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
