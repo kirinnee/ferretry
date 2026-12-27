@@ -34,9 +34,9 @@ describe('the landing page', () => {
     expect(missing).toEqual([]);
   });
 
-  it('has the owner’s eight points in his order, each with the pain in a person’s own words before its headline', () => {
-    const chapters = [...page.matchAll(/<section class="ch[^"]*"[\s\S]*?<\/section>/g)].map(match => match[0]);
-    expect(chapters.map(chapter => /id="([a-z]+)"/.exec(chapter)?.[1])).toEqual([
+  it('has the owner’s eight points in his order, each as one part with one large window and its feature names', () => {
+    const parts = [...page.matchAll(/<section class="part" id="([a-z]+)"[\s\S]*?<\/section>/g)];
+    expect(parts.map(part => part[1])).toEqual([
       'agents',
       'pack',
       'remote',
@@ -46,8 +46,12 @@ describe('the landing page', () => {
       'share',
       'long',
     ]);
-    for (const chapter of chapters) expect(chapter.indexOf('class="pain"')).toBeGreaterThan(-1);
-    for (const chapter of chapters) expect(chapter.indexOf('class="pain"')).toBeLessThan(chapter.indexOf('<h2'));
+    for (const part of parts) {
+      expect(part[0], part[1]).toContain('<h2');
+      expect(part[0], part[1]).toMatch(/role="tablist"/);
+      // at least one scene shows (the phone may hide one that has no phone picture)
+      expect([...part[0].matchAll(/role="tabpanel"/g)].length, part[1]).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('never says "an example": the pictures are the real app, and the drawn scenes say nothing of the kind', () => {
@@ -59,17 +63,16 @@ describe('the landing page', () => {
     const images = [...page.matchAll(/<img[^>]*src="\/landing\/ui\/[^"]+"[^>]*>/g)].map(match =>
       match[0].replace(/\s+/g, ' '),
     );
-    expect(images.length).toBeGreaterThanOrEqual(8);
+    expect(images.length).toBeGreaterThanOrEqual(30);
     for (const image of images) {
       expect(image).toMatch(/alt="[^"]{20,}"/);
       expect(image).toMatch(/width="\d+" height="\d+"/);
       expect(image).toContain('loading="lazy"');
     }
     for (const dark of page.matchAll(
-      /<source media="\(prefers-color-scheme: dark\)" srcset="\/landing\/ui\/([\w-]+)-(390|1280)-dark\.webp"/g,
+      /<source media="(?:\(max-width: 760px\) and )?\(prefers-color-scheme: dark\)" srcset="\/landing\/ui\/([\w-]+)-(lap|ph)-dark\.webp"/g,
     ))
       expect(page, dark[1]).toContain(`/landing/ui/${dark[1]}-${dark[2]}-light.webp`);
-    expect(page).toContain('class="u-flow"');
   });
 
   it('shows the marks of what it works with, the early ones as early, and says whose they are', () => {
@@ -98,8 +101,8 @@ describe('the landing page', () => {
   });
 
   it('lets a phone show one program at a time in the first segment, with a press and no timer', () => {
-    expect(page).toContain('class="u-switch"');
-    expect(page).toContain('data-show="codex"');
+    expect(page).toContain('class="pairsw"');
+    expect(page).toContain('data-k="codex"');
   });
 
   it('says only what 5.0 does today: no big promise, nothing it does not do', () => {
