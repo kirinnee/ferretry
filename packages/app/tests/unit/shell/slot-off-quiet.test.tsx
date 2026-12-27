@@ -59,6 +59,8 @@ afterEach(async () => {
   view = null;
 });
 
+const slotDrawn = (testid: string): boolean => document.querySelector(`[data-testid="${testid}"] [data-slot]`) !== null;
+
 const within = (testid: string): string => document.querySelector(`[data-testid="${testid}"]`)?.textContent ?? '';
 
 describe('a plugin that is off on one computer, in a place nobody asked for', () => {
@@ -111,10 +113,12 @@ describe('only a POSITIVE off leaves a panel out', () => {
     });
     view = app.view;
     await settle();
-    expect(within('chat-d1')).toBe(within('named-d1'));
+    // Unread is QUIET, not off: the place is still there (its view is not taken out) as it is in the place that is not quiet.
+    expect(slotDrawn('chat-d1')).toBe(true);
+    expect(slotDrawn('named-d1')).toBe(true);
     answer();
     await settle();
-    expect(within('chat-d1')).toBe('');
+    expect(slotDrawn('chat-d1')).toBe(false);
     expect(within('named-d1')).toContain('is off on this daemon');
   });
 
