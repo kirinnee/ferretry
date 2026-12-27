@@ -36,27 +36,35 @@ Without it voice mode still listens, and the device's own voice reads the reply,
 - **Down: the stream's own constant unit every 200 ms** (V-2: one size per link class, [stream.md](stream.md)): the snapshot slot (now also `reply`:
   `loading` / `ready` / `absent`, and `audio`: which line this slot belongs to, how many of its samples are sound, `last`,
   and `failed` with a fixed code, and the packets' count and lengths), then the audio area: **up to five 40 ms Opus packets** of the 200 ms,
-  the machine's voice encoded in the Voice host and decoded on the phone, an empty area when nothing is being said. Audio
-  arrives at exactly the speed it plays, in the same unit size whether a reply is spoken or not, so a relay sees
-  nothing of when a reply is spoken beyond what the event stream already shows (design §3.4). The reply costs no extra bytes:
+  the machine's voice encoded in the Voice host and decoded on the phone, an empty area when nothing is being said. Every
+  unit has the same size whether a reply is spoken or not, so a relay never sees how much of it is speech. It does see that a reply BEGINS:
+  its first two seconds go down in one burst of at most eleven units (below; one unit out of turn before 2026-12-27). After that it is one unit a tick again. The reply costs no extra bytes:
   the audio area is part of the class's unit (the 115 MB an hour the PCM unit added is gone). Back-pressure: at most 2 s of a
   reply is queued on the socket; synthesis waits beyond it, and a line that has started is never dropped.
+- **Finished sound goes ahead of its time** (2026-12-27). The machine makes speech several times faster than it plays, and used to
+  hold it back: a connection that stopped for one second made a hole of one second. Now sound goes down as soon as it is made, until
+  the phone holds **2 s it has not played** (`SEND_AHEAD_MS`; playing time, whatever the speed of the voice). The first sound comes no later. While the socket still
+  holds more than a unit nothing goes ahead, and link class `a` goes ahead by one unit a tick. **What was heard is counted by playing, not
+  by arriving:** the machine reckons when each unit plays (the echo check, "said over the reply"), and the page reads its own player (the
+  caption shown, the word marked, the cut). **A stop needs no answer from the machine:** the page silences its player in that call, a
+  connection that is silent just then included, and never plays what still arrives. **When the stream drops,** what lay ready and was not heard is asked for again from
+  the word after the last one heard: nothing twice, nothing left out. A line that failed never overtakes the sound before it.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
   commas. **The first piece of a line is cut short** (2026-12-25, owner: "the voice is VERY laggy"): a first piece of more than
   7 words ends at a comma, or just before a conjunction or a phrase ("in", "with", "and", "because"…), between 4 and 7 words and
   nearest to five; with no such place it is cut at 7, never after "the", "a", "to", "of" and the like, and never leaving fewer
   than 3 words behind. The pieces after it are cut as described next. **The first unit with sound goes down at once** when
-  nothing is queued and nothing is playing (`soundReady`, not at the next 200 ms tick), and the first second of the first piece
+  nothing is queued and the phone is silent or has less than one tick left (`soundReady`, not at the next 200 ms tick), and the first second of the first piece
   is encoded alone, the rest while it plays. A clause longer than 12 words is bounded at a space, preferring a conjunction such as "because" or "while" and
   keeping at least three words in its tail. A first sentence without commas therefore cannot hold up every word behind it.
   The first finished piece reaches the downlink while the next
   piece is still synthesizing; a slow later sentence never holds the first one back. Each piece is turned into sound (24 kHz, resampled to 16 kHz by
   a windowed-sinc filter, `resample.ts`) and queued; the pieces of one line are packed into consecutive slots so no slot but
   the line's last is part empty. A unit carries one line's sound, **except** that a line's last unit, when it ends part way through, carries the START of the
-  next line in the rest of its 200 ms (`audio.next`: its own `{id, samples, last}`, packets after the first part's), because the downlink sends one unit per tick and
+  next line in the rest of its 200 ms (`audio.next`: its own `{id, samples, last}`, packets after the first part's), because, with nothing sent ahead, the downlink sends one unit per tick and
   a unit left part empty put up to 160 ms of silence between two lines of one reply (measured with the real player: under 150 ms now). A failure rides alone. At most 64 lines wait (`SPEAK_QUEUE_MAX`; one 60 s reading is 24 lines,
   and live lines can wait beside it); a 65th is refused for that line (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
-  Sound goes down at 1x, so a line queued behind N seconds of speech has its first sound about N seconds later; that is the wait, not the synthesis (native Kokoro makes
+  A line queued behind N seconds of speech is heard about N seconds later; that is the wait, not the synthesis (native Kokoro makes
   speech at a real-time factor of 0.19 to 0.27, first piece about 0.4 s).
 - **A voice that loads too slowly is not lost for the call** (2026-12-25). The stream gives the lines waiting back as failed (their words stay in the chat)
   after 20 s (`reply_voice_slow`) but does not abandon the load: if it ends well after that the stream is ready after all (`voice.reply.warm`

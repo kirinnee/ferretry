@@ -28,6 +28,7 @@ const spoke = async () => {
     clock,
     streamId: 'out123',
     log: { info: message => void logs.push(message) },
+    slowClass: () => false,
     ended: () => false,
     noteSoon: () => undefined,
     pauseMs: () => 1_000,

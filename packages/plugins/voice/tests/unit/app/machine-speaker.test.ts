@@ -782,6 +782,47 @@ describe('the machine speaker when the stream has ended', () => {
     expect(r.hushes()).toBe(0);
   });
 
+  test('two seconds of sound are here before they play: the caption shown is the one the ears are in, not the one that arrived', () => {
+    const r = rig({ remaining: 2_000 });
+    r.start(['One.', 'Two.', 'Three.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.playAt(0, 100);
+    for (const id of [1, 2]) r.speaker.onSpeech({ id, event: 'started' });
+    r.tick();
+    expect(r.events).toEqual([{ type: 'segment', index: 0 }]);
+    r.playAt(1, 0);
+    r.tick();
+    expect(r.events).toHaveLength(1);
+    r.playAt(1, 10);
+    r.tick();
+    r.tick();
+    expect(r.events.slice(1)).toEqual([{ type: 'segment', index: 1 }]);
+    // The last one played out between two looks: it is named all the same, before the end.
+    for (const id of [0, 1, 2]) r.speaker.onSpeech({ id, event: 'finished' });
+    r.setRemaining(0);
+    r.tick();
+    expect(r.events.slice(2)).toEqual([{ type: 'segment', index: 2 }, { type: 'end' }]);
+  });
+
+  test('the connection drops with later lines already here: nothing is said twice and nothing is left out', () => {
+    const r = rig({ remaining: 2_000 });
+    r.start(['Fix the build now.', 'Then run it.', 'Then stop.']);
+    r.speaker.onWords({ id: 0, offset: 0, text: 'Fix the build now.', wordsMs: [0, 200, 400, 600] });
+    for (const id of [0, 1]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
+    }
+    r.playAt(0, 450);
+    r.tick();
+    // The player had the end of line 0 and all of line 1 in store; the stream says where the ears really were.
+    r.speaker.onStreamCut({ through: -1, into: { id: 0, samples: 450 * 16 } });
+    r.lose();
+    r.tick();
+    r.reopen();
+    r.tick();
+    expect(r.sent.slice(3)).toEqual(['now.', 'Then run it.', 'Then stop.']);
+  });
+
   test('a reading handed to a retry that closed before it opened is said by the stream after it, once', () => {
     const r = rig();
     r.start(['One.', 'Two.']);
