@@ -243,10 +243,17 @@ function PresetForm({
   );
 }
 
-/** A Claude Code or Codex sign-in: an empty login that needs sign-in, which the login's own page then does. */
-function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readonly onAdded: (id: string) => void }) {
+/** One tool's sign-in (Claude Code or Codex), drawn inside that tool's tile: an empty login that needs sign-in, which the login's own page then does. */
+function SignInForm({
+  client,
+  onAdded,
+  harness,
+}: {
+  readonly client: LoginsClient;
+  readonly onAdded: (id: string) => void;
+  readonly harness: HarnessKind;
+}) {
   const changes = useLoginChanges(client);
-  const [harness, setHarness] = useState<HarnessKind>('claude-code');
   const [label, setLabel] = useState('');
 
   const add = async (): Promise<void> => {
@@ -269,8 +276,7 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
 
   return (
     <div className="fy-lg-group" data-add-login-sign-in="">
-      <p className="m-0 text-row font-semibold text-fg">Sign in to a tool</p>
-      <HarnessChoice label="Tool" harnesses={HARNESSES} value={harness} onChange={setHarness} />
+      <p className="m-0 text-row font-semibold text-fg">Sign in to {harnessName(harness)}</p>
       <div className="fy-lg-fields">
         <label className="fy-lg-field text-cell text-fg">
           <span>Nickname (optional)</span>
@@ -517,11 +523,11 @@ function AddAnyLogin({
           OpenCode…) is the program that uses it.
         </p>
       ) : null}
-      {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
-      {/* Every other tool stands here under Claude Code and Codex, in the one tool order, not behind the fold. */}
+      {/* Every tool stands here in the one tool order, Claude Code and Codex among them, not behind the fold. */}
       {lock === undefined && catalog !== null && only === null ? (
         <ToolTiles
           catalog={catalog}
+          signIn={key => <SignInForm client={client} onAdded={done} harness={key as HarnessKind} />}
           onPick={key => {
             const list = providersOfTool(catalog, key);
             if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
@@ -530,6 +536,10 @@ function AddAnyLogin({
           onShowProviders={showProviders}
         />
       ) : null}
+      {/* The tool list could not be read: the two sign-ins still stand, so adding an account never waits on it. */}
+      {lock === undefined && catalog === null
+        ? HARNESSES.map(key => <SignInForm key={key} client={client} onAdded={done} harness={key} />)
+        : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}

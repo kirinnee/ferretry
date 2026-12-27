@@ -95,6 +95,10 @@ describe('the slot a login’s page offers for what can use it', () => {
     expect(isWorksWithSlotProps({ harnesses: ['codex'] })).toBe(true);
     for (const wrong of [null, {}, { harnesses: 'codex' }, { harnesses: [1] }])
       expect(isWorksWithSlotProps(wrong)).toBe(false);
+    // The plan lines a page may hand over: a word per agent, nothing else.
+    expect(isWorksWithSlotProps({ harnesses: ['codex'], planWarnings: { copilot: 'A line.' } })).toBe(true);
+    for (const wrong of ['A line.', null, { copilot: 1 }])
+      expect(isWorksWithSlotProps({ harnesses: ['codex'], planWarnings: wrong })).toBe(false);
   });
 });
 

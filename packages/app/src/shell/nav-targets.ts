@@ -29,6 +29,24 @@ const sameSection = (path: string, entryPath: string): boolean => {
   return first !== undefined && first !== '' && first === entryPath.split('/')[0];
 };
 
+/**
+ * Whether a place's entry is the one lit for the page on screen. A plugin with two entries (Usage: Status and Insights) lights only
+ * the one whose section the page is in; a page with no entry of its own section (a plugin's inner screen) lights its plugin's
+ * entries, as before.
+ */
+export const screenEntryLit = (
+  screen: { readonly plugin: string; readonly path: string },
+  entry: { readonly screen: { readonly plugin: string; readonly path: string } },
+  entries: readonly NavEntry[],
+): boolean => {
+  const own = entries.filter(
+    candidate => candidate.kind === 'screen' && sameSection(screen.path, candidate.screen.path),
+  );
+  return own.length > 0
+    ? own.some(candidate => candidate.kind === 'screen' && candidate.screen === entry.screen)
+    : screen.plugin === entry.screen.plugin;
+};
+
 export const routeDaemon = (route: Route): string | undefined =>
   'daemon' in route && typeof route.daemon === 'string' ? route.daemon : undefined;
 
@@ -64,8 +82,7 @@ export function useNavTargets(daemon: string | undefined): readonly NavTarget[] 
   // The entry whose page is on screen: a plugin's entry for any screen of that plugin (the ferret page is Ferrets'), Settings for either settings page, Daemons for Home and a machine's home.
   const onScreen = (entry: NavEntry): boolean =>
     entry.kind === 'screen'
-      ? route.kind === 'screen' &&
-        (route.screen.plugin === entry.screen.plugin || sameSection(route.screen.path, entry.screen.path))
+      ? route.kind === 'screen' && screenEntryLit(route.screen, entry, plan.nav.entries)
       : entry.item === 'settings'
         ? route.kind === 'device-settings' || route.kind === 'daemon-settings'
         : route.kind === 'home' || route.kind === 'daemon-home';

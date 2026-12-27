@@ -160,6 +160,10 @@ export function liveOfRun(
     warnedBackwards: false,
     exit: undefined,
     prompting: undefined,
+    // After a join nobody knows the agent's models any more (the run file keeps none): a change of the model then goes the way over Restart.
+    models: undefined,
+    configuring: false,
+    delivering: false,
     ended: new Promise<void>(resolve => {
       end = resolve;
     }),

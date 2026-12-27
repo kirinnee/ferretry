@@ -7,6 +7,7 @@ import { useState } from 'react';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { doneCount, type ItemPageView, todoReply } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
+import { useTellReply } from '../ask-form.tsx';
 import type { ItemTicks } from './use-item-ticks.ts';
 
 export function ItemTodo({
@@ -20,6 +21,8 @@ export function ItemTodo({
   onAnswer,
   onWorking,
   wordsStay,
+  byArrow,
+  onReply,
 }: {
   readonly read: AgendaRound;
   readonly page: ItemPageView;
@@ -34,9 +37,20 @@ export function ItemTodo({
   readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** Words wait in the message box: they are not sent with this. */
   readonly wordsStay: boolean;
+  /** Something is typed or attached in the message box, whose arrow sends the ticks with it; absent: no box can send this. */
+  readonly byArrow?: { readonly typed: boolean } | undefined;
+  /** Told what the ticks answer now; nothing while none is set. */
+  readonly onReply?: ((reply: AgendaRoundReply | undefined) => void) | undefined;
 }) {
   const [working, setWorking] = useState(false);
   const everyOne = page.steps.every(step => ticks.isDone(step.id));
+  const ticked = page.steps.filter(step => ticks.isDone(step.id));
+  useTellReply(
+    open && ticked.length > 0 ? todoReply(read.action, page.steps, new Set(ticked.map(step => step.id))) : undefined,
+    onReply,
+  );
+  // One way to send: with a tick or words the arrow of the message box takes both; the button is for the list as it stands untouched.
+  const arrowSends = byArrow !== undefined && (ticked.length > 0 || byArrow.typed) && !working;
   const finish = async (): Promise<void> => {
     if (!canTick || working) return;
     if (onWorking?.(true) === false) return;
@@ -96,7 +110,7 @@ export function ItemTodo({
             Your words in the message box are not sent with a to-do. They stay there.
           </p>
         ) : null}
-        {open ? (
+        {open && !arrowSends ? (
           <Button
             busy={working || pressed === 'form' || pressed === 'got-it'}
             className="fy-item__main"

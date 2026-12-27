@@ -63,7 +63,7 @@ export function AddLoginSlot({
         data={{ 'data-add-row': 'login' }}
       >
         <Plus size={16} aria-hidden="true" className="shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">Add a login on the Logins page</span>
+        <span className="min-w-0 flex-1">Another account or key, on the Logins page</span>
         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
       </SignInsLink>
     );
@@ -77,7 +77,7 @@ export function AddLoginSlot({
         className="kt-panel flex min-h-control w-full min-w-0 cursor-pointer items-center gap-3 p-panel text-left text-row font-semibold text-fg hover:border-accent"
       >
         <Plus size={16} aria-hidden="true" className="shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">{open ? 'Cancel adding a login' : 'Add a new login'}</span>
+        <span className="min-w-0 flex-1">{open ? 'Cancel adding an account' : 'Another account or key'}</span>
       </button>
       {open ? <PanelSlot daemon={daemon} slot={ADD_RUNTIME_LOGIN_SLOT} props={{ onAdded }} /> : null}
     </div>

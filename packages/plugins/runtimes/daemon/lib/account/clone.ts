@@ -33,6 +33,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
+import { labelBesidesEmail } from '@ferretry/plugin-logins/contract';
 import {
   CLONE_BUNDLE_FORMAT,
   type CloneBundle,
@@ -151,7 +152,7 @@ export function buildCloneBundle(input: CloneBundleInput): CloneBundleDraft {
       return {
         id,
         harness: harnessKeyOfKind(credential.harness),
-        ...(credential.label === undefined ? {} : { label: credential.label }),
+        ...(labelBesidesEmail(credential.label, email) === undefined ? {} : { label: credential.label }),
         ...(email === undefined ? {} : { email }),
         // An environment login travels as its file does: plain values, secret NAMES, its references.
         ...(credential.store === 'environment' ? environmentDescriptor(credential) : {}),
@@ -284,7 +285,7 @@ interface CloneLoginOutcome {
   readonly harness: HarnessKind;
   /** The login the copied runtimes point at, as it is called on this machine. */
   readonly target: string;
-  /** What a person calls it: the email, else the label, else the id. */
+  /** What a sentence calls it: the label, else the id. Never the email (a proposal is read later by ferrets). */
   readonly name: string;
   /** `ask` only: the target logins that fit, by id. */
   readonly candidates?: readonly string[];
@@ -467,7 +468,8 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
     const id = here.id;
     if (id !== credential.id) renamed.push({ what: 'login', from: credential.id, to: id });
     credentialIds.set(credential.id, id);
-    const label = credential.label ?? credential.email;
+    // The label is the person's own word, never the email: a stored label is read by ferrets as the login's short name.
+    const label = labelBesidesEmail(credential.label, credential.email);
     credentials[id] =
       credential.store === 'environment'
         ? ({ ...environmentCredential(credential), ...origin, ...keyed(`login/${credential.id}`) } as Credential)
@@ -484,7 +486,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
         outcome: here.candidates === undefined ? 'slot' : 'ask',
         harness: harnessKindOfKey(credential.harness),
         target: id,
-        name: credential.email ?? credential.label ?? credential.id,
+        name: labelBesidesEmail(credential.label, credential.email) ?? credential.id,
         ...(here.candidates === undefined ? {} : { candidates: here.candidates }),
       });
     }
@@ -673,8 +675,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
       return {
         id: login.target,
         harness: login.harness,
-        ...(descriptor?.label === undefined ? {} : { label: descriptor.label }),
-        ...(descriptor?.email === undefined ? {} : { email: descriptor.email }),
+        ...(labelBesidesEmail(descriptor?.label, descriptor?.email) === undefined ? {} : { label: descriptor?.label }),
         runtimes: login.runtimes,
       };
     });
@@ -831,7 +832,7 @@ export function describeClone(
   }
   if (plan.slots.length > 0) {
     const slots = plan.slots
-      .map(slot => `${slot.email ?? slot.label ?? slot.id} (used by ${plural(slot.runtimes.length, 'runtime')})`)
+      .map(slot => `${slot.label ?? slot.id} (used by ${plural(slot.runtimes.length, 'runtime')})`)
       .join(', ');
     lines.push(
       `Doesn't copy ${plural(plan.slots.length, 'login')}: each becomes an empty slot on ${machine} that needs sign-in, and its runtimes keep pointing at it — ${slots}.`,

@@ -3,8 +3,8 @@
  * must, then the search icon, "…" and the X of the sheet it stands in. The page draws no title of its own and the sheet no bar over it.
  */
 
-import { Search, X } from 'lucide-react';
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { Search, X, Zap } from 'lucide-react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { countLabel, INBOX_FILTER_LABELS, INBOX_FILTERS, type InboxFilter } from '../../lib/places.ts';
 import { Button, useCloseOverlay, useOwnOverlayHead } from '../../shell.ts';
 
@@ -15,7 +15,7 @@ export function InboxHead({
   cut,
   searching,
   onSearch,
-  menu,
+  answerQuickly,
 }: {
   readonly filter: InboxFilter;
   readonly onFilter: (filter: InboxFilter) => void;
@@ -24,8 +24,8 @@ export function InboxHead({
   readonly cut: boolean;
   readonly searching: boolean;
   readonly onSearch: () => void;
-  /** "…": the rare things. */
-  readonly menu: ReactNode;
+  /** "Answer quickly" (v4's name): a button in sight, only while something waits to be answered; it goes across ferrets. */
+  readonly answerQuickly?: { readonly rows: number; readonly onPress: () => void } | undefined;
 }) {
   useOwnOverlayHead();
   const close = useCloseOverlay();
@@ -82,7 +82,21 @@ export function InboxHead({
       >
         <Search aria-hidden="true" size={20} />
       </button>
-      {menu}
+      {answerQuickly === undefined || answerQuickly.rows === 0 ? null : (
+        <Button
+          aria-label="Answer quickly"
+          className="fy-inbox-head__tool fy-inbox-head__quick"
+          data-answer-quickly=""
+          onClick={answerQuickly.onPress}
+          title="Answer quickly"
+          type="button"
+          variant="primary"
+        >
+          {/* The words come from 640 px of the head's own width; below it the sign alone, the size of the other tools (natalie, 2026-12-26). */}
+          <Zap aria-hidden="true" size={20} />
+          <span className="fy-inbox-head__quick-words">Answer quickly</span>
+        </Button>
+      )}
       {close === undefined ? null : (
         <Button
           aria-label="Close"

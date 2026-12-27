@@ -181,7 +181,16 @@ export function askDeliveryOf(
           if (look.cause === 'stopped' && stoppedAt > answered) throw new AskFerretStoppedError(STOPPED_WAITS);
         }
       }
-      const sent = await api.send(ferret as never, { kind: 'owner', feature: 'Asks' }, { message, sendId: id });
+      // A ferret's own words (a refused item handed on to its lead) go as that ferret's message: the ledger, the header and every reader of
+      // what the owner said then name the ferret, and no text in it can pass for the owner's.
+      const sent =
+        options?.from === undefined
+          ? await api.send(ferret as never, { kind: 'owner', feature: 'Asks' }, { message, sendId: id })
+          : await api.send(
+              ferret as never,
+              { kind: 'ferret', ferret: options.from as never },
+              { message, sendId: id, label: 'action' },
+            );
       if (sent.ok) return;
       if (NOT_TYPED_CODES.has(sent.error.code)) throw new AskNotTypedError(sent.error.message);
       // `not_found` alone proves nothing: a ferret whose record is damaged is missing from the roster while it LIVES, and the answer of the

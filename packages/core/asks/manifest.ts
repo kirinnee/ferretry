@@ -161,6 +161,12 @@ export default definePlugin({
     // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
     { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
-    { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    {
+      id: 'notify',
+      text: 'instructions/notify.md',
+      when: { role: 'lead', background: false, withoutPlugin: 'agenda' },
+    },
+    // A ferret that works in the background with no lead: it reads this in place of every text about asking the owner.
+    { id: 'background', text: 'instructions/background.md', when: { role: 'lead', background: true } },
   ],
 });

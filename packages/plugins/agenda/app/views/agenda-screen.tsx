@@ -61,7 +61,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
         {itemOpened.host}
         {asked === null ? (
           <PlacesPage
-            // Inside the page, never beside it: Sort quickly fills the screen, and what stands above its item takes from the item's height.
+            // Inside the page, never beside it: Answer quickly fills the screen, and what stands above its item takes from the item's height.
             banner={
               <>
                 <AnsweredLine />

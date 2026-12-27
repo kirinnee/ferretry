@@ -123,7 +123,9 @@ export const requireRuntimeModelCatalogHarness = (
   catalog: RuntimeModelCatalog,
   expectedKey: string,
 ): RuntimeModelCatalog => {
-  if (harnessWords(expectedKey)?.catalogHalf !== catalog.harness)
+  // An agent with no row of its own (Antigravity, Kiro, Ferretry Free …) is named by its own key in the list its runtime serves.
+  const half = harnessWords(expectedKey)?.catalogHalf ?? expectedKey;
+  if (half !== catalog.harness)
     throw new DaemonResponseError(
       502,
       `This model list belongs to another assistant, not ${harnessName(expectedKey)}.`,
