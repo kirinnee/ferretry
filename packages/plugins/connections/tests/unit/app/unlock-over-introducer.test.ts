@@ -31,6 +31,11 @@ const UNLOCK = [
   ['POST', '/v1/unlock'],
 ] as const;
 
+const until = async (true_: () => boolean): Promise<void> => {
+  for (let i = 0; i < 200 && !true_(); i += 1) await new Promise(resolve => setTimeout(resolve, 5));
+  expect(true_()).toBe(true);
+};
+
 /** A device that chose `preference` for a machine with a relay, locked or not, and a WebRTC path that needs an offer. */
 async function device(
   preference: CarrierPreference,
@@ -60,6 +65,7 @@ async function device(
       },
       webrtc: real ?? {
         release: () => undefined,
+        standing: () => false,
         dial: async (attempt: WebRtcAttempt) => {
           const answer = await attempt.request('/v1/webrtc/offer', { method: 'POST', body: '{}' });
           if (!answer.ok) throw new Error('the machine asks you to confirm it is you');
@@ -182,9 +188,9 @@ describe('unlocking under a choice that needs the machine unlocked first', () =>
   test('an unlock confirmed under Auto counts when the person then chooses "WebRTC only"', async () => {
     const d = await device('auto', { locked: true });
     await d.ask('GET', '/v1/projects');
-    expect(d.offers()).toBe(1);
-    await d.ask('POST', '/v1/unlock');
+    await until(() => d.offers() === 1);
     d.machine.locked = false;
+    await d.ask('POST', '/v1/unlock');
     d.choose('webrtc');
 
     await d.ask('GET', '/v1/passkeys');
@@ -254,15 +260,17 @@ describe('unlocking under a choice that needs the machine unlocked first', () =>
     d.r.fx.layer.close();
   });
 
-  test('Auto: a machine that refuses the offer because it is locked has answered it, so WebRTC is not passed over', async () => {
-    const d = await device('auto', { locked: true, relayDead: true });
-    for (let walk = 1; walk <= 3; walk += 1) {
-      expect(await d.ask('GET', '/v1/projects')).toBeInstanceOf(Error);
-      expect(d.offers()).toBe(walk);
-    }
-    d.machine.locked = false;
+  test('Auto: a machine that refused the offer because it is locked is asked again the moment it is unlocked', async () => {
+    const d = await device('auto', { locked: true });
     await d.ask('GET', '/v1/projects');
-    expect(d.carried()).toEqual(['/v1/projects webrtc']);
+    await until(() => d.offers() === 1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await d.ask('GET', '/v1/projects');
+    expect(d.offers()).toBe(1);
+
+    d.machine.locked = false;
+    await d.ask('POST', '/v1/unlock');
+    await until(() => d.offers() === 2);
     d.r.fx.layer.close();
   });
 

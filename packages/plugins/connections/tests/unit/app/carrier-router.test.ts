@@ -1131,7 +1131,7 @@ describe('the walk’s deadlines, winner and failures (R195 R196 R200 R212)', ()
     for (const failure of failures) expect(failure).toBeInstanceOf(Error);
     const choice = r.router.choice(r.fx.daemonId);
     expect(choice?.ok).toBe(false);
-    expect(choice?.passedOver.map(skip => skip.method.kind)).toEqual(['direct', 'webrtc', 'relay']);
+    expect(choice?.passedOver.map(skip => skip.method.kind)).toEqual(['direct', 'relay']);
     r.fx.layer.close();
   });
 });
