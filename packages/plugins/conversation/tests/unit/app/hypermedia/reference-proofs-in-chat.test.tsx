@@ -91,7 +91,7 @@ describe('a chat message and the owners’ proofs', () => {
     const text = 'see &F12 and &F99, ^A3, /deploy, %terminal:live, %terminal:gone, %browser:app, %browser:nope';
     const view = await mount(withSurface(world.surface, <HypermediaProse text={text} />) as never);
     await interact(() => Promise.resolve());
-    expect(linked(view.container)).toEqual(['&F12', '^A3', '/deploy', '%terminal:live', '%browser:app']);
+    expect(linked(view.container)).toEqual(['&F12', '^A3', '/deploy', 'live', 'app']);
     expect(view.container.querySelector('del, s')?.textContent).toContain('%terminal:gone');
     await view.unmount();
   });
