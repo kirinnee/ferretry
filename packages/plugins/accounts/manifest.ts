@@ -1467,7 +1467,7 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
   privacy: {
-    private: ['login-secrets.json', 'accounts.json', 'identity-links.json'],
+    private: ['login-secrets.json', 'accounts.json', 'identity-links.json', 'sign-in-ways.json'],
   },
   data: {
     state: [
@@ -1477,6 +1477,8 @@ export default definePlugin({
       LOGIN_SECRETS.state,
       /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
+      /** The way of each site the owner signs in to: addresses and kinds and two dates, never a value (docs/input-requests.md). */
+      defineState({ name: 'sign-in-ways', path: 'sign-in-ways.json', store: 'json', format: 1, mode: 0o600 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
     ],

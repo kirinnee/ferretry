@@ -6,7 +6,7 @@
  * else). Everything the Vault sends is parsed here first; a bad id or shape is refused with a fixed sentence that names
  * no value.
  */
-import type { SavedLoginsProvider } from '@ferretry/core-vault/contract';
+import type { SavedLoginsProvider, SignInWay } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import {
   OWNER_ONLY_SUMMARY_KEYS,
@@ -22,6 +22,7 @@ import type { LoginDirectory } from './logins.ts';
 import type { SignInGrantSource } from './sign-in-grants/source.ts';
 import type { SignInChoicePort } from './sign-in-context.ts';
 import type { IdentityObserver } from './identity-observer.ts';
+import type { SignInWays } from './ways/service.ts';
 
 /** What the Vault reports after a submit (`LoginObservation`): facts about a target, never a value. */
 const ObservationSchema = z.strictObject({
@@ -55,6 +56,8 @@ export interface SavedLoginsDeps {
   readonly grants?: SignInGrantSource;
   /** Which browser identity a sign-in lives in: told of every fill, and what Browsers reports of a page (W-124 U6). */
   readonly identities?: Pick<IdentityObserver, 'noticed'>;
+  /** The way of each site (names only). Absent: no way is answered and none is kept. */
+  readonly ways?: Pick<SignInWays, 'way' | 'keep' | 'forget'>;
 }
 
 /**
@@ -158,6 +161,20 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
   /** What Browsers reported of a page (`VaultApi.pageNoticed`): parsed by the observer, which keeps keys, hosts and times. */
   async noticed(report: unknown): Promise<void> {
     await this.deps.identities?.noticed(report);
+  }
+
+  /** The way kept for this exact start address, or nothing (also when the file cannot be read: no ways, never a refusal). */
+  async way(start: string): Promise<unknown> {
+    return await this.deps.ways?.way(start);
+  }
+
+  /** Keeps the way a sign-in just proved (parsed here first). Raises, writing nothing, when the file cannot be used. */
+  async keepWay(way: SignInWay): Promise<void> {
+    await this.deps.ways?.keep(way);
+  }
+
+  async forgetWay(start: string): Promise<void> {
+    await this.deps.ways?.forget(start);
   }
 
   async usedPassword(account: string, use: { readonly by: string; readonly where: string }): Promise<void> {

@@ -235,6 +235,10 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
     file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
     name: 'SignInRulesDocumentSchema',
   },
+  'accounts:sign-in-ways.json': {
+    file: 'packages/plugins/accounts/daemon/lib/ways/document.ts',
+    name: 'SignInWaysDocumentSchema',
+  },
   // Documents whose def carries no schema because the reader (in `daemon/`) parses with its own: a `schema` on a def would change
   // the read, so the schema the reader really uses is named here. Nothing about how a file is read or written changes.
   'accounts:accounts.json': {
