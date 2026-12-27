@@ -207,13 +207,13 @@ function nixBlock(file: string, installer: NixInstaller): readonly string[] {
     // /nix once more, right before the installer: a person who started their own install while we copied wins, and we touch nothing.
     '  if [ -e /nix ] || [ -L /nix ]; then echo "@@nix left-out there"; rm -rf "$d"; return; fi',
     // No trusted-users and no extra settings: a trusted user of Nix is as good as root.
-    '  if "$f" install linux --no-confirm </dev/null >/dev/null 2>&1 || "$f" install linux --no-confirm </dev/null >/dev/null 2>&1; then',
+    '  if "$f" install linux --no-confirm </dev/null >/dev/null 2>&1 9>&- || "$f" install linux --no-confirm </dev/null >/dev/null 2>&1 9>&-; then',
     `    if [ -x ${NIX_BIN}/nix ]; then nixok=1; echo "@@nix ready"; else echo "@@nix left-out installer"; fi`,
     '  else',
     '    echo "@@nix left-out installer"',
     // Cleaned ONLY because THIS run saw no /nix at its start (we are in this function only then).
     '    if [ -e /nix/receipt.json ]; then',
-    '      "$f" uninstall --no-confirm </dev/null >/dev/null 2>&1',
+    '      "$f" uninstall --no-confirm </dev/null >/dev/null 2>&1 9>&-',
     '    elif [ -d /nix ] && [ ! -L /nix ] && [ ! -e /nix/var/nix/db/db.sqlite ] && [ "$(awk \'$5=="/nix"||index($5,"/nix/")==1{m=1} END{print m?"m":"c"}\' /proc/self/mountinfo 2>/dev/null)" = c ]; then',
     '      rm -rf --one-file-system /nix',
     '    fi',
