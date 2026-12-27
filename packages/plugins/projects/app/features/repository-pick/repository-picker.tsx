@@ -201,7 +201,7 @@ function RepositoryRow({
   const locked = alreadyThere(word);
   return (
     <label
-      className="flex min-h-[44px] items-center gap-3 border-0 px-3 py-1 aria-disabled:opacity-60"
+      className="flex min-h-[44px] items-center gap-3 border-0 px-3 py-1 aria-disabled:opacity-60 md:min-h-9 md:py-0"
       data-choice={String(row.id)}
       data-selected={ticked}
       aria-disabled={locked || undefined}
@@ -215,19 +215,19 @@ function RepositoryRow({
         onChange={onToggle}
         aria-label={row.name}
       />
+      {/* A row that is in the project already has no tick box; its place stays empty so every name stands in one column. */}
       <span
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded border border-border-soft data-[on=true]:border-accent data-[on=true]:bg-accent data-[on=true]:text-on-accent"
+        className={`inline-flex size-5 shrink-0 items-center justify-center rounded ${locked ? '' : 'border border-border-soft data-[on=true]:border-accent data-[on=true]:bg-accent data-[on=true]:text-on-accent'}`}
         data-on={ticked}
         aria-hidden="true"
       >
-        {ticked ? <Check size={14} /> : null}
+        {ticked && !locked ? <Check size={14} /> : null}
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span className="truncate font-semibold">{row.name}</span>
-          <span className="shrink-0 truncate text-meta text-muted">{row.owner}</span>
-        </span>
-        {word === undefined ? null : <span className="block text-meta text-muted">{word}</span>}
+      {/* Name, owner and the small word are ONE line that wraps, 8 px apart: with no room the owner and the word go to the next line, and a name longer than the width breaks at any letter. */}
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{row.name}</span>
+        <span className="text-meta text-muted">{row.owner}</span>
+        {word === undefined ? null : <span className="text-meta text-muted">{word}</span>}
       </span>
       {row.private ? <Lock size={14} className="shrink-0 text-muted" aria-label="private" /> : null}
       <span className="w-10 shrink-0 text-end text-meta text-muted">{sincePushShort(row.pushedAt, now)}</span>
@@ -563,7 +563,7 @@ export function RepositoryPicker({
             </span>
             <button
               type="button"
-              className="inline-flex size-11 shrink-0 items-center justify-center border-0 bg-transparent text-muted"
+              className="-my-1 inline-flex size-11 shrink-0 items-center justify-end border-0 bg-transparent text-muted"
               aria-label="Refresh"
               onClick={() => load('refresh', account, true)}
               data-repo-refresh=""
