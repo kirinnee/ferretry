@@ -15,7 +15,10 @@ export interface UnfinishedCopies {
 
 const UNFINISHED = new Set(['next', 'copying', 'not-copied', 'incomplete']);
 /** After a restart there are no jobs, only the daemon's words about a part folder it found (named, never deleted). */
-export const halfCopiedWords = (words: string): boolean => /Half copied in|A part of the copy is left in/u.test(words);
+export const halfCopiedWords = (words: string): boolean =>
+  /Half copied in|A part of the copy is left in|cut short|is still linked|can no longer be used|limit for @/u.test(
+    words,
+  );
 
 export function useUnfinishedCopies(client: ProjectsClient, projectId: string): UnfinishedCopies | null {
   const [found, setFound] = useState<UnfinishedCopies | null>(null);

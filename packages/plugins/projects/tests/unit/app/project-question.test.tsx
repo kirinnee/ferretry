@@ -38,7 +38,7 @@ const here = {
 };
 
 const client = (copied: { done: boolean }): ProjectsClient => {
-  const withRepo: ProjectInfo = ProjectInfoSchema.parse({ ...PROJECT, repos: [{ path: '/work/ferretry/harbour' }] });
+  const withRepo: ProjectInfo = ProjectInfoSchema.parse({ ...PROJECT, repos: [{ path: 'harbour' }] });
   return scripted({
     'GET /v1/projects': (_call: Call) => [copied.done ? withRepo : PROJECT],
     'GET /v1/ferrets': [],

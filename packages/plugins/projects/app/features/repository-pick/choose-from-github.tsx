@@ -14,7 +14,12 @@
  */
 import { useAppHook } from '@ferretry/app';
 import { useEffect, useRef, useState } from 'react';
-import { isProjectsConnectAccount, type ProjectInfo, PROJECTS_CONNECT_ACCOUNT_HOOK } from '../../../contract/index.ts';
+import {
+  isProjectsConnectAccount,
+  type ProjectInfo,
+  ProjectInfoSchema,
+  PROJECTS_CONNECT_ACCOUNT_HOOK,
+} from '../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
 import { useGitAccounts } from '../create-project/use-git-accounts.ts';
 import type { CopyRow } from './copies-model.ts';
@@ -32,6 +37,16 @@ import { askPlacement, type Placed } from './placement-api.ts';
 import { RepositoryCopies } from './repository-copies.tsx';
 import { type PickedRepository, type PressGroup, RepositoryPicker } from './repository-picker.tsx';
 import { halfCopiedWords, type UnfinishedCopies } from './use-unfinished-copies.ts';
+
+/** The paths of the repositories the project holds now (the project is read again; any failure = none known). */
+const repositoriesOfProject = async (client: ProjectsClient, projectId: string): Promise<readonly string[]> => {
+  try {
+    const projects = ProjectInfoSchema.array().parse(await client.call('GET /v1/projects'));
+    return (projects.find(one => one.id === projectId)?.repos ?? []).map(repo => repo.path);
+  } catch {
+    return [];
+  }
+};
 
 const NO_PROJECT_FACTS = { here: new Set<number>(), takenFolders: new Set<string>() } as const;
 /** How often the page asks the daemon for the jobs while one waits or runs, and how long it waits after an ask that failed. */
@@ -93,6 +108,8 @@ export function ChooseFromGithub({
   // The daemon's job id of each row (what Cancel names), as the answers told it.
   const jobIds = useRef(new Map<number, string>());
   const alive = useRef(true);
+  // The rows as the page draws them now, for the work that runs outside a render.
+  const rowsNow = useRef<readonly CopyRow[] | undefined>(undefined);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -100,6 +117,7 @@ export function ChooseFromGithub({
     };
   }, []);
 
+  rowsNow.current = shown?.rows;
   const mark = (id: number, state: CopyRow['state']): void =>
     setShown(current =>
       current === null
@@ -128,6 +146,37 @@ export function ChooseFromGithub({
         const answer = await readCopyState(client, accountId, project.id);
         setLost(false);
         absorb(answer);
+        // A row that was next or copying and is no longer among the computer's jobs has ended (a restart cut it short): it must not stand still.
+        const named = new Set(answer.jobs.map(job => job.repositoryId));
+        const gone = (rowsNow.current ?? []).filter(
+          row => (row.state.kind === 'copying' || row.state.kind === 'next') && !named.has(row.id),
+        );
+        if (gone.length > 0) {
+          // The computer forgets ended jobs after ten minutes: a good copy must not be called broken. The project says first.
+          const inProject = await repositoriesOfProject(client, project.id);
+          const cut = halfCopiedWords(answer.words) ? ` ${answer.words}` : '';
+          const goneIds = new Set(gone.map(row => row.id));
+          setShown(current =>
+            current === null
+              ? current
+              : {
+                  ...current,
+                  rows: current.rows.map(row => {
+                    if (!goneIds.has(row.id)) return row;
+                    const folder = shownPaths.current.get(row.id);
+                    if (folder !== undefined && inProject.some(path => folder === path || folder.endsWith(`/${path}`)))
+                      return { ...row, state: { kind: 'here' as const, folder } };
+                    return {
+                      ...row,
+                      state: {
+                        kind: 'failed' as const,
+                        reason: `This copy is not running any more (Ferretry was restarted).${cut}`,
+                      },
+                    };
+                  }),
+                },
+          );
+        }
         const before = jobs.filter(job => job.state === 'here').length;
         jobs = latestPerRepository(answer.jobs);
         // A copy that just ended is a repository the project now has (and the account it linked): the page reads the project again.
@@ -166,6 +215,8 @@ export function ChooseFromGithub({
         state: rowStateOf(job),
       })),
     });
+    // The copies (or the computer's words) stand in the place of the open list; the list can be opened by hand beside them.
+    if (jobs.length > 0 || halfCopiedWords(resume.answer.words)) setOpen(false);
     if (jobs.some(job => STILL_GOING.has(job.state))) void follow(resume.accountId, resume.answer);
   }, [resume]);
   const working = shown?.rows.some(row => row.state.kind !== 'here' && row.state.kind !== 'cancelled') ?? false;
@@ -246,7 +297,10 @@ export function ChooseFromGithub({
       byAccount.set(one.account.id, [...(byAccount.get(one.account.id) ?? []), one.repository.id]);
     // EVERY group is pressed first (a page closed meanwhile still sent them all); then the one follow reads the jobs of all accounts.
     let last: { readonly accountId: string; readonly answer: CopyAnswer } | undefined;
-    for (const [accountId, ids] of byAccount) {
+    const order = groups === undefined ? [...byAccount.keys()] : groups.map(group => group.accountId);
+    for (const accountId of order) {
+      const ids = byAccount.get(accountId);
+      if (ids === undefined) continue;
       const drawn = groups?.find(group => group.accountId === accountId);
       const answer = await runGroup(
         accountId,
@@ -342,7 +396,7 @@ export function ChooseFromGithub({
         )}
         {lost ? (
           <p className="m-0 text-meta text-muted" role="status" data-repo-connection-lost="">
-            Connection lost. The copying goes on by itself.
+            Connection lost. Asking again.
           </p>
         ) : null}
       </div>
@@ -364,6 +418,7 @@ export function ChooseFromGithub({
     );
   return (
     <div className="grid gap-sm" data-project-choose-open="">
+      {copiesView}
       <OpenPicker
         client={client}
         daemon={daemon}

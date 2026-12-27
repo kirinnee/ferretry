@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { ChooseFromGithub } from '../../../app/features/repository-pick/choose-from-github.tsx';
+import { ProjectInfoSchema } from '../../../contract/index.ts';
 import { type Call, clickEvent, PROJECT, scripted } from './support/client.ts';
 
 const READ = 'GET /v1/git-accounts/:id/repositories';
@@ -459,6 +460,14 @@ describe('Choose from GitHub', () => {
     );
     await press(must(mounted.container.querySelector('[data-repo-add]'), 'the press'));
     await settleUntil(() => presses === 2, 'both presses', interact);
+    // The project has no account: the first group's account (@anna) is the one used later, said before the press and sent in the second group's placement.
+    const copyCalls = calls.filter(call => call.route === COPY);
+    const laterOf = (call: Call | undefined): string =>
+      call === undefined
+        ? 'no call'
+        : ((call.body as { placement: { laterUses?: string } }).placement.laterUses ?? 'none');
+    expect(laterOf(copyCalls[1])).toBe('anna');
+    expect(laterOf(copyCalls[0])).toBe('none');
     const firstState = calls.findIndex(call => call.route === STATE);
     const secondPress = calls.map(call => call.route).lastIndexOf(COPY);
     expect(firstState === -1 || secondPress < firstState).toBe(true);
@@ -567,6 +576,131 @@ describe('Choose from GitHub', () => {
     await settleUntil(() => mounted.container.querySelector('[data-repo-copy="1"]') !== null, 'the row', interact);
     const kept = JSON.parse(window.sessionStorage.getItem(`fy.repopick.project-${PROJECT.id}`) ?? '[]') as number[][];
     expect(kept.map(entry => entry[0])).toEqual([]);
+    await mounted.unmount();
+  });
+
+  it('an empty project with a running copy, loaded again: the rows stand there (percent, Cancel), not the open list', async () => {
+    const client = scripted({
+      [ACCOUNTS]: [{ id: 'github-1', login: 'anna', keys: {} }],
+      [STATE]: { project: PROJECT.id, jobs: [], words: 'x' },
+    });
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [{ ...job('copying', 'Copying.'), progress: 32, account: 'github-1', login: 'anna' }],
+        words: 'x',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        initiallyOpen
+        wait={() => new Promise<void>(() => undefined)}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-repo-cancel="1"]') !== null,
+      'the row with Cancel',
+      interact,
+    );
+    expect(mounted.container.textContent).toContain('32%');
+    expect(mounted.container.querySelector('[data-project-choose-github]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-choose-open]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it("the computer's words after a restart stand there when no row does", async () => {
+    const client = scripted({ [ACCOUNTS]: [], [STATE]: { project: PROJECT.id, jobs: [], words: 'x' } });
+    const resume = {
+      accountId: 'github-1',
+      answer: { jobs: [], words: 'Half copied in /w/x/.fy-copy-1. Try again starts new.' },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        initiallyOpen
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-repo-copy-words]') !== null, 'the words', interact);
+    expect(mounted.container.querySelector('[data-repo-copy-words]')?.textContent).toContain(
+      'Half copied in /w/x/.fy-copy-1.',
+    );
+    expect(mounted.container.querySelector('[data-project-choose-open]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a row that was copying and is no longer among the computer jobs ends: cut short, with its words and Try again', async () => {
+    const client = scripted({
+      [ACCOUNTS]: [],
+      [STATE]: { project: PROJECT.id, jobs: [], words: 'Half copied in /w/x/.fy-copy-1. Try again starts new.' },
+    });
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [{ ...job('copying', 'Copying.'), progress: 40, account: 'github-1', login: 'anna' }],
+        words: 'x',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-repo-try-again="1"]') !== null,
+      'Try again',
+      interact,
+    );
+    expect(mounted.container.textContent).toContain('This copy is not running any more (Ferretry was restarted).');
+    expect(mounted.container.textContent).toContain('Half copied in /w/x/.fy-copy-1.');
+    expect(mounted.container.querySelector('[data-repo-copy-state="copying"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a job the computer forgot is a good copy when the project holds the repository: Here, not broken', async () => {
+    const withRepo = ProjectInfoSchema.parse({ ...PROJECT, repos: [{ path: 'harbour' }] });
+    const client = scripted({
+      [ACCOUNTS]: [],
+      'GET /v1/projects': [withRepo],
+      [STATE]: { project: PROJECT.id, jobs: [], words: 'Nothing is running.' },
+    });
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [{ ...job('copying', 'Copying.'), progress: 90, account: 'github-1', login: 'anna' }],
+        words: 'x',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="here"]') !== null,
+      'the row is here',
+      interact,
+    );
+    expect(mounted.container.textContent).not.toContain('not running any more');
     await mounted.unmount();
   });
 });

@@ -442,7 +442,6 @@ export function RepositoryPicker({
   const staleTicks = [...ticks.keys()]
     .filter(id => effectiveContext.here.has(id) || effectiveContext.onComputer?.has(id) === true)
     .join(',');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the key names the stale ids.
   useEffect(() => {
     if (staleTicks === '') return;
     const stale = new Set(staleTicks.split(',').map(Number));
@@ -486,6 +485,11 @@ export function RepositoryPicker({
   const failure =
     read.phase === 'failed' ? failureWords(read.cause, account.login, now(), reasonOf(read.cause)) : listProblem;
   const logins = [...new Set([...ticks.values()].map(id => rows.find(row => row.id === id)?.login ?? account.login))];
+  // The accounts with ticks, in the order they were ticked: the first one is the first group pressed.
+  const tickOrder = [...new Set(ticks.values())];
+  // A project without an account and ticks at two accounts: the first group's account is the one used later; say it before the press.
+  const laterFromFirst =
+    logins.length > 1 && Object.values(shown).every(one => one.answer.laterUses === undefined) ? logins[0] : undefined;
 
   const press = async (): Promise<void> => {
     setPressing(true);
@@ -507,16 +511,28 @@ export function RepositoryPicker({
     setGone(ticks.size - picked.length);
     setPressing(false);
     const drawn: PressGroup[] = [];
-    for (const one of questions) {
+    for (const one of [...questions].sort((x, y) => tickOrder.indexOf(x.owner) - tickOrder.indexOf(y.owner))) {
       const answer = shown[one.owner];
       if (one.ids.length > 0 && answer?.for === one.key)
         drawn.push({ accountId: one.owner, ids: one.ids, alsoTicked: one.also, placement: answer.answer });
     }
+    // A project without an account, with ticks at two accounts: the FIRST group's account is the one used later; the later groups'
+    // placements carry it, because the first press links it before they are pressed (the computer's own check then sees no change).
+    const firstLogin = rows.find(row => row.id === drawn[0]?.accountId)?.login;
+    const sent =
+      drawn.length > 1 && firstLogin !== undefined && drawn.every(group => group.placement.laterUses === undefined)
+        ? drawn.map((group, index) =>
+            index === 0 ? group : { ...group, placement: { ...group.placement, laterUses: firstLogin } },
+          )
+        : drawn;
     if (picked.length > 0) {
-      onAdd(picked, ask !== undefined && drawn.length > 0 ? drawn : undefined);
+      onAdd(picked, ask !== undefined && sent.length > 0 ? sent : undefined);
       // The computer took the press: a pressed id is no tick any more (the rows of the copy hold its fate, Try again lives there).
-      const sent = new Set(picked.map(one => one.repository.id));
-      setTicks(current => new Map([...current].filter(([id]) => !sent.has(id))));
+      const pressed = new Set(picked.map(one => one.repository.id));
+      const left = new Map([...ticks].filter(([id]) => !pressed.has(id)));
+      // Written now: the picker closes with the press, and its effect would not run any more.
+      writeMemory(memoryKey, left);
+      setTicks(left);
     }
   };
 
@@ -681,7 +697,9 @@ export function RepositoryPicker({
             : { kind: 'straight', path: answerNow.rows[0]?.path ?? answerNow.base },
           logins.length === 0 ? [account.login] : logins,
           keyThere || answerNow?.key.present === true,
-          answerNow?.laterUses !== undefined && answerNow.laterUses !== account.login ? answerNow.laterUses : undefined,
+          answerNow?.laterUses !== undefined && answerNow.laterUses !== account.login
+            ? answerNow.laterUses
+            : laterFromFirst,
         )}
       </p>
       <div>
