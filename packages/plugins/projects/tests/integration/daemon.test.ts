@@ -15,7 +15,7 @@ describe('projects daemon half', () => {
     expect(response.json()).toEqual([]);
   });
 
-  test('registering writes format 1 first, announces after the write, and lists the record', async () => {
+  test('registering writes format 2 first, announces after the write, and lists the record', async () => {
     const host = await start();
     const response = await host.request('POST', '/v1/projects', {
       body: { kind: 'existing-folder', path: '/work/alpha' },
@@ -27,7 +27,7 @@ describe('projects daemon half', () => {
     expect(record).toMatchObject({ name: 'alpha', path: '/work/alpha', source: 'existing-folder' });
     const stored = JSON.parse(host.state('projects').raw(PROJECTS_STATE) as string);
     expect(Object.keys(stored)[0]).toBe('format');
-    expect(stored).toMatchObject({ format: 1, projects: [record] });
+    expect(stored).toMatchObject({ format: 2, projects: [record] });
     expect(host.published.map(event => event.event)).toEqual(['projects.registered']);
     expect((await host.request('GET', '/v1/projects', { as: owner() })).json()).toEqual([record]);
   });

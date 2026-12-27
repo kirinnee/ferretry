@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 /** The most accounts one project links, and the most REPOSITORIES one scan answers (checkouts of one repository count once). */
 export const MAX_PROJECT_ACCOUNTS = 32;
-export const MAX_PROJECT_REPOS = 50;
+export const MAX_PROJECT_REPOS = 500;
 
 /** The code hosts a repository can be recognised on: the one list in `@ferretry/std`, shared with git-accounts (neither contract may import the other). */
 export type { GitProvider };
@@ -97,7 +97,7 @@ export const ProjectRepoSchema = z.strictObject({
 export type ProjectRepo = z.infer<typeof ProjectRepoSchema>;
 
 /** The most repositories from elsewhere one project keeps. */
-export const MAX_EXTRA_REPOS = 50;
+export const MAX_EXTRA_REPOS = 500;
 
 /**
  * One repository from elsewhere (owner Q1: "one home folder, plus adding repos from elsewhere"): a git repository that
@@ -179,12 +179,17 @@ const REPO_ADDRESS = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 /** One repository address (`owner/name`) in a project's merge order. */
 export const RepoAddressSchema = z.string().max(200).regex(REPO_ADDRESS, 'a repository as owner/name');
 
-/** The most addresses one project's merge order lists: every repository it can hold. */
-export const MAX_REPO_ORDER = MAX_PROJECT_REPOS + MAX_EXTRA_REPOS;
+/**
+ * The most addresses one project's merge order lists. NOT every repository the project can hold: an older build refuses a
+ * `config/projects/<id>.yaml` with more than 100 lines of order (and with it that project's other settings), and the update's look
+ * does not see config files. A repository the order does not name merges in the order it was found.
+ */
+export const MAX_REPO_ORDER = 100;
+export const REPO_ORDER_TOO_LONG = `A merge order lists at most ${String(MAX_REPO_ORDER)} repositories; the others merge in the order they were found.`;
 
 /** `PUT /v1/projects/:id/repo-order`: the whole list, first merges first. An empty list goes back to the order the repositories were found in. */
 export const SetRepoOrderRequestSchema = z.strictObject({
-  order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER),
+  order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER, REPO_ORDER_TOO_LONG),
 });
 export type SetRepoOrderRequest = z.infer<typeof SetRepoOrderRequestSchema>;
 

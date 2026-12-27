@@ -3701,7 +3701,7 @@ linked on this computer to a path that cannot exist, `/dev/null/start-this-ferre
 program or the network is asked. The person's own Git settings stay and count as before. The file is written at a start and when a project changes, so a
 repository linked later is closed too. More than about 200 linked repositories: no identity instead, and the ferret is told that `git push`, `pull`, `fetch` and
 `clone` over GitHub do not work there, a public repository included; a ferret that runs already keeps the list it had. A repository the scan of its
-project never listed (it stops at 50 repositories, at its folder limit and at its time) is not known, so it is not closed.
+project never listed (it stops at 500 repositories, at its folder limit and at its time) is not known, so it is not closed.
 **The file gone or broken while a ferret runs:** nothing opens. The start itself forbids Git ssh and https, and only the file allows them again
 (as the person has them), so without it every push and fetch ends with `transport 'ssh' not allowed`; a broken file ends every Git command with
 `bad config line`. The ferret is told what that means. The next start, or the next change of a project, writes the file again.

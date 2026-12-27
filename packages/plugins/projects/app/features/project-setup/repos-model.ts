@@ -54,7 +54,7 @@ export const truncationNote = (by: RepoTruncation | undefined): string | undefin
     : by === 'time'
       ? 'Stopped early because the scan ran out of time. Repos in folders not reached may be missing.'
       : by === 'repos'
-        ? `Showing the first ${MAX_PROJECT_REPOS} repos. There may be more.`
+        ? `Showing the first ${MAX_PROJECT_REPOS.toLocaleString('en-US')} repos. There may be more.`
         : by === 'refused'
           ? 'Some folders could not be read, so repos in them may be missing.'
           : undefined;
