@@ -4074,7 +4074,7 @@ the pane. It prints the variable's NAME and never a value.
   a token from somewhere Ferretry does not set (`GH_TOKEN` exported by a login or a shell rc). Ferretry cannot stop a
   process of the same user from reading the user's own files; `fy gh-doctor` says when it happens.
 - **Files.** `fy gh` sends the argument list and the folder only. The text of a `--body-file` is read by `fy gh` itself, from the checkout the
-  ferret stands in or the temp folder (links followed) or standard input, and sent as an argument: a guard against a slip, not a wall. Every
+  ferret stands in (never a whole home folder) or the temp folder (links followed) or standard input, and sent as an argument: a guard against a slip, not a wall. Every
   other flag that reads a local file is refused.
 - **The client must be discoverable in a trusted install.** Discovery runs no client and excludes
   state-home folders. The installed client is pinned to its real path and rechecked before exec. A missing or

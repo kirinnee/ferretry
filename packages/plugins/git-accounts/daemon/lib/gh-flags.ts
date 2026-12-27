@@ -46,6 +46,12 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'run cancel': flags('--force'),
 };
 
+/** The flags whose value is a person's own words. */
+const TEXTS: ReadonlySet<string> = new Set(['--body', '-b', '--title', '--comment', '-c', '--description', '-d']);
+/** Whether the value of `flag` is a text in this command (`--comment` is one for `pr close` and a plain switch for `pr review`). */
+export const takesText = (argv: readonly string[], flag: string): boolean =>
+  TEXTS.has(flag) && commandFlags(`${argv[0]} ${argv[1]}`)?.value.has(flag) === true;
+
 export const commandFlags = (command: string): Flags | undefined => COMMAND_FLAGS[command];
 
 /** What stands in a command beside its flags and their values (`gh pr ready 12 --undo` is `12`); `undefined` with a flag nobody listed. */
