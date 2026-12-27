@@ -115,6 +115,16 @@ export interface SignInEndDetail {
   readonly pressed?: string | true;
 }
 
+/** The number a site shows for an approval on the phone: digits only, so no sentence of a page can reach the card with it. */
+export const SignInPhoneNumberSchema = z.string().regex(/^[0-9]{1,3}$/u, 'one to three digits');
+
+/** A step only a person can do, and for a phone approval the number to pick there, when the page shows one. */
+export interface SignInPersonStep {
+  readonly kind: 'phone' | 'person';
+  readonly origin: string;
+  readonly number?: string;
+}
+
 /** One sign-in under way, as Browsers drives it. No member answers a value, and none says what the owner typed. */
 export interface SignInRun {
   /** The ONE request the owner answers and the ferret waits on, from the first step to the end. */
@@ -126,7 +136,7 @@ export interface SignInRun {
    */
   step(at: SignInPageStep): Promise<'typed' | 'over'>;
   /** The tab is at something only a person can do. Nothing is typed; the card says it. */
-  person(at: { readonly kind: 'phone' | 'person'; readonly origin: string }): Promise<'noted' | 'over'>;
+  person(at: SignInPersonStep): Promise<'noted' | 'over'>;
   /**
    * The tab needs a look or a press the ferret can do ("Continue with ...", an error, a page the reader cannot tell): it is
    * given back to the ferret, but only once no typed secret stands in it. `closed`: one may still stand there, so it was not
@@ -157,9 +167,16 @@ export const SignInCardStepSchema = z.strictObject({
   problem: z.enum(['refused', 'too_old']).optional(),
 });
 
-/** The question at the end. It names the exact address and the username, and it closes by itself at `until`. */
+/**
+ * The question at the end. It names every address a kept value would go to, and the username, and it closes by itself at
+ * `until`. The two addresses can differ: a site may ask for the username on one and for the password on another.
+ */
 export const SignInSaveOfferSchema = z.strictObject({
-  origin: SignInOriginSchema,
+  uses: z
+    .array(z.strictObject({ role: z.enum(['username', 'password']), origin: SignInOriginSchema }))
+    .min(1)
+    .max(2)
+    .refine(uses => new Set(uses.map(use => use.role)).size === uses.length, 'each value goes to one address'),
   /** The name the account would get, which the owner can change. */
   name: z.string().trim().min(1).max(120),
   username: z.string().min(1).max(320).optional(),
@@ -187,6 +204,8 @@ export const SignInCardSchema = z.strictObject({
   steps: z.array(SignInCardStepSchema).max(SIGN_IN_WAY_MAX_STEPS),
   /** The site left the way that was kept: it is asked step by step from there. */
   changed: z.literal(true).optional(),
+  /** Phase `person` with a phone approval: the number to pick on the phone. */
+  number: SignInPhoneNumberSchema.optional(),
   save: SignInSaveOfferSchema.optional(),
 });
 export type SignInCard = z.infer<typeof SignInCardSchema>;

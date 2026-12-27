@@ -80,10 +80,32 @@ describe('what crosses the seam', () => {
   });
 
   test('the words of a pressed button are one short line, or just that one was pressed', () => {
-    const offer = { origin: START, name: 'Example', askCodeFrom: false, until: '2026-12-27T08:00:00.000Z' };
+    const offer = {
+      uses: [{ role: 'password', origin: START }],
+      name: 'Example',
+      askCodeFrom: false,
+      until: '2026-12-27T08:00:00.000Z',
+    };
     const ok = (pressed: unknown): boolean => SignInSaveOfferSchema.safeParse({ ...offer, pressed }).success;
     expect([ok(true), ok('Not now'), ok('x'.repeat(40))]).toEqual([true, true, true]);
     expect([ok('x'.repeat(41)), ok('Not\nnow'), ok('Not\u202enow'), ok('')]).toEqual([false, false, false, false]);
+  });
+
+  test('the question names one address for each kept value, and they may differ', () => {
+    const offer = (uses: unknown) =>
+      SignInSaveOfferSchema.safeParse({ uses, name: 'Example', askCodeFrom: false, until: '2026-12-27T08:00:00.000Z' });
+    const username = { role: 'username', origin: START };
+    expect(offer([username, { role: 'password', origin: 'https://id.example.net' }]).success).toBe(true);
+    expect(offer([]).success).toBe(false);
+    expect(offer([username, { role: 'username', origin: 'https://id.example.net' }]).success).toBe(false);
+    expect(offer([{ role: 'code', origin: START }]).success).toBe(false);
+  });
+
+  test('the number for the phone is digits only', () => {
+    const card = { start: START, mode: 'steps', phase: 'person', steps: [] };
+    expect(SignInCardSchema.safeParse({ ...card, number: '42' }).success).toBe(true);
+    expect(SignInCardSchema.safeParse({ ...card, number: 'call 0800' }).success).toBe(false);
+    expect(SignInCardSchema.safeParse({ ...card, number: '1234' }).success).toBe(false);
   });
 
   test('a card can not carry a typed value beside a step', () => {
