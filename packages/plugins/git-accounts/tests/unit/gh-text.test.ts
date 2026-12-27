@@ -22,6 +22,15 @@ const ports = {
 };
 const read = async (...argv: string[]) => await withFileTexts(argv, '/w', ports);
 
+test('with no home folder known only standard input is read', async () => {
+  const blind = { ...ports, ownFile: undefined };
+  expect(await withFileTexts(['pr', 'create', '--body-file', 'a.md'], '/w', blind)).toEqual({
+    refused:
+      '--body-file: HOME is not set here, so fy cannot tell this repository from a home folder. Set HOME, or use -.',
+  });
+  expect(await withFileTexts(['pr', 'create', '-F', '-'], '/w', blind)).toEqual({ argv: ['pr', 'create', '--body=typed'] });
+});
+
 describe('a text from a file', () => {
   test('takes the place of its name, for the commands that have a text', async () => {
     const body = ['pr', 'create', '--body=Apples', '--title', 't'];

@@ -21,16 +21,21 @@ afterEach(async () => {
 });
 
 test('on a real disk: the checkout’s own file and a draft, but no link in it that leads to a key', async () => {
-  const own = async (path: string, cwd = 'app', home = 'home') =>
+  const own = async (path: string, cwd = 'app', home = 'home', temp = 'temp') =>
     (await ownFile(join(root, path), join(root, cwd), {
       exists: async at => existsSync(at),
       isRegularFile,
       isLink,
       liesIn,
       home: join(root, home),
-      temp: join(root, 'temp'),
+      temp: join(root, temp),
     })) !== undefined;
   for (const path of ['app/docs/notes.md', 'temp/draft.md']) expect(await own(path), path).toBe(true);
+  // A temp folder behind a link, as on a Mac: the folder may be one, what lies inside may not.
+  await symlink(join(root, 'temp'), join(root, 'linked-temp'));
+  await symlink(join(root, 'home/key'), join(root, 'temp/innocent.md'));
+  expect(await own('linked-temp/draft.md', 'app', 'home', 'linked-temp')).toBe(true);
+  expect(await own('linked-temp/innocent.md', 'app', 'home', 'linked-temp')).toBe(false);
   // The checkout itself reached through a link, as a shell writes its folder.
   expect(await own('way-in/docs/notes.md', 'way-in')).toBe(true);
   for (const path of ['home/key', 'app/innocent.md', 'app/linked/key', 'app/docs', 'app/none.md'])

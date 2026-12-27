@@ -162,16 +162,19 @@ export function ghVerbs(
         io.err("Ferretry's gh could not tell which folder you are in, so it cannot choose an account.\n");
         return FAILED;
       }
+      const shell = context.readEnvironment?.(['HOME', 'TMPDIR']) ?? {};
+      const home = nonEmpty(shell['HOME']);
       const texts = await withFileTexts(typedArgv, cwd, {
-        ownFile: async path => {
-          const { HOME: home, TMPDIR: temp } = context.readEnvironment?.(['HOME', 'TMPDIR']) ?? {};
-          return await ownFile(path, cwd, {
-            ...ports,
-            exists: async at => (await context.exists?.(at)) ?? false,
-            home: nonEmpty(home),
-            temp: nonEmpty(temp),
-          });
-        },
+        ownFile:
+          home === undefined
+            ? undefined
+            : async path =>
+                await ownFile(path, cwd, {
+                  ...ports,
+                  exists: async at => (await context.exists?.(at)) ?? false,
+                  home,
+                  temp: nonEmpty(shell['TMPDIR']),
+                }),
         readText: async (path, limit) => {
           if (context.readText === undefined) throw new Error('no reader');
           return await context.readText(path, limit);

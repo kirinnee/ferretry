@@ -37,8 +37,12 @@ test('nothing elsewhere, no folder, and no way out by ".." or a name that only b
     expect(await ownFile(path, '/work/app', disk()), path).toBeUndefined();
   // What is read is the path that was judged, not the one that was typed.
   expect(await ownFile('/work/app/linked/../a.md', '/work/app', disk({}, ['/work/app/linked']))).toBe('/work/app/a.md');
-  // A temp folder set to the whole disk opens nothing.
-  expect(await ownFile('/etc/a.md', '/work/app', disk({ temp: '/' }))).toBeUndefined();
+  // A temp folder that is the whole disk, the home folder or one that holds it opens nothing, /tmp included.
+  for (const [temp, file] of [['/', '/etc/a.md'], ['/home', '/home/a.md'], ['/home/ferret', '/home/ferret/a.md']] as const)
+    expect(await ownFile(file, '/work/app', disk({ temp })), temp).toBeUndefined();
+  expect(await ownFile('/tmp/a.md', '/work/app', disk({ home: '/tmp/ferret' }))).toBeUndefined();
+  // One below the home is a temp folder as any.
+  expect(await ownFile('/home/ferret/t/a.md', '/work/app', disk({ temp: '/home/ferret/t' }))).toBe('/home/ferret/t/a.md');
 });
 
 test('a link below the folder, the file itself or a folder on the way, is not followed; the folder may be one', async () => {
@@ -49,17 +53,17 @@ test('a link below the folder, the file itself or a folder on the way, is not fo
   );
 });
 
-test('a checkout that is the home folder, or holds it, is none; nor is any when the home is not known', async () => {
-  const at = async (home: string | undefined, git: string) =>
+test('a checkout that is the home folder, or holds it, is none; a draft is still one', async () => {
+  const at = async (home: string, git: string) =>
     await ownFile('/work/app/a.md', '/work/app', disk({ home }, [], [git]));
   for (const [home, git] of [
     ['/work/app/', '/work/app'],
     ['/work/app/me', '/work/app'],
     ['/work/app/me', '/'],
-    [undefined, '/work/app'],
   ] as const)
     expect(await at(home, git), `${home} ${git}`).toBeUndefined();
   expect(await at('/work/app-two', '/work/app')).toBe('/work/app/a.md');
+  expect(await ownFile('/tmp/a.md', '/work/app', disk({}, [], ['/']))).toBe('/tmp/a.md');
   // The same folder under another name: only the disk knows.
   const asked: string[][] = [];
   const liesIn = async (...folders: string[]) => asked.push(folders) > 0;
