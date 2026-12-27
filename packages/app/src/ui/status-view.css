@@ -222,8 +222,6 @@
 }
 .fy-status__win .fy-status__when {
   grid-column: 2 / -1;
-  /* "fresh again Sat Jan 2 9:00 PM" never breaks before "PM" at a phone width. */
-  white-space: nowrap;
   color: var(--muted);
   font-size: max(12px, var(--text-xs));
 }

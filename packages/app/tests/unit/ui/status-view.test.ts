@@ -21,9 +21,9 @@ describe('status-view.css: a narrow card', () => {
     expect(narrow).toContain('.fy-status__plan-none');
     expect(narrow).not.toContain('@media');
   });
-  it('keeps the time of a window together', () => {
+  it('lets the words of a window time break (the time itself is kept together by a non-breaking space in the words)', () => {
     const when = css.match(/\.fy-status__win \.fy-status__when \{([\s\S]*?)\}/u)?.[1] ?? '';
-    expect(when).toContain('white-space: nowrap');
+    expect(when).not.toContain('nowrap');
   });
 });
 
