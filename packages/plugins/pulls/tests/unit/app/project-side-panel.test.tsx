@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, mount, RouterProvider, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { ReactElement, ReactNode } from 'react';
-import { createPanel } from '../../../app/features/project-side/screen.tsx';
+import { createPanel, PROJECT_NOT_READ } from '../../../app/features/project-side/screen.tsx';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 
@@ -30,10 +30,17 @@ const watch = overview(
     ],
   }),
 );
+const refusal = Symbol('the read fails');
 const clientOf = (own: unknown, project: unknown): PullsClient => ({
   call: (async (route: string) => {
-    if (route === 'GET /v1/pulls/for-ferret/:ferret') return own;
-    if (route === 'GET /v1/pulls/for-ferret/:ferret/project') return project;
+    if (route === 'GET /v1/pulls/for-ferret/:ferret') {
+      if (own === refusal) throw new Error('down');
+      return own;
+    }
+    if (route === 'GET /v1/pulls/for-ferret/:ferret/project') {
+      if (project === refusal) throw new Error('down');
+      return project;
+    }
     if (route === 'GET /v1/pulls/watch') return watch;
     if (route === 'GET /v1/projects') return [];
     throw new Error(`unexpected ${route}`);
@@ -92,5 +99,22 @@ describe('the project panel beside a chat', () => {
     );
     expect(mounted.container.textContent).not.toContain('does not know which repository');
     await mounted.unmount();
+  });
+
+  it('a failed project read says so: the first answer’s sentence, or its own words, never "reading" for good', async () => {
+    const first = await mount(panel(clientOf(NO_REPO, refusal)));
+    await settleUntil(
+      () => (first.container.textContent ?? '').includes('does not know which repository'),
+      'the first answer’s sentence',
+      interact,
+    );
+    expect(first.container.textContent).not.toContain('Reading this ferret');
+    await first.unmount();
+
+    const none = await mount(panel(clientOf(refusal, refusal)));
+    await settleUntil(() => (none.container.textContent ?? '').includes(PROJECT_NOT_READ), 'the own words', interact);
+    expect(PROJECT_NOT_READ).toBe('Could not read this ferret’s project. It is tried again.');
+    expect(none.container.textContent).not.toContain('Reading this ferret');
+    await none.unmount();
   });
 });

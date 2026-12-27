@@ -7,13 +7,17 @@ import { useRead } from '@ferretry/app';
 import type { FerretProject } from '../../../contract/index.ts';
 import { type PullsClient, pullsApi } from '../../lib/client.ts';
 
-export function useFerretProject(client: PullsClient, ferret: string | undefined): FerretProject | undefined {
+/** The answer, and why the newest read failed (`undefined` while it did not): a failed read must be said, not read as "still reading". */
+export function useFerretProject(
+  client: PullsClient,
+  ferret: string | undefined,
+): { readonly project: FerretProject | undefined; readonly failed: boolean } {
   const api = pullsApi(client);
-  const { value } = useRead(
+  const { value, error } = useRead(
     async call =>
       ferret === undefined ? undefined : await api.projectForFerret({ params: { ferret }, quiet: true, ...call }),
     [api, ferret],
     { every: 45_000, onReturn: true },
   );
-  return value;
+  return { project: value, failed: error !== undefined };
 }
