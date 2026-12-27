@@ -582,12 +582,12 @@ describe('the Requests modal', () => {
         expect(shown()).toBe('a');
         expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
         // The answer comes: the card says what happened, and still no other card is drawn.
-        await interact(() => must(document.body.querySelector('[data-fake-done]'), 'the answer').click());
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-fake-done]'), 'the answer').click());
         await settle();
         expect(shown()).toBe('a');
         expect(document.body.querySelector('[data-fake-card="b"]')).toBeNull();
         // The person's own press opens the other one.
-        await interact(() => must(document.body.querySelector('[data-requests-next]'), 'Next').click());
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-requests-next]'), 'Next').click());
         await settle();
         expect(shown()).toBe('b');
       } finally {
@@ -644,7 +644,7 @@ describe('the Requests modal', () => {
         await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
         await settle();
         expect(shown()).toBe('a');
-        await interact(() => must(document.body.querySelector('[data-fake-done]'), 'Send').click());
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-fake-done]'), 'Send').click());
         await settle();
         await interact(() => world.raise(card('b')));
         await settle();
@@ -652,7 +652,7 @@ describe('the Requests modal', () => {
         // The window says what happened to the first and shows nothing of the second.
         expect(shown()).toBe('a');
         // The person's own press (Next) opens the second.
-        await interact(() => must(document.body.querySelector('[data-requests-next]'), 'Next').click());
+        await interact(() => must(document.body.querySelector<HTMLElement>('[data-requests-next]'), 'Next').click());
         await settle();
         expect(shown()).toBe('b');
       } finally {
