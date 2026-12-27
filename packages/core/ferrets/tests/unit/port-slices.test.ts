@@ -187,6 +187,8 @@ const composedIsTheBaseInterface: Equal<
     | 'endedBetweenTurns'
     | 'lastResumedAt'
     | 'boundConversation'
+    | 'waited'
+    | 'claimTurnQuestion'
   >
 > = true;
 
