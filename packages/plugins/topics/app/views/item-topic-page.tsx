@@ -36,7 +36,7 @@ export function createItemTopicPage(client: PluginClient) {
             <TopicMark /> Open topic
           </Button>
         )}
-        <TopicTabBody docKey={props.docKey} tab={props.tab} tabs={props.tabs} />
+        <TopicTabBody daemon={daemon} docKey={props.docKey} lead={lead} tab={props.tab} tabs={props.tabs} />
       </div>
     );
   };

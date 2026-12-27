@@ -60,10 +60,13 @@ conversation:*/question.json	json	1	0	4faf61a5dd3b6380a456672e65a16baa2a5a3bd665
 conversation:*/queue.jsonl	jsonl	1	0	f90364ece0cf6095a0a5e743ab148cf6c240c839839486bee5a38a78e2e07899	initial
 conversation:*/sends.jsonl	jsonl	1	0	1cd9ad6d23088430c7bed2a40967be90e06dc6971dd008c2bcb95bca8a773e73	initial
 conversation:answer-cursor.json	json	1	0	daaa2d040b1ccdd4064f458a007a8aed5e1453b51b90dda77b5f0a4e81bce561	initial
+conversation:attachments/*.large.json	json	1	0	bc3cc7b5e459ea0b34aae9751b37d034ebec1ca99a8571c1b6c128795d4ae5a5	initial
+conversation:attachments/*.upload.json	json	1	0	bb4e32321571408c65156194f97a1b3e0edd123a83c73ca5f6bed5f7f6cc3a14	initial
 conversation:finder.json	json	1	0	16edf5a54481d08f773f21dc91dd708fade568c6083818b2d1e27618af0434f5	initial
 conversation:links.json	json	1	0	f6ac3ed175831d7bba5316a6724ce2606579dbb7800888ac7216eaf6ddfc8f0b	initial
 conversation:queue-carry/*.json	json	1	0	f02e914dcafa15619eddee4b087155f65c9373c92909be0dc8eb5006c00c502f	initial
 conversation:queue-shards/*.json	json	1	0	d4ee303ec5026eda3cfd6b240104c4b74e11a2051cf74c10402671b248dcca64	initial
+conversation:relay-day.json	json	1	0	4697f8ab3ba6fa9c0b3ac0bd9809f1b1d93294ebf3e400a7bfabbbff29332597	initial
 conversation:renders/*.json	json	1	0	1728f57b78f4cc8eccb6f1828602c48a2aaf3b1309430aea6ce0fe4fb0197cb8	initial
 copilot:bindings/*.json	json	1	0	e62fc5580e4a9fdd68df8c2aa8daeb86424b10477821ecaf1e77e3ee0f47580f	initial
 create:avatar-jobs.jsonl	jsonl	1	0	422a593aea0b00503e24a863eb7e63b63456057de49abdc1c0c7f790448aafa0	initial

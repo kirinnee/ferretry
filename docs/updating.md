@@ -114,12 +114,25 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 
 An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` in place of `curl` and its options.
 
-- **After v5.0.0 exists** a preview machine reports 5.0.0 as well, and is offered 5.0.1: it moves to the release by running the release's install line once (the installer with `VERSION=v<version>`, as on the get-started page), because the preview is unsigned and not on any package manager.
+- **After v5.0.0 exists** it takes the release by the same press ([From the preview to the release](#from-the-preview-to-the-release)).
 - **It takes the newest one by `fy update`, or by one press in the app** ([below](#one-press-on-the-preview)). The updater of releases is no part of
   that: a preview has no signature for it to check, and the binaries report `5.0.0`, so it reads the stable list of its own major and finds nothing.
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
+
+### From the preview to the release
+
+Nobody installs anew. When a stable 5.x release is public and its app is live, the release's own files take the place of the test build on the page
+`v5-preview` (`preview.sh release`), and `preview.txt` says `release=v5.0.0`. To a computer that follows the preview it is simply a newer build: the
+button and `fy update` take it, with the copy and the way back of every update.
+
+- **From then on it follows the releases.** The programs it took are the release's own and do not call themselves a preview, so the updater of releases,
+  with its signature, does every later update.
+- **What it trusts for this one step** is what it trusted for every preview: GitHub over TLS and the checksums, no signature.
+- **A computer that was off for longer** finds the newest 5.x release there: each one replaces the files again.
+- **A Nix profile entry on `rebuild/preview`** moves when that branch does; a person of the project pushes it to the release's commit
+  ([the release's steps](standards/semantic-release/index.md#from-v500-on-the-test-app-gets-no-updates-of-its-own)). Such an entry goes on following the branch.
 
 ### One press on the preview
 
@@ -133,7 +146,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   ([The standalone binary](#the-standalone-binary)).
 - **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
-  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Ferretry runs when it ends, also when it was off before. Never
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder (large files and unfinished uploads stay out of it, see [Going back](#going-back-to-an-older-build)), the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
@@ -148,7 +161,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/36bcc08cf45615ae3b056cfa767c91f8d7e16004/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
 ```
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
@@ -229,7 +242,7 @@ Without a copy there is no safe way back. Keep your folder as it is and install 
 **Installed by Nix.** To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3/scripts/release/nix-update.sh) update v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh) update v5
 ```
 
 It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.
@@ -239,10 +252,12 @@ Ferretry is away while the copy is made: some seconds with a small folder, 1 to 
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3/scripts/release/nix-update.sh) back v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh) back v5
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
+
+**Large files stay out of the copy.** A file you sent to a ferret that is bigger than 32 MiB, and an upload that is not finished, are not copied: the copy would take as long as the file is big, and ask for twice its room. They stay in your Ferretry folder, and the update says how many there are before it copies. When you go back, they move over to the older data by a rename (no second copy, no second name), before anything starts: from every folder called …-newer-… of this folder, the newest first. A ferret that was made after the copy keeps its files in the …-newer-… folder, and a name that is there already stays as it is. If one move fails, going back goes on, and the last line names the folder and how many files still lie there. If you make a …-newer-… folder your home again by hand, move the large files over the same way: `mv -T <that folder>/state/ferrets/sessions/<ferret>/attachments/large/<id> <your folder>/state/ferrets/sessions/<ferret>/attachments/large/<id>`, for each id, with Ferretry off. A copy made by an older line holds them still, and goes back as it was.
 
 The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.
 
@@ -264,14 +279,15 @@ Linux only. On a Mac the script refuses.
 **Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/36bcc08cf45615ae3b056cfa767c91f8d7e16004/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
 ```
 
 It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
 ends the running ferrets, keeps what you did since the copy in a folder called …-newer-…, and deletes nothing.
 
 - Only the version of the last update is kept, so it goes one update back, no further.
-- The update that brings a build of Dec 27, 2026 or later is still made by the older `fy`, which throws the version from before away. The update after that one keeps it, and so does [the one line](#a-computer-that-is-too-old-for-the-press) when that update is made with it.
+- An older `fy` throws the version from before away when its update ended well. The installer of a build from the evening of Dec 26, 2026 on keeps it all the same
+  (`<copy>.programs.kept`), and the line above finds it. An update to an earlier build with an older `fy` kept none: the line then says so and changes nothing.
 - The new version must still answer `fy --version` and `fy daemon stop`. When it does not, restart the computer, which ends the ferrets, and put both back by
   hand, with the date of your copy in place of `<date>`:
 
@@ -884,17 +900,17 @@ explicit yes, and never on a timer.**
   `classifyHarnessInstall` (`packages/protocol/src/lib/harness-update.ts`) adds only what a harness has
   and the daemon does not.
 
-| method             | recognised by (on the resolved path unless said)                                      | update                                                                               | rollback                         |
-| ------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------- |
-| Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                | none (declared GAP)              |
-| nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element | `nix profile rollback`           |
-| nix shell          | the launched path is itself a store path                                              | **manual**: `nix profile install nixpkgs#<attr>`                                     | —                                |
-| Nix module         | home-manager / nix-darwin / NixOS, told apart exactly as for the daemon               | **manual**: `nix flake update nixpkgs`, then the ONE switch command                  | —                                |
-| npm global         | `…/lib/node_modules/<package>/` — the prefix is reported, and nvm/fnm/asdf/mise named | **self**: `<prefix>/bin/npm install -g --prefix <prefix> <pkg>@<v>`                  | the same install of the previous |
-| pnpm / Bun / Volta | `pnpm/global`, `.bun/install/global`, or a launched path under `.volta`               | **self**: `pnpm add -g`, `bun add -g`, `volta install` `<pkg>@<v>`                   | the same install of the previous |
-| Homebrew formula   | `…/Cellar/<formula>/`                                                                 | **self**: `brew update`, `brew upgrade <formula>`                                    | none                             |
-| Claude installer   | `~/.local/share/claude/…` (Claude Code only)                                          | **self**: `claude update`, or `claude install <v>` for a chosen one                  | `claude install <previous>`      |
-| standalone         | anything else                                                                         | **manual**: Claude's `install.sh`, or Codex's release / npm                          | —                                |
+| method             | recognised by (on the resolved path unless said)                                      | update                                                                                                | rollback                         |
+| ------------------ | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                                 | none (declared GAP)              |
+| nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element                  | `nix profile rollback`           |
+| nix shell          | the launched path is itself a store path                                              | **manual**: `nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#<attr>"` | —                                |
+| Nix module         | home-manager / nix-darwin / NixOS, told apart exactly as for the daemon               | **manual**: `nix flake update nixpkgs`, then the ONE switch command                                   | —                                |
+| npm global         | `…/lib/node_modules/<package>/` — the prefix is reported, and nvm/fnm/asdf/mise named | **self**: `<prefix>/bin/npm install -g --prefix <prefix> <pkg>@<v>`                                   | the same install of the previous |
+| pnpm / Bun / Volta | `pnpm/global`, `.bun/install/global`, or a launched path under `.volta`               | **self**: `pnpm add -g`, `bun add -g`, `volta install` `<pkg>@<v>`                                    | the same install of the previous |
+| Homebrew formula   | `…/Cellar/<formula>/`                                                                 | **self**: `brew update`, `brew upgrade <formula>`                                                     | none                             |
+| Claude installer   | `~/.local/share/claude/…` (Claude Code only)                                          | **self**: `claude update`, or `claude install <v>` for a chosen one                                   | `claude install <previous>`      |
+| standalone         | anything else                                                                         | **manual**: Claude's `install.sh`, or Codex's release / npm                                           | —                                |
 
 **A store path is asked before the npm layout**, because nixpkgs' `claude-code` is itself a
 `lib/node_modules/@anthropic-ai/claude-code` inside the store. A module install reports the flake

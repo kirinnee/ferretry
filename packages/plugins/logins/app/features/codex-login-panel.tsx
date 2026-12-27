@@ -31,13 +31,13 @@
  */
 
 import type { CodexLoginFlow, HarnessLoginLastCode } from '../../contract/index.ts';
-import { CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { FormEvent, ReactNode } from 'react';
-import { cn } from '../ui.ts';
-import { ActionRow, Button, SecretInput, useSecretField } from '../ui.ts';
+import { Check, CheckCircle2, Copy, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { cn, SignInCode } from '../ui.ts';
+import { ActionRow, Button } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '../ui.ts';
 import { SignInDemo } from './sign-in-demo.tsx';
-import { ResumedNote, SignInAnswers, SignInLink, StartOverButton } from './sign-in-restart.tsx';
+import { type LinkLife, LinkLine, NO_LIFE, ResumedNote, WayOut } from './sign-in-restart.tsx';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 
 export interface CodexLoginPanelProps {
@@ -65,7 +65,13 @@ export interface CodexLoginPanelProps {
   /** Start a fresh sign-in with a device code, after a link failed: the way back from the link-first default. */
   readonly onStartDeviceCode: () => void;
   /** Hand the address the browser ended on to Codex on the machine. Write-only. */
-  readonly onSubmitAddress: (address: string) => void;
+  readonly onSubmitAddress: (address: string) => Promise<unknown>;
+  /** What the shared line needs to open, copy and renew the link. */
+  readonly life?: LinkLife;
+  /** In the setup: Back is the way out, so there is no Cancel. */
+  readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
   /** This sign-in used the link (so an ending speaks about the link, never about a code). */
   readonly linked: boolean;
   readonly copy?: ClipboardWriter;
@@ -111,6 +117,35 @@ const codexEnding = (
   return null;
 };
 
+/** The device code's own button, with its word: [Copy code] (a tick and "Copied" after the press). */
+function CopyCode({ code, write }: { readonly code: string; readonly write: ClipboardWriter }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle');
+  return (
+    <>
+      <Button
+        type="button"
+        variant="secondary"
+        icon={state === 'copied' ? <Check size={16} /> : <Copy size={16} />}
+        aria-label="Copy the Codex device code"
+        data-onboarding-copy="Copy the Codex device code"
+        onClick={() =>
+          void write(code).then(
+            () => setState('copied'),
+            () => setState('refused'),
+          )
+        }
+      >
+        {state === 'copied' ? 'Copied' : 'Copy code'}
+      </Button>
+      {state === 'refused' ? (
+        <span className="text-meta leading-base text-warn" role="status" data-codex-login-copy-refused="">
+          Copy was blocked, select the text instead.
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export function CodexLoginPanel({
   accountLabel,
   loginId,
@@ -130,21 +165,11 @@ export function CodexLoginPanel({
   copy = browserClipboardWriter(),
   wording,
   compact = false,
+  life = NO_LIFE,
+  setup = false,
+  extra,
   className,
 }: CodexLoginPanelProps) {
-  /** The pasted address lives only in the field's own value: read on submit, never held in state or markup. */
-  const address = useSecretField(typed => typed.trim().length);
-
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    if (!address.filled || busy) return;
-    // Cleared before the request settles: the address carries an authorization code, which must not sit
-    // in the rendered tree, a retry affordance, or a screenshot.
-    const submitted = address.read();
-    address.clear();
-    onSubmitAddress(submitted);
-  };
-
   const ending = flow?.state === 'failed' ? codexEnding(flow.lastCode, linked) : null;
   const state = flow?.state ?? 'idle';
   return (
@@ -188,31 +213,111 @@ export function CodexLoginPanel({
 
         <ResumedNote flow={flow} />
 
-        {state === 'idle' || state === 'starting' ? (
+        {state === 'idle' ? (
           <div className="space-y-3">
             <p className="m-0 text-ui leading-base text-muted">
               {linked
                 ? 'Open the link, sign in, then paste back the address the browser ends on.'
                 : 'Open the link and type the code at the provider’s page. Nothing comes back here.'}
             </p>
-            {/* The shared answer row: the sign-in is the way on (full width on a phone), Start over the quiet way out. */}
             <ActionRow
-              secondary={state === 'starting' ? <StartOverButton onStartOver={onStartOver} busy={busy} /> : undefined}
               primary={
-                <Button type="button" variant="primary" onClick={onStart} disabled={busy || state === 'starting'}>
+                <Button type="button" variant="primary" onClick={onStart} disabled={busy}>
                   <Link2 size={16} aria-hidden="true" />
-                  {state === 'starting' ? 'Starting sign-in…' : 'Sign in to Codex'}
+                  Sign in to Codex
                 </Button>
               }
             />
           </div>
         ) : null}
 
-        {flow?.state === 'awaiting-approval' ? (
+        {state === 'starting' ? (
+          <div className="space-y-3">
+            <LinkLine tool="ChatGPT" words="1 · Open this link anywhere" url={undefined} life={life} copy={copy} />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
+          </div>
+        ) : null}
+
+        {setup && flow?.state === 'awaiting-approval' ? (
+          <div className="space-y-2" data-codex-login-device="">
+            <LinkLine
+              tool="ChatGPT"
+              words="1 · Open this link anywhere."
+              url={flow.verificationUrl}
+              life={life}
+              copy={copy}
+            />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-codex-login-code-line="">
+              <span className="text-ui leading-base text-fg">2 · Type this code there:</span>
+              <code
+                data-codex-login-user-code=""
+                className="min-w-0 rounded-control border border-border bg-surface px-3 py-1 font-mono text-title tracking-widest text-fg"
+              >
+                {flow.userCode}
+              </code>
+              <CopyCode key={flow.userCode} code={flow.userCode} write={copy} />
+            </div>
+            <p className="m-0 text-meta leading-base text-muted" role="status">
+              Only if you started this sign-in yourself. Waiting for ChatGPT…
+            </p>
+            <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+              <details className="text-meta leading-base text-muted" data-sign-in-why="">
+                <summary className="cursor-pointer">Why</summary>
+                <p className="m-0 mt-1">
+                  ChatGPT finishes on its own, so there is nothing to paste back. If a website or another person gave
+                  you a code, stop.
+                </p>
+                <p className="m-0 mt-1" data-codex-login-use-link="">
+                  Device code didn’t work?{' '}
+                  <button type="button" className="fy-inline-action" onClick={onUseLink} disabled={busy}>
+                    Sign in with a link instead
+                  </button>
+                </p>
+              </details>
+              <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
+            </div>
+          </div>
+        ) : null}
+
+        {setup && flow?.state === 'awaiting-callback' ? (
+          <div className="space-y-3" data-codex-login-callback="">
+            {flow.deviceCode === 'unavailable' ? (
+              <p data-codex-login-device-unavailable="" className="m-0 text-ui leading-base text-muted">
+                This account doesn’t allow device codes, so ChatGPT will sign in with a link instead.
+              </p>
+            ) : null}
+            <LinkLine
+              tool="ChatGPT"
+              words="1 · Open ChatGPT and sign in."
+              url={flow.verificationUrl}
+              life={life}
+              copy={copy}
+            />
+            <SignInCode
+              key={flow.flowId}
+              id={`codex-login-address-${loginId}`}
+              label="2 · The page it ends on does not load. Copy its address and paste it here."
+              placeholder="http://localhost:1455/auth/callback?code=…"
+              kind="address"
+              link={flow.verificationUrl}
+              send={onSubmitAddress}
+              disabled={busy}
+              problem={refusal ?? undefined}
+            />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
+          </div>
+        ) : null}
+
+        {!setup && flow?.state === 'awaiting-approval' ? (
           <div className="space-y-4">
-            <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
-              <p className="m-0 text-meta font-semibold text-accent">1 · Open this link anywhere</p>
-              <SignInLink url={flow.verificationUrl} copy={copy} name="Codex" />
+            <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
+              <LinkLine
+                tool="ChatGPT"
+                words="1 · Open this link anywhere"
+                url={flow.verificationUrl}
+                life={life}
+                copy={copy}
+              />
             </div>
             <div className="rounded-panel border border-border bg-surface-2 p-panel">
               <p className="m-0 text-meta font-semibold text-muted">2 · Type this code there</p>
@@ -233,14 +338,7 @@ export function CodexLoginPanel({
             <p className="m-0 text-ui leading-base text-muted" role="status">
               Waiting for the provider. Codex finishes on its own — there is nothing to paste back.
             </p>
-            <ActionRow
-              secondary={<StartOverButton onStartOver={onStartOver} busy={busy} />}
-              primary={
-                <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-                  Cancel
-                </Button>
-              }
-            />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
             <div className="border-t border-border pt-3" data-codex-login-use-link="">
               <p className="m-0 text-meta leading-base text-muted">Device code didn’t work?</p>
               <div className="mt-2">
@@ -256,7 +354,7 @@ export function CodexLoginPanel({
           </div>
         ) : null}
 
-        {flow?.state === 'awaiting-callback' ? (
+        {!setup && flow?.state === 'awaiting-callback' ? (
           <div className="fy-sd-host" data-codex-login-callback="">
             <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
               <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
@@ -269,9 +367,14 @@ export function CodexLoginPanel({
                     This account doesn’t allow device codes, so Codex will sign in with a link instead.
                   </p>
                 ) : null}
-                <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
-                  <p className="m-0 text-meta font-semibold text-accent">1 · Open this link and sign in</p>
-                  <SignInLink url={flow.verificationUrl} copy={copy} name="Codex" />
+                <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
+                  <LinkLine
+                    tool="ChatGPT"
+                    words="1 · Open this link and sign in"
+                    url={flow.verificationUrl}
+                    life={life}
+                    copy={copy}
+                  />
                 </div>
                 <div className="rounded-panel border border-border bg-surface-2 p-panel">
                   <p className="m-0 text-meta font-semibold text-fg">
@@ -282,32 +385,27 @@ export function CodexLoginPanel({
                   </p>
                 </div>
               </div>
-              <SignInDemo kind="address" />
-              <form className="fy-sd-form space-y-2" onSubmit={submit}>
-                <label htmlFor={`codex-login-address-${loginId}`} className="block text-ui font-semibold text-fg">
-                  3 · Paste that address here
-                </label>
-                <SecretInput
-                  field={address}
+              {setup ? null : <SignInDemo kind="address" />}
+              <div className="fy-sd-form space-y-2">
+                <SignInCode
+                  key={flow.flowId}
                   id={`codex-login-address-${loginId}`}
-                  className="kt-input w-full font-mono text-meta"
+                  label="3 · Paste that address here"
                   placeholder="http://localhost:1455/auth/callback?code=…"
+                  kind="address"
+                  link={flow.verificationUrl}
+                  send={onSubmitAddress}
                   disabled={busy}
-                  required
-                />
-                <SignInAnswers
-                  finishLabel={wording.finishLabel ?? 'Finish sign-in'}
-                  finishDisabled={busy || !address.filled}
-                  finishBusy={busy}
-                  finishBusyLabel="Sending…"
-                  busy={busy}
-                  onStartOver={onStartOver}
-                  onCancel={onCancel}
-                />
-                <p className="m-0 text-meta leading-base text-faint">
-                  Goes straight to Codex on this machine. Kept nowhere, never shown back.
-                </p>
-              </form>
+                  problem={refusal ?? undefined}
+                >
+                  {setup ? null : (
+                    <p className="m-0 mt-2 text-meta leading-base text-faint">
+                      Goes straight to Codex on this machine. Kept nowhere, never shown back.
+                    </p>
+                  )}
+                </SignInCode>
+                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
+              </div>
             </div>
           </div>
         ) : null}
@@ -317,14 +415,7 @@ export function CodexLoginPanel({
             <p className="m-0 text-ui leading-base text-muted" role="status">
               Codex is finishing the sign-in…
             </p>
-            <ActionRow
-              secondary={<StartOverButton onStartOver={onStartOver} busy={busy} />}
-              primary={
-                <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-                  Cancel
-                </Button>
-              }
-            />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
           </div>
         ) : null}
 
@@ -381,7 +472,7 @@ export function CodexLoginPanel({
           </div>
         ) : null}
 
-        {compact && state !== 'complete' ? (
+        {compact && !setup && state !== 'complete' ? (
           <p className="m-0 text-meta leading-base text-muted" data-sign-in-coverage="">
             {wording.coverage}
           </p>

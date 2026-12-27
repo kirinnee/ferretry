@@ -433,7 +433,9 @@ const hiddenAgain = async (panel: { readonly id: string; readonly key: string })
         node => node.getAttribute('data-panel') ?? '',
       );
     for (let turn = 0; turn < 400 && !shownNow().includes(panel.key); turn += 1) {
-      await Bun.sleep(5);
+      // Inside `interact`: a half that arrives outside it makes React arm a REAL 100 ms timer (it holds back a late panel), and on a
+      // slow machine that came due in here, as a real wait of the first test.
+      await interact(() => Bun.sleep(5));
       await turns(seen.clock, 100);
     }
     CssObserver.refresh();

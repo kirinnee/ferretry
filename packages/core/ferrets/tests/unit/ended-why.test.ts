@@ -14,4 +14,11 @@ describe('endedWhy: the one sentence for an end nobody chose', () => {
       expect(endedWhy(cause)).toBeUndefined();
     expect(endedWhy(undefined)).toBeUndefined();
   });
+
+  test('should say why a launch that never ran failed when it was explained, and nothing when it was not', () => {
+    expect(endedWhy({ kind: 'start_failed', explained: 'tmux is missing on this computer.' })).toBe(
+      'tmux is missing on this computer.',
+    );
+    expect(endedWhy({ kind: 'start_failed' })).toBeUndefined();
+  });
 });

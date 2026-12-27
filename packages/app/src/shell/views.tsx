@@ -20,6 +20,9 @@ import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './c
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
+import type { ShellRuntime } from './runtime.ts';
+import { UpdatesBehind } from './updates-behind.tsx';
+import type { UpdateDoorCalls } from './update-now.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
 /**
@@ -28,6 +31,25 @@ import { WithViewPlace } from './view-place.tsx';
  * a half whose build threw one line; only an allowed, built half's component renders. Every other plugin keeps
  * working whatever one of them does.
  */
+
+/**
+ * The calls of the update door of a computer, when this is Settings › Updates and the page cannot be drawn only because that computer is
+ * older than this app (the plugin's contract differs or the plugin is not listed) and it is connected; else `undefined`.
+ */
+function updatesBehindCalls(
+  runtime: ShellRuntime,
+  daemon: string,
+  plugin: string,
+  section: string,
+): UpdateDoorCalls | undefined {
+  if (plugin !== 'updates' || section !== 'settings') return undefined;
+  const standing = runtime.standing(daemon, plugin);
+  if (standing.state !== 'blocked' || (standing.reason !== 'different' && standing.reason !== 'missing'))
+    return undefined;
+  if (runtime.remedy(daemon) !== 'update-daemon') return undefined;
+  const connection = runtime.connection(daemon);
+  return connection.kind === 'connected' ? connection.client.forPackage('updates') : undefined;
+}
 
 /** One quiet line in place of a view. */
 export function ShellLine({
@@ -220,7 +242,13 @@ export function PluginView({
   if (kept === undefined) {
     // Still waiting for the machine is a wait, not a failure: nothing is reported to a host that replaced the page.
     if (held) return fallback === undefined ? <Waiting page={page} label={said.current ?? 'Loading…'} /> : fallback;
-    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
+    if (blocked !== undefined) {
+      // Only the contract of Updates differs on a computer older than this app: the one page that could update it is a line with no
+      // way to do so. The door answers across builds, so the press is drawn here (`UpdatesBehind`).
+      const calls = updatesBehindCalls(runtime, daemon, plugin, section);
+      if (calls !== undefined) return stood(<UpdatesBehind calls={calls} />, blocked);
+      return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
+    }
   }
   // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going
   // quiet and coming back never moves the view and React keeps it mounted. Where the view is drawn (S1): ITS daemon's

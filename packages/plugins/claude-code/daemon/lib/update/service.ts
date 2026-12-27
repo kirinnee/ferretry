@@ -313,6 +313,7 @@ export class HarnessUpdateService implements HarnessUpdateSubsystem {
       const result = await this.#options.run({
         program: await this.#program(method, command),
         args: command.args,
+        ...(command.env === undefined ? {} : { env: command.env }),
         timeoutMs: timeoutMinutes * 60_000,
       });
       if (result.kind === 'not-started') return `\`${line}\` could not be started: ${result.reason}`;

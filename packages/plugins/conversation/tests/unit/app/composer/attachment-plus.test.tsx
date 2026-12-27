@@ -51,6 +51,9 @@ const bytes = async () => new Blob(['x'], { type: 'text/markdown' });
 const byLabel = (container: HTMLElement, label: string): HTMLElement =>
   must(container.querySelector<HTMLElement>(`[aria-label="${label}"]`), `an element labelled ${label}`);
 
+const ID_A = `att_${'a'.repeat(64)}`;
+const ID_B = `att_${'b'.repeat(64)}`;
+
 describe('the attachment token', () => {
   it('names the file by the name the agent was delivered it under', () => {
     expect(attachmentToken({ attachmentId: 'att-1', filename: 'My Notes (1).md' })).toBe(
@@ -69,15 +72,15 @@ describe('the attachment token', () => {
 describe('two delivered files of one name', () => {
   it('get two distinct tokens, each naming its own delivered copy, and both can be added', async () => {
     const mine = composer('plus-daemon', 'plus-ferret');
-    expect(attachmentToken({ attachmentId: 'att_aa', filename: 'report.pdf' })).toBe('%attachment:att_aa/report.pdf');
-    expect(attachmentToken({ attachmentId: 'att_bb', filename: 'report.pdf' })).toBe('%attachment:att_bb/report.pdf');
+    expect(attachmentToken({ attachmentId: ID_A, filename: 'report.pdf' })).toBe('%attachment:aaaaaaaaaa/report.pdf');
+    expect(attachmentToken({ attachmentId: ID_B, filename: 'report.pdf' })).toBe('%attachment:bbbbbbbbbb/report.pdf');
     const view = await mount(
       <AttachmentGalleryProvider urls={urls} load={bytes}>
         <TranscriptAttachmentGallery
           daemon={daemon}
           images={[
-            stored({ attachmentId: 'att_aa', filename: 'report.pdf', mime: 'application/pdf' }),
-            stored({ attachmentId: 'att_bb', filename: 'report.pdf', mime: 'application/pdf' }),
+            stored({ attachmentId: ID_A, filename: 'report.pdf', mime: 'application/pdf' }),
+            stored({ attachmentId: ID_B, filename: 'report.pdf', mime: 'application/pdf' }),
           ]}
         />
       </AttachmentGalleryProvider>,
@@ -91,7 +94,7 @@ describe('two delivered files of one name', () => {
       await interact(() => {
         pluses[1]?.click();
       });
-      expect(mine.draft).toBe('%attachment:att_aa/report.pdf %attachment:att_bb/report.pdf ');
+      expect(mine.draft).toBe('%attachment:aaaaaaaaaa/report.pdf %attachment:bbbbbbbbbb/report.pdf ');
       expect(view.container.textContent).not.toContain('already in this message');
     } finally {
       await view.unmount();
