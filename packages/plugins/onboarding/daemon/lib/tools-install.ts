@@ -23,6 +23,7 @@ import {
   NIX_LEFT_OUT_WORDS,
   HOME_ELSEWHERE,
   NIX_BY_HAND,
+  HALF_BY_HAND,
   ODD_HOME,
   type NixLeftOutWord,
   nixIdsOf,
@@ -121,6 +122,7 @@ const isLeftOutWord = (word: string | undefined): word is NixLeftOutWord =>
   NIX_LEFT_OUT_WORDS.some(known => known === word);
 const LINK_LOST =
   'The new set lacks a program the old one had, so the link was not moved and nothing on the search path changed.';
+const STILL_MISSING = 'The install ran, but this program is still not on the computer. The line below is yours to run.';
 const NOT_ANSWERED = 'It did not answer when asked, so it was not put on the search path.';
 
 const lines = async (stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> => {
@@ -261,6 +263,8 @@ export class ToolsInstaller {
     } else if (asked === undefined && nixGear !== undefined && nixIdsOf(missing).length > 0) {
       nixState = { state: 'left-out', why: NO_WAY };
     }
+    // A half /nix that is not ours: nothing is pressed for any tool, whatever way the request names; the system's line is by hand.
+    const halfByHand = look?.half !== undefined && !look.half.began;
     const carried = useNix ? nixIdsOf(missing) : [];
     // Nix there, but this home cannot use it: what Nix carries is never pressed and never goes to apt/dnf; only the Nix line by hand.
     const homeUsable = (await nixGear?.fyHome().catch(() => undefined)) !== undefined;
@@ -271,7 +275,8 @@ export class ToolsInstaller {
     // What root gets: the tools the system manager carries (everything when Nix is left out), and Nix itself when it must be installed.
     const needsInstall = useNix && look?.there !== true;
     const rootIds = missing.filter(
-      id => !carried.includes(id) && !byHandNix.includes(id) && commandOf(view.manager, id) !== undefined,
+      id =>
+        !halfByHand && !carried.includes(id) && !byHandNix.includes(id) && commandOf(view.manager, id) !== undefined,
     );
     const rootWork = needsInstall || rootIds.length > 0;
     const privilege =
@@ -288,6 +293,7 @@ export class ToolsInstaller {
         const row = view.tools.find(entry => entry.id === id);
         if (row?.state === 'present') return { id, state: 'here' };
         if (row?.state !== 'missing') return { id, state: 'failed', why: COULD_NOT_TELL };
+        if (halfByHand) return { id, state: 'failed', why: HALF_BY_HAND, byHand: byHandOf(view.manager, id) };
         if (byHandNix.includes(id)) return { id, state: 'failed', why: NIX_BY_HAND, byHand: byHandOf('nix', id) };
         if (carried.includes(id)) {
           // Through Nix as the person, no root: unless Nix itself still has to be installed (root, so the password).
@@ -484,7 +490,7 @@ export class ToolsInstaller {
         row === undefined || row.state === 'unknown'
           ? COULD_NOT_TELL
           : tried
-            ? undefined
+            ? STILL_MISSING
             : began
               ? STOPPED_BEFORE
               : job.refused === 'wrong-password' || job.refused === 'paused'
@@ -543,7 +549,7 @@ export class ToolsInstaller {
           row === undefined || row.state === 'unknown'
             ? COULD_NOT_TELL
             : tried
-              ? undefined
+              ? STILL_MISSING
               : began
                 ? STOPPED_BEFORE
                 : job.refused === 'wrong-password' || job.refused === 'paused'

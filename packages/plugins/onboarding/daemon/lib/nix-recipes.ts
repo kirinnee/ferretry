@@ -66,6 +66,10 @@ export const HOME_ELSEWHERE =
 export const NIX_BY_HAND =
   'Nix is already on this computer, but this Ferretry cannot install through it from its own folder. Run the Nix line yourself.';
 
+/** A /nix is there, no Nix answers, and our note does not say we began it: no press by anyone; the system's own line is for the person. */
+export const HALF_BY_HAND =
+  'Nix is half installed on this computer, so nothing is installed for you here. The line below is yours to run if you want it.';
+
 /** Whether a folder or file name can stand inside our fixed text (a home with a blank or an @ cannot: that is the system way). */
 export const isPlainPath = (path: string): boolean => SAFE_PATH.test(path);
 

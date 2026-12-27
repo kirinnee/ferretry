@@ -15,6 +15,7 @@ import {
   NIX_CHROMIUM_MB,
   HOME_ELSEWHERE,
   NIX_BY_HAND,
+  HALF_BY_HAND,
   ODD_HOME,
   NIX_PACKAGES,
   nixCarries,
@@ -134,19 +135,23 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     (manager === 'apt' || manager === 'dnf')
       ? rootTextOf(manager, seen.download.path, seen.download.installer)
       : undefined;
+  // A /nix that does not answer and that we did not begin: no press at all (any tool), the system's own line by hand.
+  const halfByHand = seen?.look.half !== undefined && !seen.look.half.began;
   const nix =
     seen === undefined
       ? undefined
       : {
           ...seen.look,
           // A home whose name our fixed text cannot hold: Nix does not fit, with one sentence, and nothing reaches the text.
-          ...(oddHome
-            ? {
-                fits: false,
-                reason: seen?.look.there === true ? NIX_BY_HAND : elsewhere ? HOME_ELSEWHERE : ODD_HOME,
-                way: 'system' as const,
-              }
-            : {}),
+          ...(halfByHand
+            ? { fits: false, reason: HALF_BY_HAND, way: 'system' as const }
+            : oddHome
+              ? {
+                  fits: false,
+                  reason: seen?.look.there === true ? NIX_BY_HAND : elsewhere ? HOME_ELSEWHERE : ODD_HOME,
+                  way: 'system' as const,
+                }
+              : {}),
           prelude: [...(rootText?.prelude ?? [])],
           end: [...(rootText?.end ?? [])],
         };
@@ -163,6 +168,10 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     const offered = id === 'chrome' && ((nix?.there === true && nixWay) || from.system === undefined);
     // Through Nix the command is the Nix lines of that tool (the same text that runs); a tool Nix does not carry keeps its system way.
     const viaNix = nixWay && nixCarries(id) ? nixLinesOf(id) : undefined;
+    if (halfByHand) {
+      const line = byHandOf(manager, id);
+      return { ...row, get: { byHand: line }, hand: line, from, ...(offered ? { offered: true as const } : {}) };
+    }
     if (nixByHand && nixCarries(id)) {
       const line = nixLinesOf(id).join('\n');
       return {

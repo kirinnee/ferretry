@@ -31,6 +31,11 @@ interface World {
   readonly downloads?: boolean;
 }
 
+const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
+  programs.add('tmux');
+  return lines;
+};
+
 function world(options: World) {
   const programs = new Set<string>(['apt-get']);
   const linked = { now: false };
@@ -220,7 +225,7 @@ describe('the press by way of Nix', () => {
   test('releases.nixos.org not reached: said, and the system manager runs by itself', async () => {
     const w = world({
       downloads: false,
-      root: programs => (programs.add('tmux'), ['@@begin', '@@start tmux', '@@ok tmux', '@@end']),
+      root: programs => tmuxThen(programs, ['@@begin', '@@start tmux', '@@ok tmux', '@@end']),
     });
     const job = await finished(w.job, await w.job.start(['tmux'], BY, undefined, 'nix'));
     expect(job.nix).toEqual({ state: 'left-out', why: 'This computer could not reach releases.nixos.org.' });
@@ -236,7 +241,7 @@ describe('the press by way of Nix', () => {
   });
 
   test('no way named: the system way, and the job says so (never root work the page did not name)', async () => {
-    const w = world({ root: programs => (programs.add('tmux'), ['@@begin', '@@start tmux', '@@ok tmux', '@@end']) });
+    const w = world({ root: programs => tmuxThen(programs, ['@@begin', '@@start tmux', '@@ok tmux', '@@end']) });
     const job = await finished(w.job, await w.job.start(['tmux'], BY));
     expect(job.nix?.state).toBe('left-out');
     expect(w.runs[0]?.text).not.toContain('nixgo');
@@ -246,7 +251,7 @@ describe('the press by way of Nix', () => {
   test('a home with a blank or an @ cannot stand in our text: the system way with a sentence, nothing is left "waiting"', async () => {
     const w = world({
       home: '/home/sam@work/.ferretry',
-      root: programs => (programs.add('tmux'), ['@@begin', '@@start tmux', '@@ok tmux', '@@end']),
+      root: programs => tmuxThen(programs, ['@@begin', '@@start tmux', '@@ok tmux', '@@end']),
     });
     const job = await finished(w.job, await w.job.start(['tmux'], BY, undefined, 'nix'));
     expect(job.nix?.state).toBe('left-out');
@@ -292,7 +297,7 @@ describe('the way the press carried is stored', () => {
 
 describe('a daemon whose home is not the default folder', () => {
   test('no Nix way: one fixed sentence, the system manager runs, no download, nothing is made in another home', async () => {
-    const w = world({ root: programs => (programs.add('tmux'), ['@@begin', '@@start tmux', '@@ok tmux', '@@end']) });
+    const w = world({ root: programs => tmuxThen(programs, ['@@begin', '@@start tmux', '@@ok tmux', '@@end']) });
     // the same world, but the daemon cannot name its home as the default one
     const other = new ToolsInstaller({
       now: () => instantFromEpochMs(1_800_000_000_000),
@@ -416,5 +421,74 @@ describe('Nix is recommended: row.get stays the system text', () => {
     expect(JSON.stringify(tmux?.get)).toContain('apt-get');
     expect(JSON.stringify(tmux?.get)).not.toContain('nix profile');
     expect(tmux?.nixGet?.command).toContain('nix');
+  });
+});
+
+describe('a /nix that does not answer', () => {
+  const halfLook = (began: boolean) => ({
+    ...LOOK,
+    there: false,
+    fits: false,
+    way: 'system' as const,
+    reason: 'Nix is half installed on this computer.',
+    half: { began },
+  });
+  const probe = (): HostProbe => ({
+    platform: 'linux',
+    which: async name => (name === 'apt-get' ? '/x/apt-get' : undefined),
+    cloudflared: async () => 'absent',
+    isDirectory: async () => false,
+    home: () => '/home/sam',
+    commandLineTools: async () => 'installed',
+  });
+  const readHalf = (began: boolean) => async () =>
+    await readTools({
+      probe: probe(),
+      privilege: async () => 'free',
+      fonts: async () => 'present',
+      nix: async () => ({ look: halfLook(began), home: '/home/sam/.ferretry' }),
+    });
+
+  test('not ours: no press for any tool (Chrome too), the system line by hand, one sentence', async () => {
+    const view = await readHalf(false)();
+    for (const tool of view.tools.filter(row => row.state === 'missing')) {
+      expect(tool.get).toEqual({ byHand: expect.stringContaining('apt-get') });
+      expect(tool.nixGet).toBeUndefined();
+    }
+    expect(view.nix?.reason).toContain('half installed on this computer, so nothing is installed for you');
+  });
+
+  test('not ours, the press (any way): nothing runs, every tool says the same words and has the system line', async () => {
+    for (const way of ['nix', 'system'] as const) {
+      const w = world({ root: () => [] });
+      const installer = new ToolsInstaller({
+        now: () => instantFromEpochMs(1_800_000_000_000),
+        start: (program, args): InstallChild => {
+          w.runs.push({ program, text: args.at(-1) ?? '' });
+          return { stdout: stream([]), stderr: stream([]), exited: Promise.resolve(0) };
+        },
+        read: readHalf(false),
+        privilege: async () => 'free',
+        audit: async () => {},
+        nix: {
+          download: async () => undefined,
+          cleanup: async () => {},
+          switchLink: async () => 'failed' as const,
+          fontsLink: async () => {},
+          note: async () => {},
+          fyHome: async () => '/home/sam/.ferretry',
+        },
+      });
+      const job = await finished(installer, await installer.start(['tmux', 'chrome'], BY, undefined, way));
+      expect(job.tools.every(tool => tool.state === 'failed' && tool.why?.includes('half installed'))).toBe(true);
+      expect(job.tools.every(tool => tool.byHand?.includes('apt-get'))).toBe(true);
+      expect(w.runs).toEqual([]);
+    }
+  });
+
+  test('ours (our installer broke off): the system way keeps its press, as before', async () => {
+    const view = await readHalf(true)();
+    const tmux = view.tools.find(row => row.id === 'tmux');
+    expect(tmux?.get).toMatchObject({ command: expect.stringContaining('apt-get') });
   });
 });
