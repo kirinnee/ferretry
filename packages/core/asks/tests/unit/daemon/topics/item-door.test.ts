@@ -608,6 +608,41 @@ describe('the checks a ferret meets (checks on)', () => {
     expect(allowed.status).toBe(200);
   });
 
+  test('after the owner answered, an item that still says word for word what they read is sent back with one sentence', async () => {
+    const topic = await makeTopic('Heard shed');
+    const asked = todo(topic.id, {
+      type: 'form',
+      steps: undefined,
+      fields: [{ id: 'colour', type: 'text', label: 'Which colour?' }],
+    });
+    const made = await makeItem(topic.id, asked);
+    const before = await read(made.id);
+    const said = { type: 'words', text: 'Neither, tell me more about the paint.' };
+    expect(
+      (await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: before.etag, reply: said })).status,
+    ).toBe(200);
+    const { etag } = await read(made.id);
+    const put = async (over: Record<string, unknown>, stillTrue?: readonly string[]) =>
+      await send(
+        'PUT',
+        `/v1/agendas/${made.id}`,
+        agentIn(LEAD),
+        { etag, item: { ...asked, type: 'got-it', fields: undefined, ...over }, ...(stillTrue && { stillTrue }) },
+        { strict: true },
+      );
+    for (const over of [{}, { about: 'The paint of the frame.' }, { title: 'About the paint' }]) {
+      const refused = await put(over);
+      expect(refused.status).toBe(400);
+      const { error } = jsonBody(refused) as { error: string };
+      expect(error).toContain('the owner answered this, and where and need say word for word what they read before');
+    }
+    // the sentence names what to write: exactly that lets it stand
+    const { error } = jsonBody(await put({})) as { error: string };
+    const named = /--still-true ([\w,:-]+)/u.exec(error)?.[1]?.split(',') ?? [];
+    expect(named).toEqual(['about', 'need', 'where']);
+    expect((await put({}, named)).status).toBe(200);
+  });
+
   test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
     const topic = await makeTopic('Near shed');
     await makeItem(topic.id);
