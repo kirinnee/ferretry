@@ -4,7 +4,7 @@
  * here beyond that, and no other plugin's code.
  */
 
-import { ShellContext } from '@ferretry/app/testing';
+import { ShellContext } from '@ferretry/app/testing/shell';
 import type { ReactNode } from 'react';
 
 /** One panel placed in a slot: the plugin and id it is declared under, and what it draws (the slot's props in). */
