@@ -1,0 +1,156 @@
+/**
+ * What is spent per hour and per day (`contract/quota-burn.ts`): only the climbs above the highest reading count; a refresh and a
+ * lone odd low reading add nothing; points are weighed to one Ultra week; a login of unknown size is named, never guessed.
+ * Every login name and every number here is invented; each expected sum is worked out by hand in the comment above its rows.
+ */
+import { describe, expect, it } from 'bun:test';
+import { barsOf, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
+
+const HOUR = 3_600_000;
+/** An invented Pacific midnight (the viewer's zone below), 2026-12-10 00:00 PST. */
+const DAY_ONE = Date.parse('2026-12-10T00:00:00-08:00');
+const ZONE = 'America/Los_Angeles';
+
+/** One reading an hour from `from`: the first is `start`, each next adds its step (a negative step is a fall). */
+const hourly = (from: number, start: number, steps: readonly number[]) => {
+  const rows = [{ at: from, used: start }];
+  for (const [index, step] of steps.entries())
+    rows.push({ at: from + (index + 1) * HOUR, used: (rows.at(-1)?.used ?? 0) + step });
+  return rows;
+};
+const sum = (rises: readonly { readonly points: number }[]) => rises.reduce((total, rise) => total + rise.points, 0);
+
+describe('risesOf', () => {
+  it('counts a climb once: 10, 12, 12, 15 is 5 points', () => {
+    expect(sum(risesOf(hourly(DAY_ONE, 10, [2, 0, 3])))).toBe(5);
+    expect(risesOf(hourly(DAY_ONE, 10, []))).toEqual([]);
+  });
+  it('a lone odd low reading adds nothing, and the climb back is not counted twice', () => {
+    // 80, 60, 80: nothing. 70, 60, 80: only the 10 above the highest (70).
+    expect(risesOf(hourly(DAY_ONE, 80, [-20, 20]))).toEqual([]);
+    expect(sum(risesOf(hourly(DAY_ONE, 70, [-10, 20])))).toBe(10);
+  });
+  it('a fall that two readings in a row agree on is a refresh: nothing for the fall, climbs after it count from the new low', () => {
+    // 90, 20, 20, 26: the fall is no use; 20 to 26 is 6.
+    expect(risesOf(hourly(DAY_ONE, 90, [-70, 0, 6])).map(rise => rise.points)).toEqual([6]);
+  });
+  it('a reset time that moves on is a refresh at once, even when the reading after it is not lower', () => {
+    const week = 7 * 24 * HOUR;
+    const reset = DAY_ONE + 10 * HOUR;
+    const rows = [
+      { at: DAY_ONE, used: 40, resetsAt: reset },
+      { at: DAY_ONE + HOUR, used: 41, resetsAt: reset },
+      { at: DAY_ONE + 2 * HOUR, used: 41, resetsAt: reset + week },
+      { at: DAY_ONE + 3 * HOUR, used: 44, resetsAt: reset + week },
+    ];
+    expect(risesOf(rows).map(rise => rise.points)).toEqual([1, 3]);
+  });
+  it('readings out of order are read in time order, and a reading that is not a number is ignored', () => {
+    const rows = [
+      { at: DAY_ONE + 2 * HOUR, used: 15 },
+      { at: DAY_ONE, used: 10 },
+      { at: DAY_ONE + HOUR, used: Number.NaN },
+      { at: DAY_ONE + 3 * HOUR, used: 15 },
+    ];
+    expect(sum(risesOf(rows))).toBe(5);
+  });
+});
+
+const burnBars = (logins: Parameters<typeof weightedRises>[0], now: number, zone: string) => {
+  const { rises, unknownSize } = weightedRises(logins, now);
+  return { ...barsOf(rises, now, zone), unknownSize };
+};
+
+describe('weightedRises and barsOf', () => {
+  // Now is 8:30 AM Pacific on the invented day: the last hour bar is the 8 o'clock hour, the last day bar is today.
+  const now = DAY_ONE + 8 * HOUR + 30 * 60_000;
+  const login = (id: string, size: number | undefined, samples: ReturnType<typeof hourly>) => ({
+    id,
+    ...(size === undefined ? {} : { size }),
+    samples,
+  });
+  /*
+   * alpha (Ultra, x1): 10, 12, 14, 14, 17, 2, 2, 3 from midnight. Climbs: +2 at 1, +2 at 2, +3 at 4; the two lows in a row at 5 and 6
+   *   are a refresh, then +1 at 7. Points: 2, 2, 3, 1 = 8.
+   * beta (Max, x0.5): 50, 50, 40, 56. The lone low at 2 is nothing; at 3 the climb is 6 above the highest (50) = 6 points, 3 weighed.
+   * gamma has no readings. delta has readings but no known size: named, adds nothing.
+   * Weighed per hour: 1 -> 2, 2 -> 2, 3 -> 3, 4 -> 3, 7 -> 1; the day is 11.
+   */
+  const logins = [
+    login('alpha', 10, hourly(DAY_ONE, 10, [2, 2, 0, 3, -15, 0, 1])),
+    login('beta', 5, hourly(DAY_ONE, 50, [0, -10, 16])),
+    login('gamma', 1, []),
+    login('delta', undefined, hourly(DAY_ONE, 0, [40])),
+  ];
+  const bars = burnBars(logins, now, ZONE);
+
+  it('weighs points to one Ultra week, per hour, the last bar being the hour of now', () => {
+    expect(bars.hours).toHaveLength(24);
+    const at = (hour: number) => bars.hours[23 - (8 - hour)];
+    expect([at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8)]).toEqual([0, 2, 2, 3, 3, 0, 0, 1, 0]);
+    expect(bars.hours.reduce((total, value) => total + value, 0)).toBe(11);
+  });
+  it('and per day, the last bar being today (the viewer’s day)', () => {
+    expect(bars.days).toHaveLength(14);
+    expect(bars.days[13]).toBe(11);
+    expect(bars.days.slice(0, 13).every(value => value === 0)).toBe(true);
+  });
+  it('a login of unknown size adds nothing and is named', () => {
+    expect(bars.unknownSize).toEqual(['delta']);
+  });
+  it('a climb older than the bars, or in the future, is not in them', () => {
+    const old = login('old', 10, [
+      { at: now - 20 * 24 * HOUR, used: 10 },
+      { at: now - 19 * 24 * HOUR, used: 60 },
+    ]);
+    const late = login('late', 10, [
+      { at: now - 2 * HOUR, used: 1 },
+      { at: now + 2 * HOUR, used: 90 },
+    ]);
+    const out = burnBars([old, late], now, ZONE);
+    expect(out.days.every(value => value === 0)).toBe(true);
+    expect(out.hours.every(value => value === 0)).toBe(true);
+  });
+  it('a climb at 11 PM Pacific belongs to that Pacific day, not the UTC one', () => {
+    const lateNight = Date.parse('2026-12-10T23:00:00-08:00');
+    const out = burnBars(
+      [
+        login('a', 10, [
+          { at: lateNight - HOUR, used: 10 },
+          { at: lateNight, used: 30 },
+        ]),
+      ],
+      Date.parse('2026-12-11T12:30:00-08:00'),
+      ZONE,
+    );
+    expect(out.days[12]).toBe(20);
+    expect(out.days[13]).toBe(0);
+  });
+  it('a day of 23 hours (the clocks going forward) is still one bar', () => {
+    const before = Date.parse('2027-03-13T12:00:00-08:00');
+    const after = Date.parse('2027-03-14T12:00:00-07:00');
+    const out = burnBars(
+      [
+        login('a', 10, [
+          { at: before, used: 10 },
+          { at: before + HOUR, used: 25 },
+          { at: after, used: 30 },
+        ]),
+      ],
+      after + HOUR,
+      ZONE,
+    );
+    expect(out.days[12]).toBe(15);
+    expect(out.days[13]).toBe(5);
+  });
+});
+
+describe('ultrasNeeded', () => {
+  it('says how many Ultra weeks the last seven days spend, against how many are held', () => {
+    expect(ultrasNeeded({ days: [0, 0, 0, 0, 0, 0, 0, 20, 20, 20, 20, 20, 20, 20] }, 3)).toEqual({
+      needed: 1.4,
+      have: 3,
+    });
+    expect(ultrasNeeded({ days: [] }, 2)).toBeUndefined();
+  });
+});
