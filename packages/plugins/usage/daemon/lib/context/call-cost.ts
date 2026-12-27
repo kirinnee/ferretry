@@ -76,11 +76,6 @@ function ratesForSize(
 }
 
 /**
- * What one request cost at the catalog's list prices, in whole USD micros, or the sentence saying why it has no price.
- * Written for the meaning every harness now reports (`input` is uncached): each part is multiplied by its own rate, so
- * the cache never counts twice. The rates are per million tokens.
- */
-/**
  * The reason code (the index's own vocabulary, see `costGapSentence`) of a sentence `priceCall` returned, so a running ferret's row
  * states the TRUE reason its calls have no price instead of one fixed word. The sentences are this file's own; a sentence it does not
  * know is `unknown_pricing_model`, the reason that was always stated here before.
@@ -96,6 +91,11 @@ export function callGapCode(why: string | undefined): string {
   return 'unknown_pricing_model';
 }
 
+/**
+ * What one request cost at the catalog's list prices, in whole USD micros, or the sentence saying why it has no price.
+ * Written for the meaning every harness now reports (`input` is uncached): each part is multiplied by its own rate, so
+ * the cache never counts twice. The rates are per million tokens.
+ */
 export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRate[]): CallPrice {
   if (!Number.isFinite(call.at)) return { why: 'the request has no readable timestamp for price selection' };
   const identity = normalizeAnalyticsModelIdentity(call.model, analyticsCatalogAliasGroups(catalog));
