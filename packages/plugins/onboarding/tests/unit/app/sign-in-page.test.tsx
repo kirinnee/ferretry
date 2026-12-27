@@ -637,3 +637,35 @@ describe('no open row is ever empty (way 2: the command answer has not come)', (
     expect(detail?.textContent ?? '').not.toBe('');
   });
 });
+
+describe('a tool whose sign-in the daemon can look at (Antigravity)', () => {
+  it('seen signed in: its row says Signed in, needs nothing, and the page passes itself over', async () => {
+    const { calls } = await mountPage({
+      tools: [{ ...AGY, signedIn: 'yes' }],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: async () => PINNED,
+    });
+    expect(calls).toEqual(['notNeeded']);
+  });
+
+  it('seen signed in beside another tool that needs a login: Signed in counts as ready, so Next is lit', async () => {
+    const { acts } = await mountPage({
+      tools: [CODEX, { ...AGY, signedIn: 'yes' }],
+      memory: { agentsOn: 'codex,antigravity' },
+    });
+    expect(row('antigravity')).toContain('Signed in');
+    expect(acts.at(-1)).toBeNull();
+  });
+
+  it('cannot say: never held on Next, and says so instead of "can wait"', async () => {
+    await mountPage({
+      tools: [CODEX, { ...AGY, signedIn: 'unknown' }],
+      memory: { agentsOn: 'codex,antigravity' },
+      logins: () => loginList(ready('codex')),
+      commandOf: async () => PINNED,
+    });
+    const text = view?.container.textContent ?? '';
+    expect(text).toContain('Ferretry cannot see whether Antigravity is signed in.');
+    expect(text).not.toContain('Antigravity can wait');
+  });
+});

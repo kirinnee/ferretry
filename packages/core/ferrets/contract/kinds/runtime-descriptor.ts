@@ -23,6 +23,11 @@ export interface HarnessRuntimeDescriptor {
    * a runtime of it names no login record and spends none; several runtimes may use it, and they share its limits. Absent: a login record is required, as always.
    */
   readonly signIn?: 'machine';
+  /**
+   * Optional cheap look for a `signIn: 'machine'` tool: is it signed in on this machine? Spends nothing, never returns or stores an
+   * account, a path or a token (a file's NAME only). `unknown` = it cannot say (a keyring). A slow or failing look counts as unknown.
+   */
+  readonly signedIn?: () => Promise<'yes' | 'no' | 'unknown'>;
   /** Environment variable names and paths relative to a private runtime home; never credential values. */
   readonly homeEnv: Readonly<Record<string, string>>;
   readonly detect: () => Promise<HarnessInstall | HarnessMissing>;

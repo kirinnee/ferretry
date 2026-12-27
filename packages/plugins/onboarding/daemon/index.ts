@@ -4,7 +4,7 @@ import manifest from '../manifest.ts';
 import { onboardingRoutes } from './routes/onboarding.ts';
 import { scanFromInventory } from './lib/mcp-sources.ts';
 import { OnboardingService } from './lib/service.ts';
-import { installedHarnesses } from './lib/harnesses.ts';
+import { installedHarnesses, withSignedIn } from './lib/harnesses.ts';
 import { machineIsSetUp } from './lib/set-up.ts';
 import { kernelProbe } from './adapters/kernel-probe.ts';
 import { HOST_DOCTOR_IDS, hostDoctor } from './lib/host-doctor.ts';
@@ -28,7 +28,7 @@ export default implementDaemon(manifest, {
     const onboarding = new OnboardingService({
       entries: () => kernel.snapshot.current().onboarding,
       setUp: () => machineIsSetUp(uses.runtimes.current()),
-      harnesses: () => installedHarnesses(uses.ferrets.current()),
+      harnesses: () => withSignedIn(installedHarnesses(uses.ferrets.current()), uses.ferrets.current()),
       state: kernel.state,
       clock: kernel.clock,
       events: kernel.events,

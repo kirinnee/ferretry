@@ -1,3 +1,5 @@
+import { lstat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import type { FencedPath, FerretId, KernelPorts, RootHandle, SharedCredential } from '@ferretry/kernel/contract';
 import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
@@ -141,4 +143,21 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
       return { files: [instruction, mcp, settings, ...signInFiles], args: [] };
     },
   };
+}
+
+/**
+ * The cheap look at THIS COMPUTER's own agy sign-in: whether either token file exists under the user's home, by NAME only (never opened,
+ * never read). Found = `yes`. No file = `unknown`, not `no`: agy keeps its tokens in the OS keyring on macOS, where there is no file to
+ * see, and the page then says it cannot tell rather than that nobody signed in.
+ */
+export async function hostTokenSeen(home: string = homedir()): Promise<'yes' | 'unknown'> {
+  for (const file of [ANTIGRAVITY_TOKEN_FILE, TOKEN_FILE_1_5_24]) {
+    try {
+      await lstat(`${home}/${file}`);
+      return 'yes';
+    } catch {
+      // Not there: try the older name.
+    }
+  }
+  return 'unknown';
 }

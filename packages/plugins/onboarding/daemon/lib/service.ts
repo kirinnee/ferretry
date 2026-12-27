@@ -22,7 +22,7 @@ export interface OnboardingServiceDeps {
   /** Whether this machine has a runtime (Runtimes' `list` is not empty); false when Runtimes is off or unreadable. */
   readonly setUp: () => Promise<boolean>;
   /** The harnesses installed on this machine; none when Ferrets is off. */
-  readonly harnesses?: () => readonly HarnessView[];
+  readonly harnesses?: () => readonly HarnessView[] | Promise<readonly HarnessView[]>;
   readonly state: StatePort;
   readonly clock: Clock;
   readonly events: EventsPort;
@@ -40,7 +40,12 @@ export class OnboardingService implements OnboardingApi {
   constructor(private readonly deps: OnboardingServiceDeps) {}
 
   async view(): Promise<OnboardingView> {
-    return viewOf(this.deps.entries(), await this.#progress(), await this.deps.setUp(), this.deps.harnesses?.() ?? []);
+    return viewOf(
+      this.deps.entries(),
+      await this.#progress(),
+      await this.deps.setUp(),
+      (await this.deps.harnesses?.()) ?? [],
+    );
   }
 
   async answer(plugin: string, step: string, answer: StepAnswerRequest): Promise<StepView | undefined> {
