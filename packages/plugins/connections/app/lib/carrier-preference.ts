@@ -10,7 +10,7 @@ type DaemonId = string;
 export const CARRIER_PREFERENCE_KEY = 'fy-carrier-preference-v1';
 
 /** What a person chose for one machine. */
-export type CarrierPreference = 'auto' | 'webrtc' | 'tunnel' | 'relay';
+export type CarrierPreference = 'auto' | 'direct' | 'webrtc' | 'tunnel' | 'relay';
 
 /** The four carriers a walk can try. */
 export type CarrierKind = 'direct' | 'webrtc' | 'tunnel' | 'relay';
@@ -18,18 +18,19 @@ export type CarrierKind = 'direct' | 'webrtc' | 'tunnel' | 'relay';
 export const DEFAULT_CARRIER_PREFERENCE: CarrierPreference = 'relay';
 
 /** Every preference, in the order a selector offers them. */
-export const CARRIER_PREFERENCES: readonly CarrierPreference[] = ['auto', 'webrtc', 'tunnel', 'relay'];
+export const CARRIER_PREFERENCES: readonly CarrierPreference[] = ['auto', 'direct', 'webrtc', 'tunnel', 'relay'];
 
 /** How each preference is named wherever a person reads it — the selector, and a failure that names it. */
 export const CARRIER_PREFERENCE_LABEL: Readonly<Record<CarrierPreference, string>> = {
   auto: 'Auto',
+  direct: 'Direct only',
   webrtc: 'WebRTC only',
   tunnel: 'Tunnel only',
   relay: 'Relay only',
 };
 
 /**
- * What a selector offers: the four preferences a person can choose, and the DEFAULT — nothing chosen. The default walks
+ * What a selector offers: the preferences a person can choose, and the DEFAULT — nothing chosen. The default walks
  * the tunnel (when the machine published one), then the relay, and last uses the direct address the device paired
  * over; "Relay only" is a choice and never tries the tunnel or the paired address.
  */
@@ -65,7 +66,7 @@ export const carrierOrder = (preference: CarrierPreference): readonly CarrierKin
  */
 export const DEFAULT_ORDER: readonly CarrierKind[] = ['tunnel', 'relay'];
 
-/** One of the four known words, or nothing: anything else is no choice at all (so it reads as the unchosen default). */
+/** One of the known words, or nothing: anything else is no choice at all (so it reads as the unchosen default). */
 export const parseCarrierPreference = (raw: unknown): CarrierPreference | undefined =>
   typeof raw === 'string' && (CARRIER_PREFERENCES as readonly string[]).includes(raw)
     ? (raw as CarrierPreference)
