@@ -164,6 +164,16 @@ export interface NeedRow {
  * What needs the person in this project, each thing by its name: a repository whose CI of main fails, and a PR that waits for their Yes.
  * Only what a press really solves or shows (a red PR check is not in it); what the watch does not know is left out, never guessed.
  */
+/** A PR's title as a row names it: a long one is cut at a word, so the row still says what it is and still ends in its verdict. */
+const NAMED_TITLE = 48;
+export const titleOnARow = (title: string): string => {
+  const clean = title.trim().replace(/\s+/gu, ' ');
+  if (clean.length <= NAMED_TITLE) return clean;
+  const cut = clean.slice(0, NAMED_TITLE);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > NAMED_TITLE / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+};
+
 export const needsOf = (
   repos: readonly WatchedRepo[],
   where: { readonly ci: string; readonly pull: (repo: WatchedRepo['repo'], number: number) => string | undefined },
@@ -185,7 +195,7 @@ export const needsOf = (
         : [
             {
               id: `yes-${repo.owner}/${repo.name}#${pull.number}`,
-              words: `#${pull.number} needs your Yes`,
+              words: `${titleOnARow(pull.title)} (#${pull.number}) needs your Yes`,
               to,
             },
           ];
