@@ -19,6 +19,9 @@ import {
 } from '../../../../contract/index.ts';
 import { ASK_REFERENCE_SIGIL, askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 
+/** A request's own number (32 hex digits): what the raising tools hand back, so a ferret can wait on what it was told. */
+const REQUEST_NUMBER = /^[0-9a-f]{32}$/u;
+
 /** Today's agent-tool wait bounds (`AGENT_TOOL_DEFAULT_WAIT_MS`, `AGENT_TOOL_MAX_WAIT_MS`). */
 const INPUT_WAIT_DEFAULT_MS = 10_000;
 const INPUT_WAIT_MAX_MS = 25_000;
@@ -32,7 +35,7 @@ const InputWaitInputSchema = z.strictObject({
     .string()
     .trim()
     .transform(stripAskReferenceSigil)
-    .pipe(z.union([AgendaIdSchema, z.string().regex(PHONE_APPROVAL_ID_PATTERN)])),
+    .pipe(z.union([AgendaIdSchema, z.string().regex(PHONE_APPROVAL_ID_PATTERN), z.string().regex(REQUEST_NUMBER)])),
   timeoutMs: z.number().int().min(100).max(INPUT_WAIT_MAX_MS).optional(),
 });
 
@@ -135,7 +138,9 @@ export function inputTools(
         return refusal('input_wait is a ferret’s own call: it waits on an input that ferret raised');
       const parsed = InputWaitInputSchema.safeParse(input);
       if (!parsed.success)
-        return refusal(`input_wait takes an input id like ${askReference('A7')} and an optional timeoutMs`);
+        return refusal(
+          `input_wait takes an input id like ${askReference('A7')} (or its request number) and an optional timeoutMs`,
+        );
       const waitMs = parsed.data.timeoutMs ?? INPUT_WAIT_DEFAULT_MS;
       if (PHONE_APPROVAL_ID_PATTERN.test(parsed.data.id)) {
         // A phone approval is Accounts': its own service answers, and only for the ferret that raised it.
@@ -146,7 +151,8 @@ export function inputTools(
         return { text: approvalSummary(waited.value), data: waited.value };
       }
       try {
-        const view = await service.agentView(ferret, AgendaIdSchema.parse(parsed.data.id), waitMs);
+        // The ^A id, or the request's own number: found among THIS ferret's requests only, so another ferret's answers as unknown.
+        const view = await service.agentView(ferret, parsed.data.id, waitMs);
         const { observed: _unbound, ...unbound } = view;
         return { text: inputSummary(view), data: unbound };
       } catch (error) {
