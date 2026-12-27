@@ -470,6 +470,11 @@
   background: var(--accent);
   color: var(--accent-fg);
 }
+/* The count on "Answer quickly" (the same as Needs you), on its filled ground. */
+[data-answer-quickly] .fy-inbox-head__n {
+  background: rgb(255 255 255 / 0.28);
+  color: inherit;
+}
 @container inbox-head (min-width: 480px) {
   .fy-inbox-head__filters .kt-tab,
   .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {

@@ -25,7 +25,7 @@ export function InboxHead({
   readonly searching: boolean;
   readonly onSearch: () => void;
   /** "Answer quickly" (v4's name): a button in sight, only while something waits to be answered; it goes across ferrets. */
-  readonly answerQuickly?: { readonly rows: number; readonly onPress: () => void } | undefined;
+  readonly answerQuickly?: { readonly rows: number; readonly count: number; readonly onPress: () => void } | undefined;
 }) {
   useOwnOverlayHead();
   const close = useCloseOverlay();
@@ -92,6 +92,7 @@ export function InboxHead({
         >
           <Zap aria-hidden="true" size={18} />
           Answer quickly
+          {answerQuickly.count > 0 ? <span className="fy-inbox-head__n">{answerQuickly.count}</span> : null}
         </Button>
       )}
       {close === undefined ? null : (
@@ -111,7 +112,16 @@ export function InboxHead({
 }
 
 /** "Answer quickly" on a phone: the first line of the list, 44 px, as wide as it; it scrolls away with the list (the head keeps the words for a wide screen). */
-export function AnswerQuicklyLine({ rows, onPress }: { readonly rows: number; readonly onPress: () => void }) {
+export function AnswerQuicklyLine({
+  rows,
+  count,
+  onPress,
+}: {
+  readonly rows: number;
+  /** The same count as Needs you (version 4 said "Answer quickly 3"). */
+  readonly count: number;
+  readonly onPress: () => void;
+}) {
   if (rows === 0) return null;
   return (
     <Button
@@ -123,6 +133,7 @@ export function AnswerQuicklyLine({ rows, onPress }: { readonly rows: number; re
     >
       <Zap aria-hidden="true" size={18} />
       Answer quickly
+      {count > 0 ? <span className="fy-inbox-head__n">{count}</span> : null}
     </Button>
   );
 }

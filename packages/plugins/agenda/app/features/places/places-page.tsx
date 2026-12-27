@@ -108,6 +108,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
     </PlaceSearch>
   );
 
+  const counts = inboxCounts(open.list.rows, requests.rows, requests.parked);
   return (
     // While sorting it fills the screen: the item in it scrolls by itself, its head and its message box stay in sight.
     <main
@@ -119,17 +120,17 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows, requests.rows, requests.parked)}
+          counts={counts}
           cut={cut}
           filter={filter}
-          answerQuickly={{ rows: sortable?.length ?? 0, onPress: () => openDeck(sortable ?? []) }}
+          answerQuickly={{ rows: sortable?.length ?? 0, count: counts.needs, onPress: () => openDeck(sortable ?? []) }}
           onFilter={setFilter}
           onSearch={() => setSearchOpen(open => !open)}
           searching={searchOpen}
         />
       )}
       {deck !== null ? null : (
-        <AnswerQuicklyLine onPress={() => openDeck(sortable ?? [])} rows={sortable?.length ?? 0} />
+        <AnswerQuicklyLine count={counts.needs} onPress={() => openDeck(sortable ?? [])} rows={sortable?.length ?? 0} />
       )}
       {banner}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
