@@ -26,6 +26,8 @@ const READY_MS = 90_000;
 export interface SeededFerret {
   readonly id: string;
   readonly mode: 'auto' | 'interactive';
+  /** Who started it is not in its record, as in one from before that was kept. Absent: a person did. */
+  readonly unknownBirth?: true;
   /** The lead this ferret is a helper of. */
   readonly parent?: string;
   /** The folder it works in, below the one that holds the daemon's home and the person's (`user-home/…`). Absent: that one itself. */
@@ -103,7 +105,7 @@ export async function bootRealDaemon(
       // 'starting', never a live-looking 'working'/'idle': the boot pass and the 30 s sweep settle a live record whose
       // pane the runner proves gone as stopped (terminal_gone) and a stopped ferret's bearer authenticates nobody.
       state: 'starting',
-      birth: 'person',
+      ...(ferret.unknownBirth === true ? {} : { birth: 'person' }),
       createdAt: STAMP,
       stateAt: STAMP,
     });
