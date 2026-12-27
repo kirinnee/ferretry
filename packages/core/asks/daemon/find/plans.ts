@@ -114,7 +114,7 @@ const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN j
  * A document that is not JSON has no page, so only its action says. ONE rule for the board's badge and the topic list. Its TypeScript twin is
  * `asksTheOwner` (`daemon/lib/topics/new-need.ts`): a row in open-task-links.test.ts runs a table of cases through both so they cannot drift apart.
  */
-const TOLD_SQL = `(NOT CASE WHEN json_valid(o.body_json) AND json_extract(o.body_json, '$.page.type') = 'todo'
+export const TOLD_SQL = `(NOT CASE WHEN json_valid(o.body_json) AND json_extract(o.body_json, '$.page.type') = 'todo'
     THEN EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.steps') s
       WHERE NOT EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.ticks.done') d WHERE d.key = json_extract(s.value, '$.id')))
     ELSE o.action IS NOT 'got-it' END)`;
