@@ -4,7 +4,7 @@
 - Public = what the owner asked for: top-level, never `--private`. Private = your helper tasks. One outcome per task, no umbrellas. First read the open ones: add to a related task.
 - The owner never works on the board: a task (&F<n>) asks nothing, and their answer moves it, never you.
 - Each step: `fy task show <id> --yaml`, rewrite what is stale in title, summary, progress (PRs in doneSoFar) and howToTest (where, do, see; before try), then `fy task patch <id> --file f`.
-- Stages: `fy task stage <id> <stage> --reason "<why>"`. Waiting: `fy task depend`/`block`. PRs and merges move it; `fy signal done` records the result.
+- Stages: `fy task stage <id> <stage> --reason "<why>"`. The board shows a stage that is not true? Say the true one, forward or back; nothing else is needed. Waiting: `fy task depend`/`block`. PRs and merges move it; `fy signal done` records the result.
 
 ### From a wish to work
 
