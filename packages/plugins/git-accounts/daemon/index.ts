@@ -1,4 +1,4 @@
-import { milliseconds } from '@ferretry/std';
+import { epochMs, milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
   GIT_ACCOUNT_KEYS,
@@ -299,7 +299,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           api: async (id, call) => await service.api(id, call),
           signInEpoch: id => service.signInEpoch(id),
         },
-        now: () => kernel.clock.now().getTime(),
+        now: () => epochMs(kernel.clock.now()),
       });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.

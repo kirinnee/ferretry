@@ -295,6 +295,34 @@ describe('a failure and a broken refresh', () => {
   });
 });
 
+describe('a refresh that fails wholly', () => {
+  test('a whole list is held, the limit used up on Refresh: the list comes back with the sentence, ONE ask, a second Refresh asks nobody', async () => {
+    let limited = false;
+    const reset = String(Math.floor((START + 30 * 60_000) / 1000));
+    const w = world({
+      repos: many(120),
+      override: call =>
+        limited && call.path.startsWith('/user/repos')
+          ? { status: 403, body: {}, headers: { rateLimitRemaining: '0', rateLimitReset: reset } }
+          : undefined,
+    });
+    await w.service.read(ANNA);
+    limited = true;
+    w.advance(REPOSITORY_REFRESH_MIN_MS + 1);
+    const before = w.repoCalls();
+    const shown = await w.service.refresh(ANNA);
+    expect(shown.repositories).toHaveLength(120);
+    expect(shown.problem?.kind).toBe('limit-used-up');
+    expect(shown.problem?.words).toContain('earlier read');
+    expect(shown.problem?.until).toBe(new Date(START + 30 * 60_000).toISOString());
+    expect(w.repoCalls()).toBe(before + 1);
+    w.advance(REPOSITORY_REFRESH_MIN_MS + 1);
+    const again = await w.service.refresh(ANNA);
+    expect(again.repositories).toHaveLength(120);
+    expect(w.repoCalls()).toBe(before + 1);
+  });
+});
+
 describe('what is held, and for how long', () => {
   test('a second read is answered from memory; after ten minutes GitHub is asked again', async () => {
     const w = world({ repos: many(3) });

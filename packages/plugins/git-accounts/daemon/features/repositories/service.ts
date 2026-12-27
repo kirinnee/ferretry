@@ -32,7 +32,6 @@ const HELD_ACCOUNTS = 20;
 const SEARCH_ORGANISATIONS = 10;
 /** Said when GitHub's list of organisations could not be read, so "none" and "not read" never look alike. */
 const NO_ORGANISATIONS = ' The organisations of this account could not be read.';
-const GITHUB_NAME = /^[A-Za-z0-9._-]{1,100}$/u;
 /** A user or organisation login on GitHub: at most 39 letters, digits and hyphens. */
 const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/u;
 /** The api accepts a query of at most 1,024 characters; the search stays well inside it, leaving organisations out (never complete) rather than being refused. */
@@ -79,7 +78,7 @@ interface Failure {
 
 export class RepositoryService {
   readonly #held = new Map<GitAccountId, Held>();
-  readonly #reading = new Map<GitAccountId, Promise<GitRepositoryList>>();
+  readonly #reading = new Map<GitAccountId, { readonly epoch: number; readonly job: Promise<GitRepositoryList> }>();
   /** A failed read is answered from memory until `until` (a used-up limit) or ten seconds, so pressing again cannot make GitHub hold longer. */
   readonly #failed = new Map<
     GitAccountId,
@@ -101,7 +100,22 @@ export class RepositoryService {
     const account = await this.#account(id);
     const held = this.#heldFor(id);
     if (held !== undefined && this.deps.now() - held.at < REPOSITORY_REFRESH_MIN_MS) return held.list;
-    return await this.#load(account);
+    try {
+      return await this.#load(account);
+    } catch (error) {
+      // A refresh that fails WHOLLY never replaces a whole list that is still within its ten minutes: the list comes back with the sentence beside it.
+      const older = this.#heldFor(id);
+      if (older === undefined || !(error instanceof ApiError) || error.status === 404) throw error;
+      const until = (error as { details?: { until?: unknown } }).details?.until;
+      return {
+        ...older.list,
+        problem: {
+          kind: error.status === 401 ? 'signed-out' : error.status === 429 ? 'limit-used-up' : 'unreachable',
+          words: `${error.message} The list shown is from an earlier read.`,
+          ...(typeof until === 'string' ? { until } : {}),
+        },
+      };
+    }
   }
 
   /** Words against the held list; beyond the limit (an incomplete list) GitHub's search is asked too. */
@@ -206,20 +220,22 @@ export class RepositoryService {
 
   /** ONE read for each account at a time: a second ask joins it. */
   async #load(account: GitAccount): Promise<GitRepositoryList> {
-    const running = this.#reading.get(account.id);
-    if (running !== undefined) return await running;
     const epoch = this.deps.accounts.signInEpoch(account.id);
+    // A read that began under another sign-in is never joined: it is its own new read, and the old one clears nothing of it.
+    const running = this.#reading.get(account.id);
+    if (running !== undefined && running.epoch === epoch) return await running.job;
     const failed = this.#failed.get(account.id);
     if (failed !== undefined) {
       if (failed.epoch === epoch && this.deps.now() < failed.until) throw failed.error;
       this.#failed.delete(account.id);
     }
     const job = this.#readAll(account, epoch).then(list => this.#keep(account.id, epoch, list));
-    this.#reading.set(account.id, job);
+    const mine = { epoch, job };
+    this.#reading.set(account.id, mine);
     try {
       return await job;
     } finally {
-      if (this.#reading.get(account.id) === job) this.#reading.delete(account.id);
+      if (this.#reading.get(account.id) === mine) this.#reading.delete(account.id);
     }
   }
 
@@ -229,6 +245,8 @@ export class RepositoryService {
       return { answer: await this.deps.accounts.api(id, call) };
     } catch (error) {
       const status = error instanceof ApiError ? error.status : 0;
+      if ((await this.deps.accounts.find(id)) === undefined)
+        throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
       if (status === 401) return { failure: this.#signedOut(await this.#loginOf(id)) };
       return { failure: this.#unreachable(await this.#loginOf(id)) };
     }
@@ -245,7 +263,8 @@ export class RepositoryService {
     let problem: Failure | undefined;
     let skipped = 0;
     let orgLogins = new Set<string>();
-    const organisations = await this.#organisations(id);
+    const organisationsRead = await this.#organisations(id);
+    const organisations = organisationsRead.logins;
     orgLogins = new Set(organisations.map(login => login.toLowerCase()));
     for (let page = 1; page <= PAGES; page += 1) {
       const path = `/user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&direction=desc&per_page=${PAGE}&page=${page}`;
@@ -286,10 +305,14 @@ export class RepositoryService {
       this.#failed.set(id, { epoch, until, error });
       throw error;
     }
-    this.#sameSignIn(id, epoch);
+    // The last look in one go: the account is still there, then the count, then nothing to wait for before it is held.
     if ((await this.deps.accounts.find(id)) === undefined)
       throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
-    const ordered = sorted(rows).slice(0, GIT_REPOSITORY_LIMIT);
+    this.#sameSignIn(id, epoch);
+    // A push between two pages moves a row onto the next page: each repository stands once, by its id.
+    const seenIds = new Set<number>();
+    const once = rows.filter(row => !seenIds.has(row.id) && seenIds.add(row.id));
+    const ordered = sorted(once).slice(0, GIT_REPOSITORY_LIMIT);
     const now = this.deps.now();
     const list: GitRepositoryList = {
       account: id,
@@ -300,12 +323,12 @@ export class RepositoryService {
       limit: GIT_REPOSITORY_LIMIT,
       search: false,
       readAt: new Date(now).toISOString(),
-      organisations: organisationRows(organisations, ordered),
+      organisations: organisationRows(organisations, ordered, complete),
       ...(problem !== undefined
         ? {
             problem: {
               kind: 'partial' as const,
-              words: problem.words + oddWords(skipped),
+              words: problem.words + oddWords(skipped) + (organisationsRead.read ? '' : NO_ORGANISATIONS),
               ...(problem.until === undefined ? {} : { until: problem.until }),
             },
           }
