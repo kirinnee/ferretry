@@ -314,7 +314,7 @@
       },
       {
         "id": "MiniMax-M2.7",
-        "label": "MiniMax M2.7 (retires 2026-11-18)",
+        "label": "MiniMax M2.7",
         "tier": "balanced",
         "efforts": [],
         "context": 200000

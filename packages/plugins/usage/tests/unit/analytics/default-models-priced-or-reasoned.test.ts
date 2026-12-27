@@ -10,7 +10,6 @@ import { normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
 import { analyticsCatalogAliasGroups } from '../../../daemon/lib/analytics/pricing.ts';
 import {
   dottedSpellings,
-  modelPriceConflicts,
   modelCatalogPricingRates,
   PRICED_HALVES,
 } from '../../../daemon/lib/analytics/model-catalog-rates.ts';
@@ -91,6 +90,10 @@ describe('the shipped default model lists', () => {
 
 describe('the shipped lists agree with themselves', () => {
   test('no model has two different prices and no maker row to settle it', () => {
-    expect([...modelPriceConflicts(catalogs).entries()]).toEqual([]);
+    expect(
+      rates
+        .filter(rate => rate.source.kind === 'model_catalog' && rate.source.conflict === true)
+        .map(rate => rate.modelId),
+    ).toEqual([]);
   });
 });

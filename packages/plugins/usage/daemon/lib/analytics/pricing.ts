@@ -119,6 +119,7 @@ export type AnalyticsPricingUnknownReason =
   | 'invalid_created_at'
   | 'unknown_pricing_model'
   | 'pricing_outside_validity_window'
+  | 'conflicting_list_prices'
   | 'incomplete_token_counts'
   | 'invalid_token_counts'
   | 'negative_non_reasoning_output'
@@ -341,6 +342,9 @@ export function snapshotAnalyticsUsagePricing(
 
   const rate = matchingRate(identity, createdAt, catalog);
   if (rate === null) return unknown(identity, 'pricing_outside_validity_window');
+
+  if (rate.source.kind === 'model_catalog' && rate.source.conflict === true)
+    return unknown(identity, 'conflicting_list_prices');
 
   const cost = tokenCost(usage, rate);
   if (cost.kind === 'unknown') return unknown(identity, cost.reason);

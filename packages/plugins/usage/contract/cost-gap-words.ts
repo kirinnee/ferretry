@@ -48,6 +48,8 @@ export function costGapSentence(reason: string, about: CostGapAbout = {}): strin
       return 'The transcript names no model, so no price can be chosen';
     case 'pricing_outside_validity_window':
       return `No price for ${named(about.model)} was in force that day`;
+    case 'conflicting_list_prices':
+      return `No list price for ${named(about.model)}: two lists state different prices and its maker states none to settle it`;
     case 'missing_cache_write_rate':
       return `The price list has no cache-write price for ${named(about.model)}`;
     case 'missing_reasoning_rate':

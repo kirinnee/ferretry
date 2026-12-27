@@ -92,6 +92,7 @@ export function callGapCode(why: string | undefined): string {
   if (why.startsWith('the catalog has no reasoning price')) return 'missing_reasoning_rate';
   if (why.startsWith('the transcript does not split')) return 'missing_anthropic_cache_write_split';
   if (why.startsWith('the catalog has no cache-write price')) return 'missing_cache_write_rate';
+  if (why.startsWith('the lists state different prices')) return 'conflicting_list_prices';
   return 'unknown_pricing_model';
 }
 
@@ -101,6 +102,8 @@ export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRa
   if (identity === null) return { why: 'the transcript names no model for this call' };
   const rate = rateFor(identity.modelId, call.at, catalog);
   if (rate === undefined) return { why: `no price for ${identity.modelId} in the rate catalog at that time` };
+  if (rate.source.kind === 'model_catalog' && rate.source.conflict === true)
+    return { why: `the lists state different prices for ${identity.modelId} and its maker states none` };
   const { rates } = ratesForSize(rate, call.input + call.cacheRead + call.cacheWrite);
   const fresh = BigInt(call.input) * BigInt(rates.input);
   const cached = BigInt(call.cacheRead) * BigInt(rates.cachedInput);

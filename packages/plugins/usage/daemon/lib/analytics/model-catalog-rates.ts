@@ -124,7 +124,7 @@ function sameNumbers(a: AnalyticsPricingRate, b: AnalyticsPricingRate): boolean 
 /**
  * The price a model takes: its MAKER's catalog's when that lists it, else every other listing. When the listings that decide
  * disagree (two halves of one list, or two shops, no row of the maker) NO price is taken: a letter-order winner would be a number
- * nobody chose. `modelPriceConflicts` names them.
+ * nobody chose. The rate is kept with `source.conflict`, and every reader that prices a session refuses it and says why.
  */
 function pickCandidate(
   candidates: readonly Candidate[],
@@ -136,26 +136,6 @@ function pickCandidate(
   const first = deciding[0] as Candidate;
   if (deciding.some(candidate => !sameNumbers(candidate.rate, first.rate))) return { kind: 'conflict' };
   return { kind: 'one', chosen: first, maker };
-}
-
-/** The models that have two different prices and no maker's row to settle it, each with one sentence saying so. */
-export function modelPriceConflicts(catalogs: readonly ModelPriceCatalog[]): ReadonlyMap<string, string> {
-  const seen = new Map<string, Candidate[]>();
-  for (const catalog of catalogs)
-    for (const half of PRICED_HALVES)
-      for (const { id, price } of catalog[half]?.models ?? []) {
-        const [rate] = modelCatalogPricingRates([{ id: catalog.id, claude: { models: [{ id, price }] } }]);
-        if (rate === undefined) continue;
-        seen.set(identityOf(id), [...(seen.get(identityOf(id)) ?? []), { catalog: catalog.id, rate }]);
-      }
-  const out = new Map<string, string>();
-  for (const [identity, candidates] of seen)
-    if (pickCandidate(candidates).kind === 'conflict')
-      out.set(
-        identity,
-        `No list price for ${identity}: ${[...new Set(candidates.map(c => c.catalog))].join(' and ')} state different prices and the maker states none to settle it.`,
-      );
-  return out;
 }
 
 /** Every catalog model's price as an analytics rate, one per model identity. */
@@ -255,7 +235,13 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
     .filter(([identity]) => !tierAliases.has(identity))
     .flatMap(([identity, candidates]) => {
       const picked = pickCandidate(candidates);
-      if (picked.kind === 'conflict') return [];
+      if (picked.kind === 'conflict') {
+        // Kept as a rate that says so, never dropped: a dropped one reads "no list price" with no reason.
+        const first = (candidates[0] as Candidate).rate;
+        return first.source.kind === 'model_catalog'
+          ? [{ ...first, source: { ...first.source, conflict: true as const } }]
+          : [];
+      }
       const { chosen, maker } = picked;
       const aliases = [...tierAliases.entries()].filter(([, target]) => target === identity).map(([name]) => name);
       const named = (rate: AnalyticsPricingRate): AnalyticsPricingRate =>

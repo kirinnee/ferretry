@@ -231,6 +231,11 @@ export const AnalyticsPricingSourceSchema = z.discriminatedUnion('kind', [
     longContext: z
       .strictObject({ aboveInputTokens: z.number().int().positive(), rates: AnalyticsPricingRatesSchema })
       .optional(),
+    /**
+     * Two lists state DIFFERENT prices for this model and no maker's row settles it. The numbers on the rate are one of them, kept
+     * only so the row can be seen; every reader that prices a session refuses a rate that carries this and says why instead.
+     */
+    conflict: z.literal(true).optional(),
   }),
 ]);
 export type AnalyticsPricingSource = z.infer<typeof AnalyticsPricingSourceSchema>;
