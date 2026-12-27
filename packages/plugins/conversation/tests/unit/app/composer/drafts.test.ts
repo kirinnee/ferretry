@@ -113,6 +113,41 @@ describe('daemon-scoped drafts', () => {
     should(new DaemonDraftStore(storage).load(scopeA)).equal(long);
   });
 
+  it('should never drop another chat’s long text for room: short ones go first, else the new one is said not to be kept', () => {
+    const long = (letter: string): string => letter.repeat(20_000);
+    let value: string | null = null;
+    const little: DraftStorage = {
+      getItem: () => value,
+      setItem: (_key, candidate) => {
+        if (candidate.length > 45_000) throw new Error('quota');
+        value = candidate;
+      },
+    };
+    const drafts = new DaemonDraftStore(little);
+    const short = daemonFerretScope(daemonA, 'short');
+    const third = daemonFerretScope(daemonA, 'third');
+    should(drafts.save(scopeA, long('a'), 1)).be.true();
+    should(drafts.save(short, 's'.repeat(10_000), 2)).be.true();
+    // The short one makes room: the machine holds it as well.
+    should(drafts.save(scopeB, long('b'), 3)).be.true();
+    should(drafts.load(short)).equal('');
+    should(drafts.save(third, long('c'), 4)).be.false();
+    should(drafts.load(scopeA)).equal(long('a'));
+    should(drafts.load(scopeB)).equal(long('b'));
+    should(drafts.load(third)).equal('');
+    // Sent or emptied, a text frees its room.
+    drafts.clear(scopeA);
+    should(drafts.save(third, long('c'), 5)).be.true();
+  });
+
+  it('should not cut a long text at the number of drafts either', () => {
+    let store = upsertDraft(emptyDraftStore(), scopeA, 'x'.repeat(20_000), 0);
+    for (let index = 1; index <= MAX_DRAFTS + 1; index += 1)
+      store = upsertDraft(store, daemonFerretScope(daemonA, `session-${index}`), String(index), index);
+    should(Object.keys(store.drafts)).have.length(MAX_DRAFTS);
+    should(store.drafts[daemonFerretKey(scopeA)]?.text).have.length(20_000);
+  });
+
   it('should load, save, and clear only the requested daemon scope', () => {
     const storage = new MemoryStorage();
     const drafts = new DaemonDraftStore(storage);

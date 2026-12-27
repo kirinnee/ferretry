@@ -1,4 +1,5 @@
 import { localKey, RECORD_FORMAT } from '@ferretry/app';
+import { DRAFT_MAX_CHARS } from '../../contract/index.ts';
 import { type DaemonFerretScope, type DaemonId, daemonFerretKey } from './seam.ts';
 
 /** The sole browser-storage key for composer drafts. */
@@ -59,15 +60,25 @@ export const parseDraftStore = (raw: string | null): DraftStore => {
   return { format: RECORD_FORMAT, drafts };
 };
 
+/**
+ * The drafts that may make room, the oldest first: never the newest, and never one longer than the machine's shared draft can
+ * hold, for this device's copy is then the only one there is.
+ */
+const droppable = (store: DraftStore): readonly string[] =>
+  Object.entries(store.drafts)
+    .sort(([, a], [, b]) => a.at - b.at)
+    .slice(0, -1)
+    .filter(([, entry]) => entry.text.length <= DRAFT_MAX_CHARS)
+    .map(([key]) => key);
+
 export const evictDraftLru = (store: DraftStore, max = MAX_DRAFTS): DraftStore => {
-  const keys = Object.keys(store.drafts);
-  if (keys.length <= max) return store;
-  const drafts: Record<string, DraftEntry> = {};
-  for (const key of keys.sort((a, b) => (store.drafts[b]?.at ?? 0) - (store.drafts[a]?.at ?? 0)).slice(0, max)) {
-    const entry = store.drafts[key];
-    if (entry) drafts[key] = entry;
-  }
-  return { format: RECORD_FORMAT, drafts };
+  const over = Object.keys(store.drafts).length - max;
+  if (over <= 0) return store;
+  const gone = new Set(droppable(store).slice(0, over));
+  return {
+    format: RECORD_FORMAT,
+    drafts: Object.fromEntries(Object.entries(store.drafts).filter(([key]) => !gone.has(key))),
+  };
 };
 
 /** Upserts a daemon-scoped draft; blank input removes it. One too long to keep changes nothing: the older copy is better than none. */
@@ -174,23 +185,25 @@ export class DaemonDraftStore {
       // never make the same oversized write twice.
     }
     // Quota is monotonic as entries are removed. Probe for the largest
-    // newest-first subset that fits, so a one-entry overflow loses only the
-    // oldest entry rather than collapsing immediately to a small fixed cap.
-    // The empty document (retained = 0) is deliberately excluded: if even
-    // the single newest draft overflows, every candidate fails and we leave
-    // the previously persisted store intact instead of erasing it.
-    let lower = 1;
-    let upper = Object.keys(store.drafts).length - 1;
+    // subset that fits, so a one-entry overflow loses only the oldest entry
+    // rather than collapsing immediately to a small fixed cap. Only what may
+    // go goes (`droppable`): when the newest and the long ones alone overflow,
+    // every candidate fails and the previously persisted store stays intact.
+    const all = Object.keys(store.drafts).length;
+    let lower = all - droppable(store).length;
+    let upper = all - 1;
+    let kept = false;
     while (lower <= upper) {
       const retained = Math.floor((lower + upper) / 2);
       try {
         this.#storage.setItem(this.#key, JSON.stringify(evictDraftLru(store, retained)));
         lower = retained + 1;
+        kept = true;
       } catch {
         upper = retained - 1;
       }
     }
-    return lower > 1;
+    return kept;
   }
 }
 
