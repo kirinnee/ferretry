@@ -7,7 +7,7 @@ const scene = visualScene({ entry: 'fixtures/logins-settings-scene.tsx', from: i
 const FAKE_PASTED_KEY = 'sk-or-v1-FAKE0000000000000000000000000000';
 
 describe('the Logins settings tab (phone)', () => {
-  it('masks a pasted key in the full form, refuses it, and clears the slot', () =>
+  it('takes a pasted key in its own hidden field, and the page holds no copy of it before the press or after a refused add', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=studio-light&view=list');
       await page.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
@@ -17,12 +17,22 @@ describe('the Logins settings tab (phone)', () => {
       await page.locator('[data-provider-tile="zai-glm"]').click();
       await page.locator('[data-quick-key-more]').click();
       const slot = page.locator('[data-add-login-form="zai-glm"] input').first();
-      await slot.fill(FAKE_PASTED_KEY);
-      await page.locator('[data-secret-masked]').waitFor({ state: 'visible' });
-      expect(await slot.getAttribute('type'), 'the key is typed into a password field').toBe('password');
+      const key = page.locator('[data-add-login-key] input').first();
+      await key.fill(FAKE_PASTED_KEY);
+      expect(await key.getAttribute('type'), 'the key is typed into a password field').toBe('password');
+      const html = (): Promise<string> => page.evaluate(() => document.documentElement.outerHTML);
+      expect(await html(), 'BEFORE the press the page’s own HTML holds no copy of the key').not.toContain(
+        FAKE_PASTED_KEY,
+      );
       await page.locator('[data-change-submit]').click();
       await page.locator('[data-change-refusal]').waitFor({ state: 'visible' });
-      expect(await slot.inputValue(), 'a refused key leaves its slot empty').toBe('');
+      // The key is in its own field only (or already in the Vault); the slot holds the reference, and no copy is in the page.
+      expect(await slot.evaluate(node => (node as HTMLInputElement).type), 'the slot is a plain reference field').toBe(
+        'text',
+      );
+      expect(await html(), 'after a refused add the page’s own HTML holds no copy of the key').not.toContain(
+        FAKE_PASTED_KEY,
+      );
       expect(await page.evaluate(() => document.body.innerText), 'the key is never drawn as text').not.toContain(
         FAKE_PASTED_KEY,
       );

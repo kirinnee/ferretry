@@ -28,15 +28,38 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
     refuse,
     asked,
     cards: undefined as unknown,
+    archived: [] as unknown[],
+    archivedMore: false,
+    archivedReads: [] as string[],
+    posts: [] as string[],
+    closeAnswer: true,
+    openAnswer: true,
+    failPost: false,
     listeners: [] as ((...args: never[]) => void)[],
     ferrets: [{ id: 'zoe-1', name: 'zoe' }] as unknown[],
   };
   const client = {
-    call: async (route: string, init?: { readonly query?: Record<string, string> }) => {
+    call: async (
+      route: string,
+      init?: { readonly query?: Record<string, string>; readonly params?: Record<string, string> },
+    ) => {
       if (route === 'GET /v1/topic-overview') {
         if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
         if (world.cards !== undefined) return world.cards;
         throw Object.assign(new Error('no such address'), { status: 404 });
+      }
+      if (route === 'POST /v1/topics/:id/close' || route === 'POST /v1/topics/:id/open') {
+        world.posts.push(
+          `${route.endsWith('close') ? 'close' : 'open'} ${(init as { params?: { id?: string } } | undefined)?.params?.id}`,
+        );
+        if (world.failPost) throw Object.assign(new Error('busy'), { status: 503 });
+        return route.endsWith('close') ? { closed: world.closeAnswer } : { opened: world.openAnswer };
+      }
+      if (route === 'GET /v1/topics' && init?.query?.state === 'archived') {
+        const cursor = init.query.cursor;
+        world.archivedReads.push(cursor ?? 'first');
+        if (cursor !== undefined) return { rows: [], next: null };
+        return { rows: world.archived, next: world.archivedMore ? 'more' : null };
       }
       if (route === 'GET /v1/ferrets') return { ferrets: world.ferrets };
       if (route !== 'GET /v1/topics') throw new Error(`not asked for here: ${route}`);
@@ -216,5 +239,165 @@ describe('the cards', () => {
     const root = await draw(failing.client);
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('The topics could not be read.');
     expect(root.querySelector('[data-topic-card]')).toBeNull();
+  });
+});
+
+describe('closing a topic', () => {
+  const press = async (root: HTMLElement, id: string) => {
+    await interact(() => root.querySelector<HTMLButtonElement>(`[data-topic-more="${id}"]`)?.click());
+    await interact(() => root.querySelector<HTMLButtonElement>(`[data-topic-close="${id}"]`)?.click());
+    await interact(() => undefined);
+  };
+
+  it('closes from the "..." of a card without opening it, says what stays open, and Undo opens it again', async () => {
+    const opened: string[] = [];
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(7, { waiting: 2 }), card(8)]);
+    const root = await draw(client, topic => opened.push(topic));
+    await press(root, 'A7');
+    expect(world.posts).toEqual(['close A7']);
+    expect(opened).toEqual([]);
+    const line = root.querySelector('[data-topic-closing]');
+    expect(line?.textContent).toContain('#T7 is closed. 2 questions stay open in the Inbox.');
+    await interact(() => line?.querySelector<HTMLButtonElement>('button')?.click());
+    await interact(() => undefined);
+    expect(world.posts).toEqual(['close A7', 'open A7']);
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T7 is open again.');
+  });
+
+  it('says nothing about questions when none wait', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    const root = await draw(client);
+    await press(root, 'A8');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T8 is closed.');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).not.toContain('question');
+  });
+
+  it('puts the line in the place of the closed card, in the same list, and says it to a screen reader', async () => {
+    const { client, world } = machine([[]]);
+    const all = [1, 2, 3, 4, 5].map(n => card(n, n === 3 ? { waiting: 1 } : {}));
+    world.cards = cardsOf(all);
+    const root = await draw(client);
+    // The daemon's list no longer holds the closed card by the time the page reads again.
+    world.cards = cardsOf(all.filter(each => each.id !== 'A3'));
+    await press(root, 'A3');
+    const items = [...root.querySelectorAll('.fy-topic-cards > li')];
+    expect(items).toHaveLength(5);
+    expect(items[2]?.hasAttribute('data-topic-closing')).toBe(true);
+    expect(items[2]?.textContent).toContain('#T3 is closed. 1 question stays open in the Inbox.');
+    expect(items.filter(each => each.hasAttribute('data-topic-closing'))).toHaveLength(1);
+    expect(root.querySelector('[data-topic-spoken]')?.textContent).toBe(
+      '#T3 is closed. 1 question stays open in the Inbox.',
+    );
+    expect(root.querySelector('[data-topic-spoken]')?.getAttribute('role')).toBe('status');
+  });
+
+  it('starts the ten seconds of Undo when the line is first SEEN, not before', async () => {
+    const watching: { callback: IntersectionObserverCallback; disconnected: boolean }[] = [];
+    const real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      readonly watched = { callback: undefined as unknown as IntersectionObserverCallback, disconnected: false };
+      constructor(callback: IntersectionObserverCallback) {
+        this.watched.callback = callback;
+        watching.push(this.watched);
+      }
+      observe(): void {}
+      disconnect(): void {
+        this.watched.disconnected = true;
+      }
+    } as never;
+    try {
+      const { client, world } = machine([[]]);
+      world.cards = cardsOf([card(7), card(8)]);
+      const root = await draw(client);
+      world.cards = cardsOf([card(8)]);
+      await press(root, 'A7');
+      expect(watching).toHaveLength(1);
+      expect(watching[0]?.disconnected).toBe(false);
+      await interact(() =>
+        watching[0]?.callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as never),
+      );
+      expect(watching[0]?.disconnected).toBe(false);
+      await interact(() => watching[0]?.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as never));
+      expect(watching[0]?.disconnected).toBe(true);
+    } finally {
+      globalThis.IntersectionObserver = real;
+    }
+  });
+
+  it('a close that is refused says so under the list: there is no closed card to stand in the place of', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    world.failPost = true;
+    const root = await draw(client);
+    await press(root, 'A8');
+    expect(root.querySelector('.fy-topic-cards > li[data-topic-closing]')).toBeNull();
+    expect(root.querySelector('p[data-topic-closing]')?.textContent).toContain('could not be closed');
+    // The screen reader hears it too, though the line stands under the list.
+    expect(root.querySelector('[data-topic-spoken]')?.textContent).toContain('#T8 could not be closed. Try again.');
+  });
+
+  it('the last card closed leaves no list to stand in: the line is under the page', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    const root = await draw(client);
+    world.cards = cardsOf([]);
+    await press(root, 'A8');
+    expect(root.querySelector('.fy-topic-cards')).toBeNull();
+    expect(root.querySelector('p[data-topic-closing]')?.textContent).toContain('#T8 is closed.');
+  });
+
+  it('says so when it was not open, and when the close failed', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    const root = await draw(client);
+    world.closeAnswer = false;
+    await press(root, 'A8');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T8 was not open.');
+    world.failPost = true;
+    await press(root, 'A8');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T8 could not be closed. Try again.');
+  });
+
+  it('keeps the closed ones in a shut foot, and Open again says when it was not closed by the owner', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)]);
+    world.archived = [row(40), row(41)];
+    const root = await draw(client);
+    const head = root.querySelector<HTMLButtonElement>('.fy-topic-closed__head');
+    expect(head?.textContent).toBe('Closed (2)');
+    expect(root.querySelector('.fy-topic-closed')).toBeNull();
+    await interact(() => head?.click());
+    expect(root.querySelectorAll('.fy-topic-closed__item')).toHaveLength(2);
+    world.openAnswer = false;
+    const again = [...root.querySelectorAll<HTMLButtonElement>('.fy-topic-closed__item button')].find(
+      each => each.textContent === 'Open again',
+    );
+    await interact(() => again?.click());
+    await interact(() => undefined);
+    expect(world.posts).toEqual(['open A40']);
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('is already open.');
+  });
+
+  it('reads one page for the number while the foot is shut, and the whole list only when it is opened', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)]);
+    world.archived = [row(40), row(41)];
+    world.archivedMore = true;
+    const root = await draw(client);
+    expect(root.querySelector('.fy-topic-closed__head')?.textContent).toBe('Closed (2+)');
+    expect(world.archivedReads).toEqual(['first']);
+    await interact(() => root.querySelector<HTMLButtonElement>('.fy-topic-closed__head')?.click());
+    await interact(() => undefined);
+    expect(world.archivedReads).toContain('more');
+    expect(root.querySelectorAll('.fy-topic-closed__item')).toHaveLength(2);
+  });
+
+  it('has no foot while nothing is closed', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)]);
+    const root = await draw(client);
+    expect(root.querySelector('[data-closed-topics]')).toBeNull();
   });
 });

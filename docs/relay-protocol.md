@@ -3769,12 +3769,21 @@ partial one. The operator runbook is
   serialised. `fy daemon tunnel on|off|status` is the host's door to the
   same route, and `fy daemon status` prints its sentence. The contract is
   `packages/protocol/src/lib/tunnel.ts`.
-- **`cloudflared` is a dependency, not a download.** The Nix package names the store's own binary
+- **`cloudflared` is never fetched by itself.** The Nix package names the store's own binary
   through `FY_CLOUDFLARED` (a `--set-default` wrapper, so an operator's own value wins and agents'
   `PATH` is untouched); the Homebrew cask depends on the `cloudflared` formula; the deb and rpm
-  packages _recommend_ it (neither distribution ships it by default); a standalone install requires it
-  on `PATH` or at `FY_CLOUDFLARED`. `FY_CLOUDFLARED` wins and does not fall back to `PATH` when it
-  names nothing runnable. Ferretry never fetches a binary itself. Without one the carrier is off, and
+  packages _recommend_ it (neither distribution ships it by default). `FY_CLOUDFLARED` wins and does not
+  fall back when it names nothing runnable; then `PATH`; last, Ferretry's own copy. **That copy is put
+  there only by a person's press** (Onboarding's "Computer tools" route: `fleet.configure`,
+  passkey, one job, security log): one release file at a fixed address, its size and SHA-256 compiled
+  into this Ferretry and judged on the closed file before it may run, into the plugin's own folder as
+  the person, never as root. The download may go through one redirect, to the exact hosts named beside
+  the pin. Before **each start** Ferretry looks at the
+  copy: a plain file with one name, the size that was written down, not writable by others, in folders
+  that are the person's own. It does not look at the file's own owner. The whole sum is taken once, when
+  the file is put there: a program that runs as the same user could rewrite the file between any look
+  and the start. A copy that was changed is not started. An
+  install never starts the tunnel. Without a `cloudflared` the carrier is off, and
   `fyd --check` and the boot trail say so with the remedy, in one line. The service is asked only
   when there is a `cloudflared` to run, so a daemon without one makes no tunnel request at all.
 - **The connector token stays in memory.** The daemon passes it to `cloudflared tunnel
@@ -4067,7 +4076,10 @@ libdatachannel — the daemon's engine, below — refuses an ICE restart: an off
 changed is rejected (`Invalid ICE settings from remote SDP`, measured against Chrome's `restartIce()`).
 So a phone that moves from Wi-Fi to cellular does not renegotiate the path it had. Its sessions end the
 way §9 already says sessions end — the keepalive or ICE consent freshness notices within seconds, the
-browser's immediate check on `online` and a network type change notices sooner — and the device does
+browser's immediate check on `online` and a network type change notices sooner; a browser that names no
+other network still says "connected" and opens channels over the dead path, so a session that closes at its own deadline drops the connection with it when a
+ping or a new channel stood unanswered for 3.5 s (longer on a slow line: 4 x its slowest recent pong + 2 s, up to 20 s) and
+nothing at all was heard on the connection meanwhile; one that is merely left does so only when it was the last on it — and the device does
 what it does on any carrier: re-sends reads, reopens streams from their cursors, never re-sends a
 write blind. Meanwhile the relay carries, and a fresh offer on the new network brings the session
 back to a peer-to-peer path. That is "resume without a full re-sync" in the only form §9 permits —
@@ -4089,8 +4101,10 @@ negotiates, every later one opens another channel on the same connection with no
 channel's first message can arrive in the same task as its `open` (measured in Chrome, on a peer that
 is already connected), so a channel buffers from the moment it is created and the socket is announced
 to the session only after the dial has resolved. A connection that `failed` or `closed`, or that
-cannot open a new channel within 4 seconds, is dropped; so is every connection when the device comes
-back online or its network type changes. The next dial negotiates afresh over the network the device
+cannot open a new channel within 4 seconds while nothing at all is heard on it, is dropped; so is every connection when
+the device comes back online or its network type changes. A browser's "change" that names no other type of network is only
+a new estimate of the line (Chrome fires it many times an hour): the held sessions are pinged and nothing is dropped. A
+session that is given up while its channel opens ends that channel alone. The next dial negotiates afresh over the network the device
 is on now — the renegotiation that stands in for the ICE restart libdatachannel refuses.
 
 ### The engine

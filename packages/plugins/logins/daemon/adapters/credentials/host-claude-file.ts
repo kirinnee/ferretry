@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { RootsPort } from '@ferretry/kernel/contract';
+import { type ClaudeAccountIds, claudeAccountIdsOf } from '../../lib/credentials/claude-account.ts';
 import { type HostCredentialFacts, localCredentialFacts } from '../../lib/credentials/credential-status.ts';
 
 /**
@@ -9,8 +10,14 @@ import { type HostCredentialFacts, localCredentialFacts } from '../../lib/creden
  */
 export const MAX_SIGN_IN_FILE_BYTES = 64 * 1024;
 
-/** The one file of the person's Claude home this adapter opens; the manifest's `harnessFiles` names it too. */
+/** The one file INSIDE the person's Claude home this adapter opens; the manifest's `harnessFiles` names it too. */
 const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
+
+/** The account file Claude Code keeps BESIDE its home; the manifest's `harnessFiles` names it too. */
+const CLAUDE_ACCOUNT_FILE = '.claude.json';
+
+/** The most that file may be before it is not read (16 MiB): it grows with every project folder, a few hundred KiB is common. */
+export const MAX_ACCOUNT_FILE_BYTES = 16 * 1024 * 1024;
 
 /** The fixed word in front of what is hashed, so the digest is no bare hash of a token anyone else could make. */
 const SIGN_IN_DIGEST_WORD = 'ferretry/host-sign-in/1:';
@@ -64,5 +71,27 @@ export async function readHostClaudeCredential(
     };
   } catch {
     return { outcome: 'unreadable', reason: 'the file could not be read' };
+  }
+}
+
+/**
+ * The two ids of the account the person's OWN Claude sign-in belongs to (`store: host`): `oauthAccount.accountUuid` and
+ * `.organizationUuid` of `<home>/.claude.json`, which Claude Code compares a conversation's owner records with. Both or
+ * nothing. The file also holds the person's projects and server settings: it is parsed HERE, only the two ids leave, and no
+ * failure says anything of its content. Read at each question through `RootsPort.harnessFile` (this one file, no link).
+ *
+ * GAP: the same as above, a Claude home moved with `CLAUDE_CONFIG_DIR` keeps this file inside that home and is not reachable.
+ */
+export async function readHostClaudeAccount(
+  roots: Pick<RootsPort, 'harnessFile'>,
+  userHome: string,
+): Promise<ClaudeAccountIds | undefined> {
+  try {
+    const file = roots.harnessFile(join(userHome, CLAUDE_ACCOUNT_FILE));
+    const stat = await file.stat();
+    if (stat === undefined || stat.size > MAX_ACCOUNT_FILE_BYTES) return undefined;
+    return claudeAccountIdsOf(await file.readText(MAX_ACCOUNT_FILE_BYTES));
+  } catch {
+    return undefined;
   }
 }

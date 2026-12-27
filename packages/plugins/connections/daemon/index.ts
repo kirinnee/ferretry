@@ -20,6 +20,7 @@ import {
   type ConnectionAdvertisement,
   type ConnectionsConfig,
   type RelayLeg,
+  type TunnelProgramApi,
   type TunnelStatusView,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
@@ -74,6 +75,8 @@ export interface OtherConnections {
   readonly webrtc: Carrier;
   readonly tunnelStatus: () => Promise<TunnelStatusView>;
   readonly tunnelChange: RouteHandler;
+  /** The tunnel's program, for Onboarding's port; absent in a suite that scripts the carriers only. */
+  readonly tunnelProgram?: TunnelProgramApi;
   readonly webrtcOffer: RouteHandler;
 }
 class UnavailableCarrier implements Carrier {
@@ -619,6 +622,10 @@ export function buildConnections(
         tunnel: () =>
           other?.tunnelStatus() ??
           Promise.reject(new ApiError(503, 'the tunnel carrier is unavailable', 'plugin_unavailable')),
+      },
+      tunnelProgram: {
+        read: async () => await (other?.tunnelProgram?.read() ?? unavailable()),
+        install: async () => await (other?.tunnelProgram?.install() ?? unavailable()),
       },
     },
     hooks: {

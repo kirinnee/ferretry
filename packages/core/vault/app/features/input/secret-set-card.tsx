@@ -225,6 +225,10 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
       onSubmit={event => void send(event)}
     >
       {embedded === true ? null : <h2 className="m-0 text-ui font-semibold text-fg">{who} needs secrets</h2>}
+      {/* The ferret's own words about the whole ask, as plain text and marked as its words: he reads WHY before he gives a secret. */}
+      <p className="m-0 text-meta text-muted" data-input-agent-says="">
+        {who} says: “{request.prompt}”
+      </p>
       <p className="m-0 text-ui text-fg" data-input-set-promise="">
         {SET_PROMISE}
       </p>

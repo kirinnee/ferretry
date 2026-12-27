@@ -295,9 +295,9 @@ let
         # voice worker alone (packages/plugins/voice/daemon/worker/native-addon.ts), never through LD_LIBRARY_PATH, which every
         # program the daemon starts would inherit. macOS has the library in the system.
         extraCompileFlags = lib.optionalString pkgs.stdenv.hostPlatform.isLinux " --define '__FY_CXX_RUNTIME__=\"${pkgs.stdenv.cc.cc.lib}/lib/libstdc++.so.6\"'";
-        # The hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a DEPENDENCY,
-        # never a download: this package names the store's own binary through FY_CLOUDFLARED, which the
-        # daemon reads before searching PATH. `--set-default` keeps an operator's own FY_CLOUDFLARED
+        # The hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). Here it is a
+        # DEPENDENCY: this package names the store's own binary through FY_CLOUDFLARED, which the daemon
+        # reads first, so nothing is ever loaded by a press. `--set-default` keeps an operator's own FY_CLOUDFLARED
         # winning, and naming the binary rather than prefixing PATH keeps it off every agent's PATH.
         postInstall = ''
           wrapProgram "$out/bin/fyd" --set-default FY_CLOUDFLARED ${lib.getExe pkgs.cloudflared}

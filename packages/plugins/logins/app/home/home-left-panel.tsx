@@ -1,10 +1,10 @@
 /**
- * `home.left:left`: the Status card on a computer's first page: the one number left over all logins, its bar and what refills next.
+ * `home.left:left`: the Status card on a computer's first page: one line for each maker (its week left, its bar and what refills next), no sum.
  * It leads to Status, which has the bars by type of plan and the row for each login. The words and the arithmetic are Logins'
  * `quotaTogether`, the same answer Status draws; the read is the store's (one `GET /v1/logins` shared with the signed-out lines).
  */
 import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
-import { RouteLink, StatusGlance } from '@ferretry/app/ui';
+import { RouteLink, StatusMakersGlance } from '@ferretry/app/ui';
 import { quotaTogether } from '../../contract/quota-together.ts';
 import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
 
@@ -55,10 +55,10 @@ export function HomeLeftPanel({
       </HomeCard>
     );
   }
-  const { total } = quotaTogether(read.list.logins, now(), viewerZoneName());
+  const { kinds } = quotaTogether(read.list.logins, now(), viewerZoneName());
   return (
     <HomeCard title="Status" {...link}>
-      <StatusGlance total={total} {...(to === undefined ? {} : { to })} />
+      <StatusMakersGlance kinds={kinds} {...(to === undefined ? {} : { to })} />
     </HomeCard>
   );
 }

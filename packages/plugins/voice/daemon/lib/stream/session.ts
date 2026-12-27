@@ -157,6 +157,7 @@ export class VoiceStream implements SocketHandler {
       streamId: parts.streamId,
       log: parts.log,
       ended: () => this.ended,
+      slowClass: () => this.start?.class === 'a',
       noteSoon: (ms, voiced) => this.deliverer.cut(ms, voiced),
       pauseMs: () => (this.doneSamples / SECOND) * 1000,
       encode: async samples => {
@@ -169,7 +170,9 @@ export class VoiceStream implements SocketHandler {
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
       // The first sound after a silence goes down at once, not at the next tick (reply-out.ts); the tick goes on as ever.
       soundReady: () => {
-        if (this.start !== undefined) this.emit();
+        if (this.start === undefined) return;
+        this.emit();
+        this.sendAhead();
       },
     });
     this.lone = new LoneTurns({
@@ -347,7 +350,10 @@ export class VoiceStream implements SocketHandler {
       this.endWith(STREAM_CLOSES.silentPhone);
       return;
     }
-    if (this.start !== undefined) this.emit();
+    if (this.start !== undefined) {
+      this.emit();
+      this.sendAhead();
+    }
     // The unit just sent was the last one a dictation has to say: its words are all down (or it has none), so it ends itself.
     if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended);
     if (!this.ended && this.phase !== 'loading') void this.step();
@@ -856,6 +862,15 @@ export class VoiceStream implements SocketHandler {
     if (this.phase === 'working')
       return this.finalSince !== undefined && this.parts.clock.nowMs() - this.finalSince > BEHIND_MARK_MS;
     return false;
+  }
+
+  /** The reply's finished sound goes down before its time, so a connection that stops for a moment is not heard (`SEND_AHEAD_MS`). */
+  private sendAhead(): void {
+    for (let left = this.replyOut.aheadUnits(); left > 0 && !this.ended; left -= 1) {
+      const sound = this.replyOut.nextSound();
+      if (sound === undefined) return;
+      this.emit(() => sound);
+    }
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */

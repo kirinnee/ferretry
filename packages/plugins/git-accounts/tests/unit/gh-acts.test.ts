@@ -9,6 +9,7 @@ import {
   type GhRow,
   ghRows,
   onlyLooks,
+  START_RULES,
 } from '../../contract/index.ts';
 import { judgeGh } from '../../daemon/features/gh-run/gh-policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
@@ -23,21 +24,21 @@ describe('one table', () => {
     for (const command of ghCommands()) {
       const argv = [...command.split(' '), ...(command === 'pr create' ? ['--head', 'b'] : [])];
       const rows = ghRows(argv) ?? [];
-      const closed = closedRow(rows);
-      expect(judgeGh(argv).kind, command).toBe(closed === undefined ? 'run' : 'refuse');
-      if (closed === undefined) expect(() => checkGhArgs(argv), command).not.toThrow();
-      else expect(() => checkGhArgs(argv), command).toThrow(GH_ROWS[closed].name);
-      const fenced = ghWriteRefusal(argv, 'acme/app', project, account, [account]);
+      const closed = closedRow(rows, START_RULES);
+      expect(judgeGh(argv, START_RULES).kind, command).toBe(closed === undefined ? 'run' : 'refuse');
+      if (closed === undefined) expect(() => checkGhArgs(argv, START_RULES, true), command).not.toThrow();
+      else expect(() => checkGhArgs(argv, START_RULES, true), command).toThrow(GH_ROWS[closed].name);
+      const fenced = ghWriteRefusal(argv, 'acme/app', project, account, [account], START_RULES);
       if (closed === undefined) expect(fenced, command).toBeUndefined();
       else expect(fenced, command).toContain(GH_ROWS[closed].name);
       // Another project's repository can be read, never written.
-      const other = ghWriteRefusal([...argv, '-R', 'acme/other'], 'acme/app', project, account, [account]);
+      const other = ghWriteRefusal([...argv, '-R', 'acme/other'], 'acme/app', project, account, [account], START_RULES);
       expect(other === undefined, command).toBe(onlyLooks(rows));
     }
   });
 
   test('what is open by itself today, by name: nothing that starts at Ask or Off', () => {
-    const open = (Object.keys(GH_ROWS) as GhRow[]).filter(row => closedRow([row]) === undefined);
+    const open = (Object.keys(GH_ROWS) as GhRow[]).filter(row => closedRow([row], START_RULES) === undefined);
     expect(open).toEqual([
       'work',
       'merge',
@@ -115,8 +116,8 @@ describe('gh api follows the same rows', () => {
   for (const [row, argv] of rows)
     test(`${argv.slice(1).join(' ')} is "${GH_ROWS[row].name}"`, () => {
       expect(ghRows(argv)).toEqual([row]);
-      const said = ghWriteRefusal(argv, 'acme/app', project, account, [account]);
-      if (closedRow([row]) === undefined) expect(said).toBeUndefined();
+      const said = ghWriteRefusal(argv, 'acme/app', project, account, [account], START_RULES);
+      if (closedRow([row], START_RULES) === undefined) expect(said).toBeUndefined();
       else expect(said).toContain(`"${GH_ROWS[row].name}" is not open to ferrets`);
     });
 
@@ -184,7 +185,7 @@ describe('gh api follows the same rows', () => {
     const query = ['api', 'graphql', '-f', 'query={viewer{login}}'];
     const looking = ghRows(query) ?? [];
     for (const row of looking) {
-      const off = { [row]: 'off' } as const;
+      const off = { rows: { [row]: 'off' }, damaged: false } as const;
       const command = ghCommands().find(each => ghRows(each.split(' '))?.[0] === row) as string;
       const pairs = twins.filter(([, argv]) => ghRows(argv)?.[0] === row);
       expect(pairs.length, row).toBeGreaterThan(0);
@@ -195,14 +196,16 @@ describe('gh api follows the same rows', () => {
           `${row}: ${argv.join(' ')}`,
         ).toContain(`"${GH_ROWS[row].name}" is not open`);
     }
-    expect(ghWriteRefusal(query, 'acme/app', project, account, [account], { lists: 'ask' })).toContain('is not open');
+    expect(
+      ghWriteRefusal(query, 'acme/app', project, account, [account], { rows: { lists: 'ask' }, damaged: false }),
+    ).toContain('is not open');
     // And one somebody opened is open.
-    expect(judgeGh(['label', 'delete', 'x'], { delete: 'on' }).kind).toBe('run');
+    expect(judgeGh(['label', 'delete', 'x'], { rows: { delete: 'on' }, damaged: false }).kind).toBe('run');
   });
 
   test('a ferret sends plain headers only: another could make a DELETE of a POST', () => {
     const judge = (...more: string[]) =>
-      ghWriteRefusal(at('POST', 'issues', ...more), 'acme/app', project, account, [account]);
+      ghWriteRefusal(at('POST', 'issues', ...more), 'acme/app', project, account, [account], START_RULES);
     for (const header of ['Accept: a', 'X-GitHub-Api-Version: 2022-11-28', 'if-none-match: "x"']) {
       expect(judge('-H', header)).toBeUndefined();
       expect(judge(`--header=${header}`)).toBeUndefined();
@@ -216,7 +219,7 @@ describe('gh api follows the same rows', () => {
     ])
       for (const more of [['-H', header], ['--header', header], [`--header=${header}`]])
         expect(judge(...more), more.join(' ')).toContain('sends only the headers');
-    expect(ghWriteRefusal(['api', 'user', '-H'], 'acme/app', project, account, [account])).toContain(
+    expect(ghWriteRefusal(['api', 'user', '-H'], 'acme/app', project, account, [account], START_RULES)).toContain(
       'only the headers',
     );
   });
@@ -245,7 +248,9 @@ describe('gh api follows the same rows', () => {
       ['api'],
     ]) {
       expect(ghRows(argv), argv.join(' ')).toBeUndefined();
-      expect(ghWriteRefusal(argv, 'acme/app', project, account, [account]), argv.join(' ')).toStartWith('Refused:');
+      expect(ghWriteRefusal(argv, 'acme/app', project, account, [account], START_RULES), argv.join(' ')).toStartWith(
+        'Refused:',
+      );
     }
   });
 

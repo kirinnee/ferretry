@@ -87,6 +87,24 @@ export default definePlugin({
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
       }),
+      // The copies the updates left beside the Ferretry folder. Deleting is the owner's, with a fresh passkey on a governed device.
+      route('GET /v1/daemon/update/copies', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/daemon/update/copies/delete', {
+        naturallyIdempotent: 'it names the copies it deletes, so a repeat finds none of them and deletes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+      }),
       route('PATCH /v1/daemon/update/settings', {
         minimum: 'operator',
         caller: 'person',

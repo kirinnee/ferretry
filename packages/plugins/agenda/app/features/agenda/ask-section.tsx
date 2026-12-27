@@ -7,7 +7,7 @@
  * never the colour alone, the same in every item, and is not drawn at all when it has no words. A part that ALLOWS something with a press is never folded.
  */
 
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isLong } from '../../lib/ask-view.ts';
 import { SegmentSign, segmentOfPart, WorkProse } from '../../shell.ts';
 import './ask-wide-sizes.css';
@@ -37,6 +37,8 @@ export interface AskSectionProps {
   readonly ownName?: boolean | undefined;
   /** A PROGRAM asks (a permission, a merge or push question, a sign-in, a Request, a program's own item): the about card is "What this is about", never "What you wanted", and its words stand as written. */
   readonly program?: boolean | undefined;
+  /** What stands at the END of the card, under its words (a notice's Got it): inside the card, never above the words. */
+  readonly children?: ReactNode;
 }
 // Every part that is one of the cards (what I need, about, based on, context, where we are) is drawn as a named card in every item, old form or new: no item is
 // "plain" any more (Kirin, Dec 26 10:06 PM: "where are all the agenda fields?"). A part that is no card (links, a tab's words) keeps its label.
@@ -53,6 +55,7 @@ export function AskSection({
   allows = false,
   ownName = false,
   program = false,
+  children,
 }: AskSectionProps) {
   const segment = segmentOfPart(part);
   const wanted = part === 'about' && segment !== undefined && !program;
@@ -154,6 +157,7 @@ export function AskSection({
             head
           )}
           {more}
+          {children}
         </div>
       ) : (
         <>
@@ -169,6 +173,7 @@ export function AskSection({
             </div>
           ) : null}
           {more}
+          {children}
         </>
       )}
     </section>

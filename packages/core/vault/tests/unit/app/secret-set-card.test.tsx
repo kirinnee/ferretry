@@ -82,6 +82,13 @@ describe('the card of many secrets', () => {
     const { mounted } = await card();
     const root = mounted.container;
 
+    // The ferret's own sentence about the whole ask stands at the top, as plain text and marked as its words.
+    const says = q<HTMLElement>(root, '[data-input-agent-says]');
+    expect(says.textContent).toBe('The ferret says: “I need these to run the demo”');
+    expect(says.children).toHaveLength(0);
+    expect(
+      says.compareDocumentPosition(q(root, '[data-input-set-promise]')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(root.querySelector('[data-input-set-promise]')?.textContent).toBe(SET_PROMISE);
     expect(SET_PROMISE).toContain('can use it in commands');
     expect(root.querySelectorAll('[data-input-row-kind="secret"]').length).toBe(3);

@@ -260,13 +260,21 @@ export const archiveTopic = (id: number, at: string, cutoff: string, version: nu
 });
 
 /**
+ * The SQL of the one guard: true when the asks row is NOT a topic the owner closed. `table` is the alias of the asks row in the statement.
+ * It reads the newest version row twice by its key (`ask_versions` is keyed by ask and version).
+ */
+const notClosedByOwnerSql = (table: string): string => `NOT (${table}.state = 'archived'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.by') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'owner'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.v') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
+
+/**
  * An agenda written on a topic brings the topic back in the same transaction: an archived topic is open again (its version moves, so
  * a reader's etag is refused), an open one is left as it is. Changes no row when the topic is gone or is no topic, which refuses the write.
  */
 export const wakeTopic = (id: number, at: string): Statement => ({
   sql: `UPDATE asks SET closed_at = CASE WHEN state = 'archived' THEN ? ELSE closed_at END,
           version = version + CASE WHEN state = 'archived' THEN 1 ELSE 0 END, state = 'open'
-        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived')`,
+        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived') AND ${notClosedByOwnerSql('asks')}`,
   params: [at, id],
   expectChanges: 1,
 });
