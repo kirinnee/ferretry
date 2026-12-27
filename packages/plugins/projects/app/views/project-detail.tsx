@@ -1,6 +1,6 @@
 import { useRouter } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { type ProjectInfo, ProjectInfoSchema, type ProjectsInsights } from '../../contract/index.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, projectFerrets } from '../lib/ferrets.ts';
@@ -11,6 +11,8 @@ import { useProjectSettings } from '../features/project-setup/use-project-settin
 import { type FerretsPhase, FerretsTab } from '../features/project-page/ferrets-tab.tsx';
 import { FilesTab } from '../features/project-page/files-tab.tsx';
 import { MoreTab } from '../features/project-page/more-tab.tsx';
+import { EmptyProjectQuestion } from '../features/repository-pick/empty-project-question.tsx';
+import { useUnfinishedCopies } from '../features/repository-pick/use-unfinished-copies.ts';
 import { NeedsStrip } from '../features/project-page/needs-strip.tsx';
 import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
 import { PluginTab } from '../features/project-page/plugin-tab.tsx';
@@ -29,7 +31,10 @@ function ProjectDetailView({
   projects,
   onNavigate,
   onBack,
+  wait,
 }: {
+  /** The pauses of the copy follow and the list's search (a test hands its own; the program's is a real timer). */
+  readonly wait?: (ms: number) => Promise<void>;
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
@@ -69,6 +74,15 @@ function ProjectDetailView({
       .refresh()
       .catch(() => {});
   };
+  // The daemon's copy jobs for this project, asked once on every load; the question's block lives on while any is not yet here.
+  const unfinished = useUnfinishedCopies(client, project.id);
+  const [copying, setCopying] = useState(false);
+  // Once the copies the daemon held on load are all here, the block has done its work.
+  const [resumedDone, setResumedDone] = useState(false);
+  const wasWorking = useRef(false);
+  // A press was made on this visit (of this project): the block, with its rows, stays until the page is left.
+  const [pressedFor, setPressedFor] = useState<string | null>(null);
+  const noRepository = (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0;
   const panel = (provided: ProjectsInsights | undefined) =>
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
   return (
@@ -104,6 +118,27 @@ function ProjectDetailView({
         onNavigate={onNavigate}
       />
       <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
+      {/* A project with no repository opens on the question; More holds the same list for every other project. */}
+      {offered.selected !== 'more' &&
+      (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone)) ? (
+        <EmptyProjectQuestion
+          key={`question-${project.id}`}
+          client={client}
+          daemon={daemon}
+          project={project}
+          wait={wait}
+          onChanged={onAccountsSaved}
+          onWorking={working => {
+            setCopying(working);
+            if (working) {
+              wasWorking.current = true;
+              setPressedFor(project.id);
+            } else if (wasWorking.current && unfinished !== null) setResumedDone(true);
+          }}
+          onPasteLink={() => onNavigate(tabHref(projectPath(daemon, project.id), 'more'))}
+          resume={unfinished}
+        />
+      ) : null}
       <ProjectTabPanel selected={offered.selected}>
         {offered.selected === 'board' && panel(offered.board)}
         {offered.selected === 'prs' && panel(offered.prs)}
@@ -149,10 +184,13 @@ export function ProjectDetailPage({
   client,
   daemon,
   projectId,
+  wait,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly projectId: string;
+  /** Only a test hands one: the pauses of the repository copy (the program's is a real timer). */
+  readonly wait?: (ms: number) => Promise<void>;
 }) {
   const store = projectsStoreFor(client);
   const { navigate, back } = useRouter();
@@ -184,6 +222,7 @@ export function ProjectDetailPage({
       projects={projects.projects}
       onNavigate={navigate}
       onBack={back}
+      wait={wait}
     />
   );
 }
