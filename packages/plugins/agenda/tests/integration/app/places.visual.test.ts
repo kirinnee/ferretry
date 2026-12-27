@@ -814,15 +814,23 @@ for (const boxed of [false, true])
           const [label, words] = [part.querySelector('.fy-ask-part__label'), part.querySelector('.fy-ask-part__prose')];
           return Math.abs((label?.getBoundingClientRect().top ?? 0) - (words?.getBoundingClientRect().top ?? 0));
         });
+        // the small sign is centred on the first line of the name (23 px tall)
+        const sign = [...document.querySelectorAll('[data-seg]')].map(part => {
+          const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
+          const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
+          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + 11.5));
+        });
         return {
           names: parts.map(each => each.name),
           least: Math.min(...parts.map(each => each.gap)),
           highest: Math.max(...top),
+          signOff: Math.max(...sign),
         };
       });
       expect(seen.names).toContain('The ferret\u2019s own idea');
       expect(seen.least).toBeGreaterThanOrEqual(8);
       expect(seen.highest).toBeLessThanOrEqual(3);
+      expect(seen.signOff).toBeLessThanOrEqual(2);
       expect(run.errors).toEqual([]);
     }),
   );
