@@ -99,7 +99,7 @@ function TopicFrame({
     <div className="fy-topic-box">
       <Box className="fy-topic" data-state={state} data-topic={id}>
         {onBack === undefined ? null : (
-          <Button onClick={onBack} type="button" variant="quiet">
+          <Button className="fy-topic__back" onClick={onBack} type="button" variant="quiet">
             Back
           </Button>
         )}
@@ -227,12 +227,13 @@ function ReadyTopic({
   const pageTabs = [builtInTab(first), ...pageEntries, ...rest.map(builtInTab)];
   const listedGroup =
     listed === undefined ? undefined : groups.find(each => each.kind === 'group' && each.name.toLowerCase() === listed);
-  const pickTab = (next: string): void => {
+  const pickTab = (next: string, how: 'press' | 'key' = 'press'): void => {
     const pageId = next.startsWith('page:') ? next.slice(5) : undefined;
     const group = pageId === undefined ? undefined : groupOf(pages, pageId);
     if (group !== undefined && pageId !== undefined) {
       read.set(group.name, pageId);
-      setListed(group.name.toLowerCase());
+      // The list opens on a PRESS only: an arrow key along the tabs opens the page and leaves the focus on the tab.
+      setListed(how === 'press' ? group.name.toLowerCase() : undefined);
     } else setListed(undefined);
     pick(next);
   };
@@ -242,12 +243,12 @@ function ReadyTopic({
     setListed(undefined);
     pick(pageAddress(pageId));
   };
-  const anchor = (): HTMLElement | null => {
+  /** The id of the tab the list hangs under (looked up by the list itself once the tab is in the page). */
+  const anchorId = (): string | undefined => {
     const group = listedGroup;
-    if (group === undefined || group.kind !== 'group') return null;
+    if (group === undefined || group.kind !== 'group') return undefined;
     const inside = openPage !== undefined && groupMembers(group).some(member => member.id === openPage);
-    const target = pageToOpen(group, inside ? openPage : read.get(group.name));
-    return document.getElementById(pageTabId(base, pageAddress(target.id)));
+    return pageTabId(base, pageAddress(pageToOpen(group, inside ? openPage : read.get(group.name)).id));
   };
   return (
     <TopicFrame id={id} onBack={onBack} state={topic.state}>
@@ -276,7 +277,7 @@ function ReadyTopic({
       />
       {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
         <TopicPageList
-          anchor={anchor()}
+          anchorId={anchorId()}
           group={listedGroup}
           onChoose={chooseIn}
           onClose={() => setListed(undefined)}

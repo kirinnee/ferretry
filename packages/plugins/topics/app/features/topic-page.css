@@ -10,6 +10,11 @@
   margin: 0 auto;
   min-width: 0;
 }
+/* "Back" stands on the same left edge as the title under it: the quiet button's own padding and edge are drawn outside it. */
+.fy-topic__back {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * (var(--pad-control-x) + var(--stroke-control)));
+}
 .fy-topic__head {
   display: flex;
   flex-direction: column;

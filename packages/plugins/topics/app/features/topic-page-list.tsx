@@ -17,33 +17,52 @@ const nameIn = <T extends GroupableTab>(group: Group<T>, tab: T): string =>
 export function TopicPageList<T extends GroupableTab>({
   group,
   openId,
-  anchor,
+  anchorId,
   onChoose,
   onClose,
 }: {
   readonly group: Group<T>;
   /** The page that is open now, if it is one of the group. */
   readonly openId: string | undefined;
-  /** The tab the list hangs under. */
-  readonly anchor: HTMLElement | null;
+  /** The id of the tab the list hangs under: looked up here, once the tab is in the page (a tab behind "More" is drawn a moment later). */
+  readonly anchorId: string | undefined;
   readonly onChoose: (id: string) => void;
   readonly onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ readonly left: number; readonly top: number }>({ left: 0, top: 0 });
-  // Under the tab, its left edge, pushed in when it would leave the page.
+  // Under the tab, its left edge, pushed in when it would leave the page. The tab is looked up HERE: while the page is drawn a tab that
+  // stands behind "More" is not in it yet, so it is asked for again on the next frames until it is.
   useLayoutEffect(() => {
-    const at = anchor?.getBoundingClientRect();
-    const width = box.current?.offsetWidth ?? 220;
-    if (at === undefined) return;
-    setPlace({ left: Math.max(8, Math.min(at.left, window.innerWidth - width - 8)), top: at.bottom + 6 });
-  }, [anchor]);
+    let frame = 0;
+    let tries = 0;
+    const put = (): void => {
+      const at = anchorId === undefined ? null : document.getElementById(anchorId);
+      if (at === null) {
+        tries += 1;
+        if (tries < 8) frame = requestAnimationFrame(put);
+        return;
+      }
+      const width = box.current?.offsetWidth ?? 220;
+      const edge = at.getBoundingClientRect();
+      setPlace({ left: Math.max(8, Math.min(edge.left, window.innerWidth - width - 8)), top: edge.bottom + 6 });
+    };
+    put();
+    return () => cancelAnimationFrame(frame);
+  }, [anchorId]);
   useEffect(() => {
     const keys = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      onClose();
+      // The focus goes back to the tab it came from, not lost with the list.
+      if (anchorId !== undefined) document.getElementById(anchorId)?.focus();
     };
     // Beginning to scroll the page closes it (a touch that moves, the wheel, a scroll of the page).
-    const away = (): void => onClose();
+    // A scroll or a slide INSIDE the list is the list's own (a long group is reached by it): only the page beside it closes it.
+    const away = (event: Event): void => {
+      if (event.target instanceof Node && box.current?.contains(event.target)) return;
+      onClose();
+    };
     document.addEventListener('keydown', keys);
     window.addEventListener('scroll', away, { passive: true, capture: true });
     window.addEventListener('touchmove', away, { passive: true });
@@ -52,9 +71,13 @@ export function TopicPageList<T extends GroupableTab>({
       window.removeEventListener('scroll', away, { capture: true });
       window.removeEventListener('touchmove', away);
     };
-  }, [onClose]);
+  }, [onClose, anchorId]);
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[aria-current="true"], button')?.focus();
+    // The open page first, else the first row.
+    (
+      box.current?.querySelector<HTMLElement>('[aria-current="true"]') ??
+      box.current?.querySelector<HTMLElement>('button')
+    )?.focus();
   }, []);
   return (
     <>

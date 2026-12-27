@@ -2,6 +2,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
+import { TopicPageList } from '../../../app/features/topic-page-list.tsx';
+import { groupTabs } from '@ferretry/core-asks/contract/v2';
+import { mount } from '@ferretry/app/testing';
 import { click, mountShell, spin } from '../../support/app/topic-mount.tsx';
 import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
@@ -108,6 +111,88 @@ describe('a group of pages', () => {
     await click(root, '[data-pagelist-beside]');
     expect(root.querySelector('[data-pagelist]')).toBeNull();
     expect(picked).toEqual([]);
+  });
+
+  it('a scroll or a slide INSIDE the list leaves it open (a long group is reached by it); on the page beside it, they close it', async () => {
+    const root = await draw();
+    await click(root, '[data-tab="page:plan"]');
+    const list = root.querySelector('[data-pagelist]') as HTMLElement;
+    await interact(() => {
+      list.dispatchEvent(new Event('scroll'));
+      list.querySelector('button')?.dispatchEvent(new Event('touchmove', { bubbles: true }));
+    });
+    expect(root.querySelector('[data-pagelist]')).not.toBeNull();
+    await interact(() => {
+      root.querySelector('[data-pagelist-beside]')?.dispatchEvent(new Event('touchmove', { bubbles: true }));
+    });
+    expect(root.querySelector('[data-pagelist]')).toBeNull();
+    await click(root, '[data-tab="page:plan"]');
+    await interact(() => {
+      document.dispatchEvent(new Event('scroll'));
+    });
+    expect(root.querySelector('[data-pagelist]')).toBeNull();
+  });
+
+  it('the focus goes to the open page, and back to the tab after Escape', async () => {
+    const root = await draw(TABS, { tab: 'page:dates' });
+    await spin();
+    await click(root, '[data-tab="page:dates"]');
+    await spin();
+    expect(document.activeElement?.getAttribute('data-pagelist-page')).toBe('dates');
+    await interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(root.querySelector('[data-pagelist]')).toBeNull();
+    expect(document.activeElement?.getAttribute('data-tab')).toBe('page:dates');
+  });
+
+  it('an arrow key along the tabs opens the page and not the list', async () => {
+    const root = await draw();
+    const now = root.querySelector('[data-tab="now"]') as HTMLElement;
+    await interact(() => {
+      now.focus();
+      now.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await spin();
+    expect(root.querySelector('[data-tab="page:plan"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(root.querySelector('[data-pagelist]')).toBeNull();
+  });
+
+  it('looks the tab up itself: a tab that is drawn a moment later still gives the list its place', async () => {
+    const group = groupTabs([page('plan', 'Plan'), page('costs', 'Plan / Costs')])[0];
+    if (group === undefined || group.kind !== 'group') throw new Error('no group');
+    const shown = await mount(
+      <TopicPageList
+        anchorId="late-tab"
+        group={group}
+        onChoose={() => undefined}
+        onClose={() => undefined}
+        openId={undefined}
+      />,
+    );
+    try {
+      const list = shown.container.querySelector('[data-pagelist]') as HTMLElement;
+      const tab = document.createElement('button');
+      tab.id = 'late-tab';
+      tab.getBoundingClientRect = () => ({
+        left: 40,
+        bottom: 100,
+        right: 90,
+        top: 70,
+        width: 50,
+        height: 30,
+        x: 40,
+        y: 70,
+        toJSON: () => ({}),
+      });
+      document.body.append(tab);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(list.style.top).toBe('106px');
+      expect(list.style.left).toBe('40px');
+      tab.remove();
+    } finally {
+      await shown.unmount();
+    }
   });
 
   it('draws a link to a page below a group as that group, marked, with the page named', async () => {
