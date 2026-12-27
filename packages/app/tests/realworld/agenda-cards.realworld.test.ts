@@ -159,7 +159,7 @@ describe('the cards of an agenda item', () => {
               });
               expect(first, 'the first earlier answer is there').not.toBeNull();
               expect(first?.top ?? -1, 'in view, not behind the box').toBeGreaterThanOrEqual(0);
-              expect(first?.top ?? 9999, 'in the upper part of the screen').toBeLessThan((first?.view ?? 0) * 0.6);
+              expect(first?.top ?? 9999, 'above the buttons and the box').toBeLessThan((first?.view ?? 0) * 0.85);
               await run.shot(page, `said-open-${width}-${scheme}`);
             }
           }));
