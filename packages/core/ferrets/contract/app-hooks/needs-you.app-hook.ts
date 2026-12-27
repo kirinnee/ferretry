@@ -25,7 +25,7 @@ export interface FerretNeedsYou {
    * stands where that order puts it. `undefined` = none is left, or only put off:
    * the press then opens the ferret's chat. The same function for the same ferret while its entry stands, so a list does not draw again for it.
    */
-  readonly oldest?: () => FerretNeedsYouTarget | undefined;
+  readonly first?: () => FerretNeedsYouTarget | undefined;
 }
 
 /** `ferrets.needs-you`: the ferrets of the daemon the provider was built for that wait on the owner, by ferret id. */

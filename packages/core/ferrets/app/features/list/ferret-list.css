@@ -454,7 +454,10 @@
     --sbar-pinned: 0;
     --w-room: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin));
   }
-  .fy-sbar__line:has(> .fy-sbar__pin[aria-pressed='true']) {
+  /* A row with the number's own link keeps the room for both buttons all the time, as a pinned row does: the link lies at the end of the title,
+     and a mouse over the row must never find the pin or the menu under it (the buttons would lie over the title's last stretch). */
+  .fy-sbar__line:has(> .fy-sbar__pin[aria-pressed='true']),
+  .fy-sbar__line:has(> .fy-sbar__number-link) {
     --sbar-pinned: 1;
   }
   /* A folder that would cut the title is not drawn in the row (use-dir-cut.ts measures it); it stays in the row's tooltip. */
@@ -477,7 +480,9 @@
   .fy-sbar__line:has(:focus-visible) > .fy-sbar__pin {
     opacity: 1;
   }
-  .fy-sbar__line:is(:hover, :has(:focus-visible)):not(:has(> .fy-sbar__pin[aria-pressed='true']))
+  .fy-sbar__line:is(:hover, :has(:focus-visible)):not(:has(> .fy-sbar__pin[aria-pressed='true'])):not(
+      :has(> .fy-sbar__number-link)
+    )
     > .fy-sbar__session
     .fy-sbar__title {
     mask-image: linear-gradient(

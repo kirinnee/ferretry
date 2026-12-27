@@ -1,11 +1,12 @@
 /**
- * THE NUMBER ON A FERRET'S ROW (lizzette via maleigha, 2026-12-26): where the Agenda says where a press goes (`needsYou.oldest`, asked AT the press), the
+ * THE NUMBER ON A FERRET'S ROW (lizzette via maleigha, 2026-12-26): where the Agenda says where a press goes (`needsYou.first`, asked AT the press), the
  * number is a link of its own BESIDE the row's link (never inside it), with the chat's address; a plain press goes to that item over the ferret's chat,
  * and Ctrl, Cmd, Shift, Alt keep what a browser does with the row's link. No function: the number stays text, as before.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { FerretRow } from '../../../../app/features/list/ferret-row.tsx';
+import { RowMenuContext } from '../../../../app/features/list/row-menu-context.ts';
 import type { FerretNeedsYou } from '../../../../contract/index.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { summary as ferretSummary } from './support.ts';
@@ -21,11 +22,11 @@ const href = (daemon: unknown, plugin: unknown, screen: unknown, params?: Record
   return `/d/${String(daemon)}/${String(plugin)}/${String(screen)}/${ferret}/${ask}`;
 };
 
-const entry = (oldest?: FerretNeedsYou['oldest'], count = 3): FerretNeedsYou => ({
+const entry = (first?: FerretNeedsYou['first'], count = 3): FerretNeedsYou => ({
   count,
   latestAt: '2026-08-01T12:00:00.000Z',
   ask: 'Which branch?',
-  ...(oldest === undefined ? {} : { oldest }),
+  ...(first === undefined ? {} : { first }),
 });
 
 const draw = async (needsYou: FerretNeedsYou, over: { readonly active?: boolean; readonly navigate?: false } = {}) => {
@@ -60,12 +61,12 @@ describe('the number on a ferret row', () => {
     expect(link.tagName).toBe('A');
     expect(link.closest('[data-sbar-session]'), 'not inside the row’s link').toBeNull();
     expect(link.getAttribute('href')).toMatch(/\/ferrets\/p\/chat$|chat/u);
-    expect(link.textContent).toBe('3 open items, open the oldest');
+    expect(link.textContent).toBe('3 open items, open the first');
   });
 
   it('says "1 open item" for one', async () => {
     const { root } = await draw(entry(() => target, 1));
-    expect(root.querySelector('[data-sbar-number-link]')?.textContent).toBe('1 open item, open the oldest');
+    expect(root.querySelector('[data-sbar-number-link]')?.textContent).toBe('1 open item, open the first');
   });
 
   it('a plain press opens the chat of THIS ferret and then the item over it (the chat stands under the item)', async () => {
@@ -124,6 +125,31 @@ describe('the number on a ferret row', () => {
       { navigate: false },
     );
     expect(norouter.root.querySelector('[data-sbar-number-link]')).toBeNull();
+  });
+
+  it('a right press on the number is the row’s own: its menu is asked for, not the browser’s', async () => {
+    const asked: string[] = [];
+    mounted = await mount(
+      <RowMenuContext value={request => asked.push(request.ferret.id)}>
+        <ScreenHrefProvider href={href as never}>
+          <ul>
+            <FerretRow
+              active={false}
+              daemon="alpha"
+              ferret={ferretSummary('p', { title: 'Parked' })}
+              needsYou={entry(() => target)}
+              onNavigate={() => undefined}
+            />
+          </ul>
+        </ScreenHrefProvider>
+      </RowMenuContext>,
+    );
+    await interact(() => {
+      must(mounted?.container.querySelector('[data-sbar-number-link]'), 'the number link').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 4, clientY: 4 }),
+      );
+    });
+    expect(asked).toEqual(['p']);
   });
 
   it('leaves the row’s own press alone: it still opens the chat', async () => {

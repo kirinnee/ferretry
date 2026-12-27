@@ -64,21 +64,21 @@ export function createNeedsYou(
   // One function per ferret for as long as the hook lives (an entry that did not change is the same entry, so a list does not draw again for it).
   const openers = new Map<string, () => FerretNeedsYouTarget | undefined>();
   /**
-   * Asked at the moment of a plain press on a ferret's number: the OLDEST open item of this ferret that waits on the owner, read from the store NOW (the
+   * Asked at the moment of a plain press on a ferret's number: the FIRST open item of this ferret (in the order the next item follows by itself) that waits on the owner, read from the store NOW (the
    * number may be seconds old: an item answered or put off on another device is not in the store's list any more, and then the chat opens).
    * A Request has no item page, so only items count here.
    */
-  const oldestOf = (ferret: string): (() => FerretNeedsYouTarget | undefined) => {
+  const firstOf = (ferret: string): (() => FerretNeedsYouTarget | undefined) => {
     const known = openers.get(ferret);
     if (known !== undefined) return known;
     const made = (): FerretNeedsYouTarget | undefined => {
       // The first in the order the next item follows by itself after an answer (`nextItem`): the Inbox's order, this ferret's items only.
-      const oldest = inboxRows(waitingIn(store, connection.daemonId).items, 'needs').find(
+      const first = inboxRows(waitingIn(store, connection.daemonId).items, 'needs').find(
         row => boardOf(row) === ferret,
       );
-      return oldest === undefined
+      return first === undefined
         ? undefined
-        : { plugin: 'agenda', screen: 'agenda-ask', params: { ferret: boardOf(oldest), ask: oldest.id } };
+        : { plugin: 'agenda', screen: 'agenda-ask', params: { ferret: boardOf(first), ask: first.id } };
     };
     openers.set(ferret, made);
     return made;
@@ -93,7 +93,8 @@ export function createNeedsYou(
         count: ferret.count,
         latestAt: ferret.latestAt,
         ask: ferret.ask,
-        oldest: oldestOf(ferret.ferret),
+        // A ferret with only Requests (a permission, a password) has no item to open: no function, the number stays text.
+        ...((items.get(ferret.ferret) ?? 0) > 0 ? { first: firstOf(ferret.ferret) } : {}),
         waitingOnOwner: items.get(ferret.ferret) ?? 0,
         lineShown: lines.shown(connection.daemonId, ferret.ferret),
       });

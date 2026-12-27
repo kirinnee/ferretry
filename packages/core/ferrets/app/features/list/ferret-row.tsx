@@ -54,8 +54,8 @@ export interface FerretRowProps {
   readonly children?: ReactNode;
 }
 
-/** What the number's own link says aloud: "3 open items, open the oldest". */
-const oldestWords = (count: number): string => `${count} open ${count === 1 ? 'item' : 'items'}, open the oldest`;
+/** What the number's own link says aloud: "3 open items, open the first" (the first in the order the next item follows by itself). */
+const firstWords = (count: number): string => `${count} open ${count === 1 ? 'item' : 'items'}, open the first`;
 
 /**
  * Where the number stands in the row's line (the middle of its box, against the line), measured after every draw and whenever the line changes
@@ -119,9 +119,9 @@ function FerretRowView({
   const lineBox = useRef<HTMLDivElement | null>(null);
   const numberBox = useRef<HTMLSpanElement | null>(null);
   const screenHref = useScreenHref();
-  const oldest = needsYou?.oldest;
+  const first = needsYou?.first;
   // The number is its own link only where the agenda says where a press goes AND the page can step its router.
-  const numberSpot = useNumberSpot(numberBox, lineBox, oldest !== undefined && onNavigate !== undefined);
+  const numberSpot = useNumberSpot(numberBox, lineBox, first !== undefined && onNavigate !== undefined);
   const ask = (x: number, y: number, trigger: RowMenuTrigger): void =>
     openMenu?.({
       ferret,
@@ -256,9 +256,11 @@ function FerretRowView({
             </span>
           )}
         </RouteLink>
-        {oldest === undefined || onNavigate === undefined || needsYou === undefined || numberSpot === null ? null : (
+        {first === undefined || onNavigate === undefined || needsYou === undefined || numberSpot === null ? null : (
           <a
             className="fy-sbar__number-link"
+            // A right press, the Menu key and a held finger on the number are the row's own: its menu, not the browser's.
+            {...gesture}
             data-sbar-number-link=""
             href={ferretChatHref(daemon, ferret.id)}
             onClick={event => {
@@ -266,7 +268,7 @@ function FerretRowView({
               if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
               event.preventDefault();
               // Asked NOW: the number may be seconds old. Nothing left (or only put off) = the chat, never an empty window.
-              const where = oldest();
+              const where = first();
               const item =
                 where === undefined ? undefined : screenHref(daemon, where.plugin, where.screen, where.params);
               const chat = ferretChatHref(daemon, ferret.id);
@@ -279,7 +281,7 @@ function FerretRowView({
             }}
             style={{ left: numberSpot.x, top: numberSpot.y }}
           >
-            <span className="sr-only">{oldestWords(needsYou.count)}</span>
+            <span className="sr-only">{firstWords(needsYou.count)}</span>
           </a>
         )}
         {branch === undefined ? null : (
