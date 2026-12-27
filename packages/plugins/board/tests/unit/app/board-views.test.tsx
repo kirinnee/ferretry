@@ -192,6 +192,44 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(root.querySelector('[data-group="waits"]')?.hasAttribute('data-folded')).toBe(false);
   });
 
+  it('a task with an open question for the owner waits for the owner: once, in Waits for you with its stage as the tag, not under its stage as well', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
+      boardTask('F2', { laneId: 'spec', lane: 'spec' }),
+      boardTask('F3', { laneId: 'done', lane: 'done', badges: ['needs-you'] }),
+    ]);
+    view = await mount(list(model));
+    const root = view.container;
+    expect(heads(root)).toEqual(['Waits for you:1', 'Spec:1', 'Done:1']);
+    expect(root.querySelector('[data-group="waits"] [data-task="F1"] .fy-board-list__tag')?.textContent).toBe('Spec');
+    expect(root.querySelector('[data-group="spec"] [data-task="F1"]')).toBeNull();
+    expect(root.querySelector('[data-group="spec"] [data-task="F2"]')).not.toBeNull();
+    // A finished task with an old question is Done, never waiting.
+    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')).toBeNull();
+  });
+
+  it('the question answered: the task is back under its stage', async () => {
+    const model = await boardModelOf([boardTask('F1', { laneId: 'spec', lane: 'spec', badges: [] })]);
+    view = await mount(list(model));
+    expect(heads(view.container)).toEqual(['Spec:1']);
+  });
+
+  it('a stage number is the lane total less the waiting tasks that were read, and Waits for you counts them', async () => {
+    const base = await boardModelOf([
+      boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
+      boardTask('F2', { laneId: 'spec', lane: 'spec' }),
+    ]);
+    const model = {
+      ...base,
+      groups: base.groups.map(group => ({
+        ...group,
+        lanes: group.lanes.map(lane => (lane.id === 'spec' ? { ...lane, total: 60, more: true } : lane)),
+      })),
+    } as BoardModel;
+    view = await mount(list(model));
+    expect(heads(view.container)).toEqual(['Waits for you:1', 'Spec:59']);
+  });
+
   it('the stage tag stands only in Waits for you, and a blocked or helper word is the one small word', async () => {
     const model = await boardModelOf([
       boardTask('F1', { laneId: 'proving', lane: 'proving' }),

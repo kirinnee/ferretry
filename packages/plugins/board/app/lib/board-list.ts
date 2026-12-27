@@ -41,8 +41,16 @@ const touchedAt = (row: BoardListRow): string => row.card.task.lastTouchedAt ?? 
 const newestFirst = (left: BoardListRow, right: BoardListRow): number =>
   touchedAt(right).localeCompare(touchedAt(left));
 
-/** The group a row stands in: waits for the owner, or its own stage. (A stage this build does not know never gets here: the model holds such a task back and the page names it.) */
-const groupIdOf = (row: BoardListRow): string => (isActionCategory(row.category) ? WAITS_FOR_YOU : row.laneId);
+/**
+ * Whether a task waits for the owner: it stands in the lane the owner tests in, or an open ask on it waits for the owner (the daemon's own
+ * `needs-you` badge: the one rule, never a second). A finished task never does.
+ */
+const waitsForOwner = (row: BoardListRow): boolean =>
+  isActionCategory(row.category) ||
+  (row.category !== 'closed' && row.card.task.badges.includes('needs-you') && row.card.task.dropped === null);
+
+/** The group a row stands in: waits for the owner (once, not in its stage as well), or its own stage. (A stage this build does not know never gets here: the model holds such a task back and the page names it.) */
+const groupIdOf = (row: BoardListRow): string => (waitsForOwner(row) ? WAITS_FOR_YOU : row.laneId);
 
 const titleOf = (id: string): string => (id === WAITS_FOR_YOU ? 'Waits for you' : workLaneName(id));
 
@@ -76,6 +84,13 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
   const stageOrder = WORK_LANES.filter(lane => !isActionCategory(lane.category)).map(lane => lane.id as string);
   const totals = new Map<string, number>();
   for (const { id, total } of laneTotals.values()) totals.set(id, (totals.get(id) ?? 0) + total);
+  // A task that waits for the owner stands once, in Waits for you: its stage's number is the lane's less the waiting ones that were read.
+  // (One that waits and is not read yet still counts under its stage until a page reads it.)
+  for (const row of rows) {
+    if (!waitsForOwner(row) || isActionCategory(row.category)) continue;
+    totals.set(WAITS_FOR_YOU, (totals.get(WAITS_FOR_YOU) ?? 0) + 1);
+    totals.set(row.laneId, (totals.get(row.laneId) ?? 0) - 1);
+  }
   const order = [WAITS_FOR_YOU, ...stageOrder];
   return order.flatMap(id => {
     const own = byGroup.get(id) ?? [];
