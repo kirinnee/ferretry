@@ -1,50 +1,66 @@
 /**
  * "YOUR ANSWER", the first card of a CLOSED item (natalie's drawing, 2026-12-26): the name and the time of the answer on one line, the QUESTION under it, whole and
- * muted, and where a program asked (a permission, a merge, a push, a Request) its facts word for word, then the ANSWER, larger. An item closed without an answer
- * says "Closed without an answer" and keeps the rest. A form's answers stand one line a question, as the form asked them.
+ * muted, and where a program asked (a permission, a merge, a push, a Request) its facts word for word, then the ANSWER, larger. Whether it was answered comes from the
+ * RECORD (a reply that is no dismissal), never from how many words there are: a pressed Got it, a finished to-do and a form sent empty are answers, and say what was pressed.
+ * An item closed without a reply, or put away, says "Closed without an answer" and keeps the rest. A form's answers stand one line a question, its words beside them
+ * under them. Where a lead or Warden answered for the owner the name is "The answer". Times are Pacific.
  */
+import type { AskFull } from '../../../contract/index.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
+import { itemPageOf } from '../../lib/item-page.ts';
+import { pacificMoment } from '../../lib/ask-time.ts';
 import { WorkProse } from '../../shell.ts';
 import { takenOf } from './unsent-words.tsx';
 import './given-answers.css';
 
-interface Reply {
-  readonly at?: string;
-  readonly answer?: { readonly choice?: string; readonly text?: string; readonly values?: unknown };
+interface Taken {
+  readonly effect?: string;
+  readonly choice?: string;
+  readonly text?: string;
+  readonly values?: unknown;
+}
+interface Option {
+  readonly id?: unknown;
+  readonly label?: unknown;
 }
 
-/** The option's label even if the machine kept its id. */
-const labelOf = (id: string, options: readonly { readonly id?: unknown; readonly label?: unknown }[]): string => {
-  const hit = options.find(option => option.id === id);
-  return typeof hit?.label === 'string' ? hit.label : id;
+const named = (options: readonly Option[], each: unknown): string => {
+  const hit = options.find(option => option.id === each);
+  return typeof hit?.label === 'string' ? hit.label : String(each);
 };
 
-const wordsOfValue = (
-  value: unknown,
-  options: readonly { readonly id?: unknown; readonly label?: unknown }[],
-): string | undefined => {
-  const named = (each: unknown): string => {
-    const hit = options.find(option => option.id === each);
-    return typeof hit?.label === 'string' ? hit.label : String(each);
-  };
-  if (typeof value === 'string') return value.trim() === '' ? undefined : named(value.trim());
+const wordsOfValue = (value: unknown, options: readonly Option[]): string | undefined => {
+  if (typeof value === 'string') return value.trim() === '' ? undefined : named(options, value.trim());
   if (Array.isArray(value)) {
-    const joined = value.map(named).join(', ');
+    const joined = value.map(each => named(options, each)).join(', ');
     return joined === '' ? undefined : joined;
   }
   return undefined;
 };
 
-const when = (at: string | undefined): string | undefined => {
-  if (at === undefined) return undefined;
-  const date = new Date(at);
-  return Number.isNaN(date.getTime())
-    ? undefined
-    : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+/** What a press says when it carried no words, by what the machine recorded. */
+const pressed = (effect: string | undefined, kind: string): string | undefined => {
+  switch (effect) {
+    case 'approve':
+      return 'Yes';
+    case 'reject':
+      return 'No';
+    case 'good':
+      return 'Good';
+    case 'needs-info':
+      return 'Needs more information';
+    case 'done':
+      return kind === 'todo' ? 'Done' : kind === 'form' ? 'Sent' : 'Got it';
+    default:
+      return undefined;
+  }
 };
 
 export interface YourAnswerProps {
-  readonly round: AgendaRound;
+  /** The agenda's round, for an item with a round… */
+  readonly round?: AgendaRound | undefined;
+  /** …or the whole ask, for a plain item (a permission, a merge question, a yes-no). */
+  readonly ask?: AskFull | undefined;
   /** "You answered", "Answered by <name>"…: who gave it. */
   readonly lead: string;
   /** What was asked, in the words the open item had. */
@@ -53,30 +69,50 @@ export interface YourAnswerProps {
   readonly facts: string | undefined;
 }
 
-export function YourAnswer({ round, lead, question, facts }: YourAnswerProps) {
-  const reply = (round.agenda.rounds.at(-1) as { readonly reply?: Reply } | undefined)?.reply;
-  const answer = reply?.answer;
-  const action = round.action;
+export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProps) {
+  const reply =
+    round === undefined
+      ? undefined
+      : (
+          round.agenda.rounds.at(-1) as
+            | { readonly reply?: { readonly at?: string; readonly answer?: Taken } }
+            | undefined
+        )?.reply;
+  const answer: Taken | undefined = round === undefined ? (ask?.answer as Taken | undefined) : reply?.answer;
+  const at = round === undefined ? ask?.closedAt : reply?.at;
+  const action = round?.action;
+  const kind = round === undefined ? 'plain' : (itemPageOf(round)?.type ?? action?.type ?? 'got-it');
+  const options: readonly Option[] =
+    action?.type === 'choice'
+      ? action.options
+      : ask?.options === undefined
+        ? []
+        : ask.options.map(option => ({ id: option.label, label: option.label }));
   const lines: { readonly key: string; readonly ask?: string; readonly words: string }[] = [];
-  if (action.type === 'form') {
-    const taken = takenOf(round);
-    for (const field of action.fields) {
-      const words = wordsOfValue(
-        taken[field.id],
-        'options' in field && Array.isArray(field.options) ? field.options : [],
-      );
-      if (words !== undefined) lines.push({ key: field.id, ask: field.label, words });
+  const answered = answer !== undefined && answer.effect !== 'dismiss' && ask?.closeReason === undefined;
+  if (answered) {
+    if (action?.type === 'form') {
+      const taken = takenOf(round as AgendaRound);
+      for (const field of action.fields) {
+        const words = wordsOfValue(
+          taken[field.id],
+          'options' in field && Array.isArray(field.options) ? field.options : [],
+        );
+        if (words !== undefined) lines.push({ key: field.id, ask: field.label, words });
+      }
+    } else if (answer.choice !== undefined) {
+      lines.push({ key: 'choice', words: named(options, answer.choice) });
     }
-  } else if (answer?.choice !== undefined) {
-    lines.push({
-      key: 'choice',
-      words: labelOf(answer.choice, action.type === 'choice' ? action.options : []),
-    });
+    if (answer.text !== undefined && answer.text.trim() !== '') lines.push({ key: 'text', words: answer.text.trim() });
+    if (lines.length === 0) {
+      const words = pressed(answer.effect, action?.type === 'form' ? 'form' : kind);
+      if (words !== undefined) lines.push({ key: 'pressed', words });
+    }
   }
-  if (answer?.text !== undefined && action.type !== 'form') lines.push({ key: 'text', words: answer.text });
-  const answered = lines.length > 0;
-  const time = when(reply?.at);
-  const name = answered ? 'Your answer' : 'Closed without an answer';
+  const ownerAnswered = lead === 'You answered';
+  const name = !answered ? 'Closed without an answer' : ownerAnswered ? 'Your answer' : 'The answer';
+  const time = at === undefined || Number.isNaN(new Date(at).getTime()) ? undefined : pacificMoment(at);
+  const several = lines.length > 1;
   return (
     <section aria-label={name} className="fy-your-answer" data-ask-given="" data-ask-part="yours">
       <div className="fy-your-answer__head">
@@ -85,19 +121,21 @@ export function YourAnswer({ round, lead, question, facts }: YourAnswerProps) {
       </div>
       {question === undefined ? null : (
         <div className="fy-your-answer__question" data-ask-part="needed">
-          <WorkProse docKey={`agenda:${round.id}:asked`} text={question} />
+          <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked`} text={question} />
         </div>
       )}
       {facts === undefined ? null : (
         <div className="fy-your-answer__facts" data-ask-facts="">
-          <WorkProse docKey={`agenda:${round.id}:asked-facts`} text={facts} />
+          <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked-facts`} text={facts} />
         </div>
       )}
+      {several && !ownerAnswered ? <p className="fy-your-answer__lead">{lead}</p> : null}
       {lines.map(line => (
         <div className="fy-your-answer__line" data-ask-given-line="" key={line.key}>
           {line.ask === undefined ? null : <p className="fy-given__ask">{line.ask}</p>}
-          <p className="fy-your-answer__text">
-            {lead}: {line.words}
+          <p className="fy-your-answer__text" data-long={line.words.length > 120 ? '' : undefined}>
+            {several && ownerAnswered ? '' : `${lead}: `}
+            {line.words}
           </p>
         </div>
       ))}

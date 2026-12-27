@@ -1,6 +1,6 @@
 /**
- * "YOUR ANSWER", the first card of a closed item: the name and the time, the question, a program's facts word for word, then the answer; without an answer
- * "Closed without an answer". Made-up words only.
+ * "YOUR ANSWER", the first card of a closed item: the name and the time (Pacific), the question, a program's facts word for word, then the answer; whether it
+ * was answered comes from the record, not from the number of words. Made-up words only.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
@@ -15,11 +15,15 @@ afterEach(async () => {
   mounted = null;
 });
 
-const round = (action: unknown, reply?: unknown) =>
+const AT = '2026-12-26T20:00:00.000Z';
+const round = (action: unknown, answer?: unknown, page?: unknown) =>
   ({
     id: 'A9',
     action,
-    agenda: { rounds: [{ action, after: 'x', ...(reply === undefined ? {} : { reply }) }] },
+    page,
+    agenda: {
+      rounds: [{ action, after: 'x', ...(answer === undefined ? {} : { reply: { at: AT, by: 'owner', answer } }) }],
+    },
   }) as never;
 
 const CHOICE = {
@@ -32,52 +36,89 @@ const CHOICE = {
   why: 'Green.',
 };
 
+const draw = async (props: Partial<Parameters<typeof YourAnswer>[0]> & { round?: unknown }) => {
+  mounted = await mountShell(
+    <YourAnswer facts={undefined} lead="You answered" question="Which day?" round={undefined} {...(props as object)} />,
+  );
+  return mounted.container.querySelector('[data-ask-part="yours"]') as HTMLElement;
+};
+const lines = (card: HTMLElement): string[] =>
+  [...card.querySelectorAll('[data-ask-given-line]')].map(each => each.textContent ?? '');
+
 describe('the card "Your answer"', () => {
-  it('holds the question, the program’s facts word for word, and the answer by its label', async () => {
-    mounted = await mountShell(
-      <YourAnswer
-        facts="Merge pull request 41 of kirinnee/garden into main"
-        lead="You answered"
-        question="Merge it?"
-        round={round(CHOICE, {
-          at: '2026-12-26T20:00:00.000Z',
-          by: 'owner',
-          answer: { effect: 'approved', choice: 'merge' },
-        })}
-      />,
-    );
-    const card = mounted.container.querySelector('[data-ask-part="yours"]');
-    expect(card?.querySelector('h2')?.textContent).toBe('Your answer');
-    expect(card?.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Merge it?');
-    expect(card?.querySelector('[data-ask-facts]')?.textContent).toContain(
+  it('holds the question, the program’s facts word for word, the answer by its label, and the time in Pacific', async () => {
+    const card = await draw({
+      facts: 'Merge pull request 41 of kirinnee/garden into main',
+      question: 'Merge it?',
+      round: round(CHOICE, { effect: 'choose', choice: 'merge' }),
+    });
+    expect(card.querySelector('h2')?.textContent).toBe('Your answer');
+    expect(card.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Merge it?');
+    expect(card.querySelector('[data-ask-facts]')?.textContent).toContain(
       'pull request 41 of kirinnee/garden into main',
     );
-    expect(card?.querySelector('[data-ask-given-line]')?.textContent).toBe('You answered: Merge it');
-    expect(card?.querySelector('time')).not.toBeNull();
+    expect(lines(card)).toEqual(['You answered: Merge it']);
+    expect(card.querySelector('time')?.textContent).toBe('Dec 26, 12:00 PM');
   });
 
-  it('says "Closed without an answer" when nobody answered, and keeps the question', async () => {
-    mounted = await mountShell(
-      <YourAnswer facts={undefined} lead="You answered" question="Pick a day." round={round(CHOICE)} />,
-    );
-    const card = mounted.container.querySelector('[data-ask-part="yours"]');
-    expect(card?.querySelector('h2')?.textContent).toBe('Closed without an answer');
-    expect(card?.textContent).toContain('Pick a day.');
-    expect(card?.querySelector('[data-ask-given-line]')).toBeNull();
+  it('a pressed Got it with no words is an answer: "You answered: Got it", never "Closed without an answer"', async () => {
+    const card = await draw({ round: round({ type: 'got-it' }, { effect: 'done' }) });
+    expect(card.querySelector('h2')?.textContent).toBe('Your answer');
+    expect(lines(card)).toEqual(['You answered: Got it']);
   });
 
-  it('says what was typed when the round was answered in words', async () => {
-    mounted = await mountShell(
-      <YourAnswer
-        facts={undefined}
-        lead="You answered"
-        question="Which day?"
-        round={round(
-          { type: 'got-it' },
-          { at: '2026-12-26T20:00:00.000Z', by: 'owner', answer: { effect: 'approved', text: 'Friday' } },
-        )}
-      />,
-    );
-    expect(mounted.container.querySelector('[data-ask-given-line]')?.textContent).toBe('You answered: Friday');
+  it('Got it with words says the words; a finished to-do says Done', async () => {
+    const withWords = await draw({ round: round({ type: 'got-it' }, { effect: 'done', text: 'Seen, thanks' }) });
+    expect(lines(withWords)).toEqual(['You answered: Seen, thanks']);
+    await mounted?.unmount();
+    const todo = await draw({ round: round({ type: 'got-it' }, { effect: 'done' }, { type: 'todo' }) });
+    expect(lines(todo)).toEqual(['You answered: Done']);
+  });
+
+  it('a form answered with two fields and words keeps all three; words alone are the answer; the lead is said once', async () => {
+    const form = {
+      type: 'form',
+      fields: [
+        { id: 'colour', type: 'text', label: 'Which colour?' },
+        { id: 'size', type: 'text', label: 'Which size?' },
+      ],
+    };
+    const all = await draw({
+      round: round(form, { effect: 'done', values: { colour: 'Plum', size: 'Large' }, text: 'Thanks for asking' }),
+    });
+    expect(lines(all)).toEqual(['Which colour?Plum', 'Which size?Large', 'Thanks for asking']);
+    expect(all.textContent).not.toContain('You answered');
+    await mounted?.unmount();
+    const only = await draw({ round: round(form, { effect: 'done', text: 'Just words' }) });
+    expect(only.querySelector('h2')?.textContent).toBe('Your answer');
+    expect(lines(only)).toEqual(['You answered: Just words']);
+  });
+
+  it('is "Closed without an answer" with no reply, or put away as not needed, and keeps the question', async () => {
+    const none = await draw({ question: 'Pick a day.', round: round(CHOICE) });
+    expect(none.querySelector('h2')?.textContent).toBe('Closed without an answer');
+    expect(none.textContent).toContain('Pick a day.');
+    expect(lines(none)).toEqual([]);
+    await mounted?.unmount();
+    const away = await draw({ round: round(CHOICE, { effect: 'dismiss' }) });
+    expect(away.querySelector('h2')?.textContent).toBe('Closed without an answer');
+  });
+
+  it('a plain item draws the same card from the whole ask: a permission says Yes, a merge says No', async () => {
+    const yes = await draw({
+      ask: { id: 'A1', answer: { effect: 'approve' }, closedAt: AT, answeredBy: 'host' } as never,
+      facts: 'git push origin release/5.0 in /work/garden',
+    });
+    expect(lines(yes)).toEqual(['You answered: Yes']);
+    expect(yes.querySelector('[data-ask-facts]')?.textContent).toContain('git push origin release/5.0');
+    await mounted?.unmount();
+    const no = await draw({ ask: { id: 'A2', answer: { effect: 'reject' }, closedAt: AT } as never });
+    expect(lines(no)).toEqual(['You answered: No']);
+  });
+
+  it('where a lead answered for the owner the name is "The answer", with the lead line as it is', async () => {
+    const card = await draw({ lead: 'Answered by Nova', round: round(CHOICE, { effect: 'choose', choice: 'wait' }) });
+    expect(card.querySelector('h2')?.textContent).toBe('The answer');
+    expect(lines(card)).toEqual(['Answered by Nova: Not now']);
   });
 });

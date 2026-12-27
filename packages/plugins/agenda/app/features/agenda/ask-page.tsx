@@ -118,7 +118,7 @@ import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
-import { answeredLead } from './answered-by.ts';
+import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
@@ -1145,13 +1145,26 @@ export function AskPage({
       readyRound?.action.type === 'form');
   /** What a program wrote about what it asks (the command, the folder, the repository and number) is read INSIDE the need's card, over the buttons it explains. */
   /** A closed item opens with the card "Your answer": its question, a program's facts, then what he answered. */
-  const yours =
+  const yoursRound =
     !open &&
     !owned &&
     subject.type !== 'input' &&
     readyRound !== undefined &&
     readyRound.state !== 'open' &&
     itemPageOf(readyRound)?.type !== 'long-form';
+  /** A plain item (a permission, a merge question, a yes-no) carries its answer on the whole ask: the same card is drawn from it. */
+  const yoursPlain =
+    !open &&
+    !owned &&
+    !agenda &&
+    readyRound === undefined &&
+    subject.type !== 'input' &&
+    subject.type !== 'notice' &&
+    subject.type !== 'topic' &&
+    shown !== undefined &&
+    read.kind === 'ready' &&
+    (shown.answer !== undefined || shown.closeReason !== undefined);
+  const yours = yoursRound || yoursPlain;
   const factsInside =
     program && open && shown !== undefined && asksSomething && !itemAnswers && once.about !== undefined;
   /**
@@ -1480,10 +1493,11 @@ export function AskPage({
             )}
             {yours ? (
               <YourAnswer
+                ask={yoursPlain ? shown : undefined}
                 facts={program ? once.about : undefined}
-                lead={answeredLead(readyRound, names)}
+                lead={readyRound === undefined ? answeredByLead(shown, names) : answeredLead(readyRound, names)}
                 question={once.need ?? (asks ? title : undefined)}
-                round={readyRound}
+                round={yoursRound ? readyRound : undefined}
               />
             ) : null}
             {read.kind === 'ready' && read.lost === true ? (
@@ -1513,7 +1527,7 @@ export function AskPage({
             {readyRound === undefined ? null : (
               <ItemRoundAsk
                 // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
-                need={itemAnswers ? (once.need ?? null) : null}
+                need={itemAnswers && !yours ? (once.need ?? null) : null}
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
@@ -1672,9 +1686,9 @@ export function AskPage({
                 )}
               </AskNeed>
             )}
-            {(once.about === undefined || factsInside) && once.basis === undefined ? null : (
+            {(once.about === undefined || factsInside || (yours && program)) && once.basis === undefined ? null : (
               <div data-ask-why="">
-                {once.about === undefined || factsInside ? null : (
+                {once.about === undefined || factsInside || (yours && program) ? null : (
                   <AskSection
                     allows={allows}
                     brief={once.needStands && !allows}

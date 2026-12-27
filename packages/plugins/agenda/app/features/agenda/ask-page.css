@@ -821,3 +821,14 @@
     font-size: 17px;
   }
 }
+/* Words of an answer that run long are read in the ordinary size, not as a bold wall. */
+.fy-your-answer__text[data-long] {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.fy-your-answer__lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
