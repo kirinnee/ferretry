@@ -105,6 +105,8 @@ describe('the quota history file over the real state port', () => {
     const newer = start();
     const text = JSON.stringify({ format: 4, logins: {} });
     newer.disk.seed(PATH, text);
+    // The job always reads before it writes: that read is what records the damage the write then refuses.
+    should(await newer.store.read()).deepEqual({ format: 1, logins: {} });
     await newer.store.write(HISTORY).should.be.rejected();
     should(await newer.disk.readText(PATH)).equal(text);
   });
