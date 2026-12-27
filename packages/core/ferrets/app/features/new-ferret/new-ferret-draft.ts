@@ -12,6 +12,7 @@
 import {
   type HarnessKey,
   type ConversationSource,
+  type InitialAttachment,
   ConversationSourceSchema,
   HarnessKeySchema,
   RuntimeNameSchema,
@@ -80,7 +81,7 @@ const StartBodySchema = z.strictObject({
 });
 export type StartBody = z.infer<typeof StartBodySchema>;
 
-export function buildStartBody(draft: NewFerretDraft): StartBody {
+export function buildStartBody(draft: NewFerretDraft, files: readonly InitialAttachment[] = []): StartBody {
   const exact = draft.folderExact !== undefined && draft.folderExact === draft.folder && draft.folder.trim() !== '';
   const folder = exact ? draft.folder : optionalText(draft.folder);
   const model = optionalText(draft.model);
@@ -99,6 +100,8 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
     ...(draft.harnessConversation === undefined ? {} : { harnessConversation: draft.harnessConversation }),
     ...(draft.conversationSource === undefined ? {} : { conversationSource: draft.conversationSource }),
     ...(draft.harness === undefined ? {} : { harness: draft.harness }),
+    // The files held in the box travel INLINE as base64 in the start body (the daemon bounds them: sixteen files, 32 MiB decoded).
+    ...(files.length === 0 ? {} : { initialAttachments: files.map(file => ({ ...file })) }),
   });
 }
 
@@ -130,8 +133,12 @@ export interface StartAttempt {
  * The attempt a submit of `draft` is. A resubmit of the same draft (the body is the same) is the held attempt, id and all;
  * a draft that changed is a genuinely new start and gets a fresh id. `held` is the last attempt that has not succeeded.
  */
-export function startAttemptFor(draft: NewFerretDraft, held?: StartAttempt): StartAttempt {
-  const payload = JSON.stringify(buildStartBody(draft));
+export function startAttemptFor(
+  draft: NewFerretDraft,
+  held?: StartAttempt,
+  files: readonly InitialAttachment[] = [],
+): StartAttempt {
+  const payload = JSON.stringify(buildStartBody(draft, files));
   return held !== undefined && held.payload === payload ? held : { requestId: crypto.randomUUID(), payload };
 }
 
@@ -208,8 +215,9 @@ export async function startFerret(
   client: FerretsClient,
   draft: NewFerretDraft,
   attempt: StartAttempt | string = crypto.randomUUID(),
+  files: readonly InitialAttachment[] = [],
 ): Promise<StartedFerret> {
-  const payload = typeof attempt === 'string' ? JSON.stringify(buildStartBody(draft)) : attempt.payload;
+  const payload = typeof attempt === 'string' ? JSON.stringify(buildStartBody(draft, files)) : attempt.payload;
   const requestId = typeof attempt === 'string' ? attempt : attempt.requestId;
   // One body snapshot for both POSTs and the digest: the bytes the daemon hashes are the bytes sent.
   const init = { body: JSON.parse(payload) as unknown, headers: { 'x-fy-request-id': requestId } };

@@ -259,3 +259,28 @@ describe('a start whose answer was lost', () => {
     expect(await startFerret(world.client, draft(), attempt)).toEqual({ id: 'f1' });
   });
 });
+
+describe('a start that carries files', () => {
+  const FILE = { filename: 'plan.txt', mime: 'text/plain', base64: 'aGVsbG8=' };
+
+  it('puts the files in the body as initialAttachments, and nothing when there are none', () => {
+    expect(buildStartBody(draft()).initialAttachments).toBeUndefined();
+    expect(buildStartBody(draft(), []).initialAttachments).toBeUndefined();
+    expect(buildStartBody(draft(), [FILE]).initialAttachments).toEqual([FILE]);
+  });
+
+  it('keeps the attempt for the same words and files, and makes a new one when a file was added or taken off', () => {
+    const first = startAttemptFor(draft(), undefined, [FILE]);
+    expect(startAttemptFor(draft(), first, [FILE])).toBe(first);
+    expect(startAttemptFor(draft(), first, [])).not.toBe(first);
+    expect(startAttemptFor(draft(), first, [FILE, { ...FILE, filename: 'b.txt' }]).requestId).not.toBe(first.requestId);
+  });
+
+  it('sends them with the start call', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ 'POST /v1/ferrets': { id: 'F1' } }, calls);
+    await startFerret(client, draft(), 'req-1', [FILE]);
+    const body = calls[0]?.body as { initialAttachments?: unknown } | undefined;
+    expect(body?.initialAttachments).toEqual([FILE]);
+  });
+});
