@@ -61,7 +61,14 @@ export async function copyWorld(options: { readonly commit?: boolean; readonly f
   }
   const calls: Call[] = [];
   /** A hook runs just BEFORE a child starts (synchronous on purpose: what it does is done before the child's first step). 'sleep' makes that child only wait. */
-  const hooks: { before?: (program: string, args: readonly string[]) => 'sleep' | undefined } = {};
+  const hooks: {
+    before?: (program: string, args: readonly string[]) => 'sleep' | { readonly say: string } | undefined;
+  } = {};
+  /** A child that only says its words on stderr and ends with 128, as git does after a broken ssh. */
+  const saying = (words: string): readonly [string, readonly string[]] => [
+    'sh',
+    ['-c', 'printf "%s\\n" "$0" >&2; exit 128', words],
+  ];
   // The kernel's REAL process adapter: its limits, its abort, its process groups. Only the address is swapped for a local bare repository
   // and a hook may make a child only wait, so a row can cut a clone short.
   const realSpawn = bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: parent });
@@ -69,14 +76,18 @@ export async function copyWorld(options: { readonly commit?: boolean; readonly f
   const host: SpawnPort = {
     run: async (program, args, opts) => {
       calls.push({ program, args, env: opts?.env as Record<string, string> | undefined });
-      const sleeping = hooks.before?.(program, args) === 'sleep';
-      return sleeping ? await realSpawn.run('sleep', ['30'], opts) : await realSpawn.run(program, swapped(args), opts);
+      const hook = hooks.before?.(program, args);
+      if (typeof hook === 'object') return await realSpawn.run(...saying(hook.say), opts);
+      return hook === 'sleep'
+        ? await realSpawn.run('sleep', ['30'], opts)
+        : await realSpawn.run(program, swapped(args), opts);
     },
     runBytes: async (program, args, opts) => await realSpawn.runBytes(program, swapped(args), opts),
     start: (program, args, opts) => {
       calls.push({ program, args, env: opts?.env as Record<string, string> | undefined });
-      const sleeping = hooks.before?.(program, args) === 'sleep';
-      return sleeping ? realSpawn.start('sleep', ['30'], opts) : realSpawn.start(program, swapped(args), opts);
+      const hook = hooks.before?.(program, args);
+      if (typeof hook === 'object') return realSpawn.start(...saying(hook.say), opts);
+      return hook === 'sleep' ? realSpawn.start('sleep', ['30'], opts) : realSpawn.start(program, swapped(args), opts);
     },
   };
   const pins = new PinRegistry(() => platformRootPinner());

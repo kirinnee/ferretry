@@ -100,8 +100,12 @@ export class CopyService {
   readonly #tails = new Map<string, Promise<void>>();
   readonly #swept = new Set<string>();
   readonly #notes = new Map<string, string>();
+  /** project -> the sentence that says a press's account stays linked after no repository was copied. */
+  readonly #stays = new Map<string, string>();
   /** project -> repository ids whose straight-in copy stopped half way (this daemon run only; after a restart it is only named). */
   readonly #resumable = new Map<string, Set<number>>();
+  /** project:repository -> device and inode of the `.git` Ferretry moved (this run only): Try again writes into that one and no other. */
+  readonly #movedGit = new Map<string, string>();
 
   constructor(private readonly deps: CopyDeps) {}
 
@@ -197,6 +201,7 @@ export class CopyService {
     const { placement: now, project, close } = await this.#place(account, request, gate);
     await close();
     this.#notes.delete(project.id);
+    this.#stays.delete(project.id);
     if (changed(request.placement, now))
       throw new ApiError(
         409,
@@ -228,9 +233,19 @@ export class CopyService {
         GIT_ACCOUNT_CODES.keyRefused,
       );
     }
+    // Taken in ONE step with no wait: a second press at the same moment finds these ids busy and does not copy them again.
+    const busy = new Set(
+      [...this.#jobs.values()]
+        .filter(job => job.project === project.id && (job.state === 'next' || job.state === 'copying'))
+        .map(job => job.repositoryId),
+    );
     const jobs: Job[] = now.rows.map(row => {
       const repository = list.repositories.find(each => each.id === row.id);
-      const made = this.#make(account, project.id, row.id, repository, now, row);
+      const row2 =
+        row.why === undefined && busy.has(row.id)
+          ? { ...row, why: 'in-project' as const, words: 'It is being copied.' }
+          : row;
+      const made = this.#make(account, project.id, row.id, repository, now, row2);
       this.#jobs.set(made.id, made);
       return made;
     });
@@ -309,6 +324,9 @@ export class CopyService {
         this.#end(job, 'not-copied', 'The copy could not be done.');
       }
     }
+    // The account was linked by this press and nothing came of it: it stays linked, and it is SAID, with the way to take it off.
+    if (press.linked && !press.jobs.some(job => job.state === 'here'))
+      this.#stays.set(press.project.id, GIT_COPY_WORDS.stillLinked(press.account.login));
   }
 
   /** Runs one copy; `true` when the account or its key is refused, which stops the rest of the press. */
@@ -359,6 +377,9 @@ export class CopyService {
       },
       moveT: this.deps.platform === 'linux',
       login,
+      ...(this.#movedGit.has(`${job.project}:${String(job.repositoryId)}`)
+        ? { expectGit: this.#movedGit.get(`${job.project}:${String(job.repositoryId)}`) as string }
+        : {}),
     };
     const resuming = job.mode === 'straight-in' && this.#resumable.get(job.project)?.has(job.repositoryId) === true;
     const end = resuming
@@ -367,6 +388,11 @@ export class CopyService {
         ? await this.deps.disk.straightIn(run)
         : await this.deps.disk.ownFolder(run);
     this.#resumed(job, end.kind);
+    if (job.mode === 'straight-in') {
+      const key = `${job.project}:${String(job.repositoryId)}`;
+      if (end.kind === 'incomplete' && end.gitId !== undefined) this.#movedGit.set(key, end.gitId);
+      else if (end.kind !== 'incomplete') this.#movedGit.delete(key);
+    }
     if (end.kind === 'here' || end.kind === 'incomplete') {
       const relative = job.mode === 'straight-in' ? '.' : (job.folderName ?? '.');
       const first = press.project.accounts?.[0];
@@ -464,11 +490,18 @@ export class CopyService {
     this.#prune();
     const jobs = [...this.#jobs.values()].filter(job => job.project === project);
     if (!this.#swept.has(project)) await this.#sweep(project, outsideHome);
-    const words = [this.#notes.get(project), summary(jobs)].filter(text => text !== undefined && text !== '').join(' ');
+    const words = [this.#notes.get(project), this.#stays.get(project), summary(jobs)]
+      .filter(text => text !== undefined && text !== '')
+      .join(' ');
+    // Running and waiting copies first, then the newest ended: a hundred old ones never hide a waiting one.
+    const active = jobs.filter(job => job.state === 'next' || job.state === 'copying');
+    const ended = jobs
+      .filter(job => job.state !== 'next' && job.state !== 'copying')
+      .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
     return {
       project,
-      jobs: jobs.slice(0, GIT_COPY_MAX_QUEUED).map(job => viewOf(job)),
-      words: words === '' ? 'Nothing is being copied.' : words,
+      jobs: [...active, ...ended].slice(0, GIT_COPY_MAX_QUEUED).map(job => viewOf(job)),
+      words: words === '' ? 'Nothing is being copied.' : words.slice(0, 1000),
     };
   }
 
@@ -485,6 +518,17 @@ export class CopyService {
         const ours = new Set([...this.#jobs.values()].map(job => `${PART_PREFIX}${job.id}`));
         const left = (listing?.entries ?? []).filter(entry => NAMED_FOLDER.test(entry.name) && !ours.has(entry.name));
         const hasGit = (listing?.entries ?? []).some(entry => entry.name === '.git');
+        let hasIndex = false;
+        if (hasGit) {
+          const git = await (await this.#gate(outsideHome)).open(`${opened.folder.real}/.git`);
+          if (git.ok) {
+            try {
+              hasIndex = (await git.folder.lookup('index')) === 'present';
+            } finally {
+              await git.folder.close();
+            }
+          }
+        }
         const sentences: string[] = [];
         for (const entry of left) {
           // An EMPTY part folder beside a .git is a straight-in copy cut short after the move; any other part folder is a clone that stopped.
@@ -500,7 +544,7 @@ export class CopyService {
             }
           }
           const sentence = empty
-            ? GIT_COPY_WORDS.cutShort
+            ? GIT_COPY_WORDS.cutShort(hasIndex)
             : GIT_COPY_WORDS.halfCopied(`${opened.folder.real}/${entry.name}`);
           if (!sentences.includes(sentence)) sentences.push(sentence);
         }
@@ -546,7 +590,7 @@ const viewOf = (job: Job): GitCopyJob => ({
   login: job.account.login,
   state: job.state,
   ...(job.until === undefined ? {} : { until: job.until }),
-  words: job.words,
+  words: job.words.slice(0, 4096),
   ...(job.path === undefined ? {} : { path: job.path }),
   ...(job.progress === undefined || job.state !== 'copying' ? {} : { progress: job.progress }),
 });
@@ -606,6 +650,9 @@ function refusedBy(
     };
   }
   if (status === 403)
-    return { words: `GitHub does not let @${account.login} do this, so nothing was copied.`, stop: true };
+    return {
+      words: `GitHub does not let @${account.login} copy this repository (an organisation may want its own sign-in), so it was not copied.`,
+      stop: false,
+    };
   return undefined;
 }

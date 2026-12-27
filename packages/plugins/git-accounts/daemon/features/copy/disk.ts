@@ -34,6 +34,8 @@ export interface CopyRun {
   readonly gate: FolderGate;
   readonly signal: AbortSignal;
   readonly progress: (percent: number) => void;
+  /** Try again: the device and inode of the `.git` that Ferretry moved; any other `.git` is not ours to write into. */
+  readonly expectGit?: string;
   /** Whether `mv -T` is known (Linux). Without it the own folder is made by `mkdir` and cloned into directly. */
   readonly moveT: boolean;
   /** For "<account> refused": the login named in the sentences. */
@@ -42,7 +44,7 @@ export interface CopyRun {
 
 export type CopyEnd =
   | { readonly kind: 'here'; readonly path: string; readonly words: string }
-  | { readonly kind: 'incomplete'; readonly path: string; readonly words: string }
+  | { readonly kind: 'incomplete'; readonly path: string; readonly words: string; readonly gitId?: string }
   | { readonly kind: 'failed'; readonly words: string; readonly keyRefused?: true }
   | { readonly kind: 'cancelled'; readonly words: string };
 
@@ -159,11 +161,13 @@ export class CopyDisk {
     readonly code: number | null;
     readonly keyRefused: boolean;
     readonly hostKey: boolean;
+    readonly noNet: boolean;
     readonly notFound: boolean;
   }> {
     const child = this.kernel.spawn.start('git', args, { cwd: root.policyCwd, env: run.env, timeout: GIT_TIME });
     let keyRefused = false;
     let hostKey = false;
+    let noNet = false;
     let notFound = false;
     let tail = '';
     const read = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
@@ -175,7 +179,14 @@ export class CopyDisk {
         tail = (tail + decoder.decode(chunk.value, { stream: true })).slice(-2000);
         if (/permission denied \(publickey/iu.test(tail)) keyRefused = true;
         if (/host key verification failed/iu.test(tail)) hostKey = true;
-        if (/repository not found|could not read from remote repository/iu.test(tail)) notFound = true;
+        // "Could not read from remote repository" follows EVERY broken ssh and means nothing alone: only GitHub's own words say "no access".
+        if (
+          /connection timed out|connection refused|could not resolve hostname|network is unreachable|no route to host|temporary failure in name resolution/iu.test(
+            tail,
+          )
+        )
+          noNet = true;
+        if (/repository not found/iu.test(tail)) notFound = true;
         if (percent) {
           const found = [...tail.matchAll(/Receiving objects:\s+(\d{1,3})%/gu)].at(-1);
           if (found?.[1] !== undefined) run.progress(Math.min(100, Number(found[1])));
@@ -190,7 +201,7 @@ export class CopyDisk {
     run.signal.addEventListener('abort', onAbort, { once: true });
     try {
       const [code] = await Promise.all([child.exited, read(child.stdout), read(child.stderr)]);
-      return { code, keyRefused, hostKey, notFound };
+      return { code, keyRefused, hostKey, noNet, notFound };
     } finally {
       run.signal.removeEventListener('abort', onAbort);
     }
@@ -238,8 +249,7 @@ export class CopyDisk {
       if ((await this.lookup(run, run.name)) !== 'missing')
         return { kind: 'failed', words: `A folder called ${run.name} is there already, so nothing was copied.` };
       held = await this.makePart(base, run, part);
-      if (held === undefined)
-        return { kind: 'failed', words: 'The folder for the copy could not be made, so nothing was copied.' };
+      if (held === undefined) return await this.noPart(base, run, part);
       const cloned = await this.git(
         held.root,
         ['clone', '--progress', '--no-template', '--', run.address, '.'],
@@ -287,7 +297,12 @@ export class CopyDisk {
     run: CopyRun,
     part: string,
     kind: 'failed' | 'cancelled',
-    git?: { readonly keyRefused: boolean; readonly hostKey?: boolean; readonly notFound: boolean },
+    git?: {
+      readonly keyRefused: boolean;
+      readonly hostKey?: boolean;
+      readonly noNet?: boolean;
+      readonly notFound: boolean;
+    },
     why?: string,
   ): Promise<CopyEnd> {
     const gone = await this.discard(base, held, run, part);
@@ -302,6 +317,8 @@ export class CopyDisk {
         keyRefused: true,
         words: `GitHub did not accept the key for @${run.login}, so nothing was copied.${left}`,
       };
+    if (git?.noNet === true)
+      return { kind: 'failed', words: `This computer could not reach GitHub over ssh, so nothing was copied.${left}` };
     const reason =
       why ??
       (git?.notFound === true
@@ -317,6 +334,7 @@ export class CopyDisk {
     let base: HeldRoot | undefined;
     let held: Held | undefined;
     let moved = false;
+    let movedId: string | undefined;
     try {
       base = await this.hold(run.base, run.verdict);
       if (base === undefined)
@@ -325,8 +343,7 @@ export class CopyDisk {
       if (before === undefined || !isEmptyFolder(before) || before.includes('.git'))
         return { kind: 'failed', words: 'The folder is not empty any more, so nothing was copied.' };
       held = await this.makePart(base, run, part);
-      if (held === undefined)
-        return { kind: 'failed', words: 'The folder for the copy could not be made, so nothing was copied.' };
+      if (held === undefined) return await this.noPart(base, run, part);
       const cloned = await this.git(
         held.root,
         ['clone', '--progress', '--no-checkout', '--no-template', '--', run.address, '.'],
@@ -370,6 +387,7 @@ export class CopyDisk {
         );
       // From here nothing is deleted and nothing is replaced, and whatever stops us says what lies there.
       moved = true;
+      movedId = gitId;
       let left = await this.marks(base);
       const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
       if (head.code === 1 && !run.signal.aborted) {
@@ -418,11 +436,12 @@ export class CopyDisk {
       await held.root.close();
       held = undefined;
       await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
-      return await this.settle(base, run, place, run.signal.aborted);
+      return this.#own(await this.settle(base, run, place, run.signal.aborted), movedId);
     } catch {
       return moved
         ? {
             kind: 'incomplete',
+            ...(movedId === undefined ? {} : { gitId: movedId }),
             path: place,
             words: `${GIT_COPY_WORDS.incomplete} Something stopped the copy after the repository's .git was moved into the folder; nothing was deleted. Try again goes on there.`,
           }
@@ -431,6 +450,11 @@ export class CopyDisk {
       await held?.root.close().catch(() => undefined);
       await base?.close().catch(() => undefined);
     }
+  }
+
+  /** An incomplete end remembers the `.git` it moved, for Try again. */
+  #own(end: CopyEnd, gitId: string | undefined): CopyEnd {
+    return end.kind === 'incomplete' && gitId !== undefined ? { ...end, gitId } : end;
   }
 
   /** TRY AGAIN of a straight-in copy that stopped after the move: `.git` is there, so only what is missing is written (`checkout-index -a -u`, never `-f`). */
@@ -443,8 +467,15 @@ export class CopyDisk {
           kind: 'failed',
           words: 'The folder is not there any more, or is not allowed, so nothing was written.',
         };
-      if ((await this.identity(base, '.git')) === undefined)
+      const there = await this.identity(base, '.git');
+      if (there === undefined)
         return { kind: 'failed', words: 'The repository in the folder is not there any more, so nothing was written.' };
+      if (run.expectGit === undefined || there !== run.expectGit)
+        return {
+          kind: 'failed',
+          words: 'The repository in the folder is not the one Ferretry copied, so nothing was written.',
+        };
+      const gitId = there;
       const locked = await base.open('.git/index.lock').then(
         async target => {
           await target.close();
@@ -456,7 +487,8 @@ export class CopyDisk {
         return {
           kind: 'incomplete',
           path: run.base,
-          words: `${GIT_COPY_WORDS.incomplete} A lock file of git is left in .git; it is not removed after a restart.`,
+          gitId,
+          words: `${GIT_COPY_WORDS.incomplete} A lock file of git is left in .git. It is safe to remove .git/index.lock when no git is running; then Try again.`,
         };
       const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
       // Only git's own answer "no commit" (exit 1, not cancelled) is an empty repository; a stop of any other kind is not.
@@ -466,17 +498,29 @@ export class CopyDisk {
         return {
           kind: 'incomplete',
           path: run.base,
+          gitId,
           words: `${GIT_COPY_WORDS.incomplete} git could not look at the repository.`,
         };
-      const read = await this.git(base, ['read-tree', 'HEAD'], run);
-      if (read.code !== 0)
-        return {
-          kind: 'incomplete',
-          path: run.base,
-          words: `${GIT_COPY_WORDS.incomplete} git could not read the repository.`,
-        };
+      // An index that is there is taken as it is (a staged change is the person's); read-tree only builds one that is missing.
+      const hasIndex = await base.open('.git/index').then(
+        async target => {
+          await target.close();
+          return true;
+        },
+        () => false,
+      );
+      if (!hasIndex) {
+        const read = await this.git(base, ['read-tree', 'HEAD'], run);
+        if (read.code !== 0)
+          return {
+            kind: 'incomplete',
+            path: run.base,
+            gitId,
+            words: `${GIT_COPY_WORDS.incomplete} git could not read the repository.`,
+          };
+      }
       await this.git(base, ['checkout-index', '-a', '-u'], run);
-      return await this.settle(base, run, run.base, run.signal.aborted);
+      return this.#own(await this.settle(base, run, run.base, run.signal.aborted), gitId);
     } catch {
       return { kind: 'failed', words: 'The copy could not be done.' };
     } finally {
@@ -533,6 +577,16 @@ export class CopyDisk {
   /** Which `.git/HEAD` and `.git/index` files lie there (git replaces both by a rename when it writes, so a new write is a new identity). */
   private async marks(root: HeldRoot): Promise<string> {
     return `${String(await this.identity(root, '.git/HEAD', true))}|${String(await this.identity(root, '.git/index', true))}`;
+  }
+
+  /** The part folder could not be made or held: if `mkdir` did make it, an empty folder is left and is NAMED (never deleted unseen). */
+  private async noPart(base: HeldRoot, run: CopyRun, part: string): Promise<CopyEnd> {
+    const base0 = run.base === '/' ? '' : run.base;
+    const left =
+      (await this.identity(base, part)) === undefined
+        ? ''
+        : ` An empty folder ${base0}/${part} was left; Ferretry did not remove it.`;
+    return { kind: 'failed', words: `The folder for the copy could not be made, so nothing was copied.${left}` };
   }
 
   private async sameDisk(run: CopyRun, part: string): Promise<boolean> {
