@@ -2280,3 +2280,7 @@ wherever it appears ([reference-standard.md](reference-standard.md)). It is **re
   `GET /v1/board/tasks?legacyRef=` per reference. The limit is the slice: an imported task this ferret no longer
   owns or is assigned stays plain text ([reference-standard.md](reference-standard.md)).
 - **Per-session task routes.** `/v1/sessions/:id/tasks` and `/v1/tasks` are deleted, not kept as compatibility answers: the board plugin declares no route for either (`packages/plugins/board/manifest.ts`). Nothing in the PWA requests them any more; a unit test scans its source for the spelling.
+
+## Work mode, per ferret
+
+One switch for each ferret (`GET|PATCH /v1/ferrets/:ferretId/work-mode`, `fy task mode on|off --ferret <id>`, a row beside Agenda in the ferret's Options). Off, the ferret's own `fy task new` is refused with the way out and its turn-end check does not nudge it to make tasks; the tasks it holds stay, its pull request still moves its task, and a built-without-review task is still sent back. It holds from the ferret's next message, with no restart (the same note Agenda leaves). A helper follows its lead, up to the ferret with no parent. The switch is stored in `state/board/modes.json`, written only when somebody presses it; none pressed means on. Known gap: a ferret that restarts or compacts is not told again that Work is off; the refusal itself says so.

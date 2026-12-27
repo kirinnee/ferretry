@@ -1,0 +1,4 @@
+# packages/plugins/topics: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/plugins/topics/manifest.ts::json-state  # bounded: modes.json, one short row for each ferret whose Topics was pressed, gone with the ferret

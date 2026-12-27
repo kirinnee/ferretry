@@ -8,7 +8,9 @@ describe('what a ferret reads again of its topics after a compaction', () => {
   test('the plugin gives the line itself, so it goes when topics are off', () => {
     expect(manifest.hooks?.takes?.some(take => take.hook.name === LaunchParts.name)).toBe(true);
     const built = (daemon as unknown as { build: (ctx: unknown) => { hooks: Record<string, () => unknown> } }).build({
-      needs: { asks: {} },
+      needs: { asks: {}, ferrets: {} },
+      uses: { conversation: { current: () => undefined } },
+      kernel: { state: {}, clock: { now: () => '2026-12-26T20:00:00.000Z' }, log: { warn: () => undefined } },
     });
     expect(built.hooks['launch.parts']?.()).toEqual([{ id: 'topics-compaction', item: topicsCompactionPart }]);
   });

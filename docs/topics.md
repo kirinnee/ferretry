@@ -306,3 +306,7 @@ The start text also tells a ferret that the owner reads only the agenda (every a
 - The CLI sends one request id per call and does not reconcile an unanswered write.
 - A topic read lists at most 50 open agendas (the per-ferret cap is 20 open asks, so a topic would need three ferrets to pass it).
 - Topic and agenda reads have no per-reader check beyond the route's own (any operator caller reads any new topic or agenda).
+
+## Topics mode, per ferret
+
+One switch for each ferret (`GET|PATCH /v1/ferrets/:ferretId/topics-mode`, `fy topic mode on|off --ferret <id>`, a row beside Agenda and Work). Off, the ferret's own `fy topic new` is refused, `newTopic` inside an item is left out quietly (the item stands on none), and **a stored `own` counts as `ask`**: it cannot merge, and a plan it sends is asked to the owner. A switch that cannot be read shuts the right too; for making a topic it counts as on. **Turning it on is the owner's alone**: a ferret may turn its own off, never on, a lead not for its helper. Off is stored (`state/topics/modes.json`) and recorded in the security log; a removed ferret takes its row with it, an archived one keeps it.

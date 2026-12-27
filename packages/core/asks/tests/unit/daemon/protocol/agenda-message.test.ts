@@ -133,15 +133,13 @@ describe('the agenda chat forms — the same words, read back', () => {
   });
 });
 
-describe('the attention sigil — written as ^, read as ^ or the legacy !', () => {
-  it('reads a heading written before the change (`!A45`) exactly as the new one, and never writes it', () => {
+describe('the attention sigil — written as ^, read only as ^', () => {
+  it('does not read a heading with the old sign (`!A45`) and writes only the new one', () => {
     const legacy = '[answer to !A45 «Ship it?»] Yes · note: today';
     const current = '[answer to ^A45 «Ship it?»] Yes · note: today';
 
-    should(parseAgendaMessage(legacy)?.parts.map(part => part.items)).eql(
-      parseAgendaMessage(current)?.parts.map(part => part.items),
-    );
-    should(parseAgendaMessage(`${legacy}\n\n[done !A7 «Ship it?»] The owner marked this done.`)?.parts).have.length(2);
+    should(parseAgendaMessage(legacy)).be.undefined();
+    should(parseAgendaMessage(current)?.parts).have.length(1);
     should(agendaAnswerMessage({ id: 'A45', quote: 'Ship it?' }, 'Yes', 'today')).equal(current);
   });
 });

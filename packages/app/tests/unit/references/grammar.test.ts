@@ -174,17 +174,17 @@ describe('findReferences', () => {
     ]);
   });
 
-  test('should still READ the legacy !A3 as an attention reference, and write only ^A3', () => {
-    // Arrange — `!` opens shell mode in the agent composers, so it is an alias that is read and never emitted.
+  test('should read only ^A3 as an attention reference: !A3 is plain words', () => {
+    // Arrange — `!` opens shell mode in the agent composers, so it is no reference at all.
     const text = 'see !A3 and ^A5, not x!A7';
 
     // Act
     const actual = findReferences(text);
 
     // Assert
-    should(parseReferenceToken('!A3')).deepEqual({ kind: 'attention', id: 'A3' });
-    should(actual.map(each => each.raw)).deepEqual(['!A3', '^A5']);
-    should(actual.map(each => formatReference(each.reference))).deepEqual(['^A3', '^A5']);
+    should(parseReferenceToken('!A3')).be.null();
+    should(actual.map(each => each.raw)).deepEqual(['^A5']);
+    should(actual.map(each => formatReference(each.reference))).deepEqual(['^A5']);
     should(parseReferenceToken('!a3')).be.null();
     should(acceptsDirectReferenceQuery('^', 'A')).be.true();
     should(DIRECT_REFERENCE_SIGILS as readonly string[]).not.containEql('!');
