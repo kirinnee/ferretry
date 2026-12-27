@@ -249,6 +249,28 @@ describe('LiveMarkdownEditor', () => {
     expect(() => editor.field()).toThrow();
   });
 
+  test('focus that comes back without a press keeps the caret where it was; a press places its own', async () => {
+    const editor = await probe('Half a sentence');
+    const field = editor.field();
+    await focusAt(editor, 15);
+    // What Chrome does when a script gives an editable document its focus back: the caret stands at the start.
+    const back = async (pressed: boolean): Promise<void> => {
+      await interact(() => editor.element.blur());
+      await interact(() => {
+        if (pressed) editor.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        const start = livePosition(editor.element, 0);
+        document.getSelection()?.collapse(start.node, start.offset);
+        editor.element.focus();
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+    };
+    await back(false);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([15, 15]);
+    await back(true);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 0]);
+    await editor.view.unmount();
+  });
+
   test('typing, a line break and a paste are edits of the source, with the caret after them', async () => {
     const editor = await probe('ab');
     await focusAt(editor, 1);

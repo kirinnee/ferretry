@@ -11,8 +11,8 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useEffect, useState } from 'react';
-import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { useEffect, useRef, useState } from 'react';
+import { keyRefused, LOGIN_METER_SLOT, type LoginView, planWarnings, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -24,7 +24,7 @@ import {
   loginExplanation,
   loginGroups,
   loginHarnesses,
-  loginTitles,
+  loginScreenTitles,
   loginUse,
   plural,
   refusedKey,
@@ -57,27 +57,6 @@ import { LoginSignIn } from './login-sign-in.tsx';
 import { OldKeyFerrets } from './old-key-ferrets.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
-
-/** A name that may wrap AFTER an "@" or a "." (and nowhere inside a word) when the card is narrow. */
-function breakAtAt(email: string) {
-  // Each part is keyed by where it starts in the name, which is unique and does not depend on the array.
-  let start = 0;
-  const parts = email.split(/(?<=[@.])/u).map(part => {
-    const at = start;
-    start += part.length;
-    return { at, part };
-  });
-  return (
-    <>
-      {parts.map(({ at, part }) => (
-        <Fragment key={at}>
-          {at === 0 ? null : <wbr />}
-          {part}
-        </Fragment>
-      ))}
-    </>
-  );
-}
 
 /** The columns every meter on a login shares, so the bars start and end in the same place. */
 const METER_LABEL = 'w-12 shrink-0 whitespace-nowrap text-muted';
@@ -217,15 +196,10 @@ function LoginBadges({ login, card = false }: { readonly login: LoginView; reado
   );
 }
 
-/** Which account a login is, and what `fy` and its file call it, under its name. */
+/** What `fy` and its file call a login, under its name (the name is the email where the daemon sent one: `loginScreenTitles`). */
 function LoginIds({ login }: { readonly login: LoginView }) {
   return (
     <span className="flex min-w-0 flex-col gap-0.5 text-meta text-muted">
-      {login.email === undefined ? null : (
-        <span className="break-words" data-login-email="">
-          {breakAtAt(login.email)}
-        </span>
-      )}
       <span
         className="break-all font-mono"
         data-login-file=""
@@ -262,6 +236,10 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
   // An Ollama login lists what Ollama has installed: read once when its page opens, then on Check again.
   const ollama = login.environment?.preset?.id === OLLAMA_PRESET_ID;
   const local = useLocalModels({ client, enabled: ollama });
+  // Where Runtimes fills the works-with slot, the account's page says who uses it and who it can be used with as rows; else the old lines stand.
+  const usesDrawn = useSlotHasUsablePanels(daemon ?? '', WORKS_WITH_SLOT);
+  // The line a maker's plan asks for an agent it does not list, for each agent this account is offered for (plan-rules.ts owns the rule).
+  const lines = planWarnings(login, login.offeredFor ?? login.harnesses);
 
   const check = async (): Promise<void> => {
     setNotice(null);
@@ -300,7 +278,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <div className="mt-2">
           <LoginBadges login={login} />
         </div>
-        {daemon === undefined ? null : (
+        {daemon === undefined || usesDrawn ? null : (
           <PanelSlot daemon={daemon} slot={WORKS_WITH_SLOT} props={{ harnesses: login.harnesses }} />
         )}
       </div>
@@ -401,30 +379,47 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <AutoMoveControl login={login} changes={changes} reload={reload} />
       </div>
 
-      <div className="fy-lg-group">
-        <h4 className="m-0 text-meta font-semibold uppercase text-muted">Used by</h4>
-        {/* A count, not the runtimes' stored names: those mean nothing to a person. The names stay one hover away. */}
-        <p
-          className="mb-0 mt-1 text-cell text-muted"
-          data-login-used-by=""
-          {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
-        >
-          {login.usedBy.length === 0 ? (
-            'No runtime uses this login yet.'
-          ) : (
-            <UsedByLine login={login} title={name} daemon={daemon} />
-          )}
-        </p>
-        {login.usedBy.length === 0 && login.cliMissing === true ? (
-          <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
-            Install{' '}
-            {loginHarnesses(login)
-              .map(harness => harnessName(harness))
-              .join(' or ')}{' '}
-            on {machineName} to use this login.
+      {daemon !== undefined && usesDrawn ? (
+        <div className="fy-lg-group" data-login-uses-slot="">
+          <PanelSlot
+            daemon={daemon}
+            slot={WORKS_WITH_SLOT}
+            props={{
+              harnesses: login.harnesses,
+              loginId: login.id,
+              name,
+              ...(login.offeredFor === undefined ? {} : { offeredFor: login.offeredFor }),
+              // A maker's plan that does not list an agent is said, not stopped (the rule is plan-rules.ts, nowhere else).
+              ...(Object.keys(lines).length === 0 ? {} : { planWarnings: lines }),
+            }}
+          />
+        </div>
+      ) : (
+        <div className="fy-lg-group">
+          <h4 className="m-0 text-meta font-semibold uppercase text-muted">Used by</h4>
+          {/* A count, not the runtimes' stored names: those mean nothing to a person. The names stay one hover away. */}
+          <p
+            className="mb-0 mt-1 text-cell text-muted"
+            data-login-used-by=""
+            {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
+          >
+            {login.usedBy.length === 0 ? (
+              'No runtime uses this login yet.'
+            ) : (
+              <UsedByLine login={login} title={name} daemon={daemon} />
+            )}
           </p>
-        ) : null}
-      </div>
+          {login.usedBy.length === 0 && login.cliMissing === true ? (
+            <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
+              Install{' '}
+              {loginHarnesses(login)
+                .map(harness => harnessName(harness))
+                .join(' or ')}{' '}
+              on {machineName} to use this login.
+            </p>
+          ) : null}
+        </div>
+      )}
 
       <div className="fy-lg-group">
         {needsSignIn ? null : <SignOutZone login={login} machineName={machineName} changes={changes} reload={reload} />}
@@ -663,7 +658,9 @@ export function SignInsTab(props: SignInsTabProps) {
 }
 
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
-  const [state, reload, settle] = useLoginReads(client);
+  // The logins whose page, or a box of whose card, is open now: a background read never takes one of them away.
+  const holding = useRef<ReadonlySet<string>>(new Set());
+  const [state, reload, settle] = useLoginReads(client, holding);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
@@ -675,6 +672,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
   const [cardAct, setCardAct] = useState<{ readonly id: string; readonly act: CardAct } | null>(null);
+  holding.current = new Set([detail, cardAct?.id].filter((id): id is string => id !== null && id !== undefined));
 
   /** The login last signed in from its card, said above the groups until another card's act starts. */
   const [signedIn, setSignedIn] = useState<string | null>(null);
@@ -688,7 +686,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
     );
 
   const { list } = state;
-  const titles = loginTitles(list);
+  const titles = loginScreenTitles(list);
   const login = detail === null ? undefined : list.logins.find(item => item.id === detail);
   if (login !== undefined)
     return (

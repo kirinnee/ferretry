@@ -2,8 +2,9 @@
  * THE LIST THE AGENDA CHIP OPENS: a raised sheet that grows upward out of the chip, over the messages and never over the message box, as wide as
  * the message column. The chat stays as it is behind it (its scroll place, its draft); the messages are dimmed (`agenda-chip.css`).
  *
- * It draws the rows the chip counted, handed to it, and reads nothing itself: the number on the chip is the number of rows here. The X, Escape,
- * the phone's Back and a press above the message box close it; words can still be typed while it is open, so it is no modal and traps nothing.
+ * It draws the rows the chip counted, handed to it, and reads no list itself: the number on the chip is the number of rows here (only the round
+ * of a Got it is read, for its button). The X, Escape, the phone's Back and a press above the message box close it; words can still be typed
+ * while it is open, so it is no modal and traps nothing.
  */
 
 import { X } from 'lucide-react';
@@ -11,16 +12,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import type { ChipCount } from '../../lib/chip-count.ts';
-import { inPlaceAnswer } from '../../lib/places.ts';
-import type { AskGroup } from '../../lib/group-asks.ts';
+import { type AskGroup, questionsFirst } from '../../lib/group-asks.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { Button, useBackDismiss, useDialogFocus } from '../../shell.ts';
-import { AskRowView } from './ask-row.tsx';
-import { useRowMenu } from './row-menu.tsx';
+import { useFerretRows } from './ferret-rows.tsx';
 
-/** Urgent first, then the one that waits longest: what a person reads first is what has waited for them most. */
+/** The questions, then the Got its; inside each urgent first, then the one that waits longest: what a person reads first is what has waited for them most. */
 const oldestFirst = (rows: readonly AskRow[]): readonly AskRow[] =>
-  [...rows].sort((a, b) => b.urgency - a.urgency || Date.parse(a.at) - Date.parse(b.at));
+  questionsFirst([...rows].sort((a, b) => b.urgency - a.urgency || Date.parse(a.at) - Date.parse(b.at)));
 
 /** Whether a scroller has more below what it shows, so a soft edge can say so. */
 const useMoreBelow = () => {
@@ -59,11 +58,11 @@ export function AgendaDrawer({
   const layer = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLElement | null>(null);
   const { box, more, measure } = useMoreBelow();
-  const { doorOf, menu } = useRowMenu({
+  const { draw, menu } = useFerretRows({
     runtime,
+    rows: groups.flatMap(group => group.rows),
     held: false,
     onOpen: row => onOpen(row, boardOf(row)),
-    answerOf: inPlaceAnswer,
   });
   // Escape (one layer at a time), focus in and focus back to the chip. Its Tab trap is not used: the message box stays in reach.
   useDialogFocus(true, sheet, onClose);
@@ -122,14 +121,11 @@ export function AgendaDrawer({
               {/* One group needs no heading: the head above has said it. */}
               {groups.length === 1 ? null : (
                 <h3 className="fy-asks__group-title">
-                  {group.title} <span className="fy-asks__count">{group.rows.length}</span>
+                  {group.title}{' '}
+                  <span className="fy-asks__count">{count.parts.find(part => part.id === group.id)?.number}</span>
                 </h3>
               )}
-              <ul className="fy-asks__rows">
-                {oldestFirst(group.rows).map(row => (
-                  <AskRowView from={undefined} key={row.id} menu={doorOf(row)} onOpen={onOpen} row={row} />
-                ))}
-              </ul>
+              {draw(oldestFirst(group.rows))}
             </section>
           ))}
           {onAll === undefined ? null : (

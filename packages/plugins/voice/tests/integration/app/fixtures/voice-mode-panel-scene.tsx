@@ -281,7 +281,9 @@ const client = {
               state: 'listening',
               turn: 1,
               words: words('Please check the build and tell me what failed.', true),
-              last: { turn: 1, outcome: 'sent' },
+              // A turn that ends as SENT while the reading plays ends that reading for good (owner 2026-12-24: "even when a new message arrives, it
+              // does read the previous message"). The `speaking` scene proves talking over a reading, so its turn 1 has no end that lands over it.
+              ...(talk === 'speaking' ? {} : { last: { turn: 1, outcome: 'sent' as const } }),
             }),
           ),
         );
@@ -363,7 +365,7 @@ function StandInComposer({ working }: { readonly working: boolean }) {
   return (
     <form
       className="fy-composer"
-      data-composer-dock-layout="stacked"
+      data-composer-size="compact"
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={phone ? 'phone' : undefined}
       data-fake-composer=""

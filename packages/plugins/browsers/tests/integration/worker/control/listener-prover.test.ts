@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
+import { REFUSING_FACTS } from '../../../support/listener-prover.ts';
 import {
   type ListenerHostFacts,
   ProcListenerProver,
@@ -165,6 +166,34 @@ describe('ProcListenerProver', () => {
     // Assert
     should(macos).deepEqual({ kind: 'unknown' });
     should(uidless).deepEqual({ kind: 'unknown' });
+  });
+
+  it('should say whether a process is the started one or one below it, and nothing where no tree can be read', async () => {
+    // Arrange: a wrapper (100) started the real program (101), which started a helper (102); 200 is a stranger.
+    const root = await procRoot(
+      [],
+      [
+        { pid: SUPERVISOR, ppid: 1 },
+        { pid: FORKED, ppid: SUPERVISOR },
+        { pid: 102, ppid: FORKED },
+        { pid: 200, ppid: 1 },
+        { pid: 301, ppid: 1, stat: null },
+      ],
+    );
+    const subject = new ProcListenerProver(factsOver(root));
+    const bare = new ProcListenerProver(REFUSING_FACTS);
+
+    // Act
+    const own = await subject.inTree(SUPERVISOR, SUPERVISOR);
+    const child = await subject.inTree(SUPERVISOR, FORKED);
+    const grandchild = await subject.inTree(SUPERVISOR, 102);
+    const stranger = await subject.inTree(SUPERVISOR, 200);
+    const gone = await subject.inTree(SUPERVISOR, NO_SUCH_PID);
+    const unreadable = await bare.inTree(SUPERVISOR, FORKED);
+
+    // Assert
+    should([own, child, grandchild, stranger, gone]).deepEqual([true, true, true, false, false]);
+    should(unreadable).be.undefined();
   });
 
   it('should name who holds a port, and nobody where nothing listens or nothing can be read', async () => {

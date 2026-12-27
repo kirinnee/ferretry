@@ -64,7 +64,7 @@ const item = (topic: string, title: string, over: Record<string, unknown> = {}) 
   type: 'got-it',
   about: 'Why it matters.',
   where: 'Where it stands.',
-  need: 'not-needed',
+  need: 'Press Got it.',
   tabs: 'not-needed',
   after: 'It will be done.',
   ...over,
@@ -77,6 +77,31 @@ const raise = async (who: object, body: Record<string, unknown>) => {
 const etagOf = async (id: string) => (jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string }).etag;
 
 describe('raising an item', () => {
+  test('that asks nothing is refused and names the topic it belongs on; nothing is made, and no topic waits on the owner', async () => {
+    const lead = agentIn('f-ref-20');
+    const topic = await topicOf(lead, 'Orchard notes');
+    const before = (await rig.service().find('owner', { in: 'ferret:f-ref-20' })).rows.length;
+    for (const body of [
+      item(topic, 'The orchard has plums', { need: 'not-needed' }),
+      { ...item(topic, 'The meadow has bees', { need: 'not-needed' }), topic: undefined, newTopic: 'Meadow notes' },
+    ]) {
+      const made = await send('POST', '/v1/agendas', lead, { item: body });
+      expect(made.status).toBe(400);
+      expect(textOf(made)).toBe(
+        'This got-it asks nothing of the owner (need: not-needed), so it is not an item: what only stays true is a topic (`fy topic new --file f`, or `fy topic put <id> --file f`); if there is an answer or a result to read, say it in need ("Press Got it.").',
+      );
+    }
+    expect((await rig.service().find('owner', { in: 'ferret:f-ref-20' })).rows).toHaveLength(before);
+    // The topic itself, even one whose row says it is the owner's turn, never waits on the owner.
+    await rig.db().mutate({
+      request: { caller: 'test', requestId: 'topic-turn', digest: 'x', result: '{}' },
+      statements: [{ sql: "UPDATE asks SET waiting = 'owner' WHERE id = ?", params: [Number(topic.slice(1))] }],
+    });
+    expect((await rig.service().find('owner', { in: 'me' })).rows.map(row => String(row.id))).not.toContain(topic);
+    // The same words with something to press are an item, and the owner may leave the need out.
+    expect((await send('POST', '/v1/agendas', lead, { item: item(topic, 'The orchard has plums') })).status).toBe(200);
+  });
+
   test('on a topic that is neither yours nor your lead’s is forbidden', async () => {
     const lead = agentIn('f-ref-1');
     const topic = await topicOf(lead, 'Fence plans');
@@ -109,7 +134,7 @@ describe('raising an item', () => {
           own('one', 17_000),
           own('two', 17_000),
           own('three', 17_000),
-          own('four', 12_850),
+          own('four', 12_805),
           { id: 'a', 'from-topic': 'p1' },
           { id: 'b', 'from-topic': 'p1' },
           { id: 'c', 'from-topic': 'p1' },

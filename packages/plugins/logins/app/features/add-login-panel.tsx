@@ -15,7 +15,7 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
@@ -29,8 +29,7 @@ import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../
 import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
-import type { ActSink } from './step-act.ts';
-import { MachineSignIns, OtherTools, providersOfTool } from './other-tools.tsx';
+import { ToolTiles, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
 import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
@@ -78,7 +77,7 @@ export interface AddLoginPanelProps {
   /** With `harness`: only that tool's other ways in (API keys and the providers it spends), with no sign-in press of its own. */
   readonly keysOnly?: boolean;
   /** With `harness`: a first-run page's footer takes the one press as its primary (`StepHost.act`). */
-  readonly onAct?: ActSink;
+  readonly setup?: boolean;
 }
 
 const secretReference = (variable: ProviderPresetView['variables'][number]): string =>
@@ -244,10 +243,17 @@ function PresetForm({
   );
 }
 
-/** A Claude Code or Codex sign-in: an empty login that needs sign-in, which the login's own page then does. */
-function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readonly onAdded: (id: string) => void }) {
+/** One tool's sign-in (Claude Code or Codex), drawn inside that tool's tile: an empty login that needs sign-in, which the login's own page then does. */
+function SignInForm({
+  client,
+  onAdded,
+  harness,
+}: {
+  readonly client: LoginsClient;
+  readonly onAdded: (id: string) => void;
+  readonly harness: HarnessKind;
+}) {
   const changes = useLoginChanges(client);
-  const [harness, setHarness] = useState<HarnessKind>('claude-code');
   const [label, setLabel] = useState('');
 
   const add = async (): Promise<void> => {
@@ -270,8 +276,7 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
 
   return (
     <div className="fy-lg-group" data-add-login-sign-in="">
-      <p className="m-0 text-row font-semibold text-fg">Sign in to a tool</p>
-      <HarnessChoice label="Tool" harnesses={HARNESSES} value={harness} onChange={setHarness} />
+      <p className="m-0 text-row font-semibold text-fg">Sign in to {harnessName(harness)}</p>
       <div className="fy-lg-fields">
         <label className="fy-lg-field text-cell text-fg">
           <span>Nickname (optional)</span>
@@ -301,11 +306,11 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
   );
 }
 
-export function AddLoginPanel({ client, onAdded, harness, keysOnly, onAct }: AddLoginPanelProps) {
+export function AddLoginPanel({ client, onAdded, harness, keysOnly, setup }: AddLoginPanelProps) {
   if (harness !== undefined && keysOnly === true)
     return <AddAnyLogin client={client} lock={harness} {...(onAdded === undefined ? {} : { onAdded })} />;
   if (harness !== undefined)
-    return <LockedAddLogin client={client} harness={harness} {...(onAct === undefined ? {} : { onAct })} />;
+    return <LockedAddLogin client={client} harness={harness} {...(setup === true ? { setup } : {})} />;
   return <AddAnyLogin client={client} {...(onAdded === undefined ? {} : { onAdded })} />;
 }
 
@@ -316,11 +321,11 @@ export function AddLoginPanel({ client, onAdded, harness, keysOnly, onAct }: Add
 function LockedAddLogin({
   client,
   harness,
-  onAct,
+  setup,
 }: {
   readonly client: LoginsClient;
   readonly harness: HarnessKind;
-  readonly onAct?: ActSink;
+  readonly setup?: boolean;
 }) {
   const [label, setLabel] = useState('');
   const [opened, setOpened] = useState(false);
@@ -329,7 +334,7 @@ function LockedAddLogin({
       <HarnessSignInEmbed
         client={client}
         harness={harness}
-        {...(onAct === undefined ? {} : { onAct })}
+        {...(setup === true ? { setup } : {})}
         {...(label.trim() === '' ? {} : { label: label.trim() })}
         beforeMake={
           <details className="min-w-0" data-add-login-name="">
@@ -383,6 +388,12 @@ function AddAnyLogin({
   const [more, setMore] = useState<string | null>(null);
   // The fold around the other tools and the provider list (full page only).
   const [moreOpen, setMoreOpen] = useState(false);
+  const fold = useRef<HTMLDetailsElement>(null);
+  /** A tool's tile that points at "the providers below": open the fold and bring it into view. */
+  const showProviders = (): void => {
+    setMoreOpen(true);
+    globalThis.setTimeout(() => fold.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -483,20 +494,10 @@ function AddAnyLogin({
     );
   }
 
-  // The other tools (those that sign in with a login) and the provider list: shown straight away inside a tool's own panel, and behind one fold on the full page,
-  // so the two big buttons are not followed by a wall of 25 providers.
+  // The provider list: shown straight away inside a tool's own panel, and behind one fold on the full page, so the tools are not followed by
+  // a wall of 25 providers. The tools themselves stand on the page, never in the fold.
   const providers = (
     <>
-      {lock === undefined && catalog !== null && only === null ? (
-        <OtherTools
-          catalog={catalog}
-          onPick={key => {
-            const list = providersOfTool(catalog, key);
-            if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
-            else setOnly(key);
-          }}
-        />
-      ) : null}
       {catalog === null ? (
         failure === null && <Loading kind="bar" label="Reading the providers…" />
       ) : (
@@ -522,9 +523,23 @@ function AddAnyLogin({
           OpenCode…) is the program that uses it.
         </p>
       ) : null}
-      {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
-      {/* Google Antigravity is a first-class tool: its own Sign in with Google sits here with Claude Code and Codex, not behind the fold. */}
-      {lock === undefined && catalog !== null ? <MachineSignIns catalog={catalog} /> : null}
+      {/* Every tool stands here in the one tool order, Claude Code and Codex among them, not behind the fold. */}
+      {lock === undefined && catalog !== null && only === null ? (
+        <ToolTiles
+          catalog={catalog}
+          signIn={key => <SignInForm client={client} onAdded={done} harness={key as HarnessKind} />}
+          onPick={key => {
+            const list = providersOfTool(catalog, key);
+            if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
+            else setOnly(key);
+          }}
+          onShowProviders={showProviders}
+        />
+      ) : null}
+      {/* The tool list could not be read: the two sign-ins still stand, so adding an account never waits on it. */}
+      {lock === undefined && catalog === null
+        ? HARNESSES.map(key => <SignInForm key={key} client={client} onAdded={done} harness={key} />)
+        : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}
@@ -532,12 +547,13 @@ function AddAnyLogin({
       )}
       {lock === undefined ? (
         <details
+          ref={fold}
           className="min-w-0"
           data-add-login-more=""
           open={moreOpen || only !== null}
           onToggle={event => setMoreOpen(event.currentTarget.open)}
         >
-          <summary className="cursor-pointer text-row font-semibold text-fg">Other tools and API keys</summary>
+          <summary className="cursor-pointer text-row font-semibold text-fg">API keys and providers</summary>
           <div className="fy-lg-groups mt-3">{providers}</div>
         </details>
       ) : (

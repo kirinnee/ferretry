@@ -1,0 +1,118 @@
+/* THE THREE WAYS ON FOR A COMPUTER THAT DOES NOT ANSWER (`dead-computer.tsx`): the same row on the stop page, the thin bar over a
+   page that kept what it had, and Settings' list. Only the shell's tokens. */
+.fy-dead__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fy-dead__ways {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-dead__line {
+  margin: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+/* The bar is a row of the status strip, as the offline line is: it holds its own space and never covers the page. */
+.fy-dead__bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface-2);
+}
+.fy-dead__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-input, 6px);
+  background: var(--surface);
+}
+.fy-dead__asktext {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-dead__asktext--soft {
+  color: var(--fg-soft);
+}
+.fy-dead__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.fy-dead__listhead {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: var(--weight-heading);
+}
+.fy-dead__rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fy-dead__item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-input, 6px);
+  background: var(--surface);
+}
+.fy-dead__itemrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.fy-dead__name {
+  font-weight: var(--weight-heading);
+  overflow-wrap: anywhere;
+}
+.fy-dead__state {
+  color: var(--fg-soft);
+}
+.fy-dead__item[data-state='silent'] .fy-dead__state,
+.fy-dead__item[data-state='refused'] .fy-dead__state,
+.fy-dead__item[data-state='replaced'] .fy-dead__state {
+  color: var(--err);
+}
+.fy-dead__itemacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+@media (max-width: 479.98px) {
+  .fy-dead__row > *,
+  .fy-dead__itemacts > * {
+    flex: 1 1 100%;
+    min-height: var(--target-floor, 44px);
+    text-align: center;
+  }
+  .fy-dead__itemacts {
+    margin-inline-start: 0;
+    width: 100%;
+  }
+}
+/* The bar stands over a page that is still being used (an open chat, the setup rail): on a phone its buttons go two to a row, so it
+   never grows into a block that pushes the page's own controls, the message box included, off the screen. It is a row of the status
+   strip, never an overlay. */
+@media (max-width: 479.98px) {
+  .fy-dead__bar .fy-dead__row > * {
+    flex: 1 1 calc(50% - 8px);
+  }
+}

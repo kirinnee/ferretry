@@ -16,7 +16,7 @@ import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
 import { PluginTab } from '../features/project-page/plugin-tab.tsx';
 import { ProjectHeader } from '../features/project-page/project-header.tsx';
 import { ProjectNotices } from '../features/project-page/project-notices.tsx';
-import { ProjectTabs } from '../features/project-page/project-tabs.tsx';
+import { ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
 import { useFerretRoster } from '../features/project-page/roster-store.ts';
 import { tabHref } from '../features/project-page/tabs-model.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
@@ -73,7 +73,7 @@ function ProjectDetailView({
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
   return (
     <main
-      className="grid h-full min-h-0 content-start gap-panel overflow-y-auto p-panel"
+      className="grid h-full min-h-0 content-start gap-sm overflow-y-auto p-0 pb-3 md:p-panel"
       data-project-detail={project.id}
     >
       <ProjectHeader
@@ -86,6 +86,13 @@ function ProjectDetailView({
         onCheckFolderAgain={folder.reload}
         onNavigate={onNavigate}
         onBack={onBack}
+        tabs={
+          <ProjectTabList
+            tabs={offered.tabs}
+            selected={offered.selected}
+            onSelect={tab => onNavigate(tabHref(projectPath(daemon, project.id), tab))}
+          />
+        }
       />
       <ProjectNotices
         client={client}
@@ -97,11 +104,7 @@ function ProjectDetailView({
         onNavigate={onNavigate}
       />
       <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
-      <ProjectTabs
-        tabs={offered.tabs}
-        selected={offered.selected}
-        onSelect={tab => onNavigate(tabHref(projectPath(daemon, project.id), tab))}
-      >
+      <ProjectTabPanel selected={offered.selected}>
         {offered.selected === 'board' && panel(offered.board)}
         {offered.selected === 'prs' && panel(offered.prs)}
         {offered.selected === 'ferrets' && (
@@ -136,7 +139,7 @@ function ProjectDetailView({
             onNavigate={onNavigate}
           />
         )}
-      </ProjectTabs>
+      </ProjectTabPanel>
     </main>
   );
 }

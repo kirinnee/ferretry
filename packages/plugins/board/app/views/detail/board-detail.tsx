@@ -152,21 +152,19 @@ export function BoardDetail(props: BoardDetailProps) {
         }}
       >
         <div className="fy-board-detail__bar">
-          <button aria-label="Back to the Board" className="fy-board-detail__close" onClick={onClose} type="button">
+          <button
+            aria-label={phone ? 'Back' : 'Close the task'}
+            className="fy-board-detail__close"
+            onClick={onClose}
+            type="button"
+          >
             {phone ? <ArrowLeft aria-hidden="true" size={14} /> : <X aria-hidden="true" size={14} />}
-            {phone ? 'Board' : null}
+            {phone ? 'Back' : null}
           </button>
         </div>
         {ref.ok ? (
           <TaskErrorBoundary key={`${String(machine.connection.daemonId)}/${label}`} label={label}>
-            <TaskReferences
-              connection={machine.connection}
-              onNavigate={props.onNavigate}
-              store={props.store}
-              tasks={known}
-            >
-              <LoadedTask {...props} id={ref.value.id} />
-            </TaskReferences>
+            <LoadedTask {...props} id={ref.value.id} known={known} />
           </TaskErrorBoundary>
         ) : (
           <p className="fy-board-detail__empty" role="status">
@@ -178,8 +176,10 @@ export function BoardDetail(props: BoardDetailProps) {
   );
 }
 
-function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
-  const { store, machine, id } = props;
+function LoadedTask(
+  props: BoardDetailProps & { readonly id: TaskId; readonly known: readonly { readonly id: string }[] },
+) {
+  const { store, machine, id, known, onNavigate } = props;
   const state = useBoardTask(store, machine.connection, id);
   const label = formatTaskRef({ id });
   if (state.missing) {
@@ -189,7 +189,20 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
       </p>
     );
   }
-  if (state.task !== null) return <DetailBody {...props} task={state.task} />;
+  // The words of a task are proved against the ferret that works it (its owner, or the one it was handed to): that is what lets a /skill,
+  // %terminal or %browser in them prove and open beside THAT ferret's chat.
+  if (state.task !== null)
+    return (
+      <TaskReferences
+        connection={machine.connection}
+        ferret={state.task.assignee ?? state.task.owner ?? undefined}
+        onNavigate={onNavigate}
+        store={store}
+        tasks={known}
+      >
+        <DetailBody {...props} task={state.task} />
+      </TaskReferences>
+    );
   if (state.status === 'error') {
     return (
       <p className="fy-board-detail__empty" role="alert">

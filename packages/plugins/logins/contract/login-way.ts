@@ -52,5 +52,8 @@ export function loginWayOf(tool: {
       action: 'sign-in',
     };
   if (takesKeys) return { words: 'Uses an API key you add', action: 'add-key' };
-  return { words: 'Uses a login you add', action: 'add-key' };
+  return { words: 'Needs an account', action: 'add-key' };
 }
+
+/** The one order tools are offered in, read with the login way (tool-order.ts owns it). */
+export * from './tool-order.ts';

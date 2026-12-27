@@ -408,6 +408,8 @@ describe('turning automatic install on is the owner’s act; turning it off is n
         kind: 'failed' as const,
         reason: 'updates did not declare permissions.updateHost.',
       }),
+      launchPreview: async () => ({ kind: 'failed' as const, reason: 'x' }),
+      previewRun: async () => undefined,
       launchRestart: async () => ({
         kind: 'failed' as const,
         reason: 'updates did not declare permissions.updateHost.',

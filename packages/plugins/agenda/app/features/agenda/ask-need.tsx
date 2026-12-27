@@ -6,8 +6,8 @@
  * ask's answers and an agenda round's choices.
  */
 
-import { MessageCircleQuestion } from 'lucide-react';
 import { Fragment, type ReactNode, useId } from 'react';
+import { repeats } from '../../lib/ask-view.ts';
 import { Button } from '../../shell.ts';
 
 /** One answer the owner can press. */
@@ -36,6 +36,8 @@ export interface AskNeedProps {
   /** The ask itself, drawn as prose by the page. */
   readonly children?: ReactNode;
   readonly choices: readonly AskChoice[];
+  /** The buttons stand on the message box (`DockAnswers`): here the answers are only words, what each one means. */
+  readonly asWords?: boolean;
   /** The key whose answer is in flight; `null` when none is. */
   readonly pressed: string | null;
   readonly disabled: boolean;
@@ -45,11 +47,11 @@ export interface AskNeedProps {
   readonly whyLabel?: string;
   /** The controls of the plugin that owns the answer, in place of the choices. */
   readonly owned?: ReactNode;
-  /** Puts a quote of the ask into the composer, as every other part does. */
-  readonly onAsk?: (() => void) | undefined;
+  /** What follows the answer ("Then: ..."): small and quiet, right under the answers. */
+  readonly after?: string | undefined;
   /** "Close it without an answer?", asked once, in the page, after Not needed. */
   readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
-  /** The "What I need from you" heading and its Ask: false where the item page draws that heading itself (it is said once). */
+  /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
   readonly confirm?:
@@ -66,15 +68,23 @@ export interface AskNeedProps {
   readonly asksNothing?: boolean;
 }
 
+/** What follows the answer, in one quiet line under the answers: the question and its answers belong together (the owner's side, 2026-12-26). */
+export const AfterLine = ({ words }: { readonly words: string }) => (
+  <p className="fy-ask-page__line" data-agenda-after="">
+    {words}
+  </p>
+);
+
 export function AskNeed({
   children,
   choices,
+  asWords = false,
   pressed,
   disabled,
-  why,
+  why: reason,
   whyLabel = 'Why:',
   owned,
-  onAsk,
+  after,
   closing,
   confirm,
   note,
@@ -83,13 +93,23 @@ export function AskNeed({
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const confirmField = useId();
+  /** The small print of an answer, unless it only says the label again. */
+  const detailOf = (choice: AskChoice): string | undefined =>
+    choice.detail === undefined || repeats(choice.detail, [choice.label]) ? undefined : choice.detail;
+  const said = asWords && choices.some(choice => detailOf(choice) !== undefined);
   const listed =
+    said ||
     confirm !== undefined ||
     choices.length > 3 ||
-    choices.some(choice => choice.detail !== undefined || choice.label.length > SHORT);
+    choices.some(choice => detailOf(choice) !== undefined || choice.label.length > SHORT);
   /** "Why" belongs to the picked option: inside its button, quiet, in a list; directly under the row, naming the pick, when the answers stand side by side. */
-  const picked =
-    whyLabel === 'Why:' && why !== undefined ? choices.find(choice => choice.recommended === true) : undefined;
+  const recommended = choices.find(choice => choice.recommended === true);
+  /** The reason of the pick, unless its own button says those words already. */
+  const why =
+    reason === undefined || (recommended !== undefined && repeats(reason, [recommended.label, recommended.detail]))
+      ? undefined
+      : reason;
+  const picked = whyLabel === 'Why:' && why !== undefined ? recommended : undefined;
   return (
     <section
       aria-label={asksNothing ? 'Got it' : titled ? 'What I need from you' : 'Answers'}
@@ -97,28 +117,30 @@ export function AskNeed({
       data-ask-answer=""
       data-asks-nothing={asksNothing ? '' : undefined}
     >
-      {titled && !asksNothing ? (
-        <div className="fy-ask-part__head">
-          <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
-          {onAsk === undefined ? null : (
-            <Button
-              aria-label="Ask about: What I need from you"
-              className="fy-ask-part__ask"
-              data-ask-about="need"
-              icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
-              onClick={onAsk}
-              size="sm"
-              type="button"
-              variant="quiet"
-            >
-              Ask
-            </Button>
-          )}
-        </div>
-      ) : null}
+      {titled && !asksNothing ? <h2 className="sr-only">What I need from you</h2> : null}
       {children}
       {owned}
-      {choices.length === 0 ? null : (
+      {said ? (
+        <ul className="fy-ask-said" data-ask-said="">
+          {choices.map(choice => (
+            <li key={choice.key}>
+              <span className="fy-ask-choice__top">
+                <span className="fy-ask-choice__label">{choice.label}</span>
+                {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
+              </span>
+              {detailOf(choice) === undefined ? null : (
+                <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
+              )}
+              {choice === picked ? (
+                <span className="fy-ask-choice__why" data-ask-recommend="">
+                  {why}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {choices.length === 0 || asWords ? null : (
         <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined}>
           {choices.map(choice => (
             <Fragment key={choice.key}>
@@ -133,6 +155,7 @@ export function AskNeed({
                     autoComplete="off"
                     autoCorrect="off"
                     data-ask-confirm-word=""
+                    data-warn-confirm=""
                     disabled={disabled}
                     id={confirmField}
                     maxLength={200}
@@ -148,6 +171,7 @@ export function AskNeed({
                 className="fy-ask-choice"
                 data-answer={choice.key}
                 data-recommended={choice.recommended === true ? '' : undefined}
+                data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
                 disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
                 onClick={choice.onPress}
                 type="button"
@@ -158,7 +182,9 @@ export function AskNeed({
                     <span className="fy-ask-choice__label">{choice.label}</span>
                     {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
                   </span>
-                  {choice.detail === undefined ? null : <span className="fy-ask-choice__detail">{choice.detail}</span>}
+                  {detailOf(choice) === undefined ? null : (
+                    <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
+                  )}
                   {listed && choice === picked ? (
                     <span className="fy-ask-choice__why" data-ask-recommend="">
                       {why}
@@ -179,6 +205,7 @@ export function AskNeed({
           <strong>{picked.label}</strong>, because {because(why)}
         </p>
       )}
+      {after === undefined ? null : <AfterLine words={after} />}
       {note}
       {closing === undefined ? null : (
         <div className="fy-ask-page__tools" data-ask-closing="">

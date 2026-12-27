@@ -192,6 +192,11 @@ export interface RelaunchShape {
   readonly to: string;
   /** The model the relaunch runs, for the report and the journal; absent when the target names none. */
   readonly model?: string;
+  /**
+   * A change of model or effort in a chat, on the runtime the ferret is already on. A Restart that failed would fail again the same
+   * way, so it is not started again; a change fails because of what it asked for, so the ferret is started once more on what it ran.
+   */
+  readonly retune?: true;
   /** The pane the gate looks at: the relaunch refuses, writing nothing, if the registry's handle is not this one by then. */
   readonly handle: string | undefined;
   readonly conversation: RestartConversation;
@@ -342,7 +347,7 @@ export async function relaunchInPlace(
       paneNow !== undefined ||
       ctx.restart.record(id)?.handle !== undefined ||
       ctx.restart.record(id)?.stopped === true ||
-      from === agent
+      (from === agent && shape.retune !== true)
     )
       return '';
     const earlier = shape.back?.conversation ?? shape.onto.conversation;
@@ -366,11 +371,14 @@ export async function relaunchInPlace(
           conversation: earlier,
         },
       });
+      const back = shape.retune === true ? (config.model ?? 'its own model') : undefined;
       return again.disposition === 'revived'
-        ? ` The ferret was started again on ${from}, the login it came from, on the same conversation.`
-        : ` It could not be started again on ${from}: it stays stopped.`;
+        ? back === undefined
+          ? ` The ferret was started again on ${from}, the login it came from, on the same conversation.`
+          : ` The ferret was started again on ${back}, on the same conversation.`
+        : ` It could not be started again on ${back ?? from}: it stays stopped.`;
     } catch {
-      return ` It could not be started again on ${from} either, so it stays stopped.`;
+      return ` It could not be started again on ${shape.retune === true ? (config.model ?? 'its own model') : from} either, so it stays stopped.`;
     }
   };
   const outcome = await ctx.restart

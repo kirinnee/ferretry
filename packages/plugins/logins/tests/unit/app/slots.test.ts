@@ -71,6 +71,21 @@ describe('the slot a sign-in offers when its tool is not on the machine', () => 
       expect(isMissingToolSlotProps({ ...props, [missing]: undefined })).toBe(false);
     expect(isMissingToolSlotProps(null)).toBe(false);
   });
+
+  test('bare is optional and a boolean, as quiet is', () => {
+    const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
+    expect(isMissingToolSlotProps({ ...props, bare: true })).toBe(true);
+    expect(isMissingToolSlotProps({ ...props, bare: false })).toBe(true);
+    expect(isMissingToolSlotProps({ ...props, bare: 'yes' })).toBe(false);
+    expect(isMissingToolSlotProps({ ...props, bare: 1 })).toBe(false);
+  });
+
+  test('onWorking is optional and a function', () => {
+    const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
+    expect(isMissingToolSlotProps({ ...props, onWorking: () => undefined })).toBe(true);
+    expect(isMissingToolSlotProps({ ...props, onWorking: true })).toBe(false);
+    expect(isMissingToolSlotProps({ ...props, onWorking: 'no' })).toBe(false);
+  });
 });
 
 describe('the slot a login’s page offers for what can use it', () => {
@@ -80,6 +95,10 @@ describe('the slot a login’s page offers for what can use it', () => {
     expect(isWorksWithSlotProps({ harnesses: ['codex'] })).toBe(true);
     for (const wrong of [null, {}, { harnesses: 'codex' }, { harnesses: [1] }])
       expect(isWorksWithSlotProps(wrong)).toBe(false);
+    // The plan lines a page may hand over: a word per agent, nothing else.
+    expect(isWorksWithSlotProps({ harnesses: ['codex'], planWarnings: { copilot: 'A line.' } })).toBe(true);
+    for (const wrong of ['A line.', null, { copilot: 1 }])
+      expect(isWorksWithSlotProps({ harnesses: ['codex'], planWarnings: wrong })).toBe(false);
   });
 });
 

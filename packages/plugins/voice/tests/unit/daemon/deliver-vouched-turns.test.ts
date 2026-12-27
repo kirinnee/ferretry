@@ -104,7 +104,7 @@ describe('a turn that carries its owed stop owns it while it sends (review 3919 
   test('the bound firing while the turn’s send is pending sends nothing more: one send-now', async () => {
     const { d, sends, timers, gate } = slow();
     const delivered = d.deliver('use main Stop.', 7);
-    expect(sends).toEqual([{ id: 's:7', options: { now: true } }]);
+    expect(sends).toEqual([{ id: 's-7', options: { now: true } }]);
     for (const fire of timers) fire(); // the 1.2 s timer, while the send is still pending
     expect(sends).toHaveLength(1);
     gate.resolve(true);
@@ -121,7 +121,8 @@ describe('a turn that carries its owed stop owns it while it sends (review 3919 
     expect(timers.length).toBeGreaterThan(1); // armed again
     for (const fire of timers) fire();
     await Promise.resolve();
-    expect(sends.map(each => each.id)).toEqual(['s:7', 's:stop:7']);
+    expect(sends.map(each => each.id)).toEqual(['s-7', 's-stop-7']);
+    for (const { id } of sends) expect(id).toMatch(/^[a-z0-9_-]{1,128}$/u); // an id with a colon can name no file
     expect(sends[1]?.options).toBeUndefined(); // the Mailbox may have pressed stop already
   });
 });

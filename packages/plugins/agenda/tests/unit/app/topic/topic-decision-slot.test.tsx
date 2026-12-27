@@ -68,7 +68,9 @@ const drawWithGate = async (
 };
 
 const buttons = (root: HTMLElement): string[] =>
-  [...root.querySelectorAll('[data-agenda="A2"] .fy-topic__answers button')].map(each => each.textContent ?? '');
+  [...root.querySelectorAll('[data-agenda="A2"] .fy-topic__answers button')].map(
+    each => each.querySelector('.fy-topic__answer-label')?.textContent ?? '',
+  );
 
 describe('the decision slot', () => {
   it('mounts the slot on an agenda about tasks and hands the panel the agenda, the topic, its tasks and a way to claim and finish', async () => {
@@ -77,16 +79,16 @@ describe('the decision slot', () => {
     expect(root.querySelector('[data-agenda="A2"] [data-slot="agenda.decision-action"] [data-gate]')).not.toBeNull();
     expect(seen.at(-1)).toMatchObject({ agenda: 'A2', topic: 'A1', tasks: ['F1'], subject: 'A2' });
     expect(typeof seen.at(-1)?.stamp).toBe('string');
-    expect(buttons(root)).toEqual(['Yes', 'No', 'Later']);
+    expect(buttons(root)).toEqual(['Yes', 'No']);
   });
 
   it('hides the options a panel claims, and gives them back when it lets go', async () => {
     const seen: (AgendaDecisionSlotProps & { readonly subject?: string })[] = [];
     const root = await drawWithGate(world(['F1']), seen);
     await click(root, '[data-claim]');
-    expect(buttons(root)).toEqual(['No', 'Later']);
+    expect(buttons(root)).toEqual(['No']);
     await click(root, '[data-unclaim]');
-    expect(buttons(root)).toEqual(['Yes', 'No', 'Later']);
+    expect(buttons(root)).toEqual(['Yes', 'No']);
   });
 
   it('reads the topic again when the panel says it is done', async () => {
@@ -101,7 +103,7 @@ describe('the decision slot', () => {
   it('mounts no slot for an agenda about no task', async () => {
     const root = await drawWithGate(world([]), []);
     expect(root.querySelector('[data-slot="agenda.decision-action"]')).toBeNull();
-    expect(buttons(root)).toEqual(['Yes', 'No', 'Later']);
+    expect(buttons(root)).toEqual(['Yes', 'No']);
   });
 
   it('with no panel installed (no board) the row has no slot and no Approve of its own: only the agenda’s buttons', async () => {
@@ -118,7 +120,7 @@ describe('the decision slot', () => {
     const root = mounted.container as HTMLElement;
     expect(root.querySelector('[data-slot="agenda.decision-action"]')).toBeNull();
     expect(root.querySelector('[data-spec-gate]')).toBeNull();
-    expect(buttons(root)).toEqual(['Yes', 'No', 'Later']);
+    expect(buttons(root)).toEqual(['Yes', 'No']);
   });
 });
 

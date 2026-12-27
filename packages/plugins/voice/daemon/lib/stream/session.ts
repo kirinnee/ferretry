@@ -167,6 +167,10 @@ export class VoiceStream implements SocketHandler {
       backlogBytes: () => this.parts.downstream.bufferedBytes(),
       backlogLimitBytes: () => (this.start === undefined ? 0 : backlogLimitBytesOf(this.start.class)),
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
+      // The first sound after a silence goes down at once, not at the next tick (reply-out.ts); the tick goes on as ever.
+      soundReady: () => {
+        if (this.start !== undefined) this.emit();
+      },
     });
     this.lone = new LoneTurns({
       part: parts.shortWords,

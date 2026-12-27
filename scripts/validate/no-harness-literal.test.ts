@@ -290,7 +290,6 @@ describe('the harness-literal gate', () => {
   const NAMED_GAPS: readonly (readonly [file: string, needle: string])[] = [
     [`${DAEMON}/adapters/profile-components.ts`, 'const SOURCES'],
     [`${DAEMON}/lib/account/credentials.ts`, 'const SIGN_IN_FILES'],
-    ['packages/plugins/runtimes/contract/display-name.ts', 'const FERRETRY_SIGN_IN'],
     ['packages/plugins/runtimes/contract/harness-words.ts', "'claude-code': {"],
   ];
 

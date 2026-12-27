@@ -155,9 +155,21 @@ const drag = async (selector: string, dx: number, dy: number, release = true): P
   if (release) await touch('touchEnd');
 };
 
+/** While the finger is down: one word in a small pill, wholly inside the side the card leaves free. */
+const pillSays = async (word: string): Promise<void> => {
+  const pill = page.locator('.fy-deck__pill');
+  expect((await pill.innerText()).trim()).toBe(word);
+  const at = await pill.boundingBox();
+  const card = await page.locator('[data-deck-card]').boundingBox();
+  if (at === null || card === null) throw new Error('no pill or no card');
+  if (word === 'Skip') expect(at.x).toBeGreaterThanOrEqual(card.x + card.width - 1);
+  else expect(at.x + at.width).toBeLessThanOrEqual(card.x + 1);
+  expect(at.height).toBeLessThanOrEqual(48);
+};
+
 const title = async (): Promise<string> =>
   (await page.locator('[data-deck] [data-ask-page] h1').first().innerText()).trim();
-const count = async (): Promise<string> => (await page.locator('[data-deck-count]').innerText()).trim();
+const count = async (): Promise<string> => (await page.locator('[data-deck-count] .sr-only').innerText()).trim();
 /** The head of the card: the one part that does not scroll, so a pull up or down on it is ours. */
 const HEAD = '[data-deck] .fy-ask-head';
 /** The meta line under the head: a place in the body that is no control. */
@@ -198,6 +210,11 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
+/** "Answer quickly" stands as a button in the Inbox's one line. */
+const sortQuickly = async (): Promise<void> => {
+  await page.locator('[data-answer-quickly]:visible').click();
+};
+
 const laterBar = () => page.locator('[data-deck-later]');
 
 test('a real touch swipe only skips or puts off, and a pressed answer leaves by itself', async () => {
@@ -205,15 +222,57 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(3_000);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   expect(await title()).toBe('Where the holiday photos live');
   expect(await count()).toBe('1 of 6');
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
+
+  // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
+  // message box stay in sight, and a finger that goes up on the words brings its end above the box and the answers on it.
+  await page.setViewportSize({ width: 320, height: 344 });
+  await sleep(700);
+  const places = () =>
+    page.evaluate(() => {
+      const at = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? null : { top: Math.round(box.top), bottom: Math.round(box.bottom) };
+      };
+      return {
+        screen: window.innerHeight,
+        head: at(document.querySelector('[data-deck] .fy-ask-head')),
+        box: at(document.querySelector('[data-deck] [data-ask-reply]')),
+        last: at([...document.querySelectorAll('[data-deck] .fy-ask-sheet :is(p, li, .fy-ask-choice)')].at(-1)),
+      };
+    });
+  const before = await places();
+  if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
+  expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
+  // 52 px of answers, and the box as in the chat: the words, its buttons under them, and the row of readouts (160 px).
+  expect(before.box.bottom - before.box.top, 'one row of answers and the message box').toBeLessThanOrEqual(212);
+  expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
+  expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
+  for (let pull = 0; pull < 4; pull += 1) {
+    const from = before.box.top - 30;
+    await touch('touchStart', 150, from);
+    // A thumb: up, and a little sideways.
+    for (let step = 1; step <= 10; step += 1) await touch('touchMove', 150 + step * 2, from - step * 14);
+    await touch('touchEnd');
+    await sleep(500);
+  }
+  const after = await places();
+  expect(after.last?.bottom, 'the end of the item is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
+  expect({ head: after.head, box: after.box }, 'the head and the box did not move').toEqual({
+    head: before.head,
+    box: before.box,
+  });
+  expect(await title()).toBe('Where the holiday photos live');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(700);
 
   // The finger says what letting go does, and a short drag does nothing.
   await drag(BODY, -90, 0, false);
@@ -261,7 +320,9 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   await sleep(300);
 
   // ← is Skip: nothing is sent, the item stays open, the next card.
-  await drag(BODY, -200, 0);
+  await drag(BODY, -200, 0, false);
+  await pillSays('Skip');
+  await touch('touchEnd');
   await sleep(800);
   expect(await title()).toBe('Which day for the picnic');
   expect(
@@ -283,7 +344,9 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await title()).toBe('Which day for the picnic');
 
   // → is Later: sent at once, once. Undo brings the card back and the machine has it open again.
-  await drag(BODY, 200, 0);
+  await drag(BODY, 200, 0, false);
+  await pillSays('Later');
+  await touch('touchEnd');
   await laterBar().waitFor({ timeout: 10_000 });
   await sleep(1_500);
   expect(await laterBar().innerText()).toMatch(/back at/iu);
@@ -332,7 +395,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // X goes back to the list.
   await page.locator('[data-deck] [data-deck-close]').click();
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 20_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 20_000 });
 });
 
 test('an item rewritten in the middle of a drag is not put off', async () => {
@@ -340,8 +403,8 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await raise('r', 'Fruit for the picnic', opts('Apples', 'Pears', 'Plums'));
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
-  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (let step = 0; step < 8 && (await title()) !== 'Fruit for the picnic'; step += 1) {
@@ -424,8 +487,8 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   await page.setViewportSize({ width: 390, height: 844 });
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
-  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
   for (const [key, name] of [
@@ -474,10 +537,10 @@ for (const size of [
     await page.setViewportSize({ width: size.width, height: size.height });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: size.touch });
     await page.goto(agendaUrl());
-    await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
     await sleep(3_000);
     await closeBanners();
-    await page.locator('[data-sort-quickly]').click();
+    await sortQuickly();
     await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
     await sleep(2_000);
     await page.screenshot({ path: `${shots}/deck-${size.name}.jpg`, type: 'jpeg', quality: 80 });
@@ -525,7 +588,9 @@ test('Review on a repository approval (raised as the mcp plugin) opens its page;
   );
   const row = await inboxRow(title);
   await row.scrollIntoViewIfNeeded();
-  await row.getByRole('button', { name: 'Review' }).click();
+  // No button on its row: it has more than one answer, so a press on the row opens it.
+  expect(await row.locator('[data-row-answer]').count()).toBe(0);
+  await row.click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_500);
   if (shots !== undefined) await page.screenshot({ path: shots + '/review-page-390.jpg', type: 'jpeg', quality: 80 });
@@ -545,7 +610,9 @@ test('A held change offers only Open in Settings, and that opens Settings', asyn
     'config-held:' + hex(16),
   );
   const row = await inboxRow(title);
-  await row.getByRole('button', { name: 'Review' }).click();
+  // No button on its row: it has more than one answer, so a press on the row opens it.
+  expect(await row.locator('[data-row-answer]').count()).toBe(0);
+  await row.click();
   await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/held-change-390.jpg', type: 'jpeg', quality: 80 });
@@ -572,19 +639,30 @@ const formAction = {
 /** What the ferret reads back of the round: the daemon's own text for the agenda. */
 const agendaText = async (key: string): Promise<string> => (await asTalk('GET', '/v1/agendas/' + ids[key])).text;
 
+/** The one Send of a form is the arrow of the message box under it (Kirin, 2026-12-26): the form itself has none. */
+const ARROW = '[data-ask-page] [data-ask-reply] [data-composer-send]';
+
 const answerForm = async (): Promise<void> => {
   await page.locator('[data-form-field="restart"] button', { hasText: /^Yes/u }).first().click();
   await page.locator('[data-form-field="region"]').getByText('EU', { exact: true }).first().click();
   await sleep(300);
   expect(await page.locator('[data-form-count]').innerText()).toContain('2 of 2');
-  await page.locator('[data-form-send]').click();
+  expect(await page.locator('[data-form-send]').count(), 'the form has no Send of its own').toBe(0);
+  await page.locator(ARROW).first().click();
   await sleep(2_500);
 };
 
 test('A form answered on the item page: the ferret gets exactly the picks', async () => {
   await raiseAgenda('fp', 'Settings form on the page', formAction);
+  // The pictures before this one left a mouse behind: this row is a phone again.
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   const row = await inboxRow('Settings form on the page');
-  await row.click();
+  // A thumb in the middle of the row, where its topic's name stands: it opens the item, never the topic.
+  await row.scrollIntoViewIfNeeded();
+  const at = await row.boundingBox();
+  if (at === null) throw new Error('no row');
+  await touch('touchStart', at.x + at.width / 2, at.y + at.height / 2);
+  await touch('touchEnd');
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/form-page-390.jpg', type: 'jpeg', quality: 80 });
@@ -600,10 +678,10 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   for (let step = 0; step < 14 && (await title()) !== 'Settings form in the deck'; step += 1) {
     await sleep(900);
@@ -659,7 +737,8 @@ const fillOlder = async (): Promise<void> => {
   await words.click();
   await page.keyboard.type(OWN_WORDS);
   await sleep(300);
-  await page.locator('[data-form-send]').click();
+  expect(await page.locator('[data-form-send]').count(), 'the form has no Send of its own').toBe(0);
+  await page.locator(ARROW).first().click();
   await sleep(3_000);
 };
 
@@ -679,10 +758,8 @@ const answerOf = (value: unknown): string | undefined => {
 };
 
 const expectEmptyFormOff = async (): Promise<void> => {
-  expect(await page.locator('[data-form-send]').isDisabled(), 'Send is off on the empty form').toBe(true);
-  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe(
-    '0 of 4 answered. Answer at least one, or write something.',
-  );
+  expect(await page.locator(ARROW).first().isDisabled(), 'the arrow sleeps over an empty form').toBe(true);
+  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe('0 of 4 answered');
 };
 
 const showOlder = async (key: string): Promise<void> => {
@@ -695,8 +772,8 @@ test('An older form on the item page: numbered lines, (skipped) for the empty on
   const row = await inboxRow('Older form on the page');
   await row.click();
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
-  // The empty form, scrolled to its end: Send is off and says why.
-  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  // The empty form, scrolled to its end: the arrow is asleep.
+  await page.locator('[data-form-count]').scrollIntoViewIfNeeded();
   await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-empty-390.jpg', type: 'jpeg', quality: 80 });
@@ -710,10 +787,10 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   for (let step = 0; step < 14 && (await title()) !== 'Older form in the deck'; step += 1) {
     await sleep(900);
@@ -727,7 +804,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   }
   expect(await title()).toBe('Older form in the deck');
   await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
-  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  await page.locator('[data-form-count]').scrollIntoViewIfNeeded();
   await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-deck-empty-390.jpg', type: 'jpeg', quality: 80 });
@@ -737,7 +814,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
 
 const settingsUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/agenda`;
 
-/** The mode is set the owner's way: Settings > Agenda, "In Sort quickly, show Skip and Later as". */
+/** The mode is set the owner's way: Settings > Agenda, "In Answer quickly, show Skip and Later as". */
 const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
   await page.goto(settingsUrl());
   const pick = page.locator('[data-choice]', { hasText: new RegExp(`^${label}$`, 'u') }).first();
@@ -837,14 +914,14 @@ const MORE_ALL = [
   'Later: 4 hours',
   'Later: Tomorrow 9 AM',
   'Later: my own time…',
+  'Ask about this',
   'Copy link',
   'Not needed',
 ];
-const MORE_SOME = ['Skip', 'Copy link', 'Not needed'];
 const EXPECTED = {
-  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
-  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_SOME, swipeMoves: false },
-  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_SOME, swipeMoves: true },
+  Menu: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
+  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
 } as const;
 
 for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
@@ -855,10 +932,10 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await setMode(mode);
     await page.goto(agendaUrl());
-    await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
     await sleep(1_500);
     await closeBanners();
-    await page.locator('[data-sort-quickly]').click();
+    await sortQuickly();
     await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
     await sleep(1_500);
     const first = await title();
@@ -868,7 +945,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     wireItem = ids[item] ?? '';
 
     // The controls: exactly these in the header, exactly these in the card's "…".
-    expect(await page.locator('[data-deck-later-button]').count()).toBe(want.headerLater);
+    expect(await page.locator('[data-deck] [data-ask-later]').count()).toBe(want.headerLater);
     expect(await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count()).toBe(want.headerSkip);
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(600);
@@ -886,7 +963,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
       await sleep(500);
       await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
     } else {
-      await page.locator('[data-deck-later-button]').click();
+      await page.locator('[data-deck] [data-ask-later]').click();
     }
     await laterBar().waitFor({ timeout: 15_000 });
     await sleep(1_500);
@@ -950,16 +1027,16 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await setMode('Swipe');
   await page.goto(agendaUrl());
-  await page.locator('[data-sort-quickly]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
-  await page.locator('[data-sort-quickly]').click();
+  await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(1_500);
   const first = await title();
   const key = KEY_OF[first];
   expect(key, 'the first card is a known item: ' + first).toBeDefined();
-  await page.locator('[data-deck-later-button]').click();
+  await page.locator('[data-deck] [data-ask-later]').click();
   await laterBar().waitFor({ timeout: 15_000 });
   await sleep(1_500);
   expect((await stateOf(key as string)).snoozed).toBe(true);
@@ -982,4 +1059,121 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   await sleep(2_500);
   const after = await stateOf(key as string);
   expect(after.applied, 'the answer reached the machine').toBe(1);
+});
+
+// THE OWNER'S CASE (26 Dec 2026, 5:32 PM: "the overlay should only overlay the chat segment, not the side panel too"): a ferret's own ITEM over its
+// chat, the side panel open beside it, at 1280. Unsent words in the item's box stay through "expand" (the item goes out of sight with the chat) and
+// "back to size"; the item's sheet stands over the chat column only, and a press in the panel leaves it open.
+test('An item over the chat stands over the chat column only; its unsent words survive expand and back to size', async () => {
+  await raiseOlder('ov', 'Overlay over the chat');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('[aria-controls^="fy-ferret-side"]').first().click();
+  await page.locator('.fy-ferret-side').first().waitFor({ timeout: 30_000 });
+  await sleep(800);
+  // The agenda number lives in the chat's row: it opens the list (or the item) over this chat; the item is this ferret's own.
+  await page.locator('.fy-agenda-number').first().click();
+  const row = page.locator('[data-ask]', { hasText: 'Overlay over the chat' }).first();
+  if (await row.isVisible().catch(() => false)) await row.click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(1_000);
+  const rects = () =>
+    page.evaluate(() => {
+      const r = (el: Element | null) => {
+        const b = el?.getBoundingClientRect();
+        return b === undefined ? null : { x: Math.round(b.x), w: Math.round(b.width), r: Math.round(b.right) };
+      };
+      const sheet = document.querySelector('[data-overlay-screen]');
+      const side = document.querySelector('.fy-ferret-side');
+      const sb = side?.getBoundingClientRect();
+      const hit =
+        sb === undefined || sb.width === 0
+          ? null
+          : document.elementFromPoint(sb.x + sb.width / 2, sb.y + sb.height / 2);
+      return {
+        chat: r(document.querySelector('[data-chat-of]')),
+        side: r(side),
+        panel: r(document.querySelector('.fy-overlay__panel')),
+        sheet: sheet === null ? 'unmounted' : getComputedStyle(sheet).visibility,
+        modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+        sideReachable: hit !== null && side?.contains(hit) === true,
+        url: location.pathname,
+      };
+    });
+  const before = await rects();
+  console.log('OVL item before:', JSON.stringify(before));
+  expect(before.sheet, 'the item is open').toBe('visible');
+  expect(
+    Math.abs((before.panel?.r ?? 0) - (before.chat?.r ?? 1)),
+    "its right edge is the chat column's",
+  ).toBeLessThanOrEqual(1);
+  expect(before.sideReachable, "the middle of the side panel is the panel's own").toBe(true);
+  expect(before.modal, 'not modal beside a side panel').toBeNull();
+  // Unsent words in the item's own box.
+  const words = page
+    .locator(
+      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
+    )
+    .first();
+  await words.click();
+  await page.keyboard.type(OWN_WORDS);
+  const typed = async () =>
+    (await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '')).trim();
+  expect(await typed(), 'the words are in the box').toContain(OWN_WORDS);
+  // A press inside the side panel does not close the item.
+  const side = before.side;
+  if (side !== null) await page.mouse.click(side.x + side.w / 2, 400);
+  await sleep(500);
+  expect((await rects()).sheet, 'a press in the panel leaves the item open').toBe('visible');
+  console.log('OVL item address after the panel press:', (await rects()).url);
+  // Expand: the item goes out of sight with the chat, still mounted.
+  await page.locator('.fy-ferret-side [data-side-expand]').first().click();
+  await sleep(800);
+  const expanded = await rects();
+  console.log('OVL item expanded:', JSON.stringify(expanded));
+  expect(expanded.sheet, 'hidden with the chat, still mounted').toBe('hidden');
+  expect(expanded.modal, 'nothing modal').toBeNull();
+  await page.locator('.fy-ferret-side [data-side-expand]').first().click();
+  await sleep(800);
+  const back = await rects();
+  console.log('OVL item back to size:', JSON.stringify(back));
+  expect(back.sheet, 'back to size shows it again').toBe('visible');
+  expect(Math.abs((back.panel?.r ?? 0) - (back.chat?.r ?? 1)), 'in the chat column again').toBeLessThanOrEqual(1);
+  expect(await typed(), 'the unsent words are still in the item box').toContain(OWN_WORDS);
+});
+
+// PHONE: an item opened over a ferret's chat covers the whole page and is modal, as before (no side panel on a phone, so no chat column to stand over).
+// The way a finger goes: the agenda number under the box opens the LIST that grows out of the box's foot; a press on an item opens the sheet.
+test('On a phone an item opened over the chat covers the whole page and is modal, as before', async () => {
+  await raise(
+    'ph',
+    'Which road for the Friday delivery van',
+    opts('North road', 'River road'),
+    asking('Which road should the delivery van take on Friday?', 'River road', 'it has no roadworks.'),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
+  await closeBanners();
+  await page.locator('.fy-agenda-number').first().click();
+  const row = page.locator('[data-ask]', { hasText: 'Which road for the Friday delivery van' }).first();
+  await row.waitFor({ timeout: 30_000 });
+  await row.click();
+  await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
+  await sleep(800);
+  const o = await page.evaluate(() => {
+    const b = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
+    return {
+      w: Math.round(b?.width ?? 0),
+      modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+      vw: window.innerWidth,
+    };
+  });
+  console.log('OVL phone item:', JSON.stringify(o));
+  expect(o.modal, 'modal on a phone').toBe('true');
+  expect(o.w, 'the sheet takes the whole width').toBeGreaterThanOrEqual(o.vw - 1);
 });

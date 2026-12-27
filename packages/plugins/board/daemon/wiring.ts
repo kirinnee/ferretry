@@ -17,6 +17,7 @@ import {
   type BoardProjectId,
   type BoardFileSchema,
   BoardChanged,
+  type Task,
   type TaskId,
   type TaskView,
   type RoundRolesSource,
@@ -54,6 +55,7 @@ import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { ownersStop, startRefusal } from './adapters/may-start.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
+import { readFerretTaskIds } from './adapters/store/ferret-task-ids.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import {
@@ -142,6 +144,8 @@ export interface BoardWiringNeeds {
   /** Whoever takes part in a task beside its own ferret (`board.course`); empty: nobody. */
   readonly course: () => readonly TaskCourse[];
   readonly defs: BoardDefs;
+  /** Whether work is on for a ferret (`work-mode`); absent, on. */
+  readonly workOn?: (ferret: string) => Promise<boolean>;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
   /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
@@ -159,6 +163,7 @@ export interface BoardWorld {
   readonly topicHooks: BoardTopics;
   readonly service: BoardService;
   readonly store: import('./lib/board/index.ts').BoardStore;
+  readonly ferretTaskIds: (ferret: string) => Promise<readonly string[]>;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
@@ -389,6 +394,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     adoption: { adopt: async ferret => await adoption.adopt(ferret) },
     helpers,
     optIn,
+    ...(needs.workOn === undefined ? {} : { workOn: needs.workOn }),
     // What the owner said to a ferret, read through Conversation (strict for a ferret's private choice, F-0001).
     ownerWords: new ConversationOwnerWords(needs.conversation),
     threads: new AsksThreads(asks),
@@ -415,6 +421,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     rounds,
     loops,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
+    beside: async (task: Task) => await builtFirst.beside(task),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
@@ -605,6 +612,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   const boardOn = async (ferret: string): Promise<boolean> =>
     await switches.isOn(await projectBoards.projectOf(ferret));
+  // The turn-end check alone reads the Work switch (no nudge to make tasks the ferret may not make); built-first keeps boardOn: a task it still holds is still reviewed.
+  const turnBoardOn = async (ferret: string): Promise<boolean> =>
+    (await (needs.workOn?.(ferret) ?? true)) && (await boardOn(ferret));
   const readable = async (): Promise<boolean> => needs.conversation() !== undefined;
   const checkSend = async (ferret: string, sendId: string, message: string): Promise<void> => {
     await messages.send(ferret, message, sendId);
@@ -612,7 +622,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const turnCheck = new BoardTurnCheck(
     {
       readable,
-      boardOn,
+      boardOn: turnBoardOn,
       tail: tailEvents,
       focus: {
         focusOf: async ferret => await focus.focusOf(ferret),
@@ -798,6 +808,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     outcomes,
     find,
     counts,
+    ferretTaskIds: async ferret => await readFerretTaskIds(cardsDb, ferret),
     projectHistory: new ProjectHistoryReader({
       read: (scope, after, limit) => readProjectHistory(cardsDb, scope, after, limit),
     }),

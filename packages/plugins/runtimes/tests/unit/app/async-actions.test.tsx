@@ -106,13 +106,14 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
       });
     }
 
-    it(`install-harness: checking and installing send once and settle on ${outcome}`, async () => {
-      const scan = Promise.withResolvers<unknown>();
+    it(`install-harness: one press sends the install once and settles on ${outcome}`, async () => {
+      clock ??= installManualClock();
       const install = Promise.withResolvers<unknown>();
       const calls: Call[] = [];
       const client = scripted(
         {
-          'GET /v1/runtimes/setup/scan': () => scan.promise,
+          'GET /v1/runtimes/setup/scan': absent,
+          'GET /v1/runtimes/machine/tools/install/progress': { running: false, items: [] },
           'POST /v1/runtimes/machine/tools/install': () => install.promise,
         },
         calls,
@@ -120,13 +121,13 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
       const view = await open(
         <InstallHarness client={client} harness="codex" label="Codex" onInstalled={() => undefined} />,
       );
-      const look = button(view.container, '[data-install-harness]');
-      await press(look);
-      expect(calls).toHaveLength(1);
-      await interact(() => scan.resolve(absent));
+      await settle();
       const run = button(view.container, '[data-install-run]');
-      await press(run);
-      expect(calls.filter(call => call.route.includes('/install'))).toHaveLength(1);
+      await interact(() => {
+        run.click();
+        run.click();
+      });
+      expect(calls.filter(call => call.route.includes('/install') && call.route.startsWith('POST'))).toHaveLength(1);
       await interact(() =>
         fails
           ? install.reject(new Error(REFUSED))
@@ -134,17 +135,20 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
               outcomes: [{ harness: 'codex', outcome: 'installed', command: 'npm i -g @openai/codex', output: [] }],
             }),
       );
-      expect(view.container.querySelector('[data-spinner]') === null).toBe(true);
-      expect(view.container.textContent).toContain(fails ? REFUSED : 'Installed with:');
+      await settle();
+      if (fails) expect(view.container.textContent).toContain(REFUSED);
     });
 
     it(`missing-tool: the sign-in is told only when the tool is here, on ${outcome}`, async () => {
+      clock ??= installManualClock();
       let told = 0;
-      const scan = Promise.withResolvers<unknown>();
       const install = Promise.withResolvers<unknown>();
+      let scans = 0;
       const client = scripted(
         {
-          'GET /v1/runtimes/setup/scan': () => scan.promise,
+          // Not here before the install, here after a good one.
+          'GET /v1/runtimes/setup/scan': () => (scans++ === 0 || fails ? absent : scanOf({ claude: 'absent' })),
+          'GET /v1/runtimes/machine/tools/install/progress': { running: false, items: [] },
           'POST /v1/runtimes/machine/tools/install': () => install.promise,
         },
         [],
@@ -166,14 +170,33 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
       const Panel = createMissingToolPanel(client as unknown as LiveRuntimesClient) as ComponentType<object>;
       const slot = { harness: 'codex', label: 'Codex', onInstalled: () => (told += 1) };
       const view = await open(<Panel {...slot} />);
-      await press(button(view.container, '[data-install-harness]'));
-      await interact(() => scan.resolve(absent));
-      await press(button(view.container, '[data-install-run]'));
+      await settle();
+      await interact(() => button(view.container, '[data-install-run]').click());
       expect(told).toBe(0);
       await interact(() => install.resolve(answer));
+      await settle();
       expect(told).toBe(fails ? 0 : 1);
       if (fails) expect(view.container.textContent).toContain(REFUSED);
       expect((await open(<Panel />)).container.textContent).toBe('');
+    });
+
+    it(`missing-tool slot: "bare" reaches the card (${outcome})`, async () => {
+      const client = scripted(
+        {
+          ...scanRoutes,
+          'GET /v1/runtimes/setup/scan': absent,
+          'GET /v1/runtimes/machine/tools/install/progress': { running: false, items: [] },
+        },
+        [],
+      );
+      const Panel = createMissingToolPanel(client as unknown as LiveRuntimesClient) as ComponentType<object>;
+      const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
+      const bare = await open(<Panel {...({ ...props, bare: true } as object)} />);
+      await settle();
+      expect(bare.container.querySelector('[data-install-panel]')?.className ?? '').not.toContain('kt-panel');
+      const framed = await open(<Panel {...props} />);
+      await settle();
+      expect(framed.container.querySelector('[data-install-panel]')?.className ?? '').toContain('kt-panel');
     });
 
     it(`import-step: a confirmed read stays visible and settles on ${outcome}`, async () => {

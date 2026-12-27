@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
+import { CHANGED } from '../../../../app/features/deck/deck-words.ts';
 import {
   resetSortPreferencesStore,
   SORT_PREFERENCES_SLOT,
@@ -152,7 +153,7 @@ describe('the deck', () => {
     if (!still) await settle();
     return mounted.container;
   };
-  const count = (root: ParentNode) => root.querySelector('[data-deck-count]')?.textContent;
+  const count = (root: ParentNode) => root.querySelector('.fy-ask-head [data-deck-count] .sr-only')?.textContent;
   const key = async (root: ParentNode, name: string) => {
     const surface = root.querySelector<HTMLElement>('[data-deck]');
     await interact(() => {
@@ -190,32 +191,23 @@ describe('the deck', () => {
   it('with a mouse a card cannot be swiped: mode Swipe shows Skip and Later in the header, the arrow keys in their titles', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(root.querySelector('[data-deck-skip-button]')?.getAttribute('title')).toBe('Skip (Left arrow)');
-    expect(root.querySelector('[data-deck-later-button]')?.getAttribute('title')).toBe('Later (Right arrow)');
-    expect(root.querySelector('[data-deck-hint]')).toBeNull();
+    expect(root.querySelector('[data-ask-later]')?.getAttribute('title')).toBe('Later (Right arrow)');
   });
 
-  it('with a finger, mode Swipe says it can swipe, once on the first card, and has no Skip button', async () => {
+  it('with a finger, mode Swipe has no Skip button and no line that explains the swipe: the clock and "…" stand in the head', async () => {
     const restore = touch();
     try {
       const root = await open(worldOf(choice(1), choice(2)));
-      expect(root.querySelector('[data-deck-hint]')?.textContent).toBe('Swipe left: skip. Right: later.');
+      expect(root.textContent).not.toContain('Swipe');
+      expect(root.querySelector('.fy-ask-head [data-ask-later]')).not.toBeNull();
+      expect(root.querySelector('.fy-ask-head [data-ask-more]')).not.toBeNull();
       expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
     } finally {
       restore();
     }
   });
 
-  it('the hint says only what THIS card allows: a notice (no Later) does not say "Right: later."', async () => {
-    const restore = touch();
-    try {
-      const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
-      expect(root.querySelector('[data-deck-hint]')?.textContent).toBe('Swipe left: skip.');
-    } finally {
-      restore();
-    }
-  });
-
-  it('pulling toward a Later this card cannot take says "Only Skip here", in either direction', async () => {
+  it('pulling shows one word in a pill, and none where this card cannot take a Later, in either direction', async () => {
     for (const side of ['left', 'right'] as const) {
       sortPreferencesStore().set(side === 'left' ? { left: 'later', right: 'skip' } : { left: 'skip', right: 'later' });
       const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
@@ -236,30 +228,78 @@ describe('the deck', () => {
       await interact(() => {
         stage.dispatchEvent(touchAt('pointermove', side === 'left' ? 140 : 260));
       });
-      expect(root.querySelector('.fy-deck__ground')?.textContent).toBe('Only Skip here');
+      expect(root.querySelector('.fy-deck__pill'), 'a Later that cannot be').toBeNull();
+      await interact(() => {
+        stage.dispatchEvent(touchAt('pointermove', side === 'left' ? 260 : 140));
+      });
+      const pill = root.querySelector('.fy-deck__pill');
+      expect(pill?.textContent).toBe('Skip');
+      expect(pill?.querySelector('svg')).not.toBeNull();
       await mounted?.unmount();
       mounted = null;
-    }
-  });
-
-  it('the hint stands on the first card only', async () => {
-    const restore = touch();
-    try {
-      const root = await open(worldOf(choice(1), choice(2)));
-      expect(root.querySelector('[data-deck-hint]')).not.toBeNull();
-      await skipFrom(root);
-      await settle();
-      expect(count(root)).toBe('2 of 2');
-      expect(root.querySelector('[data-deck-hint]')).toBeNull();
-    } finally {
-      restore();
     }
   });
 
   it('a mouse on a card without a Later: Skip names its arrow, nothing names a key that does nothing', async () => {
     const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
     expect(root.querySelector('[data-deck-skip-button]')?.getAttribute('title')).toBe('Skip (Left arrow)');
-    expect(root.querySelector('[data-deck-later-button]')).toBeNull();
+    expect(root.querySelector('[data-ask-later]')).toBeNull();
+  });
+
+  it('in the sheet of the Agenda, which is a dialog, the arrow keys and a swipe work on every card, not only the first', async () => {
+    const restore = wide();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      root.setAttribute('role', 'dialog');
+      await key(root, 'ArrowLeft');
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      // The new card has the focus, and it stands in the dialog: that is not a field somebody types in.
+      expect(root.contains(document.activeElement)).toBe(true);
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      const at = (type: string, x: number) =>
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          pointerType: 'touch',
+          pointerId: 1,
+          clientX: x,
+          clientY: 200,
+        });
+      await interact(() => void stage?.dispatchEvent(at('pointerdown', 200)));
+      await interact(() => void stage?.dispatchEvent(at('pointermove', 140)));
+      expect(root.querySelector('.fy-deck__pill')?.textContent).toBe('Skip');
+      await interact(() => void stage?.dispatchEvent(at('pointermove', 260)));
+      expect(root.querySelector('.fy-deck__pill')?.textContent, 'one word, no time').toBe('Later');
+      await interact(() => void stage?.dispatchEvent(at('pointercancel', 140)));
+      root.removeAttribute('role');
+    } finally {
+      restore();
+    }
+  });
+
+  it('in that sheet a menu over the item keeps the arrow keys, and Escape on "All sorted" closes the deck alone', async () => {
+    const restore = wide();
+    try {
+      let closed = 0;
+      const root = await open(worldOf(choice(1), choice(2)), () => {
+        closed += 1;
+      });
+      root.setAttribute('role', 'dialog');
+      await click(root, '[data-ask-more]');
+      await key(root, 'ArrowLeft');
+      expect(count(root), 'the menu is open: its keys').toBe('1 of 2');
+      await click(document.body, { text: 'Skip' });
+      await settle();
+      await key(root, 'ArrowLeft');
+      expect(root.querySelector('[data-deck-done]')).not.toBeNull();
+      const pressed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await interact(() => void root.querySelector('[data-deck]')?.dispatchEvent(pressed));
+      expect(closed).toBe(1);
+      // Used up here: the sheet around it leaves such an Escape alone, so the Agenda stays open.
+      expect(pressed.defaultPrevented).toBe(true);
+      root.removeAttribute('role');
+    } finally {
+      restore();
+    }
   });
 
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
@@ -270,9 +310,9 @@ describe('the deck', () => {
 
   it('a new card is inert for half a second, whole, and then takes the touch', async () => {
     const root = await open(worldOf(choice(1), choice(2)), () => {}, true);
-    expect(root.querySelector('[data-deck-fresh]')?.hasAttribute('inert')).toBe(true);
+    expect(root.querySelector('.fy-ask-parts')?.hasAttribute('inert')).toBe(true);
     await settle();
-    expect(root.querySelector('[data-deck-fresh]')?.hasAttribute('inert')).toBe(false);
+    expect(root.querySelector('.fy-ask-parts')?.hasAttribute('inert')).toBe(false);
   });
 
   it('a pressed answer is sent at once and the card leaves by itself, with "Answered"', async () => {
@@ -344,7 +384,7 @@ describe('the deck', () => {
       await key(root, 'ArrowRight');
       await click(root, '[data-answer="choice-0"]');
       expect(count(root)).toBe('1 of 2');
-      expect(root.querySelector('[data-deck-fresh]')?.hasAttribute('inert')).toBe(true);
+      expect(root.querySelector('.fy-ask-parts')?.hasAttribute('inert')).toBe(true);
       await interact(() => gate.release('sent'));
       await spin();
       expect(count(root)).toBe('2 of 2');
@@ -407,7 +447,7 @@ describe('the deck', () => {
       const table = worldOf(choice(1), choice(2));
       const root = await open(table);
       expect(root.querySelector('[data-deck-skip-button]')).not.toBeNull();
-      expect(root.querySelector('[data-deck-later-button]')).not.toBeNull();
+      expect(root.querySelector('[data-ask-later]')).not.toBeNull();
       await key(root, 'ArrowLeft');
       expect(count(root)).toBe('2 of 2');
     } finally {
@@ -415,7 +455,7 @@ describe('the deck', () => {
     }
   });
 
-  it('show = menu: no swiping, no bar Later; Later is in the card\u2019s "\u2026" and goes through the deck', async () => {
+  it('show = menu: no swiping and no Skip button; the clock and Later are in the card\u2019s "\u2026" and goes through the deck', async () => {
     const restore = wide();
     try {
       sortPreferencesStore().set({ show: 'menu' });
@@ -425,7 +465,7 @@ describe('the deck', () => {
       await key(root, 'ArrowRight');
       expect(count(root)).toBe('1 of 2');
       expect(posts(table)).toHaveLength(0);
-      expect(root.querySelector('[data-deck-later-button]')).toBeNull();
+      expect(root.querySelectorAll('[data-ask-later]')).toHaveLength(1);
       expect(root.querySelector('[data-deck-skip-button]')).toBeNull();
       await click(root, '[data-ask-more]');
       await click(document.body, { text: 'Later: 1 hour' });
@@ -474,10 +514,10 @@ describe('the deck', () => {
       expect(count(root)).toBe('2 of 2');
       expect(posts(table)).toHaveLength(0);
       // The new card is inert for half a second: a press that was meant for the last one does nothing to it.
-      await click(root, '[data-deck-later-button]');
+      await click(root, '[data-ask-later]');
       expect(posts(table)).toHaveLength(0);
       await settle();
-      await click(root, '[data-deck-later-button]');
+      await click(root, '[data-ask-later]');
       await spin();
       expect(actions(table)).toEqual(['snooze']);
       expect(root.querySelector('[data-deck-later]')).not.toBeNull();
@@ -662,6 +702,43 @@ describe('the deck', () => {
       await key(root, 'ArrowRight');
       expect(root.querySelector('[data-deck-notice]')?.textContent).toBe('Only Skip here');
       expect(count(root)).toBe('1 of 2');
+      expect(posts(table)).toHaveLength(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it('let go of an item that was rewritten meanwhile says "This changed", also while its new notes are still being read', async () => {
+    const restore = touch();
+    try {
+      const table = worldOf(choice(1), choice(2));
+      const root = await open(table);
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      const at = (type: string, x: number) =>
+        interact(
+          () =>
+            void stage?.dispatchEvent(
+              Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                pointerType: 'touch',
+                pointerId: 1,
+                clientX: x,
+                clientY: 200,
+              }),
+            ),
+        );
+      await at('pointerdown', 200);
+      await at('pointermove', 700);
+      expect(root.querySelector('.fy-deck__pill')?.textContent).toBe('Later');
+      // The ferret rewrites it under the finger, and the notes of the new version do not come.
+      table.world.daemon.routes = { 'GET /v1/agenda/asks/:ask/:child': () => new Promise(() => undefined) };
+      table.world.daemon.asks['A1'] = choice(1, { version: 2 });
+      await interact(() => table.world.changed());
+      await spin();
+      expect(root.textContent).toContain('Reading the ferret’s notes');
+      await at('pointerup', 700);
+      await spin();
+      expect(root.querySelector('[data-deck-notice]')?.textContent).toBe(CHANGED);
+      expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
       expect(posts(table)).toHaveLength(0);
     } finally {
       restore();

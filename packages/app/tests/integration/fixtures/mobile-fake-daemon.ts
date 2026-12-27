@@ -609,14 +609,16 @@ const boardAnswer = (request: TransportRequest): unknown => {
 
 // ─── the Agenda and the Board with ROWS: a page that is only an error line has nothing to scroll ──────────────────────
 // Thirty open questions and twenty-five cards in one lane, in the shapes the pages read today.
-const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
+/** `?counts=three`: besides the thirty that need him, twelve updates and three put off, so every tab of the Inbox carries a number. */
+const COUNTS_THREE = new URLSearchParams(globalThis.location?.search ?? '').get('counts') === 'three';
+const ASK_ROWS = Array.from({ length: COUNTS_THREE ? 45 : 30 }, (_, index) => ({
   id: `A${index + 1}`,
   ref: `^A${index + 1}`,
   type: 'choice',
   state: 'open',
   title: `Invented question number ${index + 1}?`,
   urgency: 1,
-  waiting: 'owner',
+  waiting: index < 30 ? 'owner' : index < 42 ? 'ferret' : 'snoozed',
   about: { kind: 'ferret', ref: 'zoe' },
   from: 'zoe',
   raisedBy: 'agent',
@@ -2034,6 +2036,8 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     sessions: Object.entries(AGENDA).map(([sessionId, items]) => ({ sessionId, items })),
   }),
   'GET /v1/machine/agenda': () => ({ items: [] }),
+  // The owner's open questions across the machine: none beyond the agenda rows above (the Inbox without an Agenda reads it too).
+  'GET /v1/questions': () => ({ questions: [], more: false }),
   'GET /v1/carriers': () => ({ carriers: [] }),
   'GET /v1/usage': () => quotaCard,
   'GET /v1/usage/insights': insightsAnswer,
@@ -2077,6 +2081,16 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     version: 1,
     indexedAt: ago(1),
   }),
+  // The machine's own Requests (a held setting, a login that ended): none on this fake machine, so the Inbox without an Agenda reads them as none, not as a failure.
+  'GET /v1/requests/rows': () => ({ open: [], ended: [], later: [] }),
+  // The reads of Home's "Needs you" for the machine's own Requests (a code to type, a sign-in to approve, an SSH key to allow, a held setting):
+  // each KIND of card is read on its own, and a kind this fake machine did not answer made Home say "Could not check your requests". None are waiting.
+  'GET /v1/input-requests': () => ({ requests: [] }),
+  'GET /v1/sign-in-grants': () => ({ cards: [] }),
+  'GET /v1/sign-in-stops': () => ({ cards: [] }),
+  'GET /v1/password-changes': () => ({ cards: [], running: [] }),
+  'GET /v1/ssh-grants': () => ({ cards: [] }),
+  'GET /v1/config/status': () => ({ directory: '/home/invented/.ferretry/config', files: [], issues: [], pending: [] }),
   'GET /v1/usage/system': () => SYSTEM_VIEW,
   'GET /v1/board': boardAnswer,
   'GET /v1/board/find': (request: TransportRequest) =>

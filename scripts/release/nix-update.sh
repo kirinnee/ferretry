@@ -17,7 +17,8 @@ set -euo pipefail
 #     that `fy` is the one of the entry in the nix profile. A Ferretry 4 machine is refused before anything is stopped.
 #   - No copy, no update. A copy gets its real name only when it is complete and on the disk. A daemon somebody started
 #     meanwhile (any `fy` command in another terminal does that) makes it invalid.
-#   - It starts Ferretry again only if it was running, and the last line says what is true after that.
+#   - Ferretry runs when this ends, also when it was off before, and the last line says what is true. When it does not start, that
+#     line says why, and how to go back.
 #   - It deletes nothing. Going back moves the newer folder aside, and only once no ferret writes into it any more.
 #   - What nix says it did is checked before "updated" is said and before any data moves. The copy remembers the nix
 #     generation it belongs to: a plain rollback goes to the number before, which any other change to the profile moves.
@@ -32,10 +33,14 @@ fail() {
 
 main() {
   fy_nix_update_started=1
+  # An official Nix comes with the commands this needs switched off. Added to what the person set, for every call below.
+  [ -z "${NIX_CONFIG:-}" ] || NIX_CONFIG+=$'\n'
+  export NIX_CONFIG="${NIX_CONFIG:-}extra-experimental-features = nix-command flakes"
   mode="${1:-}"
-  entry="${2:-v5}"
+  entry="${2:-}"
   stopped=no
   off=no
+  updated=no
   said="Nothing was changed."
   meanwhile="Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
   scratch="$(mktemp -d)"
@@ -45,6 +50,11 @@ main() {
   trap 'exit 129' HUP
   trap 'exit 143' TERM
   case "${mode}" in update | back) ;; *) fail "say what to do at the end of the line: update, or back" ;; esac
+  # The time of the commit of the programs this one comes from: only digits, or the line is refused before it starts.
+  if [ -n "${FY_UPDATE_STAMP+x}" ]; then
+    case "${FY_UPDATE_STAMP}" in '' | 0* | *[!0-9]*) fail "FY_UPDATE_STAMP must be a time in seconds, digits only, not ${FY_UPDATE_STAMP}" ;; esac
+    [ "${#FY_UPDATE_STAMP}" -le 12 ] || fail "FY_UPDATE_STAMP must be a time in seconds, digits only, not ${FY_UPDATE_STAMP}"
+  fi
 
   home="${FY_HOME:-${HOME}/.ferretry}"
   refusal="this is not a Nix install of Ferretry 5"
@@ -62,6 +72,7 @@ main() {
   home="$(cd "${home}" && pwd -P)"
   version="$(fy --version 2>/dev/null || true)"
   grep -Eq '(^|[^0-9.])5\.[0-9]' <<<"${version}" || fail "${refusal}: fy is ${version:-not there}"
+  [ -n "${entry}" ] || entry="$(entry_of_fy)"
   held="$(program_now)"
   [ -n "${held}" ] || fail "${refusal}: nix profile list has no entry called ${entry}"
   [ "$(readlink -f "$(command -v fy)")" = "$(readlink -f "${held}/bin/fy")" ] || fail "${refusal}: fy is $(command -v fy), not the one of the nix entry ${entry}"
@@ -75,7 +86,7 @@ main() {
 
   # Two runs at once would copy each other's halves. The lock goes when this shell ends; the daemon it starts never keeps it.
   exec 9<"${home}/home.json"
-  flock -n 9 || fail "this line runs already in another terminal"
+  flock -n 9 || fail "an update runs already"
 
   stamp="$(date +%Y%m%d-%H%M%S)"
   "${mode}"
@@ -85,6 +96,33 @@ main() {
 entry_fact() {
   FY_JSON="${scratch}/profile.json" FY_ENTRY="${entry}" nix eval --impure --raw --expr \
     "let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv \"FY_JSON\"))).elements.\${builtins.getEnv \"FY_ENTRY\"}; in $1" 2>/dev/null || true
+}
+
+# The entry of the nix profile whose program `fy` is, whatever it is called; v5, as the install line names it, when none is found.
+entry_of_fy() {
+  program="$(readlink -f "$(command -v fy)")"
+  nix profile list --json >"${scratch}/profile.json" 2>/dev/null || true
+  # shellcheck disable=SC2016 # what is in the quotes is Nix, not the shell
+  FY_JSON="${scratch}/profile.json" nix eval --impure --raw --expr \
+    'let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv "FY_JSON"))).elements; in builtins.concatStringsSep "" (builtins.concatMap (n: map (p: "${n} ${p}\n") e.${n}.storePaths) (builtins.attrNames e))' \
+    >"${scratch}/entries" 2>/dev/null || true
+  while read -r name path; do
+    if [ "$(readlink -f "${path}/bin/fy")" = "${program}" ]; then
+      printf %s "${name}"
+      return 0
+    fi
+  done <"${scratch}/entries"
+  printf v5
+}
+
+# When the newest version of the flake was made (its commit's time), read by nix itself. Empty when it cannot be read, and also when
+# GitHub did not answer and nix took what it knew before: an old answer must never say "you have the newest".
+newest_made() {
+  warning="$(nix flake metadata --refresh --json "$1" 2>&1 >"${scratch}/flake.json")" || return 0
+  ! grep -E 'using cached version|continuing with the most recent version' >/dev/null <<<"${warning}" || return 0
+  made="$(FY_JSON="${scratch}/flake.json" nix eval --impure --raw --expr \
+    'toString (builtins.fromJSON (builtins.readFile (builtins.getEnv "FY_JSON"))).lastModified' 2>/dev/null || true)"
+  case "${made}" in '' | *[!0-9]*) ;; *) printf %s "${made}" ;; esac
 }
 
 # The program the profile holds at this moment.
@@ -102,7 +140,20 @@ runs_well() {
   answer="$(fy daemon status 2>/dev/null)" && ! grep -q OUTSIDE <<<"${answer}"
 }
 
-# The one way out. Ferretry runs again if it ran before, and only then is said how it ended.
+# Start it, and keep what it said: the last line of a start that failed is the reason a person reads. Into a file and not a pipe: a
+# daemon that keeps the pipe would hold this script.
+start_ferretry() {
+  fy daemon restart >"${scratch}/start" 2>&1 9<&- && result=0 || result=1
+  cat "${scratch}/start"
+  return "${result}"
+}
+
+why_not() {
+  [ ! -f "${scratch}/start" ] || awk 'NF { last = $0 }
+    END { gsub(/\033\[[0-9;]*m/, "", last); sub(/^[^[:alnum:]~\/]+/, "", last); print substr(last, 1, 400) }' "${scratch}/start"
+}
+
+# The one way out. Ferretry runs, also when it was off before, and only then is said how it ended.
 finish() {
   status=$?
   verdict="✅"
@@ -116,7 +167,7 @@ finish() {
     # restart that meets one half started fails. The next one finds it running and puts it under the service.
     # A restart also gives up on a service that is only slow to settle, so it is looked at once more before the next try.
     for pause in 5 15 40; do
-      fy daemon restart 9<&- && break
+      start_ferretry && break
       echo "📝 Ferretry does not run as it should yet, looking again in ${pause} seconds"
       sleep "${pause}"
       runs_well && break
@@ -124,14 +175,12 @@ finish() {
     if ! runs_well; then
       status=1
       verdict="${verdict/✅/❌}"
-      said="${said%.}. But Ferretry does not run as it should yet. Wait a minute and run fy daemon status. If it is off or outside its service, close every other terminal that uses fy and run fy daemon restart; fy daemon logs says why"
+      reason="$(why_not)"
+      said="${said%.}. But Ferretry does not run as it should yet${reason:+: ${reason%.}}. Wait a minute and run fy daemon status. If it is off or outside its service, close every other terminal that uses fy and run fy daemon restart"
+      [ "${updated}" = no ] || said="${said}. How to go back: https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"
+    elif [ "${off}" = yes ]; then
+      said="${said%.}. Ferretry was off and runs now"
     fi
-  fi
-  # Asked now and not at the stop: anybody's fy command may have started it since, on whatever version was there then.
-  if [ "${off}" = yes ] && is_running; then
-    said="${said%.}. Ferretry was off before, but was started meanwhile: run fy daemon restart, so that it runs the version you have now"
-  elif [ "${off}" = yes ]; then
-    said="${said%.}. Ferretry was off before and still is: fy daemon restart starts it"
   fi
   rm -rf "${scratch}"
   # Nix can leave its progress on an open row: the last line gets one of its own.
@@ -142,12 +191,21 @@ finish() {
 
 # A stop that is refused (a folder the service does not serve) leaves Ferretry running, and that is what is said.
 stop_ferretry() {
-  if is_running || [ -e "${home}/run/daemon.json" ]; then stopped=yes; else off=yes; fi
+  if ! is_running && [ ! -e "${home}/run/daemon.json" ]; then off=yes; fi
+  stopped=yes
   if ! fy daemon stop; then
     if is_running; then stopped=no; fi
     fail "Ferretry could not be stopped"
   fi
   touch "${scratch}/stopped"
+}
+
+# An update ends with Ferretry on, whatever comes of it, also after a run that was cut off (power, a closed window) before the start.
+start_if_off() {
+  is_running || {
+    off=yes
+    stopped=yes
+  }
 }
 
 # A daemon of this folder that lives, also one that is only starting: it says so in `run/` once it is up, seconds after it began
@@ -178,10 +236,124 @@ still_stopped() {
   fi
 }
 
+# Large files a person sent and unfinished uploads never go into a copy, so an update needs no room and no time for them:
+# state/ferrets/sessions/*/attachments/large and state/ferrets/sessions/*/uploads. The helpers below, up to `need_space`, are the
+# same word for word in nix-update.sh and update.sh (each file is fetched alone, so they cannot share one).
+plain_dir() {
+  [ -d "$1" ] && [ ! -L "$1" ]
+}
+
+# The folders of folder $1 that stay out, one per line: "large" or "uploads". A link in the place of one, or of a folder above it, is
+# none: it is not followed and not counted.
+apart_folders() {
+  local session
+  plain_dir "$1/state" && plain_dir "$1/state/ferrets" && plain_dir "$1/state/ferrets/sessions" || return 0
+  for session in "$1"/state/ferrets/sessions/*; do
+    plain_dir "${session}" || continue
+    if [ "$2" = large ]; then
+      if plain_dir "${session}/attachments" && plain_dir "${session}/attachments/large"; then printf '%s\n' "${session}/attachments/large"; fi
+    elif plain_dir "${session}/uploads"; then
+      printf '%s\n' "${session}/uploads"
+    fi
+  done
+  return 0
+}
+
+# The kB of folder $1 without them: all of it, less each of them by name (du's own --exclude would match across a slash).
+size_without() {
+  local total="" kind path
+  total="$({ du -sk "$1" 2>/dev/null || true; } | awk 'END { print $1 + 0 }')"
+  total="${total:-0}"
+  for kind in large uploads; do
+    while IFS= read -r path; do
+      [ -n "${path}" ] || continue
+      total=$((total - $({ du -sk "${path}" 2>/dev/null || true; } | awk 'END { print $1 + 0 }')))
+    done < <(apart_folders "$1" "${kind}")
+  done
+  [ "${total}" -ge 0 ] || total=0
+  printf '%s\n' "${total}"
+}
+
+# Said before the copy, and only when there are large files: how many and how big (a file that is not a regular one is not counted).
+say_large() {
+  local count=0 bytes=0 path size
+  read -r count bytes <<<"$({
+    while IFS= read -r path; do
+      [ -n "${path}" ] || continue
+      find "${path}" -type f -printf '%s\n' 2>/dev/null || true
+    done < <(apart_folders "$1" large)
+  } | awk '{ n++; b += $1 } END { print n + 0, b + 0 }')"
+  [ "${count}" -gt 0 ] || return 0
+  size="$(awk -v b="${bytes}" 'BEGIN { if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }')"
+  if [ "${count}" = 1 ]; then
+    echo "📝 1 large file (${size}) is not in the copy. It stays in your Ferretry folder."
+  else
+    echo "📝 ${count} large files (${size}) are not in the copy. They stay in your Ferretry folder."
+  fi
+}
+
+# How many files lie in folder $1, at least one: a folder nobody may read still holds something. A find that fails ends nothing.
+count_files() {
+  local n
+  n="$({ find "$1" -type f 2>/dev/null || true; } | awk 'END { print NR }')"
+  [ "${n}" -ge 1 ] || n=1
+  printf '%s\n' "${n}"
+}
+
+# After the older data stands in place, and before anything starts: the large files go over to it by rename, also from the folder of an
+# earlier way back that was cut off (every folder beside the home that is called -newer- and a date, the newest first). Only for a ferret the older data knows, never through
+# a link, never over a name that is there (that one stays). A move that fails ends nothing: `large_note` then says where files still lie.
+take_large_over() {
+  local folders=() from session there one left
+  large_note=""
+  mapfile -t folders < <(find "$(dirname "${home}")" -maxdepth 1 -type d -name "$(basename "${home}")-newer-*" 2>/dev/null | sort -r || true)
+  plain_dir "${home}/state" && plain_dir "${home}/state/ferrets" && plain_dir "${home}/state/ferrets/sessions" || return 0
+  for from in "${folders[@]}"; do
+    left=0
+    if ! { plain_dir "${from}/state" && plain_dir "${from}/state/ferrets" && plain_dir "${from}/state/ferrets/sessions"; }; then continue; fi
+    for session in "${from}"/state/ferrets/sessions/*; do
+      there="${home}/state/ferrets/sessions/${session##*/}"
+      if ! { plain_dir "${session}" && plain_dir "${session}/attachments" && plain_dir "${session}/attachments/large"; }; then continue; fi
+      plain_dir "${there}" || continue
+      if [ -L "${there}/attachments" ]; then continue; fi
+      if [ ! -e "${there}/attachments" ]; then
+        if ! mkdir -m 700 "${there}/attachments" 2>/dev/null; then
+          left=$((left + $(count_files "${session}/attachments/large")))
+          continue
+        fi
+      fi
+      plain_dir "${there}/attachments" || continue
+      if [ -L "${there}/attachments/large" ]; then continue; fi
+      if [ ! -e "${there}/attachments/large" ]; then
+        # Not there yet: the whole folder in one rename.
+        mv -T "${session}/attachments/large" "${there}/attachments/large" 2>/dev/null ||
+          left=$((left + $(count_files "${session}/attachments/large")))
+        continue
+      fi
+      plain_dir "${there}/attachments/large" || continue
+      for one in "${session}/attachments/large"/*; do
+        plain_dir "${one}" || continue
+        if [ -e "${there}/attachments/large/${one##*/}" ] || [ -L "${there}/attachments/large/${one##*/}" ]; then continue; fi
+        mv -T "${one}" "${there}/attachments/large/${one##*/}" 2>/dev/null ||
+          left=$((left + $(count_files "${one}")))
+      done
+    done
+    if [ "${left}" -gt 0 ]; then
+      if [ "${left}" = 1 ]; then
+        large_note="${large_note}. 1 large file still lies in ${from}"
+      else
+        large_note="${large_note}. ${left} large files still lie in ${from}"
+      fi
+    fi
+  done
+  return 0
+}
+
 # Room for one more copy of $1 beside the folder, and as much again left over: a full disk would stop Ferretry itself.
+# Without the large files and unfinished uploads when the home is copied for an update; the whole of a copy (`whole`) when it is copied back.
 # A file a ferret removes while it is counted makes du complain, and changes nothing.
 need_space() {
-  needed="$({ du -sk "$1" 2>/dev/null || true; } | awk '{ print $1 * 2 }')"
+  needed="$(if [ "${2:-}" = whole ]; then { du -sk "$1" 2>/dev/null || true; } | awk 'END { print $1 + 0 }'; else size_without "$1"; fi | awk '{ print $1 * 2 }')"
   free="$(df -Pk "$(dirname "${home}")" | awk 'NR == 2 { print $4 }')"
   [ "${free}" -gt "${needed}" ] || fail "not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free"
 }
@@ -189,9 +361,11 @@ need_space() {
 # Copy folder $1 to $2, complete and on the disk. tar and not cp: ferrets go on writing, and a file that changes or
 # disappears under tar is its exit 1, while everything that makes a bad copy (a full disk above all) is 2.
 copy_folder() {
+  local omit=()
+  [ "${3:-}" != leave-out ] || omit=(--anchored --no-wildcards-match-slash '--exclude=./state/ferrets/sessions/*/attachments/large' '--exclude=./state/ferrets/sessions/*/uploads')
   mkdir -m 700 "$2"
   set +e
-  tar -C "$1" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
+  tar -C "$1" "${omit[@]}" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
   parts=("${PIPESTATUS[@]}")
   set -e
   if [ "${parts[0]}" -gt 1 ] || [ "${parts[1]}" != 0 ]; then fail "the copy failed"; fi
@@ -207,13 +381,23 @@ update() {
   echo "📝 2. It stops Ferretry for a moment and copies ${home} to ${copy}."
   echo "📝 3. It starts Ferretry again on the new version. Your ferrets go on running."
   echo "📝 4. It deletes nothing. To go back later, run this line again with back at its end instead of update."
+  say_large "${home}"
 
+  start_if_off
   # Built BEFORE anything stops: a failing build costs nothing, and the pause is short.
   flake="$(entry_fact e.originalUrl)#$(entry_fact e.attrPath)"
-  built="$(nix build --no-link --print-out-paths --refresh "${flake}")"
+  # Never backwards: asked to move on from programs of a known time, it takes only a version made AFTER it, and looks before the build.
+  if [ -n "${FY_UPDATE_STAMP:-}" ]; then
+    newest="$(newest_made "${flake%%#*}")"
+    [ -n "${newest}" ] || fail "could not read when the newest version was made, so nobody knows whether it is newer than yours"
+    if [ "${newest}" -le "${FY_UPDATE_STAMP}" ]; then
+      said="You already have the newest version of ${flake}. Nothing was changed."
+      return 0
+    fi
+  fi
+  # Nix says why on its own; the line after it says what that means, before the verdict.
+  built="$(nix build --no-link --print-out-paths --refresh "${flake}")" || fail "the new version could not be built"
   if [ "${built}" = "${held}" ]; then
-    # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
-    is_running || off=yes
     # GitHub answers a computer only so often in an hour. Nix then takes what it knew before, and says so in passing.
     if nix flake metadata --refresh "${flake%%#*}" 2>&1 >/dev/null | grep -E 'using cached version|continuing with the most recent version' >/dev/null; then
       fail "GitHub did not answer just now, so nobody knows whether there is a newer version. Try again in an hour"
@@ -229,7 +413,7 @@ update() {
   stop_ferretry
   echo "📦 Copying your data"
   said="Your data was not changed. An unfinished copy is at ${copy}.part: you may delete it"
-  copy_folder "${home}" "${copy}.part"
+  copy_folder "${home}" "${copy}.part" leave-out
   still_stopped
   printf '%s\n%s\n' "${generation}" "${held}" >"${copy}.nix-generation"
   mv -T "${copy}.part" "${copy}"
@@ -239,6 +423,7 @@ update() {
   now="$(program_now)"
   [ -n "${now}" ] || fail "nix does not say which version it holds now"
   [ "${now}" != "${held}" ] || fail "nix still holds the old version"
+  updated=yes
   said="Ferretry is updated. The copy from before is at ${copy}"
 }
 
@@ -300,7 +485,7 @@ back() {
   echo "📝 6. It deletes nothing."
   echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
   read -r _ || fail "nobody answered: run it in a terminal"
-  need_space "${copy}"
+  need_space "${copy}" whole
 
   # A whole second copy first, so the folder is missing only between two renames and the copy itself stays.
   said="Nothing was changed. An unused second copy is at ${second}: you may delete it"
@@ -318,13 +503,14 @@ back() {
   mv -T "${home}" "${aside}"
   said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
   mv -T "${second}" "${home}"
+  take_large_over
   sync -f "${home}" || true
   # One that began before the renames may show only now, and it can be the newer version on the older data. The folders stay as
   # they are, it runs in one of them. The copy was not touched, so the next run starts from clean older data.
-  said="The older version and the older data are in place, but another Ferretry was already using them. The copy ${copy} is untouched, and what you did since it is kept in ${aside}"
+  said="The older version and the older data are in place, but another Ferretry was already using them. The copy ${copy} is untouched, and what you did since it is kept in ${aside}${large_note}"
   sleep 3
   if is_running || is_starting; then fail "${meanwhile}"; fi
-  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
+  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one${large_note}"
 }
 
 main "$@"

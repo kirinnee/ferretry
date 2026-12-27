@@ -30,6 +30,10 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
     flag: '--result <text>',
     help: 'when the work is done: what came out. The item becomes this result and a Got it; the old words stay in its log',
   },
+  {
+    flag: '--ack | --no-ack',
+    help: 'with --result: --ack when it could not be done (the owner has to press Got it), --no-ack for what they decided (nothing to press)',
+  },
   { flag: '--approve | --reject', help: 'answer a permission ask' },
   { flag: '--choice <label>', help: 'answer a multiple-choice ask with one option label' },
   { flag: '--yes | --no', help: 'answer a yes-or-no item' },
@@ -76,7 +80,7 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
   {
     flag: '-f, --file <path>',
-    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: A12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
+    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
   },
 ];
 

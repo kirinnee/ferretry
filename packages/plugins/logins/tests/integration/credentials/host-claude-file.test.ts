@@ -52,6 +52,8 @@ test("reads the person's Claude sign-in file as expiry and shape only: no token 
   expect(read).toEqual({
     outcome: 'found',
     facts: { shape: { kind: 'tokens', hasAccess: true, hasRefresh: true, expiresAt: 1_786_000_000_000 } },
+    // Which sign-in it is, as sixteen hex characters of a digest: never a part of a token.
+    signIn: expect.stringMatching(/^[0-9a-f]{32}$/u),
   });
   expect(JSON.stringify(read)).not.toContain('fake-');
 });
@@ -67,6 +69,17 @@ test('an ended file is reduced to its ended facts, again without its tokens', as
   );
   const read = await readHostClaudeCredential(roots, userHome);
   expect(read).toMatchObject({ outcome: 'found', facts: { claude: { state: 'ended', reason: 'time_limit' } } });
+  expect(JSON.stringify(read)).not.toContain('fake-');
+});
+
+test('a file that is half written (no JSON) is found, says nothing about the sign-in, and carries no digest', async () => {
+  const { roots, userHome, file } = await world();
+  await writeFile(file, '{"claudeAiOauth":{"accessToken":"fake-half-writ', { mode: 0o600 });
+  const read = await readHostClaudeCredential(roots, userHome);
+  expect(read.outcome).toBe('found');
+  // No digest: which sign-in it is cannot be told, so no number is tied to it and nothing is written for it.
+  expect(read).not.toHaveProperty('signIn');
+  expect(read).not.toMatchObject({ facts: { shape: { kind: 'tokens' } } });
   expect(JSON.stringify(read)).not.toContain('fake-');
 });
 

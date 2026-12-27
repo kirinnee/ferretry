@@ -43,6 +43,7 @@ import {
 import { targetRef } from '@ferretry/core-vault/contract';
 import type { WorktreeGuard } from '../../lib/terminal/worktree-guard.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
+import { followPane, type GuardPane } from '../../lib/cgroups/pane-placement.ts';
 import { agentScopeInCommand, LAUNCH_WRAPPER_PROGRAMS, MANAGER_ENVIRONMENT_NAMES } from '../../lib/cgroups/scope.ts';
 import { sessionTarget } from '../../lib/tmux/address.ts';
 import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
@@ -317,11 +318,14 @@ export interface TmuxRunnerOptions {
    * the bare name, as before.
    */
   readonly locate?: (name: string) => Promise<string | undefined>;
+  /** Why no ferret can start on this computer now ({@link Runner.unavailable}); absent: this runner is never said to be blocked. */
+  readonly unavailable?: () => Promise<string | undefined>;
   readonly socketPath: string;
   readonly instantOf: (epochSeconds: number) => Instant;
   readonly now: () => Instant;
   /** The argv the pane execs: the harness's command inside the ferret's limits (docs/ferret-limits.md). */
   readonly wrap?: (ferret: string, command: readonly string[]) => Promise<readonly string[]>;
+  readonly guardPane?: GuardPane;
   /** Told of every pane this runner started or adopted, with the ferret it runs (the processes and attach proof). */
   readonly remember?: (ferret: string, running: RunningFerret) => Promise<void>;
   /** The kernel guards every delivery write; sleeps use its clock. Absent: delivery refuses before any keys. */
@@ -456,6 +460,10 @@ export class TmuxRunner implements Runner {
     if (ferret !== undefined) this.#stopper.rememberPane(ferret, handle);
     await this.options.remember?.(ferret ?? facts.session.slice(FERRET_TMUX_PREFIX.length), running);
     return ok(running);
+  }
+
+  async unavailable(): Promise<string | undefined> {
+    return await this.options.unavailable?.();
   }
 
   async alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean> {
@@ -1492,6 +1500,9 @@ export class TmuxRunner implements Runner {
     if (chain === undefined) this.#launches.delete(paneId);
     else this.#launches.set(paneId, chain);
     await this.options.remember?.(spec.ferret, running);
+    followPane(this.options.guardPane, spec.ferret, running.pid, command, scope =>
+      this.#stopper.recordScopeIf(spec.ferret, agentScopeInCommand(command), scope),
+    );
     return ok(running);
   }
 }

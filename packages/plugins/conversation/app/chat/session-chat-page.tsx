@@ -30,9 +30,10 @@ import {
   useAppHook,
   useReferenceProofs,
   useLiveActivity,
+  usePageCovered,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
-import { cn } from '@ferretry/app/ui';
+import { cn, useEnterPause } from '@ferretry/app/ui';
 import {
   FERRETS_FILE_OPEN_HOOK,
   FERRETS_PLUGIN,
@@ -51,6 +52,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
 import { composerApi } from '../composer/composer-api.ts';
+import type { FormFields } from '../composer/app-draft-note.tsx';
 import { Composer, type ComposerSent } from '../composer/composer.tsx';
 import { useComposerPreferences } from '../composer/use-composer-preferences.ts';
 import { daemonConnection, withReferencePrefix } from '../composer/seam.ts';
@@ -66,7 +68,7 @@ import { pendingCardId } from '../questions/question-pick-model.ts';
 import { QuestionPickContext, type QuestionPickRequest, type QuestionPickValue } from '../questions/question-pick.tsx';
 import { ChatSearch, type ChatSearchPort } from '../search/chat-search.tsx';
 import { displayCallsign, isRecordedHarness } from '@ferretry/core-ferrets/contract';
-import { usePaneActivity } from '../transcript/live-activity.tsx';
+import { LiveActivityLine, usePaneActivity } from '../transcript/live-activity.tsx';
 import { paneFrameReader } from '../transcript/pane-frame-reader.ts';
 import { sessionTurn } from '../transcript/session-activity.ts';
 import { ChatTurnContext, useChatTurnReading } from './chat-turn-context.ts';
@@ -92,6 +94,7 @@ import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
 import { EndedUnderAsk } from './ended-under-ask.tsx';
+import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
 
@@ -117,6 +120,8 @@ export interface AskReply {
   readonly answerForm?: (() => void) | undefined;
   /** Bumped when a pick on the open form changes, so the "nothing to send" line goes away with it. */
   readonly formChanges?: number | undefined;
+  /** What the item's own fields hold ({@link FormFields}): the arrow sends them with the words, also with an empty box. */
+  readonly fields?: FormFields | undefined;
   /** Told whether the box can take words now, at first and on every change. */
   readonly onUsable?: ((usable: boolean) => void) | undefined;
   /** Told the words in the box, at first and on every change. */
@@ -318,6 +323,10 @@ export function SessionChatPage({
   // follows again even if they had scrolled up to re-read while composing.
   const [pinSignal, setPinSignal] = useState(0);
   const askId = ask?.id;
+  // Under an overlay (an agenda item over this chat) the chat's own box goes on living, but out of reach: no focus, no Tab, no shortcut.
+  // Never taken out of the tree, which would end its call and drop its uploads. What runs in it is shown over the item (usePageStripPlace).
+  const covered = usePageCovered();
+  const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
   const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
   // The chip on the box says a message is about the item; taken off, the next message is plain chat, and the chip is back after it.
@@ -500,7 +509,7 @@ export function SessionChatPage({
         <div className="flex min-w-0 items-center" data-ferret-header="">
           <div className="min-w-0 flex-1">
             <ChatTurnContext.Provider value={toolbarTurn}>
-              <PanelSlot daemon={daemonId} slot="ferret.toolbar" subject={ferretId} />
+              <PanelSlot daemon={daemonId} quietWhenOff slot="ferret.toolbar" subject={ferretId} />
             </ChatTurnContext.Provider>
           </div>
           <ModesMenu daemon={daemonId} ferret={ferretId} moved={session.movedTo !== undefined} />
@@ -534,7 +543,13 @@ export function SessionChatPage({
   );
 
   const chat = (
-    <div className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col" data-chat-width={chatWidth} ref={chatSurface}>
+    <div
+      className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col"
+      data-chat-width={chatWidth}
+      // The shell's overlay reads this rectangle when an item of THIS ferret opens over it (it then covers only the messages and box).
+      {...(ask === undefined && !embedded ? { 'data-chat-of': `${daemonId}/${ferretId}` } : {})}
+      ref={chatSurface}
+    >
       {conversationSearch !== undefined && searchOpen ? (
         <ChatSearch
           agentName={agentName}
@@ -551,10 +566,7 @@ export function SessionChatPage({
             <McpAppMountScope.Provider value={mcpApps}>
               <QuestionPickContext.Provider value={lentPick}>
                 <Transcript
-                  activity={pane.activity}
-                  activityFallback={session.state.activity ?? null}
                   live={liveSample}
-                  turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
                   agentName={agentName}
                   busy={busy}
                   daemonId={daemonId}
@@ -574,7 +586,13 @@ export function SessionChatPage({
           </div>
         </div>
       )}
-      <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
+      <div
+        className="fy-chat-input"
+        data-safe-bottom=""
+        data-session-input=""
+        inert={covered}
+        onKeyDownCapture={pauseEnter}
+      >
         <div className="fy-chat-input__column">
           {/* Where a dialog that could not load says so (the fork form): a row in the flow, so it covers no control. */}
           <LazyNoticeHost ferret={ferretId} />
@@ -583,6 +601,7 @@ export function SessionChatPage({
             daemon={daemonId}
             props={{ ...aboveComposer }}
             slot={CONVERSATION_ABOVE_COMPOSER_SLOT}
+            quietWhenOff
             subject={ferretId}
           />
           {question !== null && canControl ? (
@@ -659,6 +678,19 @@ export function SessionChatPage({
               ) : askId === undefined ? null : (
                 <AboutAskChip about={aboutAsk} onChange={setAboutAsk} topic={ask?.topic ?? `^${askId}`} />
               )}
+              {/* THE DOCK'S WORK PLACE: over the box, under every notice; an item's box draws none (the item's page owns what stands over it). */}
+              {askId === undefined ? (
+                <DockWorkPlace>
+                  {busy && !compacting ? (
+                    <LiveActivityLine
+                      activity={pane.activity}
+                      fallback={session.state.activity ?? null}
+                      live={liveSample}
+                      turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
+                    />
+                  ) : null}
+                </DockWorkPlace>
+              ) : null}
               {composerSlot(
                 <Composer
                   busy={busy}
@@ -679,9 +711,9 @@ export function SessionChatPage({
                   {...(askId === undefined ? {} : { draftSlot: askId })}
                   {...(forForm
                     ? {
-                        allowEmptySend: true,
                         // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
                         onFormSend: answerForm,
+                        ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
                         ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                       }
                     : {})}
@@ -690,6 +722,16 @@ export function SessionChatPage({
                   // Said in the shut box itself, so nothing moves when the first read answers.
                   {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
                   {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
+                  // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
+                  {...(askId !== undefined && !undecided && !shutUnderAsk
+                    ? aboutAsk
+                      ? {
+                          placeholder:
+                            ask?.fields === undefined || !forForm ? 'Answer this item' : 'Add words, or just send',
+                          answering: ask?.topic ?? 'this item',
+                        }
+                      : { placeholder: `Reply to ${agentName}…` }
+                    : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
                   onSent={onSent}

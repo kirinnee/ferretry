@@ -9,7 +9,7 @@ const snap = (patch: object) => ({ ...base, state: 'listening', turn: 1, ...patc
 
 describe.each(['other_speaker', 'speaker_unsure'] as const)('a refused turn (%s) that was claimed and sent', code => {
   const last = { turn: 1, outcome: 'dropped', code } as const;
-  const sentClaim = { lock: 'locked', claims: [{ turn: 1, outcome: 'sent', sendId: 's1:1' }] } as const;
+  const sentClaim = { lock: 'locked', claims: [{ turn: 1, outcome: 'sent', sendId: 's1-1' }] } as const;
 
   test('is not turned back into "not sent" by the snapshot after the claim result goes', () => {
     let state = draftOnSnapshot(NO_DRAFTS, snap({ state: 'hearing' }));
@@ -17,9 +17,9 @@ describe.each(['other_speaker', 'speaker_unsure'] as const)('a refused turn (%s)
     state = draftOnSnapshot(state, snap({ last }));
     expect(state.drafts[0]?.notSent).toBe(code);
     state = draftOnSnapshot(state, snap({ last, speaker: sentClaim }));
-    expect(state.drafts[0]).toMatchObject({ sendId: 's1:1' });
+    expect(state.drafts[0]).toMatchObject({ sendId: 's1-1' });
     const later = draftOnSnapshot(state, snap({ last, speaker: { lock: 'locked' } }));
     expect(later.drafts[0]?.notSent).toBeUndefined();
-    expect(later.drafts[0]?.sendId).toBe('s1:1');
+    expect(later.drafts[0]?.sendId).toBe('s1-1');
   });
 });

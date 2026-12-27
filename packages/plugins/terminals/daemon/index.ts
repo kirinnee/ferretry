@@ -82,6 +82,7 @@ import {
 } from './adapters/terminal/index.ts';
 import { ControlModeTmuxProcess, type ControlChild } from './adapters/tmux/control-tmux-process.ts';
 import { KernelTmuxProcess, TMUX_PROGRAM } from './adapters/tmux/kernel-tmux-process.ts';
+import { tmuxUnavailableOn } from './adapters/tmux/tmux-unavailable.ts';
 import { ServerScopedTmuxProcess } from './adapters/tmux/server-scoped-tmux-process.ts';
 import { TmuxServerScopeSlot } from './lib/cgroups/tmux-server.ts';
 import { TmuxRunner, ferretTmuxSession } from './adapters/tmux/tmux-runner.ts';
@@ -736,10 +737,13 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     log,
     spawn: kernel.spawn,
     locate: async name => await kernel.paths.which(name),
+    // No tmux, or one too old to run a ferret: said before a start writes anything, never of a ferret that already runs.
+    unavailable: tmuxUnavailableOn(kernel, tmux),
     socketPath,
     instantOf: seconds => instantFromEpochMs(seconds * 1_000),
     now: () => kernel.clock.now(),
     wrap: async (ferret, command) => await processes.limits.command(ferret, command),
+    guardPane: processes.guardPane,
     // `identify` and `signalDescendant` (c58-37): the pane's root start, and the one proved-descendant signal.
     processes: paneProcessHost(kernel.spawn),
     // A stop waits on this clock for the session and every process under it to be gone before it says so.

@@ -1,3 +1,4 @@
+import { AUTO_NAMES_NOTHING, AUTO_NO_CHOOSER, AUTO_NO_PREVIEW } from './auto-words.ts';
 import { reserveForLogin } from './login-owned-env.ts';
 import { machineStartRefusal } from './machine-start-hold.ts';
 import {
@@ -11,7 +12,7 @@ import {
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { ASK_KINDS, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -70,6 +71,7 @@ import {
   originIsAgent,
   RUNTIME_START_DEADLINE_MS,
   START_EXPLAINED_MAX,
+  type RunnerKey,
   runnerDeliveryFailure,
 } from '../../../contract/index.ts';
 import type {
@@ -81,6 +83,7 @@ import type {
   FerretTurnAuthor,
   FerretTurnDocument,
   FerretTurnWritten,
+  FerretFileDoor,
   FerretTurns,
   FerretPrompt,
   MoveFailure,
@@ -119,6 +122,9 @@ import type {
   SitrepLine,
   TurnUsage,
   SitrepLineSource,
+  StartChoice,
+  StartChooseInput,
+  StartPreview,
   StartDecideInput,
   StartFailure,
   LaunchRecord,
@@ -182,6 +188,8 @@ import { STATE_HOME_UNRESOLVED, stateHomeSentence } from '../route-security/stat
 
 /** The most open asks a sitrep names as blockers: one page of the owner-facing list, never a ferret's whole board. */
 const SITREP_BLOCKERS_MAX = 50;
+/** What a ferret can wait for: every kind but a topic, named in the query so that many topics never push a blocker out of the page. */
+const BLOCKER_KINDS = ASK_KINDS.filter(kind => kind !== 'topic');
 /** Today's launch variables: the ferret's own bearer and id, read by `fy` inside the pane. */
 const FERRET_TOKEN_VARIABLE = 'FY_SESSION_TOKEN';
 const FERRET_ID_VARIABLE = 'FY_SESSION_ID';
@@ -253,6 +261,11 @@ export interface FerretsPorts {
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
+  /**
+   * The runner a NEW ferret will be stamped with, by its key, before any record names it ({@link runner} answers only for a
+   * recorded ferret). Unbound only in a unit fixture: a start then asks no runner whether it can run.
+   */
+  runnerFor?(key: RunnerKey): Runner | undefined;
   decide(input: StartDecideInput): Promise<HookDecision>;
   /**
    * Which harness and login a runtime starts with (Runtimes' `runtime.start`). Unbound only in a unit fixture; the daemon
@@ -266,6 +279,14 @@ export interface FerretsPorts {
    * that names no runtime, login or harness starts on it. Unbound in a unit fixture: such a start is then as it was.
    */
   defaultRuntime?(): Promise<string | undefined>;
+  /**
+   * Which runtime, model and effort a start that asked Ferretry to choose (`auto: true`, no runtime) runs on (Packs'
+   * `start.choose`). Unbound only in a unit fixture; the daemon always binds it, and with no provider it answers a refusal,
+   * so an `auto` start is never put on the machine's default runtime.
+   */
+  chooseStart?(input: StartChooseInput): Promise<StartChoice>;
+  /** The sentence shown BEFORE such a start (Packs' `start.choose`, `preview`): reads only, from the same reading as the choice. */
+  previewStart?(input: StartChooseInput): Promise<StartPreview>;
   /**
    * Whether a login named WITHOUT a runtime (`--login`, or the one a stored record holds) may be spent now (Runtimes'
    * `runtime.start`, `login`): switched off or over its budget is refused. Unbound only in a unit fixture.
@@ -483,6 +504,8 @@ export interface FerretSessionPort extends SessionLaunchReads {
   assign?(ferret: FerretId, prompt: string): Promise<string>;
   /** This ferret's `attachments/` folder, named before the planner writes it. Unbound: attached starts refuse. */
   attachmentsFolder?(ferret: FerretId): Promise<string>;
+  /** Additive: the ferret's file door (large files in pieces). Unbound: no large file. */
+  fileDoor?(ferret: FerretId): Promise<FerretFileDoor>;
   /** A delivered attachment proved through its own scope's no-follow descriptors; no path from message text. */
   attachmentFile?(ferret: FerretId, attachmentId: string, filename: string): Promise<string | undefined>;
   /**
@@ -693,6 +716,9 @@ const FIRST_TURN_NEVER_RAN = '; its first turn was never run, so start a new ses
 const FIRST_TURN_MAYBE_RAN = '; its first turn may not have run, so start a new session rather than reviving this one';
 /** The fixed sentence when the harness has no explanation of its own: the pane's own words are never quoted. */
 const STARTUP_EXITED = "the ferret's pane exited while its harness was still starting";
+
+/** How long a runner may take to say whether it can start a ferret now ({@link Runner.unavailable}); later is "not blocked". */
+const RUNNER_UNAVAILABLE_DEADLINE_MS = 2_000;
 
 /** What `start.failed` says when a detached launch threw: fixed words, never the port's own error text. */
 const DETACHED_LAUNCH_FAILED = 'the launch failed after the start was answered';
@@ -1303,23 +1329,58 @@ export class FerretsService
     // A start naming a runtime launches with THAT runtime's harness and login (Runtimes answers), resolved before any write:
     // a runtime that cannot serve refuses here, never launched signed out. A start naming no runtime, login or harness is on
     // the machine's DEFAULT runtime (v4 parity) and its login gate; with none, `defaultHarnessKey` picks the harness.
-    const fallback = await this.defaultRuntimeFor(request);
-    if (!fallback.ok) return fallback;
-    const asked = request.runtime ?? fallback.value;
-    const resolved = await this.resolveRuntime(
-      asked,
-      {
-        harness: request.harness,
-        login: request.login,
-        ...(admission.released === undefined ? {} : { relaunch: true as const }),
-      },
-      undefined,
-      launchMode(request.options?.mode),
-    );
-    if (!resolved.ok) return resolved;
+    const picks = await this.chooseFor(request);
+    if (!picks.ok) return picks;
+    // Nothing is written or launched in this loop, so trying the NEXT named model after a refusal about the runtime (no
+    // quota, a login that needs signing in, a model not offered) can never start two ferrets. A refusal that is about the
+    // caller, the project or the run is decided later and ends the start at once with its own sentence.
+    const skipped: string[] = [];
+    let chosenWhy: string | undefined;
+    let resolved: Result<RuntimeAccount | undefined, StartFailure> | undefined;
+    let asked: string | undefined;
+    for (const [index, pick] of picks.value.entries()) {
+      // One fresh value per try: it says whether Runtimes' own check ended THIS try, never an earlier one.
+      const ended = { value: false };
+      let unoffered = false;
+      request = pick.request;
+      const fallback = await this.defaultRuntimeFor(request);
+      if (!fallback.ok) return fallback;
+      asked = request.runtime ?? fallback.value;
+      const tried = await this.resolveRuntime(
+        asked,
+        {
+          harness: request.harness,
+          login: request.login,
+          ...(admission.released === undefined ? {} : { relaunch: true as const }),
+          ended,
+        },
+        undefined,
+        launchMode(request.options?.mode),
+      );
+      let refusal: StartFailure | undefined = tried.ok ? undefined : tried.error;
+      if (tried.ok) {
+        const unserved = await this.ports.modelRefusal?.(tried.value?.runtime ?? asked, request.options?.model);
+        if (unserved !== undefined) {
+          refusal = { code: 'unservable_model', reason: unserved };
+          unoffered = true;
+        }
+      }
+      if (refusal === undefined) {
+        resolved = tried;
+        chosenWhy = skipped.length === 0 ? pick.why : `${pick.why ?? ''} Skipped: ${skipped.join('; ')}.`.trim();
+        break;
+      }
+      if (picks.value.length === 1 || (ended.value && !unoffered)) return err(refusal);
+      skipped.push(`${request.options?.model ?? asked} on ${asked}: ${refusal.reason}`);
+      if (index === picks.value.length - 1)
+        return failed(
+          'refused',
+          `fy new --auto tried every model the routing prompt names and none could start, so nothing was started: ${skipped.join('; ')}. Run \`fy recommend\` to see every model with its start command, or name a runtime with --runtime <name>.`,
+        );
+    }
+    // Only reachable with no candidate at all (a chooser that answered nothing): the same plain refusal as no chooser.
+    if (resolved === undefined || !resolved.ok) return failed('refused', AUTO_NO_CHOOSER);
     const runtimeName = resolved.value?.runtime ?? asked;
-    const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
-    if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);
     const login = resolved.value?.login ?? request.login;
     const harnessKey = resolved.value?.harness ?? request.harness ?? defaultHarnessKey(this.ports.harnessKeys());
@@ -1328,6 +1389,11 @@ export class FerretsService
       return failed('harness_not_installed', `no harness ${harnessKey} is installed on this machine`);
     const unfit = relocatedRefusal(request, this.ports.harness(harnessKey), harnessKey, origin);
     if (unfit !== undefined) return unfit;
+    // The runner this ferret will be stamped with, chosen once here and used for the record below. A runner that says it cannot
+    // start a ferret now (no tmux on this computer) refuses BEFORE the decide and the first write: no record, no name kept.
+    const chosenRunner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
+    const cannotRun = await this.runnerCannot(this.ports.runnerFor?.(chosenRunner.runner));
+    if (cannotRun !== undefined) return failed('runner_unavailable', cannotRun);
     // Bind before admission; the launch verifies this identity again before the harness starts.
     const bound = await this.bindLaunchFolder(folder.value, origin, birthOf(origin));
     if (!bound.ok) return bound;
@@ -1371,7 +1437,10 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
-        const notice = decided.notice ?? admission.released?.notice;
+        const notice =
+          [chosenWhy, decided.notice ?? admission.released?.notice]
+            .filter((line): line is string => line !== undefined)
+            .join('\n') || undefined;
         request = decided.request;
         // A start that names a past conversation REQUIRES its transcript: staged before the first write, or refused here.
         const named = admission.conversationInPool === true ? undefined : request.harnessConversation;
@@ -1396,7 +1465,7 @@ export class FerretsService
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
           }
-          const runner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
+          const runner = chosenRunner;
           const at = this.ports.now();
           const record: FerretRecord = {
             format: 1,
@@ -1543,13 +1612,21 @@ export class FerretsService
       failure = { code: 'failed', reason: DETACHED_LAUNCH_FAILED };
     }
     if (failure === undefined) return;
+    // A runner that said it cannot run now gave a fixed sentence of its own: it is the explanation, so the person reads it.
+    const said =
+      failure.code === 'runner_unavailable' && failure.reason.length <= START_EXPLAINED_MAX
+        ? failure.reason
+        : undefined;
     let settled: boolean;
     try {
       settled = await this.serial.run(id, async () => {
         const current = this.registry.get(id);
         if (current === undefined || current.state !== 'starting') return current?.state === 'stopped';
         if (current.handle !== undefined) return false;
-        await this.settle(current, 'stopped', 'stopped', { kind: 'start_failed' });
+        await this.settle(current, 'stopped', 'stopped', {
+          kind: 'start_failed',
+          ...(said === undefined ? {} : { explained: said }),
+        });
         return true;
       });
     } catch {
@@ -1789,6 +1866,8 @@ export class FerretsService
         `Agent ${record.harness} is no longer available, so this ferret cannot restart.`,
       );
     if (this.ports.runner(ferret) === undefined) return failed('runner_unavailable', 'no runner plugin is on');
+    const cannotStart = await this.runnerCannot(this.ports.runner(ferret));
+    if (cannotStart !== undefined) return failed('runner_unavailable', cannotStart);
     return await this.loginUsable(record);
   }
 
@@ -1992,6 +2071,10 @@ export class FerretsService
             : undefined,
         );
         if (!decision.allow) return refusedBy(decision);
+        // The runner may say it cannot start a ferret now (no tmux). Asked BEFORE anything is staged, the cause or the record is
+        // written: a refused revive leaves the ferret as it was, however many times a Warden revival asks.
+        const cannotRevive = await this.runnerCannot(this.ports.runner(ferret));
+        if (cannotRevive !== undefined) return failed('runner_unavailable', cannotRevive);
         let prepared: PreparedLaunch | undefined;
         if (replacing) {
           const ready = await this.launchable(retargeted);
@@ -2107,7 +2190,7 @@ export class FerretsService
       await Promise.all(sources.map(source => source.lines(ferret).catch(() => [] as readonly SitrepLine[])))
     ).flat();
     const blockers = await this.ports.asks
-      .find({ in: `ferret:${ferret}`, state: ['open'], limit: SITREP_BLOCKERS_MAX })
+      .find({ in: `ferret:${ferret}`, state: ['open'], type: BLOCKER_KINDS, limit: SITREP_BLOCKERS_MAX })
       .then(page => page.rows.map(ask => ask.id as string))
       .catch(() => [] as string[]);
     return { ferret: summary, lines, blockers };
@@ -3402,6 +3485,23 @@ export class FerretsService
     return ok(home);
   }
 
+  /**
+   * Whether the runner says it cannot start a ferret now: its sentence, or `undefined` for "go on". A runner with no such method,
+   * one that rejects and one that takes longer than {@link RUNNER_UNAVAILABLE_DEADLINE_MS} are all "go on": this check must never
+   * stop a computer that works. Never cached here, so a program installed a minute later is seen by the next start.
+   */
+  private async runnerCannot(runner: Runner | undefined): Promise<string | undefined> {
+    const ask = runner?.unavailable;
+    if (runner === undefined || ask === undefined) return undefined;
+    // Never throws: a rejection is caught here, and the deadline answers `undefined` when it passes.
+    const said = await this.withinDeadline(
+      (async () => await ask.call(runner))().catch(() => undefined),
+      undefined,
+      RUNNER_UNAVAILABLE_DEADLINE_MS,
+    );
+    return typeof said === 'string' && said !== '' ? said : undefined;
+  }
+
   /** Waits `ms` on the kernel clock; resolves at once where no clock is bound (a unit fixture). */
   private pause(ms: number): Promise<void> {
     const after = this.ports.after;
@@ -3426,6 +3526,64 @@ export class FerretsService
     } finally {
       cancel();
     }
+  }
+  /**
+   * The sentence `fy new --auto` shows BEFORE it starts anything: read only, from the same reading the start chooses from.
+   * No provider, Packs off, late or throwing is one plain line and the start still goes on to refuse for itself.
+   */
+  async previewAuto(input: StartChooseInput): Promise<StartPreview> {
+    const unknown: StartPreview = { ready: true, sentence: AUTO_NO_PREVIEW, unknown: true };
+    const ask = this.ports.previewStart;
+    if (ask === undefined) return unknown;
+    return await this.withinDeadline(
+      ask(input).catch(() => unknown),
+      unknown,
+    );
+  }
+
+  /**
+   * A start that asked Ferretry to choose (`options.auto`, no runtime) takes the runtime, model and effort the chooser
+   * names, BY NAME and before anything else is read: from here on it is exactly the start the caller would have typed, so
+   * admission, limits, budgets, the model check and the queue all judge the chosen values like named ones, and a start that
+   * waits in the line keeps the choice. The caller's own model and effort are never overridden. Nothing chosen (no
+   * provider, Packs off, late, throwing, or an empty answer) refuses in one sentence and NEVER falls back to the default.
+   */
+  private async chooseFor(
+    request: StartRequest,
+  ): Promise<Result<readonly { request: StartRequest; why?: string }[], StartFailure>> {
+    if (request.options?.auto !== true) return ok([{ request }]);
+    if (request.runtime !== undefined || request.login !== undefined) return failed('refused', AUTO_NAMES_NOTHING);
+    const ask = this.ports.chooseStart;
+    if (ask === undefined) return failed('refused', AUTO_NO_CHOOSER);
+    const options = request.options;
+    const answer = await this.withinDeadline(
+      ask({
+        by: request.by,
+        ...(request.parent === undefined ? {} : { parent: request.parent }),
+        ...(options.model === undefined ? {} : { model: options.model }),
+        ...(request.harness === undefined ? {} : { harness: request.harness }),
+        ...(options.effort === undefined ? {} : { effort: options.effort }),
+      }).catch((): StartChoice => ({ ok: false, sentence: AUTO_NO_CHOOSER })),
+      { ok: false, sentence: AUTO_NO_CHOOSER } as StartChoice,
+    );
+    if (!answer.ok) return failed('refused', answer.sentence);
+    const { auto: _auto, ...rest } = options;
+    return ok(
+      [answer, ...(answer.alternatives ?? [])].map(pick => ({
+        request: {
+          ...request,
+          runtime: pick.runtime,
+          options: {
+            ...rest,
+            model: pick.model,
+            ...(options.effort === undefined && pick.effort === undefined
+              ? {}
+              : { effort: options.effort ?? pick.effort }),
+          },
+        },
+        why: pick.why,
+      })),
+    );
   }
 
   /** The default runtime when this start chose nothing (no runtime, login or harness), else none; a failed lookup refuses. */
@@ -3461,6 +3619,12 @@ export class FerretsService
       readonly login?: string | undefined;
       /** The name comes from a record, not from a person. */
       readonly relaunch?: true;
+      /**
+       * For a `--auto` start: set to `true` when the refusal is NOT Runtimes' own plain answer about the runtime (a thrown or
+       * late check, a harness or login the caller named, the auto-launch check, an unreadable account), so the start ends there
+       * and never goes on to the next named model.
+       */
+      readonly ended?: { value: boolean };
     },
     stored?: string,
     mode?: 'auto' | 'interactive',
@@ -3484,16 +3648,21 @@ export class FerretsService
       return ok(undefined);
     }
     if (this.ports.runtimeStart === undefined) return ok(undefined);
+    const unchecked: RuntimeStartResolution = {
+      ok: false,
+      sentence: `runtime ${runtime} could not be checked, so the ferret was not started`,
+    };
+    const late: RuntimeStartResolution = {
+      ok: false,
+      sentence: `could not check runtime ${runtime} in time; try again`,
+    };
     const answer = await this.withinDeadline(
-      this.ports.runtimeStart(runtime, asked.harness, mode).catch(
-        (): RuntimeStartResolution => ({
-          ok: false,
-          sentence: `runtime ${runtime} could not be checked, so the ferret was not started`,
-        }),
-      ),
-      { ok: false, sentence: `could not check runtime ${runtime} in time; try again` },
+      this.ports.runtimeStart(runtime, asked.harness, mode).catch(() => unchecked),
+      late,
     );
+    if ((answer === unchecked || answer === late) && asked.ended) asked.ended.value = true;
     if (!answer.ok) return failed('refused', answer.sentence);
+    if (asked.ended) asked.ended.value = true;
     // A record holds the stored name. Found by a name somebody GAVE, that runtime is another one that is only called the same now.
     if (asked.relaunch === true && answer.runtime !== undefined)
       return failed('refused', `there is no runtime ${runtime} on this machine any more; pick a runtime to continue`);

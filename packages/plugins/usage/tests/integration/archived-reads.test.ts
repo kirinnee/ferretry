@@ -21,6 +21,7 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ContextAnalysis } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
+import { hoursPass } from './support/days-pass.ts';
 
 // docs/session-archive.md: a READ of an archived ferret's transcript (Context, the chat, the commands filler) answers from the
 // record on disk and brings nothing back to the live list. Over the REAL Ferrets (archive path, lineage index), the real
@@ -146,7 +147,7 @@ const archivedFive = async (h: TestHost): Promise<FerretId[]> => {
   const ids: FerretId[] = [];
   for (let each = 0; each < 5; each += 1) ids.push(await endedFerret(h, `five${String(each)}`));
   for (const id of ids) HARNESS.bytes.set(id, bytesOf(requestLine(1, h.clock.nowMs())));
-  await h.clock.advance(73 * HOUR_MS);
+  await hoursPass(h, 73);
   await archiveOlderThan(h, 72);
   expect(await archivedCount(h)).toBe(5);
   expect(await liveIds(h)).toEqual([]);

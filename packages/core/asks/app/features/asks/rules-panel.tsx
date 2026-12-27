@@ -6,13 +6,16 @@
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
  * as the daemon wrote it. The lists are read again whenever the ferret’s asks change.
  *
+ * It is SHUT by default, as ONE line above the reply box ("3 rules you gave", the ferret’s own notes counted apart): a tap opens the lists. What the owner
+ * must not miss stays in sight without a tap: a damaged rules file, rules this app cannot read, a refusal, and a row being changed.
+ *
  * It draws NOTHING while there are no rules, while the daemon has no such route, and while the read is on its way: the chat is
  * the chat, with no empty box. A damaged rules file is the one thing drawn without a rule: `damagedText`, what is wrong and what to do.
  *
  * A rule's words are DATA: they are drawn as text on one line in quotes, never as markup, never as a heading or a second rule,
  * and a quote mark inside them is drawn as a single quote so that it cannot look like the end of the quote.
  */
-import { Button, Textarea } from '@ferretry/app/ui';
+import { Button, ContextMenu, Textarea } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
@@ -107,9 +110,17 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const [now, setNow] = useState<RulesNow | undefined>(undefined);
   /** The one row being changed or asked about; the others stay as they are. */
   const [row, setRow] = useState<Row | undefined>(undefined);
+  // The rule whose "…" is open on a phone, and where: the app's own menu (it places itself in the room there is, closes on Escape and on a press beside it).
+  const [menu, setMenu] = useState<
+    { readonly id: string; readonly x: number; readonly y: number; readonly end: number } | undefined
+  >(undefined);
+  const trigger = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   /** The daemon's sentence for the last refusal, shown with the row it concerns. */
   const [refusal, setRefusal] = useState<{ readonly id: string; readonly text: string } | undefined>(undefined);
+  /** Shut by default: the lists open with a tap, and stay open while a change is being made or refused. */
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   const ownersId = useId();
   const notesId = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -146,7 +157,12 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         ? mine?.querySelector<HTMLElement>('textarea')
         : want.to === 'keep'
           ? mine?.querySelector<HTMLElement>('[data-keep]')
-          : mine?.querySelector<HTMLElement>('button');
+          : // Back on the row: the Change beside the words, or on a phone (where the acts stand behind the "…") the "…" itself.
+            mine?.querySelector<HTMLElement>(
+              window.matchMedia?.('(min-width: 640px)').matches === false
+                ? '[data-rule-more]'
+                : '[data-rule-acts] > div button',
+            );
     (target ?? box.current)?.focus();
   });
 
@@ -173,6 +189,18 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const owners = now.rules.filter(isOwners);
   const notes = now.rules.filter(rule => !isOwners(rule));
 
+  const change = (rule: RuleRow): void => {
+    setRefusal(undefined);
+    setMenu(undefined);
+    setRow({ id: rule.id, mode: 'edit', text: rule.words });
+  };
+  const remove = (rule: RuleRow): void => {
+    setRefusal(undefined);
+    setMenu(undefined);
+    setRow({ id: rule.id, mode: 'confirm' });
+  };
+  const menuRule = menu === undefined ? undefined : now.rules.find(each => each.id === menu.id);
+
   const item = (rule: RuleRow) => {
     const editing = row?.id === rule.id && row.mode === 'edit';
     const asking = row?.id === rule.id && row.mode === 'confirm';
@@ -182,7 +210,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         data-rule={rule.id}
         key={rule.id}
       >
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-row items-start justify-between gap-2 sm:gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             {editing ? null : (
               <p className="m-0 min-w-0 break-words leading-base">
@@ -195,31 +223,55 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
             </p>
           </div>
           {editing || asking ? null : (
-            <div className="-ml-3 flex shrink-0 gap-1 sm:ml-0 sm:-mr-3">
-              <Button
-                className="min-h-[44px] min-w-[44px] px-3"
-                disabled={busy}
-                onClick={() => {
-                  setRefusal(undefined);
-                  setRow({ id: rule.id, mode: 'edit', text: rule.words });
-                }}
-                type="button"
-                variant="ghost"
-              >
-                Change
-              </Button>
-              <Button
-                className="min-h-[44px] min-w-[44px] px-3"
-                disabled={busy}
-                onClick={() => {
-                  setRefusal(undefined);
-                  setRow({ id: rule.id, mode: 'confirm' });
-                }}
-                type="button"
-                variant="ghost"
-              >
-                Remove
-              </Button>
+            // On a phone the two acts stand behind ONE "…" (a 44 px finger) so the words keep the width: the app's menu names the rule in each entry. From the small width up they stand beside the rule as before.
+            <div className="-mr-3 flex shrink-0 items-start" data-rule-acts="">
+              <span className="sm:hidden">
+                <Button
+                  aria-expanded={menu?.id === rule.id}
+                  aria-haspopup="menu"
+                  aria-label={`Change or remove ${rule.id}`}
+                  className="min-h-[44px] min-w-[44px] px-0"
+                  data-rule-more=""
+                  disabled={busy}
+                  onClick={event => {
+                    const box = event.currentTarget.getBoundingClientRect();
+                    trigger.current = event.currentTarget;
+                    setMenu(
+                      menu?.id === rule.id
+                        ? undefined
+                        : { id: rule.id, x: box.left, y: box.bottom + 4, end: box.right },
+                    );
+                  }}
+                  type="button"
+                  variant="ghost"
+                >
+                  <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 18 18" width="18">
+                    <circle cx="3" cy="9" r="1.6" />
+                    <circle cx="9" cy="9" r="1.6" />
+                    <circle cx="15" cy="9" r="1.6" />
+                  </svg>
+                </Button>
+              </span>
+              <div className="hidden sm:flex">
+                <Button
+                  className="min-h-[44px] min-w-[44px] px-3"
+                  disabled={busy}
+                  onClick={() => change(rule)}
+                  type="button"
+                  variant="ghost"
+                >
+                  Change
+                </Button>
+                <Button
+                  className="min-h-[44px] min-w-[44px] px-3"
+                  disabled={busy}
+                  onClick={() => remove(rule)}
+                  type="button"
+                  variant="ghost"
+                >
+                  Remove
+                </Button>
+              </div>
             </div>
           )}
         </div>
@@ -314,8 +366,23 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
     );
   };
 
+  const held = row !== undefined || refusal !== undefined;
+  const expanded = open || held;
+  const count = (n: number, one: string, many: string): string => `${String(n)} ${n === 1 ? one : many}`;
+  const summary = [
+    owners.length === 0 ? undefined : count(owners.length, 'rule you gave', 'rules you gave'),
+    notes.length === 0 ? undefined : count(notes.length, 'note from the ferret', 'notes from the ferret'),
+  ]
+    .filter(part => part !== undefined)
+    .join(' · ');
+
   return (
-    <div className="flex min-w-0 flex-col gap-6 p-4 outline-none" data-ferret-rules={ferret} ref={box} tabIndex={-1}>
+    <div
+      className="flex min-w-0 flex-col gap-2 px-4 py-1 outline-none"
+      data-ferret-rules={ferret}
+      ref={box}
+      tabIndex={-1}
+    >
       {now.damaged === undefined ? null : (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-err" data-rules-damaged="" role="alert">
           {damagedText(ferret)}
@@ -326,25 +393,73 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
           {String(now.unreadable)} rules this app cannot read
         </p>
       )}
-      {owners.length === 0 ? null : (
-        <section aria-labelledby={ownersId} className="flex min-w-0 flex-col gap-4" data-rules-owners="">
-          <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={ownersId}>
-            Rules you gave
-          </h2>
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{owners.map(item)}</ul>
-        </section>
+      {now.rules.length === 0 ? null : (
+        <button
+          aria-controls={listId}
+          aria-expanded={expanded}
+          className="flex min-h-[44px] w-full min-w-0 items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-cell font-medium text-fg"
+          data-rules-toggle=""
+          disabled={held}
+          onClick={() => setOpen(was => !was)}
+          type="button"
+        >
+          <span className="min-w-0 break-words">{summary}</span>
+          <svg
+            aria-hidden="true"
+            className="shrink-0"
+            fill="none"
+            height="16"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="2"
+            style={{ transform: expanded ? 'rotate(180deg)' : undefined }}
+            viewBox="0 0 24 24"
+            width="16"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
       )}
-      {notes.length === 0 ? null : (
-        <section aria-labelledby={notesId} className="flex min-w-0 flex-col gap-4" data-rules-notes="">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={notesId}>
-              The ferret’s own notes
-            </h2>
-            <p className="m-0 text-cell leading-base text-muted">Not confirmed by you. They allow nothing.</p>
-          </div>
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{notes.map(item)}</ul>
-        </section>
+      {!expanded ? null : (
+        <div className="flex min-w-0 flex-col gap-6 pb-4 pt-2" id={listId}>
+          {owners.length === 0 ? null : (
+            <section aria-labelledby={ownersId} className="flex min-w-0 flex-col gap-4" data-rules-owners="">
+              <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={ownersId}>
+                Rules you gave
+              </h2>
+              <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{owners.map(item)}</ul>
+            </section>
+          )}
+          {notes.length === 0 ? null : (
+            <section aria-labelledby={notesId} className="flex min-w-0 flex-col gap-4" data-rules-notes="">
+              <div className="flex min-w-0 flex-col gap-1">
+                <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={notesId}>
+                  The ferret’s own notes
+                </h2>
+                <p className="m-0 text-cell leading-base text-muted">Not confirmed by you. They allow nothing.</p>
+              </div>
+              <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{notes.map(item)}</ul>
+            </section>
+          )}
+        </div>
       )}
+      <ContextMenu
+        anchor={menu === undefined ? { x: 0, y: 0 } : { x: menu.x, y: menu.y, end: menu.end }}
+        ariaLabel="What to do with this rule"
+        items={
+          menuRule === undefined
+            ? []
+            : [
+                { key: 'change', label: `Change ${menuRule.id}`, onSelect: () => change(menuRule) },
+                { key: 'remove', label: `Remove ${menuRule.id}`, onSelect: () => remove(menuRule) },
+              ]
+        }
+        onClose={() => setMenu(undefined)}
+        open={menu !== undefined && menuRule !== undefined}
+        touch
+        triggerRef={trigger}
+      />
     </div>
   );
 }

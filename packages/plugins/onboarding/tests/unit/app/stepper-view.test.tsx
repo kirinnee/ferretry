@@ -1,22 +1,92 @@
 import { describe, expect, it } from 'bun:test';
 import { act } from 'react';
 import { StepperView } from '../../../app/features/stepper/stepper-view.tsx';
-import { deriveSteps, type StepperFacts } from '../../../app/features/stepper/stepper-model.ts';
+import { deriveSteps, lineSteps, type StepperFacts } from '../../../app/features/stepper/stepper-model.ts';
 import { StepperHarness } from './stepper-harness.tsx';
 import { mount, must } from '../support/dom.ts';
 
 const ALL: StepperFacts = { passkey: true, name: true, setup: true, project: true };
 
 describe('the stepper view', () => {
-  it('the card keeps the breathing dots the owner asked for and draws no glow (the glow read as a grey smudge behind the title)', async () => {
-    for (const facts of [{ ...ALL, setup: false, project: false }, ALL]) {
-      const view = await mount(<StepperView onDismiss={() => undefined} steps={deriveSteps(facts)} />);
-      const living = view.container.querySelector('[data-living-background]');
-      expect(living, 'the card has the living background').not.toBeNull();
-      expect(living?.querySelector('.fy-lb-grid'), 'with the dots').not.toBeNull();
-      expect(living?.querySelector('.fy-lb-glow'), 'and no glow').toBeNull();
-      await view.unmount();
-    }
+  it('the card keeps the breathing dots the owner asked for and draws no glow (the glow read as a grey smudge behind the title); the line draws none', async () => {
+    const card = await mount(
+      <StepperView onDismiss={() => undefined} steps={deriveSteps({ ...ALL, setup: false, project: false })} />,
+    );
+    const living = card.container.querySelector('[data-living-background]');
+    expect(living, 'the card has the living background').not.toBeNull();
+    expect(living?.querySelector('.fy-lb-grid'), 'with the dots').not.toBeNull();
+    expect(living?.querySelector('.fy-lb-glow'), 'and no glow').toBeNull();
+    await card.unmount();
+    const line = await mount(<StepperView onDismiss={() => undefined} steps={deriveSteps(ALL)} />);
+    expect(line.container.querySelector('[data-living-background]')).toBeNull();
+    await line.unmount();
+  });
+
+  it('holds the page as ONE card only while Setup is open: a title, the steps, one sentence under the step to do, one filled button, Skip for now quiet under it', async () => {
+    const skipped: string[] = [];
+    const view = await mount(
+      <StepperView
+        action={{ label: 'Continue setup', run: () => undefined }}
+        onDismiss={() => undefined}
+        onSkip={() => skipped.push('x')}
+        steps={deriveSteps({ ...ALL, name: false, setup: false, project: false })}
+      />,
+    );
+    const root = view.container;
+    expect(root.querySelector('[data-form="card"]')).not.toBeNull();
+    expect(root.querySelector('h2')?.textContent).toBe('Get this computer ready');
+    expect([...root.querySelectorAll('[data-first-run-stepper-sentence]')].map(node => node.textContent)).toEqual([
+      'What this computer is called on your devices.',
+    ]);
+    expect(root.querySelectorAll('button[data-variant="primary"]')).toHaveLength(1);
+    expect(root.querySelector('button[data-variant="primary"]')?.className).toContain('w-full');
+    const skip = must(root.querySelector<HTMLElement>('[data-first-run-stepper-skip]'), 'Skip for now');
+    expect(skip.textContent).toBe('Skip for now');
+    expect(skip.getAttribute('data-variant')).toBe('quiet');
+    skip.click();
+    expect(skipped).toEqual(['x']);
+    await view.unmount();
+  });
+
+  it('is ONE line over Home once Setup is done: "Last step: add a project, …", the step’s button plain (not filled), and an x that skips', async () => {
+    const ran: string[] = [];
+    const skipped: string[] = [];
+    const view = await mount(
+      <StepperView
+        action={{ label: 'Name this machine', run: () => ran.push('go') }}
+        onDismiss={() => undefined}
+        onSkip={() => skipped.push('x')}
+        steps={lineSteps(deriveSteps({ ...ALL, passkey: false, name: false }))}
+      />,
+    );
+    const root = view.container;
+    expect(root.querySelector('[data-form="line"]')).not.toBeNull();
+    expect(root.querySelector('h2')).toBeNull();
+    expect(root.querySelector('p')?.textContent).toBe(
+      'Last step: name this computer, so you can tell it apart on your devices',
+    );
+    expect(root.querySelector('section')?.className).toContain('flex-nowrap');
+    expect(root.querySelector('p')?.className).toContain('truncate');
+    expect(root.textContent).not.toContain('passkey');
+    expect(root.querySelectorAll('button[data-variant="primary"]')).toHaveLength(0);
+    must(root.querySelector<HTMLElement>('[data-first-run-stepper-action="name"]'), 'the button').click();
+    must(root.querySelector<HTMLElement>('[data-first-run-stepper-skip]'), 'the x').click();
+    expect(ran).toEqual(['go']);
+    expect(skipped).toEqual(['x']);
+    await view.unmount();
+  });
+
+  it('counts the steps left in the line, and a locked step keeps its Unlock', async () => {
+    const view = await mount(
+      <StepperView
+        action={{ label: 'Unlock', run: () => undefined }}
+        onDismiss={() => undefined}
+        steps={lineSteps(deriveSteps({ ...ALL, name: false, project: false }))}
+      />,
+    );
+    expect(view.container.querySelector('p')?.textContent).toContain('2 steps left: name this computer');
+    expect(view.container.querySelector('[data-first-run-stepper-action="name"]')?.textContent).toBe('Unlock');
+    await view.unmount();
   });
 
   it('draws done / current / next with exactly one highlight and one button', async () => {
@@ -32,6 +102,7 @@ describe('the stepper view', () => {
       item => `${item.getAttribute('data-step')}:${item.getAttribute('data-state')}`,
     );
     expect(items).toEqual(['pair:done', 'passkey:done', 'name:done', 'setup:current', 'project:next']);
+    expect(view.container.textContent).toContain('Paired');
     expect(view.container.querySelectorAll('[aria-current="step"]')).toHaveLength(1);
     const buttons = view.container.querySelectorAll('button');
     expect(buttons).toHaveLength(1);
@@ -44,7 +115,7 @@ describe('the stepper view', () => {
     await view.unmount();
   });
 
-  it('the Project step offers Create a project (the one highlight), Continue a conversation beside it, and the projectless words', async () => {
+  it('the Project step, on the line, offers Create a project, Continue a conversation as a quiet button beside it, and the projectless words as the tooltip', async () => {
     const ran: string[] = [];
     const view = await mount(
       <StepperView
@@ -58,7 +129,7 @@ describe('the stepper view', () => {
         steps={deriveSteps({ ...ALL, project: false })}
       />,
     );
-    expect(view.container.querySelector('[data-state="current"]')?.getAttribute('data-step')).toBe('project');
+    expect(view.container.querySelector('[data-form="line"]')).not.toBeNull();
     const primary = must(
       view.container.querySelector<HTMLElement>('[data-first-run-stepper-action="project"]'),
       'primary',
@@ -69,10 +140,11 @@ describe('the stepper view', () => {
     );
     expect(primary.textContent).toBe('Create a project');
     expect(other.textContent).toBe('Continue a conversation');
-    expect(view.container.querySelectorAll('button[data-variant="primary"]')).toHaveLength(1);
-    expect(view.container.querySelector('[data-first-run-stepper-note]')?.textContent).toContain(
-      'works in a folder you name',
-    );
+    expect(view.container.querySelectorAll('button[data-variant="primary"]')).toHaveLength(0);
+    expect(view.container.querySelector('p')?.getAttribute('title')).toContain('works in a folder you name');
+    // A phone has no tooltip: the second way is described by the same words.
+    const describedBy = other.getAttribute('aria-describedby') ?? '';
+    expect(view.container.querySelector(`[id="${describedBy}"]`)?.textContent).toContain('works in a folder you name');
     primary.click();
     other.click();
     expect(ran).toEqual(['create', 'resume']);
@@ -87,7 +159,8 @@ describe('the stepper view', () => {
         steps={deriveSteps(ALL)}
       />,
     );
-    expect(view.container.querySelector('[data-first-run-stepper-note]')).toBeNull();
+    expect(view.container.querySelector('p[title]')).toBeNull();
+    expect(view.container.textContent).toContain('This computer is set up');
     await view.unmount();
   });
 
@@ -291,5 +364,33 @@ describe('the stepper through a lock and a slow read', () => {
     await reloaded.settle();
     expect(after.container.querySelector('[data-state="current"]')?.getAttribute('data-step')).toBe('passkey');
     await after.unmount();
+  });
+
+  it('on a phone the line is short: "Last step: a project", the button "Create", and no second way', async () => {
+    const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      const view = await mount(
+        <StepperView
+          action={{
+            label: 'Create a project',
+            run: () => undefined,
+            alternative: { label: 'Continue a conversation', run: () => undefined },
+            note: 'Without a project, a ferret works in a folder you name.',
+          }}
+          onDismiss={() => undefined}
+          onSkip={() => undefined}
+          steps={lineSteps(deriveSteps({ ...ALL, passkey: false, project: false }))}
+        />,
+      );
+      const root = view.container;
+      expect(root.querySelector('p')?.textContent).toBe('Last step: a project');
+      expect(root.querySelector('[data-first-run-stepper-action="project"]')?.textContent).toBe('Create');
+      expect(root.querySelector('[data-first-run-stepper-alternative]')).toBeNull();
+      expect(root.querySelector('[data-first-run-stepper-skip]')?.className).toContain('min-h-[44px]');
+      await view.unmount();
+    } finally {
+      if (width !== undefined) Object.defineProperty(window, 'innerWidth', width);
+    }
   });
 });

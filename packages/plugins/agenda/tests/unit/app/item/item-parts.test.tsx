@@ -9,8 +9,14 @@ import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { ReactNode } from 'react';
-import { AgendaRoundWords } from '../../../../app/features/agenda/agenda-round.tsx';
-import { ItemParts, type ItemPartsProps } from '../../../../app/features/agenda/item/item-parts.tsx';
+import { AgendaRoundRest, roundWords } from '../../../../app/features/agenda/agenda-round.tsx';
+import {
+  ItemAsk,
+  type ItemAskProps,
+  ItemParts,
+  type ItemPartsProps,
+} from '../../../../app/features/agenda/item/item-parts.tsx';
+import { saidOnce } from '../../../../app/lib/ask-view.ts';
 import { isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
@@ -114,12 +120,24 @@ interface Spy {
   /** Holds each tick until released (null: answered at once). */
   hold: Promise<void> | null;
 }
+type BothProps = ItemAskProps & ItemPartsProps;
+/** The two places of the page's column: what he acts in, and under it what he looks up. */
+const Both = (props: BothProps) => (
+  <>
+    <ItemAsk {...props} />
+    <ItemParts {...props} />
+  </>
+);
+/** The round's parts to look up, as the page draws them for an item titled "The garden". */
+const Rest = ({ round }: { readonly round: AgendaRound }) => (
+  <AgendaRoundRest daemon="d" id="A9" round={round} words={saidOnce('The garden', roundWords(round, undefined))} />
+);
 const draw = async (
   read: AgendaRound,
-  over: Partial<ItemPartsProps> = {},
+  over: Partial<BothProps> = {},
 ): Promise<{ root: HTMLElement; spy: Spy; reread: (next: AgendaRound) => Promise<void> }> => {
   const spy: Spy = { ticks: [], answers: [], fail: null, stale: false, stales: 0, refuseFrom: null, hold: null };
-  const props: ItemPartsProps = {
+  const props: BothProps = {
     read,
     daemon: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     owner: {},
@@ -140,10 +158,10 @@ const draw = async (
     renderTopicTab: id => <p data-topic-tab={id}>topic page {id}</p>,
     ...over,
   };
-  mounted = await mountShell(<ItemParts {...props} />);
+  mounted = await mountShell(<Both {...props} />);
   /** A NEW read of the round (a new object, whatever it holds): what the machine says now. */
   const reread = async (next: AgendaRound): Promise<void> => {
-    await rerender(<ItemParts {...props} read={next} />);
+    await rerender(<Both {...props} read={next} />);
   };
   return { root: mounted.container, spy, reread };
 };
@@ -198,7 +216,7 @@ describe('a to-do', () => {
     const { root } = await draw(todoRound({ ticks: { round: 1, done: { rest: '2026-01-01T00:00:00Z' } } }));
     expect(box(root, 'rest').checked).toBe(true);
     await rerender(
-      <ItemParts
+      <Both
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
         onAnswer={() => {}}
@@ -275,10 +293,27 @@ describe('parts left out', () => {
     expect(root.querySelector('[role="tablist"]')).toBeNull();
   });
 
+  it('with nothing to look up but its tabs there is no empty "Now": the first tab is open, and one alone is named by a heading', async () => {
+    const own = [
+      { id: 'notes', title: 'Notes', body: 'Fern notes.' },
+      { id: 'more', title: 'Costs', body: 'Ten a week.' },
+    ];
+    const { root } = await draw(todoRound({ tabs: own }), { onlyTabs: true });
+    expect([...root.querySelectorAll('[role="tab"]')].map(each => each.textContent)).toEqual(['Notes', 'Costs']);
+    expect(root.textContent).toContain('Fern notes.');
+    await mounted?.unmount();
+    const one = await draw(todoRound({ tabs: own.slice(0, 1) }), { onlyTabs: true });
+    expect(one.root.querySelector('[role="tab"]')).toBeNull();
+    expect(text(one.root, '[data-item-looked-up] h2')).toBe('Notes');
+    await mounted?.unmount();
+    const none = await draw(todoRound(), { onlyTabs: true });
+    expect(none.root.querySelector('[data-item-looked-up]')).toBeNull();
+  });
+
   it('the round words draw no about and no where for an item that leaves them out, and no background (the plain copy of need and tabs)', async () => {
     const read = roundOf(todoPage({ leftOut: ['about', 'where'] }), { type: 'got-it' });
     (read.agenda as { context: string }).context = '## Notes\n\nA copy of the tabs.';
-    mounted = await mountShell(<AgendaRoundWords daemon="d" id="A9" round={read} />);
+    mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
     expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
     expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
@@ -287,16 +322,69 @@ describe('parts left out', () => {
     expect(root.textContent).not.toContain('Two chores are left.');
   });
 
-  it('the round words of an agenda with NO page are drawn exactly as before: about, background and where', async () => {
+  it('the round words of an agenda with NO page are where and then background; the about part is not among them', async () => {
     const read = roundOf({}, { type: 'got-it' });
     (read as { page?: unknown }).page = undefined;
     (read.agenda as { context: string }).context = 'Some background.';
-    mounted = await mountShell(<AgendaRoundWords daemon="d" id="A9" round={read} />);
+    mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
-    expect(root.querySelector('[data-ask-part="about"]')).not.toBeNull();
-    expect(root.querySelector('[data-ask-part="background"]')).not.toBeNull();
-    expect(root.querySelector('[data-ask-part="where"]')).not.toBeNull();
-    expect(root.textContent).toContain('The garden needs a few chores.');
+    expect([...root.querySelectorAll('[data-ask-part]')].map(each => each.getAttribute('data-ask-part'))).toEqual([
+      'where',
+      'background',
+    ]);
+    expect(roundWords(read, undefined).about).toBe('The garden needs a few chores.');
+  });
+});
+
+describe('the segments an item with a page draws', () => {
+  const withPage = (page: Record<string, unknown>) => {
+    const read = roundOf(page, { type: 'got-it' });
+    (read.agenda as { whereWeAre: string }).whereWeAre = 'Two chores are left.';
+    return read;
+  };
+  it('draws Context, then Where we are, from the new optional parts; one that is not written is not drawn', async () => {
+    mounted = await mountShell(
+      <Rest round={withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.' })} />,
+    );
+    const order = [...mounted.container.querySelectorAll('[data-seg]')].map(each => each.getAttribute('data-seg'));
+    expect(order).toEqual(['around', 'where']);
+    expect(mounted.container.querySelector('[data-ask-part="around"]')?.textContent).toContain(
+      'The shed is next door.',
+    );
+  });
+
+  it('draws Context once for a page with around, never the item\u2019s own context beside it, and no Context part for a page without around', async () => {
+    const both = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (both.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={both} />);
+    const names = [...mounted.container.querySelectorAll('.fy-ask-part__label')].map(each => each.textContent);
+    expect(names.filter(each => each === 'Context')).toHaveLength(1);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+    await mounted.unmount();
+    const none = withPage({ type: 'got-it', leftOut: [], tabs: [] });
+    (none.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={none} />);
+    expect(mounted.container.querySelector('[data-seg="around"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+  });
+
+  it('draws the around words PLAIN, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+    const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (asked as { request?: unknown }).request = { yes: ['go'] };
+    mounted = await mountShell(<Rest round={asked} />);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.querySelector('[data-seg]')).toBeNull();
+  });
+
+  it('reads basis, around and idea from the page, and none of them from an item without them', () => {
+    const words = roundWords(
+      withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
+      undefined,
+    );
+    expect([words.basis, words.around, words.idea]).toEqual(['A note.', 'Beside.', true]);
+    const old = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [] }), undefined);
+    expect([old.basis, old.around, old.idea]).toEqual([undefined, undefined, undefined]);
   });
 });
 
@@ -311,7 +399,7 @@ describe('the card of a task\u2019s result', () => {
   };
 
   it('puts what the ferret said OPEN under its name, so a warning is read before the press', async () => {
-    mounted = await mountShell(<AgendaRoundWords daemon="d" id="A9" round={resultRound(['F1'])} />);
+    mounted = await mountShell(<Rest round={resultRound(['F1'])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
     expect(part?.getAttribute('aria-label')).toBe('What Nova says');
     expect(part?.textContent).toContain('cannot come back');
@@ -320,7 +408,7 @@ describe('the card of a task\u2019s result', () => {
   });
 
   it('keeps the long background of any other item shut under its own name', async () => {
-    mounted = await mountShell(<AgendaRoundWords daemon="d" id="A9" round={resultRound([])} />);
+    mounted = await mountShell(<Rest round={resultRound([])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
     expect(part?.getAttribute('aria-label')).toBe('Background');
     expect(part?.querySelector('[aria-expanded="false"]')).not.toBeNull();
@@ -381,7 +469,8 @@ describe('tabs', () => {
     expect(root.querySelector('[data-step]')).not.toBeNull();
     await click(root, '[data-item-tab="notes"]');
     expect(root.textContent).toContain('Fern notes live here.');
-    expect(root.querySelector('[data-step]')).toBeNull();
+    // The tabs are what he looks up: what he acts in stays over them, whichever is open.
+    expect(root.querySelector('[data-step]')).not.toBeNull();
   });
 
   it('draws a from-topic tab through the topic page body it is handed, titled by the topic', async () => {
@@ -389,6 +478,12 @@ describe('tabs', () => {
     expect(root.querySelector('[data-item-tab="plants"]')?.textContent).toBe('The garden');
     await click(root, '[data-item-tab="plants"]');
     expect(root.querySelector('[data-topic-tab="garden"]')).not.toBeNull();
+  });
+
+  it('marks the tab of a topic’s page with the topic’s mark, and no other tab', async () => {
+    const { root } = await draw(withTabs(TABS));
+    const marked = [...root.querySelectorAll('[role="tab"]')].filter(tab => tab.querySelector('[data-topic-mark]'));
+    expect(marked.map(tab => tab.getAttribute('data-item-tab'))).toEqual(['plants']);
   });
 
   it('gives each topic tab its own key: a pick made inside one page is not carried to the next', async () => {
@@ -439,6 +534,7 @@ describe('tabs', () => {
         version: () => 0,
         titleOf: (plugin: string) => plugin,
         blockedLine: () => undefined,
+        pluginOff: () => false,
         waiting: () => false,
         connection: () => ({ kind: 'connected' }),
         reach: () => ({}),
@@ -459,7 +555,7 @@ describe('tabs', () => {
     mounted = await mount(
       <ShellContext.Provider value={shell}>
         <RouterProvider>
-          <ItemParts
+          <Both
             daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             disabled={false}
             onAnswer={() => {}}
@@ -557,8 +653,8 @@ describe('tabs, more', () => {
     expect([...root.querySelectorAll('[aria-selected="true"]')]).toHaveLength(1);
     await click(root, '[data-item-tab="now"]');
     expect(root.textContent).toContain('Words of the ferret tab.');
-    expect(root.querySelector('[data-step]')).toBeNull();
     await click(root, '[data-item-tab=":now"]');
+    expect(root.textContent).not.toContain('Words of the ferret tab.');
     expect(root.querySelector('[data-step]')).not.toBeNull();
   });
 
@@ -661,7 +757,7 @@ describe('a long form, more', () => {
     const second = yesno();
     (second.agenda as unknown as { rounds: unknown[] }).rounds = [{}, {}];
     await rerender(
-      <ItemParts
+      <Both
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
         onAnswer={() => {}}
@@ -690,7 +786,7 @@ describe('a long form, more', () => {
     const { root } = await draw(yesno({ body: 'Delete them?' }), { owner });
     await pickYes(root);
     await rerender(
-      <ItemParts
+      <Both
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
         onAnswer={() => {}}
@@ -829,7 +925,7 @@ describe('a rewrite that changes words and adds a question (read 2, block 2)', (
     await spin();
     expect(text(root, '[data-item-count]')).toBe('1 of 2 answered');
     await rerender(
-      <ItemParts
+      <Both
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
         onAnswer={(_round, reply) => void spy.answers.push(reply)}
@@ -886,7 +982,7 @@ describe('a rewrite that changes words and adds a question (read 2, block 2)', (
     await interact(() => yes?.click());
     await spin();
     await rerender(
-      <ItemParts
+      <Both
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
         onAnswer={() => {}}
@@ -979,7 +1075,7 @@ describe('a changed label alone is named (read 4, point 1)', () => {
     await spin();
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
     await rerender(
-      <ItemParts
+      <Both
         daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         disabled={false}
         onAnswer={() => {}}
@@ -1015,7 +1111,7 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     );
   const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const parts = (read: AgendaRound, owner: object) => (
-    <ItemParts
+    <Both
       daemon={DAEMON}
       disabled={false}
       onAnswer={() => {}}
@@ -1034,29 +1130,31 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     await spin();
   };
   const WORDS = 'The first week was long, and the third day was the best one.';
+  /** A reworded question keeps his words in its own field (Kirin, 2026-12-26: "why do we need to quote that?"), and says they are from before. */
+  const inField = (root: ParentNode) => ({
+    words: root.querySelector<HTMLTextAreaElement>('[data-section="story"] textarea')?.value,
+    marked: root.querySelector('[data-section="story"] [data-from-before]') !== null,
+    quoted: root.querySelector('[data-item-wrote]') !== null,
+  });
+  const STAYS = { words: WORDS, marked: true, quoted: false };
 
-  it('a changed BODY: the text is shown under its question, not counted, with Copy', async () => {
+  it('a changed BODY: the text stays in its field, marked, counted, and nothing says it is gone', async () => {
     const owner = {};
     const { root } = await draw(story('How was the first week?', 'Tell it.'), { owner });
     await write(root, WORDS);
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
     await rerender(parts(story('How was the first week?', 'Tell it in a few lines.'), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
-    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
-    expect(root.querySelector('[data-item-wrote] button')?.textContent).toBe('Copy');
-    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
-    // His words stand below, so the sentence says they are kept (and not that they are gone).
-    expect(text(root, '[data-item-questions-changed]')).toContain('What you wrote is kept below');
-    expect(text(root, '[data-item-questions-changed]')).not.toContain('gone');
+    expect(inField(root)).toEqual(STAYS);
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    expect(root.querySelector('[data-item-questions-changed]')).toBeNull();
   });
 
-  it('a changed TITLE (a typo fixed): the text is kept, and the question is named', async () => {
+  it('a changed TITLE (a typo fixed): the text stays in its field, marked', async () => {
     const owner = {};
     const { root } = await draw(story('How was the first wek?', 'Tell it.'), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it.'), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
-    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
+    expect(inField(root)).toEqual(STAYS);
   });
 
   it('after another tab and back, the text is still there', async () => {
@@ -1065,11 +1163,10 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     const { root } = await draw(story('How was the first week?', 'Tell it.', tabs), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it again.', tabs), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(root)).toEqual(STAYS);
     await click(root, '[data-item-tab="notes"]');
-    expect(root.querySelector('[data-item-wrote]')).toBeNull();
     await click(root, '[data-item-tab=":now"]');
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(root)).toEqual(STAYS);
   });
 
   it('a question taken out: the text is shown at the end with the old title', async () => {
@@ -1089,7 +1186,7 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     flushKept();
     await mounted?.unmount();
     const again = await draw(story('How was the first week?', 'Tell it differently.'), { owner: {} });
-    expect(text(again.root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(again.root)).toEqual(STAYS);
   });
 });
 
@@ -1156,7 +1253,7 @@ describe('an answer being applied keeps the draft (read 5)', () => {
   };
   const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const parts = (read: AgendaRound, owner: object) => (
-    <ItemParts
+    <Both
       daemon={DAEMON}
       disabled={false}
       onAnswer={() => {}}

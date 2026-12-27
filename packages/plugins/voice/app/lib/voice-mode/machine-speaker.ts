@@ -19,7 +19,9 @@
  * WHAT IT TELLS THE CONTROLLER
  *
  *   - `unavailable` BEFORE any sound was heard, only when the machine's voice is gone (no reply voice, or a line failed with
- *     `reply_voice_absent` / `reply_voice_slow`): the controller then reads the same words in the device's own voice.
+ *     `reply_voice_absent` / `reply_voice_slow`) AND the call decided for the phone's voice (`deviceMayRead`): the controller then reads
+ *     the same words in the device's own voice. In a call that kept the machine's voice (one voice, always) it is `failed` instead: the
+ *     words stay in the chat, nothing is spoken, and the next reading tries the machine's voice again.
  *   - `failed` when the voice goes after sound was heard, or when every line was refused for another reason (`reply_voice_failed`)
  *     and nothing was heard: never read again by another voice. One line failing that way is only skipped; the rest still play.
  *   - `segment` when a caption's first sound arrives, `end` once all of it has arrived AND been played, `stopped` after
@@ -60,6 +62,12 @@ export interface MachineSpeakerDeps {
   readonly onWaiting?: (waiting: boolean) => void;
   /** Runs `fn` once after `ms` unless the returned function is called first. A suite supplies its own clock. */
   readonly after?: (fn: () => void, ms: number) => () => void;
+  /**
+   * Whether a reading the machine's voice cannot make (its voice is gone) may be handed to another voice (`unavailable`: the
+   * controller then reads it in the phone's own voice). Absent: yes. Voice mode says no unless the call chose the phone's voice: a
+   * broken machine voice ends the reading `failed`, speaks nothing, and the next message tries it again.
+   */
+  readonly deviceMayRead?: () => boolean;
 }
 
 /** The word the person's ears are on, in a line the machine is speaking. */
@@ -292,12 +300,16 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     if (next !== undefined) begin(next.request, next.onEvent);
   }
 
+  /** What a reading says when the machine's voice is gone: the phone's voice may take it (`unavailable`) only when the call allows it. */
+  const goneReason = (heard: boolean): 'unavailable' | 'failed' =>
+    heard || deps.deviceMayRead?.() === false ? 'failed' : 'unavailable';
+
   /** Starts a reading now: nothing is being said. */
   function begin(request: SpeakRequest, onEvent: (event: SpeakerEvent) => void): void {
     const todo = request.segments.flatMap((text, caption) => (text.trim() === '' ? [] : [{ caption, start: 0, text }]));
     // Gone is the machine's voice being absent. No stream right now is a reconnect, not a gone voice: the reading waits for it.
     if (deps.replyState() === 'absent' || todo.length === 0) {
-      onEvent({ type: 'error', reason: 'unavailable' });
+      onEvent({ type: 'error', reason: todo.length === 0 ? 'unavailable' : goneReason(false) });
       beginNext();
       return;
     }
@@ -328,7 +340,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       if (current !== reading) return;
       if (deps.replyState() === 'absent') {
         // The voice went while the reading waited: the device reads it if none of it was heard.
-        finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+        finish(reading, { type: 'error', reason: goneReason(reading.heard) }, 'flush');
         return;
       }
       const heard = heardWord();
@@ -438,7 +450,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       } else if (event.event === 'failed') {
         if (isVoiceGone(event.code)) {
           // The machine's voice is gone: another voice may read it all if nothing was heard, else the rest is not said.
-          finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+          finish(reading, { type: 'error', reason: goneReason(reading.heard) }, 'flush');
           return;
         }
         if (event.code === QUEUE_FULL) requeue(reading, event.id);

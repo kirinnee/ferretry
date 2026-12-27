@@ -1,4 +1,4 @@
-import { nixUpdateWithCopy, PREVIEW_INSTALLER } from '@ferretry/std';
+import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { afterEach, expect, test } from 'bun:test';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
@@ -11,7 +11,7 @@ import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
-/** THE REAL PAGE of a machine older than the app on the same version: the Nix update has ONE copy button, which copies ALL of the line. */
+/** THE REAL PAGE of a machine older than the app on the same version: ONE line, whose button copies ALL of it; the rest is folded away. */
 
 const browser: ShellWindow = {
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
@@ -30,7 +30,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-test('the older machine on the same version shows the line with the copy, and one button copies all of it exactly', async () => {
+test('the older machine on the same version shows one line, and one button copies all of it exactly', async () => {
   const written: string[] = [];
   Object.defineProperty(globalThis.navigator, 'clipboard', {
     configurable: true,
@@ -69,30 +69,30 @@ test('the older machine on the same version shows the line with the copy, and on
   );
   await settle();
   expect(view.container.querySelector('h1')?.textContent).toBe('Update laptop to keep using it');
-  const nixLine = nixUpdateWithCopy('v5');
-  // BOTH lines are on the page, each in its own row, each with its OWN copy button that copies exactly that line.
-  const rows = [...view.container.querySelectorAll('[data-stop-way]')];
-  expect(rows.map(row => row.getAttribute('data-stop-way'))).toEqual(['nix', 'installer']);
-  const [nixRow, installerRow] = rows as [Element, Element];
-  expect(installerRow.querySelector('[data-stop-command]')?.textContent).toBe(PREVIEW_INSTALLER);
-  expect(nixRow.querySelector('[data-stop-command]')?.textContent).toBe(nixLine);
-  expect(view.container.querySelector('[data-stop-check]')?.textContent).toContain('command -v fy');
-  // "keeps a copy" stands only with the Nix line; the installer row says it makes no copy.
-  expect(nixRow.textContent).toContain('This keeps a copy of your data first.');
-  expect(installerRow.textContent).not.toContain('keeps a copy');
-  expect(installerRow.textContent).toContain('This makes no copy of your data.');
-  const buttonIn = (row: Element): HTMLButtonElement => {
-    const found = [...row.querySelectorAll('button')].filter(button =>
-      (button.getAttribute('aria-label') ?? '').startsWith('Copy'),
+  const fold = view.container.querySelector('[data-stop-trouble]') as HTMLDetailsElement;
+  expect(fold.open).toBe(false);
+  expect(fold.querySelector('summary')?.textContent).toBe('It did not work');
+  // Outside the fold: one line, one Copy, and no word about how it was installed.
+  const seen = (selector: string): Element[] =>
+    [...view.container.querySelectorAll(selector)].filter(element => !fold.contains(element));
+  expect(seen('[data-stop-command]').map(element => element.textContent)).toEqual([UPDATE_LINE]);
+  expect(seen('p').some(element => /nix|install/iu.test(element.textContent ?? ''))).toBe(false);
+  const copies = (inside: boolean): HTMLButtonElement[] =>
+    [...view.container.querySelectorAll('button')].filter(
+      button => (button.getAttribute('aria-label') ?? '').startsWith('Copy') && fold.contains(button) === inside,
     );
-    expect(found).toHaveLength(1);
-    return found[0] as HTMLButtonElement;
-  };
-  await interact(async () => buttonIn(installerRow).click());
+  expect(copies(false)).toHaveLength(1);
+  await interact(async () => copies(false)[0]?.click());
   await settle();
-  expect(written).toEqual([PREVIEW_INSTALLER]);
-  await interact(async () => buttonIn(nixRow).click());
+  expect(written).toEqual([UPDATE_LINE]);
+  // Inside it: a Mac's two ways, and the reference line.
+  expect([...fold.querySelectorAll('[data-stop-way]')].map(row => row.getAttribute('data-stop-way'))).toEqual([
+    'installer',
+    'nix',
+  ]);
+  expect(fold.querySelector('.fy-stop__reference')?.textContent).toStartWith('Reference:');
+  await interact(async () => copies(true)[0]?.click());
   await settle();
-  expect(written).toEqual([PREVIEW_INSTALLER, nixLine]);
+  expect(written).toEqual([UPDATE_LINE, PREVIEW_INSTALLER]);
   await view.unmount();
 });

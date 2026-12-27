@@ -83,6 +83,9 @@ function itemFor(seed: number): Record<string, unknown> {
     title: words(g, g.int(1, 8)).slice(0, 200) || 'a title',
     type,
     about,
+    ...(g.next() < 0.5 ? {} : { basis: words(g, g.int(1, 20)) }),
+    ...(g.next() < 0.5 ? {} : { around: words(g, g.int(1, 20)) }),
+    ...(g.next() < 0.7 ? {} : { idea: true }),
     where,
     need,
     tabs,
@@ -209,6 +212,36 @@ describe('an item projects to the plain version of the build before it', () => {
     expect(titled.page.need).toBeUndefined();
   });
 
+  test('what it is based on and what is around it are written when they say something, and no older item has to say them', () => {
+    const base = {
+      ...{ topic: 'A1', title: 'The gate', type: 'got-it', about: 'A gate that shuts.', where: 'It shuts.' },
+      ...{ need: 'Press Got it.', tabs: NOT_NEEDED, after: 'Nothing more.' },
+    };
+    const full = projectItem(
+      ItemDocumentSchema.parse({
+        ...base,
+        basis: 'The old gate was measured.',
+        around: 'The fence is new.',
+        idea: true,
+      }),
+      CONTEXT,
+    );
+    expect(full.page).toMatchObject({ basis: 'The old gate was measured.', around: 'The fence is new.', idea: true });
+    // an older build reads both in the plain version, with their headings
+    expect(full.context).toContain('**Based on:** The old gate was measured.');
+    expect(full.context).toContain('**Context:** The fence is new.');
+    // not written, or the word for "of no use now": no key in the store, and nothing new for an older build to trip over
+    for (const item of [base, { ...base, basis: NOT_NEEDED, around: NOT_NEEDED }]) {
+      const { page, context } = projectItem(ItemDocumentSchema.parse(item), CONTEXT);
+      expect(Object.keys(page).filter(key => ['basis', 'around', 'idea'].includes(key))).toEqual([]);
+      expect(page.leftOut).toEqual(['tabs']);
+      expect(context).toBe('**What I need from you:** Press Got it.');
+    }
+    const long = ItemDocumentSchema.safeParse({ ...base, basis: 'x'.repeat(321) });
+    expect(long.error?.issues[0]?.message).toBe('basis is over 320 characters: put it in a tab');
+    expect(ItemDocumentSchema.safeParse({ ...base, idea: false }).error?.issues[0]?.message).toContain('left out');
+  });
+
   test('one step is a Got it; two or more are one pick-many field', () => {
     const base = {
       topic: 'A1',
@@ -261,7 +294,7 @@ describe('an item projects to the plain version of the build before it', () => {
       after: 'd',
     });
     const projection = projectItem(item, CONTEXT);
-    expect(projection.context).toBe('See the topic ^A1, page Plan\n\nSee the spec of &F12');
+    expect(projection.context).toBe('See the topic #T1, page Plan\n\nSee the spec of &F12');
     expect(projection.page.tabs).toEqual([
       { id: 'one', fromTopic: 'plan' },
       { id: 'two', fromWork: 'spec', task: 'F12' },
@@ -295,7 +328,7 @@ describe('what a ferret is refused for, in a sentence that names the field and t
   test('the topic is named at most once; whether one must be named is the daemon\u2019s to say, and a page of a topic needs one', () => {
     expect(problem({ topic: undefined })).toBe('ACCEPTED');
     expect(problem({ topic: undefined, tabs: [{ id: 'plan', 'from-topic': 'plan' }] })).toContain(
-      'it needs `topic: A12`',
+      'it needs `topic: T12`',
     );
     expect(problem({ newTopic: 'Another' })).toContain('not both');
   });

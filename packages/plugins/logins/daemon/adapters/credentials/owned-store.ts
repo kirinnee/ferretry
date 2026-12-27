@@ -34,6 +34,12 @@ import {
 } from '../../lib/credentials/credential-folder.ts';
 import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
+import {
+  lookAtHostPassive,
+  type SeenSignIn,
+  SeenSignInSchema,
+  type SeenWindow,
+} from '../../lib/credentials/host-sign-in.ts';
 import { growingPassiveUsage, PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
 import { readClaudeAuthFacts } from '../../lib/credentials/credential-status.ts';
@@ -373,9 +379,15 @@ export class OwnedLoginStore {
    */
   #usageFolder(subject: CredentialSubject): string | undefined {
     const resolution = subject.resolution;
+    // A login kept in the terminal is decided by its id BEFORE anything else: the catalog gives every real one an "unavailable"
+    // (this build has no authority over the terminal's own store), which says nothing about this folder of ours.
+    // Only Claude's: the number of a terminal's Codex login is written by no one and shown nowhere (docs/design/account-model.md).
+    if (resolution.store === 'host')
+      return isKind(resolution.harness, 'claude') && PLAIN_ID.test(subject.id)
+        ? `${this.#base}/${subject.id}`
+        : undefined;
     if ('unavailable' in resolution) return undefined;
     if (resolution.store === 'ferretry') return resolution.ownedDirectory;
-    if (resolution.store === 'host') return PLAIN_ID.test(subject.id) ? `${this.#base}/${subject.id}` : undefined;
     return undefined;
   }
 
@@ -424,6 +436,62 @@ export class OwnedLoginStore {
     }
   }
 
+  /**
+   * The status line's number for a login kept in the terminal, while the terminal holds the sign-in it was taken under, by the rule
+   * in `host-sign-in.ts`. The digest of the sign-in (`signIn`, made by the adapter that read its file) and the windows counted for it
+   * are kept beside `usage.json` as `seen-sign-in.json` (format 1: a digest and when windows reset, never a token or an address).
+   * One queue for each login: the look, the decision, the removal of a refused `usage.json` and the write of the file are one step, so
+   * two looks at once make one decision. A broken `seen-sign-in.json` is the same as none; a `usage.json` that is refused is removed
+   * whole (it may be mixed: one window of each account), otherwise `fy statusline` keeps the old account's later reset and the new
+   * account's numbers never land. Nothing is written or removed for a sign-in nobody could name (the caller does not ask).
+   */
+  async hostPassiveUsage(
+    subject: CredentialSubject,
+    signIn: string,
+    proof?: readonly SeenWindow[],
+  ): Promise<PassiveUsageRecord | undefined> {
+    const folder = this.#usageFolder(subject);
+    if (folder === undefined || subject.resolution.store !== 'host' || signIn === '') return undefined;
+    const seenFile = `${folder}/seen-sign-in.json`;
+    const usageFile = `${folder}/usage.json`;
+    const key = this.#path(usageFile);
+    const before = this.#passiveWrites.get(key) ?? Promise.resolve();
+    let counted: PassiveUsageRecord | undefined;
+    const turn = before.then(async () => {
+      const look = lookAtHostPassive({
+        kept: await this.#readSeenSignIn(seenFile),
+        signIn,
+        record: await this.#readPassive(usageFile),
+        proof,
+        now: this.now(),
+      });
+      if (look.write) {
+        await this.root.ensurePrivateDirectory(this.#path(folder));
+        await this.root.writeText(this.#path(seenFile), `${JSON.stringify(look.seen)}\n`);
+      }
+      if (look.refuse) await this.root.remove(key).catch(() => undefined);
+      counted = look.record;
+    });
+    const settled = turn.catch(() => undefined);
+    this.#passiveWrites.set(key, settled);
+    try {
+      await turn;
+    } finally {
+      if (this.#passiveWrites.get(key) === settled) this.#passiveWrites.delete(key);
+    }
+    return counted;
+  }
+
+  /** What `seen-sign-in.json` says; `undefined` when there is none or it is not a format-1 record (it is then the same as none). */
+  async #readSeenSignIn(file: string): Promise<SeenSignIn | undefined> {
+    try {
+      const parsed = SeenSignInSchema.safeParse(JSON.parse(await this.root.readText(this.#path(file))) as unknown);
+      return parsed.success ? parsed.data : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The reading persisted in `file` (inside the root), or `undefined` when there is none or it cannot be read. */
   async #readPassive(file: string): Promise<PassiveUsageRecord | undefined> {
     try {
@@ -456,6 +524,7 @@ export class OwnedLoginStore {
     return {
       local: resolution => this.local(resolution),
       rebasePassiveUsage: async (subject, record) => await this.rebasePassiveUsage(subject, record),
+      hostPassiveUsage: async (subject, signIn, proof) => await this.hostPassiveUsage(subject, signIn, proof),
       passiveUsage: async subject => {
         const folder = this.#usageFolder(subject);
         return folder === undefined ? undefined : await this.#readPassive(`${folder}/usage.json`);

@@ -79,7 +79,8 @@ The owner chose friendliness here: **"once we unlock the app with a passkey, fee
   locks it again.
 - **Except adding access.** Pairing a new device, or giving a device more, always asks for a fresh
   passkey for that act.
-- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, moving a ferret to another
+- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, installing tools on this computer (where sudo asks, the
+  password goes to one sudo and is never kept: [details](security/tools-password.md)), moving a ferret to another
   machine (on each machine) and choosing
   "Use automatically" for an account always ask for a fresh passkey too, whether or not the unlock is on
   (owner ruling 2026-12-17). Approving a plugin and choosing "Use automatically" ask it of every caller, so the
@@ -287,8 +288,14 @@ see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-fe
 
 Said plainly, because "zero trust" sounds like more than it is:
 
+- **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
+  demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can
   never carry it, and a test build refuses to boot off its own origin, port and marker ([grants](grants.md#test-builds-ask-no-passkey)).
+- **The email of a login.** The daemon leaves it out of what it answers a ferret, a limited device, a connector or the Warden, and a
+  login's short name ("Claude · work") stands in its place; the owner at the computer and a device holding `fleet.configure` are told
+  it. This keeps it out of chats and away from the model makers. It is **no lock**: the harness writes the address into its own files,
+  and a program running as the same user can read it there.
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code
   running in the app on it — has full access there, with no more prompts, until the unlock ends. Closing
   the page does **not** end it. Only adding a device still asks. This is the price of "unlock once".
@@ -326,6 +333,12 @@ Said plainly, because "zero trust" sounds like more than it is:
   not the `curl` program it runs, which is only ever the system's own, never one a ferret could put in its way ([details](harness-dialogs.md#why-codex-asked-hooks-need-review)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
+- **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Three questions take a yes
+  only from a paired device, which is the app, on this computer too: may this ferret merge, may it push to the default branch, and
+  should a topic keep going on its own (its lead then merges without asking). `fy`, the Claude connector, the Warden and a ferret are
+  refused, and the question stays open; a no is taken from anywhere it was before. **GAP:** a ferret runs as your user, so it can use the
+  machine's own token file. With it, `fy topic autonomy <topic> own` and turning Topics on for a ferret still work as they do for you at
+  a terminal, and it could pair itself as a device. The three questions do not close that.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped
   using.
 - **Relay metadata.** The relay sees your machine's fingerprint, IP addresses, timing and sizes.

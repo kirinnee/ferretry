@@ -1,9 +1,11 @@
 /* THE TOPIC PAGE (Work E16). Tokens and `kt-` classes only: the colours, spacing and type are the theme's. */
 .fy-topic {
+  box-sizing: border-box;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
-  padding: var(--gap-md);
+  gap: 18px;
+  padding: 20px 24px 28px;
   max-width: 52rem;
   margin: 0 auto;
   min-width: 0;
@@ -14,7 +16,8 @@
   gap: var(--gap-xs);
 }
 .fy-topic__title {
-  font-size: var(--text-lg);
+  font-size: calc(var(--text-lg) * 1.15);
+  line-height: 1.25;
   font-weight: var(--weight-strong);
   margin: 0;
   overflow-wrap: anywhere;
@@ -27,26 +30,16 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
-/* The strip WRAPS: with many pages nothing is hidden and nothing scrolls sideways (Decisions, with its count, is always in sight). */
-.fy-topic__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-xs);
-  padding-bottom: var(--gap-xs);
-}
-.fy-topic__tabs .kt-tab {
-  flex: none;
-}
 .fy-topic__panel {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 14px;
   min-width: 0;
 }
 .fy-topic__now {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 14px;
 }
 /* A panel another plugin draws in a tab stands in the page's own column, as if it were drawn here: the slot's two boxes are no boxes. */
 .fy-topic__panel > .fy-slot:is([data-slot='topics.decisions'], [data-slot='topics.log']),
@@ -71,6 +64,55 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* The arrow to the list, on the title's own line: a finger's room around it that costs the line no height. */
+.fy-topic__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-xs);
+}
+.fy-topic__toList.kt-btn {
+  flex: none;
+  align-self: flex-start;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 0;
+  margin: calc((1.5rem - 2.75rem) / 2) calc((1rem - 2.75rem) / 2);
+  padding: 0;
+  justify-content: center;
+}
+/* The way to the whole topic stands on the first line of its page in an item, at the right: the first words run beside it, so it costs no line. */
+.fy-topic-part {
+  display: flow-root;
+  min-width: 0;
+}
+.fy-topic__open.kt-btn {
+  /* Over the heading it stands beside: a heading's box runs under a float and would take the press. */
+  position: relative;
+  z-index: 1;
+  float: right;
+  height: 2.75rem;
+  margin-block: calc((1.5rem - 2.75rem) / 2);
+  margin-inline: var(--gap-sm) calc(-1 * var(--stroke-control));
+  padding: 0;
+  font-size: max(14px, var(--text-sm));
+}
+.fy-topic-part > [data-fy-work-prose] {
+  display: block;
+}
+/* What no words can run beside (a table, a drawing, code) keeps the whole width, under it. */
+.fy-topic-part > .fy-data,
+.fy-topic-part :is(.dh-doc, .md) > :first-child:not(h1, h2, h3, h4, h5, h6, p, ul, ol) {
+  clear: right;
+}
+/* A page of data has its own row on top: the switch of its views, which gives way to the button. */
+.fy-topic-part > .fy-data:has(> .fy-data__switch:first-child) {
+  clear: none;
+  display: block;
+}
+.fy-topic-part > .fy-data > .fy-data__switch:first-child {
+  max-width: calc(100% - 7.5rem);
+  margin-bottom: var(--gap-sm);
+}
 /* A quiet Back sits at the start of the line, not stretched across the page. */
 .fy-topic > .kt-btn:first-child {
   align-self: flex-start;
@@ -79,72 +121,68 @@
 .fy-topic__section.kt-panel {
   padding: var(--gap-sm);
 }
-@media (max-width: 640px) {
-  /* Five tabs must not push the last one out of sight on a 390 px phone: tighter tabs (a narrower phone still scrolls the strip). */
-  .fy-topic__tabs {
-    gap: 0;
-  }
-  .fy-topic__tabs .kt-tab {
-    padding-inline: 6px;
-  }
-}
-/* THE TOPIC'S PAGES. A wide screen: each page is a tab of its own and the one "Pages" tab is hidden. A phone (640 px and under): the pages
-   are ONE tab, "Pages", that opens a list; "All pages" goes back to it. The same breakpoint the rest of this page uses. */
-.fy-topic__tabs .fy-topic__pages-tab,
-.fy-topic .fy-topic__all-pages {
-  display: none;
-}
-@media (max-width: 640px) {
-  .fy-topic__tabs .fy-topic__page-tab {
-    display: none;
-  }
-  .fy-topic__tabs .fy-topic__pages-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--gap-xs);
-  }
-  .fy-topic .fy-topic__all-pages {
-    display: inline-flex;
-    align-self: flex-start;
-  }
-}
-.fy-topic__pagelist {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.fy-topic__pagelink {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--gap-sm);
-  width: 100%;
-  min-height: var(--control-h);
-  padding: var(--gap-sm);
-  text-align: start;
-  background: var(--card-bg);
-  border: var(--border-width, 1px) solid var(--border);
-  border-radius: var(--card-radius);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.fy-topic__pagelink small {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
 .fy-topic__page {
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
   min-width: 0;
 }
-.fy-topic__page-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  margin: 0;
-  overflow-wrap: anywhere;
+/* A phone, or a narrow panel beside a chat: it follows ITS OWN width, never the window's. */
+@container topic (max-width: 520px) {
+  .fy-topic {
+    gap: 14px;
+    padding: 14px 14px 24px;
+  }
+}
+/* THE SEGMENTS: the same four as an item has, each with its colour edge, faint ground, sign and name. */
+.fy-topic__section[data-seg] {
+  gap: 2px;
+  padding: 8px 14px 10px 13px;
+  border-inline-start: 3px solid var(--seg);
+  border-radius: 6px 10px 10px 6px;
+  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+}
+.fy-topic__section[data-seg] .fy-topic__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+  font-size: 13px;
+  line-height: 18px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.fy-topic__label svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+/* The page's own width is what the air follows: the wrapper is the container, the page is what it measures. */
+.fy-topic-box {
+  container: topic / inline-size;
+  min-width: 0;
+  width: 100%;
+}
+.fy-topic__section[data-seg='wanted'] {
+  --seg: var(--seg-wanted);
+}
+.fy-topic__section[data-seg='based'] {
+  --seg: var(--seg-based);
+}
+.fy-topic__section[data-seg='around'] {
+  --seg: var(--seg-around);
+}
+.fy-topic__section[data-seg='where'] {
+  --seg: var(--seg-where);
+}
+/* Wide (the page's own width): the words of the parts and of the choices are 15 px, the grey lines 14. */
+@container topic (min-width: 521px) {
+  .fy-topic {
+    --md-font-size: 15px;
+  }
+  .fy-topic__muted,
+  .fy-topic__meta,
+  .fy-topic__why {
+    font-size: 14px;
+  }
 }

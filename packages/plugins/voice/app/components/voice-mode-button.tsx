@@ -32,7 +32,6 @@ import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { TalkWaveform } from './talk-waveform.tsx';
 import { hintSeen, rememberHint } from '../lib/voice-mode/talk-hint.ts';
 import type { CallBoard } from '../features/call/call-board.ts';
-import { useOneCall } from '../features/call/use-one-call.tsx';
 import { LockMark } from '../features/speaker-lock/lock-mark.tsx';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
@@ -94,8 +93,6 @@ export function VoiceModeButton({
       setChecking(false);
     }
   };
-  // One call at a time: another ferret's call is asked about first.
-  const { start, ask } = useOneCall({ board: call?.board, ferretId, store, begin: () => void begin() });
   const press = (): void => {
     // STOP: ends the listening AND the speaking, whichever voice is being heard.
     if (state.active) {
@@ -109,7 +106,8 @@ export function VoiceModeButton({
       setHint(false);
       rememberHint();
     }
-    start();
+    // One press starts it: a call with another ferret is already ended when this ferret's chat is opened (`call-board.ts`).
+    void begin();
   };
   if (state.active) {
     return (
@@ -166,7 +164,6 @@ export function VoiceModeButton({
   }
   return (
     <>
-      {ask}
       <Button
         aria-label="Start voice mode"
         className="fy-voice-talk min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"

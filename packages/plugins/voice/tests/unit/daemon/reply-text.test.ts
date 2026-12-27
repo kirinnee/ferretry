@@ -12,15 +12,17 @@ describe('a spoken line as pieces', () => {
   });
 
   test('a long first sentence without commas starts at a natural clause boundary', () => {
+    // 2026-12-25: the FIRST piece is also cut short (4 to 7 words), so the person waits for fewer words: it ends before "and".
     expect(
       splitForSpeech('I looked through the logs and the build failed because one dependency was missing.'),
-    ).toEqual(['I looked through the logs and the build failed', 'because one dependency was missing.']);
+    ).toEqual(['I looked through the logs', 'and the build failed', 'because one dependency was missing.']);
   });
 
   test('bounds unpunctuated speech without losing words or leaving a tiny tail', () => {
     const text = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen';
     const pieces = splitForSpeech(text);
-    expect(pieces.map(piece => piece.split(' ').length)).toEqual([11, 3]);
+    // The first piece has no natural break, so it is cut at 7 words (2026-12-25); the 11-word piece it came from leaves 4.
+    expect(pieces.map(piece => piece.split(' ').length)).toEqual([7, 4, 3]);
     expect(pieces.join(' ')).toBe(text);
   });
 
@@ -39,6 +41,53 @@ describe('a spoken line as pieces', () => {
       'I have checked the whole build',
       'and all of the tests across the repository, ok.',
     ]);
+  });
+
+  test('the first piece is short: a comma, or a phrase break, between 4 and 7 words; the rest of the line is cut as ever', () => {
+    // A comma ends it.
+    expect(splitForSpeech('Okay, I found the login redirect, and I fixed it in the settings module today.')).toEqual([
+      'Okay, I found the login redirect,',
+      'and I fixed it in the settings module today.',
+    ]);
+    // No comma: before a phrase ("in"), nearest to five words.
+    expect(splitForSpeech('I found the login redirect in the settings module and fixed it.')).toEqual([
+      'I found the login redirect',
+      'in the settings module and fixed it.',
+    ]);
+    // Up to seven words stay one piece, the later sentences are cut as before.
+    expect(splitForSpeech('Okay, I will fix it now. Then I run the tests.')).toEqual([
+      'Okay, I will fix it now.',
+      'Then I run the tests.',
+    ]);
+    expect(splitForSpeech('I will fix the login redirect now.')).toEqual(['I will fix the login redirect now.']);
+  });
+
+  test('of two places to end the first piece a comma wins over a phrase break, and of two equal ones the nearer to five words', () => {
+    expect(splitForSpeech('We checked the login on Monday morning, and it works again.')).toEqual([
+      'We checked the login on Monday morning,',
+      'and it works again.',
+    ]);
+    expect(splitForSpeech('The tests passed again today after lunch with no error.')).toEqual([
+      'The tests passed again today',
+      'after lunch with no error.',
+    ]);
+  });
+
+  test('the first piece never ends on a word a phrase cannot end on, and never leaves fewer than three words behind', () => {
+    for (const text of [
+      'I think that the answer to the question of the day is in the file we read of the old tests',
+      'Please open the file and read the first line of the report that I sent to you yesterday',
+      'Done with the first part of the work on the page for the new settings of the app',
+      'One two three four five six seven eight nine',
+      'One two three four five six seven eight',
+    ]) {
+      const [first, ...rest] = splitForSpeech(text);
+      const last = (first ?? '').split(' ').at(-1)?.toLowerCase() ?? '';
+      expect(['the', 'a', 'an', 'of', 'to', 'in', 'on', 'for', 'with', 'and']).not.toContain(last);
+      expect(first?.split(' ').length).toBeLessThanOrEqual(7);
+      expect(rest.join(' ').split(' ').length).toBeGreaterThanOrEqual(3);
+      expect([first, ...rest].join(' ')).toBe(text);
+    }
   });
 
   test('a piece with no letters or numbers is not spoken, and nothing is no pieces', () => {

@@ -9,6 +9,7 @@ import {
   ReferenceSurfaceProvider,
   type ReferenceProofKind,
   referenceProofHookName,
+  LiveMarkdownEditor,
   writeMdComposePref,
 } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/testing';
@@ -21,6 +22,8 @@ import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
+import { DockWorkPlace } from '../../../../app/chat/dock-work-place.tsx';
+import { LiveActivityLine } from '../../../../app/transcript/live-activity.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound-notice.tsx';
 import { LazyNoticeHost } from '../../../../app/lazy-notice-host.tsx';
@@ -111,6 +114,14 @@ const QUESTION = {
 
 const clock = pageClock();
 
+/** Types into the box as the live editor reports it. */
+const typeWords = (page: ReturnType<typeof draw>, value: string): void =>
+  run(() =>
+    page.root
+      .findByType(LiveMarkdownEditor)
+      .props.onChange({ currentTarget: { value, selectionStart: value.length, selectionEnd: value.length } }),
+  );
+
 describe('the account the composer’s tools are given', () => {
   const accountOf = (config: Record<string, unknown>, state: Record<string, unknown> = {}) =>
     draw({ session: ferretView('shared', { config, state } as never) }).root.findByType(Composer).props.account;
@@ -164,13 +175,14 @@ describe('SessionChatPage', () => {
     expect(slots).toContain('conversation.above-composer');
   });
 
-  test('offers the above-composer slot for this ferret, in the input column directly before the composer slot', () => {
+  test("offers the above-composer slot for this ferret, in the input column, then the dock's work place, then the composer slot", () => {
     const page = draw();
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
     // The notice row a failed dialog (the fork form) says so in comes first: a row in the flow, covering no control.
-    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, PanelReplace]);
+    // The work line stands under every notice and touches the box: above-composer panels, the work place, the box.
+    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, DockWorkPlace, PanelReplace]);
     expect(drawn[0]?.props).toMatchObject({ ferret: 'shared' });
     expect(drawn[1]?.props).toMatchObject({
       daemon: 'alpha',
@@ -729,8 +741,14 @@ describe('the question the ferret is asking', () => {
       client,
     );
 
-    expect(page.root.findByType(Composer).props.allowEmptySend).toBe(true);
     expect(page.root.findByType(Composer).props.clearErrorOn).toBe(3);
+    // Nothing written yet: Send is dim, as in the chat, and a press does nothing.
+    const send = () => page.root.findAll(node => node.type === 'button' && node.props['data-composer-send'] === '')[0];
+    expect(send()?.props.disabled).toBe(true);
+    await runAsync(async () => page.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    expect(answered).toBe(0);
+    typeWords(page, 'January');
+    expect(send()?.props.disabled).toBe(false);
     await runAsync(async () => page.root.findByType('form').props.onSubmit({ preventDefault() {} }));
 
     expect(answered).toBe(1);
@@ -760,6 +778,7 @@ describe('the question the ferret is asking', () => {
     });
     try {
       const page = draw(props('A6'));
+      typeWords(page, 'January');
       // The press happens while the shared draft's clear is still out; then the owner opens the next item of the same ferret.
       // (The press is its own act, not part of an async one: an update inside an open async act waits for it to end.)
       let pressed: Promise<void> = Promise.resolve();
@@ -778,7 +797,7 @@ describe('the question the ferret is asking', () => {
 
   test('without a form the item’s reply box is still a reply to the item', () => {
     const page = draw({ ask: { id: 'A6' }, embedded: true });
-    expect(page.root.findByType(Composer).props.allowEmptySend).toBeUndefined();
+    expect(page.root.findByType(Composer).props.onFormSend).toBeUndefined();
   });
 
   test('a waiting status with no validated question is damaged evidence: no form, no composer, and no invented answer', () => {
@@ -1085,7 +1104,9 @@ describe('the issue line', () => {
     // Running again: the line goes and the box is open.
     run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
     expect(said(page)).toBe('');
-    expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
+    // Under an item the open box says what its words are.
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Answer this item');
+    expect(page.root.findByType(Composer).props.answering).toBe('this item');
     expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
     // A device that may only look could not press Resume, and the ferret's own page says its state in the header.
@@ -1124,7 +1145,23 @@ describe('whose turn it is', () => {
     const page = draw({ session: ferretView('shared', { state: { turnState: 'working', turnStateAt: turn } }) });
     expect(page.root.findByType(Transcript).props.busy).toBe(true);
     expect(page.root.findByType(Composer).props.busy).toBe(true);
-    expect(page.root.findByType(Transcript).props.turnStartedAt).toBe(turn);
+    expect(page.root.findByType(LiveActivityLine).props.turnStartedAt).toBe(turn);
+  });
+
+  test('the work line stands at the box, in the dock\'s work place, and only while the head says "Working"', () => {
+    const working = draw({
+      session: ferretView('shared', { state: { turnState: 'working', turnStateAt: '2026-10-16T08:00:00.000Z' } }),
+    });
+    const place = working.root.findByProps({ 'data-dock-place': 'work' });
+    expect(place.findAllByType(LiveActivityLine)).toHaveLength(1);
+    // The transcript draws no second copy of it.
+    expect(working.root.findByType(Transcript).findAllByType(LiveActivityLine)).toHaveLength(0);
+    for (const turnState of ['your-turn', 'needs-input'] as const) {
+      const quiet = draw({ session: ferretView('shared', { state: { turnState } }) });
+      expect(quiet.root.findAllByType(LiveActivityLine)).toHaveLength(0);
+      // The place itself stays, empty: CSS takes no height for it.
+      expect(quiet.root.findByProps({ 'data-dock-place': 'work' }).children).toHaveLength(0);
+    }
   });
 
   for (const turnState of ['your-turn', 'needs-input'] as const) {
@@ -1134,7 +1171,7 @@ describe('whose turn it is', () => {
       });
       expect(page.root.findByType(Transcript).props.busy).toBe(false);
       expect(page.root.findByType(Composer).props.busy).toBe(false);
-      expect(page.root.findByType(Transcript).props.turnStartedAt).toBeNull();
+      expect(page.root.findAllByType(LiveActivityLine)).toHaveLength(0);
     });
   }
 
@@ -1171,7 +1208,7 @@ describe('the activity line, from the pane', () => {
     expect(client.callsTo(SNAPSHOT)[0]?.params).toEqual({ ferretId: 'shared' });
     // The visible screen, captured now: not the whole scrollback, not the stored final frame.
     expect(client.callsTo(SNAPSHOT)[0]?.query).toEqual({ live: 'true', scope: 'screen' });
-    expect(page.root.findByType(Transcript).props.activity).toEqual({
+    expect(page.root.findByType(LiveActivityLine).props.activity).toEqual({
       harness: 'claude',
       verb: 'Pontificating…',
       elapsed: '42s',
@@ -1189,7 +1226,7 @@ describe('the activity line, from the pane', () => {
     await settle();
 
     expect(client.callsTo(SNAPSHOT).length).toBeGreaterThan(0);
-    expect(page.root.findByType(Transcript).props.activity).toBeNull();
+    expect(page.root.findByType(LiveActivityLine).props.activity).toBeNull();
     expect(page.root.findByType(Transcript).props.busy).toBe(true);
   });
 

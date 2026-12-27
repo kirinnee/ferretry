@@ -106,6 +106,7 @@ const PLUGIN_EVENT_WORDS: Readonly<Record<string, string>> = {
   'connector.grant-revoked': 'A Claude connector grant was ended',
   'connector.refresh-reused': 'A used Claude connector refresh token was presented again, so its grant was ended',
   'connector.tool': 'A Claude connector tool was called',
+  'update.started': 'An update was started',
 };
 
 const eventWords = (event: string): string =>

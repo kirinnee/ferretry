@@ -173,7 +173,8 @@
   z-index: 10;
 }
 .fy-spf__footer[data-stuck='true'] {
-  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. */
+  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. OPAQUE: no word of the page behind it
+     shows through (it is stuck only while something really is behind it). */
   background: var(--spf-fill, var(--bg));
   border-top-color: var(--border);
 }
@@ -402,6 +403,18 @@
 /* A choose-one list shows its empty ring too, so a page with nothing chosen reads as a question and not as a card. */
 .fy-spf__body .fy-cl[data-mode='one'] .fy-cl__row:not([data-selected='true']) .fy-cl__tick {
   border-color: var(--border-strong);
+}
+
+/* On the sign-in page a Ready row that nobody chose shows a green check in its circle, so "Ready" never sits beside an empty ring that reads as undone.
+   Only there: in every other choose-one list the circle means "chosen". The chosen row keeps its filled check; a row still to sign in keeps the empty ring. */
+.fy-spf__body
+  [data-ready-check]
+  .fy-cl[data-mode='one']
+  .fy-cl__row[data-status='ready']:not([data-selected='true'])
+  .fy-cl__tick {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
 }
 
 /* A FOCUSED FIELD IS NEVER UNDER THE STUCK ACTIONS: the box that really scrolls (the shell's main column; create-project's dialog body sets its own

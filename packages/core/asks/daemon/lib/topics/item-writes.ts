@@ -32,10 +32,11 @@ import {
   nextThread,
   requireOwnerOrRaiser,
   threadProblem,
+  topicReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { nearItem, nearSentence } from '../near.ts';
-import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { askedAgain, type Compared, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
   comparedOfItem,
@@ -73,6 +74,7 @@ import {
   questionOf,
   sleepsWithWords,
   turnAfter,
+  waitsForThem,
 } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
@@ -82,6 +84,11 @@ import {
   requireNoneAllowed,
   requireSameTopic,
 } from './no-topic.ts';
+
+/** A `got-it` with no `need` asks nothing of the owner, so it is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
+const SAY_THE_NEED = 'if there is an answer or a result to read, say it in need ("Press Got it.")';
+const ASKS_NOTHING = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: ${SAY_THE_NEED}.`;
+const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_THE_NEED}.`;
 
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
@@ -97,7 +104,7 @@ export async function createItem(
   input: ItemCreate,
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
-  options: { readonly near?: boolean } = {},
+  options: { readonly near?: boolean; readonly topicsOff?: true } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -106,7 +113,7 @@ export async function createItem(
   checkRaiseAuthority(who, by, caller);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
   // Asked once: one write never sees topics both on and off.
-  const off = topicsOff(ctx);
+  const off = topicsOff(ctx) || options.topicsOff === true;
   const newTopic = off ? undefined : parsed.item.newTopic;
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
@@ -142,6 +149,13 @@ async function itemCreatedOf(
     const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
     return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
   }
+  if (
+    who.raisedBy === 'agent' &&
+    !isOwner(by) &&
+    item.type === 'got-it' &&
+    (item.need === NOT_NEEDED || item.ack === false)
+  )
+    throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
   if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
   if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
@@ -185,11 +199,12 @@ async function itemCreatedOf(
           );
       }
       if (verdict !== undefined) {
+        const named = topicReference(verdict.item.id);
         const empty = verdict.own && !(await hasAgendas(ctx, verdict.item.id));
         throw new AskRefusedError(
           empty
-            ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-            : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic', 'item'),
+            ? `${named} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`
+            : nearSentence(verdict, named, 'fy', 'topic', 'item'),
           'invalid',
         );
       }
@@ -273,13 +288,14 @@ async function itemCreatedOf(
 /**
  * `done --result` on an agenda the caller raised: the item becomes a Got it holding the result, written through the one door
  * ({@link replaceItem}) under the etag just read. An open round he has not answered is replaced in place; an answered one stays, with his
- * answer, and the Got it is the next round, on an item that goes on sleeping (`new-need.ts`). A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
+ * answer, and the Got it is the next round; whether it waits for his press is `new-need.ts`'s to say (`ack`: he must see it). A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
  */
 export async function finishAgenda(
   ctx: TopicsContext,
   ref: AskRef,
   result: string,
   meta: RequestMeta & { readonly by: string },
+  ack?: boolean,
 ): Promise<{ readonly finished: boolean }> {
   const text = result.trim();
   if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
@@ -300,7 +316,12 @@ export async function finishAgenda(
   // A to-do he answered while steps are still open is not finished by a ferret's word: it names them and changes nothing.
   const page = (
     read as {
-      page?: { type: string; steps?: { id: string; text: string }[]; ticks: { done: Record<string, string> } };
+      page?: {
+        type: string;
+        idea?: true;
+        steps?: { id: string; text: string }[];
+        ticks: { done: Record<string, string> };
+      };
     }
   ).page;
   if (answered && page?.type === 'todo') {
@@ -317,7 +338,9 @@ export async function finishAgenda(
   // result again is nothing, and a different one rewrites only the result.
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
   const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
-  const lead = kept ?? (answered ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
+  // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
+  const replied = answered || (last?.action.type === 'got-it' && lastAnswered(read.agenda.rounds) > 0);
+  const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const words = `${lead}${text}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
   // A result that does not fit in a line keeps every word in a page of the item.
@@ -326,10 +349,13 @@ export async function finishAgenda(
     title: read.agenda.title,
     type: 'got-it' as const,
     about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
+    // whose wish it was stays said; what it was based on and what lay around it belonged to the question, and the result is one line
+    ...(page?.idea === undefined ? {} : { idea: page.idea }),
     where,
     need: NOT_NEEDED,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
     after: 'Nothing is asked of you: it is finished.',
+    ...(ack === undefined ? {} : { ack }),
     links: read.agenda.links,
   };
   // The same words again: already a Got it saying this (a long result is compared whole, from its page).
@@ -343,7 +369,7 @@ export async function finishAgenda(
 
 /** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
 const WHAT_CAME_OF_IT = (ref: AskRef, answer: AnswerInput | undefined): string =>
-  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it goes on sleeping), or put something NEW you need on this same item${
+  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it could not be done: add \`--ack\`; they decided it in words: \`--no-ack\`), or put something NEW you need on this same item${
     inOwnWords(answer)
       ? '. If their words asked you something back, answer it in `where` and say in `need` what is still open'
       : ''
@@ -379,6 +405,24 @@ async function askedBefore(
   );
 }
 
+/** Whether `where` and `need` both stand as they were and the ferret said of neither that it still holds. */
+const saysTheSame = (
+  was: Compared,
+  now: Compared,
+  unchanged: readonly string[],
+  claimed: readonly string[],
+): boolean => {
+  const both = ['whereWeAre', 'context'] as const;
+  return (
+    both.some(name => unchanged.includes(name)) &&
+    both.every(name => unchanged.includes(name) || (was[name] ?? now[name]) === undefined) &&
+    !both.some(name => claimed.includes(name))
+  );
+};
+
+const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
+  `Not written: the owner answered this, and whereWeAre and context say word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
+
 /**
  * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
  * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
@@ -403,7 +447,7 @@ export async function replaceItem(
   const { item } = parsed;
   // Asked once, as for a create. While topics are off a `newTopic` left in the file is taken and left out, as it was when the item was made.
   const off = topicsOff(ctx);
-  const unnamed = 'a rewrite names the topic it is on (`topic: A12`); an item never moves to another';
+  const unnamed = 'a rewrite names the topic it is on (`topic: T12`); an item never moves to another';
   // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
@@ -486,7 +530,10 @@ export async function replaceItem(
             : `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
         );
-      if (sleepsWithWords(row) && (await askedBefore(ctx, row.id, stored, current.action, now)))
+      // Asleep with a result on it, or back for a Got it they have not pressed: the question of before is answered either way.
+      const told =
+        sleepsWithWords(row) || (!answered && last.action.type === 'got-it' && lastAnswered(stored.rounds) > 0);
+      if (told && (await askedBefore(ctx, row.id, stored, current.action, now)))
         throw new AskRefusedError(
           `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
@@ -530,7 +577,15 @@ export async function replaceItem(
         const now = comparedOfItem(item);
         const changed = wordingOfObject(write) !== row.wording || pageChanged;
         const claimed = (parsed.stillTrue ?? []).filter(name => !name.startsWith('step:')).map(toCompared);
-        const unsaid = stillTrueProblem(unchangedFields(was, now), claimed, changed, 'fy', ref);
+        const unchanged = unchangedFields(was, now);
+        // The owner answered: an item that comes back saying word for word what they read before has not heard them, whatever else moved.
+        const unsaid =
+          (answered && saysTheSame(was, now, unchanged, claimed)
+            ? sameAfterAnswer(
+                ref,
+                unchanged.filter(name => !claimed.includes(name)),
+              )
+            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
         if (unsaid !== undefined)
           throw new AskRefusedError(
             inItemWords(
@@ -544,7 +599,7 @@ export async function replaceItem(
       return {
         write,
         reopen: answered,
-        turn: turnAfter(row, asksTheOwner(current.action, page)),
+        turn: turnAfter(row, waitsForThem(asksTheOwner(current.action, page), theirs, item.ack)),
         wake: parent?.kind === 'topic' ? parent.id : undefined,
         pageChanged,
       };

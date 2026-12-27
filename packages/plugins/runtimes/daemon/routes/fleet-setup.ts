@@ -15,7 +15,15 @@
  *
  * Every answer is a statement about now: what is installed, and what the host's setup says.
  */
-import { ApiError, type ApiResponse, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  type ApiResponse,
+  jsonResponse,
+  type Log,
+  queryValue,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
+import { mayReadEmail } from '@ferretry/plugin-logins/contract';
 import type { z } from 'zod';
 import {
   CloneBundleSchema,
@@ -35,6 +43,23 @@ import { FleetSetupRefusal, type FleetSetupService } from '../lib/service/setup-
 import { parseBody } from './body.ts';
 import { UNAVAILABLE } from '../lib/service/assembly.ts';
 import { CONFIG_WRITE_UNAVAILABLE } from '../lib/service/ports.ts';
+
+/**
+ * WHO IS TOLD A LOGIN'S EMAIL (dominik, 2026-12-26; Logins' `mayReadEmail`): the scan and the export may be asked by a ferret, so the
+ * email is left out of what they answer unless the caller is the owner at the computer or a device holding `fleet.configure`.
+ * The copy itself matches logins by label then, as it does for a login whose harness recorded no email.
+ */
+const scanAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], scan: z.infer<typeof SetupScanSchema>) =>
+  mayReadEmail(call)
+    ? scan
+    : {
+        ...scan,
+        harnesses: scan.harnesses.map(({ account: { email: _email, ...account }, ...rest }) => ({ ...rest, account })),
+      };
+const bundleAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], bundle: z.infer<typeof CloneBundleSchema>) =>
+  mayReadEmail(call)
+    ? bundle
+    : { ...bundle, credentials: bundle.credentials.map(({ email: _email, ...credential }) => credential) };
 
 /** First-run scan, tool install, the clone export and the clone review. */
 export type FleetSetupSubsystem = Pick<
@@ -65,6 +90,10 @@ async function answer<Schema extends z.ZodType>(schema: Schema, work: () => Prom
   }
 }
 
+/** The sentence with the person's home folder written as `~`: a log line names no home. */
+const withoutHome = (sentence: string, home: string): string =>
+  home.length > 1 ? sentence.split(home).join('~') : sentence;
+
 /**
  * This subsystem's handlers, keyed by the manifest's route keys. Who may call, and what the audit log records, are
  * the manifest's descriptors now; a handler only does the work.
@@ -76,18 +105,33 @@ export function fleetSetupRoutes(
   publishMissing: () => Promise<void> = async () => {},
   /** The same for one who does not wait. */
   publishMissingSoon: () => void = () => {},
+  /** The daemon's log: an install that failed says so there (the audit log only says that somebody asked). */
+  log?: Pick<Log, 'warn'>,
+  /** The owner's home folder (the kernel's `paths.home()`): written as `~` in what the log says. */
+  home: () => string = () => '',
 ) {
   return {
     // `?fresh=1` is an explicit "Check again": the tools are looked up now, not answered from the last ten seconds.
     'GET /v1/runtimes/setup/scan': async call => {
       const fresh = queryValue(call.request, 'fresh') === '1';
-      const scanned = await answer(SetupScanSchema, () => subsystem.scan({ fresh }));
+      const scanned = await answer(SetupScanSchema, async () => scanAtTheDoor(call, await subsystem.scan({ fresh })));
       if (fresh) publishMissingSoon();
       return scanned;
     },
     'POST /v1/runtimes/machine/tools/install': async call => {
       const request = await parseBody(call.request, ToolInstallRequestSchema);
-      const installed = await answer(ToolInstallResultSchema, () => subsystem.installTools(request, call.governance));
+      const installed = await answer(ToolInstallResultSchema, async () => {
+        const result = await subsystem.installTools(request, call.governance);
+        // One warning per tool that did not install: its key, how it ended and the daemon's own sentence, nothing else (no home path, no environment).
+        for (const outcome of result.outcomes)
+          if (outcome.outcome === 'failed')
+            log?.warn('runtimes: a tool did not install', {
+              tool: outcome.harness,
+              cause: outcome.cause,
+              reason: withoutHome(outcome.reason, home()),
+            });
+        return result;
+      });
       // Before the answer: whoever installed starts the first ferret next.
       await publishMissing();
       return installed;
@@ -95,7 +139,8 @@ export function fleetSetupRoutes(
     // What the install now running is doing, read while it runs: the install route answers only when it has finished.
     'GET /v1/runtimes/machine/tools/install/progress': async () =>
       await answer(ToolInstallProgressSchema, async () => installProgress()),
-    'GET /v1/runtimes/export': async () => await answer(CloneBundleSchema, () => subsystem.exportBundle()),
+    'GET /v1/runtimes/export': async call =>
+      await answer(CloneBundleSchema, async () => bundleAtTheDoor(call, await subsystem.exportBundle())),
     // A review reads this machine's own setup against a bundle and writes nothing; `person` because what it answers is
     // the diff of a configuration the caller is about to change.
     'POST /v1/runtimes/clone/review': async call => {

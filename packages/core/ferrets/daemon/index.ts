@@ -63,6 +63,8 @@ import {
   ConversationStage,
   Runners,
   RUNTIME_START_KEY,
+  START_CHOOSE_KEY,
+  StartChoose,
   RuntimeStart,
   SitrepLines,
   StartDecide,
@@ -81,6 +83,7 @@ import { logFirstTaskRecovery, logOwedFirstTask } from './lib/ferrets/first-task
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
 import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
+import { AUTO_NO_CHOOSER, AUTO_NO_PREVIEW } from './lib/ferrets/auto-words.ts';
 import { FerretsService, type FerretsPorts } from './lib/ferrets/service.ts';
 import { helperDecision, noHelperAdmission } from './lib/ferrets/helper-admission.ts';
 import { stopUnconfirmedIn } from './lib/ferrets/restart-guards.ts';
@@ -543,6 +546,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return record === undefined ? undefined : { record, details: registry.detailsOf(record.id) };
     },
     log,
+    diskFreeBytes: async folder => await kernel.hostFacts.diskFreeBytes(folder),
   } satisfies SessionFilesDeps;
   const sessionFiles = new SessionFiles(sessionFilesDeps);
   // Every held ferret gets its session document once the records and the store's archive are loaded, before any start
@@ -746,6 +750,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     harness: harnessOf,
     harnessKeys: () => [...harnessKeysFrom(hooks)],
     runner: runnerOf,
+    // A NEW ferret has no record yet: its runner is asked for by the key it will be stamped with.
+    runnerFor: key => {
+      const found = hooks.provider(Runners, key);
+      return found === 'unavailable' ? undefined : found;
+    },
     decide: async input => {
       relocations.assert(input.ferret, input.realFolder ?? input.folder);
       // RULING #43: today's pack.admit was mandatory for a child start, and Packs owns that answer on start.decide. A
@@ -784,6 +793,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     defaultRuntime: async () => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
       return found === 'unavailable' ? undefined : await found.defaultRuntime?.();
+    },
+    // Which runtime, model and effort a `--auto` start runs on: Packs alone answers; with no provider the start is refused,
+    // never put on the machine's default runtime.
+    chooseStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable' ? { ok: false, sentence: AUTO_NO_CHOOSER } : await found.choose(input);
+    },
+    previewStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable'
+        ? { ready: true, sentence: AUTO_NO_PREVIEW, unknown: true }
+        : await found.preview(input);
     },
     // Whether a login named with no runtime may be spent: Runtimes alone answers, the same check a runtime's login passes.
     loginStart: async (login, harness) => {

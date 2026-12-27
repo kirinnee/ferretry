@@ -167,7 +167,7 @@ const daemonlessPorts: DaemonlessPorts = {
   hostedRelay: async () => ({ kind: 'undetermined', reason: 'this scene reads no relay directory' }),
 };
 const passkey = registeredPasskey(surfaces, {
-  clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+  clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
   daemons: list,
   origin: window.location.origin,
   credentials: {

@@ -24,6 +24,33 @@ The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (R
 ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
 is refused `403 forbidden`. A harness that cannot be switched while it runs answers `422 runtime_control_unsupported`.
 
+**Agents with no pane (Antigravity, Kiro, Ferretry Free and Strict, dsh, OpenCode, Copilot).** Their model and thinking level are
+changed through the same route, by a service of its own (`DirectRuntimeControlService`), and the picker shows the list their
+runtime serves, the same one New ferret shows. The change goes in this order, and what counts is what the agent CONFIRMS:
+
+1. **Live**, when the harness has a `directSwitch` and the agent is idle between turns: the agent is told with
+   `session/set_config_option` (only the option names of the launch's own closed list). A busy ferret is refused `busy`
+   **before** the request id is spent, so it waits as a Claude or Codex ferret does. The agent's answer decides: the value
+   it reports is recorded (start options, session document, launch basis: a resume, a Restart and a daemon restart start with
+   it, and nothing is then marked "restart needed"); a different model than asked is recorded as reported and said plainly as
+   "did not take"; an answer that reports nothing is **never claimed**, it falls to the restart.
+2. **Restart**, when it cannot be live (the agent refuses or does not know the method, reports nothing, is not running as an
+   ACP agent, or the harness has no `directSwitch`, as OpenCode and Copilot today): Ferretry relaunches the ferret on its own
+   runtime, with the same conversation and the new model, through the move onto its own runtime. It is the Restart's own gate:
+   work that would be lost refuses, in words, and nothing is changed. A ferret cannot restart itself this way; a person or its lead can.
+
+**The gate of a Restart and of Change login, for such an agent.** It keeps no log the gate can read open tools from, so the gate asks the
+agent's own runner (`Runner.quiet`, one answer: is anything under way?): a turn, a tool, a question held for a person, a message
+held or being written, an options change, or an approved extension call (it runs outside a turn) is `busy` and is refused in the plain
+sentence "The agent is in the middle of a turn. Try again when this turn has ended.", as a model change is, and `setOptions` reads the
+same function. A runner that cannot answer is NOT free: it refuses. An agent nothing runs is not in anybody's way. A force press says
+that what the agent was in the middle of is lost.
+An agent that runs in a **pane** (Copilot by default; Kiro, Antigravity and OpenCode when their channel is the pane) has no
+`quiet`: its runner is read once (`look`), and only a prompt with nothing working, no permission question, no dialog and no request is
+at rest; a look that answers nothing or fails refuses ("could not look" is never "free").
+
+Speed (fast) is not offered for these agents, and the app shows no control for it. Claude and Codex keep their pane switch unchanged.
+
 Which models a ferret may be switched to is what **the runtime it was started on** serves, read from the ferret's own record
 (never from the request). Claude Code switches by typed command, so a request names a model **or** an effort **or** fast mode,
 not two of them; a model the runtime does not serve is refused unless its catalog takes custom ids. A ferret with no recorded
@@ -305,7 +332,7 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
-- **Texts stack.** A plugin's text speaks of its own thing only: it says "ask the owner", never where. Where the owner reads is said by one text, `agenda.md` (the agenda on) or `chat.md` (off).
+- **Texts stack.** A plugin's text speaks of its own thing only: it says "ask the owner", never where. Where the owner reads is said by one text, `agenda.md` (the Agenda plugin's) or, with it off, `chat.md` (Asks').
   A rule about two plugins is a few lines of their own, given only while both run (`when.withPlugin`): `agenda-topics.md`, `tasks-agenda.md` (`tasks-chat.md` with the agenda off), `tasks-topics.md`. Topics has its own three in its plugin (`topics-chat.md` only with the agenda off). The loop's text (`loops.md`) alone says when a loop is worth it.
   `scripts/gen/tests/ferret-texts.test.ts` puts the texts together for each combination and holds three things: no word of what is off, nothing twice, at most 10,118 characters for all of them.
 
@@ -327,9 +354,10 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
 | Hypermedia (`ferretry-hypermedia`)                                       | a ferret whose switch is `1`; an interactive ferret by default | `FY_HYPERMEDIA`                               |
 | Pack mode (`ferretry-pack`), with the routing line                       | a ferret whose switch is `1`                                   | `FY_PACK`, `FY_PACK_ROUTING`                  |
 
-- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
-  permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn also asks for an
-  answer that stands only in the chat (on); what the owner must do is asked for as an item either way. The rules for asking are the Asks instructions (`agenda.md`, or `chat.md` and `notify.md` with the agenda off), which reach a lead
+- **Agenda mode has a text at launch only when it is off** (`agenda-off`, a lead's last word on it: answer in the chat, make no new item). Its old
+  words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` withholds no instruction yet: a lead that starts with it off reads the
+  agenda's text and then that it does not hold. A running ferret hears a switch with its next message
+  ([agenda.md](agenda.md#agenda-mode-is-a-switch)). The rules for asking are the instructions of the Agenda (`agenda.md`) or, with it off, of Asks (`chat.md`, `notify.md`), which reach a lead
   whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
   report to your lead". A new section added to the wrapper's lists must be said here or named in
   `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
@@ -418,7 +446,8 @@ so the next message queues nothing. The Instructions row then shows the new size
   the next owner message offers it again.
 - **A record with no fingerprint** (launched before they were kept) compares sizes. A session with no
   record at all is told nothing, because nothing says what it has.
-- **The per-ferret sections** (Hypermedia, Pack mode, Agenda mode, Learning) still change only at a restart. They depend
+- **Agenda mode** holds from the ferret's next message on ([agenda.md](agenda.md#agenda-mode-is-a-switch)).
+- **The other per-ferret sections** (Hypermedia, Pack mode, Learning) still change only at a restart. They depend
   on switches and on the routing prompt. The Settings row's "Running with older settings — Restart to apply"
   still covers every change, because the wrapper that carries all the sections is part of its digest.
 

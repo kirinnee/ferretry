@@ -101,6 +101,10 @@
   gap: 2px 16px;
   padding-block: 2px 12px;
 }
+/* A phone draws the page name in its title bar: the h1 is then out of the grid, and the empty first column would keep 16 px before "New ferret". */
+.fy-home__head:has(> [data-phone-title-duplicate]) {
+  grid-template-columns: minmax(0, 1fr);
+}
 .fy-home__head > .fy-home__say {
   grid-column: 1 / -1;
 }
@@ -281,6 +285,76 @@
 .fy-need:has(.fy-need__act > :nth-child(2)) .fy-need__act {
   grid-column: 2 / -1;
   margin-top: 6px;
+}
+
+/* J15 (UI pass, 26 Dec 2026): ON A PHONE (a page narrower than 480 px) a line with exactly ONE action opens as a WHOLE ROW: no button is drawn
+   in it (a small arrow shows it can be pressed), the words get the room the button took, and they stop at two lines. The action stays the
+   row's one real <button> (or link): the keyboard, the screen reader and the 44 px floor are the button's, its press area is stretched over
+   the whole row by its ::after, so there is never a button inside a button. A line with two actions (an offer to install, sign in or
+   remove, allow or refuse) keeps its buttons; so does a disabled one. */
+@container fy-home (max-width: 479px) {
+  .fy-need[data-whole-row] {
+    position: relative;
+    grid-template-columns: 32px minmax(0, 1fr) 20px;
+    min-height: 44px;
+  }
+  .fy-need[data-whole-row] .fy-need__words {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .fy-need[data-whole-row] :is(.fy-need__title, .fy-need__why) {
+    display: block;
+    overflow: visible;
+  }
+  .fy-need[data-whole-row] .fy-need__act > * {
+    position: static;
+    display: block;
+    width: 20px;
+    height: 20px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    clip-path: none;
+    color: var(--muted);
+    font-size: 0;
+    translate: none;
+    outline: 0;
+  }
+  /* The arrow. */
+  .fy-need[data-whole-row] .fy-need__act > *::before {
+    display: block;
+    width: 9px;
+    height: 9px;
+    margin: 5px 0 0 2px;
+    border-top: 2px solid currentColor;
+    border-right: 2px solid currentColor;
+    content: '';
+    rotate: 45deg;
+  }
+  /* The press area: the whole row. */
+  .fy-need[data-whole-row] .fy-need__act > *::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+  }
+  .fy-need[data-whole-row] .fy-need__act > *:active {
+    translate: none;
+    box-shadow: none;
+  }
+  .fy-need[data-whole-row]:active {
+    background: var(--nav-hover, var(--surface-2));
+  }
+  /* The keyboard ring goes round the whole row. */
+  .fy-need[data-whole-row]:has(.fy-need__act > :focus-visible) {
+    outline: var(--focus-width) solid var(--focus-color);
+    outline-offset: calc(-1 * var(--focus-width));
+  }
 }
 
 /* ---- ferrets now ---- */

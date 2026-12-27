@@ -108,6 +108,9 @@ const none = (id: number, failed?: string): Outgoing => ({
  */
 const OWN_LINE_ID_BASE = 2_000_000_000;
 
+/** How much of a line's first piece is encoded (and queued) before the rest: one second, 25 frames. */
+const FIRST_HEAD_SAMPLES = 25 * UNIT_SAMPLES;
+
 /**
  * How long after the first sound of a run went down the phone may still not be playing it (the downlink, its decoder and its
  * output). Speech that starts inside it may have begun before the person heard anything, so it is never counted as overlap.
@@ -146,12 +149,21 @@ export interface ReplyOutHost {
   readonly backlogLimitBytes: () => number;
   /** The audio area of this stream's downlink unit, in bytes: the packets of one unit never exceed it. */
   readonly areaBytes: () => number;
+  /**
+   * The FIRST sound of a reply is ready and nothing is playing: send a unit now instead of at the next 200 ms tick (the tick that
+   * follows goes on as ever, so the unit's shape and the downlink's cadence do not change; only the wait of up to 200 ms does).
+   */
+  readonly soundReady?: () => void;
 }
 
 export class ReplyOut {
   /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
   readonly said: Said = createSaid();
   private replyState: ReplyState | undefined;
+  /** A load of the reply voice is running (also one that was given up on): there is never a second one. */
+  private loading = false;
+  /** Whether a line may start a new load while the voice is absent: not when nothing is installed. */
+  private mayRetry = true;
   /** Where (capture clock, ms) the keyword spotter's bare stop began: its own turn owes the ferret that stop (`StopAlone`). */
   private spottedAt: number | undefined;
   /** The turn `dropOver` last dropped was the speech detector's own turn on that same stop: it owes the ferret nothing more. */
@@ -216,6 +228,12 @@ export class ReplyOut {
    */
   playingAt(atMs: number): boolean {
     return this.runs.some(run => atMs >= run.start + PLAY_START_MARGIN_MS && atMs <= run.end - PLAY_END_MARGIN_MS);
+  }
+
+  /** Whether sound that went down is still playing on the phone now (a hush ends it where it is). */
+  private playingNow(): boolean {
+    const run = this.runs.at(-1);
+    return run !== undefined && !run.hushed && this.host.clock.nowMs() < run.end;
   }
 
   /** A unit of `samples` of sound went down now, carrying `room`: the run is extended and what the unit says is remembered as heard. */
@@ -340,11 +358,23 @@ export class ReplyOut {
     const reply = this.host.reply;
     if (reply === undefined) {
       this.replyState = 'absent';
+      this.mayRetry = false;
       return;
     }
-    this.replyState = 'loading';
     // The voice stays in memory for as long as this stream is open (V2): it is not unloaded after 10 idle minutes mid-conversation.
     this.releaseHold = reply.hold?.();
+    this.load(reply);
+  }
+
+  /**
+   * One load of the voice. It is the only one at a time (`loading`). A load that misses its deadline gives the lines waiting back to
+   * the device, but it is not abandoned: if it ends well after all, the stream is ready after all (2026-12-25: a voice that loads
+   * too slowly was silent for the rest of the call). A load that FAILS leaves the stream absent until a line comes ({@link wake}).
+   */
+  private load(reply: ReplySpeakerApi): void {
+    this.replyState = 'loading';
+    this.loading = true;
+    this.mayRetry = true;
     const began = this.host.clock.nowMs();
     let settled = false;
     /** Says what happened to the load, once, whichever way it went. */
@@ -363,27 +393,86 @@ export class ReplyOut {
     // A load that never answers must not leave the stream on "loading" for ever: the lines waiting go to the device.
     const giveUp = (): void => {
       if (!settle('timeout', LINE_SLOW)) return;
-      this.replyState = 'absent';
-      this.failQueued(LINE_SLOW);
+      this.slow();
     };
     this.stopStep = this.host.clock.after(milliseconds(FREE_DEADLINE_MS), giveUp);
     void (async () => {
       try {
-        if ((await reply.view()).state !== 'ready') throw new Error('not installed');
+        // Only a voice that is NOT installed brings no load. One that is installing (the fast voice downloading on a computer that has
+        // the slow one: its files are on the disk and work, also for a call opened meanwhile) or that failed goes on: warm() loads
+        // what is there and throws when nothing is, and then the next line tries again.
+        if ((await reply.view()).state === 'not_installed') {
+          this.mayRetry = false;
+          throw new Error('not installed');
+        }
         await reply.freed?.();
-        if (settled || this.host.ended()) return; // the call is over: no voice is loaded for nobody
-        this.stopStep?.();
-        this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
+        if (this.host.ended()) {
+          this.loading = false;
+          return; // the call is over: no voice is loaded for nobody
+        }
+        if (!settled) {
+          this.stopStep?.();
+          this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
+        }
         await reply.warm();
-        if (!settle('ready')) return;
+        this.loading = false;
+        if (this.host.ended()) return;
+        if (settle('ready')) {
+          this.replyState = 'ready';
+          void this.drain();
+          return;
+        }
+        // It missed its deadline and ended well after it: the voice is there after all (and the log says how late).
+        this.host.log.info('voice.reply.warm', {
+          stream: this.host.streamId,
+          ms: Math.round(this.host.clock.nowMs() - began),
+          outcome: 'late',
+        });
+        this.stopClocks();
         this.replyState = 'ready';
         void this.drain();
       } catch (error) {
-        if (!settle('absent', codeOf(error))) return;
+        this.loading = false;
+        if (!settle('absent', codeOf(error))) {
+          // It was given up on before. A line that came since is waiting for it (see wake): it goes to the device now.
+          if (this.replyState === 'loading' && !this.host.ended()) {
+            this.stopClocks();
+            this.replyState = 'absent';
+            this.failQueued(LINE_ABSENT);
+          }
+          return;
+        }
         this.replyState = 'absent';
         this.failQueued(LINE_ABSENT);
       }
     })();
+  }
+
+  /** The load is too slow: the lines waiting go to the device, and the next line may try again. */
+  private slow(): void {
+    this.replyState = 'absent';
+    this.mayRetry = true;
+    this.failQueued(LINE_SLOW);
+  }
+
+  /**
+   * A line comes while the voice is absent for a reason that can pass (a load that was too slow, or that failed): it starts a new
+   * load, one at a time, and waits as it does while the voice loads. With no voice installed nothing is loaded.
+   */
+  private wake(): void {
+    const reply = this.host.reply;
+    if (reply === undefined || this.replyState !== 'absent' || !this.mayRetry || this.host.ended()) return;
+    if (!this.loading) {
+      this.load(reply);
+      return;
+    }
+    // The load that was given up on is still running: wait for it, with a deadline of its own.
+    this.replyState = 'loading';
+    this.stopStep?.();
+    this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => {
+      this.stopStep = undefined;
+      if (this.replyState === 'loading') this.slow();
+    });
   }
 
   /** The stream ended: the voice may be unloaded again after its idle minutes. */
@@ -410,6 +499,7 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
+    this.wake();
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
       this.failLine(frame.id, refusal);
@@ -447,6 +537,7 @@ export class ReplyOut {
    * `undefined` when it cannot be taken (no reply voice, or too many lines wait): nothing was queued and it is left as text.
    */
   say(text: string): number | undefined {
+    this.wake();
     if (this.refusalFor() !== undefined) return undefined;
     const id = this.nextId;
     this.nextId += 1;
@@ -648,9 +739,12 @@ export class ReplyOut {
       joined.set(samples, carry.length);
       const whole = last ? joined.length : joined.length - (joined.length % UNIT_SAMPLES);
       carry = joined.slice(whole);
+      // The FIRST piece of a line is encoded in two parts, its first second alone, so its first sound does not wait for the rest of
+      // the piece to be encoded (55 to 180 ms measured). The second part has four ticks (800 ms) to be ready: it takes far less.
+      const head = index === 0 && whole >= FIRST_HEAD_SAMPLES * 2 ? FIRST_HEAD_SAMPLES : whole;
       let packets: Uint8Array[] = [];
       try {
-        if (whole > 0) packets = await this.host.encode(joined.subarray(0, whole));
+        if (head > 0) packets = await this.host.encode(joined.subarray(0, head));
       } catch (error) {
         this.speakFailed(hushes, id, index, codeOf(error));
         return;
@@ -675,17 +769,32 @@ export class ReplyOut {
       heldText = heldText === '' ? piece : `${heldText} ${piece}`;
       if (whole > 0 || last) {
         const said = heldText;
+        // Nothing queued and nothing playing: this is the first sound after a silence, so it does not wait for the tick.
+        const early = index === 0 && this.outgoing.length === 0 && !this.playingNow();
         this.queueSound({
           id,
           packets,
-          samples: whole,
+          samples: head,
           at: 0,
-          last,
+          last: last && head === whole,
           said,
           ...(held === undefined ? {} : { caption: held }),
         });
         held = undefined;
         heldText = '';
+        if (early && head > 0) this.host.soundReady?.();
+      }
+      if (head < whole) {
+        let rest: Uint8Array[];
+        try {
+          rest = await this.host.encode(joined.subarray(head, whole));
+        } catch (error) {
+          // Its first part is queued already: this failure is the line's second, not its first.
+          this.speakFailed(hushes, id, index + 1, codeOf(error));
+          return;
+        }
+        if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
+        this.queueSound({ id, packets: rest, samples: whole - head, at: 0, last });
       }
       if (last) this.made += 1;
     }

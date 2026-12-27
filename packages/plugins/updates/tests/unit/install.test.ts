@@ -269,9 +269,11 @@ describe('planUpdate', () => {
       'fy daemon restart',
     ]);
     should(plan({ kind: 'homebrew', cask: 'ferretry' })).have.property('rollback', 'none');
-    should(commands({ kind: 'nix-profile', element: 'ferretry' })[0]).equal('nix profile upgrade ferretry');
+    should(commands({ kind: 'nix-profile', element: 'ferretry' })[0]).equal(
+      'nix --extra-experimental-features "nix-command flakes" profile upgrade ferretry',
+    );
     should(commands({ kind: 'nix-shell', storePath: STORE })).deepEqual([
-      'nix profile install github:kirinnee/ferretry',
+      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry',
       'fy daemon install',
     ]);
     should(commands({ kind: 'nix-module', manager: 'home-manager' })[1]).equal('home-manager switch --flake .');
@@ -503,6 +505,58 @@ describe('parseNixProfileList', () => {
         homeManager: false,
       },
     );
+  });
+});
+
+describe('parseNixProfileList hands on where the entry came from', () => {
+  const MINE = '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ferretry-5.0.0';
+  const OTHER = '/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-ferretry-5.0.0';
+  const PREVIEW = 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview';
+
+  it('finds the entry by its store path among several, whatever it is called', () => {
+    for (const name of ['v5', 'ferretry', 'my-fy']) {
+      const list = {
+        version: 3,
+        elements: {
+          other: { storePaths: [OTHER], originalUrl: 'github:someone/else' },
+          [name]: { storePaths: [MINE], originalUrl: PREVIEW },
+        },
+      };
+      should(update.parseNixProfileList(list, [`${MINE}/bin/fyd`])).deepEqual({
+        element: name,
+        originalUrl: PREVIEW,
+        homeManager: false,
+      });
+    }
+  });
+
+  it('with two Ferretry entries takes the one that holds the program, and its own address', () => {
+    const list = {
+      elements: {
+        old: { storePaths: [OTHER], originalUrl: 'github:kirinnee/ferretry' },
+        v5: { storePaths: [MINE], originalUrl: PREVIEW },
+      },
+    };
+    should(update.parseNixProfileList(list, [`${MINE}/bin/fyd`])).match({ element: 'v5', originalUrl: PREVIEW });
+    should(update.parseNixProfileList(list, [`${OTHER}/bin/fyd`])).match({
+      element: 'old',
+      originalUrl: 'github:kirinnee/ferretry',
+    });
+  });
+
+  it('gives none, never a guess, when the list has no originalUrl, a bad one, or the older array shape', () => {
+    should(update.parseNixProfileList({ elements: { v5: { storePaths: [MINE] } } }, [MINE])).deepEqual({
+      element: 'v5',
+      homeManager: false,
+    });
+    should(update.parseNixProfileList({ elements: { v5: { storePaths: [MINE], originalUrl: 7 } } }, [MINE])).deepEqual({
+      element: 'v5',
+      homeManager: false,
+    });
+    should(update.parseNixProfileList({ elements: [{ storePaths: [MINE] }] }, [MINE])).deepEqual({
+      element: '0',
+      homeManager: false,
+    });
   });
 });
 

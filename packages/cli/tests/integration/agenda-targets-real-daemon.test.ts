@@ -33,6 +33,20 @@ describe('fy agenda clear --agents: it clears what the dry run listed, or says i
     should(await openIds('f7')).deepEqual([]);
   });
 
+  it('V-0033: should leave the item of a ferret a person started, also one that works on its own, and count it nowhere', async () => {
+    const agent = await daemon.fy('f7', raise('Second backlog'));
+    expect(agent.code, agent.err).toBe(0);
+    const before = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--dry-run']);
+    const his = await daemon.fy('f6', raise('Started by a person'));
+    expect(his.code, his.err).toBe(0);
+    const listed = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--dry-run']);
+    should(listed.out).equal(before.out);
+    const cleared = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--yes', '--json']);
+    should(cleared.code).equal(0);
+    should(await openIds('f7')).deepEqual([]);
+    should(await openIds('f6')).have.length(1);
+  });
+
   it('V-0033: should never read an interactive ferret’s board', async () => {
     const own = await daemon.fy('i1', raise('Interactive ask'));
     expect(own.code, own.err).toBe(0);

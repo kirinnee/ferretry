@@ -410,11 +410,11 @@
         },
         {
           "flag": "--runtime <name>",
-          "help": "the runtime to run it on (`fy recommend` lists them and their start commands)"
+          "help": "the runtime to run it on (`fy recommend` lists them); name one, or pass --auto"
         },
         {
           "flag": "--auto",
-          "help": "cannot choose a model yet: it refuses and starts nothing; `fy recommend` lists the ready models"
+          "help": "let Ferretry choose the runtime: the models the routing prompt names, in its order; do not name a runtime with it"
         },
         {
           "flag": "--allow-scratch",
@@ -545,7 +545,7 @@
           "help": "print the session as JSON"
         }
       ],
-      "summary": "start a helper ferret (Pack mode); needs --runtime <name>",
+      "summary": "start a helper ferret (Pack mode); needs --runtime <name> or --auto",
       "verb": "new [words...]"
     },
     {
@@ -1001,6 +1001,10 @@
         {
           "flag": "--json",
           "help": "print the report as JSON"
+        },
+        {
+          "flag": "--text <part>",
+          "help": "print the text of one part (agenda, work or topics) as this computer has it now"
         }
       ],
       "summary": "which of its own instruction sections this ferret launched with",
@@ -1711,6 +1715,26 @@
     },
     {
       "audit": {
+        "skip": "a preview reads only and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet",
+        "promptsAsUse": true
+      },
+      "guard": {
+        "none": "one sentence about what auto would use, no secret and no identity"
+      },
+      "key": "POST /v1/ferrets/auto-preview",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a read: it writes and spends nothing, so a repeat answers the same sentence",
+      "noStore": true,
+      "path": "/v1/ferrets/auto-preview"
+    },
+    {
+      "audit": {
         "skip": "a start recovery read records nothing, as today"
       },
       "caller": "any",
@@ -2023,6 +2047,20 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/fs"
+    },
+    {
+      "audit": {
+        "skip": "a read of Ferretry’s own instruction text: it changes nothing"
+      },
+      "caller": "any",
+      "guard": {
+        "none": "Ferretry’s own instruction text for one part; never a value"
+      },
+      "key": "GET /v1/instructions/:part",
+      "method": "GET",
+      "minimum": "authenticated",
+      "noStore": true,
+      "path": "/v1/instructions/:part"
     },
     {
       "audit": {

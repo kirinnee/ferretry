@@ -29,9 +29,11 @@ fy setup
 nix profile (macOS or Linux):
 
 ```bash
-nix profile install github:kirinnee/ferretry
+nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry
 fy setup
 ```
+
+These lines name the two features they need, so they also work on a Nix where they are switched off.
 
 Home Manager or nix-darwin: add the flake input and the package to your configuration (pass `inputs`
 to Home Manager through `extraSpecialArgs` if you have not already), then rebuild:
@@ -61,8 +63,11 @@ PATH="$HOME/.local/bin:$PATH" fy setup
 
 An Ubuntu desktop has no `curl`: run `sudo apt install curl` first.
 
-If `curl` or `tmux` is missing it asks one question — `Install tmux now? [Y/n]` — and installs it with your
-package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
+On a first install it asks one question, and only if `curl` is missing — `Install curl now? [Y/n]` — and installs it with
+your package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). `tmux`,
+`git` and Google Chrome are not asked for: the setup that opens next in the browser (Settings, Computer tools) brings them, and
+the last lines of the install say what is missing and the one line to run if you never open it. An update asks as it always did
+(a missing `curl` or `tmux`). If
 `~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
 [GitHub release](#github-release-one-line-installer).
 
@@ -116,13 +121,13 @@ Use the full name, as above: Homebrew refuses the short name from a tap you have
 The default flake package installs both executables:
 
 ```bash
-nix profile install github:kirinnee/ferretry
+nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry
 ```
 
 Running straight from an ephemeral shell is also supported:
 
 ```bash
-nix shell github:kirinnee/ferretry
+nix --extra-experimental-features "nix-command flakes" shell github:kirinnee/ferretry
 ```
 
 A `nix shell` leaves the executables in the Nix store with nothing holding them, and a user service
@@ -315,20 +320,29 @@ wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5.0.0/insta
 
 What it may change on your machine, and only after a yes:
 
-- **curl and tmux, when missing.** One question, `Install tmux now? [Y/n]` (only the names that are missing). The
-  answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
-  installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
-  (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
-  before it goes on. On a Mac, tmux comes from Homebrew when you have it (the installer does not install Homebrew, and never
-  runs it with `sudo`). With no
-  `sudo`, no known package manager or no terminal, it only prints the lines. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
+- **Packages, in ONE question, and only what the installer needs itself.** On a first install that is `curl` when it is missing:
+  `Install curl now? [Y/n]`. `tmux`, `git`, Google Chrome, a sign-in window and fonts are not asked for and a missing `tmux`
+  does not stop the install: the setup in the app (Settings, Computer tools) installs them, and the last lines say what is
+  missing (`tmux is missing, and no ferret can start without it …`) with the one line to run for whoever never opens the setup.
+  One line before the question says where the package comes from, and the commands are printed in full before anything asks for a
+  password. The answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no. A no
+  prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get` (after
+  `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk` — with `sudo` unless you are root, and checks again before it goes
+  on. On a Mac (which has `curl`) only `tmux` can be asked for, on an update or with `FY_INSTALL_YES=1`, and it comes from Homebrew when you have it; Homebrew itself is never installed or run with `sudo`. An
+  **update** (Ferretry is already installed there) asks as it always did: a missing `curl` or `tmux`, in the same one question,
+  and never the recommended ones. `FY_INSTALL_YES=1` (no one at the keyboard) still brings `tmux`, and only names the rest;
+  `FY_INSTALL_EXTRAS=1`, given by hand, brings `git`, Chrome, the sign-in window and fonts too, in the same one question (the
+  commands are the same text the app's Computer tools page runs); unset or `0` it only names them. With no `sudo`, no known package
+  manager or no terminal, it only prints the lines. A computer with Nix is only told the line: nothing is installed behind its
+  configuration. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told
+  to ask whoever looks after the computer to run one exact line, then run the installer again.
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
   `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
-- `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
+- `FY_INSTALL_YES=1` answers every question yes (it also brings `tmux`), for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
-- **git is never asked for.** It is optional: only branches, worktrees and pull requests need it, and projects, the board and chat work without it. When it is missing, the last lines say so and offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
-- It refuses a tmux older than 3.2 (see [First run](#first-run)), including the one it has just installed from an old distribution release: then it says so and asks for a newer tmux.
+- **The recommended ones never stop the install, and are not asked for by default.** `git`, Chrome, the sign-in window and fonts are optional: only branches, worktrees and pull requests need git, and projects, the board and chat work without it. Unless `FY_INSTALL_EXTRAS=1` was given by hand the installer never asks about them; a run that is an update (Ferretry is already installed there), a Nix computer, an unknown package manager, no `sudo` and no terminal never ask either. In every such case the last lines say what is missing and, for git, offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
+- A tmux older than 3.2 (see [First run](#first-run)): an update refuses it, including the one it has just installed from an old distribution release, says so and asks for a newer tmux; a first install says so and goes on, because the setup in the app is where it is put right (no ferret can start until a newer tmux is here, and `fy doctor` shows it). The release is asked of the tmux the installer found (on `PATH`, or in `~/.nix-profile/bin` or `~/.local/bin`), not only the one on `PATH`.
 
 Or grab a specific archive manually from the
 [releases page](https://github.com/kirinnee/ferretry/releases) — `fy_<os>_<arch>.tar.gz` —
@@ -349,21 +363,21 @@ On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the install
 wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
-It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
+It prints the commit it installed. It is **unsigned** (checksums only). To take the next build, run `fy update`, or press **Update now** in the app; on a Mac run the command again.
 It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
 package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
 
 ### The real 5.0 by Nix (Linux and Apple silicon)
 
 For real use of 5.0 today, not for testing: an empty machine, passkey on, `~/.ferretry` as usual.
-The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux only; the other two are
-defined, not tried, until somebody has seen them work.
+The output is defined for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. It has been built and run on Intel Linux. On ARM Linux the Nix install, the update and the way back ran on a GitHub ARM computer (Dec 25), and so did the installer line and its update.
+Not tried: a small ARM computer of a person, and the Mac (`aarch64-darwin`): both are defined, not tried, until somebody has seen them work.
 
 ```bash
-nix profile install github:kirinnee/ferretry/rebuild/preview#v5
+nix --extra-experimental-features "nix-command flakes" profile install "github:kirinnee/ferretry/rebuild/preview#v5"
 ```
 
-- Nix needs its `nix-command` and `flakes` features switched on for this line to work.
+- The line names the two Nix features it needs (`nix-command` and `flakes`), so it works on a Nix where they are switched off.
 - Use the branch `rebuild/preview`, not `rebuild/5.0-after`: the live app is built from this branch, a few minutes after each move of it, and
   the app refuses a daemon whose plugin contracts differ, so a daemon built from any other commit may not be able to talk to it.
 
@@ -393,7 +407,7 @@ fyd --version
 
 A few commands take you from a fresh install to a phone watching an agent work. Install `claude`
 (Claude Code) or `codex` first, and `tmux`, which runs each session — 3.2 or newer works, 3.7 or newer is best.
-The one-line installer installs `tmux` for you if it is missing (it asks first); the Homebrew cask brings `tmux`, and the deb and rpm bring it and recommend `git` (optional). The tmux your
+The one-line installer does not install `tmux` on a first install (the setup in the app does, and the installer's last lines say it is missing; an update asks for it first, and `FY_INSTALL_YES=1` brings it); the Homebrew cask brings `tmux`, and the deb and rpm bring it and recommend `git` (optional). The tmux your
 distribution ships is fine: Ubuntu 22.04 (3.2a), Debian 12 (3.3a) and Ubuntu 24.04 (3.4) all work. What they lack is
 a fix: tmux 3.6 and older can crash their whole server, ending every session at once, when one session ends from
 outside Ferretry (Ferretry's own stops are made safe, and a pane that finishes is kept, so this is rare);
@@ -456,14 +470,16 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    fy pair
    ```
 
-   Scan the QR code with your phone's camera. The code lasts two minutes and works once. The phone
+   At a terminal it asks one question: **1** a link, for a browser on this computer, or **2** a QR code, for a phone's
+   camera (Enter takes the link), and prints only that, with one line saying it works once and for how long. Answer ahead of
+   time with `fy pair --link` or `fy pair --qr`. The link and the code in it last two minutes and work once. The phone
    does not need to reach this machine directly: when it cannot, it pairs through Ferretry's hosted
    relay, which never sees the code or anything you send. There is no password to set first: the phone
    registers a passkey, and the dangerous acts it can do later ask for that passkey. If the machine is not set up yet, the app
    asks step 2's questions as soon as the phone is paired.
 
-   `fy pair` waits up to two minutes for the scan. From a script or an agent, `--no-wait` prints the
-   QR code and the link and exits instead:
+   `fy pair` waits up to two minutes for the scan. From a script or an agent (no terminal: no question is asked, and the
+   full screen below is printed as it always was), `--no-wait` prints the QR code and the link and exits instead:
 
    ```bash
    fy pair --no-wait

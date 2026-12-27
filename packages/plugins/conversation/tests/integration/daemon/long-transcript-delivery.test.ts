@@ -100,7 +100,7 @@ async function tracked(
         },
         resubmit: async () => record,
       },
-      notifier: { notify: async () => {} },
+      notifier: { notify: async () => {}, arrived: async () => {} },
       alarm: { stuck: async () => {} },
       scheduler: { schedule: () => {}, cancelAll: () => {} },
       roster: { sessions: () => [] },

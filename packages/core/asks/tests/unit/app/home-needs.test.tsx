@@ -206,14 +206,22 @@ describe('the panel (Agenda off)', () => {
     expect(view.titles()).toEqual(['Card 1']);
   });
 
-  it('draws nothing, reads nothing and says 0 while Agenda is on', async () => {
+  it('draws the Requests while Agenda is on (Agenda leaves them out of its own lines), reads each kind once, and says no question', async () => {
     const kind = listing([card('1')]);
     const view = await draw(kind, {
       'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
     });
+    expect(view.titles()).toEqual(['Card 1']);
+    expect(view.total()).toBe('1|read|');
+    expect(kind.reads()).toBe(1);
+  });
+
+  it('says 0 and draws nothing while Agenda is on and no Request waits', async () => {
+    const view = await draw(listing([]), {
+      'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
+    });
     expect(view.titles()).toEqual([]);
     expect(view.total()).toBe('0|read|');
-    expect(kind.reads()).toBe(0);
   });
 });
 
@@ -569,6 +577,21 @@ describe('what is not final is not an all-clear (round 4)', () => {
     expect(view.titles()).toEqual(['Could not check your requests']);
     expect(view.total()).toBe('1|reading|');
     expect([...view.root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Try again']);
+  });
+
+  it('says nothing about requests this device may never see; one it must unlock for, or nobody can say, stays "could not check"', async () => {
+    const refusing = (code: string): RequestKind => ({
+      list: () => Promise.reject(Object.assign(new Error('refused'), { status: 403, code })),
+    });
+    // A device that only reads and chats: every kind is refused for good.
+    const limited = await draw([refusing('grant_device_not_granted'), refusing('grant_not_granted')]);
+    expect(limited.titles()).toEqual([]);
+    expect(limited.total()).toBe('0|read|');
+    for (const code of ['grant_step_up_required', 'grant_undetermined', 'forbidden']) {
+      await mounted?.unmount();
+      const locked = await draw([refusing('grant_device_not_granted'), refusing(code)]);
+      expect(locked.titles(), code).toEqual(['Could not check your requests']);
+    }
   });
 
   it('reads a kind that failed again when the computer comes back (and one read before the gap)', async () => {

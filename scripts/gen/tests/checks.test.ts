@@ -32,7 +32,7 @@ import {
   readBaseSnapshot,
   routeSecurityFindings,
 } from '../../validate/route-security.ts';
-import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
+import { check as glossary, glossaryFindings, PLACE_EXCEPTIONS } from '../../validate/glossary.ts';
 import {
   check as guarantees,
   enforcerSymbols,
@@ -1180,6 +1180,15 @@ describe('words and glossary', () => {
   });
 });
 
+describe('glossary place exceptions', () => {
+  const index = new Map([['status', 'sitrep']]);
+  test('only the label of the Status screen of Usage carries the banned word, and the word stays banned everywhere else', () => {
+    expect([...PLACE_EXCEPTIONS]).toEqual([['usage screen status', 'Status']]);
+    expect(glossaryFindings('usage screen insights', 'Status', index).length).toBe(1);
+    expect(glossaryFindings('ferrets verb x', "a ferret's whole status", index).length).toBe(1);
+  });
+});
+
 describe('glossary phrase exceptions', () => {
   const index = new Map([
     ['proxy', 'relay'],
@@ -1298,6 +1307,26 @@ describe('route-security', () => {
     expect(messages(routeSecurityFindings(snapshot, now, []))).toContain(
       `route POST /v1/c: loosened against ${S}: demand`,
     );
+  });
+  test('planted: grantOnly added to a demand that asked for a passkey is a loosening; added where there was no demand it is a tightening', () => {
+    const now = [
+      snapshot[0]!,
+      snapshot[1]!,
+      { ...snapshot[2]!, demand: { capability: 'fleet', axis: 'configure', grantOnly: true } },
+      snapshot[3]!,
+    ];
+    expect(messages(routeSecurityFindings(snapshot, now, []))).toContain(
+      `route POST /v1/c: loosened against ${S}: demand`,
+    );
+    const open = [{ table: 'route' as const, key: 'POST /v1/open', minimum: 'operator', caller: 'any', guard: 'none' }];
+    const answered = [
+      {
+        ...open[0]!,
+        capability: { capability: 'fleet', axis: 'configure' },
+        demand: { capability: 'fleet', axis: 'configure', grantOnly: true },
+      },
+    ];
+    expect(messages(looseningFindings(open, answered, 'origin/base', []))).toBe('');
   });
   test('the base snapshot catches a loosening that was also written into the committed snapshot', () => {
     const now = [{ ...snapshot[0]!, minimum: 'authenticated' }];

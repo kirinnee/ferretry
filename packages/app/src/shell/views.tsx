@@ -20,6 +20,9 @@ import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './c
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
+import type { ShellRuntime } from './runtime.ts';
+import { UpdatesBehind } from './updates-behind.tsx';
+import type { UpdateDoorCalls } from './update-now.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
 /**
@@ -28,6 +31,25 @@ import { WithViewPlace } from './view-place.tsx';
  * a half whose build threw one line; only an allowed, built half's component renders. Every other plugin keeps
  * working whatever one of them does.
  */
+
+/**
+ * The calls of the update door of a computer, when this is Settings › Updates and the page cannot be drawn only because that computer is
+ * older than this app (the plugin's contract differs or the plugin is not listed) and it is connected; else `undefined`.
+ */
+function updatesBehindCalls(
+  runtime: ShellRuntime,
+  daemon: string,
+  plugin: string,
+  section: string,
+): UpdateDoorCalls | undefined {
+  if (plugin !== 'updates' || section !== 'settings') return undefined;
+  const standing = runtime.standing(daemon, plugin);
+  if (standing.state !== 'blocked' || (standing.reason !== 'different' && standing.reason !== 'missing'))
+    return undefined;
+  if (runtime.remedy(daemon) !== 'update-daemon') return undefined;
+  const connection = runtime.connection(daemon);
+  return connection.kind === 'connected' ? connection.client.forPackage('updates') : undefined;
+}
 
 /** One quiet line in place of a view. */
 export function ShellLine({
@@ -220,7 +242,13 @@ export function PluginView({
   if (kept === undefined) {
     // Still waiting for the machine is a wait, not a failure: nothing is reported to a host that replaced the page.
     if (held) return fallback === undefined ? <Waiting page={page} label={said.current ?? 'Loading…'} /> : fallback;
-    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
+    if (blocked !== undefined) {
+      // Only the contract of Updates differs on a computer older than this app: the one page that could update it is a line with no
+      // way to do so. The door answers across builds, so the press is drawn here (`UpdatesBehind`).
+      const calls = updatesBehindCalls(runtime, daemon, plugin, section);
+      if (calls !== undefined) return stood(<UpdatesBehind calls={calls} />, blocked);
+      return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
+    }
   }
   // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going
   // quiet and coming back never moves the view and React keeps it mounted. Where the view is drawn (S1): ITS daemon's
@@ -309,7 +337,17 @@ export function ScreenView({
   /** Drawn beside the page (the side column), so it waits on the top bar, not a second page loader. */
   readonly aside?: boolean;
 }) {
+  const shell = useOptionalShell();
   const daemonless = screen.path.startsWith('/');
+  // A page whose plugin is off on this machine is drawn by the page that stands in for it (`nav.insteadOf`), so a person standing on it when the
+  // plugin is switched, or following an old link to it, lands on the one entry's other page and not on a "turned off" line.
+  const standIn =
+    shell === null || daemon === undefined || daemonless || shell.offeredOn(daemon, screen.plugin)
+      ? undefined
+      : [...shell.views.screens.values()].find(
+          each => each.insteadOf === `${screen.plugin}.${screen.id}` && shell.offeredOn(daemon, each.plugin),
+        );
+  if (standIn !== undefined) return <ScreenView aside={aside} daemon={daemon} params={params} screen={standIn} />;
   // A daemon-less screen is drawn without a daemon and ONLY without one: never under a `/d/<daemon>/` prefix.
   if (daemon === undefined) {
     return daemonless ? (
@@ -346,11 +384,18 @@ export function PanelSlot({
   include,
   mountEarly,
   onPanelFailed,
+  quietWhenOff = false,
 }: {
   readonly daemon: string;
   readonly slot: string;
   readonly subject?: string;
   readonly props?: Readonly<Record<string, unknown>>;
+  /**
+   * An OPTIONAL place (a notice above the message box, a readout in the composer): a panel whose plugin is POSITIVELY off on THIS machine
+   * is left out WITHOUT a word, instead of the shell's "X is off on this daemon" line. Any other state (quiet, reconnecting, an update needed) goes on to the view as before. A page a person
+   * opened by name leaves this off and still says why it is empty.
+   */
+  readonly quietWhenOff?: boolean;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
   readonly include?: (panel: PanelRef) => boolean;
   /**
@@ -376,7 +421,12 @@ export function PanelSlot({
 }) {
   // Outside a shell (a plugin's own harness or suite) there is no layout, so no panel is placed.
   const placed: readonly PanelRef[] = useSlotPanels(slot, daemon);
-  const panels = include === undefined ? placed : placed.filter(include);
+  const shell = useOptionalShell();
+  // Re-read when the runtime changes: an inventory read can turn a plugin on or off on this machine.
+  useSyncExternalStore(shell?.runtime.subscribe ?? NEVER_CHANGES, shell?.runtime.version ?? NO_VERSION);
+  const wanted = include === undefined ? placed : placed.filter(include);
+  const panels =
+    quietWhenOff && shell !== null ? wanted.filter(panel => !shell.runtime.pluginOff(daemon, panel.plugin)) : wanted;
   // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.
   const [shownBefore, setShownBefore] = useState<ReadonlySet<string>>(() => new Set());
   const onShow = phone?.active;

@@ -4,14 +4,7 @@ import { noteClientDaemon } from '@ferretry/app/testing';
 import { HomeLeftPanel } from '../../../app/home/home-left-panel.tsx';
 import { HomeSignedOutPanel } from '../../../app/home/home-signed-out-panel.tsx';
 import { chipNames } from '../../../contract/index.ts';
-import { quotaOf } from '../../../app/lib/login-glance.ts';
-import {
-  fullAgain,
-  leftCard,
-  percentLeft,
-  signedOutLines,
-  unmeasuredWords,
-} from '../../../app/lib/home-logins-model.ts';
+import { signedOutLines } from '../../../app/lib/home-logins-model.ts';
 import { HomeLogins } from '../../../app/lib/home-logins-store.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount } from '../support/dom.ts';
@@ -19,7 +12,6 @@ import { scripted } from './support/client.ts';
 
 const NOW = Date.parse('2026-11-01T10:00:00.000Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
-const MIN = 60_000;
 const out = (id: string, extra: Record<string, unknown> = {}) =>
   login({
     id,
@@ -49,15 +41,6 @@ const used = (id: string, five: number | undefined, week?: number, extra: Record
     },
     ...extra,
   });
-const provider = (extra: Record<string, unknown>) => ({
-  source: 'deepseek-balance',
-  via: 'endpoint',
-  windows: [],
-  exhausted: false,
-  unverified: false,
-  at: iso(NOW),
-  ...extra,
-});
 const settle = async (): Promise<void> => {
   await interact(() => new Promise(resolve => setTimeout(resolve, 30)));
 };
@@ -71,17 +54,6 @@ const env = {
 };
 
 describe('the words', () => {
-  it('says percent LEFT and when it is full, in short words', () => {
-    expect(percentLeft(18.4)).toBe(82);
-    expect(percentLeft(130)).toBe(0);
-    expect(fullAgain(iso(NOW + 100 * MIN), NOW)).toBe('refills in 1 h 40 min');
-    expect(fullAgain(iso(NOW + 180 * MIN), NOW)).toBe('refills in 3 h');
-    expect(fullAgain(iso(NOW + 22 * MIN), NOW)).toBe('refills in 22 min');
-    expect(fullAgain(iso(NOW + 3 * 86_400_000), NOW)).toMatch(/^refills (Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
-    expect(fullAgain(iso(NOW - MIN), NOW)).toBeUndefined();
-    expect(fullAgain(undefined, NOW)).toBeUndefined();
-  });
-
   it('names a login by its harness or label and never by its email', () => {
     const names = chipNames([login({ email: 'someone@example.com' }), login({ label: 'studio' })]);
     expect(names).toEqual(['Claude', 'Claude · studio']);
@@ -99,59 +71,6 @@ describe('the words', () => {
     ]);
     expect(codex).toEqual(['ChatGPT · kirin', 'ChatGPT', 'ChatGPT 2', 'OpenRouter']);
     expect(codex.join(' ')).not.toContain('@');
-    expect(quotaOf(used('x', undefined))).toBeNull();
-    expect(quotaOf(out('x'))).toEqual({ authOk: false });
-  });
-});
-
-describe('leftCard: what is left', () => {
-  it('has nothing to say about no logins, and one line when every login is signed out', () => {
-    expect(leftCard([], NOW)).toEqual({ kind: 'none' });
-    expect(leftCard([out('a'), out('b')], NOW)).toEqual({ kind: 'all-signed-out' });
-  });
-
-  it('orders at limit first, then lowest by the tighter window, then money; leaves signed-out logins out', () => {
-    const card = leftCard(
-      [
-        used('plenty', 10, 20),
-        used('tight-week', 10, 90, {
-          usage: { fiveHour: { usedPercent: 10 }, weekly: { usedPercent: 90, resetsAt: iso(NOW + 3 * 86_400_000) } },
-        }),
-        login({
-          id: 'cash',
-          label: 'cash',
-          email: undefined,
-          usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 12.4, currency: 'USD' } }) },
-        }),
-        used('full', 100, 40),
-        out('gone'),
-        used('mid', 60, 30),
-      ],
-      NOW,
-    );
-    expect(card.kind).toBe('rows');
-    if (card.kind !== 'rows') return;
-    expect(card.rows.map(row => row.id)).toEqual(['full', 'tight-week', 'mid', 'plenty', 'cash']);
-    expect(card.rows[0]).toMatchObject({ fiveHour: { left: 0 } });
-    // "0% left" is said once: the words stand only where the number does not show the limit.
-    expect(card.rows[0]?.state).toBeUndefined();
-    expect(card.rows[1]?.week).toMatchObject({ left: 10 });
-    expect(card.rows[1]?.week?.resets).toMatch(/^refills /);
-    expect(card.rows[4]).toMatchObject({ money: '$12.40 left' });
-    expect(card.rows[4]?.fiveHour).toBeUndefined();
-  });
-
-  it('does not draw a bar for a login nobody measured, and names it at the end', () => {
-    const card = leftCard([used('a', 50), used('OpenRouter', undefined), used('ElevenLabs', undefined)], NOW);
-    expect(card).toMatchObject({ kind: 'rows', unmeasured: ['OpenRouter', 'ElevenLabs'] });
-    if (card.kind === 'rows') expect(card.rows.map(row => row.id)).toEqual(['a']);
-    expect(unmeasuredWords(['OpenRouter', 'ElevenLabs'])).toBe('No usage data: OpenRouter, ElevenLabs');
-  });
-
-  it('says so when a budget holds a login, even with nothing measured', () => {
-    const budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_trigger', unpriced: 0, measured: true };
-    const card = leftCard([used('held', undefined, undefined, { budget })], NOW);
-    expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'held', state: 'Paused by your limit' }] });
   });
 });
 
@@ -206,7 +125,7 @@ describe('the shared read', () => {
     await settle();
     expect(calls).toBe(1);
     expect(view.container.textContent).toContain('claude is signed out');
-    expect(view.container.textContent).toContain('glm');
+    expect(view.container.textContent).toContain('70%');
     expect([...heard.keys()].sort()).toEqual(['logins.changed', 'logins.signed-in']);
     heard.get('logins.changed')?.();
     await settle();
@@ -226,17 +145,17 @@ describe('the shared read', () => {
     const client = {
       call: async () => {
         if (fail) throw new Error('down');
-        return loginList(used('glm', 20));
+        return loginList(used('glm', 20, 30));
       },
     } as never;
     const store = new HomeLogins(client, env, undefined);
     const view = await mount(<HomeLeftPanel client={client} now={() => NOW} store={store} />);
     await settle();
-    expect(view.container.textContent).toContain('glm');
+    expect(view.container.textContent).toContain('70%');
     fail = true;
     await interact(() => store.watch());
     await store.snapshot();
-    expect(view.container.textContent).toContain('glm');
+    expect(view.container.textContent).toContain('70%');
     await view.unmount();
   });
 });
@@ -316,7 +235,7 @@ describe('Signed out (home.needs)', () => {
   });
 });
 
-describe('What is left (home.left)', () => {
+describe('The Status card (home.left)', () => {
   const left = async (answer: unknown, extra: { fail?: boolean } = {}) => {
     const client = (extra.fail === true ? scripted({}) : scripted({ 'GET /v1/logins': answer })) as never;
     noteClientDaemon(client, 'alpha');
@@ -335,78 +254,34 @@ describe('What is left (home.left)', () => {
     await view.unmount();
   });
 
-  it('draws one row per login with ONE number, and links to Settings › Logins', async () => {
+  it('draws the one number with its bar and leads to Status', async () => {
     const { view, text } = await left(
       loginList(
-        used('glm', 15, 9),
         login({
-          id: 'cash',
-          label: 'cash',
+          id: 'a',
           email: undefined,
-          usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 12.4, currency: 'USD' } }) },
+          label: 'a',
+          store: 'ferretry',
+          usage: { fiveHour: {}, weekly: { usedPercent: 64, resetsAt: iso(NOW + 2 * 86_400_000) } },
         }),
       ),
     );
     await settle();
-    expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(2);
-    expect(text().match(/% left/gu)).toHaveLength(1);
-    expect(text()).toContain('85% left');
-    expect(text()).toContain('$12.40 left');
-    expect(view.container.querySelector('a.fy-hm__link')?.getAttribute('href')).toEndWith('/settings/logins/logins');
-    expect(text()).not.toContain('Show all');
+    expect(text()).toContain('Status');
+    expect(text()).toContain('36%');
+    expect(view.container.querySelector('[data-status-glance]')).not.toBeNull();
+    expect(view.container.querySelector('a.fy-status__link')?.getAttribute('href')).toEndWith('/status');
     await view.unmount();
   });
 
-  it('shows six, and the rest in place behind "Show all 8"', async () => {
-    const { view, text } = await left(
-      loginList(...Array.from({ length: 8 }, (_, at) => used(`l${String(at)}`, at * 5))),
-    );
-    await settle();
-    expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(6);
-    expect(text()).toContain('Show all 8');
-    const button = [...view.container.querySelectorAll('button')].find(b => b.textContent === 'Show all 8');
-    await interact(() => button?.click());
-    expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(8);
-    expect(text()).not.toContain('Show all');
-    await view.unmount();
-  });
-
-  it('names the unmeasured only when there is nothing else to say', async () => {
-    const { view, text } = await left(loginList(used('glm', 15), used('openrouter', undefined)));
-    await settle();
-    expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(1);
-    expect(text()).not.toContain('openrouter');
-    await view.unmount();
-    const alone = await left(loginList(used('openrouter', undefined)));
-    await settle();
-    expect(alone.text()).toContain('No usage data: openrouter');
-    await alone.view.unmount();
-  });
-
-  it('says to sign in when every login is signed out, and offers to add one when there is none', async () => {
-    const signed = await left(loginList(out('a'), out('b')));
-    await settle();
-    expect(signed.text()).toContain('Sign in to see what is left.');
-    await signed.view.unmount();
+  it('offers to add a login when there is none, and says when the first read fails', async () => {
     const none = await left(loginList());
     await settle();
-    expect(none.text()).toContain('No logins yet.');
-    expect(none.text()).toContain('Add one');
+    expect(none.text()).toContain('No logins yet');
     await none.view.unmount();
-  });
-
-  it('says it could not read when the first read fails', async () => {
     const failed = await left(undefined, { fail: true });
     await settle();
     expect(failed.text()).toContain('Could not read your logins');
     await failed.view.unmount();
-  });
-
-  it('says a login is paused by its budget', async () => {
-    const budget = { timeZone: 'UTC', timeZoneSet: true, level: 'over_hard', unpriced: 0, measured: true };
-    const { view, text } = await left(loginList(used('held', 10, undefined, { budget })));
-    await settle();
-    expect(text()).toContain('Paused by your limit');
-    await view.unmount();
   });
 });

@@ -287,6 +287,7 @@ describe('telling the owner and taking it back', () => {
           closed.push(...ids);
         },
         nameOf: async () => 'Sub 2-2',
+        mask: async text => text,
       },
     };
   };
@@ -323,6 +324,152 @@ describe('telling the owner and taking it back', () => {
     should(drivenRef(first)).not.equal(drivenRef(second));
     should(again.raised).equal(1);
     should(h.told).eql([{ sessionId: 'd1', sourceRef: drivenRef(second) }]);
+  });
+
+  it('should mask the ferret own words BEFORE they are cut: the first part of a secret never stands in a notice', async () => {
+    // Arrange: a made-up secret that straddles the cut at 117 characters, and a mask that knows it only whole
+    const secret = 'sk-FAKE0123456789ABCDEFGHIJKLMN';
+    const condition = `${'a'.repeat(100)} ${secret} and then some more words`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const h = ports({}, []);
+    const whole = /sk-[A-Za-z0-9]{20,}/gu;
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => text.replace(whole, '[masked]'),
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert: no part of the secret, and the cut still keeps the line short
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/sk-/u);
+    should(raised[0]).match(/\[masked\]/u);
+  });
+
+  it('should mask a secret of two lines whole: the mask gets the raw words, not words with the line break turned into a space', async () => {
+    // Arrange: a made-up key file of three lines that begins before the cut; the mask knows it only as it was written
+    const secret = 'FAKE-KEY-LINE-ONE-0123456789\nFAKE-KEY-LINE-TWO-0123456789\nFAKE-KEY-LINE-THREE-0123';
+    const condition = `${'a'.repeat(100)} ${secret} in its env`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => text.split(secret).join('[masked]'),
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/FAKE-KEY/u);
+    should(raised[0]).match(/\[masked\]/u);
+  });
+
+  it('should leave words over the bound out whole: they are never cut before the mask, and the mask never sees a cut text', async () => {
+    // Arrange: far more words than the bound, a made-up secret begins early and runs past it
+    const condition = `the build, with FAKE-SECRET-${'0123456789'.repeat(600)} in its env`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const seenByMask: number[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => {
+          seenByMask.push(text.length);
+          return text;
+        },
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/FAKE-SECRET|the build/u);
+    should(seenByMask).eql([]);
+  });
+
+  it('should leave the ferret own words out, and still tell, when the mask fails: nothing unmasked is ever told', async () => {
+    // Arrange
+    const sessions = [
+      view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition: 'the build' } }),
+    ];
+    const raised: string[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async () => {
+          throw new Error('the vault is away');
+        },
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/the build/u);
+    should(raised[0]).match(/still waits, past its own time/u);
+  });
+
+  it('should tell a ferret whose watcher died AGAIN in a later stretch of work: "Got it" counts for that stretch only', async () => {
+    // Arrange: the same ferret, no live watcher, in two different turns (state as the core writes it: a turn number, no turn start time); the owner pressed Got it on the first
+    const lost = (turn: number) => [view('d1', { status: 'running', turn }, {}, { hasLiveMonitor: false })];
+    const first = drivenSightings(lost(7), NOW, options)[0] as DrivenSighting;
+    const second = drivenSightings(lost(8), NOW, options)[0] as DrivenSighting;
+    const h = ports({ [`d1|${drivenRef(first)}`]: 'dismissed' }, []);
+
+    // Act
+    await tellDriven(h.ports, [first]);
+    const again = await tellDriven(h.ports, [second]);
+
+    // Assert
+    should(drivenRef(first)).not.equal(drivenRef(second));
+    should(again.raised).equal(1);
+    should(h.told).eql([{ sessionId: 'd1', sourceRef: drivenRef(second) }]);
+  });
+
+  it('should say that Got it holds for that stretch of work only, and tell no time it does not have', () => {
+    // Act
+    const words = drivenWords({ sessionId: 'd1', kind: 'dead_monitor', turn: 7 }, 'alvina');
+
+    // Assert
+    should(words.why).not.match(/since/u);
+    should(words.howToResolve).match(/Got it/u);
+  });
+
+  it('should keep one key for the same turn seen again, and a turn-less ferret keeps the plain key', () => {
+    // Assert
+    should(drivenRef({ kind: 'dead_monitor', turn: 7 })).equal(drivenRef({ kind: 'dead_monitor', turn: 7 }));
+    should(drivenRef({ kind: 'dead_monitor' })).equal('warden-driven-seen.dead_monitor');
   });
 
   it('should count a notice the board refused as nothing told', async () => {

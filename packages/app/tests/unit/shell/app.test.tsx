@@ -48,6 +48,28 @@ const boardApp = implementApp(boardManifest, {
   },
 });
 
+// Settings › Updates: its own page, and the one that must still offer an update when only its contract differs.
+const updatesManifest = {
+  id: 'updates',
+  title: 'Updates',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['view'],
+  actions: {
+    routes: ['GET /v1/update-door', 'POST /v1/update-door'].map(key => ({
+      key,
+      minimum: 'authenticated',
+      caller: 'any',
+      audit: 'skip',
+    })),
+  },
+  ui: { settings: [{ id: 'updates', label: 'Updates', order: 60 }] },
+} as unknown as Manifest;
+const updatesApp = implementApp(updatesManifest, {
+  build: () => ({ screens: {}, settings: { updates: () => <p data-testid="updates-page">The updates page</p> } }),
+});
+
 const agendaManifest = {
   id: 'agenda',
   title: 'Agenda',
@@ -55,7 +77,7 @@ const agendaManifest = {
   api: 5,
   core: false,
   kinds: ['view'],
-  ui: { screens: [{ id: 'agenda', path: 'agenda' }] },
+  ui: { screens: [{ id: 'agenda', path: 'agenda', nav: { label: 'Inbox', order: 1 } }] },
 } as unknown as Manifest;
 
 const usageManifest = {
@@ -229,6 +251,7 @@ const surfaces: SurfaceEntry[] = [
   entry(agendaManifest, skeletonApp(agendaManifest), 'h-agenda'),
   entry(usageManifest, skeletonApp(usageManifest), 'h-usage'),
   entry(multiManifest, multiApp, 'h-multi'),
+  entry(updatesManifest, updatesApp, 'h-updates'),
   entry(formManifest, formApp, 'h-form'),
   entry(fillerManifest, fillerApp, 'h-filler'),
   entry(bodyManifest, bodyApp, 'h-body'),
@@ -248,7 +271,13 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 
-function setup(daemonContracts: Record<string, string>) {
+/** What a computer's update door answers: a press, behind a newer version. */
+const DOOR = { door: 1, can: 'press', way: 'nix', behind: true, running: false, last: null };
+
+function setup(
+  daemonContracts: Record<string, string>,
+  over: { readonly appVersion?: string; readonly door?: 'press' | 'none' } = {},
+) {
   const transport = new FakeTransport((request: TransportRequest) => {
     if (request.path === '/v1/plugins') {
       return json(
@@ -259,13 +288,15 @@ function setup(daemonContracts: Record<string, string>) {
       );
     }
     if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+    if (request.path === '/v1/update-door' && over.door === 'press')
+      return json(request.method === 'POST' ? { ...DOOR, running: true } : DOOR);
     return json({ error: 'none', code: 'not_found' }, 404);
   });
   const storage = memoryStore();
   const daemons = new DaemonList({ storage, now: () => 1 });
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
   const runtime = new ShellRuntime({
-    appVersion: '5.1.0',
+    appVersion: over.appVersion ?? '5.1.0',
     surfaces,
     daemons,
     connect: async () => transport,
@@ -328,9 +359,70 @@ describe('the app shell', () => {
       />,
     );
     await settle();
-    expect(view.container.textContent).toContain('Update this daemon to use Board');
+    expect(view.container.textContent).toContain('Update this daemon to use Board: run fy update on that computer.');
+    expect(view.container.textContent).not.toContain('`');
     expect(built).toBe(0);
     await view.unmount();
+  });
+
+  describe('Settings › Updates on a computer older than this app, when only the contract of Updates differs', () => {
+    const open = async (daemonContracts: Record<string, string>, over: Parameters<typeof setup>[1] = {}) => {
+      const { runtime, storage, transport } = setup(daemonContracts, over);
+      const view = await mount(
+        <App
+          runtime={runtime}
+          themes={new ThemePreferenceStore(storage)}
+          layouts={new DeviceLayoutStore(storage)}
+          browser={browser}
+          scroll={new ScrollMemory(null)}
+        />,
+      );
+      await settle();
+      return { view, transport };
+    };
+    const button = (root: HTMLElement) =>
+      [...root.querySelectorAll('button')].find(candidate => candidate.textContent === 'Update now');
+
+    test('the computer is behind: the sentence and the button are there, and one press calls the door once', async () => {
+      go('/d/d1/settings/updates');
+      const { view, transport } = await open({ updates: 'h-updates-next' }, { door: 'press' });
+      expect(view.container.textContent).toContain('This computer runs an older version than this app.');
+      expect(view.container.querySelector('[data-testid="updates-page"]')).toBeNull();
+      const press = button(view.container);
+      expect(press).toBeDefined();
+      await interact(() => press?.click());
+      await settle();
+      expect(transport.paths().filter(path => path === 'POST /v1/update-door')).toHaveLength(1);
+      await view.unmount();
+    });
+
+    test('the app is the older side: it says to reload, and shows no button and asks no door', async () => {
+      go('/d/d1/settings/updates');
+      const { view, transport } = await open({ updates: 'h-updates-next' }, { appVersion: '4.9.0', door: 'press' });
+      expect(view.container.textContent).toContain('Reload the app to use Updates.');
+      expect(button(view.container)).toBeUndefined();
+      expect(view.container.querySelector('[data-updates-behind]')).toBeNull();
+      expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
+      await view.unmount();
+    });
+
+    test('another plugin is blocked: its own line, and no button', async () => {
+      go('/d/d1/board');
+      const { view } = await open({ board: 'h-board-next' }, { door: 'press' });
+      expect(view.container.textContent).toContain('Update this daemon to use Board');
+      expect(view.container.querySelector('[data-updates-behind]')).toBeNull();
+      expect(button(view.container)).toBeUndefined();
+      await view.unmount();
+    });
+
+    test('the computer has no door (a 404): the command, to copy, and no button', async () => {
+      go('/d/d1/settings/updates');
+      const { view } = await open({ updates: 'h-updates-next' }, { door: 'none' });
+      expect(view.container.textContent).toContain('This computer runs an older version than this app.');
+      expect(view.container.querySelector('[data-updates-behind-command] code')?.textContent).toBe('fy update');
+      expect(button(view.container)).toBeUndefined();
+      await view.unmount();
+    });
   });
 
   test('a skeleton plugin shows the skeleton sentence', async () => {
@@ -394,7 +486,11 @@ describe('the app shell', () => {
       expect(drawn[path]).toBe(want);
       // (The shell's own pages, Look and feel and This device, sit first in the list; only the plugin tabs are meant here.)
       const links = [...view.container.querySelectorAll('nav[aria-label="Plugin settings"] .fy-tab-group a')];
-      expect(links.map(link => link.getAttribute('href'))).toEqual([
+      // (Updates has a tab of its own in this scene, for the rows of a computer older than the app; it is not this test's subject.)
+      const hrefs = links
+        .map(link => link.getAttribute('href'))
+        .filter(href => !href?.startsWith('/d/d1/settings/updates'));
+      expect(hrefs).toEqual([
         '/d/d1/settings/appearance',
         '/d/d1/settings/device',
         '/d/d1/settings/multi/first',
@@ -493,7 +589,7 @@ describe('the app shell', () => {
     await settle();
     const nav = view.container.querySelector('nav[data-slot="nav"]');
     expect(nav?.className).toContain('fy-nav--dock');
-    expect([...(nav?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href'))).toContain('/d/d1/board');
+    expect([...(nav?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href'))).toContain('/d/d1/agenda');
     expect(document.documentElement.dataset.theme).toBe('mission-light');
     await view.unmount();
   });

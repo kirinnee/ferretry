@@ -103,10 +103,7 @@ const WHO_HEADER = /^(?:who|owner|by|actor|whose)$/u;
 const OWNER_CELL = /^(?:you|owner|human|for you)$/u;
 const NOTHING = /^(?:none|nothing|n\/a|nil|no action|no further action|no input)(?![\p{L}\p{N}])/iu;
 const ONLY_DASHES = /^[-–—\s]*$/u;
-const AGENDA_ITEM_REFERENCE = new RegExp(
-  `(?:\\?|${ASK_REFERENCE_SIGIL_CLASS})A\\d+\\b|attention item|agenda item`,
-  'iu',
-);
+const AGENDA_ITEM_REFERENCE = new RegExp(`${ASK_REFERENCE_SIGIL_CLASS}A\\d+\\b|attention item|agenda item`, 'iu');
 
 const NEXT_LINE_BREAK = /\r\n|\r|\n/u;
 

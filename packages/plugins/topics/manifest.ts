@@ -1,12 +1,20 @@
-import { AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
-import { LaunchParts } from '@ferretry/core-ferrets/contract';
-import { definePlugin, panel, route, screen } from '@ferretry/kernel/manifest';
-import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
+import { ANSWER_RIGHT, AsksPortV2, TopicsLive, TopicsModes } from '@ferretry/core-asks/contract/v2';
+import { FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import {
+  CONVERSATION_MODES_SLOT,
+  ConversationPort,
+  MODES_FILE_FORMAT,
+  ModesFileSchema,
+} from '@ferretry/plugin-conversation/contract';
+import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
+import { defineState } from '@ferretry/kernel/contract';
+import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
+import { ITEM_TOPIC_PAGE_SLOT, TOPICS, TOPICS_MODE_CHANGED_AUDIT } from './contract/index.ts';
 
 /**
  * Topics: the record of work that goes on for days and of facts needed again, as a plugin of its own. Step 2 of the untangling: this
  * plugin DECLARES and MOUNTS the five routes of the topic object (`/v1/topics…`); the handlers and the stored rows are still Asks'
- * (the rows stay in `asks.sqlite` for good, behind the port). Same URLs, same grants, same answers as before. Step 9: the topic's page is
+ * (the rows stay in `asks.sqlite` for good, behind the port). Same URLs, same answers as before; the two that write ask for `ANSWER_RIGHT`. Step 9: the topic's page is
  * this plugin's too, at the address it always had; what another plugin knows of a topic it draws there itself, in a slot.
  */
 const AUDIT = {
@@ -15,7 +23,19 @@ const AUDIT = {
 const GUARD = {
   none: 'ask words a ferret, the daemon or the owner wrote; an input holds its prompt, never the value typed',
 } as const;
+const ID: VerbArgDecl = { name: 'id', help: 'the topic, like T12 (without the #: a shell drops it)' };
+const FILE: VerbOptionDecl = { flag: '-f, --file <path>', help: 'the document, YAML or JSON, or - for stdin' };
+
 const read = { minimum: 'operator', caller: 'any', noStore: true, audit: AUDIT, guard: GUARD } as const;
+
+/** Each ferret's own recorded topics mode (`state/topics/modes.json`); a recorded value always wins over "on". */
+const MODES = defineState({
+  name: 'modes',
+  path: 'modes.json',
+  store: 'json',
+  format: MODES_FILE_FORMAT,
+  schema: ModesFileSchema,
+});
 
 export default definePlugin({
   id: TOPICS,
@@ -25,14 +45,30 @@ export default definePlugin({
   core: false,
   kinds: [],
 
-  needs: { asks: AsksPortV2 },
+  needs: { asks: AsksPortV2, ferrets: FerretsPort },
+  // Conversation (optional): the line a switch leaves for the ferret's next message goes through it.
+  uses: { conversation: ConversationPort },
 
   // While this plugin runs, Asks reads and applies a topic's stored permission; off, a stored `own` counts as `ask` (the gate).
-  hooks: { takes: [{ hook: TopicsLive, key: 'topics' }, { hook: LaunchParts }] },
+  hooks: {
+    takes: [
+      { hook: TopicsLive, key: 'topics' },
+      { hook: TopicsModes, key: 'topics' },
+      { hook: LaunchParts },
+      // A removed ferret takes its switch row with it (an archived one keeps it: a ferret that comes back keeps what the owner pressed).
+      { hook: FerretChanged },
+    ],
+  },
+  // Topics mode: each ferret's own recorded switch (`state/topics/modes.json`), written only when somebody presses it.
+  data: { state: [MODES] },
 
   instructions: [
     // An item and its topic together: only where both run. How a task and a topic meet is the Board's (`tasks-topics.md`).
-    { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    {
+      id: 'agenda-topics',
+      text: 'instructions/agenda-topics.md',
+      when: { role: 'lead', background: false, withPlugin: 'agenda' },
+    },
     { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
     // WHEN unfinished work is written down. With the agenda on, its own texts say so.
     { id: 'topics-chat', text: 'instructions/topics-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
@@ -40,8 +76,27 @@ export default definePlugin({
 
   actions: {
     routes: [
+      // Topics mode: whether a ferret may make topics of its own (the switch Agenda and Work have, beside them in the ferret's Options).
+      route('GET /v1/ferrets/:ferretId/topics-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of one switch' },
+        guard: { none: 'a boolean and a sentence' },
+      }),
+      route('PATCH /v1/ferrets/:ferretId/topics-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: ANSWER_RIGHT,
+        noStore: true,
+        // It opens and shuts a right (the merge grant), so it is recorded, as Agenda's and Work's are.
+        audit: { record: TOPICS_MODE_CHANGED_AUDIT },
+        naturallyIdempotent: 'sets one switch; the same press again changes nothing and leaves no second line',
+        guard: { none: 'a boolean and a sentence' },
+      }),
       route('POST /v1/topics', {
         ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
       }),
       route('GET /v1/topics', read),
@@ -50,22 +105,88 @@ export default definePlugin({
       route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {
         ...read,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
+    ],
+    // `fy topic …`: a topic is written WHOLE, from a file, with the etag the last read printed; no verb appends to it.
+    cli: [
+      verb('topic mode', {
+        summary: 'switch topics mode for a ferret: whether it may make topics of its own',
+        args: [{ name: 'mode', help: 'on or off', optional: true }],
+        options: [{ flag: '--ferret <id>', help: 'the ferret to read or switch' }],
+      }),
+      verb('topic new', {
+        summary:
+          'create a topic: premise, context and free-form tabs, from a file (refused when an open topic is near)',
+        args: [],
+        options: [
+          FILE,
+          { flag: '--new', help: 'it is a different topic from the near open one that refused it (needs --reason)' },
+          { flag: '--reason <why>', help: 'with --new: why it is a different topic' },
+        ],
+      }),
+      verb('topic show <id>', {
+        summary: 'print a topic and the items open on it (--changes: what its last rewrite changed)',
+        args: [ID],
+        options: [
+          { flag: '--yaml', help: 'print the whole document as the file `put` takes back' },
+          {
+            flag: '--changes',
+            help: 'print what the last rewrite changed (this version against the one it replaced), as text',
+          },
+        ],
+      }),
+      verb('topic put <id>', {
+        summary:
+          'replace the whole topic with the edited file `topic show <id> --yaml` printed (refused if it changed since)',
+        args: [ID],
+        options: [FILE],
+      }),
+      verb('topic autonomy <id> <value>', {
+        summary: 'owner: set own (including merge grant) or ask for this topic',
+        args: [ID, { name: 'value', help: 'own or ask' }],
+        options: [],
+      }),
+      verb('topic pin <id> <text>', {
+        summary: 'owner: pin a suggestion on the topic',
+        args: [ID, { name: 'text', help: 'one line, at most 200 characters' }],
+        options: [],
+      }),
+      verb('topic unpin <id> <pin-id>', {
+        summary: 'owner: remove a pinned suggestion',
+        args: [ID, { name: 'pin-id', help: 'the pinned suggestion id from topic show' }],
+        options: [],
+      }),
+      verb('topic ls', {
+        summary: 'list the open topics (inside a ferret: yours first with their open items, then how many are others)',
+        args: [],
+        options: [],
+      }),
+      verb('topic items <id>', {
+        summary: 'list the items on a topic, newest first',
+        args: [ID],
+        options: [
+          { flag: '--state <state>', help: 'only this state, like open or closed' },
+          { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
+        ],
       }),
     ],
   },
 
   ui: {
     screens: [
-      // The topics of a machine. The Agenda has a Topics tab of its own, so this is a place in the nav only where the Agenda is off.
-      screen('topics', {
-        path: 'topics',
-        nav: { label: 'Topics', icon: 'layers', order: 10, insteadOf: 'agenda.agenda' },
-      }),
+      // The topics of a machine, by address only: topics belong to their ferret (its side panel), so no menu entry lists them all.
+      screen('topics', { path: 'topics' }),
       // One topic's page (Work E16): its document, its pages, and the tabs other plugins fill.
       screen('topic', { path: 'topic/:topic' }),
     ],
-    // A page of a topic inside an item of the Agenda (its `from-topic` tab).
-    panels: [panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 })],
+    panels: [
+      // The topics of ONE ferret, beside its chat: a tab of the side panel, and on a phone of the row on top.
+      panel('ferret.side', { id: 'topic', order: 9 }),
+      panel(CONVERSATION_MODES_SLOT, { id: 'ferret-topics-mode', order: 21 }),
+      // A page of a topic inside an item of the Agenda (its `from-topic` tab).
+      panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 }),
+    ],
   },
 });

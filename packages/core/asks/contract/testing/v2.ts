@@ -39,6 +39,8 @@ import {
   findRows,
   fitRow,
   harnessPromptFlag,
+  requestFlag,
+  toldFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -61,6 +63,7 @@ import {
   type RequestMeta,
   RequestMetaSchema,
   requireOwner,
+  requireDeviceForRight,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
@@ -307,6 +310,7 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+        requireDeviceForRight(by, { raiser: ask.raiser, raiseKey: ask.full.raiseKey }, answer);
         if (answer.effect === 'dismiss') {
           // The real store lists a dismissal among the owner's acts (its effect says so); `apply` is not run for it.
           store.sequence += 1;
@@ -519,6 +523,10 @@ export class StubAsksV2 implements AsksApiV2 {
             at,
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
+            ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(type === 'notice' && state === 'open' ? { version: full.version } : {}),
+            ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),
       query,
@@ -527,7 +535,10 @@ export class StubAsksV2 implements AsksApiV2 {
   }
 
   async show(ref: AskRef): Promise<AskFull | undefined> {
-    return this.#store.asks.get(ref)?.full;
+    const full = this.#store.asks.get(ref)?.full;
+    if (full === undefined) return undefined;
+    const { type, from, raisedBy, raiser, raiseKey } = full;
+    return { ...full, ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: raiseKey ?? null }) };
   }
 
   child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;
@@ -807,6 +818,9 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       await fixture.view(lead).answer(answered, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api.show(answered))?.state).toBe('answered');
       expect((await api.show(answered))?.answeredBy).toBe(lead);
+      // The row of a list says it too, so a list of what is over names who answered; an open one has nobody to name.
+      const listed = (await api.find({ state: ['answered'] })).rows.find(row => row.id === answered);
+      expect(listed?.answeredBy).toBe(lead);
       expect((await api.answers({})).rows.map(row => row.by)).toEqual([lead]);
       const snoozed = await onSub(2);
       await fixture.view(lead).snooze(snoozed, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' });
@@ -1379,8 +1393,15 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       // The same answer retried after the restart is the same answer, not a second one.
       await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api().answers({})).rows).toHaveLength(2);
-      // A dismissal is never an answer: nobody is recorded as having answered it.
+      // A dismissal is never an answer: nobody is recorded as having answered it, on the item or in a list.
       expect((await api().show(plain))?.answeredBy).toBeUndefined();
+      const over = (await api().find({ state: ['answered', 'dismissed'] })).rows;
+      expect(over.map(row => [row.id, row.answeredBy]).sort()).toEqual(
+        [
+          [keyed, lead],
+          [plain, undefined],
+        ].sort(),
+      );
     });
   });
 }

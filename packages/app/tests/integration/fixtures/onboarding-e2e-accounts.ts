@@ -15,10 +15,16 @@ interface FakeLogin {
   readonly harness: Harness;
   readonly label: string;
   ready: boolean;
+  /** Codex only: the person chose the link (an address to paste back) instead of the device code. */
+  link?: boolean;
+  /** Codex link: the address that was pasted back was refused, so the sign-in ended and offers the device code. */
+  refused?: boolean;
 }
 
 const NOW = '2026-11-23T09:00:00.000Z';
 const LATER = '2026-11-23T09:10:00.000Z';
+/** A sign-in flow runs out far from any test's clock: the real daemon says when, and a fixture must not be already past it. */
+const FLOW_ENDS = '2999-01-01T00:00:00.000Z';
 const TOOL: Record<Harness, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 export class FakeAccounts {
@@ -66,6 +72,7 @@ export class FakeAccounts {
           },
       usage: { fiveHour: {}, weekly: {} },
       usedBy: login.ready ? [this.runtimeOf(login).name] : [],
+      ...(login.ready ? { email: 'anna@example.com' } : {}),
       signIn: login.ready ? { available: false, reason: 'already signed in' } : { available: true },
       checkNow: { available: true },
       signOut: {
@@ -83,7 +90,7 @@ export class FakeAccounts {
       loginId: login.id,
       identity: `${login.harness}:${login.id}`,
       startedAt: NOW,
-      expiresAt: LATER,
+      expiresAt: FLOW_ENDS,
     };
     if (login.harness === 'claude-code')
       return state === 'complete'
@@ -94,6 +101,22 @@ export class FakeAccounts {
             state: 'awaiting-code',
             verificationUrl: 'https://claude.example.test/oauth/authorize?code=true',
           };
+    if (login.refused === true && state !== 'complete')
+      return {
+        harness: 'codex',
+        ...base,
+        state: 'failed',
+        reason: 'Codex could not finish signing in with that address.',
+        remedy: 'Try again, or use a device code.',
+        lastCode: 'rejected',
+      };
+    if (login.link === true && state !== 'complete')
+      return {
+        harness: 'codex',
+        ...base,
+        state: 'awaiting-callback',
+        verificationUrl: 'https://auth.example.test/oauth/authorize?response_type=code&state=fake-state',
+      };
     return state === 'complete'
       ? { harness: 'codex', ...base, state: 'complete' }
       : {
@@ -163,6 +186,10 @@ export class FakeAccounts {
     }
     if (method === 'POST' && path === '/v1/logins/sign-in') {
       const login = this.logins.find(candidate => candidate.id === (request.body as { loginId?: string }).loginId);
+      if (login !== undefined) {
+        login.link = (request.body as { method?: string }).method === 'link';
+        login.refused = false;
+      }
       return login === undefined ? undefined : json(this.flowOf(login, 'awaiting'));
     }
     const flow = /^\/v1\/logins\/sign-in\/flow-([^/]+)$/u.exec(path);
@@ -173,10 +200,21 @@ export class FakeAccounts {
         const count = (this.reads.get(login.id) ?? 0) + 1;
         this.reads.set(login.id, count);
         // Codex: the person approves the device grant elsewhere, and the second poll finds it done.
-        if (login.harness === 'codex' && count >= 2) this.signIn(login);
+        if (login.harness === 'codex' && login.link !== true && count >= 2) this.signIn(login);
         return json(this.flowOf(login, login.ready ? 'complete' : 'awaiting'));
       }
       if (method === 'POST') {
+        // A Codex address that holds WRONG is refused: the sign-in ends and offers the device code.
+        if (
+          login.harness === 'codex' &&
+          String((request.body as { code?: string } | undefined)?.code ?? '').includes('WRONG')
+        ) {
+          login.refused = true;
+          return json({ outcome: 'accepted', flow: this.flowOf(login, 'awaiting') });
+        }
+        // A made-up wrong code (it starts with WRONG) is refused the way the daemon words it, and the sign-in goes on waiting.
+        if (String((request.body as { code?: string } | undefined)?.code ?? '').startsWith('WRONG'))
+          return json({ outcome: 'refused', reason: 'Claude did not accept that code. Copy all of it.' });
         this.signIn(login);
         return json({ outcome: 'accepted', flow: this.flowOf(login, 'complete') });
       }

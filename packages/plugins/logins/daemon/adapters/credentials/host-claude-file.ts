@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { RootsPort } from '@ferretry/kernel/contract';
 import { type HostCredentialFacts, localCredentialFacts } from '../../lib/credentials/credential-status.ts';
@@ -10,6 +11,25 @@ export const MAX_SIGN_IN_FILE_BYTES = 64 * 1024;
 
 /** The one file of the person's Claude home this adapter opens; the manifest's `harnessFiles` names it too. */
 const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
+
+/** The fixed word in front of what is hashed, so the digest is no bare hash of a token anyone else could make. */
+const SIGN_IN_DIGEST_WORD = 'ferretry/host-sign-in/1:';
+
+/**
+ * A short digest of the sign-in's renewal token: which sign-in the terminal holds, and nothing a person could sign in with. It
+ * leaves this module as sixteen hex characters; the token never does. `undefined` when the file names no renewal token or is no JSON.
+ */
+export function signInDigestOf(text: string): string | undefined {
+  try {
+    const root = JSON.parse(text) as { readonly claudeAiOauth?: { readonly refreshToken?: unknown } } | null;
+    const token = root?.claudeAiOauth?.refreshToken;
+    return typeof token === 'string' && token !== ''
+      ? createHash('sha256').update(`${SIGN_IN_DIGEST_WORD}${token}`).digest('hex').slice(0, 32)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The person's OWN Claude sign-in file (`store: host`, `<home>/.claude/.credentials.json`), reduced HERE, by the shared
@@ -36,7 +56,12 @@ export async function readHostClaudeCredential(
     if (stat.size > MAX_SIGN_IN_FILE_BYTES)
       return { outcome: 'unreadable', reason: 'the file is larger than a sign-in file can be' };
     const text = await file.readText(MAX_SIGN_IN_FILE_BYTES);
-    return { outcome: 'found', facts: localCredentialFacts('claude', { outcome: 'found', blob: text }, undefined) };
+    const signIn = signInDigestOf(text);
+    return {
+      outcome: 'found',
+      facts: localCredentialFacts('claude', { outcome: 'found', blob: text }, undefined),
+      ...(signIn === undefined ? {} : { signIn }),
+    };
   } catch {
     return { outcome: 'unreadable', reason: 'the file could not be read' };
   }

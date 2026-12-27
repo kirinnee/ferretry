@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import { hostAssembly, runtimesDaemon, type RuntimesAssembly } from '../../../daemon/index.ts';
 import { GenericRuntimes } from '../../../daemon/lib/generic-runtime.ts';
+import { installFailureSentence } from '../../../app/features/import-kit/install-failure.ts';
 import { cleanupWorlds, fleetWorld } from '../support/fleet-world.ts';
 
 const hosts: TestHost[] = [];
@@ -82,6 +83,8 @@ async function fixture(
     installerLies?: true;
     /** The package manager's run never answers until `release()` (an installer that hangs). */
     hangSpawn?: true;
+    /** The pinned installer tells these (received, total) byte counts as it downloads, then waits for `release()`. */
+    installerBytes?: readonly (readonly [number, number])[];
     /** Claude Code and Codex are not on this machine (so installing them runs a manager). */
     noMainTools?: true;
     optIn?: boolean;
@@ -131,8 +134,12 @@ async function fixture(
           installer: {
             ...(options.optIn === true ? { optIn: true as const } : {}),
             command: 'download Fourth 1.0.0 from its official release',
-            run: async () => {
+            run: async onBytes => {
               installerRuns += 1;
+              if (options.installerBytes !== undefined) {
+                for (const [received, total] of options.installerBytes) onBytes?.(received, total);
+                await hanging;
+              }
               if (options.installerFails !== undefined)
                 return { installed: false, sentence: options.installerFails } as { installed: boolean };
               if (options.installerLies === true) return { installed: true };
@@ -794,6 +801,9 @@ test('login capability, sign-in and empty discovery prevent native launch, and i
 
 test('native runtime compatibility is checked before any login status or credential-store read', async () => {
   const f = await fixture();
+  // The daemon's own first reading of the runtimes (to tell the views what moves) is over before the reads are watched.
+  await f.host.settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
   let reads = 0;
   const destinations: string[] = [];
   f.logins.get = async () => {
@@ -1054,6 +1064,63 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
   expect(f.installerRuns()).toBe(1);
   expect(f.spawns).toEqual([]);
+});
+
+test('Codex’s own installer tells how far its download is: the progress carries those bytes while it installs, and none once it is finished', async () => {
+  const f = await fixture();
+  f.installed(false);
+  let whileInstalling: unknown;
+  const assembled = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      exclusively: async work => await work(),
+      installTools: async (request, _governance, onProgress) => {
+        onProgress?.({ harness: 'codex', stage: 'waiting', command: 'download Codex', pinned: true });
+        onProgress?.({ harness: 'codex', stage: 'running', command: 'download Codex' });
+        onProgress?.({ harness: 'codex', stage: 'bytes', received: 10, total: 100 });
+        whileInstalling = assembled.installProgress?.().items.find(item => item.harness === 'codex');
+        onProgress?.({
+          harness: 'codex',
+          stage: 'finished',
+          outcome: { harness: 'codex', outcome: 'installed', command: 'x', path: '/bin/codex', output: [] },
+        });
+        return { outcomes: request.harnesses.map(harness => ({ harness, outcome: 'already-installed' as const })) };
+      },
+    },
+  });
+  await assembled.setup.installTools({ harnesses: ['codex'] }, undefined);
+  expect(whileInstalling).toMatchObject({ harness: 'codex', stage: 'installing', bytes: { received: 10, total: 100 } });
+  const after = assembled.installProgress?.().items.find(item => item.harness === 'codex');
+  expect(after?.stage).toBe('done');
+  expect(after?.bytes).toBeUndefined();
+});
+
+test('a pinned download tells how far it is: the progress route carries the bytes while it installs (at most twice a second), and none once it is checked', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerBytes: [
+      [10, 100],
+      [20, 100],
+    ],
+  });
+  f.installed(false);
+  const progress = async () =>
+    (await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json<{
+      items: { harness: string; stage: string; bytes?: { received: number; total: number } }[];
+    }>();
+  const running = f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  // Two counts arrived at once: the second is inside the same half second and is not kept.
+  expect((await progress()).items).toEqual([
+    expect.objectContaining({ harness: 'fourth', stage: 'installing', bytes: { received: 10, total: 100 } }),
+  ]);
+  f.release();
+  expect((await running).status).toBe(200);
+  const after = (await progress()).items[0];
+  expect(after?.stage).toBe('done');
+  expect(after?.bytes).toBeUndefined();
 });
 
 test('an installer that says it installed, with nothing found afterwards, says so in one sentence and fails', async () => {
@@ -1456,7 +1523,7 @@ test('a harness that declares a machine sign-in runs a runtime with no login rec
   expect(row?.credential).toEqual({
     id: 'fourth',
     store: 'host',
-    label: 'Signed in on this machine through fourth',
+    label: "this computer's sign-in",
     status: 'checking',
   });
   expect(await machine.start()).toEqual({ allow: true });
@@ -1527,29 +1594,51 @@ test('a machine whose only runtime is on a registered harness is set up, and one
   expect(await setUp({})).toEqual([false, 0]);
 });
 
-test('a machine sign-in harness allows ONE runtime: a second is refused by name, and the first can be changed', async () => {
+test('a machine sign-in harness allows a second and a third runtime on the one sign-in: same login id, nothing copied, the first untouched', async () => {
   const f = await fixture({
     configured: false,
     files: { first: { harness: 'fourth', login: 'fourth', profile: 'plain' } },
     signIn: 'machine',
   });
-  const change = (name: string, create: boolean) => ({
+  const change = (name: string) => ({
     kind: 'runtime.put',
     name,
     credential: 'whatever',
     profile: 'plain',
     harness: 'fourth',
-    create,
+    create: true,
   });
-  const second = await f.proposal(change('second', true));
-  expect(second.status).toBe(409);
-  expect(JSON.stringify(second.body)).toContain('signs in once for the whole machine');
-  expect(JSON.stringify(second.body)).toContain('use runtime first instead');
-  const same = await f.proposal(change('first', false));
-  expect(same.status, JSON.stringify(same.body)).toBe(200);
+  const firstBefore = JSON.stringify(f.kernel.config.collection(RUNTIME_ITEMS as never).get('first'));
+  let asked = 0;
+  f.logins.launchRefusal = async () => {
+    asked += 1;
+    return undefined;
+  };
+  for (const name of ['second', 'third']) {
+    const staged = await f.proposal(change(name));
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+  }
+  const files = f.kernel.config.collection(RUNTIME_ITEMS as never);
+  // Every runtime names the harness's own key as its login: the one sign-in of this computer, counted once, whatever the number of runtimes.
+  for (const name of ['first', 'second', 'third'])
+    expect(files.get(name)).toMatchObject({ harness: 'fourth', login: 'fourth' });
+  expect(JSON.stringify(files.get('first'))).toBe(firstBefore);
+  for (const name of ['first', 'second', 'third']) expect(await f.source?.resolve(name)).toMatchObject({ ok: true });
+  // No login was read or spent for any of them: the sign-in is the computer's own, so nothing of it was copied or asked for.
+  expect(asked).toBe(0);
+  const rows = (await f.host.request('GET', '/v1/runtimes')).json<{
+    runtimes: { name: string; credential: { id: string; store: string; label?: string } }[];
+  }>().runtimes;
+  for (const name of ['first', 'second', 'third'])
+    expect(rows.find(row => row.name === name)?.credential).toMatchObject({
+      id: 'fourth',
+      store: 'host',
+      label: "this computer's sign-in",
+    });
 });
 
-test('two staged creates of a machine sign-in harness cannot both apply: the second is refused when it is applied', async () => {
+test('two staged creates of a machine sign-in harness both apply', async () => {
   const f = await fixture({ configured: false, signIn: 'machine' });
   const stage = async (name: string) => {
     const staged = await f.proposal({
@@ -1566,13 +1655,11 @@ test('two staged creates of a machine sign-in harness cannot both apply: the sec
   const first = await stage('first');
   const second = await stage('second');
   expect((await f.apply(first)).status).toBe(200);
-  const late = await f.apply(second);
-  expect(late.status).toBe(409);
-  expect(JSON.stringify(late.body)).toContain('use runtime first instead');
-  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('second')).toBe(false);
+  expect((await f.apply(second)).status).toBe(200);
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('second')).toBe(true);
 });
 
-test('a hand-written second runtime of a machine sign-in harness is refused where it is read and cannot start', async () => {
+test('a hand-written second runtime of a machine sign-in harness is read and starts, as the first does', async () => {
   const f = await fixture({
     configured: false,
     signIn: 'machine',
@@ -1582,10 +1669,7 @@ test('a hand-written second runtime of a machine sign-in harness is refused wher
     },
   });
   expect(await f.source?.resolve('alpha')).toMatchObject({ ok: true });
-  expect(await f.source?.resolve('beta')).toMatchObject({
-    ok: false,
-    sentence: expect.stringContaining('use runtime alpha instead'),
-  });
+  expect(await f.source?.resolve('beta')).toMatchObject({ ok: true });
 });
 
 test('a runtime added on a login only one registered tool can spend runs that tool, with no harness named', async () => {
@@ -2396,4 +2480,23 @@ describe('native tools: a FIRST runtime file over another login’s own runtime 
     const applied = await f.apply(staged.json<{ id: string }>().id);
     expect([applied.status, applied.status === 403 ? 'asked' : '']).toEqual([200, '']);
   });
+});
+
+test('a blocked download, as the daemon words it, reaches the card as words a person can act on (both sides, one chain)', async () => {
+  for (const [raw, where, code] of [
+    ['getaddrinfo EAI_AGAIN storage.googleapis.com', 'storage.googleapis.com', 'EAI_AGAIN'],
+    ['ECONNREFUSED: Unable to connect. Is the computer able to access the url?', 'the download server', 'ECONNREFUSED'],
+  ] as const) {
+    const f = await fixture({ noInstall: true, installer: true, installerFails: raw });
+    f.installed(false);
+    const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+      body: { harnesses: ['fourth'] },
+    });
+    const outcome = answered.json<{ outcomes: Parameters<typeof installFailureSentence>[1][] }>().outcomes[0];
+    // The daemon's reason and its log line stay as they are: its own words in front of the raw error.
+    expect(outcome?.reason).toBe(`Fourth could not be installed: ${raw}`);
+    expect(installFailureSentence('Fourth', outcome as never, true)).toBe(
+      `Fourth could not be installed: this computer could not reach ${where}. Check its internet connection, or whether a firewall or proxy blocks that address, then try again. (${code})`,
+    );
+  }
 });

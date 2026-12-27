@@ -10,12 +10,13 @@ import {
   CODEX_SIGN_IN_SLOT,
   LoginChanged,
   LoginListSchema,
+  MISSING_TOOL_SLOT,
 } from '@ferretry/plugin-logins/contract';
 import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
-import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
+import { BUILTIN_ROW } from './sign-in-model.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
 /** What each tool opens: its own sign-in slot (Logins fills it), and the subject that locks Logins' add-login panel to its keys. */
@@ -43,7 +44,25 @@ export function createSignInPanel(client: PluginClient) {
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
-      (row, way, onAct) => {
+      (row, way, refresh, extra) => {
+        // A ticked tool that is not on this machine: its install card, and the page moves on to its sign-in once the tool is here.
+        if (row.state.kind === 'missing')
+          return daemon === undefined ? null : (
+            <span className="contents" data-sign-in-install={row.key}>
+              <PanelSlot
+                daemon={daemon}
+                slot={MISSING_TOOL_SLOT}
+                props={{
+                  harness: row.key,
+                  label: row.label,
+                  onInstalled: refresh,
+                  onChecked: (here: boolean | undefined) => {
+                    if (here === true) refresh();
+                  },
+                }}
+              />
+            </span>
+          );
         // The built-in agent takes keys only: Logins' add-a-login panel locked to its keys (API key, proxy or endpoint; no sign-in press).
         if (row.key === BUILTIN_ROW)
           return daemon === undefined ? null : (
@@ -70,8 +89,13 @@ export function createSignInPanel(client: PluginClient) {
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
         return way === 'sign-in' ? (
-          // The press on the row already said "sign in": the flow starts, and its idle press is the footer's primary.
-          <PanelSlot daemon={daemon} slot={opens.slot} props={{ onAct, autoStart: true }} />
+          // The press on the row already said "sign in": the sign-in is prepared as the page opens, and the footer is only Next.
+          <PanelSlot
+            key={row.key}
+            daemon={daemon}
+            slot={opens.slot}
+            props={{ setup: true, ...(extra === undefined ? {} : { extra }) }}
+          />
         ) : (
           <PanelSlot
             daemon={daemon}

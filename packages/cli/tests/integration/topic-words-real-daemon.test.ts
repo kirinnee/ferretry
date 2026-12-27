@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `core/asks/instructions/agenda.md`, `topics.md`, `agenda-topics.md`
+ * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `plugins/agenda/instructions/agenda.md`, `topics.md`, `agenda-topics.md`
  * and does what it says with the REAL `fy` against a REAL `fyd`: makes a topic, raises a choice and a to-do from the shapes
  * the text names (`fy agenda add --file`), reads them again with `fy agenda all`, rewrites one whole with `fy agenda put`
  * (the refusal of a rewrite that names nothing says the command), takes his answer as the next round, and finishes with
@@ -79,7 +79,7 @@ topic: ${topic}
 title: The fence plan is written
 about: The plan is on the topic.
 where: It is done.
-need: not-needed
+need: "Press Got it."
 tabs: not-needed
 after: Nothing; he can close it.
 `;
@@ -103,6 +103,8 @@ const file = async (name: string, text: string): Promise<string> => {
   return path;
 };
 const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
+/** A topic as a command and a file name it: `T12` of `#T12`. */
+const topicOf = (out: string): string => /#(T[1-9][0-9]*)\b/u.exec(out)?.[1] ?? '';
 
 describe('the start text, with the real CLI and a real daemon', () => {
   it('does what the text says: topic, a choice and a to-do, agenda all, put, his answer, the next round, done --result', async () => {
@@ -116,7 +118,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     };
     const made = await fy('fx-lead', ['topic', 'new', '--file', await file('t.yaml', TOPIC)]);
     expect(made.code).toBe(0);
-    const topic = idOf(made.out);
+    const topic = topicOf(made.out);
     expect(topic).not.toBe('');
     const choice = await fy('fx-lead', ['agenda', 'add', '--file', await file('c.yaml', CHOICE(topic))]);
     expect([choice.code, choice.err]).toEqual([0, '']);
@@ -227,7 +229,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
         ),
       ),
     ]);
-    const topic = idOf(made.out);
+    const topic = topicOf(made.out);
     const old = await daemon.fy('fx-lead', [
       'topic',
       'agenda',

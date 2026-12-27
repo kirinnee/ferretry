@@ -17,7 +17,7 @@ import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
 import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
-import { type buildSendHalf, type UnwiredSend } from './send-half.ts';
+import type { buildSendHalf, UnwiredSend } from './send-half.ts';
 import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
 import { passiveState } from './lib/passive-lead.ts';
 
@@ -63,14 +63,19 @@ export function sendApi({
         const kept = await timed(
           'keptSendMs',
           async () =>
-            await keptSend(ferret, request.sendId, false, caller.kind === 'warden' && caller.delivery === 'live-lead'),
+            await keptSend(
+              ferret,
+              request.sendId,
+              false,
+              (caller.kind === 'warden' || caller.kind === 'agenda') && caller.delivery !== undefined,
+            ),
         );
         if (kept !== undefined) return ok(kept);
         // Asked before an id is minted or the text is prepared: a refused send runs no transform and spends nothing.
         mayGo(request);
         const delivered = await timed(
           'attachmentsMs',
-          async () => await deliverAttachments(ferret, request.attachmentIds),
+          async () => await deliverAttachments(ferret, request.attachmentIds, request.message),
         );
         const sendId = request.sendId ?? String(kernel.ids.mint('send'));
         counted = sendId;
@@ -97,7 +102,9 @@ export function sendApi({
             ...(caller.kind === 'owner' && caller.feature !== undefined
               ? { by: { kind: 'owner' as const, feature: caller.feature } }
               : {}),
-            ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
+            ...(caller.kind === 'agenda'
+              ? { agenda: true as const, ...(caller.delivery === 'with-next' ? { withNext: true as const } : {}) }
+              : {}),
             ...(caller.kind === 'loops' ? { loops: true as const } : {}),
             ...(caller.kind === 'board' ? { board: true as const } : {}),
             // Terminals' one notice rides the daemon-notice path (the failed-send notice's), recorded as the daemon's and chipped Terminals.
@@ -225,7 +232,7 @@ export function sendRoutes(
         if (kept !== undefined) return kept;
         // Asked before the text is prepared: a refused send runs no `message.before-send` transform.
         mayGo(request);
-        const delivered = await deliverAttachments(parseSessionId(id), request.attachmentIds);
+        const delivered = await deliverAttachments(parseSessionId(id), request.attachmentIds, request.message);
         return await submit(parseSessionId(id), {
           ...request,
           message: messageWithAttachments(await prepared(id, request.message), delivered),

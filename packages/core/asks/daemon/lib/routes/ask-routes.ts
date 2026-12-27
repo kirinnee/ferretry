@@ -46,6 +46,8 @@ import {
   MAX_CONTEXT,
   MAX_WHY,
   NOTICE_BUZZ_URGENCY,
+  RaiseKeySchema,
+  toldKey,
   WARDEN_RAISER,
   AskDocumentSchema,
   type AnswerInput,
@@ -56,11 +58,32 @@ import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
-import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
+import {
+  fieldLines,
+  optionLines,
+  type RaisedWords,
+  type RefuseRaise,
+  raiseRefusal,
+  wordsOfParts,
+} from '../background-raise.ts';
+import type { SubFerretDirectory } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
-import { GONE_ACTIONS, gone } from './gone.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
+
+/** The actions of the old board that no longer exist: refused before any handler (the schema still names some of them). */
+const REMOVED_ACTIONS: ReadonlySet<string> = new Set([
+  'edit',
+  'progress',
+  'needs-info',
+  'discuss',
+  'surface',
+  'rest',
+  'log',
+  'merge',
+  'split',
+]);
 
 /** What the routes read of the daemon beyond the store: who exists, who leads whom, the focus task. */
 export interface AskRouteContext {
@@ -71,11 +94,24 @@ export interface AskRouteContext {
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
-  readonly finishAgenda?: (ref: never, result: string, meta: { requestId: string; by: string }) => Promise<unknown>;
+  /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a notice, an input or an approval). */
+  readonly agendaOn?: AgendaOn;
+  /** Refuses what a helper or a background ferret puts before the owner, and hands the words to its lead; absent, the plain refusal of a helper. */
+  readonly refuseRaise?: RefuseRaise;
+  readonly finishAgenda?: (
+    ref: never,
+    result: string,
+    meta: { requestId: string; by: string },
+    ack?: boolean,
+  ) => Promise<unknown>;
 }
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
 const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
+/** What a ferret may raise with its agenda off: a notice, and what blocks it (a value to type, an approval). */
+const BESIDE_THE_AGENDA: ReadonlySet<AskKind> = new Set<AskKind>(['notice', 'input', 'permission']);
+/** What a ferret cannot go on without: a value to type, an approval. A background ferret may raise these too. */
+const BLOCKS_THE_FERRET: ReadonlySet<AskKind> = new Set<AskKind>(['input', 'permission']);
 /** The kinds of a ferret's own that a near check compares. */
 const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
@@ -440,6 +476,24 @@ function wordsOf(
   };
 }
 
+/** Everything an `add` says, for the lead of a ferret that may not raise it. */
+function wordsOfAdd(request: AddRequest): RaisedWords {
+  const kind = kindOf(request);
+  const { title, why, howToResolve, spill } = wordsOf(kind, request);
+  const { recommendation, ask, fields } = request;
+  const pick = [recommendation?.decision, recommendation?.why].filter(part => part !== undefined).join(', because ');
+  return wordsOfParts(kind === 'notice' ? 'notice' : 'item', title, [
+    why,
+    howToResolve === DEFAULT_HOW_TO_RESOLVE ? undefined : howToResolve,
+    contextOf(request).context,
+    ...spill,
+    optionLines(ask?.kind === 'multiple-choice' ? describedOptions(ask.options, request.optionDetails) : undefined),
+    fieldLines(fields),
+    pick === '' ? undefined : `My pick: ${pick}`,
+    ...(tabsOf(request).tabs ?? []).map(tab => `## ${tab.name}\n\n${tab.body}`),
+  ]);
+}
+
 /** What has no place in an item yet: refused in one plain sentence each, so that the command never says it worked and drops it. */
 function unplacedRefusal(request: AddRequest): string | null {
   const sentences = [
@@ -700,10 +754,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const apply: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
-    const raw = await parseBody(
-      call.request,
-      z.looseObject({ action: z.string().optional(), confirms: z.unknown().optional() }),
-    );
+    const raw = await parseBody(call.request, z.looseObject({ action: z.string().optional() }));
     const by = actorId(call);
     requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
@@ -714,10 +765,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         'gone',
       );
-    // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
-    if (raw.action !== undefined && (GONE_ACTIONS as readonly string[]).includes(raw.action))
-      return gone(`"${raw.action}"`);
-    if (raw.confirms !== undefined) return gone('"--confirms"');
+    // The verbs of the old board are not verbs of this build: refused as an invalid request (never reaching a handler), whatever the body says.
+    if (raw.action !== undefined && REMOVED_ACTIONS.has(raw.action))
+      throw new NoEffectError(400, `"${raw.action}" is not a verb of this build`, 'invalid_request');
     const parsed = AgendaActionRequestSchema.safeParse(raw);
     if (!parsed.success)
       throw new NoEffectError(
@@ -741,12 +791,20 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           'an input is answered in its own form: open it and type the value there',
           'use_input_form',
         );
+      if (request.ack !== undefined && request.result === undefined)
+        throw new NoEffectError(400, '--ack and --no-ack go with --result: say what came out', 'invalid_request');
       if (request.result !== undefined) {
         // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
         if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
-          await ctx.finishAgenda(ref, request.result, meta);
+          await ctx.finishAgenda(ref, request.result, meta, request.ack);
+        else if (request.ack !== undefined)
+          throw new NoEffectError(
+            400,
+            'an item of the older kind takes no --ack or --no-ack: raise what the owner must see as an item (fy agenda add --file f)',
+            'invalid_request',
+          );
         else await service.finish(ref, request.result, meta);
       } else if (own) {
         // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item
@@ -783,6 +841,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
+      // Only `unsnooze` arrives here: the nine removed verbs the schema still names were refused above, before parsing
+      // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
       await asks.snooze(ref, { until: null }, meta);
     }
     return jsonResponse(await snapshotFor(call, ferret));
@@ -798,12 +858,26 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     if (!(await ctx.sessions.has(ferret).catch(() => false)))
       throw new NoEffectError(404, 'no such ferret', 'not-found');
     if (caller !== undefined) {
-      const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
-      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+      const refuse = ctx.refuseRaise ?? raiseRefusal({ subFerrets: ctx.subFerrets });
+      await refuse(caller, () => wordsOfAdd(request), { blocks: BLOCKS_THE_FERRET.has(kindOf(request)) });
     }
     const unplaced = unplacedRefusal(request);
     if (unplaced !== null) throw new NoEffectError(400, unplaced, 'not_shown');
     const kind = kindOf(request);
+    if (caller !== undefined && !BESIDE_THE_AGENDA.has(kind)) await refuseWhileOff(ctx.agendaOn, caller);
+    if (request.ack === false && request.notice !== true)
+      throw new NoEffectError(
+        400,
+        'only a notice can say that it needs no Got it (fy notify --no-ack)',
+        'invalid_request',
+      );
+    // What makes the phone ring must not leave by a look.
+    if (request.ack === false && request.ping === true)
+      throw new NoEffectError(
+        400,
+        'a notice that buzzes the phone waits for a Got it: leave out --buzz or --no-ack',
+        'invalid_request',
+      );
     const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);
     const task = request.task?.id ?? focused?.id;
     const words = wordsOf(kind, request);
@@ -858,14 +932,16 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ctx.near !== false && caller !== undefined && NEAR_COMPARED.has(kind)
         ? { card: task, ...(request.newItem === undefined ? {} : { reason: request.newItem.reason }) }
         : undefined;
-    const ref = await service.raise('asks', input, meta, near);
+    // A notice that only tells is known by its raise key alone (`told-rows.ts`): nothing new is stored for it.
+    const told = request.ack === false ? { raiseKey: RaiseKeySchema.parse(toldKey(ferret, meta.requestId)) } : {};
+    const ref = await service.raise('asks', input, { ...meta, ...told }, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings =
       created === undefined || caller === undefined
         ? []
         : lintAgendaWriting({ ...created, ...(request.links === undefined ? {} : { links: request.links }) });
-    return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
+    return jsonResponse({ ...snapshot, added: ref, ...(warnings.length === 0 ? {} : { warnings }) });
   }
 
   /** The item as the one document its raiser or the owner edits: `fy agenda show --yaml`. */

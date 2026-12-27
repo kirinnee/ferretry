@@ -67,7 +67,15 @@ import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.
 import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
-import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
+import {
+  decidedOnTheWay,
+  type HisPress,
+  missingFrom,
+  pressNote,
+  pressReason,
+  smallAndSafe,
+  takesHisPress,
+} from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import {
@@ -88,7 +96,7 @@ import {
   type TopicFields,
   withSpecDecision,
 } from './spec-rules.ts';
-import type { WorkHost, WorkPorts } from './stage-service.ts';
+import { withBeside, type WorkHost, type WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
 import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 import { wholeOfTheFour } from './unseen.ts';
@@ -100,7 +108,8 @@ export interface SpecTopics {
   /** Whether topics are switched off on this machine: the owner is then asked with no topic, never not at all. */
   off(): boolean;
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
-  fieldsOf(topic: AskRef): Promise<TopicFields | undefined>;
+  /** `ferrets`: who holds the part and the task above it; while the Topics of any of them are off a stored "own" reads as "ask". */
+  fieldsOf(topic: AskRef, ferrets?: readonly string[]): Promise<TopicFields | undefined>;
   /**
    * The project's ONE standing topic for approvals, made once and reused (never one per task); `undefined` when there are no topics.
    * A task that was not started from a topic of its own is put on it, so the owner's yes reaches his inbox.
@@ -350,7 +359,11 @@ export class SpecService {
       // A plan that joins or replaces another task is the owner's to say yes to ("Your yes also:"): his press on the item of this ferret
       // is not that yes, so it is not taken here, and he is asked.
       const touchesOthers = fitted.lines.some(line => line.kind === 'joins' || line.kind === 'replaces');
-      if (press !== undefined && !touchesOthers && takesHisPress(written, version, decided.besidesNew, press)) {
+      const his = !touchesOthers && press !== undefined && takesHisPress(written, version, decided.besidesNew, press);
+      // A plan nobody is asked about, for whichever reason, has to hold what he wrote beside the press.
+      const missing = press !== undefined && (his || free) ? missingFrom(markdown, press) : undefined;
+      if (missing !== undefined) throw new BoardError('invalid', missing);
+      if (press !== undefined && his) {
         const told = decidedOnTheWay(written);
         const said = withEvent(written, { type: 'note', text: pressNote(press, told) }, context);
         return await this.approved(said, { ...decided, reasons: [pressReason(held, press, told)] }, 'owner', context);
@@ -942,7 +955,7 @@ export class SpecService {
       return { markdown, changes: [], after: '' };
     if (asksMergedGreen(markdown)) {
       if (await this.ownerWantsLoop(held.id)) throw new BoardError('invalid', OWNER_WANTS_LOOP);
-      const never = (await this.loopIsYes(held.id)) ? neverTinyByMerge(held) : undefined;
+      const never = (await this.loopIsYes(held.id)) ? neverTinyByMerge(await withBeside(held, this.ports)) : undefined;
       if (never !== undefined) throw new BoardError('invalid', never);
       return { markdown, changes: [], after: '' };
     }
@@ -976,14 +989,19 @@ export class SpecService {
   /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
   private async decide(task: Task, markdown: string): Promise<Decided> {
     const work = task.work as WorkBlock;
-    const topic = (await this.topTask(task)).work?.topic;
-    const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
+    const top = await this.topTask(task);
+    const topic = top.work?.topic;
+    const fields =
+      topic === undefined ? undefined : await this.topics.fieldsOf(topic, [top.owner, task.assignee ?? task.owner]);
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
     // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the
     // harm of an emergency, and a part of a task about the SAME one of the four that has the owner's yes already (nobody is asked twice for one thing).
     const deed =
-      (work.kind === 'make' || work.kind === 'act') && work.origin?.kind !== 'mitigation' ? neverTiny(task) : undefined;
+      (work.kind === 'make' || work.kind === 'act') && work.origin?.kind !== 'mitigation'
+        ? // A topic that asks brings the plan to the owner anyway: only where it does not are the words beside the press looked up.
+          neverTiny((fields?.autonomy ?? 'ask') === 'ask' ? task : await withBeside(task, this.ports))
+        : undefined;
     const whole =
       deed === undefined ? undefined : await wholeOfTheFour(task, async id => await this.ports.store.get(id));
     const saidYes =

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `core/asks/instructions/agenda.md` ("Every such
+ * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `plugins/agenda/instructions/agenda.md` ("Every such
  * message gets an item they can press Got it on" and the YAML example under "Items") teaches that small answers go on ONE topic,
  * `newTopic: "Small questions"` the first time and `topic: <its id>` from then on, each a `got-it` item with its own title. A made-up
  * ferret does exactly that with the REAL `fy` against a REAL `fyd`: the first message makes the topic and its item (the example of the
@@ -16,7 +16,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 setDefaultTimeout(180_000);
 
-const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
+const ASKS_RULE = join(import.meta.dir, '../../../plugins/agenda/instructions/agenda.md');
 const WITH_TOPICS = join(import.meta.dir, '../../../plugins/topics/instructions/agenda-topics.md');
 
 let daemon: RealDaemon;
@@ -86,7 +86,7 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
     expect([shown.code, shown.err], 'show the first').toEqual([0, '']);
     // Copied from the text as it stands, the answer starts with the owner's own question as a quote, and the item takes it.
     expect(shown.out).toContain('> how does the bus go?');
-    const topic = /^topic: (A[1-9][0-9]*)/mu.exec(shown.out)?.[1] ?? '';
+    const topic = /^topic: (T[1-9][0-9]*)/mu.exec(shown.out)?.[1] ?? '';
     expect(topic, shown.out).not.toBe('');
 
     // Second message: `topic: <its id>`, its own title, on the same topic.

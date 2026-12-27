@@ -33,6 +33,20 @@ export function takesRenames(name: RootName): boolean {
   return RENAME_ROOTS.has(name);
 }
 
+/** Whether `publishFile` may move a file already on the disk onto a name in this root: the plugins' own downloaded programs, nothing else. */
+export function takesFilePublish(name: RootName): boolean {
+  return name === 'downloads';
+}
+
+/**
+ * The roots a file may be written in PIECES (`RootHandle.pieces`): the sessions root ONLY. A finished part is MOVED onto another
+ * name, and a rename is allowed in three roots only ({@link takesRenames}); pieces must not open the same act in the others
+ * (harness homes, a person's projects). Never an owner's root, never a read-only one.
+ */
+export function takesPieces(name: RootName): boolean {
+  return name === 'sessions';
+}
+
 /**
  * The refusal `rename` gives before any disk is asked, from the two names alone: `undefined` when both are sane. A
  * name is a string without NUL whose segments (after the one leading `/` of an absolute path) are all plain: no

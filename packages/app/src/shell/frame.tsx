@@ -29,12 +29,13 @@ import { FrameRootContext } from './frame-root.tsx';
 import { NameThisMachine } from './name-machine.tsx';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { PageLines } from '../ui/page-lines.tsx';
+import { DeadComputerBar } from './dead-computer.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineOfflineLine, openedAwayWords } from './settings-offline-line.tsx';
 import { useDrawerHoldsPage } from './side-column.tsx';
-import { ScreenView, ShellLine } from './views.tsx';
+import { ScreenView } from './views.tsx';
 
 /**
  * THE FRAME (§5.2): the shell's slots, placed by the layout: the left drawer (find, destinations, the list slot; an overlay on a phone) and, on a phone, the `bottom` bar; `main` (one screen at a time, by the router), `side` (wide screens, when the layout asks). Nothing
@@ -42,7 +43,7 @@ import { ScreenView, ShellLine } from './views.tsx';
  */
 
 function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon: string | undefined }) {
-  // The wide drawer already lists the ferrets: this page (the Ferrets page) points at it instead of drawing a second list.
+  // The wide drawer already lists the ferrets: on this page (the Ferrets page) the same address shows the computer's Home instead of a second list.
   const inTheDrawer = useDrawerHoldsPage(route, navDaemon);
   switch (route.kind) {
     case 'home':
@@ -60,7 +61,7 @@ function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon:
         />
       );
     case 'screen':
-      if (inTheDrawer) return <ShellLine>Your ferrets are in the side bar. Pick one to open it.</ShellLine>;
+      if (inTheDrawer && route.daemon !== undefined) return <DaemonHomePage daemon={route.daemon} />;
       return <ScreenView daemon={route.daemon} screen={route.screen} params={route.params} />;
     case 'not-found':
       return <NotFoundPage />;
@@ -143,8 +144,10 @@ export function Frame() {
   const { runtime, plan, scroll } = useShell();
   useRuntimeVersion(runtime);
   // With an overlay screen on the address, the page under it stays the frame's page (see overlay-layers.tsx).
-  const { under, over, overKey } = useLayers();
+  const { under, over, overKey, ownChat, overChat } = useLayers();
   const route = under.route;
+  // An overlay over the page hides the phone's own bars, except over the chat of its own ferret: the sheet then covers the messages only.
+  const coversPage = over !== undefined && ownChat === null;
   const entryKey = under.entryKey;
   const daemon = routeDaemon(route);
   // A ferret's own page: the chat, whose top chrome is one slim row (shell.css `[data-chat-chrome]`, chat-menu.tsx).
@@ -181,11 +184,11 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage covered={over !== undefined} overDaemon={over?.daemon} overKey={overKey} under={under}>
+      <UnderPage over={over} overKey={overKey} under={under}>
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
-            className={`fy-frame${plan.nav.side === 'bottom' && !bare && over === undefined ? ' fy-frame--nav-bottom' : ''}`}
+            className={`fy-frame${plan.nav.side === 'bottom' && !bare && !coversPage ? ' fy-frame--nav-bottom' : ''}`}
             data-chrome={bare ? 'none' : undefined}
             data-chat-chrome={chat ? '' : undefined}
             data-layout={plan.layoutId}
@@ -200,13 +203,16 @@ export function Frame() {
               />
             )}
             <div className="fy-body">
-              {bare || over !== undefined ? null : <PhoneTitleBar />}
+              {bare || coversPage ? null : <PhoneTitleBar />}
               {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
       says ("Couldn't reach it through the relay…"), a banner. They sit here, a row above the
       columns, never as a child of the frame's own row: a line placed beside the body is a COLUMN of the frame and takes its
       width from the page (the agenda's item column fell from v4's ~680px to 350px at 1280). An overlay a view draws is
       fixed or portalled and does not care where it is mounted; an empty strip takes no room. */}
               <div className="fy-status" data-slot="status">
+                {/* THE DEAD-COMPUTER BAR: the computer of this route has not answered past the grace, and the page keeps what it had (a full
+      stop page carries the same three ways itself). On the first-run setup rail too: nothing there may sit silent behind a dead computer. */}
+                {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
                 {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
                 <DeviceViews />
                 {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
@@ -235,7 +241,7 @@ export function Frame() {
                         <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
                       </PluginLayoutHost>
                     ) : (
-                      <MachineStopPage daemon={daemon} facts={stop} />
+                      <MachineStopPage key={`${daemon ?? ''}:${stop.kind}`} daemon={daemon} facts={stop} />
                     )}
                   </PageScrollRegion>
                 </main>
@@ -246,9 +252,11 @@ export function Frame() {
                   region={mainEl}
                 />
                 {!bare ? <RightSide daemon={daemon} route={route} /> : null}
-                {over === undefined ? null : <OverlayFrame over={over} overKey={overKey} under={under} />}
+                {over === undefined ? null : (
+                  <OverlayFrame over={over} overChat={overChat} overKey={overKey} ownChat={ownChat} under={under} />
+                )}
               </div>
-              {plan.nav.side === 'bottom' && !bare && over === undefined ? (
+              {plan.nav.side === 'bottom' && !bare && !coversPage ? (
                 <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
               ) : null}
             </div>

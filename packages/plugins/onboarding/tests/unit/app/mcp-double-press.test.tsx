@@ -1,5 +1,5 @@
 /**
- * THE MCP PAGE UNDER THE REAL FRAME: "Add 1 server" turns into "Test 1 server" in the same place, on the same page, once the add has
+ * THE MCP PAGE UNDER THE REAL FRAME: "Add 1 server" turns into "Test 1 server" in the same place (the page button now, guarded by useButtonSettle, the frame guard's own rule), on the same page, once the add has
  * finished. A second tap meant for Add (a double press) must not start the servers: the frame's settling time starts again when the work
  * ends. The page is the real `McpPage` over quick answers, in the real `FlowPage` and `StepPageFrame`; the presses are pointer clicks.
  */
@@ -88,7 +88,7 @@ const daemon = () => {
 const clock = pageClock();
 const wait = (ms: number): Promise<void> => clock.wait(ms);
 const main = (): HTMLButtonElement =>
-  must(view?.container.querySelector<HTMLButtonElement>('[data-step-next]'), 'the main button');
+  must(view?.container.querySelector<HTMLButtonElement>('[data-mcp-add], [data-mcp-test-all]'), 'the page button');
 /** A real pointer press: a click with `detail` 1. */
 const tap = (): Promise<void> =>
   interact(() => {

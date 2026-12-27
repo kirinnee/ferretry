@@ -1596,6 +1596,8 @@ const AgendaSnapshotObjectSchema = z.object({
   updatedAt: InstantSchema,
   /** Writing advice for the item just raised or edited; present only on that response. */
   warnings: z.array(z.string().trim().min(1).max(MAX_AGENDA_WARNING_LENGTH)).max(MAX_AGENDA_WARNINGS).optional(),
+  /** Only in the answer to an `add`: the id of what was added, so a command can name it. */
+  added: AgendaIdSchema.optional(),
   /** What the daemon did to the request that the caller should know, not advice on its writing (a task link left off). */
   notes: z.array(z.string().trim().min(1).max(MAX_AGENDA_DETAIL_LENGTH)).max(MAX_AGENDA_WARNINGS).optional(),
   /**
@@ -1689,12 +1691,8 @@ const AddAgendaRequestSchema = z.strictObject({
   notice: z.literal(true).optional(),
   /** The ferret asked for the phone to buzz for this notice; only a notice can ask. */
   ping: z.literal(true).optional(),
-  /**
-   * 4.x only (5.0 answers 410). The configuration file whose HELD change this item asks the owner to confirm (`--confirms`). The daemon
-   * records the held edit's digest and words and writes the task's ask and answers; refused when the file has
-   * no held change.
-   */
-  confirms: singleLine(MAX_AGENDA_CONFIRMS_PATH_LENGTH).optional(),
+  /** `fy notify --no-ack`: this notice only tells, so the owner has nothing to press and it does not count. Only a notice can say it. */
+  ack: z.literal(false).optional(),
   /**
    * The board task the item belongs to. A daemon released before this field (4.111 and every older one)
    * refuses an add that carries it, so a client sends it only to a daemon that reports
@@ -1718,7 +1716,6 @@ const SplitAgendaItemSchema = AddAgendaRequestSchema.omit({
   action: true,
   source: true,
   sourceRef: true,
-  confirms: true,
   notice: true,
   ping: true,
   task: true,
@@ -1825,6 +1822,8 @@ export const AgendaActionRequestSchema = z
       response: AgendaResponseSchema.optional(),
       /** `done --result`: the ferret that raised the item finished it; it becomes this result and a Got it. */
       result: z.string().trim().min(1).max(1_200).optional(),
+      /** With `result`: whether the owner has to press Got it on it (`ItemDocument.ack`): `true` when it could not be done, `false` for what they decided. */
+      ack: z.boolean().optional(),
       /** The response picks one of the attached task gate's options, not one of the thread's own answers. */
       gate: z.literal(true).optional(),
       /**

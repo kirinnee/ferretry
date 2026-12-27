@@ -1,4 +1,4 @@
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, nixLine } from '@ferretry/std';
 import {
   serializeUpdateReport,
   classifyInstallMethod,
@@ -644,7 +644,7 @@ export class DaemonUpdater {
           stepObserver(this.progress, intent.target),
         );
         if (outcome.code !== 0) {
-          return failedCommand(`nix profile upgrade ${method.element}`, outcome.stderr, outcome.code);
+          return failedCommand(nixLine(`profile upgrade ${method.element}`), outcome.stderr, outcome.code);
         }
         return {
           kind: 'applied',
@@ -719,7 +719,7 @@ export class DaemonUpdater {
             ? `brew uninstall --cask ${intent.method.cask.split('/').pop() ?? this.deps.product} && brew install --cask ${releaseTapName()}/${this.deps.product}@${currentMajor} && ${this.deps.clientName} daemon restart`
             : `brew uninstall --cask ${intent.method.cask.split('/').pop()}, then install ${intent.current} again from https://github.com/${RELEASE_SLUG}/releases/tag/v${intent.current} and run ${this.deps.clientName} daemon restart`
           : intent.method.kind === 'nix-profile' || intent.method.kind === 'nix-shell'
-            ? 'nix profile rollback'
+            ? nixLine('profile rollback')
             : 'restore the previous binaries';
       throw new DaemonUpdateRefusedError(
         `The installed ${this.deps.daemonName} is ${installed}, a newer major than ${intent.current}. No restart ran; ${intent.running ? 'the running daemon was left up' : 'the daemon remains stopped'}. Recover with: ${recovery}. --major allows this move.`,
@@ -982,7 +982,7 @@ export class DaemonUpdater {
         const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
         return await this.#commit(
           applied,
-          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow because it changed how your data is stored`,
+          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow${verdict.added === true || verdict.unchecked === true ? '' : ' because it changed how your data is stored'}`,
         );
       }
       // Only a look that could not be made is looked at again, with the daemon stopped; a form that CHANGED stays.
@@ -1032,7 +1032,9 @@ export class DaemonUpdater {
     const client = this.deps.clientName;
     const why = verdict.unchecked
       ? `because it could not check whether your data was changed (${verdict.reason})`
-      : `because it already changed how your data is stored (${verdict.reason})`;
+      : verdict.added === true
+        ? `because new files were written since the update began (${verdict.reason})`
+        : `because it already changed how your data is stored (${verdict.reason})`;
     return `${client} left ${installed} in place ${why}. Nothing is lost. \`${client} daemon status\` says why; run ${client} update again when a newer version is out.`;
   }
 

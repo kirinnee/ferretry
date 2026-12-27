@@ -1,6 +1,6 @@
 /**
  * WHAT AGENDA SAYS ON A COMPUTER'S FIRST PAGE (`home.needs`), as pure decisions over the rows the Needs you panel and the nav
- * badge already keep (`ME_QUERY`): one line per FERRET that waits (its oldest ask is the why), then the machine's own waiting
+ * badge already keep (items and Requests, `waiting-lists.ts`): one line per FERRET that waits (its oldest ask is the why), then the machine's own waiting
  * notices. Each group is cut at {@link HOME_NEEDS_CAP} lines and one line says how many more and opens the Agenda.
  *
  * Warden draws its OWN lines (every notice and task it raises, about the machine or about a ferret, held actions, flags), so those are
@@ -9,10 +9,12 @@
  * (that is Logins' line), unless Logins cannot draw its own: then the notice stays. Logins' reminders are drawn: nobody else says them.
  */
 
+import { ferretOf } from './ask-answer.ts';
 import { summaryOf } from './ask-view.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { groupOf } from './group-asks.ts';
 import { needsYouFerrets } from './needs-you-rows.ts';
+import { countLabel } from './places.ts';
 
 /** The most lines of one group (ferrets, or the machine's notices) before one line opens the rest. */
 export const HOME_NEEDS_CAP = 4;
@@ -39,6 +41,8 @@ export interface HomeNeedOptions {
   readonly loginsDraws: boolean;
   /** Warden's panel is on this page and can run: it draws every notice of its own, about the machine and about a ferret. */
   readonly wardenDraws: boolean;
+  /** More pages wait behind these rows: a number of the rest is a floor (`2+`), and a page with no such line gets one. */
+  readonly cut?: boolean;
 }
 
 export interface HomeNeedLine {
@@ -48,23 +52,25 @@ export interface HomeNeedLine {
   /** Absent for a notice whose words only repeat the title: a notice asks nothing, so there is no filler line. */
   readonly why?: string | undefined;
   /** The one button's words. */
-  readonly act: 'Answer' | 'Look' | 'Open Agenda';
+  readonly act: 'Answer' | 'Look' | 'Open Inbox';
   /** Where the button goes, under the machine's own address. */
   readonly to: { readonly kind: 'ask'; readonly ferret: string; readonly ask: string } | { readonly kind: 'agenda' };
 }
 
-const plural = (count: number, one: string, many: string): string => `${String(count)} ${count === 1 ? one : many}`;
+const plural = (count: number, one: string, many: string, cut = false): string =>
+  cut ? `${countLabel(count, true)} ${many}` : `${String(count)} ${count === 1 ? one : many}`;
 
-/** The oldest ask, with the number first when there are several ("2 questions. <oldest>"): a phone cuts the END of a line. */
+/** The oldest ask, with the number first when there are several ("2 waiting. <oldest>": questions, commands or notices): a phone cuts the END of a line. */
 const whyOf = (ask: string, count: number): string => {
   const first = ask.trim() === '' ? 'It has a question for you.' : ask.trim();
-  return count > 1 ? `${String(count)} questions. ${first}` : first;
+  return count > 1 ? `${String(count)} waiting. ${first}` : first;
 };
 
 /** The ferrets that ask, one line each (`nameOf` says who, or `undefined` while the list has not named it). */
 const ferretLines = (
   rows: readonly AskRow[],
   nameOf: (ferret: string) => string | undefined,
+  cut: boolean,
 ): readonly HomeNeedLine[] => {
   const ferrets = needsYouFerrets(rows);
   const shown: HomeNeedLine[] = ferrets.slice(0, HOME_NEEDS_CAP).map(ferret => ({
@@ -72,7 +78,7 @@ const ferretLines = (
     tone: 'accent',
     title: nameOf(ferret.ferret) ?? UNNAMED_FERRET,
     why: whyOf(ferret.ask, ferret.count),
-    act: 'Answer',
+    act: ferret.onlyTells ? 'Look' : 'Answer',
     to: { kind: 'ask', ferret: ferret.ferret, ask: ferret.first },
   }));
   const rest = ferrets.length - shown.length;
@@ -83,9 +89,9 @@ const ferretLines = (
         {
           key: 'ferrets-more',
           tone: 'accent',
-          title: `${plural(rest, 'more ferret', 'more ferrets')} ${rest === 1 ? 'asks' : 'ask'} you`,
+          title: `${plural(rest, 'more ferret', 'more ferrets', cut)} ${rest === 1 && !cut ? 'asks' : 'ask'} you`,
           why: 'They are waiting on an answer.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -102,7 +108,7 @@ const signInLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] =>
     .filter(row => isSignIn(row) && row.state === 'open')
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
     .map(row => {
-      const ferret = row.from ?? (row.about.kind === 'ferret' ? row.about.ref : undefined);
+      const ferret = ferretOf(row);
       return {
         key: `sign-in:${row.id}`,
         tone: 'accent',
@@ -136,7 +142,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
           tone: 'accent',
           title: `${plural(rest, 'more approval', 'more approvals')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'Warden is asking before it moves a ferret.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -180,9 +186,10 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         !isSignIn(row) &&
         !repeated.has(row.id) &&
         !(options.loginsDraws && isEndedLogin(row)) &&
-        (row.type === 'notice' || groupOf(row) === 'needs-you'),
+        // A notice that only tells, or was there before notices counted, is under Updates; a computer that does not say so keeps today's line.
+        (groupOf(row) === 'needs-you' || (row.type === 'notice' && row.noticeAs === undefined)),
     )
-    // Questions first, notices after (a notice asks nothing); newest first inside each.
+    // Questions first, notices after (a notice wants only a Got it); newest first inside each.
     .sort(
       (a, b) =>
         Number(a.type === 'notice') - Number(b.type === 'notice') ||
@@ -191,7 +198,7 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
     );
   const shown: HomeNeedLine[] = own.slice(0, HOME_NEEDS_CAP).map(row => ({
     key: `machine:${row.id}`,
-    tone: row.type === 'notice' ? 'quiet' : 'accent',
+    tone: groupOf(row) === 'needs-you' ? 'accent' : 'quiet',
     title: row.title,
     // A notice asks nothing: when its words only repeat the title it has no small line at all; a question keeps its filler.
     why: row.type === 'notice' ? summaryOf(row) : (summaryOf(row) ?? 'This computer is waiting for you.'),
@@ -206,9 +213,9 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         {
           key: 'machine-more',
           tone: 'quiet',
-          title: `${plural(rest, 'more notice', 'more notices')} ${rest === 1 ? 'waits' : 'wait'} for you`,
+          title: `${plural(rest, 'more notice', 'more notices', options.cut)} ${rest === 1 && options.cut !== true ? 'waits' : 'wait'} for you`,
           why: 'This computer has more to tell you.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -219,12 +226,28 @@ export const homeNeedLines = (
   rows: readonly AskRow[],
   nameOf: (ferret: string) => string | undefined,
   options: HomeNeedOptions = { loginsDraws: false, wardenDraws: true },
-): readonly HomeNeedLine[] => [
-  ...ferretLines(rows, nameOf),
-  ...signInLines(rows),
-  ...approvalLines(rows),
-  ...machineLines(rows, options),
-];
+): readonly HomeNeedLine[] => {
+  const lines = [
+    ...ferretLines(rows, nameOf, options.cut === true),
+    ...signInLines(rows),
+    ...approvalLines(rows),
+    ...machineLines(rows, options),
+  ];
+  // With no line drawn the panel looks further by itself (`agenda-home-needs-panel.tsx`), so this says nothing then.
+  return options.cut !== true || lines.length === 0 || lines.some(line => line.act === 'Open Inbox')
+    ? lines
+    : [
+        ...lines,
+        {
+          key: 'more',
+          tone: 'quiet',
+          title: 'More waits in the Inbox',
+          why: 'Only the newest items are listed here.',
+          act: 'Open Inbox',
+          to: { kind: 'agenda' },
+        },
+      ];
+};
 
 /** What the panel tells the page: see {@link homeNeedsAnswer}. */
 export type HomeNeedsAnswer =
@@ -249,7 +272,8 @@ export const homeNeedsAnswer = (
   fresh = true,
 ): HomeNeedsAnswer => {
   if (list.failed) return { failed: 'questions', drawn };
-  if (list.held || list.next === undefined) return undefined;
+  // One of the two lists may have answered already: its lines stand, and nothing is final before the other is in.
+  if (list.held || list.next === undefined) return drawn > 0 ? { reading: true, drawn } : undefined;
   if (walk === 'running') return drawn > 0 ? { reading: true, drawn } : undefined;
   if (drawn > 0 || list.next === null) return fresh ? drawn : { reading: true, drawn };
   return walk === 'done' ? { failed: 'questions', drawn } : undefined;

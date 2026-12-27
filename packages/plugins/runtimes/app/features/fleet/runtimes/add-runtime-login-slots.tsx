@@ -7,6 +7,7 @@
  */
 
 import { PanelSlot, useSlotHasPanels } from '@ferretry/app';
+import { MISSING_TOOL_SLOT } from '@ferretry/plugin-logins/contract';
 import { ChevronRight, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ADD_RUNTIME_LOGIN_SLOT, ADD_RUNTIME_SIGN_IN_SLOT } from '../../../../contract/index.ts';
@@ -62,7 +63,7 @@ export function AddLoginSlot({
         data={{ 'data-add-row': 'login' }}
       >
         <Plus size={16} aria-hidden="true" className="shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">Add a login on the Logins page</span>
+        <span className="min-w-0 flex-1">Another account or key, on the Logins page</span>
         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
       </SignInsLink>
     );
@@ -76,7 +77,7 @@ export function AddLoginSlot({
         className="kt-panel flex min-h-control w-full min-w-0 cursor-pointer items-center gap-3 p-panel text-left text-row font-semibold text-fg hover:border-accent"
       >
         <Plus size={16} aria-hidden="true" className="shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">{open ? 'Cancel adding a login' : 'Add a new login'}</span>
+        <span className="min-w-0 flex-1">{open ? 'Cancel adding an account' : 'Another account or key'}</span>
       </button>
       {open ? <PanelSlot daemon={daemon} slot={ADD_RUNTIME_LOGIN_SLOT} props={{ onAdded }} /> : null}
     </div>
@@ -127,6 +128,26 @@ export function MachineSignInSlot({ tool }: { readonly tool: string }) {
   return (
     <div className="w-full min-w-0" data-add-runtime-machine-sign-in-panel={tool}>
       <PanelSlot daemon={daemon} slot="settings" include={ref => ref.plugin === tool && ref.id === 'sign-in'} />
+    </div>
+  );
+}
+
+/** A picked tool that is not on this machine: its install card (Logins' `logins.missing-tool`, which Runtimes fills). Nothing where none is placed. */
+export function MissingToolSlot({
+  harness,
+  label,
+  onInstalled,
+}: {
+  readonly harness: string;
+  readonly label: string;
+  /** The tool is on the machine now: the page reads the machine again. */
+  readonly onInstalled: () => void;
+}) {
+  const daemon = currentDaemon();
+  if (daemon === null) return null;
+  return (
+    <div className="min-w-0" data-add-runtime-missing-tool={harness}>
+      <PanelSlot daemon={daemon} slot={MISSING_TOOL_SLOT} props={{ harness, label, onInstalled }} />
     </div>
   );
 }

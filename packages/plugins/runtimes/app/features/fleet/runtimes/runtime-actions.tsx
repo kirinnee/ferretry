@@ -20,15 +20,15 @@ import type {
   RunningSession,
   RuntimeView,
 } from '../../../../contract/index.ts';
-import { MoreHorizontal, Pencil, Star, Trash2 } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { Button, ContextMenu, type MenuAnchor, SelectBox, useDialogFocus } from '../../../ui.ts';
+import { Button, SelectBox, useDialogFocus } from '../../../ui.ts';
 import { machineSettings } from '../machine/machine-settings.ts';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
 import { changeRefusalSentence, isNotConfirmed } from '../shell/apply-change.ts';
 import type { MoveFerret } from '../../../lib/move-ferret.ts';
-import { type RuntimeWords, nameIn } from '../../../lib/runtime-words.ts';
+import { type RuntimeWords, nameIn } from '../../../../contract/index.ts';
 import {
   blocksAsDefault,
   defaultCandidates,
@@ -50,21 +50,13 @@ export interface RuntimeActionButtonsProps {
   readonly refusal: string | null;
   readonly onRename: () => void;
   readonly onRemove: () => void;
-  /** Present only on an agent runtime that is not the default yet. */
-  readonly onMakeDefault?: () => void;
 }
 
 /**
  * Rename and Remove in the destructive style, always on ONE line: icons alone below `sm`, named
  * by `aria-label`, so a row never grows taller for its actions. Disabled, with the reason, when the caller may not.
  */
-export function RuntimeActionButtons({
-  name,
-  shown,
-  refusal,
-  onRename,
-  onRemove,
-}: Omit<RuntimeActionButtonsProps, 'onMakeDefault'>) {
+export function RuntimeActionButtons({ name, shown, refusal, onRename, onRemove }: RuntimeActionButtonsProps) {
   const reason = refusal ?? undefined;
   return (
     <span className="flex gap-2" data-runtime-actions={name}>
@@ -94,77 +86,6 @@ export function RuntimeActionButtons({
         <span className="fy-wide-inline">Remove</span>
       </Button>
     </span>
-  );
-}
-
-/** The shared menu's min-width: its right edge lines up with the ⋯ button's. */
-const MENU_MIN_WIDTH = 196;
-
-/**
- * The same three acts behind one ⋯ button, for a list row that keeps to two lines: a menu button with the
- * shared menu's keyboard and screen-reader behaviour (arrows, Escape, focus back on the button). Remove only
- * opens its confirm dialog, so choosing it here asks nothing yet. Disabled, with the reason, when the caller may not.
- */
-export function RuntimeActionsMenu({
-  name,
-  shown,
-  refusal,
-  onRename,
-  onRemove,
-  onMakeDefault,
-}: RuntimeActionButtonsProps) {
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
-  const openMenu = (): void => {
-    const rect = triggerRef.current?.getBoundingClientRect();
-    setAnchor({ x: (rect?.right ?? MENU_MIN_WIDTH) - MENU_MIN_WIDTH, y: (rect?.bottom ?? 0) + 4 });
-  };
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        disabled={refusal !== null}
-        title={refusal ?? undefined}
-        aria-haspopup="menu"
-        aria-expanded={anchor !== null}
-        aria-label={`Actions for ${shown}`}
-        data-runtime-actions={name}
-        onClick={openMenu}
-        className="relative z-10 -my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-control border-0 bg-transparent px-1 text-meta text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <span>More</span>
-        <MoreHorizontal size={18} aria-hidden="true" />
-      </button>
-      <ContextMenu
-        open={anchor !== null}
-        anchor={anchor ?? { x: 0, y: 0 }}
-        ariaLabel={`Actions for ${shown}`}
-        triggerRef={triggerRef}
-        onClose={() => setAnchor(null)}
-        items={[
-          ...(onMakeDefault === undefined
-            ? []
-            : [
-                {
-                  key: 'make-default',
-                  label: 'Make default',
-                  icon: <Star size={16} aria-hidden="true" />,
-                  onSelect: onMakeDefault,
-                },
-              ]),
-          { key: 'rename', label: 'Rename', icon: <Pencil size={16} aria-hidden="true" />, onSelect: onRename },
-          {
-            key: 'remove',
-            label: 'Remove',
-            danger: true,
-            separatorBefore: true,
-            icon: <Trash2 size={16} aria-hidden="true" />,
-            onSelect: onRemove,
-          },
-        ]}
-      />
-    </>
   );
 }
 

@@ -7,7 +7,7 @@ import {
   AskDocumentSchema,
   MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
-import { documentYaml, readConfigText } from '@ferretry/std/yaml';
+import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
 import { type BriefFile, composeAddRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
 import { resolveCardFlag } from './card-flag.ts';
@@ -129,6 +129,8 @@ export class AsksController {
       throw new Error(
         `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
       );
+    const lost = lostWordsIn(written);
+    if (lost !== undefined) throw new Error(`${path}, ${lost}`);
     const parsed = AskDocumentSchema.safeParse(read.read.value);
     if (!parsed.success)
       throw new Error(
@@ -207,11 +209,13 @@ export class AsksController {
     const response = parseAnswer(options);
     const note = text(options.reason) ?? text(options.note);
     const result = text(options.result);
+    if (options.ack === true && options.noAck === true) throw new Error('say --ack or --no-ack, not both');
     const snapshot = await this.gateway.apply(this.#target(options), {
       action: 'resolve',
       id,
       ...(note === undefined ? {} : { note }),
       ...(result === undefined ? {} : { result }),
+      ...(options.ack === true || options.noAck === true ? { ack: options.ack === true } : {}),
       ...(response === undefined ? {} : { response }),
     });
     const closed = snapshot.resolved.find(item => item.id === id);

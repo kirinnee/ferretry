@@ -9,10 +9,11 @@ import type { HarnessView } from '../../../contract/index.ts';
 import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import {
   type SignInRow,
-  blocksNext,
   commandWords,
   holdWords,
+  missingLine,
   needsLogin,
+  nextIsDark,
   nothingToAsk,
   offersKey,
   offersSignIn,
@@ -158,6 +159,8 @@ describe('whether the page has anything to ask', () => {
     const rows = rowsOf(TOOLS, { agentsOn: 'claude-code,codex' }, list());
     expect(holdWords(rows)).toBe('Sign in to Claude Code and Codex, or press Skip for now.');
     expect(holdWords(rowsOf(TOOLS, { agentsOn: 'codex' }, list()))).toBe('Sign in to Codex, or press Skip for now.');
+    // The line under the list is the same sentence cut to fit one line; Skip for now is the footer's own button just below it.
+    expect(missingLine(rows)).toBe('Sign in to Claude Code and Codex.');
   });
 });
 
@@ -169,10 +172,17 @@ const AGY: HarnessView = {
 };
 
 describe('a tool that signs in through its own CLI on this machine', () => {
-  it('gets a row when it is ticked and installed, and not when it is missing', () => {
+  it('gets a row when it is ticked and installed, and a card row when it is missing', () => {
     expect(tickedKeys({ agentsOn: 'antigravity,codex' }, [AGY, CODEX])).toEqual(['antigravity', 'codex']);
     const missing: HarnessView = { ...AGY, install: { found: false, reason: 'no' } };
-    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual([]);
+    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual(['antigravity']);
+    // Never silent: a ticked tool that is not here has a row whose card installs it, and it holds Next until it is.
+    const rows = rowsOf([missing], { agentsOn: 'antigravity' }, list());
+    expect(rows.map(row => row.state.kind)).toEqual(['missing']);
+    expect(nextIsDark(rows)).toBe(true);
+    expect(holdWords(rows)).toBe('Install Antigravity, or press Skip for now.');
+    const unread: HarnessView = { key: 'antigravity', label: 'Antigravity', signIn: 'machine' };
+    expect(rowsOf([unread], { agentsOn: 'antigravity' }, list()).map(row => row.state.kind)).toEqual(['missing']);
     expect(tickedKeys({}, [AGY])).toEqual(['antigravity']);
   });
 
@@ -190,11 +200,32 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   it('is shown on the page, but never holds Next (Ferretry cannot read the keyring) and is never named in the hold sentence', () => {
     const rows = rowsOf([AGY, CODEX], { agentsOn: 'antigravity,codex' }, list());
     expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
-    expect(blocksNext(rows[0] as SignInRow)).toBe(false);
-    expect(blocksNext(rows[1] as SignInRow)).toBe(true);
+    // Codex stands before Antigravity in the one tool order.
+    expect(rows.map(row => row.key)).toEqual(['codex', 'antigravity']);
+    expect(nextIsDark(rows)).toBe(true);
     expect(holdWords(rows)).toBe('Sign in to Codex, or press Skip for now.');
-    expect(rows.some(blocksNext)).toBe(true);
-    expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
+    expect(nextIsDark(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
+  });
+
+  it('ONE ready tool lights Next; the open ones can be signed in later, and a missing or open one beside a ready one holds nothing', () => {
+    const both = { agentsOn: 'claude-code,codex' };
+    // None ready: dark, and the line says what to sign in to.
+    const none = rowsOf(TOOLS, both, list(waiting('a', 'claude-code'), waiting('b', 'codex')));
+    expect(nextIsDark(none)).toBe(true);
+    expect(missingLine(none)).toBe('Sign in to Claude Code and Codex.');
+    // One of two ready: lit, and the other can wait.
+    const one = rowsOf(TOOLS, both, list(login('a', 'claude-code'), waiting('b', 'codex')));
+    expect(nextIsDark(one)).toBe(false);
+    expect(missingLine(one)).toBe('Codex can wait.');
+    // A missing tool beside a ready one: lit.
+    const gone: HarnessView = { ...CODEX, install: { found: false, reason: 'no' } };
+    const missing = rowsOf([CLAUDE, gone], both, list(login('a', 'claude-code')));
+    expect(nextIsDark(missing)).toBe(false);
+    expect(missingLine(missing)).toBe('');
+    // Everything ready: lit and nothing to say.
+    const all = rowsOf(TOOLS, both, list(login('a', 'claude-code'), login('b', 'codex')));
+    expect(nextIsDark(all)).toBe(false);
+    expect(missingLine(all)).toBe('');
   });
 
   it('puts the command in single quotes only when it has to', () => {
@@ -210,12 +241,12 @@ describe('a tool that signs in through its own CLI on this machine', () => {
 describe('the built-in Ferretry row', () => {
   const FREE: HarnessView = {
     key: 'ferretry-free',
-    label: 'Ferretry (free)',
+    label: 'Ferretry Free',
     accepts: [...ACCEPTED_LOGINS],
     subscriptionRefusal: SUBSCRIPTION_REFUSAL,
     install: { found: true, version: 'built in' },
   };
-  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry Strict' };
   const STUB: HarnessView = { ...FREE, install: { found: false, reason: 'not built yet' } };
   const BOTH = [CLAUDE, FREE, STRICT];
   const key = (id: string): LoginView =>
@@ -233,7 +264,12 @@ describe('the built-in Ferretry row', () => {
 
   it('is ONE row for both keys, named like the AI-tools row', () => {
     const rows = rowsOf(BOTH, { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
-    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry Free and Strict']);
+  });
+
+  it('stands where Ferretry Free stands in the one tool order, whatever order the registry gave', () => {
+    const rows = rowsOf([...BOTH].reverse(), { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry Free and Strict']);
   });
 
   it('a not-offered row (the stub) has no row at all', () => {

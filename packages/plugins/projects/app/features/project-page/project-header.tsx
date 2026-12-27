@@ -1,17 +1,20 @@
-import { browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
+import { InTitleBar, useLayoutMode } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectLanesPath, projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { projectPath, projectsPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
 import type { FolderPresence } from '../move-folder/use-folder-present.ts';
 import { isArchived } from '../archive/archive-model.ts';
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
-import { HeaderFacts } from './header-facts.tsx';
+import { ProjectMore } from './project-more.tsx';
 
 /**
- * THE HEAD OF A PROJECT'S PAGE: the way back, the name (with the pin and the switch sheet), the facts under it and the
- * three things you do from here: Settings, Edit lanes, Start a ferret. Pure drawing over what the page read.
+ * THE HEAD OF A PROJECT'S PAGE, ONE LINE: the way back, the name (with the pin and the switch sheet), the tabs, Start a ferret here and the
+ * three dots, with no line under it. On a phone the way back and the name stand in the title bar (in place of the word "Projects") and
+ * the line under the bar holds the tabs, Start and the dots. The three dots hold where the handle, the facts, Settings and Edit lanes went (`project-more.tsx`). A warning about the folder shows
+ * under the line only when there is one. Pure drawing over what the page read.
  */
 export function ProjectHeader({
   client,
@@ -23,6 +26,7 @@ export function ProjectHeader({
   onCheckFolderAgain,
   onNavigate,
   onBack,
+  tabs,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
@@ -36,95 +40,90 @@ export function ProjectHeader({
   readonly onCheckFolderAgain: () => void;
   readonly onNavigate: (to: string) => void;
   readonly onBack: (to: string) => void;
+  /** The tab list, which stands on this line between the name and Start. */
+  readonly tabs: ReactNode;
 }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-md border-b border-border-strong pb-panel">
-      <div className="grid min-w-0 gap-xs">
-        <button
-          className="w-fit text-meta text-muted hover:text-fg"
-          type="button"
-          onClick={() => onBack(projectsPath(daemon))}
-        >
-          <ArrowLeft size={14} aria-hidden="true" /> Back to Projects
-        </button>
+  const phone = useLayoutMode() === 'drawer';
+  // Start and the three dots stand at one height: 28 px on a big screen, 44 under a finger.
+  const target = phone ? 44 : 28;
+  const archived = isArchived(project);
+  // The sentence under the button is said only when it has something to warn about: "Starts in this project's folder" was every day's news.
+  // While the check runs there is NO line (it came and went at every opening and moved everything under it): its words are the button's title.
+  const note = archived
+    ? 'Unarchive it to start a ferret'
+    : folder === 'missing'
+      ? 'The folder is missing: point the project at it first'
+      : folder === 'failed'
+        ? 'Could not check the folder, so a ferret cannot start yet.'
+        : undefined;
+  const wayAndName = (
+    <div className={phone ? 'flex min-w-0 flex-1 items-center' : 'flex min-w-0 max-w-[40%] shrink items-center gap-sm'}>
+      <button
+        aria-label="Back to Projects"
+        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-muted hover:text-fg sm:min-h-0 sm:min-w-0"
+        type="button"
+        onClick={() => onBack(projectsPath(daemon))}
+      >
+        <ArrowLeft size={16} aria-hidden="true" />
+        <span className="sr-only">Back to Projects</span>
+      </button>
+      <div className="min-w-0 flex-1">
         <ProjectSwitchHeading
           client={client}
           daemon={daemon}
           project={project}
           target={id => projectPath(daemon, id)}
           onNavigate={onNavigate}
-          className="m-0 font-display text-display font-bold tracking-display"
+          className="m-0 truncate font-display text-title font-bold tracking-display"
         />
-        {project.handle === undefined ? null : (
-          // The mark to paste into any message, written out and with a copy right beside it: copying needs no chat to be open.
-          <div className="flex min-w-0 items-center gap-xs text-meta text-muted">
-            <span className="min-w-0 font-mono [overflow-wrap:anywhere]" data-project-handle={project.handle}>
-              +{project.handle}
-            </span>
-            <CopyButton
-              label={`Copy +${project.handle}`}
-              text={`+${project.handle}`}
-              touch
-              write={browserClipboardWriter()}
-            />
-          </div>
-        )}
-        <HeaderFacts project={project} />
       </div>
-      <div className="flex min-w-0 max-w-full flex-wrap items-start gap-md">
+    </div>
+  );
+  return (
+    <div className="grid min-w-0 gap-xs" data-project-head="">
+      <div className="flex min-w-0 items-center gap-sm">
+        {phone ? <InTitleBar fallback={wayAndName}>{wayAndName}</InTitleBar> : wayAndName}
+        {tabs}
         <button
-          className="kt-btn kt-btn--sm"
+          className="kt-btn kt-btn--sm shrink-0"
+          style={{ height: target }}
+          aria-label="Start a ferret here"
+          data-project-start=""
+          data-variant="primary"
+          title={folder === 'checking' ? 'Checking that the folder is there…' : undefined}
+          disabled={archived || folder !== 'present'}
           type="button"
-          data-project-settings-link={project.id}
-          onClick={() => onNavigate(projectSettingsScreenPath(daemon, project.id))}
+          onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
         >
-          Settings
+          {/* A phone has no room for the whole name beside the arrow, the name and the dots: "Start"; the whole name stays the button's own (aria-label). */}
+          <span aria-hidden="true" className="sm:hidden">
+            Start
+          </span>
+          <span className="hidden sm:inline">Start a ferret here</span>
         </button>
-        {boardOffered && (
-          <button
-            className="kt-btn kt-btn--sm"
-            type="button"
-            data-project-lanes-link={project.id}
-            onClick={() => onNavigate(projectLanesPath(daemon, project.id))}
-          >
-            Edit lanes
-          </button>
-        )}
-        <div className="grid min-w-0 max-w-full justify-items-start gap-1">
-          <button
-            className="kt-btn min-h-[44px] max-w-full justify-center"
-            style={{ height: 'auto' }}
-            data-project-start=""
-            data-variant="primary"
-            disabled={isArchived(project) || folder !== 'present'}
-            type="button"
-            onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
-          >
-            Start a ferret here
-          </button>
-          <p className="m-0 text-meta text-muted" data-project-start-note={folder}>
-            {isArchived(project)
-              ? 'Unarchive it to start a ferret'
-              : folder === 'missing'
-                ? 'The folder is missing: point the project at it first'
-                : folder === 'checking'
-                  ? 'Checking that the folder is there…'
-                  : folder === 'failed'
-                    ? 'Could not check the folder, so a ferret cannot start yet.'
-                    : 'Starts in this project’s folder'}
-          </p>
-          {folder === 'failed' && !isArchived(project) && (
-            <button
-              className="kt-btn kt-btn--sm"
-              type="button"
-              data-project-folder-recheck=""
-              onClick={onCheckFolderAgain}
-            >
-              Check again
-            </button>
-          )}
-        </div>
+        <ProjectMore
+          daemon={daemon}
+          project={project}
+          boardOffered={boardOffered}
+          onNavigate={onNavigate}
+          target={target}
+        />
       </div>
+      {note === undefined ? null : (
+        <p className="m-0 text-meta text-muted" data-project-start-note={folder}>
+          {note}
+        </p>
+      )}
+      {folder === 'failed' && !archived && (
+        <button
+          className="kt-btn kt-btn--sm w-fit"
+          type="button"
+          data-project-folder-recheck=""
+          onClick={onCheckFolderAgain}
+        >
+          Check again
+        </button>
+      )}
     </div>
   );
 }

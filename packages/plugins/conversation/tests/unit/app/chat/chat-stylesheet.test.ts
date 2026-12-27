@@ -21,6 +21,18 @@ const rule = (css: string, selector: string): string =>
 describe("the chat's own stylesheet", () => {
   const css = read('chat/chat.css');
 
+  it('keeps the gap of a change of turn round the Board press card, after the rules of the grey line it is drawn with', () => {
+    const own = css.indexOf('[data-board-press][data-transcript-after]');
+    const next = css.indexOf("[data-board-press] + [data-transcript-density='message']");
+    const chrome = css.indexOf("[data-transcript-density='chrome'][data-transcript-after='message']");
+    // both rules come AFTER the chrome ones of equal weight, so they win; and a first row (no after attribute) is never matched
+    expect(chrome).toBeGreaterThan(-1);
+    expect(own).toBeGreaterThan(chrome);
+    expect(next).toBeGreaterThan(own);
+    expect(css.slice(own, own + 260)).toContain('margin-top: var(--flow-turn)');
+    expect(css.slice(next, next + 260)).toContain('margin-top: var(--flow-turn)');
+  });
+
   it('is in the half’s stylesheet list, ahead of the rows that build on it', () => {
     const list = read('styles.css');
     const imports = [...list.matchAll(/@import '([^']+)';/gu)].map(match => match[1]);
@@ -50,6 +62,39 @@ describe("the chat's own stylesheet", () => {
     expect(scroller).not.toContain('--chat-ground');
   });
 
+  it('gives a received ferret message its ground and a sent one none, so the two are told apart', () => {
+    const received = rule(css, '.fy-message-peer');
+    expect(received).toContain('background: var(--card-bg);');
+    expect(received).not.toContain('border:');
+    expect(received).not.toContain('box-shadow');
+    expect(rule(css, '.fy-message-sent')).not.toContain('background');
+    // The same side room, so the times of both end in one column.
+    expect(rule(css, '.fy-message-sent')).toContain('padding: 5px 10px 6px;');
+  });
+
+  it('leaves 6px between bubbles and 12px where the speaker changes', () => {
+    expect(css).toContain(`.fy-transcript-content > [data-transcript-density='message'],
+.fy-transcript-piece > [data-transcript-density='message'] {
+  margin-top: 6px;
+}`);
+    expect(css).toContain(`[data-transcript-density='message'][data-transcript-turn='true'] {
+  margin-top: 12px;
+}`);
+  });
+
+  it('cuts a ferret’s message at two lines also when it came through a file, and lets its head line wrap', () => {
+    expect(css).toContain('.fy-peer-text:not([data-open]) .fy-handoff-text {');
+    expect(css).toContain('.fy-peer-text:not([data-open]) .fy-peer-body,');
+    expect(rule(css, '.fy-message-peer header')).toContain('flex-wrap: wrap;');
+  });
+
+  it('gives way beside a long delivery reason: the answer card starts at 14rem and the receipt line may shrink', () => {
+    expect(rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg')).toContain('flex: 1 1 14rem;');
+    const line = rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line');
+    expect(line).toContain('flex: 0 1 auto;');
+    expect(line).toContain('max-width: 100%;');
+  });
+
   it('keeps a send’s actions button 28px to look at and 44px to hit', () => {
     expect(rule(css, '.fy-receipt-line .fy-ledger-more')).toContain('height: 28px;');
     const hit = rule(css, '.fy-receipt-line .fy-ledger-more::after');
@@ -57,9 +102,8 @@ describe("the chat's own stylesheet", () => {
     expect(hit).toContain('width: 44px;');
   });
 
-  it('styles the composer row and a peer’s foot link', () => {
+  it('styles the composer row', () => {
     expect(rule(css, '.fy-composer-row')).toContain('display: flex;');
-    expect(rule(css, '.fy-peer-open')).toContain('text-overflow: ellipsis;');
   });
 
   it('draws a send’s time, chips and read-out at the app’s normal small-text size, never a hand-picked smaller one', () => {

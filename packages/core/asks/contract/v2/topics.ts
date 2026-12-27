@@ -260,11 +260,15 @@ export const AgendaReplaceSchema = z.strictObject({
 });
 export type AgendaReplace = z.infer<typeof AgendaReplaceSchema>;
 
+/** The words in the message box, sent beside a press or a form. */
+const beside = z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
+
 /** The owner's reply to the CURRENT round, by the type of its action. `etag` makes a reply to a rewritten round refused. */
 export const AgendaReplyInputSchema = z.strictObject({
   etag: WriteEtagSchema,
   reply: z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('got-it') }),
+    /** `text`: what stood in the message box when it was pressed; one send takes both. */
+    z.strictObject({ type: z.literal('got-it'), text: beside.optional() }),
     /** The owner's own words instead of a press: they answer any round of an item a FERRET raised, and no other (a yes to a part needs its button). */
     z.strictObject({
       type: z.literal('words'),
@@ -289,6 +293,10 @@ export const AgendaReplyInputSchema = z.strictObject({
           z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
         ]),
       ),
+      /** What stood in the message box when the form (a to-do is one too) was sent; one send takes both. Words alone are a `words` reply. */
+      text: beside.optional(),
+      /** The fields sent as they were filled in from an earlier round, untouched by the owner: the ferret is told which. */
+      fromBefore: AnswerInputSchema.shape.fromBefore,
     }),
   ]),
 });
@@ -296,8 +304,8 @@ export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 
 /**
  * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
- * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on a small topic of its own
- * (D19; while topics are off, on no topic). One per problem: a raise with a problem key an open Request already holds joins it.
+ * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on no
+ * topic. One per problem: a raise with a problem key an open Request already holds joins it.
  */
 export const RequestRaiseSchema = z.strictObject({
   title: oneLine(MAX_TITLE),
@@ -335,7 +343,8 @@ export const LATER_DEFAULT_DAYS = 14;
 export const MAX_ONE_OFF_KEY = 185;
 
 /**
- * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) gets its OWN small topic and one agenda on it,
+ * WHAT AN OLDER BUILD MADE; a request is said once now and no producer makes this; one that is left is an ordinary item the owner closes.
+ * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) got its OWN small topic and one agenda on it,
  * pruned like any other: `oneOff` makes both, once per `key`. The request itself stays with whoever owns it (a Vault input is
  * still typed on its own form): the agenda only says it is waiting, and the owner's `got-it` on it is that owner's to apply.
  */
@@ -531,11 +540,23 @@ export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['repl
     if (!action.options.some(option => option.id === reply.choice))
       return `${reply.choice} is not one of the options (${action.options.map(option => option.id).join(', ')})`;
   }
-  if (action.type === 'form' && reply.type === 'form') return formProblem(action.fields, reply.values);
+  if (action.type === 'form' && reply.type === 'form') {
+    const empty = (reply.fromBefore ?? []).find(id => !isFilled(reply.values, id));
+    return (
+      formProblem(action.fields, reply.values) ??
+      (empty === undefined ? undefined : `field ${empty} is said to be from before, but it holds nothing`)
+    );
+  }
   return undefined;
 }
 
 type FormValues = Readonly<Record<string, string | readonly string[]>>;
+
+/** Whether a field holds an answer: a blank one and an empty list are fields left empty. Own properties only. */
+const isFilled = (values: FormValues, id: string): boolean => {
+  const value = Object.hasOwn(values, id) ? values[id] : undefined;
+  return value !== undefined && (typeof value === 'string' ? value.trim() !== '' : value.length > 0);
+};
 
 function formProblem(fields: readonly AgendaFormField[], values: FormValues): string | undefined {
   const known = new Set(fields.map(field => field.id));
@@ -579,7 +600,7 @@ export function answerOfReply(
 ): AnswerInput {
   switch (reply.type) {
     case 'got-it':
-      return { effect: 'done', version };
+      return { effect: 'done', ...(reply.text === undefined ? {} : { text: reply.text }), version };
     case 'words':
       return { effect: 'clarify', text: reply.text, version };
     case 'choice':
@@ -594,6 +615,8 @@ export function answerOfReply(
         effect: 'done',
         // A pick-many stays the LIST of its picks (a label may hold a comma, so a join could not be read back); only a display joins them.
         values: reply.values,
+        ...(reply.text === undefined ? {} : { text: reply.text }),
+        ...(reply.fromBefore === undefined || reply.fromBefore.length === 0 ? {} : { fromBefore: reply.fromBefore }),
         version,
       };
   }

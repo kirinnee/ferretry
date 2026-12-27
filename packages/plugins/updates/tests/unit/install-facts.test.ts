@@ -14,7 +14,9 @@ import { fakeHost, HOME, STORE } from './host.ts';
 function runner(table: Readonly<Record<string, FactCommandResult | undefined>>, asked: string[] = []): FactCommand {
   return async argv => {
     asked.push(argv.join(' '));
-    return table[argv.slice(0, 2).join(' ')];
+    // The nix features come first on a nix call: the table is keyed by the call without them.
+    const keyed = argv[0] === 'nix' && argv[1] === '--extra-experimental-features' ? ['nix', ...argv.slice(3)] : argv;
+    return table[keyed.slice(0, 2).join(' ')];
   };
 }
 
@@ -33,7 +35,20 @@ describe('the host install facts', () => {
     });
     should(classifyInstallMethod(facts)).deepEqual({ kind: 'nix-profile', element: 'ferretry' });
     // A store path is never a system package, so dpkg and rpm are not asked.
-    should(asked.filter(command => !command.startsWith('readlink '))).deepEqual(['nix profile list --json']);
+    should(asked.filter(command => !command.startsWith('readlink '))).deepEqual([
+      'nix --extra-experimental-features nix-command flakes profile list --json',
+    ]);
+  });
+
+  it('carries where the element came from, as a fact, without putting it into the method', async () => {
+    const url = 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview';
+    const profile = JSON.stringify({ version: 3, elements: { v5: { storePaths: [STORE], originalUrl: url } } });
+    const facts = await new HostInstallFacts(
+      fakeHost(),
+      runner({ 'nix profile': { code: 0, stdout: profile } }),
+    ).facts();
+    should(facts).containDeep({ nixProfileElement: 'v5', nixProfileUrl: url });
+    should(classifyInstallMethod(facts)).deepEqual({ kind: 'nix-profile', element: 'v5' });
   });
 
   it('follows the launched link through the bounded readlink, not the file system', async () => {

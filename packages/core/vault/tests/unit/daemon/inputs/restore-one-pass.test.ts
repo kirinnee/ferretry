@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import should from 'should';
-import { InputRequestFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
 import type { AgendaId } from '../../../../daemon/lib/inputs/wire.ts';
@@ -26,7 +26,7 @@ const record = (n: number, ferret: string, state: string, expiresAt: string) =>
   JSON.stringify({ format: 1, id: id(n), ferret, raise, state, raisedAt: '2026-10-29T12:00:00.000Z', expiresAt });
 function world() {
   const folder = new MemoryStateFolder();
-  const real = folder.port([InputRequestFiles]);
+  const real = folder.port([InputRequestFiles, InputSetFiles]);
   const calls = { requests: 0, cards: 0 };
   const port: StatePort = {
     ...real,

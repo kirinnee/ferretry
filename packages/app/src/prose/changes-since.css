@@ -6,6 +6,28 @@
   gap: var(--gap-sm);
   min-width: 0;
 }
+/* Opened from the page's own menu: its title and its Close, in a box of its own, so it does not read as a part of the item. */
+.fy-changes:has(> .fy-changes__head) {
+  align-items: stretch;
+  padding: var(--gap-md);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  background: var(--surface-2);
+}
+.fy-changes:focus {
+  outline: none;
+}
+.fy-changes__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-changes__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
 .fy-changes__body {
   display: flex;
   flex-direction: column;
@@ -66,5 +88,36 @@
 @media (min-width: 48rem) {
   .fy-changes__group:has(> [data-side='before']):has(> [data-side='after']) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* "What changed" is one quiet line with an arrow that folds open in place: no border, no fill, 13 px, muted, 44 px of finger room. */
+.fy-changes__line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  margin-block: -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.fy-changes__line:hover {
+  color: var(--fg);
+}
+.fy-changes__arrow {
+  flex: none;
+  transition: transform 120ms ease-out;
+}
+.fy-changes__line[aria-expanded='true'] .fy-changes__arrow {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-changes__arrow {
+    transition: none;
   }
 }

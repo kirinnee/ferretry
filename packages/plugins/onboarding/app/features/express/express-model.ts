@@ -10,6 +10,7 @@
  *     several companies: that would hand it to strangers.
  */
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { toolRank } from '@ferretry/plugin-logins/contract';
 
 /** A tool by its registry key: any harness, not a closed set. One this computer cannot install is refused by name (`getTool`). */
 export type ExpressTool = HarnessKey;
@@ -124,13 +125,81 @@ export const HAVES: readonly Have[] = ROWS.map(row => ({ ...row, tools: toolsFor
 export const haveOf = (id: string): Have | undefined => HAVES.find(have => have.id === id);
 
 /** The two that can also be a plan, drawn large; the rest are "Or a key from". */
-export const PLANS = HAVES.filter(have => have.plan !== undefined);
+const PLANS = HAVES.filter(have => have.plan !== undefined);
 export const KEYS = HAVES.filter(have => have.plan === undefined);
+
+/** One quiet line under "Or a key from": the coding agents Express really runs a key in, named from the same rows it installs by. */
+export const KEYS_RUN_LINE = `Runs in ${TOOLS.map(tool => tool.name).join(' or ')}.`;
+
+/**
+ * A tile of "What do you have?": FOUR, equal, in the one tool order. A plan Express signs in to itself (`have`), or an account of a coding
+ * agent Express does not sign in to (`agent`): that tile leads to the Advanced way with that agent already picked.
+ */
+export type Tile =
+  | { readonly id: string; readonly name: string; readonly line: string; readonly rank: number; readonly have: Have }
+  | {
+      readonly id: string;
+      readonly name: string;
+      readonly line: string;
+      readonly rank: number;
+      readonly agent: string;
+    };
+
+const ACCOUNTS: readonly {
+  readonly id: string;
+  readonly agent: string;
+  readonly name: string;
+  readonly line: string;
+}[] = [
+  { id: 'google', agent: 'antigravity', name: 'Google', line: 'Google account, runs Antigravity' },
+  { id: 'kiro', agent: 'kiro', name: 'Kiro', line: 'Kiro account' },
+];
+
+export const TILES: readonly Tile[] = [
+  ...PLANS.map(have => ({
+    id: have.id,
+    name: have.name,
+    line: have.plan?.line ?? '',
+    rank: toolRank(have.plan?.tool ?? have.tools[0]),
+    have,
+  })),
+  ...ACCOUNTS.map(account => ({ ...account, rank: toolRank(account.agent) })),
+].sort((a, b) => a.rank - b.rank);
+
+/**
+ * The setup's memory of what was ticked on the agents page (`agentsPick`), with this agent added. A pick the person already made stays
+ * as it is and gains the agent; nothing made yet (or one never decided) becomes just this agent.
+ */
+export function pickWith(said: unknown, agent: string): string {
+  const parsed = ((): { ticked: string[]; others: Record<string, string> } | undefined => {
+    if (typeof said !== 'string') return undefined;
+    try {
+      const value: unknown = JSON.parse(said);
+      if (typeof value !== 'object' || value === null) return undefined;
+      const { ticked, others, decided } = value as Record<string, unknown>;
+      if (decided !== true || !Array.isArray(ticked) || ticked.some(item => typeof item !== 'string')) return undefined;
+      return {
+        ticked: ticked as string[],
+        others: typeof others === 'object' && others !== null ? (others as Record<string, string>) : {},
+      };
+    } catch {
+      return undefined;
+    }
+  })();
+  const ticked = parsed?.ticked ?? [];
+  return JSON.stringify({
+    ticked: ticked.includes(agent) ? ticked : [...ticked, agent],
+    others: parsed?.others ?? {},
+    decided: true,
+  });
+}
 
 /** Where Express stands. Kept for this tab so a reload comes back to the same page; it never holds a key. */
 export type Place =
   | { readonly at: 'start' }
   | { readonly at: 'have' }
+  /** The computer's password, asked right after the press on Express, only where sudo asks (and only when programs are missing). */
+  | { readonly at: 'ask'; readonly restarted?: boolean; readonly from?: Place }
   | { readonly at: 'plan'; readonly have: string }
   | { readonly at: 'key'; readonly have: string; readonly tool: ExpressTool }
   | {
@@ -153,6 +222,8 @@ export function backFrom(place: Place): Place | undefined {
   switch (place.at) {
     case 'start':
       return undefined;
+    case 'ask':
+      return place.from === undefined ? START : { at: 'have' };
     case 'have':
       return START;
     case 'plan':
@@ -174,6 +245,16 @@ export function readPlace(raw: string | null): Place {
     const value = JSON.parse(raw) as Partial<Record<'at' | 'have' | 'tool' | 'login' | 'secret', unknown>> | null;
     if (value === null || typeof value !== 'object') return START;
     if (value.at === 'have') return { at: 'have' };
+    if (value.at === 'ask') {
+      const more = value as { restarted?: unknown; from?: unknown };
+      const from = more.from === undefined ? START : readPlace(JSON.stringify(more.from));
+      return {
+        at: 'ask',
+        ...(more.restarted === true ? { restarted: true } : {}),
+        // Only a page Express can come back to: never another "ask", never the start.
+        ...(from.at === 'have' || from.at === 'plan' || from.at === 'key' || from.at === 'ready' ? { from } : {}),
+      };
+    }
     const have = typeof value.have === 'string' ? haveOf(value.have) : undefined;
     if (have === undefined) return START;
     if (value.at === 'plan') return have.plan === undefined ? START : { at: 'plan', have: have.id };
@@ -259,7 +340,7 @@ export const refusedWords = (have: Have): string =>
 
 /** One line of the getting-ready list. */
 export interface Task {
-  readonly id: 'login' | 'tool' | 'answer';
+  readonly id: 'login' | 'tools' | 'tool' | 'answer';
   readonly words: string;
   readonly state: 'waiting' | 'now' | 'done' | 'failed';
 }
@@ -270,6 +351,8 @@ export function tasksOf(
   tool: ExpressTool,
   step: 'tool' | 'answer' | 'done',
   failed: boolean,
+  /** The programs installing beside: "Installing tmux and git" (a row of its own, only while they install). */
+  installing?: string,
 ): readonly Task[] {
   const order = ['tool', 'answer', 'done'] as const;
   const here = order.indexOf(step);
@@ -281,6 +364,7 @@ export function tasksOf(
       words: have.plan === undefined ? `${have.name} key saved` : `${have.name} is connected`,
       state: 'done',
     },
+    ...(installing === undefined ? [] : [{ id: 'tools' as const, words: installing, state: 'now' as const }]),
     {
       id: 'tool',
       words: stateOf(0) === 'done' ? `${toolName(tool)} is ready` : `Getting ${toolName(tool)} ready`,

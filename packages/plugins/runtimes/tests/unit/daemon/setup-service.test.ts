@@ -1006,9 +1006,7 @@ describe('the setup.import executor', () => {
     should(description).containEql('Runtimes: claude-default.');
     should(description).not.containEql(SECRET_VALUE);
     // The answer names the key it filed (the name, never the value).
-    should(summary).equal(
-      '1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: ANTHROPIC_API_KEY.',
-    );
+    should(summary).equal('1 runtime created on studio: Claude. Filed in the secret store: ANTHROPIC_API_KEY.');
     const paths = (applied[0]?.documents ?? []).map(document => document.path);
     should(paths).containEql('/state/config/model.yaml');
     should(paths).containEql('/state/fleet/assets/skills/review/SKILL.md');
@@ -1770,7 +1768,7 @@ describe('the clone.import executor', () => {
 
     // Assert
     should(description).containEql('from work-mac');
-    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: you@example.com.');
+    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: work.');
     const config = configTextOf(applied[0]?.documents ?? []);
     should(config).containEql('"clonedFrom": "work-mac"');
     should(config).containEql('"store": "ferretry"');
@@ -1825,7 +1823,7 @@ describe('the clone.import executor', () => {
     const summary = await service.executors.clone.execute(change);
 
     // Assert
-    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: you@example.com.');
+    should(summary).equal('Copied 1 runtime from work-mac. Sign in once for 1 runtime: work.');
   });
 
   it('should leave out what the person skipped and record the source daemon the browser verified', async () => {
@@ -4879,7 +4877,7 @@ describe('the setup.import executor adds the harness env to the login the apply 
     const none = world();
     none.state.scans = envScan();
     should((await importOnce(none.service)).summary).equal(
-      '1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: ANTHROPIC_API_KEY.',
+      '1 runtime created on studio: Claude. Filed in the secret store: ANTHROPIC_API_KEY.',
     );
   });
 

@@ -3,6 +3,7 @@
  * `protocol/src/lib/daemon-update.ts`. One pure function classifies the facts, so the daemon, `fy update` and the app
  * can never disagree about what a machine is. Reading a fact is an adapter's job.
  */
+import { nixLine } from '@ferretry/std';
 import { z } from 'zod';
 import { releaseDownloadBase, releaseFlakeReference, releaseTapName } from './release.ts';
 import { isPrereleaseVersion } from './version.ts';
@@ -47,6 +48,8 @@ export interface InstallFacts {
   readonly platform: 'darwin' | 'linux' | (string & {});
   /** The `nix profile` element whose store paths contain the resolved path, when one does. */
   readonly nixProfileElement?: string | undefined;
+  /** The address that element was installed from (`originalUrl`): it says which branch the element follows. */
+  readonly nixProfileUrl?: string | undefined;
   /** Whether the user's nix profile is a home-manager generation (`home-manager-path` element). */
   readonly homeManagerProfile?: boolean | undefined;
   /** Whether the launched path's symbolic-link chain passes through a `home-manager-path` store path. */
@@ -312,7 +315,7 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
     case 'nix-profile':
       return {
         kind: 'self',
-        steps: [{ command: `nix profile upgrade ${method.element}` }, restart],
+        steps: [{ command: nixLine(`profile upgrade ${method.element}`) }, restart],
         rollback: 'automatic',
       };
     case 'nix-shell':
@@ -321,7 +324,7 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
         explanation:
           'This daemon runs from a temporary nix shell store path, which garbage collection can delete and which never updates. Installing it into your nix profile gives the service a stable path, and every later update is one click.',
         steps: [
-          { command: `nix profile install ${flake}` },
+          { command: nixLine(`profile install ${flake}`) },
           { command: `${context.clientName} daemon install`, note: 'from a new shell, so the profile is on PATH' },
         ],
       };
@@ -390,7 +393,11 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
 // Reading `nix profile list --json`
 // ---------------------------------------------------------------------------------------------------
 
-const NixProfileElementSchema = z.looseObject({ storePaths: z.array(z.string()).optional() });
+// A malformed `originalUrl` reads as none: it must never spoil the rest of the list.
+const NixProfileElementSchema = z.looseObject({
+  storePaths: z.array(z.string()).optional(),
+  originalUrl: z.string().optional().catch(undefined),
+});
 const NixProfileListSchema = z.looseObject({
   elements: z.union([z.record(z.string(), NixProfileElementSchema), z.array(NixProfileElementSchema)]),
 });
@@ -399,6 +406,8 @@ const NixProfileListSchema = z.looseObject({
 export interface NixProfileFacts {
   /** The element whose store paths lead to the executable, as `nix profile upgrade` names it. */
   readonly element?: string | undefined;
+  /** Where that element came from, when the list says (the newer shape; an older list or the array shape gives none, never a guess). */
+  readonly originalUrl?: string | undefined;
   /** Whether the profile is a home-manager generation. */
   readonly homeManager: boolean;
 }
@@ -428,8 +437,13 @@ export function parseNixProfileList(value: unknown, candidates: readonly string[
     candidates.some(path => path === storePath || path.startsWith(`${storePath}/`));
   const isHomeManager = ([name, entry]: [string, z.infer<typeof NixProfileElementSchema>]): boolean =>
     name === 'home-manager-path' || (entry.storePaths ?? []).some(isHomeManagerPath);
-  const element = entries.find(entry => !isHomeManager(entry) && (entry[1].storePaths ?? []).some(holds))?.[0];
-  return { element, homeManager: entries.some(isHomeManager) };
+  const found = entries.find(entry => !isHomeManager(entry) && (entry[1].storePaths ?? []).some(holds));
+  const originalUrl = found?.[1].originalUrl;
+  return {
+    element: found?.[0],
+    ...(originalUrl === undefined ? {} : { originalUrl }),
+    homeManager: entries.some(isHomeManager),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------

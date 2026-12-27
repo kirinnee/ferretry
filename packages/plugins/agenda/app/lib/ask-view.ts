@@ -1,7 +1,8 @@
 /**
  * WHAT AN OPEN ASK SAYS, PART BY PART, as pure decisions over what the machine answered: which words are drawn, under which
  * label, and which answer the writer recommends. The page (`features/agenda/ask-page.tsx`) only draws them, always in one order:
- * what it is about, the background, where we are, what I need from you, the options below, then the rest.
+ * what it is about, what I need from you with the answers, then what is only looked up: where we are, the background, the rest. Words said once are not said again
+ * (`repeats`, the ONE rule for it: the page's parts, an answer's small print and a row of a list all ask it).
  */
 
 import { DEFAULT_HOW_TO_RESOLVE, LINKS_TAB_NAME } from '@ferretry/core-asks/contract/v2';
@@ -33,14 +34,73 @@ export const isWhereTab = (tab: AskTabText): boolean => /^where we are\b/iu.test
 /** The tab of the links the text does not hold: drawn open under where things stand, never among the folded ones. */
 export const isLinksTab = (tab: AskTabText): boolean => tab.name.trim().toLowerCase() === LINKS_TAB_NAME.toLowerCase();
 
-export const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
+const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
+
+/** Words as they are compared: without case, backticks, spaces and the marks at their end. */
+const bare = (text: string): string => squash(text.replaceAll('`', '')).replace(/[\s.,;:!?…]+$/u, '');
+/** What may stand behind a cut beginning, so that it ends with a whole word ("raise to 1" is no beginning of "raise to 1.5"). */
+const WORD_ENDS = /^[.,;:!?…)\]"”]*(?:\s|$)/u;
+const CUT = /(?:\.{3}|…)\s*$/u;
+
+/**
+ * WHETHER THE WORDS ONLY REPEAT what is said already: the same words as one of `said`, or a cut beginning of it. Never "similar" words, and never the
+ * other way round: words that begin like the title and say MORE are no repeat. Words that say nothing repeat too.
+ */
+export const repeats = (words: string, said: readonly (string | undefined)[]): boolean => {
+  const part = bare(words);
+  return (
+    part === '' ||
+    said.some(each => {
+      const whole = bare(each ?? '');
+      return whole.startsWith(part) && (CUT.test(words) || WORD_ENDS.test(whole.slice(part.length)));
+    })
+  );
+};
+
+export interface PageWords {
+  readonly about?: string | undefined;
+  /** What this is based on and what lies around it: only an item with a page may say them. */
+  readonly basis?: string | undefined;
+  readonly around?: string | undefined;
+  /** The ferret's own idea: the owner did not ask for it. */
+  readonly idea?: true | undefined;
+  readonly need?: string | undefined;
+  readonly where?: string | undefined;
+  readonly background?: string | undefined;
+}
+
+export interface DrawnWords extends PageWords {
+  /** Words were left out because the title says them: the title is then shown whole. */
+  readonly inTitle: boolean;
+  /**
+   * What is needed of him stands in words of its own (in the box over the answers, or in the title), so a long about part may be folded to its first
+   * lines. Where it does not, the about words may hold the question, and they are never folded: what is needed is always there to read.
+   */
+  readonly needStands: boolean;
+}
+
+/** The parts of an open ask that are DRAWN, each only when its words are not said above it, in the page's order; what it is about also gives way to an ask that opens with it. */
+export const saidOnce = (title: string, words: PageWords): DrawnWords => {
+  const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
+    text === undefined || repeats(text, said) ? undefined : text;
+  // The ferret's own idea keeps its part even when the words repeat the title: it is the only place that says nobody asked for it.
+  const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, words.need]);
+  const need = once(words.need, [title, about]);
+  const basis = once(words.basis, [title, about, need]);
+  const around = once(words.around, [title, about, basis, need]);
+  const where = once(words.where, [title, about, basis, need]);
+  const background = once(words.background, [title, about, need, where]);
+  const inTitle = [words.about, words.need].some(
+    each => each !== undefined && bare(each) !== '' && repeats(each, [title]),
+  );
+  const needStands =
+    need !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
+  return { about, basis, around, idea: words.idea, need, where, background, inTitle, needStands };
+};
 
 /** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them (`fy agenda add`'s default). */
-export const aboutOf = (ask: Pick<AskFull, 'title' | 'why' | 'howToResolve'>): string | undefined => {
-  const about = squash(ask.why);
-  const said = about === '' || about === squash(ask.title) || squash(ask.howToResolve ?? '').startsWith(about);
-  return said ? undefined : ask.why;
-};
+export const aboutOf = (ask: Pick<AskFull, 'title' | 'why' | 'howToResolve'>): string | undefined =>
+  repeats(ask.why, [ask.title, ask.howToResolve]) ? undefined : ask.why;
 
 /** The small line of a ROW: its summary, unless the words only repeat the title (the same rule as the opened page's {@link aboutOf}, not a copy of it). */
 export const summaryOf = (row: {

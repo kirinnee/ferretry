@@ -26,6 +26,8 @@ export interface SendStart {
   readonly id?: string;
   readonly message: string;
   readonly attachmentIds: readonly string[];
+  /** What each already-uploaded file is called and its type, so the bubble can draw a picture from its first frame. */
+  readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   /** Files that waited for the connection: the outbox uploads them before it sends. */
   readonly files: readonly OutboxFile[];
   readonly interrupt: boolean;
@@ -84,6 +86,7 @@ export const startSend = (
       ferretId,
       message: send.message,
       attachmentIds: body.attachmentIds ?? [],
+      ...(send.uploaded === undefined || send.uploaded.length === 0 ? {} : { uploaded: send.uploaded }),
       files: send.files,
       now: send.interrupt,
       references: send.references,
@@ -278,3 +281,6 @@ const answered = (result: unknown, requestId?: string): SendEnd => {
     ...(typeof sent?.disposition === 'string' ? { disposition: sent.disposition } : {}),
   };
 };
+
+/** The box on screen for a scope, if any: where words that arrive for it are put. */
+export const shownBoxFor = (scope: DaemonFerretScope): LiveBox | undefined => boxes.get(holdKey(scope));

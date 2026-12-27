@@ -5,17 +5,18 @@
  * out would do. This module owns only the prose around them, so every sentence a person reads is pinned by a test, and
  * two screens cannot word one login two ways.
  *
- * - **A login is named by who it is** ("you@example.com (studio laptop)"): its email, else its plan, else where its sign-in comes
- *   from, in the words its runtime uses ("Claude · signed in on this machine", "Claude · Anthropic") — never by an id or a
- *   folder. The id shows only on an "id" line.
+ * - **A login is named by Logins' own list of names** (`chipNames`: "Claude", "Claude 2", "ChatGPT", "Claude · work"): never by how it
+ *   signed in, an email or an id. The id shows only on an "id" line.
  * - **Unknown is never zero.** A usage window nobody measured is "Not measured yet", not an empty bar.
  * - **Signing in says how many runtimes it changes.**
  */
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
-import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
+import { harnessCommandWord, harnessName, supportedHarnessKeys } from '../../contract/harness-words.ts';
 import {
   chipNames,
+  screenNames,
+  screenTitle,
   keyRefused,
   type LoginList,
   type LoginStatusWord,
@@ -23,6 +24,9 @@ import {
   type LoginView,
 } from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
+
+// One wording for the age of a reading, owned by the logins contract so Usage's sheet says it the same way.
+export { usageReadAgo } from '../../contract/read-ago.ts';
 
 export type HarnessKind = HarnessKey;
 
@@ -44,31 +48,6 @@ export const scopeOfHarnesses = (harnesses: readonly HarnessKind[]): LoginScope 
 
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${String(count)} ${count === 1 ? one : many}`;
-
-/** "Claude", "Codex": the harness as a person says it. */
-const harnessWord = (harness: HarnessKind): string => harnessWords(harness)?.short ?? harness;
-
-/** Where a login's sign-in comes from, in the words its runtime uses (the same table as Runtimes' `runtimeDisplayName`). */
-const signInSource = (login: LoginView): string => {
-  switch (login.store) {
-    case 'host':
-      return 'signed in on this machine';
-    case 'ferretry':
-      return harnessWords(login.harness)?.signIn ?? 'sign-in';
-    case 'environment':
-      return login.environment?.preset?.label ?? 'API key';
-  }
-};
-
-/** "Claude · signed in on this machine", "Claude · Anthropic": what kind of login it is, with no id in it. */
-const loginKind = (login: LoginView): string => `${harnessWord(login.harness)} · ${signInSource(login)}`;
-
-/** "you@example.com (studio laptop)": how a login is named everywhere — its email, else its plan, else its kind; then the owner's label. */
-export const loginName = (login: LoginView): string => {
-  const plan = login.status.planType;
-  const who = login.email ?? (plan === undefined ? loginKind(login) : `${loginKind(login)} — ${plan}`);
-  return login.label === undefined ? who : `${who} (${login.label})`;
-};
 
 /** One runtime a login is used by; `note` is " (made automatically)" on a runtime Runtimes made from the login itself. */
 export interface UsedByName {
@@ -187,14 +166,6 @@ export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] 
   return bars.every(candidate => candidate.percent === null) ? null : bars;
 };
 
-/** "Read 3 days ago": said once a reading is an hour old, because nobody reads the quota of a login that does no work. */
-export const usageReadAgo = (at: string | undefined, nowMs: number): string | null => {
-  const read = at === undefined ? Number.NaN : Date.parse(at);
-  const hours = Number.isNaN(read) ? 0 : Math.floor((nowMs - read) / 3_600_000);
-  if (hours < 1) return null;
-  return `Read ${hours < 24 ? plural(hours, 'hour') : plural(Math.floor(hours / 24), 'day')} ago`;
-};
-
 /** One bar as a phrase whose direction cannot be misread. */
 export const usageBarText = (usage: UsageBar): string =>
   usage.percent === null
@@ -242,6 +213,31 @@ export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
 export const loginTitles = (list: LoginList): ReadonlyMap<string, string> => {
   const names = chipNames(list.logins);
   return new Map(list.logins.map((login, at) => [login.id as string, names[at] ?? login.id]));
+};
+
+/**
+ * What each login is called on a screen of a person: its email where the daemon sent one (a full device, the person at the computer),
+ * else the plain name above. The word the person gave it and a second tag for twins follow, so no two rows read alike.
+ */
+export const loginScreenTitles = (list: LoginList): ReadonlyMap<string, string> => {
+  const names = screenNames(list.logins);
+  return new Map(
+    list.logins.map((login, at) => [login.id as string, names[at] === undefined ? login.id : screenTitle(names[at])]),
+  );
+};
+
+/**
+ * What a sign-in panel calls the login it signs in: its name in the list, and the email beside it when another login reads
+ * alike ("Claude 2 (b@example.test)"), so signing in the second is never worded as signing in the first.
+ */
+export const signInTitle = (list: LoginList, login: LoginView): string => {
+  const titles = loginTitles(list);
+  const name = titles.get(login.id) ?? login.id;
+  const base = (words: string): string => words.replace(/ \d+$/u, '');
+  const alike = list.logins.some(
+    other => other.id !== login.id && base(titles.get(other.id) ?? other.id) === base(name),
+  );
+  return alike && login.email !== undefined ? `${name} (${login.email})` : name;
 };
 
 /** Whether two logins of one harness share an email, so the tab explains the labels. */

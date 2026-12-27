@@ -26,6 +26,12 @@ set -euo pipefail
 #       Whether the app that is live NOW is <app-commit>, from the site's own signed record. It runs right before every publish: a late
 #       re-run for an app that was replaced meanwhile must not put its build beside the newer app.
 #
+#   preview.sh release <tag> <out-dir>
+#       The LAST way in: a stable release of the app's major takes this page over, so that `fy update` and the button of every computer
+#       that follows the preview take the release by themselves, and follow numbered releases from then on (the release's programs do not
+#       call themselves a preview). Fetches the release's own archives, checked against its checksums, and makes the same file set of
+#       them; `preview.txt` says `release=<tag>`, and `publish` then asks for `main` where it asks for rebuild/5.0-after.
+#
 #   preview.sh publish <out-dir> <sha>
 #       Replaces the release's files with <out-dir>'s. Needs `gh` and GH_TOKEN with `contents: write` (GITHUB_REPOSITORY
 #       names the repository). The TAG IS NEVER MOVED: it is created once, with the release, at a commit already on the default
@@ -41,6 +47,7 @@ set -euo pipefail
 
 PREVIEW_TAG='v5-preview'
 BASE_BRANCH='rebuild/5.0-after'
+RELEASE_BRANCH='main'
 ACCEPTED_FIELD='accepted-commit'
 BUILD_WORKFLOW='int-after.yaml'
 BUILD_JOB='Rolling preview / Build the preview'
@@ -57,11 +64,13 @@ require_sha() {
 }
 
 assemble() {
-  [[ $# -eq 5 ]] || fail "usage: preview.sh assemble <dist-dir> <sha> <version> <run-url> <out-dir>"
-  local dist="$1" sha="$2" version="$3" run_url="$4" out="$5" archive
+  [[ $# -eq 5 || $# -eq 6 ]] || fail "usage: preview.sh assemble <dist-dir> <sha> <version> <run-url> <out-dir>"
+  local dist="$1" sha="$2" version="$3" run_url="$4" out="$5" release="${6:-}" archive stamp
   require_sha "${sha}"
   [[ ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "'${version}' is not a release number (X.Y.Z)"
   [[ ${run_url} =~ ^https://[^[:space:]]+$ ]] || fail "'${run_url}' is not an https URL"
+  # The same stamp the programs in the archives carry (`BUILD_TIME`): a computer compares it with its own to know that it is behind.
+  stamp="$(bash scripts/ci/build-time.sh)"
   mkdir -p "${out}"
   for archive in "${ARCHIVES[@]}"; do
     [[ -f ${dist}/${archive} ]] || fail "${dist}/${archive} is missing: the preview ships exactly ${ARCHIVES[*]}"
@@ -70,26 +79,56 @@ assemble() {
   cp scripts/release/install.sh "${out}/install.sh"
   {
     printf 'commit=%s\n' "${sha}"
+    printf 'stamp=%s\n' "${stamp}"
     printf 'version=%s\n' "${version}"
     printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'run=%s\n' "${run_url}"
+    [[ -z ${release} ]] || printf 'release=%s\n' "${release}"
   } >"${out}/preview.txt"
   (
     cd "${out}"
-    sha256sum "${ARCHIVES[@]}" preview.txt >checksums.txt
+    sha256sum "${ARCHIVES[@]}" install.sh preview.txt >checksums.txt
   )
   echo "✅ assembled the preview for ${sha} (${version}) in ${out}"
 }
 
+# The files of a stable release, under the names of this page.
+from_release() {
+  [[ $# -eq 2 ]] || fail "usage: preview.sh release <tag> <out-dir>"
+  local tag="$1" out="$2" repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" dist sha archive
+  [[ ${tag} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'${tag}' is not a stable release (vX.Y.Z)"
+  sha="$(git rev-parse --verify --quiet "${GITHUB_SHA:?GITHUB_SHA is not set}^{commit}")" || fail "${GITHUB_SHA} is not in this checkout"
+  [[ "$(git rev-parse HEAD)" == "${sha}" ]] || fail "this checkout is not ${tag}: its install.sh and stamp would be of other code"
+  dist="$(mktemp -d)"
+  gh release download "${tag}" --repo "${repo}" --dir "${dist}" --pattern checksums.txt --pattern 'fy_*.tar.gz' ||
+    fail "the files of ${tag} could not be downloaded"
+  for archive in "${ARCHIVES[@]}"; do
+    (cd "${dist}" && awk -v name="${archive}" '$2 == name' checksums.txt | sha256sum --check --strict --status -) ||
+      fail "${archive} of ${tag} is missing or is not the one of its checksum"
+  done
+  assemble "${dist}" "${sha}" "${tag#v}" "https://github.com/${repo}/actions/runs/${GITHUB_RUN_ID:?GITHUB_RUN_ID is not set}" "${out}" "${tag}"
+  rm -rf "${dist}"
+}
+
 # One line per fact a reader of the release page needs.
 notes() {
-  local sha="$1" version="$2" run_url="$3"
+  local sha="$1" version="$2" run_url="$3" release="$4"
+  if [[ -n ${release} ]]; then
+    cat <<EOT
+**This page now holds the release \`${release}\`, not a test build.** Commit \`${sha}\`, put here by ${run_url}.
+
+It is here for computers that followed the 5.0 test build: \`fy update\`, or the button in the app, takes these files, and from then on such a computer follows the releases. To install Ferretry on a new computer use the release itself: https://github.com/kirinnee/ferretry/releases/tag/${release}
+
+${ACCEPTED_FIELD}: ${sha}
+EOT
+    return 0
+  fi
   cat <<EOT
 **Rolling test build of Ferretry 5.0 — not a release.** Commit \`${sha}\` (\`${version}\`), built by ${run_url}.
 
 This page's files are replaced when the app of a newer green build of \`rebuild/5.0-after\` goes live; \`preview.txt\` names the commit they were built from. The tag \`${PREVIEW_TAG}\` is created once and never moved, so it does NOT name that commit. It is a GitHub pre-release and is never "latest", so no Ferretry 4 machine, installer, package manager or updater is offered it.
 
-**Unsigned.** It carries SHA-256 checksums only, no release signature, so it does not update itself. Install or update it with:
+**Unsigned.** It carries SHA-256 checksums only, no release signature. Install it with the line below; later \`fy update\`, or the button in the app, takes the newest build:
 
 \`\`\`bash
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
@@ -190,8 +229,8 @@ check_build() {
   expected="$(printf '%s\n' "${ARCHIVES[@]}" checksums.txt install.sh preview.txt | LC_ALL=C sort)"
   [[ "$(find "${out}" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" == "${expected}" && -z "$(find "${out}" -mindepth 1 \( ! -type f -o -empty \))" ]] ||
     fail "${out} does not hold exactly the release's files"
-  [[ "$(awk '{ print $2 }' "${out}/checksums.txt" | LC_ALL=C sort)" == "$(printf '%s\n' "${ARCHIVES[@]}" preview.txt | LC_ALL=C sort)" ]] ||
-    fail "checksums.txt does not name exactly the archives and preview.txt"
+  [[ "$(awk '{ print $2 }' "${out}/checksums.txt" | LC_ALL=C sort)" == "$(printf '%s\n' "${ARCHIVES[@]}" install.sh preview.txt | LC_ALL=C sort)" ]] ||
+    fail "checksums.txt does not name exactly the archives, install.sh and preview.txt"
   (cd "${out}" && sha256sum --check --strict --quiet checksums.txt) || fail "a file of the build of ${sha} does not match its checksum"
   cmp -s "${out}/install.sh" scripts/release/install.sh || fail "the build's install.sh is not the one of this code"
   if ! grep -qx "commit=${sha}" "${out}/preview.txt" || ! grep -qxE "run=https://[^ ]+/actions/runs/${run}" "${out}/preview.txt"; then
@@ -228,16 +267,16 @@ live_app() {
 
 # Decides, from GitHub's own answers and nothing cached, whether <sha> may replace what the release holds. Prints `proceed` or
 # `skip`; every doubt (any failed read that is not a confirmed 404 on the first publish) is a fatal error BEFORE any write.
-#   - <sha> must be on rebuild/5.0-after as it stands NOW (the branch contains it);
+#   - <sha> must be on rebuild/5.0-after (a release: on main) as it stands NOW (the branch contains it);
 #   - the ACCEPTED commit (one `accepted-commit: <40-hex>` line in the release BODY, the one field a file replacement cannot
 #     erase) must be an ancestor of <sha> (or <sha> itself). A release whose body lacks that field is fatal, not "empty".
 # "Ahead", "identical", "behind" and "diverged" are GitHub's compare statuses; only the first two move forward.
 freshness() {
-  local repo="$1" sha="$2" status body accepted rc=0
-  status="$(gh api "repos/${repo}/compare/${sha}...${BASE_BRANCH}" --jq .status)" ||
-    fail "could not compare ${sha} with ${BASE_BRANCH}; publishing nothing"
+  local repo="$1" sha="$2" branch="$3" status body accepted rc=0
+  status="$(gh api "repos/${repo}/compare/${sha}...${branch}" --jq .status)" ||
+    fail "could not compare ${sha} with ${branch}; publishing nothing"
   [[ ${status} == ahead || ${status} == identical ]] ||
-    fail "${sha} is not on ${BASE_BRANCH} (compare says '${status}'); the preview is only cut from there"
+    fail "${sha} is not on ${branch} (compare says '${status}'); the preview is only cut from there"
   body="$(read_or_404 gh api "repos/${repo}/releases/tags/${PREVIEW_TAG}" --jq .body)" || rc=$?
   [[ ${rc} -eq 0 || ${rc} -eq 3 ]] || fail "could not read the published release; publishing nothing"
   if [[ ${rc} -eq 3 ]]; then
@@ -257,22 +296,34 @@ freshness() {
     fail "could not compare the accepted ${accepted} with ${sha}; publishing nothing"
   case "${status}" in
   ahead | identical) echo proceed ;;
-  behind | diverged) echo skip ;;
+  behind) echo skip ;;
+  diverged)
+    # A release that does not hold the accepted build (main was merged as a squash): skipped quietly, no computer would ever get it.
+    [[ ${branch} != "${RELEASE_BRANCH}" ]] ||
+      fail "the release ${sha} does not descend from the published build ${accepted}, so no computer that follows the preview would get it; publishing nothing"
+    echo skip
+    ;;
   *) fail "GitHub answered '${status}' comparing the accepted ${accepted} with ${sha}; publishing nothing" ;;
   esac
 }
 
 publish() {
   [[ $# -eq 2 ]] || fail "usage: preview.sh publish <out-dir> <sha>"
-  local out="$1" sha="$2" repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" version run_url file name verdict latest
+  local out="$1" sha="$2" repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" version run_url file name verdict latest release
+  local branch="${BASE_BRANCH}" title='5.0 preview (rolling)'
   require_sha "${sha}"
   [[ ${PREVIEW_TAG} == v5-preview ]] || fail "this script moves only the tag v5-preview"
   grep -qx "commit=${sha}" "${out}/preview.txt" || fail "${out}/preview.txt does not name ${sha}"
   version="$(awk -F= '$1 == "version" { print $2 }' "${out}/preview.txt")"
   run_url="$(awk -F= '$1 == "run" { sub(/^run=/, ""); print }' "${out}/preview.txt")"
+  release="$(awk -F= '$1 == "release" { print $2 }' "${out}/preview.txt")"
+  if [[ -n ${release} ]]; then
+    branch="${RELEASE_BRANCH}"
+    title="${release}, for computers that followed the 5.0 preview"
+  fi
 
   # NEVER BACKWARDS, and nothing is written until this passes. A run that finishes after a newer one is skipped, not published.
-  verdict="$(freshness "${repo}" "${sha}")"
+  verdict="$(freshness "${repo}" "${sha}" "${branch}")"
   if [[ ${verdict} == skip ]]; then
     echo "::notice::a newer build than ${sha} is already published; this one is skipped"
     return 0
@@ -280,7 +331,7 @@ publish() {
 
   local notes_file
   notes_file="$(mktemp)"
-  notes "${sha}" "${version}" "${run_url}" >"${notes_file}"
+  notes "${sha}" "${version}" "${run_url}" "${release}" >"${notes_file}"
 
   # THE TAG IS NEVER MOVED. It is created once, by the release's creation, at a commit already on the default branch: a tag at a
   # commit that changes workflow files would need the `workflows` permission, which the job's token does not have. The commit a
@@ -292,15 +343,15 @@ publish() {
     read_or_404 gh api "repos/${repo}/git/ref/tags/${PREVIEW_TAG}" --jq .ref >/dev/null || tag_rc=$?
     if [[ ${tag_rc} -eq 3 ]]; then
       gh release create "${PREVIEW_TAG}" --repo "${repo}" --target "$(gh api "repos/${repo}" --jq .default_branch)" \
-        --prerelease --latest=false --title "5.0 preview (rolling)" --notes-file "${notes_file}"
+        --prerelease --latest=false --title "${title}" --notes-file "${notes_file}"
     else
       gh release create "${PREVIEW_TAG}" --repo "${repo}" --verify-tag \
-        --prerelease --latest=false --title "5.0 preview (rolling)" --notes-file "${notes_file}"
+        --prerelease --latest=false --title "${title}" --notes-file "${notes_file}"
     fi
   fi
 
   # Last look before the first replacement: the checks above are minutes old by now if this run queued.
-  verdict="$(freshness "${repo}" "${sha}")"
+  verdict="$(freshness "${repo}" "${sha}" "${branch}")"
   if [[ ${verdict} == skip ]]; then
     echo "::notice::a newer build than ${sha} was published meanwhile; this one is skipped"
     return 0
@@ -310,7 +361,7 @@ publish() {
   # upload that deletes preview.txt and then fails leaves this field intact, so an older run still finds its answer and writes
   # nothing, and a retry at this commit repairs the files.
   gh release edit "${PREVIEW_TAG}" --repo "${repo}" --prerelease --latest=false --notes-file "${notes_file}" \
-    --title "5.0 preview (rolling)"
+    --title "${title}"
   rm -f "${notes_file}"
 
   # Every file but checksums.txt first, checksums.txt LAST: a reader that races the replacement sees an archive that does
@@ -355,9 +406,13 @@ assemble)
   shift
   assemble "$@"
   ;;
+release)
+  shift
+  from_release "$@"
+  ;;
 publish)
   shift
   publish "$@"
   ;;
-*) fail "usage: preview.sh assemble|find|check|live|publish ..." ;;
+*) fail "usage: preview.sh assemble|find|check|live|release|publish ..." ;;
 esac

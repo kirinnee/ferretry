@@ -58,11 +58,13 @@ describe('the Antigravity sign-in panel', () => {
   });
   it('shows Google’s link and a masked code field, sends the one code, and empties the field at once', async () => {
     const f = fakeApi({ state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: URL_OUT });
-    view = await mount(<AntigravitySignInPanel api={f.api} />);
+    view = await mount(<AntigravitySignInPanel api={f.api} clock={() => 0} />);
     await settle();
-    const link = must(view.container.querySelector<HTMLAnchorElement>('[data-antigravity-link]'), 'the link');
-    expect(link.href).toBe(URL_OUT);
-    expect(link.rel).toContain('noopener');
+    // Open is a real link (the href holds the address, no visible text does); Copy link is a button.
+    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').textContent).toBe('Open Google');
+    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').tagName).toBe('A');
+    expect(view.container.textContent).not.toContain(URL_OUT);
+    expect(must(view.container.querySelector('[data-sign-in-copy-link]'), 'Copy').textContent).toBe('Copy link');
     const input = must(view.container.querySelector<HTMLInputElement>('#antigravity-code'), 'the code field');
     expect(input.type).toBe('password');
     await interact(() => {
@@ -70,7 +72,7 @@ describe('the Antigravity sign-in panel', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await interact(() =>
-      must(view?.container.querySelector<HTMLElement>('[data-antigravity-send]'), 'the finish button').click(),
+      must(view?.container.querySelector<HTMLElement>('[data-sign-in-check]'), 'the finish button').click(),
     );
     await settle();
     expect(f.codes).toEqual(['4/0AVeryPrivateCode']);
@@ -80,13 +82,35 @@ describe('the Antigravity sign-in panel', () => {
   });
   it('Cancel ends the sign-in', async () => {
     const f = fakeApi({ state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: URL_OUT });
-    view = await mount(<AntigravitySignInPanel api={f.api} />);
+    view = await mount(<AntigravitySignInPanel api={f.api} clock={() => 0} />);
     await settle();
     await interact(() =>
       must(view?.container.querySelector<HTMLElement>('[data-antigravity-cancel]'), 'cancel').click(),
     );
     await settle();
     expect(f.calls).toEqual(['cancel']);
+  });
+  it('a sign-in nobody used ends QUIETLY, and a press on Copy link makes a new link and copies only that', async () => {
+    const NEW_URL = 'https://accounts.google.com/o/oauth2/auth?client_id=1&state=new';
+    const f = fakeApi({ state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: URL_OUT });
+    let now = 0;
+    f.api.start = async () => {
+      f.calls.push('start');
+      f.set({ state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: NEW_URL });
+      return { state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: NEW_URL };
+    };
+    view = await mount(<AntigravitySignInPanel api={f.api} clock={() => now} pollMs={5} />);
+    await settle();
+    now = Date.parse(EXPIRES) + 1;
+    f.set({ state: 'failed', reason: 'The sign-in ran out of time', remedy: 'Sign in again' });
+    await settle();
+    // No red line and no failed screen: the line is still there.
+    expect(view.container.querySelector('[data-antigravity-problem]')).toBeNull();
+    expect(view.container.querySelector('[data-antigravity-sign-in="awaiting-code"]')).not.toBeNull();
+    expect(text()).not.toContain('ran out of time');
+    await interact(() => must(view?.container.querySelector<HTMLElement>('[data-sign-in-copy-link]'), 'Copy').click());
+    await settle();
+    expect(f.calls).toEqual(['cancel', 'start']);
   });
   it('signed in offers starting a ferret and tells the page once', async () => {
     const f = fakeApi({ state: 'signed-in' });

@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import type { PanelProps, PluginClient, RendererProps, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
@@ -159,6 +160,7 @@ describe('the app half the shell builds', () => {
       'card-progress',
       'cards-of-ferret',
       'decision-action',
+      'ferret-work-mode',
       'item-work',
       'topic-health',
       'topic-tasks',
@@ -353,8 +355,13 @@ describe('the app half the shell builds', () => {
 describe('the old card address', () => {
   it('O18 /card/<id> shows the task and moves the address to /task/<id>: links in old transcripts keep working', async () => {
     await at('/d/studio/card/F1');
+    const Card = half?.screens.card as FunctionComponent<ScreenProps>;
     const root = await draw<ScreenProps>(
-      half?.screens.card,
+      (props: ScreenProps) => (
+        <RouterProvider>
+          <Card {...props} />
+        </RouterProvider>
+      ),
       { params: { id: 'F1' } },
       node => (node.textContent ?? '').includes('Fix the scroller'),
       'the task page of F1, reached by its old address',
@@ -379,11 +386,12 @@ describe('the board page and its views', () => {
     expect(root.querySelectorAll('[data-view-tab]').length).toBeGreaterThan(0);
   });
 
-  it('W-89 BoardPage: the one project is named with its count, and a line says what the view is', async () => {
+  it('W-89 BoardPage: the one project is named with its count, and the tab says what the view is', async () => {
     const root = await drawBoard();
     expect(root.querySelector('.fy-board-project__name')).not.toBeNull();
     expect(root.querySelector('.fy-board-project__count')?.textContent).toMatch(/^\d+ tasks?$/);
-    expect(root.querySelector('[data-board-hint="kanban"]')?.textContent).toContain('Each project is a row');
+    expect(root.querySelector('[data-board-hint]')).toBeNull();
+    expect(root.querySelector('[data-view-tab="kanban"]')?.getAttribute('title')).toContain('Each project is a row');
     expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one table');
   });
 

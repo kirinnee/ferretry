@@ -208,6 +208,8 @@ function setup(machine: Machine) {
       if (route.startsWith('GET /v1/runtimes/setup/scan')) return {};
       if (route === 'GET /v1/onboarding') return { steps: machine.steps, harnesses: [], complete: false, setUp: false };
       if (route === 'GET /v1/onboarding/host-tools') return { platform: 'linux', tools: [] };
+      if (route === 'GET /v1/onboarding/tools')
+        return { platform: 'linux', manager: 'none', prelude: [], end: [], tools: [] };
       if (route === 'GET /v1/runtimes') return { runtimes: [] };
       if (route === 'GET /v1/config/file') return { text: '', etag: 'e1' };
       if (route.startsWith('POST /v1/onboarding/steps') && init?.params?.stepId !== 'welcome')

@@ -118,6 +118,12 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+/* The list of TOOLS fills as many columns as fit a tile of 230px (one on a phone, two from about 470, three from about 710, four from about
+   950): a tile holds an install button, its steps and its failure text, and "Install GitHub Copilot" needs 187px beside the padding. It stands
+   AFTER the width rules above so they do not win; the provider tiles keep theirs. A full-row tile (col-span-full) still fills its row. */
+.fy-lg-tiles[data-add-login-tools] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+}
 
 /* What opens inside a card or a page section: a hairline above, no box. */
 .fy-lg-open {

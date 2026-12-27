@@ -28,12 +28,15 @@ export function WithSlotPanels({
   const shell = {
     runtime: {
       // A page mounted in these slots may read an app hook; no plugin here provides one.
+      // No surfaces listed: every plugin reads as offered, as outside a shell.
+      surfaces: [],
       appHook: (): unknown => undefined,
       deviceSync: (): undefined => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
       blockedLine: (_daemon: string, plugin: string) => blocked[plugin],
+      pluginOff: () => false,
       reach: () => ({}),
       place: () => null,
       half: (_daemon: string, plugin: string) => ({

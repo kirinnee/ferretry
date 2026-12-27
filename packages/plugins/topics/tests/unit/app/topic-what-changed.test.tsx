@@ -63,7 +63,7 @@ describe('the topic page’s "What changed"', () => {
     world.previous = { ...STAMP, of: 'e2', topic: { ...topicRead().topic, tabs: tabs('On track') } };
     await interact(() => world.changed());
     await spin();
-    expect(control(root)?.textContent).toBe('What changed');
+    expect(control(root)?.textContent).toMatch(/^What changed since /u);
     expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
 
     await click(root, '[data-what-changed] button');
@@ -84,8 +84,8 @@ describe('the topic page’s "What changed"', () => {
     world.topic = at('e2', 'At risk', STAMP);
     const root = await draw(world);
     expect(root.querySelectorAll('[data-what-changed]').length).toBe(1);
-    await click(root, '[data-tab="log"]');
+    await click(root, '[data-tab="page:status"]');
     expect(root.querySelectorAll('[data-what-changed]').length).toBe(1);
-    expect(control(root)?.textContent).toBe('What changed');
+    expect(control(root)?.textContent).toMatch(/^What changed since /u);
   });
 });

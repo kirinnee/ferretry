@@ -18,6 +18,7 @@
 @import './dialog.css';
 @import './select-box.css';
 @import './action-row.css';
+@import './page-tabs.css';
 
 /* ---- scroll-fade: soft top/bottom edge fades on the transcript ----------- */
 .scroll-fade-y {
@@ -1335,6 +1336,16 @@ body {
     box-shadow 120ms ease,
     translate 80ms ease;
 }
+/* A link drawn as a button (the sign-in line's [Open]) reads as one: no underline. */
+a.kt-btn {
+  text-decoration: none;
+}
+/* On a phone the sign-in pair shares one row and shows words only: with an icon each, the pair is wider than the card. */
+@media (max-width: 639px) {
+  [data-sign-in-line-buttons] .kt-btn__lead {
+    display: none;
+  }
+}
 .kt-btn--sm {
   height: var(--control-h-sm);
   padding-inline: calc(var(--pad-control-x) * 0.8);
@@ -2433,11 +2444,28 @@ body {
 .fy-chat-input {
   flex-shrink: 0;
   min-width: 0;
-  padding-top: 0.5rem;
+  /* Nothing between the messages and the foot's first place: the dock's places touch (chat.css, THE DOCK). */
+  padding-top: 0;
   padding-right: var(--fy-chat-gutter, 0px);
   /* Its resting bottom padding. On a phone it is the screen's bottom-inset owner (`data-safe-bottom`) and
      pays max(this, the inset) — see THE BOTTOM INSET in the MOBILE / TOUCH section. */
   --own-pad-bottom: 0.5rem;
+}
+/* T2, the empty room: a plugin whose panel has nothing to say for this ferret (Agenda with nothing open, Pulls without a PR) leaves an EMPTY panel
+   box in the slot above the box, and the slot's flex gap (8px) is paid once per box, so the foot grew by dead air (measured at 1440 x 900:
+   40 of the 84 px above the box). An empty panel takes no place. The same rule stands in ferret-list.css for .fy-sbar__marks. */
+.fy-chat-input .fy-slot > .fy-panel:empty {
+  display: none;
+}
+/* A panel that draws only its zero-size anchor (the agenda number lives in the row under the box and is placed there by a portal) is as
+   empty as one with nothing in it. */
+.fy-slot > .fy-panel:has(> [data-dock-anchor]:only-child) {
+  display: none;
+}
+/* Voice's `auto-read` is never :empty: it holds a line for the screen reader only (`role=status`, `.sr-only`) that must live on, so it is
+   taken out of the flow instead of hidden: no gap, no height, still read. A reading in progress puts a real child there and it stands again. */
+.fy-chat-input .fy-slot > .fy-panel:has(> .sr-only:only-child) {
+  position: absolute;
 }
 .fy-chat-input__column {
   width: 100%;
@@ -2731,4 +2759,24 @@ body {
   margin: 0;
   opacity: 0.75;
   font-size: 0.9rem;
+}
+
+/* THE TYPED YES: the word field keeps ONE amber warning edge all the time (it is the thing to do first, no fill). The button it wakes is dead
+   while the word is wrong (muted words, the quiet edge of every disabled button) and turns amber, words and edge, the moment the word is right:
+   that change is what the owner sees. No fill either way, so it never looks like the recommended answer. No new line, word or icon. */
+/* The attribute is written twice on purpose: the field's own rule (.fy-ask-confirm input) weighs the same as one, and then the LATER stylesheet would win. */
+input[data-warn-confirm][data-warn-confirm],
+.kt-btn.kt-btn[data-warn-confirm] {
+  border: var(--stroke-control, 1px) solid var(--warn-border);
+}
+.kt-btn.kt-btn[data-warn-confirm] {
+  background: transparent;
+  color: var(--warn);
+}
+.kt-btn.kt-btn[data-warn-confirm]:hover:not(:disabled) {
+  background: transparent;
+}
+.kt-btn.kt-btn[data-warn-confirm]:disabled:not([aria-busy='true']) {
+  color: var(--muted);
+  border-color: var(--border-strong);
 }

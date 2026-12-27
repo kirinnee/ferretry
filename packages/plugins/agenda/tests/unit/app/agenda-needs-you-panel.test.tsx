@@ -5,11 +5,12 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { deviceViewHarness, ensureDom, fakeReachRow, interact, type Mounted, mount } from '@ferretry/app/testing';
-import { RouterProvider } from '@ferretry/app/testing/router';
+import { OpenOverProvider, RouterProvider } from '@ferretry/app/testing/router';
+import type { ComponentProps } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { agendaNeedsYouPanel } from '../../../app/views/agenda-needs-you-panel.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, machineRow, page, row, sortedPages } from '../../support/app/ask-world.ts';
 import { AGENDA_SCREENS, goTo, here, listRequests, spin, tableOf } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
@@ -29,6 +30,7 @@ const asClient = (table: ReturnType<typeof tableOf>) => table.runtime.client as 
 const draw = async (
   machines: readonly { table: ReturnType<typeof tableOf>; machine?: string; locked?: boolean }[],
   holder: object = {},
+  over?: ComponentProps<typeof OpenOverProvider>['value'],
 ): Promise<HTMLElement> => {
   const harness = deviceViewHarness({ plugin: 'agenda', fragments: [] });
   harness.setRows(
@@ -45,7 +47,9 @@ const draw = async (
   mounted = await mount(
     <harness.Harness>
       <RouterProvider screens={AGENDA_SCREENS}>
-        <Panel />
+        <OpenOverProvider value={over}>
+          <Panel />
+        </OpenOverProvider>
       </RouterProvider>
     </harness.Harness>,
   );
@@ -78,9 +82,23 @@ describe('the Needs-you panel', () => {
     // A ferret the list has not named is the callsign its id spells; one machine's heading says the machine.
     expect(links[0]?.querySelector('.fy-sbar__name')?.textContent).toBe('Ferret-2');
     expect(root.querySelector('.fy-sbar__machine')).toBeNull();
-    // The list asked is the machine's own, "in: me", and read once.
+    // The lists asked are the machine's own, "in: me", the items and the Requests, and each is read once.
     expect(table.world.daemon.asked.find(each => each.route === 'GET /v1/agenda/asks')?.query?.in).toBe('me');
-    expect(listRequests(table)).toBe(1);
+    expect(listRequests(table)).toBe(2);
+  });
+
+  it('lists a ferret that stands at a command to allow, though the machine keeps that in the list of Requests', async () => {
+    const world = askWorld();
+    world.daemon.pagesFor = sortedPages(() => [
+      machineRow(1, 'conversation', 'conversation.prompt:p:permission:ferret-1:x', {
+        type: 'permission',
+        title: 'Run the watering script',
+        from: 'ferret-1',
+      }),
+    ]);
+    const root = await draw([{ table: tableOf(world, A) }]);
+    expect(ferrets(root)).toEqual(['ferret-1']);
+    expect(root.querySelector('.fy-sbar__ask')?.textContent).toBe('! Run the watering script');
   });
 
   it('a tap goes to the oldest ask of that ferret, on that machine', async () => {
@@ -103,6 +121,17 @@ describe('the Needs-you panel', () => {
     goTo(`/d/${B}/agenda/ferret-1/A2`);
     const other = await draw([{ table }]);
     expect(other.querySelector('[aria-current="page"]')).toBeNull();
+  });
+
+  it('marks the ferret whose item is open OVER another page', async () => {
+    const table = tableOf(askWorld({ '': page(WAITING) }), A);
+    goTo(`/d/${A}`);
+    const screen = AGENDA_SCREENS.find(each => each.id === 'agenda-ask');
+    const root = await draw([{ table }], {}, {
+      route: { kind: 'screen', daemon: A, screen, params: { ferret: 'ferret-1', ask: 'A2' } },
+      entryKey: 'over',
+    } as never);
+    expect(root.querySelector('[aria-current="page"]')?.getAttribute('data-sbar-needs-you')).toBe('ferret-1');
   });
 
   it('names each machine on its rows when there is more than one, and reads each through its own runtime', async () => {
@@ -128,8 +157,8 @@ describe('the Needs-you panel', () => {
     // One fleet per holder: both machines' runtimes are the ones the rest of the half reads.
     expect(fleetIn(holder).clientOf(A as never)).toBe(one.runtime.client);
     expect(fleetIn(holder).clientOf(B as never)).toBe(two.runtime.client);
-    expect(listRequests(one)).toBe(1);
-    expect(listRequests(two)).toBe(1);
+    expect(listRequests(one)).toBe(2);
+    expect(listRequests(two)).toBe(2);
   });
 
   it('reads no locked machine', async () => {
@@ -149,6 +178,27 @@ describe('the Needs-you panel', () => {
     w.daemon.hang = true;
     const root = await draw([{ table: tableOf(w, A) }]);
     expect(root.innerHTML).toBe('');
+  });
+
+  it('says that more waits when a machine holds more than was read, and leads into its Agenda', async () => {
+    const more = (root: ParentNode) => root.querySelector<HTMLElement>('[data-sbar-needs-more]');
+    const whole = await draw([{ table: tableOf(askWorld({ '': page(WAITING) }), A) }]);
+    expect(more(whole)).toBeNull();
+    await mounted?.unmount();
+    const root = await draw([
+      { table: tableOf(askWorld({ '': page(WAITING, 'p2') }), A), machine: 'Desktop' },
+      { table: tableOf(askWorld({ '': page([]) }), B), machine: 'Laptop' },
+    ]);
+    expect(root.querySelector('.fy-sbar__count')?.textContent).toBe('2+');
+    expect(more(root)?.textContent).toBe('More in the AgendaDesktop');
+    await interact(() => more(root)?.click());
+    expect(here()).toBe(`/d/${A}/agenda`);
+    await mounted?.unmount();
+    // Nobody among the newest, but more behind them: the way in stands, and no number is made up.
+    const behind = await draw([{ table: tableOf(askWorld({ '': page([WAITING[4] as never], 'p2') }), A) }]);
+    expect(ferrets(behind)).toEqual([]);
+    expect(behind.querySelector('.fy-sbar__count')).toBeNull();
+    expect(more(behind)?.textContent).toBe('More in the Agenda');
   });
 
   it('draws nothing when nobody waits', async () => {

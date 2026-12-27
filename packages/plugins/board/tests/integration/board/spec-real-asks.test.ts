@@ -24,6 +24,7 @@ import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import type { LineFacts } from '../../../daemon/lib/work/line-rule.ts';
 import { leadLinesWiring } from '../../../daemon/lead-lines-wiring.ts';
 import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
+import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
@@ -271,7 +272,7 @@ const rigged = async (
       'asks',
       agenda as never,
       { etag: read.etag, reply: { type: 'choice', choice, ...(text === undefined ? {} : { text }) } },
-      { requestId, by: 'host' },
+      { requestId, by: 'device:phone' },
     );
   };
   const agendas = async () => {
@@ -1565,6 +1566,51 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(after?.shown).toContain('dash stays the default');
     expect(hisPressFor(task, [after as never], [task], 'w1')?.item).toBe(made.id);
     expect(await reader.presses('w2', task)).toEqual([]);
+  });
+
+  test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {
+    const wish = {
+      newTopic: 'Small questions, with words',
+      title: 'Slugify dots option',
+      type: 'choice',
+      about: 'You asked: can slugify let me choose dots?',
+      where: 'Not yet: it always writes dashes.',
+      need: 'not-needed',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Build it', detail: 'An option for dots, dash stays the default.' },
+        { label: 'No', detail: 'Leave slugify as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'Small.',
+      after: 'Build it: I add it. No: nothing changes.',
+    };
+    const made = await topics.createItem('asks', { item: wish } as never, metaOf('w3'), { near: false });
+    const task = { ...workTask({ stage: 'spec' }, { owner: 'w3' }), createdAt: '2026-01-01T00:00:00.000Z' } as Task;
+    const reader = new OwnerAnswers(readingView());
+    const read = await topics.readAgenda(made.id, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      made.id,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'build-it', text: 'and a test for it' } } as never,
+      metaOf('host'),
+    );
+    const presses = await reader.presses('w3', task);
+    expect(presses).toMatchObject([{ item: made.id, words: 'Build it', beside: 'and a test for it', unchanged: true }]);
+    // What Asks delivers of that answer reaches the ferret after the press, and is no new word of his; a line he writes himself is.
+    const sent = (over: object) => ({
+      sendId: 'deliver:r1',
+      message: 'x',
+      acceptedAt: '2999-01-01T00:00:00.000Z',
+      ...over,
+    });
+    const ledger = (row: object) =>
+      new ConversationLedger(() => ({ sends: async () => ({ sends: [row] }) }) as never).wroteSince(
+        'abc12345',
+        presses[0]?.at ?? '',
+      );
+    expect(await ledger(sent({ by: { kind: 'owner', feature: 'Asks' } }))).toBe(false);
+    expect(await ledger(sent({ sendId: 's1' }))).toBe(true);
   });
 
   test('typed instead of pressed: the text of the one option that says build', async () => {

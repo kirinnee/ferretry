@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AgendaFormFieldSchema,
   agendaTabNameProblem,
+  MAX_AGENDA_FIELDS,
   MAX_AGENDA_TAB_NAME_LENGTH,
   MAX_AGENDA_TABS,
   MAX_AGENDA_TABS_LENGTH,
@@ -45,7 +46,7 @@ export const ASK_KINDS = [
   'agenda',
 ] as const;
 type AskKindName = (typeof ASK_KINDS)[number];
-/** What `agenda:summary` counts the small agenda of a one-off request under (a code to type, an approval on the phone, a login to sign in again): the request has a line of its own. */
+/** What `agenda:summary` counts a request under that is stored as a notice (an approval on the phone, a login to sign in again): it has a line of its own, and it is no notice that asks nothing. */
 export const ONE_OFF_COUNT = 'oneoff';
 
 /**
@@ -205,6 +206,11 @@ export const AnswerInputSchema = z.strictObject({
         z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
       ]),
     )
+    .optional(),
+  /** The ids of the values that were filled in from an earlier round and sent untouched: his words of then, not of now. */
+  fromBefore: z
+    .array(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u))
+    .max(MAX_AGENDA_FIELDS)
     .optional(),
   /** The ask's `version` the answerer read: refused `ask_changed` once the ferret replaced the ask. */
   version: z.number().int().positive().optional(),

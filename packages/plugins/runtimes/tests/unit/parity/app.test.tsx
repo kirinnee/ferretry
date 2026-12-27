@@ -147,7 +147,7 @@ const click = async (element: Element): Promise<void> => {
 };
 
 describe('the Runtimes Settings tab the half builds', () => {
-  it('S-0210 S-0539 S-0206 S-0200 S-0208 S-0199 the Runtimes tab list draws its count, default control and a row per runtime, and each ⋯ action opens its menu or dialog', async () => {
+  it('S-0210 S-0539 S-0206 S-0200 S-0208 S-0199 the Runtimes tab draws each agent with its runtimes, and each act of a runtime’s page opens its field or dialog', async () => {
     expect(manifest.ui?.settings?.find(tab => tab.id === 'runtimes')?.label).toBe('Runtimes');
     const ferrets = [
       { id: 's-1', name: 'Fisher', harness: 'claude-code' },
@@ -163,55 +163,45 @@ describe('the Runtimes Settings tab the half builds', () => {
     });
     const root = await drawTab(daemon(LISTED, { 'POST /v1/runtimes/proposals': staged }), '[data-runtimes-tab]');
 
-    // S-0210 and S-0539: the tab itself, with its Add runtime and one flat row per runtime, no card for a login.
+    // S-0210 and S-0539: the tab itself, with each agent's Add and its runtimes under it, no card for a login.
     expect(root.querySelector('[data-login-card]')).toBeNull();
-    expect([...root.querySelectorAll('[data-runtime-row]')].map(row => row.getAttribute('data-runtime-row'))).toEqual([
+    expect([...root.querySelectorAll('[data-agent-row]')].map(row => row.getAttribute('data-agent-row'))).toEqual([
       'claude-default',
       'claude-work',
-      'codex-kirin',
       'claude-plain',
+      'codex-kirin',
     ]);
-    expect(text(root, '[data-add-runtime]')).toBe('Add runtime');
-    expect(text(root, '[data-runtime-card="claude-default"] [data-runtime-default-badge]')).toBe('Default');
+    expect(text(root, '[data-add-agent="claude-code"]')).toBe('Add runtime');
+    expect(text(root, '[data-agent-row="claude-default"] .fy-agent-row__quiet')).toBe('Default');
     // The default's own box is drawn only while a pick waits (here: none does).
     expect(root.querySelector('[data-default-runtime]')).toBeNull();
+    // A row has only Open: the acts are on the runtime's own page (opened as its Open link does).
+    expect(root.querySelector('[data-agent-row] button')).toBeNull();
+    const go = async (hash: string): Promise<void> => {
+      await interact(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new window.Event('hashchange'));
+      });
+      await settle();
+    };
+    const open = must(root.querySelector('a[data-runtime-row="claude-work"]'), 'Open on claude-work');
+    expect(open.getAttribute('href')).toBe('#machines/studio-mac/runtimes/claude-work');
 
-    // S-0206: the ⋯ menu on a row offers Make default, Rename and a destructive Remove.
-    const trigger = must(
-      root.querySelector<HTMLButtonElement>('[data-runtime-card="claude-work"] [data-runtime-actions]'),
-      'the ⋯ button on claude-work',
+    // S-0206: the page of a runtime offers Make default, Rename and a destructive Remove.
+    await go('#machines/studio-mac/runtimes/claude-work');
+    const page = must(root.querySelector('[data-runtime-page="claude-work"]'), 'the runtime page');
+    expect(page.querySelector('[data-runtime-rename="claude-work"]')?.getAttribute('aria-label')).toBe(
+      'Rename Claude · work',
     );
-    expect(trigger.getAttribute('aria-label')).toBe('Actions for Claude · work');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    await click(trigger);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    const menu = must(document.querySelector('[role="menu"]'), 'the actions menu');
-    expect(menu.getAttribute('aria-label')).toBe('Actions for Claude · work');
-    const items = new Map(
-      [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => [
-        item.getAttribute('data-menu-key'),
-        item,
-      ]),
-    );
-    expect([...items.keys()]).toEqual(['make-default', 'rename', 'remove']);
-    expect(items.get('make-default')?.textContent).toBe('Make default');
-    expect(items.get('rename')?.textContent).toBe('Rename');
-    expect(items.get('remove')?.textContent).toBe('Remove');
-    // The danger ink is the shared row's own `[data-danger]` rule (--menu-item-fg), not a `text-err` utility.
-    expect(items.get('remove')?.hasAttribute('data-danger')).toBe(true);
-    expect(items.get('rename')?.hasAttribute('data-danger')).toBe(false);
-    // Escape closes the menu, as the shared menu's keyboard contract says.
-    await interact(() => {
-      document.activeElement?.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    });
-    await settle();
-    expect(document.querySelector('[role="menu"]')).toBeNull();
+    const remove = must(page.querySelector('[data-runtime-remove="claude-work"]'), 'Remove');
+    expect(remove.getAttribute('aria-label')).toBe('Remove Claude · work');
+    // The danger ink is the button's own variant.
+    expect(remove.getAttribute('data-variant')).toBe('danger');
+    expect(page.querySelector('[data-runtime-rename="claude-work"]')?.getAttribute('data-variant')).not.toBe('danger');
+    expect(text(page, '[data-runtime-make-default]')).toBe('Make default');
 
     // Make default is how the default's box comes up: with the pick waiting in it, and the apply panel, never a save by itself.
-    await click(trigger);
-    await click(must(document.querySelector('[role="menu"] [data-menu-key="make-default"]'), 'Make default'));
+    await click(must(page.querySelector('[data-runtime-make-default]'), 'Make default'));
     const control = must(root.querySelector('[data-default-runtime]'), 'the default runtime control');
     expect(control.textContent).toContain('Default for new ferrets');
     expect(text(control, '[data-default-runtime-hint]')).toBe('Used when nothing else is picked.');
@@ -221,7 +211,7 @@ describe('the Runtimes Settings tab the half builds', () => {
       'Claude · personal (Claude Code)',
       'Claude · work (Claude Code)',
       'ChatGPT (Codex)',
-      'Claude Code login (Claude Code)',
+      'Claude (Claude Code)',
     ]);
     await closeBox(select);
     expect(shownBy(select)).toBe('Claude · work (Claude Code)');
@@ -230,9 +220,9 @@ describe('the Runtimes Settings tab the half builds', () => {
     await click(must(control.querySelector('[data-default-runtime-undo]'), 'Keep'));
     expect(root.querySelector('[data-default-runtime]')).toBeNull();
 
-    // S-0208 and S-0200: Rename opens in place, in the row, with its field, Save and Cancel (no dialog).
-    await click(must(root.querySelector('[data-runtime-card="codex-kirin"] [data-runtime-actions]'), 'the ⋯ button'));
-    await click(must(document.querySelector('[role="menu"] [data-menu-key="rename"]'), 'Rename in the menu'));
+    // S-0208 and S-0200: Rename opens in place, on the page, with its field, Save and Cancel (no dialog).
+    await go('#machines/studio-mac/runtimes/codex-kirin');
+    await click(must(root.querySelector('[data-runtime-rename="codex-kirin"]'), 'Rename'));
     expect(document.querySelector('[data-runtime-dialog]')).toBeNull();
     const form = must(root.querySelector('[data-runtime-rename-form="codex-kirin"]'), 'the rename field');
     const input = must(form.querySelector<HTMLInputElement>('[data-runtime-rename-input]'), 'the name field');
@@ -243,8 +233,7 @@ describe('the Runtimes Settings tab the half builds', () => {
     expect(root.querySelector('[data-runtime-rename-form]')).toBeNull();
 
     // S-0199: Remove lists the ferrets running on the runtime and offers to move them first.
-    await click(must(root.querySelector('[data-runtime-card="codex-kirin"] [data-runtime-actions]'), 'the ⋯ button'));
-    await click(must(document.querySelector('[role="menu"] [data-menu-key="remove"]'), 'Remove in the menu'));
+    await click(must(root.querySelector('[data-runtime-remove="codex-kirin"]'), 'Remove'));
     await settleUntil(
       () => document.querySelector('[data-runtime-remove-impact]') !== null,
       () => `the remove dialog read what runs; drew: ${document.body.textContent ?? ''}`,
@@ -264,7 +253,7 @@ describe('the Runtimes Settings tab the half builds', () => {
       'Leave them running here',
       'Claude · personal',
       'Claude · work',
-      'Claude Code login',
+      'Claude',
     ]);
     await closeBox(target);
     expect(text(removal, '[data-runtime-dialog-cancel]')).toBe('Cancel');
@@ -517,7 +506,7 @@ describe('the Profiles tab', () => {
     const panel = q(root, '[data-catalog-note="delete"]');
     expect(panel.textContent).toContain('Default is in use, so it can’t be deleted');
     expect(panel.textContent).toContain(
-      'It is inside Agent work and Review, and these runtimes use it: Claude Code login 2 (Claude Code).',
+      'It is inside Agent work and Review, and these runtimes use it: Claude 2 (Claude Code).',
     );
     expect(text(panel, '[data-profile-detach]')).toBe('Remove from those first');
     expect(text(panel, '[data-profile-keep]')).toBe('Keep it');

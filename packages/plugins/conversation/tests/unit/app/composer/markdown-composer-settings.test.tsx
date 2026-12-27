@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  DOCK_LAYOUT_EXPLANATION,
+  COMPOSER_SIZE_EXPLANATION,
   MARKDOWN_COMPOSER_EXPLANATION,
   MarkdownComposerSettings,
   VIM_COMPOSER_EXPLANATION,
 } from '../../../../app/composer/markdown-composer-settings.tsx';
-import { COMPOSER_DOCK_LAYOUT_KEY } from '../../../../app/composer/composer-dock-layout.ts';
+import { COMPOSER_SIZE_KEY } from '../../../../app/composer/composer-size.ts';
 import { MD_COMPOSE_KEY, writeMdComposePref } from '@ferretry/app';
 import { render, run } from '@ferretry/app/testing';
 
@@ -98,31 +98,31 @@ describe('MarkdownComposerSettings', () => {
     });
   });
 
-  it('offers the phone button layouts as radios, One row by default, and changes the live preference', () => {
+  it('offers the size of the box as two radios, Compact on a computer until chosen, and changes the live preference', () => {
     withBrowser(storage => {
       const renderer = render(surface());
-      const layouts = () =>
-        renderer.root.findAll(node => node.type === 'input' && ['stacked', 'row', 'auto'].includes(node.props.value));
+      const sizes = () =>
+        renderer.root.findAll(node => node.type === 'input' && ['compact', 'large'].includes(node.props.value));
       const tree = () => JSON.stringify(renderer.toJSON());
 
-      expect(tree()).toContain('Button layout');
-      expect(layouts().map(layout => [layout.props.value, layout.props.checked])).toEqual([
-        ['stacked', false],
-        ['row', true],
-        ['auto', false],
+      expect(tree()).toContain('Size of the box');
+      // The old Button layout is gone: no stacked, no row, no auto, and nothing of what was stored for it is read.
+      expect(tree()).not.toContain('Button layout');
+      expect(sizes().map(size => [size.props.value, size.props.checked])).toEqual([
+        ['compact', true],
+        ['large', false],
       ]);
-      expect(DOCK_LAYOUT_EXPLANATION).toContain('never move');
-      openInfo(renderer, 'Button layout');
-      expect(tree()).toContain(DOCK_LAYOUT_EXPLANATION);
+      expect(storage.getItem(COMPOSER_SIZE_KEY)).toBeNull();
+      expect(COMPOSER_SIZE_EXPLANATION).toContain('moves nothing else');
+      openInfo(renderer, 'Size of the box');
+      expect(tree()).toContain(COMPOSER_SIZE_EXPLANATION);
 
-      run(() => layouts()[0]?.props.onChange());
-      expect(storage.getItem(COMPOSER_DOCK_LAYOUT_KEY)).toBe('stacked');
-      expect(layouts()[0]?.props.checked).toBe(true);
-      run(() => layouts()[2]?.props.onChange());
-      expect(storage.getItem(COMPOSER_DOCK_LAYOUT_KEY)).toBe('auto');
-      run(() => layouts()[1]?.props.onChange());
-      expect(storage.getItem(COMPOSER_DOCK_LAYOUT_KEY)).toBe('row');
-      expect(layouts()[1]?.props.checked).toBe(true);
+      run(() => sizes()[1]?.props.onChange());
+      expect(storage.getItem(COMPOSER_SIZE_KEY)).toBe('large');
+      expect(sizes()[1]?.props.checked).toBe(true);
+      run(() => sizes()[0]?.props.onChange());
+      expect(storage.getItem(COMPOSER_SIZE_KEY)).toBe('compact');
+      expect(sizes()[0]?.props.checked).toBe(true);
       run(() => renderer.unmount());
     });
   });

@@ -1,5 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { topicReference } from '../snapshot/ask-reference.ts';
 import { AskIdSchema } from './ids.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
@@ -54,8 +55,8 @@ const oneLine = (max: number) =>
 
 const prose = (max: number) => z.string().trim().min(1).max(max).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
-/** `about`, `where`, `need`: 1 to 320 characters or the word; each refusal names the field and the word to write. */
-const part = (name: 'about' | 'where' | 'need') =>
+/** `about`, `where`, `need`, `basis`, `around`: 1 to 320 characters or the word; each refusal names the field and the word to write. */
+const part = (name: 'about' | 'where' | 'need' | 'basis' | 'around') =>
   z
     .string({ error: () => `${name} is missing: write 1 to 3 sentences, or the word ${NOT_NEEDED}` })
     .trim()
@@ -140,7 +141,13 @@ const ItemShape = {
   newTopic: oneLine(MAX_TITLE).optional(),
   title: oneLine(MAX_TITLE),
   type: ItemTypeSchema,
+  /** What the owner wanted ("What you wanted"), or with `idea` the ferret's own idea. */
   about: part('about'),
+  /** Two more parts, each written only when it says something: what this rests on ("Based on") and what lies beside it ("Context"). */
+  basis: part('basis').optional(),
+  around: part('around').optional(),
+  /** The owner did not ask for this: it is the ferret's own idea. A fact, so no reader guesses it from how `about` begins. */
+  idea: z.literal(true, { error: 'idea is true (your own idea), or left out (they asked for it)' }).optional(),
   where: part('where'),
   need: part('need'),
   tabs: z.union(
@@ -165,6 +172,11 @@ const ItemShape = {
   fields: z.array(ItemFieldSchema).min(1).max(12).optional(),
   sections: z.array(ItemSectionSchema).min(1).max(MAX_ITEM_SECTIONS).optional(),
   after: prose(MAX_WHY),
+  /**
+   * Only for a `got-it` written on an item the owner answered: whether it waits for their press. Never stored: it decides whose turn it is now
+   * (`daemon/lib/topics/new-need.ts`). Left out: an answer to their typed words waits for it, the result of what they pressed does not.
+   */
+  ack: z.boolean({ error: 'ack is true (they must see it: press Got it) or false (nothing to press yet)' }).optional(),
   links: ItemLinksSchema,
   urgency: z.number().int().min(0).max(3).optional(),
 } as const;
@@ -189,7 +201,7 @@ const TYPE_OWNS: Readonly<Record<ItemType, readonly ('options' | 'steps' | 'fiel
 export function itemProblems(item: ItemBase): readonly (readonly [path: string, message: string])[] {
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
-  if (both) problems.push(['newTopic', 'name `topic: A12` or `newTopic: "<title>"`, not both']);
+  if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
   if (item.about === NOT_NEEDED && item.where === NOT_NEEDED && item.need === NOT_NEEDED)
     problems.push(['about', `about, where and need are all ${NOT_NEEDED}: say at least one`]);
   const owned = TYPE_OWNS[item.type];
@@ -214,6 +226,8 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
     for (const key of ['recommended', 'why'] as const)
       if (item[key] !== undefined) problems.push([key, `${key} belongs to a choice item`]);
   }
+  if (item.ack !== undefined && item.type !== 'got-it')
+    problems.push(['ack', `ack belongs to a got-it: a ${item.type} always waits for the owner`]);
   const steps = item.steps ?? [];
   if (new Set(steps.map(step => step.id)).size !== steps.length) problems.push(['steps', 'step ids must be unique']);
   if (new Set(steps.map(step => step.text)).size !== steps.length)
@@ -233,9 +247,9 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
     const ids = item.tabs.map(tab => tab.id);
     if (new Set(ids).size !== ids.length) problems.push(['tabs', 'tab ids must be unique']);
     if (item.newTopic !== undefined && item.tabs.some(tab => 'from-topic' in tab))
-      problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: A12`']);
+      problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: T12`']);
     else if (item.topic === undefined && item.tabs.some(tab => 'from-topic' in tab))
-      problems.push(['tabs', '`from-topic` shows a page of a topic: it needs `topic: A12`']);
+      problems.push(['tabs', '`from-topic` shows a page of a topic: it needs `topic: T12`']);
   }
   return problems;
 }
@@ -303,6 +317,10 @@ export const ItemPageBodySchema = z.strictObject({
   /** The words of `need`, verbatim (the plain version holds them inside Markdown). Absent when `need` is left out. */
   need: z.string().optional(),
   leftOut: z.array(z.enum(LEFT_OUT_PARTS)),
+  /** `basis`, `around` and `idea` as the item says them; a part not written has no key here (never named in `leftOut`, which older builds read). */
+  basis: z.string().optional(),
+  around: z.string().optional(),
+  idea: z.literal(true).optional(),
   tabs: z.array(StoredTabSchema),
   steps: z.array(ItemStepSchema).optional(),
   sections: z.array(ItemSectionSchema).optional(),
@@ -365,10 +383,15 @@ const sectionField = (section: ItemSection) => {
   };
 };
 
+/** Whether an optional part says something: written, and not the word for "of no use now". */
+const said = (words: string | undefined): words is string => words !== undefined && words !== NOT_NEEDED;
+
 /** The Markdown of the plain version's `context`: everything he must be able to read after going back, in one fixed order. */
 export function plainContext(item: ItemDocument, projection: ProjectionContext): string {
   const blocks: string[] = [];
   if (item.need !== NOT_NEEDED) blocks.push(`**What I need from you:** ${item.need}`);
+  if (said(item.basis)) blocks.push(`**Based on:** ${item.basis}`);
+  if (said(item.around)) blocks.push(`**Context:** ${item.around}`);
   if (item.steps !== undefined)
     blocks.push(
       [
@@ -383,7 +406,7 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
     for (const tab of item.tabs)
       blocks.push(
         'from-topic' in tab
-          ? `See the topic ^${projection.topic}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
+          ? `See the topic ${topicReference(projection.topic)}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
           : 'from-work' in tab
             ? `See the ${tab['from-work']} of &${tab.task}`
             : `## ${tab.title}\n\n${tab.body}`,
@@ -492,6 +515,9 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
       v: 1,
       type: item.type,
       ...(item.need === NOT_NEEDED ? {} : { need: item.need }),
+      ...(said(item.basis) ? { basis: item.basis } : {}),
+      ...(said(item.around) ? { around: item.around } : {}),
+      ...(item.idea === undefined ? {} : { idea: item.idea }),
       leftOut,
       tabs: item.tabs === NOT_NEEDED ? [] : item.tabs.map(tab => storedTab(tab)),
       ...(steps === undefined ? {} : { steps }),
@@ -523,6 +549,9 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
     title: agenda.title,
     type: page.type,
     about: out('about') ? NOT_NEEDED : agenda.premise,
+    ...(page.idea === undefined ? {} : { idea: page.idea }),
+    ...(page.basis === undefined ? {} : { basis: page.basis }),
+    ...(page.around === undefined ? {} : { around: page.around }),
     where: out('where') ? NOT_NEEDED : agenda.whereWeAre,
     need: page.need ?? NOT_NEEDED,
     tabs: page.leftOut.includes('tabs') ? NOT_NEEDED : page.tabs.map(tab => itemTab(tab)),

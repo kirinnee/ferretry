@@ -11,9 +11,9 @@ export interface Plan {
 /** A word search looks at most this many rows of the (already indexed, ordered) candidate set; A2 replaces it with FTS. */
 export const SEARCH_WINDOW = 2_000;
 
-const REFERENCE = /^[\^!]?(A[1-9][0-9]*)$/u;
+const REFERENCE = /^\^?(A[1-9][0-9]*)$/u;
 
-/** The ref a search names (`^A12`, `!A12`, `A12`), as its row number; `undefined` for words. */
+/** The ref a search names (`^A12`, `A12`), as its row number; `undefined` for words. */
 export const searchedId = (search: string | undefined): number | undefined => {
   const id = search === undefined ? undefined : REFERENCE.exec(search.trim())?.[1];
   return id === undefined ? undefined : Number(id.slice(1));

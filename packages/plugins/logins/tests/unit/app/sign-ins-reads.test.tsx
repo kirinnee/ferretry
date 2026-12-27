@@ -204,7 +204,7 @@ describe('what is left on a login', () => {
     await until(() => groupOf(c, 'two') === 'claude-code', 'the card among the good ones');
   });
 
-  it('takes only the numbers in the background: no card moves, appears or goes under a person', async () => {
+  it('takes only the numbers of the cards shown in the background: none moves or changes under a person, and a new login is added', async () => {
     const page = await byHand();
     await page.answer(0, used(10));
     await until(() => page.shows().includes('10% used'), 'the card');
@@ -221,7 +221,8 @@ describe('what is left on a login', () => {
       used(1, { id: 'another', harness: 'codex', harnesses: ['codex'] }),
     );
     await until(() => page.shows().includes('44% used'), 'the numbers');
-    expect(cards()).toEqual(before);
+    // The login the page did not hold is added after the others (nobody was in the middle of it); the shown card stays where it was.
+    expect(cards()).toEqual([...before, 'codex:1']);
     expect(page.view.container.querySelector('[data-login-row]')).toBe(card);
     expect(page.shows()).not.toContain('Needs sign-in');
   });
@@ -273,9 +274,9 @@ describe('the Sign-ins list', () => {
     ).toEqual(['claude-personal', 'claude-work']);
 
     const row = must(c.querySelector('[data-login-row="claude-personal"]'), 'personal row');
-    // Named as Runtimes names it, then whose account it is, then the file name `fy` uses.
-    expect(row.querySelector('[data-login-name]')?.textContent).toBe('Claude · personal');
-    expect(row.querySelector('[data-login-email]')?.textContent).toBe('you@example.com');
+    // Named by its email, with the word the person gave it beside it, then the file name `fy` uses.
+    expect(row.querySelector('[data-login-name]')?.textContent).toBe('you@example.com · personal');
+    expect(row.querySelector('[data-login-email]')).toBeNull();
     expect(row.querySelector('[data-login-file]')?.textContent).toBe('claude-personal');
     // A card sits under its tool's heading, so it carries no "Claude only" chip.
     // And nothing says that the terminal uses the same login: the owner had that line taken out.
@@ -394,9 +395,8 @@ describe('a login’s page', () => {
     await click(c.querySelector('[data-login-row="claude-personal"]'), 'the row');
     expect(c.querySelector('[data-login-page]')?.getAttribute('data-login-page')).toBe('claude-personal');
     // The page's title is the login's own name, the same words its card uses.
-    expect(text(c, 'h3')).toBe('Claude · personal');
-    // The account and the file name have their own small lines under it.
-    expect(text(c, '[data-login-email]')).toBe('you@example.com');
+    expect(text(c, 'h3')).toBe('you@example.com · personal');
+    // The file name has its own small line under it.
     expect(text(c, '[data-login-file]')).toBe('claude-personal');
     expect(text(c, '[data-login-page] [data-login-badges]')).toBe('');
     expect(c.querySelector('[data-login-status]')?.getAttribute('data-login-status')).toBe('ready');
