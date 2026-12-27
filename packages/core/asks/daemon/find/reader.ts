@@ -69,7 +69,7 @@ export interface FindReaderDeps {
 }
 
 /** The most pairs one read of {@link FindReader.openTaskLinks} gives. */
-export const OPEN_TASK_LINKS_PAGE = 200;
+const OPEN_TASK_LINKS_PAGE = 200;
 
 interface OpenTaskLinkRow {
   readonly id: number;
