@@ -335,6 +335,8 @@ export function SignInCard({
     // A box that stands empty (the step changed under the press) sends nothing.
     if ([...values.values()].some(value => value === '')) return;
     const fields = [...values].map(([field, value]) => ({ field, padded: padInputValue(value) }));
+    // The address of the step these values were typed for: they go back into the boxes only while the card still stands there.
+    const sentAt = stepOrigin.current;
     // The boxes are emptied NOW: the values are in `fields` only, for the length of this call.
     clear();
     setSending(true);
@@ -362,8 +364,8 @@ export function SignInCard({
       const said = inputFailure(cause, 'sign-in');
       // A refusal the daemon gave is final for that press; a lost answer keeps its id, so it cannot type twice.
       if (said.definitive) pending.current = null;
-      // Nothing was taken: what the owner typed goes back into its boxes.
-      restore(values);
+      // Nothing was taken: what the owner typed goes back into its boxes, unless the card has moved on to another address.
+      if (stepOrigin.current === sentAt) restore(values);
       setFailure(said.text);
       onHold?.(false);
       onRefresh?.();

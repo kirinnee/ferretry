@@ -901,6 +901,27 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
   });
 
+  it('should not put a refused password back into the box when the card already stands at another address', async () => {
+    const other = (origin: string) => ({ origin, kind: 'password', state: 'now' as const });
+    let refuse: () => void = () => undefined;
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [other(START)] }, ['password']), {
+      answer: route =>
+        route.endsWith('/deliver')
+          ? new Promise((_resolve, reject) => {
+              refuse = () =>
+                reject(Object.assign(new Error('the site moved on'), { status: 409, code: 'target_changed' }));
+            })
+          : undefined,
+    });
+    await typeInto(q(root, 'input[data-input-field="password"]'), 'typed-for-the-first');
+    await click(q(root, '[data-input-send]'));
+    // While the press is on its way the site moves on to a password at another address.
+    await again(at(2, { phase: 'ask', steps: [other(SITE)] }, ['password']));
+    await interact(() => refuse());
+    await settle();
+    expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').value).toBe('');
+  });
+
   it('should not keep "Emptied because" over to the next step', async () => {
     const { root, again } = await card(at(1, { phase: 'ask', steps: [step('username', 'now')] }, ['username']));
     await typeInto(q(root, 'input[data-input-field="username"]'), 'ada@example.com');
