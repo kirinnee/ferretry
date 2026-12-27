@@ -1,6 +1,7 @@
 import type { GitAccountsApi } from '../contract/port.ts';
 import type { ProjectKeyService } from './features/project-keys/service.ts';
-import type { ReachService } from './features/reach/service.ts';
+import { ReachService } from './features/reach/service.ts';
+import type { RepositoryService } from './features/repositories/service.ts';
 import type { KeyAgents } from './lib/key-agents.ts';
 import type { GitAccountsService } from './lib/service.ts';
 
@@ -9,8 +10,9 @@ export function gitAccountsProvides(
   service: GitAccountsService,
   keyService: ProjectKeyService,
   agents: KeyAgents,
-  reach: ReachService,
+  repositories: Pick<RepositoryService, 'peek'>,
 ): GitAccountsApi {
+  const reach = new ReachService({ accounts: service, peek: id => repositories.peek(id) });
   return {
     list: () => service.list(),
     api: (account, call) => service.api(account, call),

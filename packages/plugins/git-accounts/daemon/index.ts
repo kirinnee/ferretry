@@ -35,7 +35,6 @@ import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
 import { repositoryRoutes } from './features/repositories/routes.ts';
 import { repositoryService } from './features/repositories/wire.ts';
-import { ReachService } from './features/reach/service.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
@@ -408,14 +407,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: {
-          gitAccounts: gitAccountsProvides(
-            service,
-            keyService,
-            agents,
-            new ReachService({ accounts: service, peek: id => repositories.peek(id) }),
-          ),
-        },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, repositories) },
       };
     },
   });

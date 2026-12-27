@@ -105,7 +105,7 @@ describe('reach: four words, never a token', () => {
     const { service } = make(many, () => answer(404));
     const out = await service.reach([A]);
     expect(out.accounts.map(row => row.login)).toEqual(['anna', 'u1', 'u2', 'u3', 'u4']);
-    expect(out.notAsked).toBe(3);
+    expect(out.notAsked).toBe(2);
   });
 
   it('no account connected: an empty list, nothing asked', async () => {

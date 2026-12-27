@@ -24,6 +24,7 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     service as never,
     { agentSocket: said('agentSocket') } as never,
     { knownHostsFile: said('knownHostsFile') } as never,
+    { peek: () => undefined },
   );
   const call = { path: '/x' } as never;
   expect(await got(provided.list())).toBe('list');
