@@ -1901,16 +1901,6 @@ export class CarrierRouter {
         method: ConnectionMethod,
         end: Parameters<NonNullable<CarrierRouterDependencies['drops']>['dropped']>[3],
       ) => {
-        // Under Auto a connection that went silent is not asked for one more channel (4 s): it fell, and the relay carries.
-        if (
-          plan.preference === 'auto' &&
-          method.kind === 'webrtc' &&
-          end.code === RELAY_CLOSE_CODES.heartbeatTimeout &&
-          this.#ascent.onWebRtc(daemonId)
-        ) {
-          this.#ascent.fell(daemonId);
-          this.deps.webrtc?.release(daemonId);
-        }
         this.deps.drops?.dropped(daemonId, method.kind, 'requests', end);
       },
       rtt: (method: ConnectionMethod, ms: number) => {

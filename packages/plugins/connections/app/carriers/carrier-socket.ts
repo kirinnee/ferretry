@@ -42,7 +42,14 @@ import type { CarrierSessionEnd } from '../lib/carrier-drops.ts';
 import { type ConnectionMethod, describeConnectionMethod, sameCarrier } from '../lib/connection.ts';
 import { utf8Length } from '../lib/connection-stats.ts';
 import { RELAY_KEEPALIVE_DEADLINE_MS, RELAY_KEEPALIVE_INTERVAL_MS } from '../../contract/index.ts';
-import { BUSY_RETRIES_MAX, busyRetryDelayMs, keepaliveDeadlineMs, RTT_WINDOW } from '../lib/keepalive-timing.ts';
+import {
+  BUSY_RETRIES_MAX,
+  busyRetryDelayMs,
+  keepaliveDeadlineMs,
+  NO_HEARTBEAT,
+  NO_SESSION,
+  RTT_WINDOW,
+} from '../lib/keepalive-timing.ts';
 import { rendezvousRefusal } from '../lib/rendezvous-refusal.ts';
 
 /** How long a DIRECT session may take to answer before the walk moves on to a rendezvous, on a link nobody has measured. */
@@ -838,19 +845,19 @@ class WalkingSocket implements ScopedSocket {
       // just a first frame — a carrier that only ever answers heartbeats has not opened a session.
       const missed = (): void => {
         if (stage === 'dialling') {
-          socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
+          socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, NO_SESSION);
           passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', true);
           return;
         }
         if (stage !== 'carrying' || this.#phase !== 'carrying' || !current()) return;
         this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', {
-          close: 'no session',
+          close: NO_SESSION,
           acceptanceDeadline: true,
         });
       };
       const silent = (): void => {
         if (stage !== 'dialling') return;
-        socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
+        socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, NO_SESSION);
         passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'nothing was heard');
       };
       let cancelDeadline = (): void => undefined;
@@ -1160,7 +1167,7 @@ class WalkingSocket implements ScopedSocket {
         return;
       }
       const reason = `the carrier showed no sign of life for ${String(withinMs / 1_000)} s after a heartbeat`;
-      this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, reason, { close: 'no heartbeat' });
+      this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, reason, { close: NO_HEARTBEAT });
     });
     this.#pongDeadline = { due, cancel };
   }

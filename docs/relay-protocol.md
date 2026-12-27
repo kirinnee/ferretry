@@ -4090,7 +4090,10 @@ libdatachannel — the daemon's engine, below — refuses an ICE restart: an off
 changed is rejected (`Invalid ICE settings from remote SDP`, measured against Chrome's `restartIce()`).
 So a phone that moves from Wi-Fi to cellular does not renegotiate the path it had. Its sessions end the
 way §9 already says sessions end — the keepalive or ICE consent freshness notices within seconds, the
-browser's immediate check on `online` and a network type change notices sooner — and the device does
+browser's immediate check on `online` and a network type change notices sooner; a browser that names no
+other network still says "connected" and opens channels over the dead path, so a session that closes at its own deadline (which
+grows with the line, up to 20 s) drops the connection with it when nothing at all was heard on the connection since it asked; one that is merely left does so only
+when it was the last on it — and the device does
 what it does on any carrier: re-sends reads, reopens streams from their cursors, never re-sends a
 write blind. Under Auto the relay carries meanwhile, and a fresh offer on the new network brings the page
 back to a peer-to-peer path (§15, "Auto moves once"). That is "resume without a full re-sync" in the only form §9 permits —

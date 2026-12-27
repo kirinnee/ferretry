@@ -111,10 +111,12 @@ describe('what the browser lets a page open', () => {
   });
 
   test('a page on https says it instead of dialling', async () => {
-    const was = globalThis.location?.href;
-    const holder = globalThis as { location?: unknown };
-    const { location } = holder;
-    holder.location = { protocol: 'https:' };
+    const was = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', {
+      value: { protocol: 'https:' },
+      configurable: true,
+      writable: true,
+    });
     try {
       const r = await rig({}, [{ kind: 'direct', url: 'http://desk.example.test:7431' }], 'direct');
       const transport = await r.connect();
@@ -125,9 +127,9 @@ describe('what the browser lets a page open', () => {
       expect(r.network.dialled).toEqual([]);
       r.fx.layer.close();
     } finally {
-      holder.location = location;
+      if (was === undefined) Reflect.deleteProperty(globalThis, 'location');
+      else Object.defineProperty(globalThis, 'location', was);
     }
-    expect(globalThis.location?.href).toBe(was);
   });
 
   test('a machine that published no direct address has the one it was paired with', async () => {

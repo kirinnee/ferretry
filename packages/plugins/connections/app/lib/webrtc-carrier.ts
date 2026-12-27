@@ -23,8 +23,15 @@
  * ONE SESSION NEVER ENDS THE OTHERS. A dial that is given up ends its own channel; a negotiation several dials wait for is
  * given up with the last of them; and a channel that will not open drops the connection only when nothing at all was heard
  * on it meanwhile, because a path that still carries the other sessions is alive.
+ *
+ * A SILENT PATH IS NOT KEPT. A browser says a channel is open the moment it is asked for, also over a path that died, and
+ * needs half a minute to say so itself. So a session that closes because its own deadline passed (a ping, or a session that
+ * never came; the deadline fits the line) takes the connection with it when nothing at all was heard on the connection
+ * since it asked, and the next dial makes a new one. A session that is merely left takes a connection with it only when it was the last one and what
+ * the daemon always answers at once is open for {@link WEBRTC_SILENT_AFTER_MS}: the others have their own pings.
  */
 
+import { HEARTBEAT_REQUEST } from '@ferretry/app';
 import {
   DEFAULT_WEBRTC_ICE_SERVERS,
   WEBRTC_CONNECT_DEADLINE_MS,
@@ -34,6 +41,7 @@ import {
   WebRtcOfferAnswerSchema,
   WebRtcOfferRequestSchema,
 } from '../../contract/index.ts';
+import { NO_HEARTBEAT, NO_SESSION } from './keepalive-timing.ts';
 export interface RelayCarrierSocket {
   send(bytes: Uint8Array): void;
   sendText(text: string): void;
@@ -46,6 +54,9 @@ export interface RelayCarrierSocket {
 
 /** How long a channel on an already connected peer may take to open before the peer is presumed dead. */
 export const WEBRTC_CHANNEL_OPEN_DEADLINE_MS = 4_000;
+
+/** How long a question the daemon answers at once may stay open before the last session that is left takes the connection with it. */
+export const WEBRTC_SILENT_AFTER_MS = 3_500;
 
 /** The code a channel that closed without its session's `closed` is reported with: it ended abnormally. */
 const ABNORMAL_CLOSURE = 1006;
@@ -118,21 +129,74 @@ const WEBRTC_CANCELLED_REASON = 'the WebRTC attempt was cancelled';
  * a handler attached after `open` resolves would never see it, and the session would wait out its
  * handshake deadline for a frame that already came.
  */
-function holdMessages(channel: WebRtcDataChannelLike): unknown[] {
+function holdMessages(channel: WebRtcDataChannelLike, path: Path): unknown[] {
   const held: unknown[] = [];
   channel.binaryType = 'arraybuffer';
-  channel.onmessage = event => held.push(event.data);
+  channel.onmessage = event => {
+    path.heard();
+    held.push(event.data);
+  };
   return held;
 }
 
-/** What a channel in use tells the connection it is on, and how the connection ends it. */
-interface ChannelKeeper {
-  /** Something arrived on it. */
-  heard(): void;
-  /** `end` is called when the connection is dropped: a browser that closes one tells its own channels nothing. */
-  holds(end: () => void): void;
-  /** It is over. */
-  released(end: () => void): void;
+/**
+ * What is known of ONE connection's path from the channels on it: whether it speaks, and which sessions end with it (a browser
+ * that closes a connection tells its own channels nothing).
+ */
+class Path {
+  /** Counts every message on every channel: whether the path spoke while something else was waited for. */
+  heardCount = 0;
+  /** The oldest question the daemon answers at once that nothing at all was heard since, and whether it is old enough to say so. */
+  #question: { old: boolean; readonly timer: unknown } | undefined;
+  readonly #ends = new Set<() => void>();
+
+  constructor(
+    private readonly timers: WebRtcTimers,
+    /** The path is silent: the connection goes. */
+    private readonly silent: () => void,
+  ) {}
+
+  /** Something arrived on a channel. */
+  heard(): void {
+    this.heardCount += 1;
+    this.#settled();
+  }
+
+  /** Something the daemon answers at once went out. */
+  asked(): void {
+    if (this.#question !== undefined) return;
+    const question = {
+      old: false,
+      timer: this.timers.setTimeout(() => {
+        question.old = true;
+      }, WEBRTC_SILENT_AFTER_MS),
+    };
+    this.#question = question;
+  }
+
+  /** `end` is called when the connection goes. */
+  holds(end: () => void): void {
+    this.#ends.add(end);
+  }
+
+  /** A session is over; `unheard`: it waited a whole deadline of the line's own, and nothing was heard on the connection either. */
+  left(end?: () => void, unheard = false): void {
+    if (end !== undefined) this.#ends.delete(end);
+    if (unheard || (this.#ends.size === 0 && this.#question?.old === true)) this.silent();
+  }
+
+  /** The connection is gone: so is every session still on it. */
+  gone(): void {
+    this.#settled();
+    const ends = [...this.#ends];
+    this.#ends.clear();
+    for (const end of ends) end();
+  }
+
+  #settled(): void {
+    if (this.#question !== undefined) this.timers.clearTimeout(this.#question.timer);
+    this.#question = undefined;
+  }
 }
 
 /** Wraps one open data channel as the socket the session runs on; `held` is what arrived before it. */
@@ -140,10 +204,12 @@ function channelSocket(
   channel: WebRtcDataChannelLike,
   timers: WebRtcTimers,
   held: unknown[],
-  carrier: ChannelKeeper,
+  path: Path,
 ): RelayCarrierSocket {
   let ended = false;
   let announced = false;
+  /** What the connection had heard when this session asked what it has no answer to yet: its first words, or a ping. */
+  let asked: number | undefined = held.length > 0 ? undefined : path.heardCount;
   const socket: RelayCarrierSocket = {
     onOpen: null,
     onText: null,
@@ -155,24 +221,29 @@ function channelSocket(
       if (!ended) channel.send(new Uint8Array(bytes).buffer);
     },
     sendText: text => {
-      if (!ended) channel.send(text);
+      if (ended) return;
+      if (text === HEARTBEAT_REQUEST) {
+        path.asked();
+        asked ??= path.heardCount;
+      }
+      channel.send(text);
     },
     // A data channel carries no close code. The session ends its side with a sealed record or a
     // `closed` it already sent, so closing the channel is all that is left to do.
-    close: () => {
+    close: (_code, reason) => {
       if (ended) return;
       ended = true;
-      carrier.released(gone);
       channel.close();
+      path.left(gone, (reason === NO_HEARTBEAT || reason === NO_SESSION) && asked === path.heardCount);
     },
   };
   const gone = (): void => {
     if (ended) return;
     ended = true;
-    carrier.released(gone);
+    path.left(gone);
     socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel closed');
   };
-  carrier.holds(gone);
+  path.holds(gone);
   const deliver = (data: unknown): void => {
     if (typeof data === 'string') socket.onText?.(data);
     else if (data instanceof ArrayBuffer) socket.onBinary?.(new Uint8Array(data));
@@ -180,13 +251,14 @@ function channelSocket(
       // Neither text nor bytes is no message this protocol defines; the channel is not one to keep
       // listening to.
       ended = true;
-      carrier.released(gone);
       channel.close();
+      path.left(gone);
       socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel delivered a message of an unknown type');
     }
   };
   channel.onmessage = event => {
-    carrier.heard();
+    path.heard();
+    asked = undefined;
     if (announced) deliver(event.data);
     else held.push(event.data);
   };
@@ -218,8 +290,7 @@ interface Negotiated {
 export class WebRtcCarrier {
   #peer: WebRtcPeerLike | undefined;
   #negotiating: Negotiation | undefined;
-  /** Counts every message on every channel of this carrier: whether the path spoke while something else was waited for. */
-  #heard = 0;
+  readonly #paths = new WeakMap<WebRtcPeerLike, Path>();
 
   constructor(private readonly deps: WebRtcCarrierDependencies) {}
 
@@ -231,12 +302,14 @@ export class WebRtcCarrier {
     const peer = this.#peer;
     if (peer !== undefined && peer.connectionState === 'connected') {
       const channel = peer.createDataChannel(WEBRTC_SESSION_CHANNEL_LABEL, { ordered: true });
-      const held = holdMessages(channel);
-      const before = this.#heard;
+      const path = this.#path(peer);
+      const held = holdMessages(channel, path);
+      const before = path.heardCount;
+      path.asked();
       try {
         await this.#opened(channel, WEBRTC_CHANNEL_OPEN_DEADLINE_MS, signal, () => {
           // The other sessions were heard meanwhile: the path is alive, and only this channel is slow.
-          if (this.#heard !== before) return 'the peer-to-peer connection was too slow to open another channel';
+          if (path.heardCount !== before) return 'the peer-to-peer connection was too slow to open another channel';
           // A connection that cannot open a channel in time is presumed dead (a changed network, often,
           // which its state has not caught up with): drop it so the next dial negotiates afresh.
           this.#drop(peer);
@@ -244,29 +317,28 @@ export class WebRtcCarrier {
         });
       } catch (error) {
         channel.close();
+        path.left();
         throw error;
       }
-      return channelSocket(channel, this.deps.timers, held, this.#keeper);
+      return channelSocket(channel, this.deps.timers, held, path);
     }
     const negotiated = await this.#negotiated(signal);
     if (this.#peer === negotiated.peer && !this.#claimed.has(negotiated.first)) {
       this.#claimed.add(negotiated.first);
-      return channelSocket(negotiated.first, this.deps.timers, negotiated.held, this.#keeper);
+      return channelSocket(negotiated.first, this.deps.timers, negotiated.held, this.#path(negotiated.peer));
     }
     // Another dial took the channel the negotiation opened; this one opens its own on the same peer.
     return await this.dial(signal);
   }
 
-  /** How each channel in use is ended when its connection is dropped. */
-  readonly #ends = new Set<() => void>();
-
-  readonly #keeper: ChannelKeeper = {
-    heard: () => {
-      this.#heard += 1;
-    },
-    holds: end => void this.#ends.add(end),
-    released: end => void this.#ends.delete(end),
-  };
+  #path(peer: WebRtcPeerLike): Path {
+    let path = this.#paths.get(peer);
+    if (path === undefined) {
+      path = new Path(this.deps.timers, () => this.#drop(peer));
+      this.#paths.set(peer, path);
+    }
+    return path;
+  }
 
   /** The one negotiation, joined by every dial that arrives while it runs; a dial given up leaves it to the others. */
   async #negotiated(signal: AbortSignal): Promise<Negotiated> {
@@ -365,17 +437,16 @@ export class WebRtcCarrier {
   readonly #claimed = new WeakSet<WebRtcDataChannelLike>();
 
   #drop(peer: WebRtcPeerLike): void {
-    const current = this.#peer === peer;
-    if (current) this.#peer = undefined;
+    if (this.#peer === peer) this.#peer = undefined;
     peer.close();
-    if (current) for (const end of [...this.#ends]) end();
+    this.#paths.get(peer)?.gone();
   }
 
   async #negotiate(signal: AbortSignal): Promise<Negotiated> {
     const peer = this.deps.createPeer({ iceServers: this.deps.iceServers.map(urls => ({ urls })) });
     try {
       const first = peer.createDataChannel(WEBRTC_SESSION_CHANNEL_LABEL, { ordered: true });
-      const held = holdMessages(first);
+      const held = holdMessages(first, this.#path(peer));
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === 'failed' || peer.connectionState === 'closed') this.#drop(peer);
       };
