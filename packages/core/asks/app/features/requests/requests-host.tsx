@@ -27,6 +27,10 @@
  *   page of one ask, and a window for a different ask opened over it could take what was meant for the first. That other
  *   ask waits in Needs you with its count, and the window may open when the page goes. A window already open stays. What the
  *   owner presses (a tap, `openRequest`, Next) for another ask opens it as today.
+ * - AFTER A SEND, NO WINDOW BY ITSELF. Once a request of this machine was sent from its window (`settle`), or a request a page
+ *   drew has left that page (sent there, or the owner went on), no other request opens a window by itself any more: it waits in
+ *   Needs you until the owner opens it (a tap, `openRequest`, Next). A second window opening, empty, at the very place of the
+ *   first sends a password typed again to the OTHER ferret's terminal.
  * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
  * - A DONE CARD stays to say what happened until Next or Close; one with `leaveAfterMs` closes by itself after that long, and
  *   only while nothing else waits (the owner is never moved to another card by a timer).
@@ -73,6 +77,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const [tappedWait, setTappedWait] = useState<number | undefined>();
   // The card the owner asked for (a tap, openRequest, Next): it opens even while a page draws another request.
   const [askedKey, setAskedKey] = useState<string | undefined>();
+  // A request was sent (from the window, or on a page that has since let it go): no other opens by itself (see the head).
+  const [afterSend, setAfterSend] = useState(false);
   const locked = useLockedDaemons().includes(daemon);
   // What the choosing reads between renders. The card on screen is kept as last read: once it is sent the daemon stops
   // listing it, and the card must still say what happened rather than vanish.
@@ -97,6 +103,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
+    // The asks the page drew at the last read: one that leaves it was sent there, or the owner went on.
+    drawn: new Set<string>() as ReadonlySet<string>,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
   });
@@ -220,7 +228,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   // The asks drawn on the page: the window leaves them out of its queue and its seat, and takes them back when the page goes.
   const onScreen = useRequestsOnScreen(daemon);
   useEffect(() => {
-    live.current.onScreen = onScreen;
+    const now = live.current;
+    // A request the page drew has left it: nothing else opens a window by itself from here on.
+    if ([...now.drawn].some(ask => !onScreen.has(ask))) setAfterSend(true);
+    now.drawn = onScreen;
+    now.onScreen = onScreen;
     publish();
   }, [onScreen, publish]);
 
@@ -282,7 +294,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
   // A page draws a request: no other ask opens a window by itself (see the head of this file).
   const pageBusy = onScreen.size > 0;
-  const mayOpen = card === undefined || !pageBusy || card.key === askedKey || card.key === live.current.shownKey;
+  const mayOpen =
+    card === undefined || card.key === askedKey || card.key === live.current.shownKey || (!pageBusy && !afterSend);
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
@@ -355,6 +368,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     next();
   };
   const settle = (key: string): void => {
+    setAfterSend(true);
     live.current.settledKey = key;
     setSettledKey(key);
     relist();
