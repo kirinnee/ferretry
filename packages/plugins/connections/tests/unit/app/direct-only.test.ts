@@ -7,7 +7,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CarrierPreferenceSelector } from '../../../app/features/carrier/carrier-preference-selector.tsx';
 import { directAddresses } from '../../../app/carriers/router.ts';
-import { DIRECT_BLOCKED, directNote, opensFromHere } from '../../../app/lib/direct-address.ts';
+import {
+  DIRECT_BLOCKED,
+  DIRECT_LOOPBACK,
+  type DirectNote,
+  directNote,
+  opensFromHere,
+} from '../../../app/lib/direct-address.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
 
 const DIRECT_HOST = 'laptop.example.test';
@@ -65,7 +71,7 @@ describe('a page set to "Direct only"', () => {
 });
 
 describe('the option "Direct only"', () => {
-  const drawn = (value: 'default' | 'direct', note: string | undefined) =>
+  const drawn = (value: 'default' | 'direct', note: DirectNote | undefined) =>
     renderToStaticMarkup(
       createElement(CarrierPreferenceSelector, {
         legend: 'Connection preference',
@@ -84,12 +90,19 @@ describe('the option "Direct only"', () => {
   });
 
   test('is greyed with the reason where the browser blocks the address, and can still be left by who is on it', () => {
-    const greyed = option(drawn('default', DIRECT_BLOCKED));
+    const blocked = { note: DIRECT_BLOCKED, blocked: true };
+    const greyed = option(drawn('default', blocked));
     expect(greyed).toContain('disabled');
     expect(greyed).toContain(DIRECT_BLOCKED);
-    const ticked = option(drawn('direct', DIRECT_BLOCKED));
+    const ticked = option(drawn('direct', blocked));
     expect(ticked).not.toContain('disabled');
     expect(ticked).toContain(DIRECT_BLOCKED);
+  });
+
+  test('says that a local address works only on that computer, and can still be chosen', () => {
+    const html = option(drawn('default', { note: DIRECT_LOOPBACK, blocked: false }));
+    expect(html).toContain(DIRECT_LOOPBACK);
+    expect(html).not.toContain('disabled');
   });
 });
 
@@ -105,9 +118,26 @@ describe('what the browser lets a page open', () => {
 
   test('the option says why it cannot be chosen only when no address can be opened', () => {
     const plain = 'http://desk.example.test:7431';
-    expect(directNote([plain], true)).toBe(DIRECT_BLOCKED);
-    expect(directNote([plain, 'https://desk.example.test'], true)).toBeUndefined();
-    expect(directNote([plain], false)).toBeUndefined();
+    const hosted = { secure: true, hostname: 'app.example.test' };
+    expect(directNote([plain], hosted)).toEqual({ note: DIRECT_BLOCKED, blocked: true });
+    expect(directNote([plain, 'https://desk.example.test'], hosted)).toBeUndefined();
+    expect(directNote([plain], { secure: false, hostname: 'desk.example.test' })).toBeUndefined();
+  });
+
+  test('a machine that only gave its local address says so, but for a page that came from such an address itself', () => {
+    const own = 'http://127.0.0.1:7431';
+    const hosted = { secure: true, hostname: 'app.example.test' };
+    expect(directNote([own], hosted)).toEqual({ note: DIRECT_LOOPBACK, blocked: false });
+    // One the browser blocks beside it is no other way.
+    expect(directNote([own, 'http://desk.example.test:7431'], hosted)).toEqual({
+      note: DIRECT_LOOPBACK,
+      blocked: false,
+    });
+    expect(directNote([own, 'https://desk.example.test'], hosted)).toBeUndefined();
+    // An address nobody can read is not called a local one.
+    expect(directNote(['not an address'], { secure: false, hostname: 'desk.example.test' })).toBeUndefined();
+    for (const hostname of ['127.0.0.1', 'localhost'])
+      expect(directNote([own], { secure: false, hostname })).toBeUndefined();
   });
 
   test('a page on https says it instead of dialling', async () => {

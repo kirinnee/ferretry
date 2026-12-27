@@ -27,6 +27,7 @@ import {
   type CarrierSetting,
   DEFAULT_SETTING_LABEL,
 } from '../../lib/carrier-preference.ts';
+import type { DirectNote } from '../../lib/direct-address.ts';
 import { cn } from '../../lib/class-names.ts';
 import {
   TUNNEL_APPROVE_AT_MACHINE,
@@ -67,8 +68,8 @@ export interface CarrierPreferenceAvailability {
    * "not known", which refuses nothing. A device already on "Tunnel only" keeps it ticked (and can change it).
    */
   readonly tunnelPublished?: boolean | undefined;
-  /** Why "Direct only" would carry nothing from this page, or `undefined` when an address can be tried. */
-  readonly directNote?: string | undefined;
+  /** What is said under "Direct only" for this machine, and whether this page can choose it at all. */
+  readonly directNote?: DirectNote | undefined;
   /** What the machine says about its own tunnel switch, once it has said anything. */
   readonly tunnel?: TunnelSwitchOffer | undefined;
 }
@@ -176,7 +177,8 @@ export interface CarrierPreferenceSelectorProps {
  * same, where the browser blocks the machine's address.
  */
 const refusalFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
-  if (preference === 'direct') return availability.directNote;
+  if (preference === 'direct')
+    return availability.directNote?.blocked === true ? availability.directNote.note : undefined;
   if (preference !== 'tunnel' || availability.tunnelPublished !== false) return undefined;
   return availability.tunnel?.off === true
     ? TUNNEL_ONLY_OFF_REFUSAL
@@ -191,7 +193,7 @@ const TUNNEL_ONLY_NONE_REFUSAL = 'This machine has no tunnel yet.';
 
 const noteFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
   if (preference === 'webrtc' && !availability.webrtc) return WEBRTC_UNAVAILABLE_NOTE;
-  if (preference === 'direct') return availability.directNote;
+  if (preference === 'direct') return availability.directNote?.note;
   if (preference === 'tunnel') return availability.tunnel?.off === true ? TUNNEL_OFF_NOTE : availability.tunnelNote;
   return undefined;
 };
