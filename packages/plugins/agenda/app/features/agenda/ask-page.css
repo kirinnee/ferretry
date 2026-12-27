@@ -976,3 +976,8 @@
     font-size: 15px;
   }
 }
+
+/* A notice's Got it at the end of its first card: a little room under the words. */
+.fy-ask-part__box > .fy-ask-need {
+  margin-top: 12px;
+}
