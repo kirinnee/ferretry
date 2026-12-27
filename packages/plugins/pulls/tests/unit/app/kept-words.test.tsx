@@ -167,9 +167,12 @@ describe('a send outlives its page: the end of the send x where the page is', ()
     });
     return { promise, resolve, reject };
   };
+  let posts = 0;
   const sender = (post: () => Promise<unknown>): PullsClient => ({
-    call: (async (route: string) =>
-      route.startsWith('POST') ? post() : { id: 'github-4242', login: 'octo-fake' }) as PullsClient['call'],
+    call: (async (route: string) => {
+      if (route.startsWith('POST')) posts += 1;
+      return route.startsWith('POST') ? post() : { id: 'github-4242', login: 'octo-fake' };
+    }) as PullsClient['call'],
   });
   const dockWith = (key: string, client: PullsClient) => (
     <ComposeDock
@@ -206,6 +209,7 @@ describe('a send outlives its page: the end of the send x where the page is', ()
     for (const where of wheres) {
       it(`${end}, page ${where}`, async () => {
         const key = keptKey('studio', ADDRESS);
+        posts = 0;
         const answer = deferred();
         let view = await mount(
           dockWith(
@@ -258,8 +262,16 @@ describe('a send outlives its page: the end of the send x where the page is', ()
           expect(boxValue(view)).toBe('my comment');
           expect(view.container.querySelector('[data-compose-unknown]')).not.toBeNull();
           expect(view.container.querySelector('[data-send-line]')).toBeNull();
-          // The words can be posted again (not locked for good).
-          if (where !== 'stays open') expect(postButton(view)?.disabled).toBe(false);
+          // ONE button posts: the ordinary one is off beside the doubt; "It is not there: post again" sends once more.
+          expect(postButton(view)?.disabled ?? true).toBe(true);
+          const again = [...view.container.querySelectorAll('button')].find(b => b.textContent?.includes('post again'));
+          if (where !== 'stays open') {
+            expect(again?.disabled).toBe(false);
+            const before = posts;
+            await interact(() => again?.click());
+            await settleUntil(() => posts === before + 1, 'one more POST', interact);
+            expect(posts).toBe(before + 1);
+          }
         }
         await view.unmount();
       });

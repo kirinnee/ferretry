@@ -110,7 +110,7 @@ export function ReviewSheet({
   const over = body.length > MAX_POST_BODY;
   // GitHub requires a summary for a comment and a change request; only an approval may go without one.
   const hasWords = body.trim() !== '';
-  const ready =
+  const canSend =
     login !== undefined &&
     login !== null &&
     !busy &&
@@ -118,6 +118,14 @@ export function ReviewSheet({
     !over &&
     stale.length === 0 &&
     (verdict === 'APPROVE' || hasWords);
+  // With a doubt standing, "It is not there: send again" is the one button that sends (see the comment box).
+  const doubt = kept?.unsure === true || phase.status === 'unknown';
+  const ready = canSend && !doubt;
+  const sendAgain = (): void => {
+    kept?.onClear();
+    postAgain();
+    void post(body);
+  };
   const link = phase.status === 'posted' ? safeGithubUrl(phase.answer.url ?? '') : undefined;
 
   const change = (next: string): void => {
@@ -135,22 +143,35 @@ export function ReviewSheet({
     >
       <section className="grid gap-sm p-panel font-ui" data-review-sheet="">
         <h2 className="m-0 text-ui font-semibold text-fg">Review this pull request</h2>
-        {kept?.unsure === true && phase.status !== 'unknown' && phase.status !== 'posting' && (
+        {doubt && (
           <div
             className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
-            data-review-unknown="kept"
+            data-review-unknown={phase.status === 'unknown' ? '' : 'kept'}
             role="status"
           >
             <p className="m-0 flex items-start gap-xs font-semibold">
               <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
               <span>
-                Not sure this was sent: GitHub did not answer. If your review is not on the pull request, send it again.
+                {phase.status !== 'unknown'
+                  ? 'Not sure this was sent: GitHub did not answer. If your review is not on the pull request, send it again.'
+                  : phase.check === 'reading'
+                    ? 'Not sure this was sent: GitHub did not answer. Reading the pull request again to see…'
+                    : phase.check === 'read'
+                      ? 'Not sure this was sent: GitHub did not answer. The pull request has been read again; if your review is not there, send it again.'
+                      : 'Not sure this was sent: GitHub did not answer, and the pull request could not be read again. Look on GitHub, or read it again.'}
               </span>
             </p>
             <span className="flex flex-wrap gap-xs">
-              <Button onClick={kept.onClear} size="sm" type="button">
-                It is not there: send again
-              </Button>
+              {(phase.status !== 'unknown' || phase.check === 'read') && (
+                <Button disabled={!canSend} onClick={sendAgain} size="sm" type="button" variant="primary">
+                  It is not there: send again
+                </Button>
+              )}
+              {phase.status === 'unknown' && phase.check === 'unread' && (
+                <ActionButton onAction={check} size="sm" type="button">
+                  Read it again
+                </ActionButton>
+              )}
             </span>
           </div>
         )}
@@ -295,36 +316,6 @@ export function ReviewSheet({
               >
                 Post anyway
               </Button>
-            </span>
-          </div>
-        )}
-        {phase.status === 'unknown' && (
-          <div
-            className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
-            data-review-unknown=""
-            role="status"
-          >
-            <p className="m-0 flex items-start gap-xs font-semibold">
-              <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
-              <span>
-                {phase.check === 'reading'
-                  ? 'Not sure this was sent: GitHub did not answer. Reading the pull request again to see…'
-                  : phase.check === 'read'
-                    ? 'Not sure this was sent: GitHub did not answer. The pull request has been read again; if your review is not there, send it again.'
-                    : 'Not sure this was sent: GitHub did not answer, and the pull request could not be read again. Look on GitHub, or read it again.'}
-              </span>
-            </p>
-            <span className="flex flex-wrap gap-xs">
-              {phase.check === 'read' && (
-                <Button onClick={postAgain} size="sm" type="button">
-                  It is not there: send again
-                </Button>
-              )}
-              {phase.check === 'unread' && (
-                <ActionButton onAction={check} size="sm" type="button">
-                  Read it again
-                </ActionButton>
-              )}
             </span>
           </div>
         )}

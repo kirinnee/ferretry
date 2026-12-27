@@ -119,12 +119,20 @@ export const setDraftWords = (key: string, next: (draft: Draft | undefined) => D
 export const setPendingWords = (
   key: string,
   next: (pending: readonly PendingEntry[]) => readonly PendingEntry[],
-): void => update(key, words => ({ ...words, pending: next(words.pending) }));
+): void =>
+  update(key, words => {
+    const pending = next(words.pending);
+    return pending === words.pending
+      ? words
+      : { ...words, pending, ...(words.failure?.part === 'review' ? { failure: undefined } : {}) };
+  });
 
 export const setReviewWords = (key: string, next: (review: ReviewWords) => ReviewWords): void =>
   update(key, words => {
     const review = next(words.review);
-    return review === words.review ? words : { ...words, review };
+    return review === words.review
+      ? words
+      : { ...words, review, ...(words.failure?.part === 'review' ? { failure: undefined } : {}) };
   });
 
 /** A send of this part starts: what is held now is what it carries; no second Send until it is answered. */
