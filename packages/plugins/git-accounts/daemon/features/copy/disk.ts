@@ -392,8 +392,14 @@ export class CopyDisk {
         };
       if ((await this.identity(base, '.git')) === undefined)
         return { kind: 'failed', words: 'The repository in the folder is not there any more, so nothing was written.' };
-      const lock = await this.lookup(run, '.git/index.lock').catch(() => undefined);
-      if (lock === 'present')
+      const locked = await base.open('.git/index.lock').then(
+        async target => {
+          await target.close();
+          return true;
+        },
+        () => false,
+      );
+      if (locked)
         return {
           kind: 'incomplete',
           path: run.base,
