@@ -83,7 +83,7 @@ import {
   waitingMessages,
 } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
-import { useLateWords } from './keep-words.ts';
+import { keepWords, useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { useViewerImages } from './use-viewer-images.ts';
@@ -1373,9 +1373,10 @@ export function Composer({
       ...(readConversation === undefined ? {} : { readConversation }),
       ferretId,
       composerRef: elementRef,
+      keepWords: (words: string) => void keepWords(draftStore, scope, words),
       disabled: fieldDisabled,
     }),
-    [applyDictation, draft, ferretId, fieldDisabled, readConversation],
+    [applyDictation, draft, draftStore, ferretId, fieldDisabled, readConversation, scope],
   );
   const slotProps = account === undefined ? {} : { props: { account } satisfies ComposerToolsProps };
   const placeTools = (include: (panel: { readonly plugin: string; readonly id: string }) => boolean) => (
