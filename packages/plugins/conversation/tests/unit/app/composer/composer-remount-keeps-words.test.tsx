@@ -131,6 +131,8 @@ const setup = async (socket: ReturnType<typeof socketOf> = dark) => {
         await settle();
       },
       shown: (): string => readLiveDocument(element),
+      /** The note that offers words back with Restore. */
+      offered: (): boolean => view.container.querySelector('[data-composer-conflict]') !== null,
       unmount: view.unmount,
     };
   };
@@ -393,6 +395,7 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     expect(second.shown()).toBe('Please add the second form');
     expect(machine.text).toBe('Please add the second form');
     expect(drafts.load(scope)).toBe('Please add the second form');
+    expect(second.offered()).toBe(false);
     await second.unmount();
     outbox.stop();
   });
@@ -434,6 +437,7 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     // Assert
     expect(second.shown()).toBe('Please add the second form');
     expect(machine.text).toBe('Please add the second form');
+    expect(second.offered()).toBe(false);
     await second.unmount();
     outbox.stop();
   });
@@ -520,6 +524,43 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     // Assert
     expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add']);
     expect(box.shown()).toBe('the second form');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('after a message was sent before (empty draft, epoch above 0): the words stand once and no Restore note is offered', async () => {
+    // Arrange — the machine's draft is empty because its words were sent; a dictation finishes while no box is drawn.
+    const machine = new Machine();
+    machine.epoch = 1;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    keepWords(drafts, scope, 'the second form');
+
+    // Act
+    const box = await draw();
+    await settle();
+
+    // Assert — once, with no note and nothing kept under the restore key.
+    expect(box.shown()).toBe('the second form');
+    expect(box.offered()).toBe(false);
+    expect(machine.text).toBe('the second form');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('guard: words he typed himself in the dark (not the kept words) are still offered back as a conflict', async () => {
+    // Arrange — the machine's draft moved on while this device typed other words in the dark; no dictation took part.
+    const machine = new Machine();
+    machine.text = 'somebody else wrote this';
+    machine.rev = 3;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'what I typed in the dark');
+
+    // Act
+    const box = await draw();
+    await settle();
+
+    // Assert
+    expect(box.offered()).toBe(true);
     await box.unmount();
     outbox.stop();
   });
