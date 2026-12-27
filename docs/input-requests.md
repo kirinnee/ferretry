@@ -2474,9 +2474,9 @@ While a run holds a tab, a ferret's call on it is refused at once with "The owne
 the sign-in ends", from the first typed value until the end. The profile's sign-in turn (`beginSignIn`) is taken as for a recovery; if it
 is lost the run ends `stopped`. There is never more than one drive per tab.
 
-### The owner's sign-in card
+### The owner's sign-in request
 
-One card from the first step to the Save question (`app/features/input/sign-in-card.tsx`, routed from `InputCard` when the request
+One request from the first step to the Save question (`app/features/input/sign-in-card.tsx`, routed from `InputCard` when the request
 carries `signIn`; words and address reading are `app/lib/sign-in-card.ts`). It draws `request.signIn` and decides nothing else.
 
 - **The address is always whole.** The head names the site the sign-in began at, and every field names the address THAT step goes
@@ -2485,7 +2485,7 @@ carries `signIn`; words and address reading are `app/lib/sign-in-card.ts`). It d
   and says "not encrypted" in amber. A port that is not the usual one is part of the address. A name with foreign letters is shown
   as its letters and, on a line of its own, in its `xn--` form.
 - **Values stay in the fields' own DOM nodes until Send** (as `input-card.tsx`): the boxes are uncontrolled and keyed by field id,
-  so the card redrawing for a new step never touches a half typed value of the same box. Send is the ordinary deliver with the
+  so the request redrawing for a new step never touches a half typed value of the same box. Send is the ordinary deliver with the
   `observedDigest` the owner saw; the boxes are emptied at once and put back only when the daemon refused (nothing was taken). A
   page sent to the background empties them and says so.
 - **Under a password or a code box**: "<ferret> never sees your password" / "… your code". Under a username: nothing.
@@ -2495,17 +2495,17 @@ carries `signIn`; words and address reading are `app/lib/sign-in-card.ts`). It d
   do. A person's step says it is theirs. Neither has a box or a Send. Nothing else the site says is shown.
 - **Stop asks nothing**, throws away what was not sent, and says what was typed: "Stopped. Your username was typed there; the
   password was not."
-- **Save** is the same card: the question, the name (changeable), a check mark with the full address at each of Username and
+- **Save** is the same request: the question, the name (changeable), a check mark with the full address at each of Username and
   Password, "Code: asked each time" only when a code was typed, "Only used at these addresses, and only after your press.", a
   ferret's press as plain text (`A ferret pressed "Not now" after your password.`, or "a button" when it had none), "You landed on …"
   only when it is not the start, "Where did the code come from?" (App / Email / SMS, none chosen beforehand, only when
   `askCodeFrom`; Save works without an answer), the buttons Save and Not now, and the quiet line that Ferretry keeps the steps and
   never what was typed. Past `save.until` it says "Too late: nothing was saved." and offers neither. Save and Not now are
-  `POST …/input-requests/:requestId/save` (`SignInSaveBodySchema` → `SignInSaveResultSchema`); the card shows the sentence it returns.
+  `POST …/input-requests/:requestId/save` (`SignInSaveBodySchema` → `SignInSaveResultSchema`); the request shows the sentence it returns.
 - On a phone the box and its button are brought into view when a box takes the focus and when the keyboard changes the visible
   area; a box that wakes up takes the focus only when the person types nowhere else.
 
-The saved-account card ("all fields", "Use automatically") is not this card.
+The saved-account request ("all fields", "Use automatically") is not this card.
 
 ### Accounts keeps the way
 

@@ -36,7 +36,7 @@ export async function announcing<T>(act: TabAct, work: () => Promise<T>, key?: s
 }
 
 /** What the machine itself does to a page (its recovery, its change-password window) is no one's act on the tab. */
-export async function machineScope<T>(work: () => Promise<T>): Promise<T> {
+async function machineScope<T>(work: () => Promise<T>): Promise<T> {
   return await scope.run({ announced: undefined, machine: true }, work);
 }
 

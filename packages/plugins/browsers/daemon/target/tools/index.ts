@@ -126,7 +126,7 @@ interface PageActs {
  * and the sentence for the ferret, or nothing (then the call is today's request). `holds` says a run holds that tab now. The ferret
  * never decides that a page is a sign-in: the daemon's reader does.
  */
-export interface PageSignIn {
+interface PageSignIn {
   offer(ask: {
     readonly ferret: FerretId;
     readonly page: ResolvedPage;
