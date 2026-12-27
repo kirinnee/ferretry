@@ -22,6 +22,8 @@ export interface FolderMakeStepProps {
   readonly onMake: (account: string | undefined) => void;
   /** Only the link again, after a failed link: the project stands and a second one is never made. */
   readonly onRelink: (account: string) => void;
+  /** After a failed link the project stands: go on to Repos without a link (never a second registration). */
+  readonly onSkipLink: () => void;
   /** The registration or the link is under way. */
   readonly busy: boolean;
   /** The project was made, but linking failed: the sentence. */
@@ -39,6 +41,7 @@ export function FolderMakeStep({
   onBack,
   onMake,
   onRelink,
+  onSkipLink,
   busy,
   linkProblem,
   onOpenProject,
@@ -70,17 +73,22 @@ export function FolderMakeStep({
       ? undefined
       : (all.find(each => each.id === id)?.login ?? (plan?.kind === 'one' ? plan.login : undefined));
   const who = login(account);
+  // An account that can only read is never said to push: GitHub's own word for it on every repository that counts.
+  const pushes =
+    answer?.repos.some(repo => repo.accounts?.some(each => each.id === account && each.reach === 'push')) ?? false;
   const existing = answer === undefined ? undefined : folderIsProject(answer);
   const found = answer?.repos.filter(repo => repo.project === undefined) ?? [];
 
+  const linkFailed = linkProblem !== undefined;
   const press = (): void => {
     if (answer === undefined || busy) return;
     // What was SHOWN is what is sent: the account on screen. A failed link only links again; a second project is never made.
-    if (linkProblem !== undefined && account !== undefined) onRelink(account);
-    else onMake(account);
+    if (linkProblem !== undefined) {
+      if (account !== undefined) onRelink(account);
+      else onSkipLink();
+    } else onMake(account);
   };
 
-  const linkFailed = linkProblem !== undefined;
   const ready = answer !== undefined && existing === undefined && !busy;
 
   return (
@@ -88,9 +96,13 @@ export function FolderMakeStep({
       title="Make this folder a project?"
       line="Next: ferrets can start here."
       progress={progress}
-      back={{ onClick: onBack }}
+      {...(linkFailed ? {} : { back: { onClick: onBack } })}
       next={{
-        label: linkFailed ? 'Try linking again' : 'Make it a project',
+        label: linkFailed
+          ? account === undefined
+            ? 'Go on without an account'
+            : 'Try linking again'
+          : 'Make it a project',
         disabled: !ready,
         onClick: press,
       }}
@@ -153,7 +165,7 @@ export function FolderMakeStep({
                   return (
                     <li key={repo.path} className="grid gap-0.5" data-folder-repo={repo.path}>
                       <span className="text-meta text-muted">
-                        {repo.remote === undefined ? 'Repository' : 'On GitHub, found by itself'}
+                        {repo.provider === 'github' ? 'On GitHub, found by itself' : 'Repository'}
                       </span>
                       <span className="mono break-all text-ui">{repo.remote ?? repo.name}</span>
                       <span className="text-meta text-muted">{rowLine(rowState(repo, answer.accountsHidden))}</span>
@@ -209,7 +221,8 @@ export function FolderMakeStep({
               <div className="grid gap-xs" data-folder-account={account ?? 'none'}>
                 {who !== undefined ? (
                   <p className="m-0 text-ui">
-                    Your ferrets push with <strong>@{who}</strong>.{' '}
+                    {pushes ? 'Your ferrets push with ' : 'This account can only read here: ferrets cannot push with '}
+                    <strong>@{who}</strong>.{' '}
                     {plan.kind === 'one' && (
                       <button type="button" className="kt-btn kt-btn--sm" onClick={() => setChanging(open => !open)}>
                         Change

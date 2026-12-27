@@ -10,7 +10,7 @@
  * issued against, and this flow does not reimplement that. The flow advances when the page reports the project registered.
  */
 import { InstantSchema } from '@ferretry/std';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ProjectRef,
   ProjectRepo,
@@ -80,6 +80,7 @@ export function CreateProjectFlow({
   const [making, setMaking] = useState(false);
   // The account shown on the make page (what the press links), the link under way, and why it failed (the project stands).
   const [makeAccount, setMakeAccount] = useState<string | undefined>(undefined);
+  const madeRequest = useRef<RegisterProjectRequest | null>(null);
   const [linking, setLinking] = useState(false);
   const [linkProblem, setLinkProblem] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
@@ -108,7 +109,10 @@ export function CreateProjectFlow({
         setMaking(false);
         setStep('repos');
       } catch (cause) {
+        // The project stands: the make page shows it and offers the link again (or going on without), wherever the person was.
         setLinkProblem(reasonOf(cause));
+        setMaking(true);
+        setStep('where');
       } finally {
         setLinking(false);
       }
@@ -121,13 +125,23 @@ export function CreateProjectFlow({
     if (registering === null || status?.phase !== 'registered' || status.request !== registering) return;
     setProject(status.project);
     setRegistering(null);
-    if (making && makeAccount !== undefined) {
+    if (makeAccount !== undefined) {
       void link(status.project, makeAccount);
       return;
     }
     setMaking(false);
     setStep('repos');
-  }, [registering, status, making, makeAccount, link]);
+  }, [registering, status, makeAccount, link]);
+
+  // Refused FOR THE REQUEST THE MAKE PAGE SENT (the whole home, a deleted project, a folder inside another): the Name page carries those warnings and offers.
+  // An answer the page abandoned (a re-paired client) is not a refusal: the make page stays, with the draft.
+  useEffect(() => {
+    if (!making || status?.phase !== 'refused' || status.request !== madeRequest.current) return;
+    madeRequest.current = null;
+    setRegistering(null);
+    setMaking(false);
+    setStep('name');
+  }, [making, status]);
 
   const read = useCallback(
     (onProgress: (progress: ScanProgress) => void) =>
@@ -164,14 +178,9 @@ export function CreateProjectFlow({
       confirmHome && drafted.kind === 'existing-folder' ? { ...drafted, confirmHome: true } : drafted;
     const request: RegisterProjectRequest = restore === undefined ? confirmed : { ...confirmed, restore };
     setRegistering(request);
+    if (making) madeRequest.current = request;
     void onRegister(request).then(accepted => {
-      if (accepted) return;
-      setRegistering(null);
-      // Refused from the make page (the whole home, a deleted project, a folder inside another): the Name page carries those warnings and offers.
-      if (making) {
-        setMaking(false);
-        setStep('name');
-      }
+      if (!accepted) setRegistering(null);
     });
   };
 
@@ -183,12 +192,21 @@ export function CreateProjectFlow({
             client={client}
             folder={draft.folder}
             progress={progress}
-            onBack={() => setMaking(false)}
+            onBack={() => {
+              setMakeAccount(undefined);
+              setMaking(false);
+            }}
             onMake={account => {
               setMakeAccount(account);
               create();
             }}
             onRelink={account => project !== null && void link(project, account)}
+            onSkipLink={() => {
+              setLinkProblem(undefined);
+              setMakeAccount(undefined);
+              setMaking(false);
+              setStep('repos');
+            }}
             busy={registering !== null || linking}
             linkProblem={linkProblem}
             onOpenProject={id => openInstead({ id })}
@@ -200,7 +218,11 @@ export function CreateProjectFlow({
             draft={draft}
             progress={progress}
             onDraftChange={setDraft}
-            onNext={() => (draft.source === 'folder' ? setMaking(true) : setStep('name'))}
+            onNext={() => {
+              setMakeAccount(undefined);
+              if (draft.source === 'folder') setMaking(true);
+              else setStep('name');
+            }}
           />
         )}
         {step === 'name' && (
@@ -209,7 +231,10 @@ export function CreateProjectFlow({
             progress={progress}
             onDraftChange={setDraft}
             status={status}
-            onBack={() => setStep('where')}
+            onBack={() => {
+              setMakeAccount(undefined);
+              setStep('where');
+            }}
             onCreate={create}
             onOpenInstead={openInstead}
           />

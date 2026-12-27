@@ -28,8 +28,6 @@ const afterNext = async (mounted: Mounted, waitForNext = true): Promise<void> =>
       c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
     'the page after the press',
   );
-  if (mounted.container.querySelector('[data-create-step="name"]') !== null)
-    await press(buttonNamed(mounted, 'Create project'));
 };
 
 const REGISTER = 'POST /v1/projects';

@@ -20,8 +20,6 @@ const afterNext = async (mounted: Mounted, waitForNext = true): Promise<void> =>
       c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
     'the page after the press',
   );
-  if (mounted.container.querySelector('[data-create-step="name"]') !== null)
-    await press(button(mounted, 'Create project'));
 };
 
 const REGISTER = 'POST /v1/projects';
@@ -569,5 +567,80 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     expect(calls.map(call => call.route)).toContain(REPOS);
     expect(mounted.container.querySelector('[data-step-back]')).toBeNull();
     await mounted.unmount();
+  });
+});
+
+describe('"Make this folder a project?" and the account on the way', () => {
+  const PUSHING = {
+    folder: '/home/k/scratch',
+    repos: [
+      {
+        path: '.',
+        name: 'scratch',
+        remote: 'github.com/octocat/scratch',
+        provider: 'github',
+        accounts: [{ id: 'github-2', login: 'hubot', reach: 'push' }],
+      },
+    ],
+    truncated: false,
+    accountsNotAsked: 0,
+  };
+  const toMake = async (mounted: Mounted): Promise<void> => {
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(mounted, 'Next'));
+    await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
+  };
+  const registers = (calls: Call[]) => calls.filter(call => call.route === REGISTER).length;
+
+  it('says the key before the press, and the account chosen there is linked after a refusal sent the person over the Name page', async () => {
+    const calls: Call[] = [];
+    let asked = 0;
+    const client = base(calls, {
+      [FOLDER_REPOS]: PUSHING,
+      [REGISTER]: () =>
+        ++asked === 1 ? refusal(422, 'a refusal the Name page shows', 'project_registration_failed') : ANSWERED,
+      [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['github-2'] },
+    });
+    const mounted = await mount(page(client));
+    await toMake(mounted);
+    expect(mounted.container.textContent).toContain(
+      'This adds a key to @hubot at GitHub, used by all ferrets of this project.',
+    );
+    expect(mounted.container.textContent).toContain('Your ferrets push with @hubot');
+    await press(button(mounted, 'Make it a project'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await step(mounted, 'repos');
+    expect(calls.filter(call => call.route === SET_ACCOUNTS).map(call => call.body)).toEqual([
+      { accounts: ['github-2'] },
+    ]);
+  });
+
+  it('a failed link keeps the project: no Back, "Go on without an account" goes to Repos and registers nothing twice', async () => {
+    const calls: Call[] = [];
+    const client = base(calls, {
+      [FOLDER_REPOS]: PUSHING,
+      [SET_ACCOUNTS]: refusal(502, 'GitHub did not answer', 'link_failed'),
+    });
+    const mounted = await mount(page(client));
+    await toMake(mounted);
+    await press(button(mounted, 'Make it a project'));
+    await settled(mounted, c => (c.textContent ?? '').includes('linking @hubot failed'), 'the failed link');
+    expect(button(mounted, 'Try linking again')).toBeDefined();
+    expect(
+      [...mounted.container.querySelectorAll('button')].some(node => (node.textContent ?? '').trim() === 'Back'),
+    ).toBe(false);
+    const select = must(
+      mounted.container.querySelector<HTMLSelectElement>('select[aria-label="Account for this project"]'),
+      'the account list',
+    );
+    await interact(async () => {
+      select.value = '';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await press(button(mounted, 'Go on without an account'));
+    await step(mounted, 'repos');
+    expect(registers(calls)).toBe(1);
   });
 });
