@@ -128,6 +128,7 @@ export class RepositoryService {
   }
 
   /** Words against the held list; beyond the limit (an incomplete list) GitHub's search is asked too. */
+  // read-scoped: none — the words are matched against names of repositories, never shown back
   async search(id: GitAccountId, words: string): Promise<GitRepositoryList> {
     if (!GIT_REPOSITORY_SEARCH_PATTERN.test(words))
       throw new ApiError(400, 'a search is letters, digits and . _ - only', GIT_ACCOUNT_CODES.invalidRequest);
