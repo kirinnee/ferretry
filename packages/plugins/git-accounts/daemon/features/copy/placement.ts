@@ -169,6 +169,15 @@ export async function placementOf(
       rows.push({ id, path: base, words: 'It will go on writing the files that are missing.' });
       continue;
     }
+    // The folder holds a `.git` and this is no go-on of our own straight copy: it is a repository itself, and a further one would only lie in it as a foreign folder. No link, no key, no folder follows.
+    if (facts.names.includes('.git')) {
+      rows.push({
+        id,
+        why: 'project-is-repository',
+        words: 'This project is itself a repository, so nothing is copied into it.',
+      });
+      continue;
+    }
     if (facts.busy?.has(id) === true) {
       rows.push({ id, why: 'in-project', words: 'It is being copied.' });
       continue;
