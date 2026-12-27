@@ -39,7 +39,9 @@ describe('the wake-up that the list of requests moved', () => {
     // The target changed under the write: nothing was typed, the request waits again.
     w.state.typed = 'target_changed';
     await w.service.deliver(SESSION, request.id, w.send(request), OWNER).catch(() => undefined);
-    should(w.moves.length).be.above(before);
+    // Two wake-ups: the Send began (the request is told as delivering), and it did not go through (waiting again). The
+    // second is the one a bar on another screen needs: without it the request stays gone from the list that screen holds.
+    should(w.moves.length).equal(before + 2);
     should(await last()).eql(['pending']);
   });
 
