@@ -209,7 +209,9 @@ for (const [width, mode] of [
         expect(seen.headings, 'no title drawn over or in the line').toEqual([]);
         expect(seen.headTop, 'the line is at the very top').toBe(0);
         expect(seen.headHeight, 'the line is one line').toBeLessThanOrEqual(50);
-        expect(seen.firstRow ?? 999, 'the first row is within 72 px of the top').toBeLessThanOrEqual(72);
+        // On a phone "Answer quickly" is the first line of the list (44 px, natalie's drawing), so the first row stands 44 px lower there.
+        const most = width < 480 ? 72 + 44 : 72;
+        expect(seen.firstRow ?? 999, `the first row is within ${most} px of the top`).toBeLessThanOrEqual(most);
         expect(seen.rows.length, 'rows with a one-line title were measured').toBeGreaterThan(0);
         if (width >= 1280)
           expect(Math.max(...seen.rows), 'a row with a one-line title is at most 64 px high').toBeLessThanOrEqual(64);
