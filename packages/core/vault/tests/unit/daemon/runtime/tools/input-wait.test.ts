@@ -301,9 +301,9 @@ describe('the input_wait tool: the words of a sign-in and of a page', () => {
   const signIn = (state: InputAgentView['state'], note?: string) =>
     waitFor({ kind: 'sign-in', state, ...(note === undefined ? {} : { note }) });
 
-  it('should say a sign-in that worked is done, and the tab is the ferret’s again', async () => {
+  it('should say a sign-in that worked is done and the profile is signed in, for either door', async () => {
     should((await signIn('delivered', 'saved a note nobody reads')).text).equal(
-      '^A7: the sign-in is done and the tab is yours again. Read the page.',
+      '^A7: the sign-in is done and this browser profile is signed in. Read your page of the site, or open it with browser_open.',
     );
   });
 

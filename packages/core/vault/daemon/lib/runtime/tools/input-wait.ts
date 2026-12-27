@@ -72,7 +72,7 @@ function signInSummary(view: InputAgentView, card: string): string {
     case 'delivering':
       return `${card}:${note} Wait again with input_wait.`;
     case 'delivered':
-      return `${card}: the sign-in is done and the tab is yours again. Read the page.`;
+      return `${card}: the sign-in is done and this browser profile is signed in. Read your page of the site, or open it with browser_open.`;
     default:
       return `${card}:${note === '' ? ` the sign-in ended (${view.state}).` : note}`;
   }
