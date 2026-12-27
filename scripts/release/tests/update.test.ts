@@ -25,7 +25,6 @@ describe('a computer it must not touch', () => {
     ['not enough room on the disk', { freeKb: 1000 }, 'not enough free disk space'],
     ['the archive cannot be downloaded', { missing: ARCHIVE }, `${ARCHIVE} could not be downloaded`],
     ['the installer cannot be downloaded', { missing: 'install.sh' }, 'install.sh could not be downloaded'],
-    ['tmux is missing, which the installer would ask for after the stop', { noTmux: true }, 'tmux is not installed'],
     ['a second one from Nix has the service', { nixService: true }, 'there are two Ferretrys here'],
     ['files of two builds at once', { brokenSum: 'preview.txt' }, 'preview.txt is not the one of its checksum'],
     ['an installer of another build', { brokenSum: 'install.sh' }, 'install.sh is not the one of its checksum'],
@@ -54,6 +53,15 @@ describe('installed with the install line', () => {
     expect(it.build()).toBe('fyd new');
     expect(it.beside()).toHaveLength(1);
     expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
+  });
+
+  test('a computer without tmux updates all the same: no ferret runs in it, so there is nothing to end, and nothing is asked for', () => {
+    const it = machine({ noTmux: true });
+    const ran = it.run();
+    expect(ran.code).toBe(0);
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
+    expect(ran.last).toMatch(/^✅ Ferretry is updated\./u);
+    expect(it.build()).toBe('fyd new');
   });
 
   test('the newest version runs already: nothing is stopped or copied', () => {
