@@ -16,6 +16,9 @@ const TEXT_FLAG: Readonly<Record<string, string>> = { pr: '--body', issue: '--bo
 /** UTF-8 spends at most three bytes on one of GitHub's characters (a pair of them is four). */
 const MAX_BYTES = MAX_GH_ARG_LENGTH * 3;
 
+/** How many folders above the one a ferret stands in its checkout is looked for: a source tree is easily ten deep. */
+export const MAX_CLIMB = 40;
+
 /** The argv with every file's text in place of its name, or the sentence that says why not. */
 export async function withFileTexts(
   argv: readonly string[],
