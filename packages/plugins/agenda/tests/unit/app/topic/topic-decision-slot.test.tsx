@@ -68,7 +68,9 @@ const drawWithGate = async (
 };
 
 const buttons = (root: HTMLElement): string[] =>
-  [...root.querySelectorAll('[data-agenda="A2"] .fy-topic__answers button')].map(each => each.textContent ?? '');
+  [...root.querySelectorAll('[data-agenda="A2"] .fy-topic__answers button')].map(
+    each => each.querySelector('.fy-topic__answer-label')?.textContent ?? '',
+  );
 
 describe('the decision slot', () => {
   it('mounts the slot on an agenda about tasks and hands the panel the agenda, the topic, its tasks and a way to claim and finish', async () => {

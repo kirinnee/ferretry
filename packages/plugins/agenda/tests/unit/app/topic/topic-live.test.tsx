@@ -48,7 +48,11 @@ const draw = async (world: ReturnType<typeof topicWorld>, props: Partial<Paramet
 
 const buttons = (root: HTMLElement, id: string): string[] =>
   [...(root.querySelector(`[data-agenda="${id}"]`) as HTMLElement).querySelectorAll('button')].map(
-    each => each.getAttribute('aria-label') ?? each.textContent ?? '',
+    each =>
+      each.getAttribute('aria-label') ??
+      each.querySelector('.fy-topic__answer-label')?.textContent ??
+      each.textContent ??
+      '',
   );
 
 const moved = async (world: ReturnType<typeof topicWorld>): Promise<void> => {
@@ -104,7 +108,7 @@ describe('the controls are the agenda’s CURRENT round', () => {
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2) };
     const root = await draw(world, { tab: 'decisions' });
-    await click(root, { text: 'Yes' });
+    await click(root, '.fy-topic__answers [data-recommended]');
     expect(root.querySelector('[data-agenda="A2"] [role="status"]')?.textContent).toBe('Sent.');
     expect([...root.querySelectorAll<HTMLButtonElement>('[data-agenda="A2"] button')].every(b => b.disabled)).toBe(
       true,
@@ -140,7 +144,7 @@ describe('an old ask is answered where it always was', () => {
     );
     expect(root.querySelector('[data-agenda="A1"] [data-why]')).toBeNull();
     expect(buttons(root, 'A2')).toEqual(['Later', 'Yes', 'No']);
-    await click(root, { text: 'Yes' });
+    await click(root, '.fy-topic__answers [data-recommended]');
     expect(world.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer').map(each => each.init)).toEqual([
       expect.objectContaining({ params: { id: 'A2' } }),
     ]);

@@ -65,7 +65,12 @@ describe('Decisions', () => {
     expect(first.textContent).toContain('Where we are on 2.');
     expect(first.querySelector('[data-why]')?.textContent).toBe('Recommended: Yes. It is cheaper.');
     expect(
-      [...first.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+      [...first.querySelectorAll('button')].map(
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
+      ),
     ).toEqual(['Later', 'Yes', 'No']);
     expect(first.querySelector('button[data-recommended]')?.textContent).toBe('Yes');
   });
@@ -78,12 +83,22 @@ describe('Decisions', () => {
     const root = await draw(world, { tab: 'decisions' });
     const held = root.querySelector('[data-agenda="A2"]') as HTMLElement;
     expect(
-      [...held.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+      [...held.querySelectorAll('button')].map(
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
+      ),
     ).toEqual(['Open in Settings']);
     expect(held.querySelector('[data-why]')).toBeNull();
     const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
     expect(
-      [...other.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+      [...other.querySelectorAll('button')].map(
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
+      ),
     ).toEqual(['Later', 'Yes', 'No']);
   });
 
@@ -94,7 +109,12 @@ describe('Decisions', () => {
     const root = await draw(world, { tab: 'decisions' });
     const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
     expect(
-      [...item.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+      [...item.querySelectorAll('button')].map(
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
+      ),
     ).toEqual(['Later', 'No']);
     expect(item.querySelector('[data-needs-word]')?.textContent).toBe('“Yes” needs a word typed first. Open it');
     await click(item, '[data-open-page]');
@@ -116,12 +136,22 @@ describe('Decisions', () => {
     const root = await draw(world, { tab: 'decisions' });
     const board = root.querySelector('[data-agenda="A2"]') as HTMLElement;
     expect(
-      [...board.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+      [...board.querySelectorAll('button')].map(
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
+      ),
     ).toEqual(['Later', 'Approve', 'Not now']);
     expect(board.querySelector('[data-needs-words]')?.textContent).toBe('“Change” needs your words. Open it');
     const other = root.querySelector('[data-agenda="A3"]') as HTMLElement;
     expect(
-      [...other.querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent),
+      [...other.querySelectorAll('button')].map(
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
+      ),
     ).toEqual(['Later', 'Approve', 'Change', 'Not now']);
     expect(other.querySelector('[data-needs-words]')).toBeNull();
     await click(board, '[data-open-page]');
@@ -136,7 +166,10 @@ describe('Decisions', () => {
     const root = await draw(world, { tab: 'decisions' });
     const labels = () =>
       [...root.querySelectorAll('[data-agenda="A2"] button')].map(
-        each => each.getAttribute('aria-label') ?? each.textContent,
+        each =>
+          each.getAttribute('aria-label') ??
+          each.querySelector('.fy-topic__answer-label')?.textContent ??
+          each.textContent,
       );
     expect(labels()).toEqual(['Try again']);
     world.asks = { A2: { raiser: 'board' } };
@@ -180,7 +213,7 @@ describe('Decisions', () => {
     const root = await draw(world, { tab: 'decisions' });
     const reads = (): number => world.asked.filter(each => each.route === 'GET /v1/agendas/:id').length;
     const before = reads();
-    await click(root, { text: 'Yes' });
+    await click(root, '.fy-topic__answers [data-recommended]');
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('that round was rewritten');
     expect(reads()).toBeGreaterThan(before);
   });
@@ -191,7 +224,7 @@ describe('Decisions', () => {
     world.agendas = { A2: openAgenda(2) };
     world.answer = { status: 0 };
     const root = await draw(world, { tab: 'decisions' });
-    await click(root, { text: 'Yes' });
+    await click(root, '.fy-topic__answers [data-recommended]');
     expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(root.querySelector('[data-agenda="A2"] [role="status"]')?.textContent).toBe('Sent.');
     expect([...root.querySelectorAll<HTMLButtonElement>('[data-agenda="A2"] button')].every(b => b.disabled)).toBe(
@@ -213,7 +246,7 @@ describe('Decisions', () => {
     );
     expect(
       [...(root.querySelector('[data-agenda="A3"]') as HTMLElement).querySelectorAll('button')].map(
-        b => b.getAttribute('aria-label') ?? b.textContent,
+        b => b.getAttribute('aria-label') ?? b.querySelector('.fy-topic__answer-label')?.textContent ?? b.textContent,
       ),
     ).toEqual(['Later', 'Got it']);
   });

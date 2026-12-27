@@ -187,9 +187,12 @@ function Decision({
     if (row === null) return;
     const measure = (): void => {
       row.removeAttribute('data-stack');
-      const over = [...row.querySelectorAll<HTMLElement>('.kt-btn__label')].some(
-        label => label.scrollHeight > label.clientHeight + 1,
-      );
+      // More than three answers always stand under each other; with fewer, a label of more than two lines does it too.
+      const over =
+        choices.length > 3 ||
+        [...row.querySelectorAll<HTMLElement>('.fy-topic__answer-label')].some(
+          label => label.scrollHeight > label.clientHeight + 1,
+        );
       setStacked(over);
       if (over) row.setAttribute('data-stack', '');
     };
@@ -346,7 +349,8 @@ function Decision({
             type="button"
             variant="primary"
           >
-            {choice.label}
+            <span className="fy-topic__answer-label">{choice.label}</span>
+            {choice.recommended && choices.length > 1 ? <span className="fy-topic__pick">My pick</span> : null}
           </Button>
         ))}
       </div>

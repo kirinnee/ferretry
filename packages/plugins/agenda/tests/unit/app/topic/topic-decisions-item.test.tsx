@@ -45,7 +45,13 @@ const draw = async (page: unknown, action: 'form' | 'got-it' = 'form'): Promise<
 };
 const row = (root: HTMLElement): HTMLElement => root.querySelector('[data-agenda="A2"]') as HTMLElement;
 const words = (root: HTMLElement): string[] =>
-  [...row(root).querySelectorAll('button')].map(each => each.getAttribute('aria-label') ?? each.textContent ?? '');
+  [...row(root).querySelectorAll('button')].map(
+    each =>
+      each.getAttribute('aria-label') ??
+      each.querySelector('.fy-topic__answer-label')?.textContent ??
+      each.textContent ??
+      '',
+  );
 
 describe('the row of an item in a topic', () => {
   it('a to-do shows what is needed, no Got it or Later, and a way to its page', async () => {

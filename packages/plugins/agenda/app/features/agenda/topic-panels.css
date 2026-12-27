@@ -68,23 +68,48 @@
   grid-auto-columns: minmax(160px, 240px);
   justify-content: start;
 }
-.fy-topic__answers .fy-topic__answer .kt-btn__label {
+/* Side by side a label is two lines at most; under each other (data-stack) nothing is cut: the whole label is read before a press. */
+.fy-topic__answer-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
+}
+.fy-topic__answers:not([data-stack]) .fy-topic__answer-label {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  text-wrap: balance;
 }
-.fy-topic__answer[data-recommended]::after {
-  content: 'My pick';
+/* PLAIN in every look: Paint draws brush marks, its own corners and an inner shade on a filled button (6 class-weights); these have 7. */
+.fy-topic__decision
+  .fy-topic__answers
+  .kt-btn.fy-topic__answer:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
+  background-image: none;
+  border-radius: 12px;
+}
+.fy-topic__decision
+  .fy-topic__answers
+  .kt-btn.fy-topic__answer:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:focus-visible):not(
+    :active
+  ) {
+  box-shadow: none;
+}
+.kt-btn.fy-topic__answer::before,
+.kt-btn.fy-topic__answer::after {
+  content: none;
+}
+/* "My pick": on the upper edge, 9 px over it, on the surface colour with an accent edge, so it costs the words no room. A single answer has none. */
+.fy-topic__pick {
   position: absolute;
   top: -9px;
   left: 50%;
   transform: translateX(-50%);
   padding: 0 8px;
+  border: 1px solid var(--accent);
   border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--surface);
+  color: var(--fg);
   font-size: 11px;
   font-weight: 700;
   line-height: 17px;
@@ -122,6 +147,9 @@
   grid-auto-flow: row;
   grid-auto-columns: auto;
   gap: 11px;
+}
+.fy-topic__answers {
+  padding-top: 9px;
 }
 /* The age and, beside it, Later as a small clock: the row of answers holds answers only. */
 .fy-topic__decision-side {
