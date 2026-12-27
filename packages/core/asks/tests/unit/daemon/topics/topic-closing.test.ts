@@ -254,21 +254,21 @@ describe('the five wakers leave a closed topic shut', () => {
       } as never,
       meta('ferret-a'),
     );
-    const asked = await topics.readAgenda(item as AskId, { existing: false });
+    const asked = await topics.readAgenda(item.id as AskId, { existing: false });
     if (asked === undefined) throw new Error('no agenda');
     await topics.answerAgenda(
       'asks',
-      item as AskId,
+      item.id as AskId,
       { etag: asked.etag, reply: { type: 'choice', choice: 'a' } } as never,
       meta('device:phone'),
     );
     await topics.closeTopic('host', topic.id, 'closed it');
-    const read = await topics.readAgenda(item as AskId, { existing: false });
+    const read = await topics.readAgenda(item.id as AskId, { existing: false });
     if (read === undefined) throw new Error('no agenda');
     const words = await refusal(
       topics.replaceAgenda(
         'asks',
-        item as AskId,
+        item.id as AskId,
         {
           etag: read.etag,
           agenda: {
