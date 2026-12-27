@@ -316,9 +316,11 @@ export class GenericRuntimes {
   }
   private async deriveNow(): Promise<void> {
     const at = this.deps.kernel.clock.nowMs();
+    const bis = process.env.E0_BISECT ?? '';
+    if (bis === '1') return;
     let logins: Awaited<ReturnType<LoginsApi['list']>>['logins'];
     try {
-      logins = (await this.deps.logins.list()).logins;
+      logins = bis === '2' ? [] : (await this.deps.logins.list()).logins;
     } catch {
       return;
     }
@@ -326,7 +328,7 @@ export class GenericRuntimes {
       this.registrations().map(async item => ({
         key: item.key,
         machine: item.runtime.signIn === 'machine',
-        installed: await this.installedAgent(item),
+        installed: bis === '3' ? false : await this.installedAgent(item),
       })),
     );
     const read = await this.deps.kernel.state.read(RUNTIMES_PINS);
