@@ -25,6 +25,8 @@ interface Options {
   readonly navigations?: readonly [string, string];
   /** The page's lifetime in the ferret's look and in the reader's look. */
   readonly lifetimes?: readonly [string, string];
+  /** How the page changes between looks: `each` shows the next page of the list at each look, `alternate` flips between the first two. */
+  readonly advance?: 'each' | 'alternate';
 }
 
 const PASSWORD = [snapshot('password', { doc: 'a' })];
@@ -109,7 +111,15 @@ function world(options: Options = {}) {
       },
     },
   });
-  return { doors, run, tab, log, done };
+  if (options.advance === 'each')
+    tab.beforeRead = () => {
+      tab.at = tab.reads - 1;
+    };
+  if (options.advance === 'alternate')
+    tab.beforeRead = () => {
+      tab.at = (tab.reads - 1) % 2;
+    };
+  return { doors, run, tab, log, done, clock };
 }
 
 const ask = (boxes: readonly (string | { readonly ref: string })[] = ['#password']) => ({
@@ -251,6 +261,23 @@ describe("door 1: browser_request_input on a ferret's page", () => {
   });
 });
 
+describe('door 1: a page that is still loading', () => {
+  it('should look once more after a short wait when the first look finds no step', async () => {
+    const w = world({ pages: [snapshot('home', { doc: 'a' }), snapshot('password', { doc: 'a' })], advance: 'each' });
+    should(await w.doors.offer(ask())).not.equal(undefined);
+    should(w.tab.reads).equal(2);
+    should(w.clock.t).equal(700);
+  });
+
+  it("should answer today's request after that one more look, not after a long wait", async () => {
+    const w = world({ pages: [snapshot('home', { doc: 'a' })] });
+    should(await w.doors.offer(ask())).equal(undefined);
+    should(w.tab.reads).equal(2);
+    should(w.clock.t).equal(700);
+    should(w.log.why).eql(['no-step']);
+  });
+});
+
 describe('door 2: sign_in with no saved account', () => {
   const url = 'https://login.example.com/start';
 
@@ -271,6 +298,53 @@ describe('door 2: sign_in with no saved account', () => {
     should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
     should(w.log.closed).eql(['win']);
     should(w.log.opened).eql([]);
+  });
+
+  it('should wait for a page that draws its boxes by its own script: the step at the third look, taken once the next look shows the same', async () => {
+    const w = world({
+      pages: [snapshot('home', { doc: 'a' }), snapshot('home', { doc: 'a' }), snapshot('password', { doc: 'a' })],
+      advance: 'each',
+    });
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'waiting', request: 'req_fake' });
+    // Third look: the step. Fourth: the same step on the same document, so it is taken. 700 ms between looks.
+    should(w.tab.reads).equal(4);
+    should(w.clock.t).equal(3 * 700);
+    should(w.log.opened).have.length(1);
+  });
+
+  it('should give up after 15 seconds when no step ever appears, and close the window', async () => {
+    const w = world({ pages: [snapshot('home')] });
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(w.clock.t).be.aboveOrEqual(15_000);
+    should(w.clock.t).be.below(15_000 + 700);
+    should(w.log.closed).eql(['win']);
+    should(w.log.opened).eql([]);
+  });
+
+  it('should look again after a redirect: the step on the new document is taken once it stands twice', async () => {
+    const w = world({
+      pages: [
+        snapshot('password', { doc: 'first' }),
+        snapshot('password', { doc: 'provider' }),
+        snapshot('password', { doc: 'provider' }),
+      ],
+      advance: 'each',
+    });
+    should((await w.doors.fresh({ ferret: 'f1', profile: 'agent', url })).status).equal('waiting');
+    should(w.tab.reads).equal(3);
+  });
+
+  it('should not take a step that is there and gone again', async () => {
+    const w = world({
+      pages: [snapshot('password', { doc: 'a' }), snapshot('home', { doc: 'a' })],
+      advance: 'alternate',
+    });
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(w.log.opened).eql([]);
+    should(w.log.closed).eql(['win']);
   });
 
   it('should stop when the owner turned the browser off, no window opened, or the address is not https', async () => {
