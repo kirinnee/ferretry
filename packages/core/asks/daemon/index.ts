@@ -161,6 +161,11 @@ export default implementDaemon(manifest, {
           ),
         ),
       isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
+      // The lead of a topic the owner closed is told once, quietly: held, so a stopped ferret is not started by it.
+      tell: async (ferret, text, sendId) => {
+        const masked = await kernel.redaction.read(async scope => scope.text(text));
+        await v2.tell('asks', ferret, masked, sendId, { hold: true });
+      },
     });
     // Requests: agendas that block work. They expire in the SAME job that wakes snoozes (no second timer).
     const requests = new RequestsService({
