@@ -83,9 +83,9 @@ describe('a bar says its hour or day and its number', () => {
     act(() => groups(tree)[1]?.props.onBlur());
     expect(said(tree, 1)).toBe('');
   });
-  it('the arrow keys start from the newest bar when nothing is picked yet', () => {
+  it('the first left arrow with nothing picked lands on the newest bar', () => {
     const tree = draw();
     key(tree, 0, 'ArrowLeft');
-    expect(said(tree, 0)).toBe('Hour 22: not read');
+    expect(said(tree, 0)).toBe('Hour 23: 6% of one Ultra week');
   });
 });
