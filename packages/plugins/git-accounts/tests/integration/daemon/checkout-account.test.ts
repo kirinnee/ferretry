@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { checkoutCommonDirectory } from '../../../daemon/adapters/checkout.ts';
-import { accountForFolder } from '../../../daemon/lib/account-for-folder.ts';
+import { accountForFolder } from '../../support/account-for-folder.ts';
 
 const roots: string[] = [];
 afterEach(() => {
