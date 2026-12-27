@@ -474,16 +474,26 @@ export async function startSignIn(
   return followSignIn(client, flow);
 }
 
+/** What the machine said to a code it did not take but still waits for: the sign-in goes on, so the page keeps field, link and login. */
+export type Refused = { readonly kind: 'refused'; readonly words: string };
+
 /** Brings back the one thing the sign-in page gave (Claude's code, the address ChatGPT ended on). It is kept nowhere. */
-export async function finishSignIn(client: Client, flow: string, code: string, everyMs?: number): Promise<SignIn> {
+export async function finishSignIn(
+  client: Client,
+  flow: string,
+  code: string,
+  everyMs?: number,
+): Promise<SignIn | Refused> {
   const answer = HarnessLoginSubmissionSchema.parse(
     await client.call('POST /v1/logins/sign-in/:flowId', {
       params: { flowId: flow },
       body: HarnessLoginSubmitRequestSchema.parse({ code }),
     }),
   );
-  return answer.outcome === 'accepted'
-    ? followSignIn(client, answer.flow, true, everyMs)
+  if (answer.outcome === 'accepted') return followSignIn(client, answer.flow, true, everyMs);
+  // A refused code or address leaves the sign-in waiting; a conflict or an unconfirmed one ends it.
+  return answer.outcome === 'refused'
+    ? { kind: 'refused', words: answer.reason }
     : { kind: 'failed', words: answer.reason };
 }
 
