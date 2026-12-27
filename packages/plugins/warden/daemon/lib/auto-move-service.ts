@@ -2409,6 +2409,9 @@ export class WardenAutoMoveService {
     /** An owner's Yes: the proposal's episode, and (when it is carried on from its wait) the wait itself. */
     yes?: { readonly episode: string; readonly near?: boolean; readonly resume?: ApprovedWait },
   ): Promise<Considered> {
+    // A Yes carried on from its wait has no open question left: a hold it meets says the move goes by itself.
+    const byItself = yes?.resume !== undefined;
+    const words = (reason: string): string => ownerWords(approved, because, reason, byItself);
     // The wait for its jobs may clear its mark (the jobs ended), so what follows works on this copy.
     let memory = incoming;
     // A pause that names a login (the Warden's rotation, or an approved move that was refused) holds that login alone.
@@ -2511,14 +2514,7 @@ export class WardenAutoMoveService {
         subject.trigger === 'login_ended',
         approved ? 'ignored' : 'with-owner',
       );
-      if (late !== undefined)
-        return this.hold(
-          subject,
-          memory,
-          nowMs,
-          'owner',
-          ownerWords(approved, because, late, yes?.resume !== undefined),
-        );
+      if (late !== undefined) return this.hold(subject, memory, nowMs, 'owner', words(late));
       const result = await this.ports.stopJobs(subject.id);
       stopped = result.stopped;
       await this.ports.emit(subject.id, 'warden.auto_move_stopped_jobs', {
@@ -2548,8 +2544,7 @@ export class WardenAutoMoveService {
 
     // Everything above awaited (facts, jobs, stopping them): read the hold once more, immediately before the move.
     const late = await this.holdNow(subject.id, subject.trigger === 'login_ended', approved ? 'ignored' : 'with-owner');
-    if (late !== undefined)
-      return this.hold(subject, memory, nowMs, 'owner', ownerWords(approved, because, late, yes?.resume !== undefined));
+    if (late !== undefined) return this.hold(subject, memory, nowMs, 'owner', words(late));
     const gate = await this.finalGate(subject, target.wrapper, config, memory, askId, yes?.resume !== undefined).catch(
       error => ({
         kind: 'hold' as const,
@@ -2559,10 +2554,8 @@ export class WardenAutoMoveService {
     if (gate.kind === 'hold') {
       // Near its limit nothing is cut: a gate that no longer holds is a quiet wait for the next look.
       if (subject.near !== undefined) return { memory, moved: false };
-      const detail =
-        approved && 'owner' in gate && gate.owner === true
-          ? notMovedYet(gate.why, yes?.resume !== undefined)
-          : `Not moved: ${gate.why}`;
+      const ownerGate = approved && 'owner' in gate && gate.owner === true;
+      const detail = ownerGate ? notMovedYet(gate.why, byItself) : `Not moved: ${gate.why}`;
       // The approval path owns its one report (it carries `refused` back); a scheduled move tells the lead here.
       if (approved) return this.hold(subject, memory, nowMs, 'move_gate', detail);
       return await this.holdAndLead(subject, memory, nowMs, 'move_gate', detail, {
