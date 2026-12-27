@@ -3667,6 +3667,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/logins/burn",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/logins/presets",
       "minimum": "operator",
       "caller": "any",
