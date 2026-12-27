@@ -20,6 +20,8 @@ export interface PageTabSpec {
   readonly mark?: ReactNode;
   /** After the name: a count to see without opening the page. */
   readonly badge?: ReactNode;
+  /** What a screen reader says for the tab, where the name alone is not enough ('Plan, 3 pages, open: Costs'). Absent: the name. */
+  readonly spoken?: string;
 }
 
 export interface PageTabsProps {
@@ -29,7 +31,8 @@ export interface PageTabsProps {
   readonly label: string;
   readonly tabs: readonly PageTabSpec[];
   readonly current: string;
-  readonly onPick: (key: string) => void;
+  /** `how` is 'key' when an arrow key or Home/End moved along the tabs, 'press' for a press: a caller may open something only on a press. */
+  readonly onPick: (key: string, how?: 'press' | 'key') => void;
   /** The `data-*` attribute that names each tab, e.g. `data-item-tab`. */
   readonly marker: `data-${string}`;
   /** Every tab stands in the row and the row scrolls sideways, the last one cut off when it does not fit: no "More" hides a page behind one press more. */
@@ -98,7 +101,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
     const next = to === undefined ? undefined : shown[to];
     if (next === undefined) return;
     event.preventDefault();
-    onPick(next.key);
+    onPick(next.key, 'key');
     document.getElementById(pageTabId(base, next.key))?.focus();
   };
   const openMenu = (): void => {
@@ -116,11 +119,12 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
         {shown.map((tab, at) => (
           <button
             aria-controls={pagePanelId(base)}
+            aria-label={tab.spoken}
             aria-selected={tab.key === current}
             className="kt-page-tab"
             id={pageTabId(base, tab.key)}
             key={tab.key}
-            onClick={() => onPick(tab.key)}
+            onClick={() => onPick(tab.key, 'press')}
             onKeyDown={event => move(event, at)}
             role="tab"
             tabIndex={tab.key === current ? 0 : -1}
