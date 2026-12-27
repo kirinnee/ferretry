@@ -125,6 +125,30 @@ test('reads by its index and looks into one document a row: no scan of asks or a
     .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201, 0, '', 201, 201]);
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
   const lines = read.value.map(row => row.detail);
-  const bad = lines.filter(line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each) .*VIRTUAL TABLE/u.test(line));
+  const bad = lines.filter(
+    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
+  );
   expect({ lines, bad }).toEqual({ lines, bad: [] });
+});
+
+test('time: 1,000 open items on 300 tasks, a read, then ten answers one after the other, each read again, stays far under a second', async () => {
+  const ids: number[] = [];
+  for (let at = 0; at < 1000; at += 1)
+    ids.push(await ask([`F${String(7000 + (at % 300))}`, `F${String(7000 + ((at * 7) % 300))}`]));
+  const times: number[] = [];
+  const timed = async (): Promise<number> => {
+    const from = performance.now();
+    const found = await pairs();
+    times.push(performance.now() - from);
+    return found.length;
+  };
+  const before = await timed();
+  expect(before).toBeGreaterThan(1000);
+  for (const id of ids.slice(0, 10)) {
+    await change("UPDATE asks SET state = 'answered' WHERE id = ?", id);
+    await timed();
+  }
+  const worst = Math.max(...times);
+  console.log(`open-task-links: ${String(before)} pairs, reads in ms: ${times.map(time => time.toFixed(0)).join(' ')}`);
+  expect(worst).toBeLessThan(1000);
 });
