@@ -332,7 +332,7 @@ export function OverlayFrame({
     query.addEventListener('change', read);
     return () => query.removeEventListener('change', read);
   }, []);
-  const modal = chatRect === null || phoneWidth;
+  const modal = (chatRect === null && !columnHidden) || phoneWidth;
   const { onKeyDown } = useDialogFocus(!columnHidden, panel, close, { trap: modal, escapeNotFrom: '.fy-ferret-side' });
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this

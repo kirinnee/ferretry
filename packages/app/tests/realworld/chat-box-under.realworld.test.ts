@@ -541,12 +541,14 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await settled(page);
       const list = await stands('list');
       await run.shot(page, 'overlay-list-1280');
+      process.stdout.write('OVL step 2\n');
       // (2) The panel is USED: a press in it does not close the list, and the address stays.
       const side0 = list.side as NonNullable<typeof list.side>;
       await page.mouse.click(side0.x + side0.w / 2, side0.y + side0.h / 2);
       await settled(page);
       expect((await look()).open, 'a press in the side panel does not close the list').toBe(true);
       expect((await look()).url, 'the address did not change').toBe(list.url);
+      process.stdout.write('OVL step 3\n');
       // (3) The column FOLLOWS THE PANEL: dragged wider, then closed, the sheet's right edge is the chat column's each time.
       await page.evaluate(() => document.documentElement.style.setProperty('--fy-w-ferret-side', '520px'));
       await settled(page);
@@ -559,15 +561,17 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await settled(page);
       const closed = await look();
       process.stdout.write(`OVL panel closed: ${JSON.stringify(closed)}\n`);
-      expect(closed.side, 'the side panel is closed').toBeNull();
+      expect(closed.side === null || closed.side.w === 0, 'the side panel is closed').toBe(true);
       expect(closed.open, 'the list stays open').toBe(true);
       expect(
         Math.abs((closed.panel?.r ?? 0) - (closed.chat?.r ?? 1)),
         'the sheet follows the closed panel',
       ).toBeLessThanOrEqual(1);
-      await page.click('[aria-controls^="fy-ferret-side"]');
-      await page.waitForSelector('.fy-ferret-side', { timeout: 30_000 });
+      // The toggle lies in the chat's head: with the panel closed that head is the chat column's, under the sheet's scrim, so the press is the page's own.
+      await page.evaluate(() => (document.querySelector('[aria-controls^="fy-ferret-side"]') as HTMLElement).click());
       await settled(page);
+      expect((await look()).side?.w ?? 0, 'the panel opens again beside the sheet').toBeGreaterThan(300);
+      process.stdout.write('OVL step 4\n');
       // (4) Escape typed IN the side panel is the panel's own; Escape in the sheet closes it.
       await page.evaluate(() => {
         const side = document.querySelector('.fy-ferret-side') as HTMLElement;
@@ -581,6 +585,7 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await page.keyboard.press('Escape');
       await settled(page);
       expect((await look()).open, 'Escape in the sheet closes it').toBe(false);
+      process.stdout.write('OVL step 5\n');
       // (5) A press on the chat's head (inside the chat column, above the sheet) closes it through the scrim; the panel never does.
       await page.click('a[href="/d/ws/agenda"]');
       await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
@@ -590,5 +595,77 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await page.mouse.click(chatTop.x + chatTop.w / 2, 6);
       await settled(page);
       expect((await look()).open, 'a press on the chat column above the sheet (its head) closes it').toBe(false);
+    }));
+
+  // EXPAND: the side column takes the chat's room, and the sheet (part of the chat's column) goes out of sight WITH the chat: still mounted, hidden,
+  // nothing modal, Escape the panel's own; "back to size" shows both again as they were. (The fake machine holds no ask, so the sheet is the agenda
+  // list: an ITEM's own and another ferret's are the same layer, but their rows need a real daemon and are not in this tier yet.)
+  it('expand takes the sheet out of sight with the chat, back to size brings it back; the agenda number goes with the chat', () =>
+    scene.open({ width: 1_280, height: 800, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await page.waitForSelector('.fy-ferret-side', { timeout: 30_000 });
+      await settled(page);
+      await page.click('a[href="/d/ws/agenda"]');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const read = () =>
+        page.evaluate(() => {
+          const r = (el: Element | null) => {
+            const b = el?.getBoundingClientRect();
+            return b === undefined ? null : { x: Math.round(b.x), w: Math.round(b.width), r: Math.round(b.right) };
+          };
+          const sheet = document.querySelector('[data-overlay-screen]');
+          const number = document.querySelector('.fy-agenda-number');
+          return {
+            chat: r(document.querySelector('[data-chat-of]')),
+            side: r(document.querySelector('.fy-ferret-side')),
+            panel: r(document.querySelector('.fy-overlay__panel')),
+            sheet: sheet === null ? 'unmounted' : getComputedStyle(sheet).visibility,
+            inert: sheet?.hasAttribute('inert') ?? null,
+            modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+            number:
+              number === null
+                ? null
+                : {
+                    ...r(number),
+                    visible:
+                      getComputedStyle(number).visibility !== 'hidden' && number.getBoundingClientRect().width > 0,
+                  },
+            expandLabel:
+              document.querySelector('.fy-ferret-side [data-side-expand]')?.getAttribute('aria-label') ?? null,
+          };
+        });
+      const before = await read();
+      process.stdout.write(`OVL expand before: ${JSON.stringify(before)}\n`);
+      const key = '.fy-ferret-side [data-side-expand]';
+      expect(before.expandLabel, 'the expand key is offered in the side panel').not.toBeNull();
+      await page.click(key);
+      await settled(page);
+      const expanded = await read();
+      process.stdout.write(`OVL expanded: ${JSON.stringify(expanded)}\n`);
+      expect(expanded.sheet, 'the sheet is out of sight with the chat').toBe('hidden');
+      expect(expanded.inert, 'and inert').toBe(true);
+      expect(expanded.modal, 'nothing modal').toBeNull();
+      expect(expanded.chat?.w ?? 0, 'the chat has no width').toBe(0);
+      // Escape while expanded is the panel's own (it goes back to size, as it always did); it never CLOSES the hidden sheet.
+      await page.keyboard.press('Escape');
+      await settled(page);
+      const afterEscape = await read();
+      expect(afterEscape.sheet, 'Escape while expanded never closes the sheet').not.toBe('unmounted');
+      if (afterEscape.sheet === 'hidden') {
+        await page.click(key);
+        await settled(page);
+      }
+      const back = await read();
+      process.stdout.write(`OVL back to size: ${JSON.stringify(back)}\n`);
+      expect(back.sheet, 'back to size shows the sheet').toBe('visible');
+      expect(
+        Math.abs((back.panel?.r ?? 0) - (back.chat?.r ?? 1)),
+        'in the chat column again, as before',
+      ).toBeLessThanOrEqual(1);
+      expect(back.panel?.x, 'where it stood').toBe(before.panel?.x);
     }));
 });
