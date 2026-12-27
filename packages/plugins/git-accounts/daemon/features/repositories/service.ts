@@ -74,6 +74,11 @@ interface Failure {
 export class RepositoryService {
   readonly #held = new Map<GitAccountId, Held>();
   readonly #reading = new Map<GitAccountId, Promise<GitRepositoryList>>();
+  /** A failed read is answered from memory until `until` (a used-up limit) or ten seconds, so pressing again cannot make GitHub hold longer. */
+  readonly #failed = new Map<
+    GitAccountId,
+    { readonly epoch: number; readonly until: number; readonly error: ApiError }
+  >();
 
   constructor(private readonly deps: RepositoryDeps) {}
 
@@ -107,10 +112,15 @@ export class RepositoryService {
     const query = [`${words} in:name fork:true`, `user:${account.login}`]
       .concat(logins.slice(0, SEARCH_ORGANISATIONS).map(login => `org:${login}`))
       .join(' ');
-    const answer = await this.#ask(id, {
+    const searchFor = (q: string): GitApiCall => ({
       method: 'GET',
-      path: `/search/repositories?q=${encodeURIComponent(query)}&per_page=${PAGE}`,
+      path: `/search/repositories?q=${encodeURIComponent(q)}&per_page=${PAGE}`,
     });
+    let answer = await this.#ask(id, searchFor(query));
+    // GitHub answers 422 when a `user:` or `org:` in the question is something this sign-in may not search (its page is not explicit for several
+    // organisations at once): ask once more about the person alone, so one closed organisation cannot make every search fail.
+    if (answer.answer?.status === 422)
+      answer = await this.#ask(id, searchFor(`${words} in:name fork:true user:${account.login}`));
     const failure = answer.failure ?? this.#failureOf(answer.answer, account.login);
     if (failure !== undefined) {
       return {
@@ -140,20 +150,21 @@ export class RepositoryService {
     const merged = [...local, ...hits]
       .filter(row => !seen.has(row.id) && seen.add(row.id))
       .slice(0, GIT_REPOSITORY_LIMIT);
-    const total = typeof body?.total_count === 'number' ? body.total_count : hits.length;
-    const complete = body?.incomplete_results !== true && total <= hits.length;
+    // Never complete: the question names the person and at most ten organisations, so a repository where the person is only a
+    // collaborator, or an eleventh organisation, is not in it. "Nothing found" must not claim more than that.
     return {
       ...list,
       repositories: sorted(merged),
       search: true,
-      complete,
-      ...(complete ? {} : { incompleteBecause: 'limit' as const }),
+      complete: false,
+      incompleteBecause: 'limit' as const,
     };
   }
 
   /** The account is gone or has a new sign-in: nothing held for it is good any more, and a read on its way is not kept. */
   drop(id: GitAccountId): void {
     this.#held.delete(id);
+    this.#failed.delete(id);
     this.#reading.delete(id);
   }
 
@@ -187,7 +198,12 @@ export class RepositoryService {
     const running = this.#reading.get(account.id);
     if (running !== undefined) return await running;
     const epoch = this.deps.accounts.signInEpoch(account.id);
-    const job = this.#readAll(account, epoch);
+    const failed = this.#failed.get(account.id);
+    if (failed !== undefined) {
+      if (failed.epoch === epoch && this.deps.now() < failed.until) throw failed.error;
+      this.#failed.delete(account.id);
+    }
+    const job = this.#readAll(account, epoch).then(list => this.#keep(account.id, epoch, list));
     this.#reading.set(account.id, job);
     try {
       return await job;
@@ -246,14 +262,19 @@ export class RepositoryService {
         break;
       }
     }
-    if (problem !== undefined && rows.length === 0)
-      throw new ApiError(
+    if (problem !== undefined && rows.length === 0) {
+      const error = new ApiError(
         problem.status,
         problem.words,
         problem.code,
         undefined,
         problem.until === undefined ? undefined : { until: problem.until },
       );
+      const until =
+        problem.until !== undefined ? Date.parse(problem.until) : this.deps.now() + REPOSITORY_REFRESH_MIN_MS;
+      this.#failed.set(id, { epoch, until, error });
+      throw error;
+    }
     this.#sameSignIn(id, epoch);
     if ((await this.deps.accounts.find(id)) === undefined)
       throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
@@ -281,7 +302,24 @@ export class RepositoryService {
           ? { problem: { kind: 'partial' as const, words: oddWords(skipped).trim() } }
           : {}),
     };
-    this.#hold(id, { epoch, at: now, list });
+    return list;
+  }
+
+  /** A read that broke half way never replaces an older, more whole list that is still within its ten minutes. */
+  #keep(id: GitAccountId, epoch: number, list: GitRepositoryList): GitRepositoryList {
+    const older = this.#heldFor(id);
+    if (
+      list.incompleteBecause === 'failure' &&
+      older !== undefined &&
+      older.list.repositories.length > list.repositories.length
+    ) {
+      const problem = list.problem ?? { kind: 'partial' as const, words: 'GitHub did not answer in full.' };
+      return {
+        ...older.list,
+        problem: { ...problem, words: `${problem.words} The list shown is from an earlier read.` },
+      };
+    }
+    this.#hold(id, { epoch, at: this.deps.now(), list });
     return list;
   }
 
@@ -401,7 +439,7 @@ export class RepositoryService {
       kind: 'limit-used-up',
       status: 429,
       code: GIT_ACCOUNT_CODES.providerRefused,
-      words: `GitHub's limit for @${login} is used up. It opens again at ${until}.`,
+      words: `GitHub's limit for @${login} is used up for now. Try again later.`,
       until,
     };
   }

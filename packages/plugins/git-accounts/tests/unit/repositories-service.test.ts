@@ -215,7 +215,11 @@ describe('a failure is a failure, never an empty list', () => {
     });
     const failed = await error(w);
     expect(failed.status).toBe(429);
-    expect(failed.message).toContain(new Date(START + 30 * 60_000).toISOString());
+    expect(failed.message).not.toMatch(/[0-9]T[0-9]/u);
+    expect(failed.message).toContain('used up');
+    expect((failed as unknown as { details?: { until?: string } }).details?.until).toBe(
+      new Date(START + 30 * 60_000).toISOString(),
+    );
   });
 
   test('GitHub does not answer (a 502, or a thrown error): says so', async () => {
@@ -236,6 +240,57 @@ describe('a failure is a failure, never an empty list', () => {
     expect(list.incompleteBecause).toBe('failure');
     expect(list.problem?.kind).toBe('partial');
     expect(list.problem?.until).toBe(new Date(START + 120_000).toISOString());
+  });
+});
+
+describe('a failure and a broken refresh', () => {
+  test('two reads while the limit is used up make ONE ask of GitHub; a new sign-in or the time asks again', async () => {
+    const reset = String(Math.floor((START + 30 * 60_000) / 1000));
+    const w = world({
+      override: call =>
+        call.path.startsWith('/user/repos')
+          ? { status: 403, body: {}, headers: { rateLimitRemaining: '0', rateLimitReset: reset } }
+          : undefined,
+    });
+    await expect(w.service.read(ANNA)).rejects.toThrow('used up');
+    await expect(w.service.read(ANNA)).rejects.toThrow('used up');
+    await expect(w.service.refresh(ANNA)).rejects.toThrow('used up');
+    expect(w.repoCalls()).toBe(1);
+    w.signInAgain(ANNA);
+    await expect(w.service.read(ANNA)).rejects.toThrow('used up');
+    expect(w.repoCalls()).toBe(2);
+    w.advance(31 * 60_000);
+    await expect(w.service.read(ANNA)).rejects.toThrow('used up');
+    expect(w.repoCalls()).toBe(3);
+  });
+
+  test('another kind of failure is answered from memory for ten seconds, then asked again', async () => {
+    const w = world({
+      override: call => (call.path.startsWith('/user/repos') ? { status: 502, body: {}, headers: {} } : undefined),
+    });
+    await expect(w.service.read(ANNA)).rejects.toThrow('did not answer');
+    await expect(w.service.read(ANNA)).rejects.toThrow('did not answer');
+    expect(w.repoCalls()).toBe(1);
+    w.advance(REPOSITORY_REFRESH_MIN_MS + 1);
+    await expect(w.service.read(ANNA)).rejects.toThrow('did not answer');
+    expect(w.repoCalls()).toBe(2);
+  });
+
+  test('a refresh that breaks on page 3 keeps the older whole list, with the problem beside it', async () => {
+    let broken = false;
+    const w = world({
+      repos: many(900),
+      override: call => (broken && /page=3/u.test(call.path) ? { status: 502, body: {}, headers: {} } : undefined),
+    });
+    const whole = await w.service.read(ANNA);
+    expect(whole.repositories).toHaveLength(900);
+    broken = true;
+    w.advance(REPOSITORY_REFRESH_MIN_MS + 1);
+    const after = await w.service.refresh(ANNA);
+    expect(after.repositories).toHaveLength(900);
+    expect(after.problem?.words).toContain('earlier read');
+    const held = await w.service.read(ANNA);
+    expect(held.repositories).toHaveLength(900);
   });
 });
 
@@ -353,7 +408,28 @@ describe('search', () => {
     );
     expect(hits.repositories.map(r => r.name)).toEqual(['needle']);
     expect(hits.search).toBe(true);
-    expect(hits.complete).toBe(true);
+    // never claims everything: the person and ten organisations only
+    expect(hits.complete).toBe(false);
+    expect(hits.incompleteBecause).toBe('limit');
+  });
+
+  test('one closed organisation (GitHub answers 422): the search is asked again about the person alone', async () => {
+    const paths: string[] = [];
+    const w = world({
+      repos: many(1200),
+      orgs: ['acme', 'closed'],
+      search: p => {
+        paths.push(decodeURIComponent(p));
+        return paths.length === 1
+          ? { status: 422, body: {}, headers: {} }
+          : { status: 200, body: { total_count: 1, items: [row(5000, { name: 'needle' })] }, headers: {} };
+      },
+    });
+    const hits = await w.service.search(ANNA, 'needle');
+    expect(paths).toHaveLength(2);
+    expect(paths[1]).toBe('/search/repositories?q=needle in:name fork:true user:anna&per_page=100');
+    expect(hits.repositories.map(r => r.name)).toEqual(['needle']);
+    expect(hits.problem).toBeUndefined();
   });
 
   test('a search that GitHub cannot answer keeps the local hits and says it failed', async () => {
