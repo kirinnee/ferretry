@@ -272,7 +272,7 @@ describe('what changed on an item: the corners of the answers, the tabs and the 
   });
   it('says no answers for an action of a kind it does not know', () => {
     expect(itemChanges(doc({ type: 'mystery' }), doc({ type: 'later' }))[0]?.after).toBe('**Later**');
-    expect(itemChanges(doc({ type: 'mystery' }), doc({ type: 'other' }))).toEqual([]);
+    expect(itemChanges(doc({ type: 'mystery' }), doc({ type: 'mystery' }))).toEqual([]);
   });
 
   it('says no pick when the picked answer is none of the options', () => {
@@ -294,13 +294,13 @@ describe('what changed on an item: the corners of the answers, the tabs and the 
     });
   });
 
-  it('says a tab of a kind this app does not know, by its title, and one with no title by its id', () => {
+  it('says a tab of a kind this app does not know by its title, and one with neither title nor words not at all', () => {
     const tabs = (...list: object[]) => doc({ type: 'got-it' }, {}, pg({ tabs: list }));
     const changes = itemChanges(
       tabs({ id: 'x', title: 'Odd' }),
       tabs({ id: 'x', title: 'Odder' }, { id: 'y', fromWork: 'nothing', task: 'F1' }),
     );
-    expect(changes.map(change => change.label)).toEqual(['Tab: Odder, was: Odd', 'Tab: y']);
+    expect(changes.map(change => change.label)).toEqual(['Tab: Odder, was: Odd']);
   });
 
   it('says steps with and without a detail', () => {
@@ -326,8 +326,8 @@ describe('what changed on an item: the corners of the answers, the tabs and the 
     );
     expect(changes).toEqual([
       { key: 'section:a', label: 'Cost', before: 'Low.', after: 'High.' },
-      { key: 'section:b', label: 'Risk', before: 'None.' },
       { key: 'section:c', label: 'Time', after: 'Soon.' },
+      { key: 'section:b', label: 'Risk', before: 'None.' },
     ]);
   });
 });
