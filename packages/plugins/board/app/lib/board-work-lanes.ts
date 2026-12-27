@@ -66,8 +66,8 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
   const unreadMore = new Set<string>();
   for (const [lane, count] of sources.counts ?? []) {
     if (sources.read !== undefined && !sources.read(lane)) {
-      // Never read: nothing of it is among the cards, so all of it is still to come.
-      unread.set(lane, count);
+      // Never read: what the daemon holds is still to come, less the tasks that arrived live into it (those are among the cards already).
+      unread.set(lane, Math.max(0, count - (readIn.get(lane) ?? 0)));
       continue;
     }
     // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).

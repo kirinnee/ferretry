@@ -201,6 +201,31 @@ describe('a Work board', () => {
     expect(laneOf(read, 'new')?.total).toBe(0);
   });
 
+  it('does not count a task twice that arrived live into a lane nothing read: 3 live cards and a count of 3 make 3', () => {
+    const live = ['F1', 'F2', 'F3'].map(id => laned(id, 'new', { laneId: 'new', lane: 'new' }));
+    const model = mergeBoardAt(
+      [
+        data(live, {
+          laneCounts: new Map([[PROJECT, new Map([['new', 3]])]]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'doing')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(model, 'new')?.total).toBe(3);
+    // And with more still to read behind them the number stays the daemon's: 3 live of 10.
+    const behind = mergeBoardAt(
+      [
+        data(live, {
+          laneCounts: new Map([[PROJECT, new Map([['new', 10]])]]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'doing')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(behind, 'new')?.total).toBe(10);
+  });
+
   it('applies the lane filter by Work lane id or name', () => {
     const task = laned('F1', 'doing', { laneId: 'doing', lane: 'doing' });
     expect(inLane('doing', task)).toBe(true);
