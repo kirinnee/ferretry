@@ -743,7 +743,10 @@ function Key({
           return takeKey(line, owner, tool, key, names => startTry(daemon, { id, ...names }));
         });
         const answer = await run.answer.catch(
-          (cause: unknown): KeyAnswer => ({ kind: 'failed', words: wordsOf(cause) }),
+          (cause: unknown): KeyAnswer => ({
+            kind: 'failed',
+            words: wordsOf(cause),
+          }),
         );
         if (live.current && (answer.kind === 'works' || answer.kind === 'unchecked')) keepTry(daemon, id);
         else void tidy({ id, run });
