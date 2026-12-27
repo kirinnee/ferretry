@@ -726,6 +726,11 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* The small sign stands in the middle of the FIRST line of the name (one line tall), not at the top of it. */
+  .fy-ask-part__box .fy-ask-part__sign {
+    align-items: center;
+    height: 23px;
+  }
   .fy-ask-part__prose,
   .fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
     display: block;
