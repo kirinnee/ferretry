@@ -38,6 +38,8 @@ interface World {
   readonly homeAnswers?: number;
   /** The download step breaks before it can even answer (it throws instead of saying no). */
   readonly downloadBreaks?: boolean;
+  /** Where the downloaded installer is said to be. */
+  readonly downloadPath?: string;
 }
 
 const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
@@ -88,7 +90,9 @@ function world(options: World) {
       download: async () => {
         if (options.downloadBreaks === true) throw new Error('the download step broke');
         calls.push('download');
-        return options.downloads === false ? undefined : { path: '/home/sam/.ferretry/nix/download/x', installer };
+        return options.downloads === false
+          ? undefined
+          : { path: options.downloadPath ?? '/home/sam/.ferretry/nix/download/x', installer };
       },
       cleanup: async () => {
         calls.push('cleanup');
@@ -653,12 +657,36 @@ describe('what a person is told when the press could not be finished', () => {
     ]);
   });
 
-  test('the Nix download step breaks before the press starts: Nix is left out with the installer sentence, tools never stay "waiting"', async () => {
-    const w = world({ downloadBreaks: true, root: () => ["echo '@@end'"] });
+  test('the Nix download cannot be fetched: Nix is left out with the "could not reach releases.nixos.org" sentence and the system manager still puts the tools in', async () => {
+    const w = world({
+      downloadBreaks: true,
+      root: programs => {
+        programs.add('tmux');
+        programs.add('git');
+        return ['@@begin', '@@start tmux', '@@ok tmux', '@@start git', '@@ok git', '@@end'];
+      },
+    });
+    const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
+    expect(job.nix).toEqual({ state: 'left-out', why: 'This computer could not reach releases.nixos.org.' });
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'here', undefined],
+      ['git', 'here', undefined],
+    ]);
+  });
+
+  test('the downloaded file has a path our text cannot hold: the press breaks, Nix is left out with the installer sentence, nothing stays "installing"', async () => {
+    const w = world({ downloadPath: '/home/sam/my files/x', root: () => ["echo '@@end'"] });
     const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
     expect(job.state).toBe('finished');
-    expect(job.nix).toBeDefined();
-    expect(wordsOf(job).every(([, state]) => state === 'failed')).toBe(true);
+    expect(w.runs).toEqual([]);
+    expect(job.nix).toEqual({
+      state: 'left-out',
+      why: 'The Nix installer stopped, so the system’s own packages are used.',
+    });
+    expect(wordsOf(job)).toEqual([
+      ['tmux', 'failed', 'Ferretry could not tell whether it is here.'],
+      ['git', 'failed', 'Ferretry could not tell whether it is here.'],
+    ]);
   });
 
   test('sudo said no and says nothing more: the tools say the system did not let the install start', async () => {
