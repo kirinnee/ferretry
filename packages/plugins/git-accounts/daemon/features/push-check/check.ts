@@ -69,10 +69,10 @@ export class GitSshCheck {
       this.deps.commonDirectory,
       await this.deps.home?.(),
     );
-    // The project's repositories changed since this ferret started: its folder is now above two accounts, and nobody guesses.
+    // The project's repositories changed since this ferret started: they now have two accounts, and nobody guesses.
     if (decided !== undefined && 'several' in decided)
       return {
-        refused: `Refused: this ferret stands above repositories that do not all use the same GitHub account (${repositoriesBelow(decided.below, accounts)}). Start the ferret in the repository's own folder.`,
+        refused: `Refused: this ferret works in no repository, and its project's do not all use the same GitHub account (${repositoriesBelow(decided.below, accounts)}). Start the ferret in the repository's own folder.`,
       };
     const found = decided !== undefined && 'account' in decided ? decided : undefined;
     const account = accounts.find(each => each.id === found?.account);

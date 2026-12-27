@@ -1,5 +1,5 @@
 /**
- * THE TABS OF A PROJECT'S PAGE (Projects design, "Project page"): Board, PRs, Ferrets, Files, Runs, More. The selected
+ * THE TABS OF A PROJECT'S PAGE (Projects design, "Project page"): Board, PRs, Ferrets, Files, CI, More. The selected
  * one is the address's `?tab=`, so Back, Forward and a reload keep it. A tab whose plugin is not offered on this daemon
  * (or whose provider is missing) is not drawn at all, and an address naming one falls to the first tab that is.
  */
@@ -13,7 +13,7 @@ export const TAB_LABEL: Readonly<Record<ProjectTab, string>> = {
   prs: 'PRs',
   ferrets: 'Ferrets',
   files: 'Files',
-  runs: 'Runs',
+  runs: 'CI',
   more: 'More',
 };
 
