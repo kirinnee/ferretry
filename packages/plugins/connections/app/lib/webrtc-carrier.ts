@@ -125,12 +125,22 @@ function holdMessages(channel: WebRtcDataChannelLike): unknown[] {
   return held;
 }
 
+/** What a channel in use tells the connection it is on, and how the connection ends it. */
+interface ChannelKeeper {
+  /** Something arrived on it. */
+  heard(): void;
+  /** `end` is called when the connection is dropped: a browser that closes one tells its own channels nothing. */
+  holds(end: () => void): void;
+  /** It is over. */
+  released(end: () => void): void;
+}
+
 /** Wraps one open data channel as the socket the session runs on; `held` is what arrived before it. */
 function channelSocket(
   channel: WebRtcDataChannelLike,
   timers: WebRtcTimers,
   held: unknown[],
-  hear: () => void,
+  carrier: ChannelKeeper,
 ): RelayCarrierSocket {
   let ended = false;
   let announced = false;
@@ -152,9 +162,17 @@ function channelSocket(
     close: () => {
       if (ended) return;
       ended = true;
+      carrier.released(gone);
       channel.close();
     },
   };
+  const gone = (): void => {
+    if (ended) return;
+    ended = true;
+    carrier.released(gone);
+    socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel closed');
+  };
+  carrier.holds(gone);
   const deliver = (data: unknown): void => {
     if (typeof data === 'string') socket.onText?.(data);
     else if (data instanceof ArrayBuffer) socket.onBinary?.(new Uint8Array(data));
@@ -162,20 +180,17 @@ function channelSocket(
       // Neither text nor bytes is no message this protocol defines; the channel is not one to keep
       // listening to.
       ended = true;
+      carrier.released(gone);
       channel.close();
       socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel delivered a message of an unknown type');
     }
   };
   channel.onmessage = event => {
-    hear();
+    carrier.heard();
     if (announced) deliver(event.data);
     else held.push(event.data);
   };
-  channel.onclose = () => {
-    if (ended) return;
-    ended = true;
-    socket.onClose?.(ABNORMAL_CLOSURE, 'the peer-to-peer channel closed');
-  };
+  channel.onclose = gone;
   // Announced only after the dial has resolved and the router has installed its handlers.
   timers.setTimeout(() => {
     announced = true;
@@ -231,19 +246,26 @@ export class WebRtcCarrier {
         channel.close();
         throw error;
       }
-      return channelSocket(channel, this.deps.timers, held, this.#hear);
+      return channelSocket(channel, this.deps.timers, held, this.#keeper);
     }
     const negotiated = await this.#negotiated(signal);
     if (this.#peer === negotiated.peer && !this.#claimed.has(negotiated.first)) {
       this.#claimed.add(negotiated.first);
-      return channelSocket(negotiated.first, this.deps.timers, negotiated.held, this.#hear);
+      return channelSocket(negotiated.first, this.deps.timers, negotiated.held, this.#keeper);
     }
     // Another dial took the channel the negotiation opened; this one opens its own on the same peer.
     return await this.dial(signal);
   }
 
-  readonly #hear = (): void => {
-    this.#heard += 1;
+  /** How each channel in use is ended when its connection is dropped. */
+  readonly #ends = new Set<() => void>();
+
+  readonly #keeper: ChannelKeeper = {
+    heard: () => {
+      this.#heard += 1;
+    },
+    holds: end => void this.#ends.add(end),
+    released: end => void this.#ends.delete(end),
   };
 
   /** The one negotiation, joined by every dial that arrives while it runs; a dial given up leaves it to the others. */
@@ -335,11 +357,18 @@ export class WebRtcCarrier {
     if (peer !== undefined) this.#drop(peer);
   }
 
+  /** Whether there is a connection now that a session needs no offer for. */
+  standing(): boolean {
+    return this.#peer?.connectionState === 'connected';
+  }
+
   readonly #claimed = new WeakSet<WebRtcDataChannelLike>();
 
   #drop(peer: WebRtcPeerLike): void {
-    if (this.#peer === peer) this.#peer = undefined;
+    const current = this.#peer === peer;
+    if (current) this.#peer = undefined;
     peer.close();
+    if (current) for (const end of [...this.#ends]) end();
   }
 
   async #negotiate(signal: AbortSignal): Promise<Negotiated> {
@@ -482,6 +511,11 @@ export class WebRtcDialer {
     }
     return await carrier.dial(attempt.signal);
   };
+
+  /** Whether this daemon's connection is up: a session over it costs no offer and no wait. */
+  standing(daemonId: string): boolean {
+    return this.#carriers.get(daemonId)?.standing() === true;
+  }
 
   /** The round trip of this daemon's peer-to-peer path, or `undefined` when it has none. */
   async rttMs(daemonId: string): Promise<number | undefined> {

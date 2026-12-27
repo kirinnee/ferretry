@@ -222,7 +222,8 @@ describe('the first race decides, and every later walk on the page uses that win
       expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST]);
       r.timers.fireExactly(HEAD_START_MS);
       expect(await actual).toBe(200);
-      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST, RELAY_HOST]);
+      // The last one is Auto's look at the tunnel beside the relay that carries.
+      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
       expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
       expect(r.network.records(DIRECT_HOST)).toEqual([]);
     } finally {
