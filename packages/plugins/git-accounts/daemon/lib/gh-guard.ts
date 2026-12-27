@@ -6,7 +6,7 @@
  * itself. Anything that starts `git` or reads or writes a local file is OUT: ferrets clone and push with `git` and the
  * account's SSH key, never through `gh`.
  *
- * So the argv is checked against a strict ALLOW-list of SUBCOMMAND + FLAGS, never a deny-list: a command, subcommand or
+ * So the argv is checked against a strict ALLOW-list of SUBCOMMAND (the one table, `contract/gh-acts.ts`) + FLAGS, never a deny-list: a command, subcommand or
  * flag nobody listed (`auth`, `extension`, `repo clone`, `pr checkout`, anything a later `gh` adds) is refused because it
  * is not named, not because someone remembered it. Formatting flags must never reach the token child: service.run
  * extracts jq for a separately bound child with an empty environment; templates have no safe stdin formatter here.
@@ -20,25 +20,11 @@
  * (`pr merge --delete-branch` may run `git` in an empty scratch folder with an empty HOME).
  */
 import { ApiError } from '@ferretry/kernel/contract';
-import { GIT_ACCOUNT_CODES } from '../../contract/index.ts';
+import { closedRow, GH_ROWS, ghRows, GIT_ACCOUNT_CODES, MAX_GH_ARG_LENGTH, MAX_GH_ARGS } from '../../contract/index.ts';
 import { mergeMutation, mergeShaped, SYNC_MERGE } from './merge-shape.ts';
 
-/** Subcommands per command. `api` has none (its own grammar below); `search` takes any one of its kinds. */
-const GH_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  [
-    'pr',
-    new Set(['list', 'view', 'diff', 'checks', 'comment', 'review', 'create', 'edit', 'close', 'reopen', 'merge']),
-  ],
-  ['issue', new Set(['list', 'view', 'create', 'comment', 'edit', 'close', 'reopen'])],
-  ['run', new Set(['list', 'view', 'watch', 'cancel', 'rerun'])],
-  ['workflow', new Set(['list', 'view'])],
-  ['repo', new Set(['view'])],
-  ['release', new Set(['list', 'view'])],
-]);
-const SEARCH_KINDS: ReadonlySet<string> = new Set(['repos', 'issues', 'prs', 'code', 'commits']);
-
-const MAX_ARGS = 64;
-const MAX_ARG_BYTES = 16 * 1024;
+/** One argument of a Linux program holds 128 KiB; a longer one would fail with a sentence nobody understands. */
+const MAX_ARG_BYTES = 128 * 1024 - 1;
 /** Flags that read a local file or directory into a request, or aim the token at another host: refused everywhere. */
 const REFUSED_FLAGS: ReadonlySet<string> = new Set([
   '--hostname',
@@ -190,10 +176,9 @@ function checkApi(args: readonly string[]): void {
 }
 
 function checkCommand(command: string, args: readonly string[]): void {
-  const sub = args[1];
-  const allowed = command === 'search' ? SEARCH_KINDS : GH_SUBCOMMANDS.get(command);
-  if (sub === undefined || allowed === undefined || !allowed.has(sub))
-    refuse(`"${command} ${(sub ?? '').slice(0, 40)}" is not run as an account`);
+  const rows = ghRows(args) ?? refuse(`"${command.slice(0, 40)} ${(args[1] ?? '').slice(0, 40)}" is not run as an account`);
+  const closed = closedRow(rows);
+  if (closed !== undefined) refuse(`"${GH_ROWS[closed].name}" is not open`);
   let repoNext = false;
   for (let at = 2; at < args.length; at += 1) {
     const arg = args[at] as string;
@@ -213,17 +198,16 @@ function checkCommand(command: string, args: readonly string[]): void {
 
 /** Throws a 403 unless every part of `args` is something a run as an account may do. */
 export function checkGhArgs(args: readonly string[]): void {
-  if (args.length === 0 || args.length > MAX_ARGS) refuse('wrong number of arguments');
+  if (args.length === 0 || args.length > MAX_GH_ARGS) refuse('wrong number of arguments');
   for (const arg of args)
-    if (arg.length > MAX_ARG_BYTES || arg.includes('\0')) refuse('an argument is too long or has a NUL');
+    if (arg.length > MAX_GH_ARG_LENGTH || new TextEncoder().encode(arg).length > MAX_ARG_BYTES || arg.includes('\0'))
+      refuse('an argument is too long or has a NUL');
   for (const arg of args) if (REFUSED_HOSTS.test(arg)) refuse('a host the token is not sent to');
   const command = args[0] as string;
   if (command === 'api') {
     checkApi(args);
     return;
   }
-  if (command !== 'search' && !GH_SUBCOMMANDS.has(command))
-    refuse(`"${command.slice(0, 40)}" is not a command Ferretry runs as an account`);
   checkCommand(command, args);
 }
 

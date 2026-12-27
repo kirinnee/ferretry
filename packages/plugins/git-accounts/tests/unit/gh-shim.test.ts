@@ -131,17 +131,19 @@ describe('fy gh -- <args>', () => {
     expect(run.err).toEqual(['warn\n']);
   });
 
-  test('sends bytes of nothing: no file named in the argv and no stdin is read; the daemon refuses those forms', async () => {
-    const run = cli({ refused: 'gh is not run that way: --body-file is not allowed' });
+  test('a body from a file outside the ferret’s own folders is neither read nor sent', async () => {
+    const run = cli({ exitCode: 0, stdout: '', stderr: '' });
     const code = await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', '/home/me/.ssh/id_ed25519']));
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(run.read()).toBe(false);
-    expect(run.calls[0]?.body).toEqual({
-      argv: ['pr', 'comment', '1', '--body-file', '/home/me/.ssh/id_ed25519'],
-      cwd: '/work/app',
-    });
-    expect(run.err).toEqual(['gh is not run that way: --body-file is not allowed\n']);
-    expect(run.out).toEqual([]);
+    expect(run.calls).toEqual([]);
+    expect(run.err.join('')).toContain('no file of this repository');
+  });
+
+  test('one of its own is sent as the text it holds', async () => {
+    const run = cli({ exitCode: 0, stdout: '', stderr: '' }, { texts: { '/work/app/notes.md': 'Apples\n' } });
+    expect(await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', 'notes.md']))).toBe(0);
+    expect(run.calls[0]?.body).toMatchObject({ argv: ['pr', 'comment', '1', '--body', 'Apples\n'] });
   });
 
   test('a refusal is a sentence on stderr and exit 1; a run ended by a signal exits 124', async () => {
