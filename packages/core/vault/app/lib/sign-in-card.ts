@@ -31,6 +31,8 @@ const LONG_PART = 24;
 const BASE = 36;
 const T_MIN = 1;
 const T_MAX = 26;
+/** The last code point Unicode has. */
+const LAST_LETTER = 0x10ffff;
 
 function adapt(delta: number, points: number, first: boolean): number {
   let value = first ? Math.floor(delta / 700) : delta >> 1;
@@ -70,11 +72,8 @@ function unpunycode(input: string): string | undefined {
     bias = adapt(i - before, length, before === 0);
     n += Math.floor(i / length);
     i %= length;
-    try {
-      String.fromCodePoint(n);
-    } catch {
-      return undefined;
-    }
+    // Past the last letter there is: `String.fromCodePoint` would throw while the card is drawn.
+    if (n > LAST_LETTER) return undefined;
     out.splice(i, 0, n);
     i += 1;
   }

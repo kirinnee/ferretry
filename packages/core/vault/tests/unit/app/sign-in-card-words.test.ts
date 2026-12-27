@@ -31,6 +31,12 @@ describe('the address, as the card draws it', () => {
     expect(addressView('https://xn--zz--.example.com').text).toContain('xn--zz--.example.com');
   });
 
+  it('should read a name of near and far letters back as it was written', () => {
+    // The browser writes the `xn--` form; the card must read it back to the very same letters.
+    for (const name of ['büro日本', 'ü😀', '例え-テスト'])
+      expect(addressView(new URL(`https://${name}.example.com`).origin).text).toBe(`${name}.example.com`);
+  });
+
   it('should not call http secure, and never throw on text that is no address', () => {
     expect(addressView('http://localhost:3000').secure).toBe(false);
     expect(addressView('https://login.example.com').longPart).toBe(false);

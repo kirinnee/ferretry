@@ -6,7 +6,7 @@ const FERRETS_ROUTE = 'GET /v1/ferrets';
 const FerretsSchema = z.array(z.looseObject({ id: z.string().min(1), name: z.string().optional() }));
 
 /** A callsign as the app shows a name: `tal` is `Tal`, `ms-98` is `Ms-98`. */
-export const nameWords = (raw: string): string =>
+const nameWords = (raw: string): string =>
   raw
     .trim()
     .split('-')

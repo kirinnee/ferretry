@@ -40,7 +40,7 @@ export type BoxTarget =
  * One look at some boxes of a page through Browsers' own page input target: which document it was (the page's lifetime and the
  * navigation) and which ELEMENTS the boxes are. Two names for one box (a path, "#u", a ref) give the same element.
  */
-export interface BoxLook {
+interface BoxLook {
   readonly lifetime: string | undefined;
   readonly navigationId: string;
   readonly boxes: readonly { readonly frameId: string; readonly backendNodeId: number }[];
@@ -50,7 +50,7 @@ export interface BoxLook {
  * WHY a call opened no run: one fixed word per case, written to the daemon's log. Never an address, a value or a word of the page.
  * The Vault's own refusal is `vault: <its fixed sentence>`.
  */
-export type NoRunWord =
+type NoRunWord =
   | 'no-vault'
   | 'secure-ferret'
   | 'no-profile'
@@ -182,8 +182,8 @@ class HeldTabs {
 }
 
 /** How often a page that is still drawing itself is looked at again, and how long a window is given (door 2) before it is "no step". */
-export const LOOK_EVERY_MS = 700;
-export const FRESH_LOOK_MS = 15_000;
+const LOOK_EVERY_MS = 700;
+const FRESH_LOOK_MS = 15_000;
 
 /** What the ferret is told when its call opened a run. */
 export const OFFER_WORDS =
