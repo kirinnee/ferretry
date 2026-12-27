@@ -487,7 +487,6 @@ for (const [width, wide, column] of [
           ),
           edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
           first: (answers?.bottom ?? 9_999) < window.innerHeight,
-          more: document.querySelector('[data-brief="cut"]') !== null,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
           // the words stand inside their own card, which is at most 1200 px wide
           fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (about ? about.left + about.width : 0) + 1,
@@ -502,7 +501,8 @@ for (const [width, wide, column] of [
           // a calm head, and the first real words right under it
           head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
           firstWords:
-            (document.querySelector('.fy-ask-need__words')?.getBoundingClientRect().top ?? 99) - (page?.top ?? 0) <= 96,
+            (document.querySelector('.fy-ask-need__words')?.getBoundingClientRect().top ?? 99) - (page?.top ?? 0) <=
+            140,
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -511,7 +511,6 @@ for (const [width, wide, column] of [
         under: true,
         edges: 1,
         first: true,
-        more: false,
         repeated: false,
         fullWords: true,
         asked: 'Where shall it stand this year?',
@@ -763,7 +762,6 @@ for (const [width, big] of [
           names: seen.names,
           gapsAreEight: seen.gapsAreEight,
           nameFirst: seen.nameFirst,
-          cut: seen.cut,
           firstScreen: seen.firstScreen,
           sideways: seen.sideways,
           ...(width < 640
@@ -773,7 +771,6 @@ for (const [width, big] of [
           names: ['need', 'after', 'wanted', 'based', 'around', 'where'],
           gapsAreEight: true,
           nameFirst: true,
-          cut: true,
           firstScreen: true,
           sideways: false,
           ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 266 }),

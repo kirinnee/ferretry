@@ -619,6 +619,13 @@
 [data-ask-why] {
   gap: 12px;
 }
+/* Between two cards: 12 px on a phone, 10 px from 640 px of the page (natalie's drawing). */
+@container ask-page (min-width: 640px) {
+  .fy-ask-parts,
+  [data-ask-why] {
+    gap: 10px;
+  }
+}
 [data-ask-why] {
   display: flex;
   flex-direction: column;
