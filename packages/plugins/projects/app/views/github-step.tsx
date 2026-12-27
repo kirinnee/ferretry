@@ -5,7 +5,6 @@
  * flow draws the title, the footer ("Skip for now" is its Later button) and the loading cover; this page draws only the body.
  *
  * - It shows the accounts already connected (logins only: a token never reaches a browser) as the same rows New project picks from, and the card to add another.
- * - At most two grey lines: the one above, and the card's own.
  * - A machine that wants the passkey before it LISTS the accounts never walls the page: the card to connect is always
  *   there, and the list is one quiet "confirm" button below it.
  * - Several accounts can be connected one after the other. No account is linked to a project here: there is none yet, and the first
@@ -92,6 +91,10 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
             onChange={() => undefined}
           />
         </div>
+      ) : accounts.accounts !== null ? (
+        <p className="m-0 text-meta text-faint" data-github-empty="">
+          No GitHub account is connected on this machine yet.
+        </p>
       ) : null}
       <div className={rows.length > 0 ? 'mt-3' : undefined} data-github-connect="">
         <ConnectCard provided={connectAccount} connected={rows.length || justConnected} onConnected={connected} />

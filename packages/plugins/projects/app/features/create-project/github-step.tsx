@@ -1,5 +1,6 @@
 /** STEP 4: GITHUB. Which connected account this project uses, picked by hand; the work is the section's, this is its frame and its one primary. */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
 import { TriangleAlert } from 'lucide-react';
 import type { ProjectRegistration, ProjectRepo, ProjectsConnectAccount } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -43,32 +44,32 @@ export function GithubStep({
     ...(keyFollow === undefined ? {} : { keyFollow }),
   });
   // Nothing found to link (no GitHub repos, no account yet, or the read of them failed) leaves Next lit: it waits only on accounts that are
-  // here and not yet linked.
+  // here and not yet linked. While they are still being read the page says nothing about what is missing.
   const readFailed = accounts.accounts === null && (accounts.error !== null || accounts.stepUp);
   const nothingFound = (accounts.accounts !== null && accounts.accounts.length === 0) || readFailed;
-  // ONE press: Next itself links the picked account, then goes on; a refusal keeps the page and says why. Skip for now adds none.
+  const reading = accounts.accounts === null && !readFailed;
+  // A pick not yet pressed holds Next: it would be dropped silently. With no repo there is nothing that needs an account, so an untouched page just goes on.
   const unpressed = setup.chosen !== undefined && setup.changed && setup.link.phase !== 'done';
-  const finished = setup.nothingToDo || nothingFound || setup.chosen !== undefined || setup.link.phase === 'done';
+  const finished = (setup.nothingToDo && !unpressed) || nothingFound || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
   const listed = accounts.accounts !== null && accounts.accounts.length > 0;
-  const press = (): void => {
-    if (unpressed) void setup.use().then(saved => (saved ? onNext() : undefined));
-    else onNext();
-  };
+  const done = setup.link.phase === 'done';
+  // What is left to do, said under the button it speaks of (as on the MCP page): never over Next, never as a box.
+  const todo =
+    done || reading || readFailed
+      ? null
+      : !listed
+        ? 'Connect an account, or skip for now.'
+        : setup.chosen === undefined
+          ? 'Pick an account, or skip for now.'
+          : 'Press Use this account, or skip for now.';
   return (
     <StepPageFrame
       title="Which GitHub account?"
       line={nextLine('github', 'folder')}
       progress={progress}
-      next={{
-        label: busy ? 'Linking account…' : 'Next',
-        disabled: !finished,
-        busy,
-        // With no account the one strong button is Connect: Next is an ordinary button then.
-        ...(listed ? {} : { plain: true }),
-        onClick: press,
-      }}
-      quiet={{ label: 'Skip for now', disabled: busy, onClick: onNext }}
+      next={{ label: 'Next', disabled: !finished, onClick: onNext }}
+      {...(done ? {} : { quiet: { label: 'Skip for now', disabled: busy, onClick: onNext } })}
       {...(setup.link.phase === 'failed'
         ? {
             note: (
@@ -82,6 +83,26 @@ export function GithubStep({
     >
       <div data-create-step="github">
         <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} keyNotice="create" />
+        {done || !listed ? null : (
+          <div className="mt-md">
+            <Button
+              type="button"
+              variant="primary"
+              busy={busy}
+              busyLabel="Linking account…"
+              disabled={!setup.canUse}
+              onClick={setup.use}
+              data-github-use=""
+            >
+              Use this account
+            </Button>
+          </div>
+        )}
+        {todo === null ? null : (
+          <p className="m-0 mt-md text-meta leading-base text-muted" data-github-missing="">
+            {todo}
+          </p>
+        )}
       </div>
     </StepPageFrame>
   );

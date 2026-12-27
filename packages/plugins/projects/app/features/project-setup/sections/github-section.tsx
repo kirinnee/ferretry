@@ -24,6 +24,7 @@ import {
   hasGithubRepos,
   isChange,
   keyNoticeLine,
+  NO_ACCOUNT_LINE,
   NO_GITHUB_LINE,
   pushLine,
   savedAccount,
@@ -90,21 +91,16 @@ export function useGithubSetup({
     setLink(current => (current.phase === 'busy' ? current : { phase: 'idle' }));
   }, []);
 
-  /** The one write. Resolves true when the daemon saved the link (a caller that goes on afterwards waits for it), false when it refused or there was nothing to do. */
-  const use = useCallback((): Promise<boolean> => {
-    if (link.phase === 'busy' || chosen === undefined) return Promise.resolve(false);
+  const use = useCallback((): void => {
+    if (link.phase === 'busy' || chosen === undefined) return;
     setLink({ phase: 'busy' });
     const ids = accountsAfter(chosen.id, repos);
-    return setProjectAccounts(client, project.id, ids).then(
+    void setProjectAccounts(client, project.id, ids).then(
       saved => {
         setLink({ phase: 'done', accountId: saved.accounts?.[0] ?? ids[0] ?? chosen.id, accountIds: ids });
         onLinked?.(ids);
-        return true;
       },
-      (cause: unknown) => {
-        setLink({ phase: 'failed', message: reasonOf(cause) });
-        return false;
-      },
+      (cause: unknown) => setLink({ phase: 'failed', message: reasonOf(cause) }),
     );
   }, [chosen, client, link.phase, onLinked, project.id, repos]);
 
@@ -202,7 +198,6 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
   );
   // Always offered, even when the list cannot be read (the passkey is wanted first, or the read failed): connecting is its own act.
   const unreadable = list === null && (accounts.stepUp || accounts.error !== null);
-  const noticeShown = keyNotice !== undefined && chosen !== undefined && setup.changed && link.phase !== 'done';
   const connected = (accountId: string): void => {
     accounts.reload();
     setup.choose(accountId);
@@ -211,7 +206,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
 
   return (
     <div className="grid min-w-0 gap-md" data-github={list === null ? 'reading' : list.length === 0 ? 'empty' : 'pick'}>
-      {setup.nothingToDo && list !== null && list.length > 0 && (
+      {setup.nothingToDo && (
         <p className="m-0 text-ui text-muted" data-github-no-repos="">
           {NO_GITHUB_LINE}
         </p>
@@ -242,6 +237,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
       )}
       {list !== null && list.length === 0 && (
         <div className="grid gap-xs" data-github-connect="">
+          <p className="m-0 text-ui text-muted">{NO_ACCOUNT_LINE}</p>
           {connectCard(connected)}
         </div>
       )}
@@ -266,7 +262,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           )}
         </div>
       )}
-      {noticeShown && chosen !== undefined && (
+      {keyNotice !== undefined && chosen !== undefined && setup.changed && link.phase !== 'done' && (
         <p className="m-0 text-meta text-muted" data-github-key-notice="">
           {keyNoticeLine(chosen.login, keyNotice === 'create')}
         </p>
@@ -304,7 +300,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
         <p className="m-0 text-meta text-faint" data-github-check-line="">
           {CHECK_LINE}
         </p>
-      ) : noticeShown ? null : (
+      ) : (
         <p className="m-0 text-meta text-faint" data-github-skip-line="">
           {SKIP_LINE}
         </p>

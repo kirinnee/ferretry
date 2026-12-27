@@ -53,3 +53,4 @@ export const NO_GITHUB_LINE = 'No GitHub repos here yet. The account you pick is
 /** Said BEFORE the press: linking an account makes a key at GitHub, with or without a repo here; skipping makes none. */
 export const keyNoticeLine = (login: string, skip: boolean): string =>
   `This adds a key to @${login} at GitHub, used only by this project's ferrets.${skip ? ' Skipping adds none.' : ''}`;
+export const NO_ACCOUNT_LINE = 'No GitHub account is connected yet. Connect one to pick it.';

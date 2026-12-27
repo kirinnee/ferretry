@@ -114,7 +114,10 @@ describe('create a project', () => {
       expect(await tab.locator('[data-choice]').count()).toBe(2);
       await tab.locator('[data-choice="github-202"]').click();
       await pageSettled(tab);
-      // ONE press: Next links the picked account and goes on.
+      await tab.getByRole('button', { name: 'Use this account' }).click();
+      await tab.waitForSelector('[data-github-linked]');
+      expect(await tab.innerText('[data-github-saved]')).toContain('Ferrets here push as @sam-at-work.');
+      await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="defaults"]');
       await tab.waitForSelector('[data-defaults-adopt]');
