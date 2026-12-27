@@ -386,6 +386,16 @@ for (const width of [390, 1280]) {
         expect(awake.ratio, `the awake words read at 4.5:1 (${awake.ratio.toFixed(2)})`).toBeGreaterThanOrEqual(4.5);
         await page.evaluate(() => document.querySelector('[data-answer="deny"]')?.scrollIntoView({ block: 'end' }));
         await run.shot(page, `typed-yes-awake-${look}-${mode}-${width}`);
+        // The field's edge must not hang on which style file comes later: put every stylesheet in the opposite order and look again.
+        await page.evaluate(() => {
+          const sheets = [...document.querySelectorAll('style, link[rel="stylesheet"]')];
+          for (const sheet of sheets.reverse()) sheet.parentElement?.appendChild(sheet);
+        });
+        await settled(page);
+        const reversed = await look1();
+        expect(reversed.edge[1], 'the word field keeps its amber edge with the style files in the other order').toBe(
+          awake.edge[1],
+        );
         expect(run.errors).toEqual([]);
       }),
     );
