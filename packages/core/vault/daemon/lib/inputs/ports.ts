@@ -222,6 +222,9 @@ export interface TypeOptions {
 export const PASTE_TITLE = 'Wants to paste a secure copy';
 
 /** The card the owner answers. The daemon words the title and ask; the agent's prompt rides as `prompt` only. */
+/** What follows the ferret in the title of a sign-in's card: the adapter says a sign-in in these words and no others. */
+export const SIGN_IN_TITLE_TAIL = ' signs in';
+
 export interface InputCard {
   readonly requestId: string;
   readonly title: string;
@@ -241,6 +244,8 @@ export type InputCardResult =
 /** The agenda, as the input service needs it: raise a `kind: 'input'` card, close it when the request ends. */
 export interface InputAgendaPort {
   raise(sessionId: string, card: InputCard): Promise<InputCardResult>;
+  /** The ferret's own name for a title ("Willow signs in"); nothing when the machine has none to give. */
+  nameOf?(sessionId: string): Promise<string | undefined>;
   /** Resolve the card as the daemon's own act; never throws for a card that is already gone. */
   close(sessionId: string, id: AgendaId, note: string): Promise<void>;
   /** The agent's prompt stored on the open card, so a restart can rebuild its request; nothing when there is no such card. */

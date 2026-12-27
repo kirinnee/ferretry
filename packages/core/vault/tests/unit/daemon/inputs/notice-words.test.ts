@@ -65,6 +65,44 @@ describe('the cards InputRequestService makes are understandable when raised thr
     for (const card of w.cards) expect((await adapter().raise('f1', card as never)).ok).toBe(true);
   });
 
+  /** A sign-in raised through the real adapter, the ferret's name as the machine gives it, and the item Asks keeps. */
+  const raisedSignIn = async (name: string | undefined) => {
+    const w = signInWorld(name === undefined ? {} : { ferretName: name });
+    await openSignIn(w);
+    const api = withOneOff(new StubAsksV2Store().view('vault'));
+    const asks = new InputAsksAdapter(api, { promptOf: async () => undefined });
+    const [card] = w.cards;
+    const raised = await asks.raise('f1', card as never);
+    if (!raised.ok) throw new Error(raised.message);
+    return { card, item: await api.show(raised.id as never) };
+  };
+
+  it('should title a sign-in with the ferret’s name, the longest name cut at a word, and an unnamed ferret as "A ferret"', async () => {
+    const longest = `${'willowbrook-longname '.repeat(20)}willow`;
+    for (const [name, title] of [
+      [longest, 'Willowbrook-longname signs in'],
+      ['willow', 'Willow signs in'],
+      [undefined, 'A ferret signs in'],
+      ['interactive', 'A ferret signs in'],
+    ] as const) {
+      const { card, item } = await raisedSignIn(name);
+
+      expect(card?.title).toBe(title);
+      expect(item?.title).toBe(title);
+      expect(item?.title.length).toBeLessThanOrEqual(50);
+    }
+  });
+
+  it('should keep an address, an id and any sentence that sends the owner elsewhere out of a sign-in’s item', async () => {
+    const { item } = await raisedSignIn('willow');
+
+    expect(item?.why).toBe('Sign-in');
+    expect(item?.howToResolve).toBeUndefined();
+    expect(JSON.stringify([item?.title, item?.why, item?.howToResolve])).not.toMatch(
+      /https?:|open|input form|terminal/iu,
+    );
+  });
+
   it('should say a hand-over of a long page name within the rules', async () => {
     const line = `Ferretry stopped asking for codes for ${'a-very-long-site-name.'.repeat(12)}example.com after 3 rejected codes in 10 minutes. Take the page to finish signing in.`;
     await adapter().handOver('f1', 'request1:stopped', line);

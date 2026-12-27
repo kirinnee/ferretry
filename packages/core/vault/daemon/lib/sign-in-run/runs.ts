@@ -1,4 +1,5 @@
 import type { FerretId } from '@ferretry/kernel/contract';
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   INPUT_MAX_EXPIRY_SECONDS,
@@ -16,6 +17,7 @@ import { someoneElse } from '../inputs/saved-logins.ts';
 import { scriptedSince } from '../inputs/borrowed-grants.ts';
 import { InputRequestError } from '../inputs/errors.ts';
 import type { SetHost } from '../inputs/secret-set.ts';
+import { SIGN_IN_TITLE_TAIL } from '../inputs/ports.ts';
 import type { Held } from '../inputs/service.ts';
 import {
   INPUT_ERROR_CODES,
@@ -39,7 +41,6 @@ import { boxIdsOf, fitOf, RUN_SENTENCES, VaultSignInRun, type RunSettle } from '
  * (the pattern of `secret-set.ts`). The request, its journal and its finish are still the service's own ({@link SetHost}).
  */
 
-const TITLE = 'Sign in';
 const ASK = 'Type what the sign-in asks for; each value goes straight into the page and the ferret is not shown it.';
 const PROMPT = 'A sign-in on a ferret page';
 /** The longest the page is waited for when its typed boxes are emptied. */
@@ -182,7 +183,14 @@ export class SignInRuns {
     const expiresAt = new Date(now + Math.min(REQUEST_SECONDS, INPUT_MAX_EXPIRY_SECONDS) * 1000).toISOString();
     host.raising.set(requestId, { sessionId, subject: 'other' });
     const card = await deps.agenda
-      .raise(sessionId, { requestId, title: TITLE, ask: ASK, prompt: PROMPT, blocking: true, expiresAt })
+      .raise(sessionId, {
+        requestId,
+        title: `${ferretInTitle(await deps.agenda.nameOf?.(sessionId))}${SIGN_IN_TITLE_TAIL}`,
+        ask: ASK,
+        prompt: PROMPT,
+        blocking: true,
+        expiresAt,
+      })
       .finally(() => host.raising.delete(requestId));
     if (!card.ok) throw new InputRequestError('unavailable', card.message);
     const holder = new SignInHolder(
