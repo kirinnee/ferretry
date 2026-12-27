@@ -306,8 +306,12 @@ describe('a file above 20 MiB goes in pieces', () => {
     });
     const live = liveFeed();
     const waiting = Promise.withResolvers<void>();
+    let afterTheBreak = true;
     const upload = uploadInPieces({ ...client, feed: live.feed }, scope, file, {
+      // Only the wait after the break never ends; the later ones ask whether the file is checked.
       wait: async () => {
+        if (!afterTheBreak) return;
+        afterTheBreak = false;
         waiting.resolve();
         await new Promise<never>(() => {});
       },
