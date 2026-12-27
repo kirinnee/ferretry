@@ -93,7 +93,7 @@ import {
   type ProviderQuotaReading,
 } from '../../../contract/index.ts';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
-import { standsAtPresetAddress } from '../../../contract/opencode-provider.ts';
+import { opencodeKeyAnswer } from '../../../contract/opencode-provider.ts';
 import { credentialEnvironmentView } from '../provider-probe/environment-view.ts';
 import type { ProviderProbeSubject } from '../provider-probe/service.ts';
 import { disabledUntilMs } from '../shared/disabled.ts';
@@ -1083,8 +1083,8 @@ export class FleetCredentialsService {
         : {
             // A login that stands at another address than its preset's gets no half by itself, so OpenCode is not offered for it.
             opencodeHalf:
-              entry.credential.opencode !== undefined ||
-              (preset.opencode !== undefined && standsAtPresetAddress(entry.credential)),
+              (entry.credential.opencode !== undefined || preset.opencode !== undefined) &&
+              opencodeKeyAnswer(entry.credential).kind !== 'other-address',
           }),
     });
     return LoginViewSchema.parse({
