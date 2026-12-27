@@ -1558,7 +1558,7 @@ describe('the ways out of the installing page', () => {
         return {
           running: false,
           items:
-            held !== null
+            tries === 0 || held !== null
               ? []
               : [
                   step('codex', 'failed', { sentence: codexSentence }),
