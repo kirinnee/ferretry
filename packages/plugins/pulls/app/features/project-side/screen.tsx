@@ -7,12 +7,13 @@
 import { useRouter, useScreenHref, useViewPlace } from '@ferretry/app';
 import { useBackDismiss } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type KeyboardEvent, useCallback } from 'react';
+import { type KeyboardEvent, useCallback, useState } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { useFerretPull } from '../ferret-pr/use-ferret-pull.ts';
 import { ProjectPulls } from '../list/project-section.tsx';
 import { PullPageView } from '../pr-page/pr-page.tsx';
+import { usePanelShown } from './panel-shown.ts';
 import { addressOfLink, setOpenPull, useOpenPull } from './open-pr.ts';
 
 export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
@@ -31,7 +32,10 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
 
     // Back closes a PR a press opened in this visit (one step, taken away again when the panel goes); one restored after a reload
     // adds none. Escape is heard only where the focus stands in the panel, and is marked used so nothing else takes it too.
-    useBackDismiss(open !== undefined && byPress, close);
+    // Only while this panel is the one on show: behind another phone tab its step would close a PR nobody sees.
+    const [frame, setFrame] = useState<HTMLElement | null>(null);
+    const shown = usePanelShown(frame);
+    useBackDismiss(open !== undefined && byPress && shown, close);
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
       if (event.key !== 'Escape' || event.defaultPrevented || open === undefined) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
@@ -54,7 +58,7 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
       });
       return (
         // biome-ignore lint/a11y/noStaticElementInteractions: Escape bubbles up from the panel's own controls; this wrapper adds no control
-        <div className="h-full min-h-0 min-w-0" onKeyDown={onKeyDown}>
+        <div className="h-full min-h-0 min-w-0" onKeyDown={onKeyDown} ref={setFrame}>
           <PullPageView
             address={open}
             client={client}

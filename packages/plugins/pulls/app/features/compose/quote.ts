@@ -50,8 +50,12 @@ export function quoteOf(selected: string, range?: DiffRange, from?: string): str
   const where = [from === undefined ? '' : pathText(from), range === undefined ? '' : whereText(range)].filter(
     part => part !== '',
   );
-  const head = where.length === 0 ? [] : [`> \`${where.join(' · ')}\``, '>'];
-  return [...head, ...lines, ...(cut ? ['>', '> …(quote shortened)'] : [])].join('\n');
+  const place = `> \`${where.join(' · ')}\``;
+  // A PR's own words (`from`) put where they are from UNDER the quoted lines, so it stays beside the person's words in a small box;
+  // a quote that names only diff lines keeps the line above it, as before.
+  const head = where.length === 0 || from !== undefined ? [] : [place, '>'];
+  const foot = where.length === 0 || from === undefined ? [] : ['>', place];
+  return [...head, ...lines, ...(cut ? ['>', '> …(quote shortened)'] : []), ...foot].join('\n');
 }
 
 /** A quote added to a draft: after what is there, with a blank line between, and the cursor's line left empty. */

@@ -28,17 +28,19 @@ describe('the address of a PR kept for a ferret', () => {
 });
 
 describe('a quote with where it is from', () => {
-  it('heads the quote with the PR and the diff lines, and adds it after the draft', () => {
+  it('puts where it is from UNDER the quoted lines, and adds it after the draft', () => {
     const quote = quoteOf('x = 1', { path: 'src/a.ts', side: 'left', startLine: 3, line: 4 }, 'octo/demo#9');
-    expect(quote.split('\n').slice(0, 3)).toEqual(['> `octo/demo#9 · src/a.ts:3-4 (old side)`', '>', '> x = 1']);
-    expect(withQuote('my words', quote).startsWith('my words\n\n> `octo/demo#9')).toBe(true);
+    expect(quote.split('\n')).toEqual(['> x = 1', '>', '> `octo/demo#9 · src/a.ts:3-4 (old side)`']);
+    expect(withQuote('my words', quote).startsWith('my words\n\n> x = 1')).toBe(true);
+    expect(withQuote('', quote).endsWith('`\n\n')).toBe(true);
   });
 
   it('cleans invisible controls and cuts a 300-line quote at the limit, saying so', () => {
     const long = Array.from({ length: 300 }, (_, index) => `line ${String(index)} ${'x'.repeat(30)}`).join('\n');
     const quote = quoteOf(`a\u202Eb\u200Bc\n${long}`, undefined, 'octo/demo#9');
     expect(quote).not.toMatch(/[\u202E\u200B]/u);
-    expect(quote.endsWith('> …(quote shortened)')).toBe(true);
+    expect(quote.endsWith('> `octo/demo#9`')).toBe(true);
+    expect(quote).toContain('> …(quote shortened)\n>\n> `octo/demo#9`');
   });
 });
 
