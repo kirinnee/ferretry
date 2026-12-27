@@ -168,10 +168,12 @@ describe('the answers’ stylesheet', () => {
     expect(css).toContain('.kt-btn.fy-dock-answer::before,\n.kt-btn.fy-dock-answer::after {\n  content: none;');
     expect(rule('.fy-dock-answer__badge')).toContain('background: var(--surface);');
     // Plain in Paint too: a heavier selector than Paint's filled-button rule; disabled stays grey; the focus ring's band is left alone.
-    expect(css).toContain(
-      ".fy-dock-answers .kt-btn.fy-dock-answer[data-answer]:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {\n  background-image: none;\n  border-radius: 12px;",
+    // The formatter wraps long selectors: compare with the white space folded.
+    const flat = css.replace(/\s+/gu, ' ').replace(/\( /gu, '(').replace(/ \)/gu, ')');
+    expect(flat).toContain(
+      ".fy-dock-answers .kt-btn.fy-dock-answer[data-answer]:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) { background-image: none; border-radius: 12px;",
     );
-    expect(css).toContain(':not(:focus-visible):not(:active) {\n  box-shadow: none;');
+    expect(flat).toContain(':not(:focus-visible):not(:active) { box-shadow: none;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('min-height: 44px;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('white-space: normal;');
     // No answer is held to one line or cut: the old 36 px, one-line, 20rem-wide button is gone.
