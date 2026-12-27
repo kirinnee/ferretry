@@ -33,7 +33,7 @@ set -euo pipefail
 # Ferretry was stopped. The copy is made, and the ferrets are ended, as `nix-update.sh` does it; that file is run from a fixed commit,
 # so nothing is shared.
 
-NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh"
+NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/84b102e956ca7ebbfbec77c04a76c667efde254e/scripts/release/nix-update.sh"
 
 how_back="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"
 
