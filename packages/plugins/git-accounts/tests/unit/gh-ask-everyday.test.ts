@@ -1,0 +1,353 @@
+import { describe, expect, test } from 'bun:test';
+import { answerTone } from '@ferretry/core-asks/contract/v2';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { ALLOW, MAIN, NEXT, world } from '../support/gh-ask-world.ts';
+
+/** The everyday commands of a person who set their rows to Ask me: asked with what decides, and a yes sends exactly that, once. */
+
+const ASK = { work: 'ask', draft: 'ask', branch: 'ask', label: 'ask' } as const;
+const R = ['-R', 'acme/app'] as const;
+
+const everyday = () => {
+  const w = world(ASK);
+  w.github['/repos/acme/app/pulls/41'] = {
+    id: 41,
+    title: 'A bench by the pond',
+    body: 'Old words',
+    state: 'open',
+    draft: true,
+    locked: false,
+    labels: [{ name: 'bug' }],
+    assignees: [{ login: 'octo' }],
+    milestone: { number: 3 },
+    head: { ref: 'bench', sha: NEXT, repo: { full_name: 'acme/app', default_branch: 'main' } },
+    base: { ref: 'main' },
+  };
+  w.github['/repos/acme/app/issues/41'] = { id: 41, title: 'A bench by the pond', state: 'open', pull_request: {} };
+  w.github['/repos/acme/app/commits/heads/bench'] = { sha: NEXT };
+  w.github['/repos/acme/app/actions/runs/900'] = {
+    id: 900,
+    name: 'Tests',
+    status: 'completed',
+    conclusion: 'failure',
+    head_branch: 'bench',
+    head_sha: NEXT,
+    run_attempt: 1,
+  };
+  w.github['/repos/acme/app/actions/runs/901'] = { id: 901, name: 'Tests', status: 'queued', conclusion: null };
+  w.github['/repos/acme/app/actions/jobs/77'] = { id: 77, run_id: 900, name: 'unit' };
+  return w;
+};
+
+/** What is run, what is sent, the title's end and what the question says of the thing. */
+const COMMANDS: readonly (readonly [readonly string[], readonly string[], string, readonly string[]])[] = [
+  [
+    ['pr', 'create', '-H', 'bench', '--title', 'Bench', '-b', 'Two lines\nof text', '-l', 'bug', '-l', 'garden', '-d'],
+    [
+      'pr',
+      'create',
+      ...R,
+      '-H',
+      'bench',
+      '--title',
+      'Bench',
+      '-b',
+      'Two lines\nof text',
+      '-l',
+      'bug',
+      '-l',
+      'garden',
+      '-d',
+      '--base',
+      'main',
+    ],
+    'open a pull request',
+    [
+      `From branch \`bench\`, now at commit \`${NEXT}\`, into \`main\``,
+      '**A draft, seen by everybody, at once.**',
+      'Two lines\nof text',
+    ],
+  ],
+  [
+    ['pr', 'edit', '41', '--body', 'New words', '--add-label', 'garden'],
+    ['pr', 'edit', ...R, '41', '--body', 'New words', '--add-label', 'garden'],
+    'change pull request 41',
+    ['Its text now: `Old words`'],
+  ],
+  [
+    ['pr', 'edit', '41', '--title', 'Bench'],
+    ['pr', 'edit', ...R, '41', '--title', 'Bench'],
+    'change pull request 41',
+    ['`A bench by the pond`, `open`'],
+  ],
+  [
+    ['pr', 'comment', '41', '--body', 'Nice'],
+    ['pr', 'comment', ...R, '41', '--body', 'Nice'],
+    'comment on pull request 41',
+    ['Pull request 41: `A bench by the pond`'],
+  ],
+  [
+    ['pr', 'review', '41', '-a'],
+    ['pr', 'review', ...R, '41', '-a'],
+    'approve pull request 41',
+    [`Stands at commit \`${NEXT}\``],
+  ],
+  [
+    ['pr', 'review', '41', '-r', '-b', 'No'],
+    ['pr', 'review', ...R, '41', '-r', '-b', 'No'],
+    'ask for changes on pull request 41',
+    [],
+  ],
+  [
+    ['pr', 'review', '41', '-c', '-b', 'Hm'],
+    ['pr', 'review', ...R, '41', '-c', '-b', 'Hm'],
+    'review pull request 41',
+    [],
+  ],
+  [
+    ['pr', 'close', '41', '-d'],
+    ['pr', 'close', ...R, '41', '-d'],
+    'close pull request 41',
+    [`Deletes the branch \`bench\` too, which stands at commit \`${NEXT}\``],
+  ],
+  [
+    ['pr', 'close', '41', '-c', 'Later'],
+    ['pr', 'close', ...R, '41', '-c', 'Later'],
+    'close pull request 41',
+    ['Later'],
+  ],
+  [['pr', 'reopen', '41'], ['pr', 'reopen', ...R, '41'], 'open again pull request 41', []],
+  [
+    ['pr', 'ready', '41'],
+    ['pr', 'ready', ...R, '41'],
+    'mark pull request 41 as ready',
+    [`Stands at commit \`${NEXT}\``],
+  ],
+  [['pr', 'ready', '41', '--undo'], ['pr', 'ready', ...R, '41', '--undo'], 'make pull request 41 a draft', []],
+  [
+    ['pr', 'update-branch', '41'],
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/41/update-branch', '-f', `expected_head_sha=${NEXT}`],
+    'update pull request 41',
+    [`Puts \`main\` into \`bench\`, which stands at commit \`${NEXT}\``],
+  ],
+  [['pr', 'lock', '41', '-r', 'spam'], ['pr', 'lock', ...R, '41', '-r', 'spam'], 'lock pull request 41', []],
+  [['pr', 'unlock', '41'], ['pr', 'unlock', ...R, '41'], 'unlock pull request 41', []],
+  [
+    ['issue', 'create', '--title', 'Rain', '--body', 'Wet'],
+    ['issue', 'create', ...R, '--title', 'Rain', '--body', 'Wet'],
+    'write an issue',
+    ['**Seen by everybody, at once.**'],
+  ],
+  [
+    ['issue', 'edit', '#12', '--add-assignee', 'octo'],
+    ['issue', 'edit', ...R, '#12', '--add-assignee', 'octo'],
+    'change issue 12',
+    ['Issue 12: `It does not start`, `open`'],
+  ],
+  [
+    ['issue', 'comment', '41', '--body', 'Hi'],
+    ['issue', 'comment', ...R, '41', '--body', 'Hi'],
+    'comment on pull request 41',
+    [],
+  ],
+  [
+    ['issue', 'close', '12', '-r', 'completed'],
+    ['issue', 'close', ...R, '12', '-r', 'completed'],
+    'close issue 12',
+    [],
+  ],
+  [['issue', 'reopen', '12'], ['issue', 'reopen', ...R, '12'], 'open again issue 12', []],
+  [['issue', 'pin', '12'], ['issue', 'pin', ...R, '12'], 'pin issue 12', []],
+  [['issue', 'unpin', '12'], ['issue', 'unpin', ...R, '12'], 'unpin issue 12', []],
+  [['issue', 'lock', '12'], ['issue', 'lock', ...R, '12'], 'lock issue 12', []],
+  [['issue', 'unlock', '12'], ['issue', 'unlock', ...R, '12'], 'unlock issue 12', []],
+  [
+    ['run', 'rerun', '900', '--failed'],
+    ['run', 'rerun', ...R, '900', '--failed'],
+    'repeat run 900',
+    [`Run: \`Tests\`, \`failure\`, on \`bench\` at commit \`${NEXT}\``],
+  ],
+  [['run', 'rerun', '-j', '77'], ['run', 'rerun', ...R, '-j', '77'], 'repeat run 900', ['Only the job `unit`']],
+  [['run', 'cancel', '901'], ['run', 'cancel', ...R, '901'], 'stop run 901', ['`queued`']],
+  [
+    ['label', 'create', 'garden', '-c', '0a0', '-d', 'Outside'],
+    ['label', 'create', ...R, 'garden', '-c', '0a0', '-d', 'Outside'],
+    'make label garden',
+    ['New label: `garden`'],
+  ],
+  [
+    ['label', 'create', 'bug', '-f'],
+    ['label', 'create', ...R, 'bug', '-f'],
+    'make label bug',
+    ['Label now: `bug`, colour `f00`, `It is broken`. It is written over'],
+  ],
+  [
+    ['label', 'edit', 'bug', '-n', 'broken'],
+    ['label', 'edit', ...R, 'bug', '-n', 'broken'],
+    'change label bug',
+    ['Label now: `bug`'],
+  ],
+];
+
+describe('an everyday command at Ask me', () => {
+  for (const [argv, final, deed, facts] of COMMANDS)
+    test(`gh ${argv.join(' ').replaceAll('\n', ' ')}: asked, allowed, sent once`, async () => {
+      const w = everyday();
+      expect(await w.gh(argv)).toEqual({ refused: expect.stringContaining('Still waiting') });
+      const ask = w.last();
+      expect(ask?.title).toBe(`Willow wants to ${deed}`);
+      checkNoticeWords({ title: ask?.title as string, why: ask?.why as string });
+      for (const word of [...facts, ...final.slice(2)]) expect(ask?.why, word).toContain(word);
+      await w.answer(ask?.id as string, ALLOW);
+      expect(await w.gh(argv)).toMatchObject({ exitCode: 0 });
+      expect(w.sent).toEqual([final]);
+    });
+
+  test('words that go out say first who sees them; a change without words does not; none is drawn as a danger', async () => {
+    const first = async (argv: readonly string[]) => {
+      const w = everyday();
+      await w.gh(argv);
+      const ask = w.last();
+      expect(ask?.raiseKey, argv.join(' ')).toStartWith('gh-ask:');
+      const tone = answerTone({ raiser: ask?.raiser, raiseKey: ask?.raiseKey }, 'Allow once');
+      expect(tone, argv.join(' ')).toBeUndefined();
+      return ask?.why.split('\n')[0];
+    };
+    for (const argv of [
+      ['pr', 'comment', '41', '--body', 'x'],
+      ['pr', 'review', '41', '--approve'],
+      ['pr', 'close', '41', '-c', 'x'],
+      ['pr', 'reopen', '41', '-c', 'x'],
+      ['issue', 'close', '12', '-c', 'x'],
+      ['issue', 'comment', '12', '--body', 'x'],
+      ['issue', 'create', '--title', 'x', '--body', 'x'],
+    ])
+      expect(await first(argv), argv.join(' ')).toBe('**Seen by everybody, at once.**');
+    for (const argv of [
+      ['pr', 'close', '41'],
+      ['issue', 'reopen', '12'],
+      ['issue', 'pin', '12'],
+    ])
+      expect(await first(argv), argv.join(' ')).toStartWith('Allow once lets only this one command through');
+  });
+
+  test('a repository made public since the question asks anew before words go out', async () => {
+    const w = everyday();
+    const argv = ['issue', 'comment', '12', '--body', 'x'];
+    const there = w.github['/repos/acme/app'] as Record<string, unknown>;
+    w.github['/repos/acme/app'] = { ...there, private: true, visibility: 'private' };
+    await w.gh(argv);
+    await w.answer(w.last()?.id as string, ALLOW);
+    w.github['/repos/acme/app'] = { ...there, private: false, visibility: 'public' };
+    await w.gh(argv);
+    expect([w.sent.length, w.store.asks.size]).toEqual([0, 2]);
+  });
+
+  test('at On they go as before, with no question', async () => {
+    const w = everyday();
+    w.rules = { rows: {}, damaged: false };
+    for (const [argv] of COMMANDS) expect(await w.gh(argv), argv.join(' ')).toMatchObject({ exitCode: 0 });
+    expect(w.store.asks.size).toBe(0);
+  });
+
+  test('one row at Ask me is enough: a label put on with an edit asks although edits are On', async () => {
+    const w = everyday();
+    w.rules = { rows: { label: 'ask' }, damaged: false };
+    expect(await w.gh(['pr', 'edit', '41', '--title', 'x'])).toMatchObject({ exitCode: 0 });
+    expect(await w.gh(['pr', 'edit', '41', '--add-label', 'bug'])).toHaveProperty('refused');
+    expect(w.last()?.why).toContain('Stands at Ask me: Labels, pin and lock');
+    // A project stands at Off, and a yes to the edit is not asked for it.
+    expect(await w.gh(['pr', 'edit', '41', '--add-label', 'bug', '--add-project', 'Plan'])).toEqual({
+      refused: expect.stringContaining('GitHub projects'),
+    });
+    expect(w.store.asks.size).toBe(1);
+  });
+});
+
+describe('what changed since the question', () => {
+  const again = async (argv: readonly string[], change: (w: ReturnType<typeof everyday>) => void) => {
+    const w = everyday();
+    await w.gh(argv);
+    await w.answer(w.last()?.id as string, ALLOW);
+    change(w);
+    const answer = await w.gh(argv);
+    return { answer, sent: w.sent.length, asked: w.store.asks.size };
+  };
+  const pull = (w: ReturnType<typeof everyday>) => w.github['/repos/acme/app/pulls/41'] as Record<string, unknown>;
+  const moved = (w: ReturnType<typeof everyday>) => {
+    w.github['/repos/acme/app/pulls/41'] = { ...pull(w), head: { ...(pull(w)['head'] as object), sha: MAIN } };
+    w.github['/repos/acme/app/commits/heads/bench'] = { sha: MAIN };
+  };
+
+  test('a new commit asks anew where the commit decides, and not for a comment', async () => {
+    for (const argv of [
+      ['pr', 'create', '--head', 'bench', '--title', 'B', '--body', 'b'],
+      ['pr', 'review', '41', '--approve'],
+      ['pr', 'ready', '41'],
+      ['pr', 'update-branch', '41'],
+      ['pr', 'close', '41', '--delete-branch'],
+    ])
+      expect(await again(argv, moved), argv.join(' ')).toMatchObject({ sent: 0, asked: 2 });
+    expect(await again(['pr', 'comment', '41', '--body', 'x'], moved)).toMatchObject({ sent: 1, asked: 1 });
+    expect(await again(['pr', 'close', '41'], moved)).toMatchObject({ sent: 1, asked: 1 });
+  });
+
+  test('a text an edit would write over, a label, a run that was repeated: asked anew', async () => {
+    expect(
+      await again(['pr', 'edit', '41', '--body', 'x'], w => {
+        w.github['/repos/acme/app/pulls/41'] = { ...pull(w), body: 'Someone wrote more' };
+      }),
+    ).toMatchObject({ sent: 0, asked: 2 });
+    expect(
+      await again(['label', 'edit', 'bug', '--color', '0a0'], w => {
+        w.github['/repos/acme/app/labels/bug'] = { id: 5, name: 'bug', color: '00f', description: null };
+      }),
+    ).toMatchObject({ sent: 0, asked: 2 });
+    expect(
+      await again(['run', 'rerun', '900'], w => {
+        w.github['/repos/acme/app/actions/runs/900'] = { id: 900, name: 'Tests', run_attempt: 2 };
+      }),
+    ).toMatchObject({ sent: 0, asked: 2 });
+  });
+});
+
+describe('nobody is asked', () => {
+  const REFUSED: readonly (readonly [readonly string[], string])[] = [
+    [['pr', 'comment', 'bench', '--body', 'x'], 'Name one pull request by its number.'],
+    [['pr', 'close', '41', '42'], 'Name one pull request by its number.'],
+    [['issue', 'close', 'rain'], 'Name one issue by its number.'],
+    [['pr', 'close', '99'], 'There is no pull request 99 here.'],
+    [['issue', 'close', '99'], 'There is no issue 99 here.'],
+    [['pr', 'comment', '41', '--edit-last', '--body', 'x'], 'only for a new comment'],
+    [['pr', 'create', '--head', 'maple:bench', '--title', 'B', '--body', 'b'], 'only for a branch of this repository'],
+    [['pr', 'create', '--head', 'gone', '--title', 'B', '--body', 'b'], 'GitHub has no branch "gone" here'],
+    [['run', 'cancel', 'tests'], 'Name one run by its number.'],
+    [['run', 'rerun', '900', '--job', 'unit'], 'Name the job by its number.'],
+    [['run', 'rerun', '--job', '78'], 'There is no job 78 here.'],
+    [['run', 'rerun', '901', '--job', '77'], 'Job 77 is not part of run 901.'],
+    [['run', 'cancel', '902'], 'There is no run 902 here.'],
+    [['label', 'create', 'bug', '--color', '0a0'], 'There is a label "bug" here already.'],
+    [['label', 'create', 'two', 'words'], 'Name one label.'],
+    [['label', 'edit', 'a', 'b', '--color', '0a0'], 'Name one label.'],
+    [['label', 'edit', 'none', '--color', '0a0'], 'There is no label "none" here.'],
+    [['pr', 'edit', '41', '--title', 'a', '--title', 'b'], '--title stands twice'],
+    [['pr', 'create', '--head', 'bench', '--title', 'B', '--body', 'b', '--draft=0'], '--draft is a switch'],
+    [['pr', 'ready', '41', '--undo=F'], '--undo is a switch'],
+    [['pr', 'close', '41', '-d=False'], '-d is a switch'],
+    [['api', '-X', 'PATCH', 'repos/acme/app/issues/12', '-f', 'state=closed'], 'only for the plain command'],
+  ];
+  for (const [argv, words] of REFUSED)
+    test(`gh ${argv.join(' ')}`, async () => {
+      const w = everyday();
+      expect(await w.gh(argv)).toEqual({ refused: expect.stringContaining(words) });
+      expect(w.store.asks.size + w.sent.length).toBe(0);
+    });
+
+  test('a pull request GitHub gives without its commit is not read', async () => {
+    const w = everyday();
+    w.github['/repos/acme/app/pulls/41'] = { id: 41, title: 'x', state: 'open' };
+    expect(await w.gh(['pr', 'review', '41', '--approve'])).toEqual({
+      refused: expect.stringContaining('did not say at which commit'),
+    });
+  });
+});

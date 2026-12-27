@@ -3,144 +3,28 @@
  * has there right now. That one list is shown, bound to the yes and sent; it is made again right before the send, and a difference is
  * another question. A command that is not here cannot be asked for, and says so.
  */
-import { commandFlags, positionals } from '../../lib/gh-flags.ts';
+import { EVERYDAY, numberIn } from './everyday.ts';
+import {
+  enc,
+  json,
+  type Make,
+  many,
+  type Planned,
+  Reader,
+  type ReadRepository,
+  refuse,
+  Refused,
+  SHA,
+  take,
+  text,
+  UNREADABLE,
+  withFlag,
+} from './reader.ts';
 import { code, short } from './text.ts';
 
-export interface Plan {
-  readonly argv: readonly string[];
-  /** After "Willow wants to": `make release v2`. */
-  readonly deed: string;
-  /** What nobody can take back, said first; absent where there is nothing of the kind. */
-  readonly first?: string;
-  /** The yes cannot be taken back. */
-  readonly final?: true;
-  /** What decides, one line each, in Markdown. */
-  readonly facts: readonly string[];
-  /** What GitHub had when this was read: part of what a yes is bound to. */
-  readonly seen: unknown;
-}
-export type Planned = Plan | { readonly refused: string };
+export type { Plan } from './reader.ts';
 
-/** One GET as the account, under `/repos/OWNER/REPO`. */
-export type ReadRepository = (path: string) => Promise<{ readonly status: number; readonly body: unknown }>;
-
-const UNREADABLE =
-  'Ferretry could not read on GitHub what this command would change, so the person was not asked. Try again in a moment.';
 const GONE = { first: 'This cannot be undone.', final: true } as const;
-
-/** A plan that ends with a sentence for the ferret. */
-class Refused extends Error {}
-const refuse = (sentence: string): never => {
-  throw new Refused(sentence);
-};
-
-type Json = Readonly<Record<string, unknown>>;
-const json = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const many = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-const SHA = /^[0-9a-f]{40,64}$/u;
-const enc = (name: string): string => name.split('/').map(encodeURIComponent).join('/');
-
-class Reader {
-  constructor(private readonly get: ReadRepository) {}
-
-  /** The body, or `undefined` when GitHub has no such thing. Anything else is "not read", which is never "not there". */
-  async find(path: string): Promise<Json | undefined> {
-    const answer = await this.get(path);
-    if (answer.status === 200) return json(answer.body);
-    // GitHub says 422 for a commit it cannot name.
-    if (answer.status === 404 || (answer.status === 422 && path.startsWith('/commits/'))) return undefined;
-    return refuse(UNREADABLE);
-  }
-
-  async commit(ref: string): Promise<string | undefined> {
-    const found = await this.find(`/commits/${enc(ref)}`);
-    if (found === undefined) return undefined;
-    const sha = text(found['sha']);
-    return SHA.test(sha) ? sha : refuse(UNREADABLE);
-  }
-
-  async repository(): Promise<{ readonly branch: string; readonly seenBy: string }> {
-    const found = (await this.find('')) ?? refuse(UNREADABLE);
-    const branch = text(found['default_branch']) || refuse(UNREADABLE);
-    const visibility = text(found['visibility']) || (found['private'] === false ? 'public' : 'private');
-    return { branch, seenBy: visibility === 'public' ? 'everybody' : `who may see this ${visibility} repository` };
-  }
-
-  /** The commit a `--target` or `--ref` names. */
-  async named(name: string): Promise<string> {
-    const plain = name.replace(/^refs\//u, '');
-    if (SHA.test(plain))
-      return (await this.commit(plain)) ?? refuse(`GitHub has no commit ${plain} in this repository.`);
-    if (/^(?:heads|tags)\//u.test(plain))
-      return (await this.commit(plain)) ?? refuse(`GitHub has no ${name} in this repository.`);
-    const branch = await this.commit(`heads/${plain}`);
-    const tag = await this.commit(`tags/${plain}`);
-    if (branch !== undefined && tag !== undefined)
-      return refuse(`"${plain}" is a branch and a tag here. Write refs/heads/${plain} or refs/tags/${plain}.`);
-    return branch ?? tag ?? refuse(`GitHub has no branch or tag "${plain}" in this repository.`);
-  }
-}
-
-/** The command taken apart: its words, and the one value of each flag. */
-interface Taken {
-  readonly argv: readonly string[];
-  readonly words: readonly string[];
-  readonly value: (flag: string) => string | undefined;
-  /** Where the flag itself stands in the command: found by the walk, so a value that looks like a flag is never taken for one. */
-  readonly at: (flag: string) => number | undefined;
-  readonly has: (flag: string) => boolean;
-}
-
-/** The short flags of the commands below, by the long one they are. */
-const LONG: Readonly<Record<string, string>> = {
-  '-R': '--repo',
-  '-b': '--body',
-  '-d': '--draft',
-  '-n': '--notes',
-  '-p': '--prerelease',
-  '-r': '--ref',
-  '-y': '--yes',
-};
-const longOf = (flag: string): string => LONG[flag] ?? flag;
-
-/** A flag twice is a question with two answers: refused, save the inputs of a workflow. */
-function take(argv: readonly string[]): Taken {
-  const known = commandFlags(`${argv[0]} ${argv[1]}`);
-  const values = new Map<string, string>();
-  const places = new Map<string, number>();
-  for (let at = 2; at < argv.length; at++) {
-    const arg = argv[at] as string;
-    if (!arg.startsWith('-')) continue;
-    const place = at;
-    const [name, inline] = arg.split(/=(.*)/su, 2) as [string, string?];
-    // `gh` reads 0, f, F, False and more as off: the question would say one thing and GitHub get another.
-    if (known?.boolean.has(name) === true && inline !== undefined && inline !== 'true' && inline !== 'false')
-      return refuse(`${name} is a switch: write it alone, or with =true or =false.`);
-    const value = known?.value.has(name) === true ? (inline ?? argv[++at] ?? '') : (inline ?? 'true');
-    if (name === '-f' || name === '--raw-field') continue;
-    const flag = longOf(name);
-    if (values.has(flag)) return refuse(`${flag} stands twice in this command. Name it once.`);
-    values.set(flag, value);
-    places.set(flag, place);
-  }
-  return {
-    argv,
-    words: positionals(argv) ?? [],
-    value: flag => values.get(flag),
-    at: flag => places.get(flag),
-    has: flag => values.has(flag) && values.get(flag) !== 'false',
-  };
-}
-
-/** The same command with this flag at this value. */
-function withFlag({ argv, at: placeOf }: Taken, flag: string, value: string): readonly string[] {
-  const at = placeOf(flag);
-  if (at === undefined) return [...argv, flag, value];
-  return (argv[at] as string).includes('=')
-    ? [...argv.slice(0, at), `${flag}=${value}`, ...argv.slice(at + 1)]
-    : [...argv.slice(0, at), argv[at] as string, value, ...argv.slice(at + 2)];
-}
 
 /** Where a tag stands, or would be made. GitHub ignores the target of a tag that exists, so then the tag's own commit is what counts. */
 async function tagPlan(tag: string, target: string, github: Reader) {
@@ -192,9 +76,8 @@ const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/u;
 const variableName = (name: string): string =>
   VARIABLE.test(name) ? name : refuse(`"${name.slice(0, 40)}" is no name GitHub takes for this.`);
 
-type Make = (command: Taken, github: Reader) => Promise<Omit<Plan, 'argv'> & { readonly argv?: readonly string[] }>;
-
 const PLANS: Readonly<Record<string, Make>> = {
+  ...EVERYDAY,
   'workflow run': async (command, github) => {
     const [name = ''] = command.words;
     const { branch } = await github.repository();
@@ -211,6 +94,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     return {
       argv: withFlag(command, '--ref', ref),
       deed: `start workflow ${name}`,
+      first: 'It runs at once. What it publishes or costs cannot be taken back.',
       facts: [
         flow.line,
         `- Runs on ${code(ref)}, now at commit ${code(sha)}`,
@@ -343,10 +227,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     };
   },
   'issue delete': async (command, github) => {
-    const number = /^(?:#|https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/)?([1-9][0-9]{0,9})\/?$/u.exec(
-      command.words[0] ?? '',
-    )?.[1];
-    if (number === undefined || command.words.length !== 1) return refuse('Name one issue by its number.');
+    const number = numberIn(command.words, 'issue');
     const now = (await github.find(`/issues/${number}`)) ?? refuse(`There is no issue ${number} here.`);
     return {
       deed: `delete issue ${number}`,
@@ -359,9 +240,12 @@ const PLANS: Readonly<Record<string, Make>> = {
   },
 };
 
+/** Ferretry sends this one as the API call that names the branch's commit (`branch-update.ts`): that call is what is planned. */
+const REWRITTEN = 'pr update-branch';
+
 /** The sentence for a command of an asking row that has no plan: nobody can be shown what it would do. */
 export const notAskable = (argv: readonly string[]): string | undefined =>
-  Object.hasOwn(PLANS, `${argv[0]} ${argv[1]}`)
+  Object.hasOwn(PLANS, `${argv[0]} ${argv[1]}`) || `${argv[0]} ${argv[1]}` === REWRITTEN
     ? undefined
     : `Refused: "gh ${argv[0]} ${argv[1]}" stands at Ask me, and Ferretry cannot ask for it yet. Ask the person to do it on GitHub.`;
 

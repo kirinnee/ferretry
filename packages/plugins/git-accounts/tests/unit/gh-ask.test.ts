@@ -184,6 +184,13 @@ describe('what cannot be taken back', () => {
     }
   });
 
+  test('a workflow that starts says first what it may do; its yes is drawn as every answer', async () => {
+    const w = world();
+    await w.gh(['workflow', 'run', 'release.yml']);
+    expect(w.last()?.why).toStartWith('**It runs at once. What it publishes or costs cannot be taken back.**\n\n');
+    expect(tones(w)).toEqual([undefined, undefined]);
+  });
+
   test('what can be taken back is drawn as every answer', async () => {
     for (const argv of [
       [...RELEASE, '--draft'],

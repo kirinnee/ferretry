@@ -3807,7 +3807,8 @@ changed to Off while a run waits is seen. Ask me asks the person (below), or is 
 
 **The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow once` and
 `No`. Asked for: `workflow run|enable|disable`, `release create|edit|delete|delete-asset`, `variable set|delete`, `secret delete`,
-`label delete` and `issue delete`. Refused at Ask me, with a sentence: `release upload`, `cache delete`, gists, GitHub projects, a new
+`label delete` and `issue delete`; and the everyday ones: `pr create|edit|comment|review|close|reopen|ready|update-branch|lock|unlock`,
+`issue create|edit|comment|close|reopen|lock|unlock|pin|unpin`, `run rerun|cancel` and `label create|edit`. Refused at Ask me, with a sentence: `release upload`, `cache delete`, gists, GitHub projects, a new
 repository, `secret set`, and `gh api` (the sentence names the plain command: one form is shown, bound and sent).
 
 - **Nobody is asked about what is refused anyway**: folder, account, project, repository, flags and Vault values are judged first, and all of
@@ -3829,6 +3830,7 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
 - What is kept is one small file per ferret (`state/git-accounts/gh-asks/`): hashes, the question's number and whether it was used, never the
   command. A yes counts only through it. A file that cannot be read is no question: the person is asked anew.
 - **GAP:** a workflow starts on a branch or tag, never on a commit, so a push in the moment between the last read and GitHub's start is not seen.
+  The same holds for `pr create`, `pr review` and `pr ready`: GitHub takes the branch as it stands when the command arrives.
 
 **Which account, which repository.**
 
