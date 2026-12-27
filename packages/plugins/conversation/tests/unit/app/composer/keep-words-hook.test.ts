@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { daemonFerretScope } from '@ferretry/app';
 import { CONVERSATION_KEEP_WORDS_HOOK, CONVERSATION_PROVIDED_APP_HOOKS } from '../../../../contract/app-hooks.ts';
 import { keepWordsFor } from '../../../../app/composer/keep-words-hook.ts';
-import { DaemonDraftStore } from '../../../../app/composer/drafts.ts';
+import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 
 describe('conversation.keep-words', () => {
   test('the provided value passes the contract narrowing; anything else does not', () => {
@@ -36,5 +36,24 @@ describe('conversation.keep-words', () => {
     expect(store.load(daemonFerretScope({ daemonId: 'm-keep-2' }, 'f-a'))).toBe('hello');
     expect(store.load(daemonFerretScope({ daemonId: 'm-keep-2' }, 'f-b'))).toBe('');
     expect(store.load(daemonFerretScope({ daemonId: 'other' }, 'f-a'))).toBe('');
+  });
+
+  test('a kept text over 16,000 characters stays in the box when words are kept after it, and both stand after a reload', () => {
+    const held = new Map<string, string>();
+    const storage: DraftStorage = {
+      getItem: key => held.get(key) ?? null,
+      setItem: (key, value) => void held.set(key, value),
+    };
+    const long = `${'a long paste of notes. '.repeat(800)}the end`;
+    expect(long.length).toBeGreaterThan(16_000);
+    const scope = daemonFerretScope({ daemonId: 'm-keep-3' }, 'f-a');
+    const before = new DaemonDraftStore(storage);
+    before.save(scope, long);
+    keepWordsFor('m-keep-3', before).keep('f-a', 'src/a.ts:2-3\n\n> one\n\n');
+    // A reload: a new store over the same browser storage.
+    const after = new DaemonDraftStore(storage).load(scope);
+    expect(after.startsWith(long)).toBe(true);
+    expect(after.endsWith('src/a.ts:2-3\n\n> one\n\n')).toBe(true);
+    expect(after.length).toBeGreaterThan(long.length);
   });
 });
