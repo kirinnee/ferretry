@@ -12,6 +12,7 @@ import {
   type ClarityQuestion,
   formatTaskRef,
   readWorkMove,
+  WORK_REASON_MAX,
   type WorkMoveResponse,
   type WorkStageRequestInput,
   type WorkTriageRequestInput,
@@ -160,6 +161,11 @@ const triageRequestFromText = (text: string, source: string): WorkTriageRequestI
   return document as WorkTriageRequestInput;
 };
 
+/** A reason too long to keep is cut, never a refusal: the stage is what counts. The answer says so ({@link CUT_LINE}). */
+const cutReason = (reason: string): string =>
+  reason.trim().length > WORK_REASON_MAX ? `${reason.trim().slice(0, WORK_REASON_MAX - 1)}…` : reason;
+const CUT_LINE = `Your reason was longer than ${String(WORK_REASON_MAX)} characters: its end was cut.`;
+
 /** A stage request: the stage, why, and what discovery found (a file, or `--clear` and `--settle`). */
 const stageRequestFrom = (stage: string, flags: StageFlags, file: string | undefined): WorkStageRequestInput => {
   const fromFile = (() => {
@@ -176,7 +182,7 @@ const stageRequestFrom = (stage: string, flags: StageFlags, file: string | undef
   const discovery = fromFile ?? flagged;
   const request = {
     stage,
-    ...(flags.reason === undefined ? {} : { reason: flags.reason }),
+    ...(flags.reason === undefined ? {} : { reason: cutReason(flags.reason) }),
     ...(discovery === undefined ? {} : { discovery }),
   };
   const parsed = WorkStageRequestSchema.safeParse(request);
@@ -229,10 +235,10 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
  * stood there. The refusal gets the next command, the plan, and where the work already done goes.
  */
 const withNextCommand = (error: unknown, id: string, binary: string): never => {
-  const at =
-    error instanceof Error
-      ? /a task at (new|triage|discovery|spec) cannot move to done/u.exec(error.message)?.[1]
-      : undefined;
+  const words = error instanceof Error ? error.message : '';
+  // A ferret's own command answers "has no approved spec", and "It is truly at spec" where it does not stand there.
+  const unplanned = /has no approved spec/u.test(words) ? (/It is truly at spec/u.test(words) ? 'triage' : 'spec') : undefined;
+  const at = /a task at (new|triage|discovery|spec) cannot move to done/u.exec(words)?.[1] ?? unplanned;
   if (!(error instanceof Error) || at === undefined) throw error;
   // A task already at spec has no stage to go to, and a plan that is written waits for the owner's yes: it is not written twice.
   if (at === 'spec')
@@ -325,7 +331,11 @@ export class WorkController {
     }).catch((error: unknown) => withNextCommand(error, ref.id, this.deps.binary));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(
-      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})`,
+      [
+        `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})`,
+        ...(response.next === undefined ? [] : [response.next]),
+        ...((flags.reason ?? '').trim().length > WORK_REASON_MAX ? [CUT_LINE] : []),
+      ].join('\n'),
     );
   }
 }

@@ -17,6 +17,7 @@ import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { isQuick, quickDoneOwed, quickFinish } from './quick-path.ts';
 import { stagedWork } from './stage-rules.ts';
+import { sinceStepBack } from './step-back.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
 const MERGED_GREEN = /^merged green\.?$/i;
@@ -164,16 +165,19 @@ const readTree = (tree: Tree, source: string): boolean => {
  * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
  * one, or a rollup of another commit) is not green.
  */
-const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean =>
+const mergedGreen = (task: Pick<Task, 'links' | 'work' | 'history'>): boolean =>
   mergedAll(task) && notClosed(task).every(pr => pr.checks === 'passing' && pr.checksRevision !== undefined);
 
 /** Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it. A PR closed without merging is let go. */
 const notClosed = (task: Pick<Task, 'links' | 'work'>) => livePrs(task).filter(pr => pr.state !== 'closed');
 
 /** At least one PR is merged and none is open (closed unmerged ones are let go): the rule `mergedGreen` and the review gate share. */
-export const mergedAll = (task: Pick<Task, 'links' | 'work'>): boolean => {
+export const mergedAll = (task: Pick<Task, 'links' | 'work' | 'history'>): boolean => {
   const live = notClosed(task);
-  return live.length > 0 && live.every(pr => pr.state === 'merged');
+  // After a step back from built or done, the merge of before says nothing of the work since: one of them has to be younger.
+  return (
+    live.length > 0 && live.every(pr => pr.state === 'merged') && live.some(pr => sinceStepBack(task, pr.mergedAt))
+  );
 };
 
 /**

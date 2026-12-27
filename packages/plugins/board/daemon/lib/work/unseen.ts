@@ -8,6 +8,7 @@
 import type { Task, TaskId } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { fourAtTheEnd, neverTiny } from './never-tiny.ts';
+import { onHisLeave } from './his-yes.ts';
 import { isQuick } from './quick-path.ts';
 
 /** Whether the task does something about one of the four, as `found` reads it. In an emergency the harm is stopped first. */
@@ -18,8 +19,9 @@ const oneOfTheFour = (task: Task, found: (task: Task) => unknown): boolean =>
   task.work.origin?.kind !== 'mitigation' &&
   found(task) !== undefined;
 
-/** Work goes on without an approved plan only on the owner's own word; a quick task never had one. */
-const onHisWord = (task: Task): boolean => task.work.spec?.approved === undefined && !isQuick(task);
+/** At work on the owner's own "no plan", read in its story: a task with no approved plan is not taken for that alone. */
+const onHisWord = (task: Task): boolean =>
+  task.work.spec?.approved === undefined && !isQuick(task) && onHisLeave(task);
 
 const ENDED: ReadonlySet<string> = new Set(['built', 'proven', 'done', 'superseded', 'dropped']);
 const MAX_CLIMB = 32;

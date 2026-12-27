@@ -166,6 +166,13 @@ describe('WorkController.triage', () => {
     should(await said({ triage: triage() }, {}, { route: 'discovery' })).startWith('&F7 triaged — next: discovery');
   });
 
+  it('should say what is still open after a move, and cut a reason that is too long instead of refusing it', async () => {
+    const { gateway, output, work } = controller();
+    gateway.answer = { ...moveOf({ kind: 'make', stage: 'work' }), next: 'Still open: it still waits on &F9.' };
+    await work.stage('F7', 'work', { ...STAGE_FLAGS, reason: 'x'.repeat(5_000) });
+    should(output.lines.join('\n')).match(/&F7 is at work.*\nStill open: it still waits on &F9\.\nYour reason was longer than/u);
+  });
+
   it('should name the plan as the next command when a task still at triage is moved to done', async () => {
     const { gateway, work } = controller();
     gateway.failure = Object.assign(new Error('a task at triage cannot move to done'), { code: 'blocked-by' });
@@ -189,6 +196,14 @@ describe('WorkController.triage', () => {
       thrown = error;
     }
     should(thrown).equal('plain words');
+    // The words a ferret's own command is refused with mean the same two things.
+    const none = '&F7 has no approved spec: write it (fy task spec) and get its yes (fy task approve) before it moves to work';
+    gateway.failure = Object.assign(new Error(`${none}. It is truly at spec: fy task stage F7 spec --reason "…"`), {
+      code: 'blocked-by',
+    });
+    should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).containEql('Write it now');
+    gateway.failure = Object.assign(new Error(none), { code: 'blocked-by' });
+    should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).containEql('do not write it again, end your turn');
     // A refusal that is not this one stays as it was.
     gateway.failure = Object.assign(new Error('a make task is built first, then done'), { code: 'blocked-by' });
     should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).not.containEql('Write it now');
