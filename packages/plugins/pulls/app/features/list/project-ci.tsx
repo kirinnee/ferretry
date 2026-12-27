@@ -7,25 +7,28 @@
  *    at quiet repositories more often and costs no GitHub call.
  */
 import { useScreenHref } from '@ferretry/app';
-import { Loading, RouteLink, useNow } from '@ferretry/app/ui';
-import { useEffect, useMemo } from 'react';
-import { CI_NOT_READ, CI_WORDS, NO_COMMITS_WORD, type CiState, type RepoRef } from '../../../contract/index.ts';
+import { Loading, RouteLink, SelectBox, useNow } from '@ferretry/app/ui';
+import { useEffect, useMemo, useState } from 'react';
+import { CI_NOT_READ, NO_COMMITS_WORD, runMinutes, type CiState, type RepoRef } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import type { PullsClient } from '../../lib/client.ts';
-import { agoLabel } from './model.ts';
 import { currentAddress } from './list-url.ts';
 import { localTime } from '../pr-page/format.ts';
 import { CI_STATUS } from './pull-row.tsx';
 import {
+  ageWords,
   type CiCommitRow,
   type CiMainCard,
+  type CiStateFilter,
   type ChecksReading,
   checksReading,
   ciTab,
   readCiScope,
   redChecks,
   repoName,
+  rowWord,
+  runningMinutes,
   withCiScope,
 } from './project-ci-model.ts';
 import { projectPagePath } from '../../lib/paths.ts';
@@ -49,6 +52,8 @@ export function ProjectRuns({
   const { reading } = useStoredOverview(client, 'active');
   const hrefOf = useScreenHref();
   const now = useNow(nowMs);
+  // Which commit rows are open in place (a press opens one; a second press closes it).
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   if (reading.status === 'loading') return <Loading kind="bar" label="Reading this project’s CI…" />;
   if (reading.status === 'failed')
     return (
@@ -62,9 +67,22 @@ export function ProjectRuns({
   const tab = view === undefined ? undefined : ciTab(view, scope);
   const runHref = (repo: RepoRef, runId: number): string | undefined =>
     hrefOf(daemon, 'pulls', 'ci-run', { project, repo: repoSegment(repo), runId: String(runId) });
+  const toggle = (key: string): void =>
+    setOpen(held => {
+      const next = new Set(held);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  const chips: readonly { readonly key: CiStateFilter | undefined; readonly label: string }[] =
+    tab === undefined
+      ? []
+      : [
+          { key: undefined, label: 'All' },
+          { key: 'running', label: `Running ${tab.counts.running}` },
+          { key: 'failed', label: `Failed ${tab.counts.failed}` },
+        ];
   return (
-    <section aria-label="CI" className="kt-panel grid gap-sm p-panel">
-      <h2 className="m-0 text-title font-semibold text-fg">CI</h2>
+    <section aria-label="CI" className="grid gap-sm">
       {reading.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
           Couldn’t refresh ({reading.stale}). This is the last list that was read.
@@ -76,38 +94,77 @@ export function ProjectRuns({
         </p>
       ) : (
         <>
-          <div className="flex flex-wrap gap-sm" data-ci-filters="">
-            <FilterSelect
-              label="Repository"
-              value={scope.repo}
-              options={tab.repos}
-              onPick={repo => onNavigate(withCiScope(pathname, search, { repo, branch: undefined }))}
-            />
-            <FilterSelect
-              label="Branch"
-              value={scope.branch}
-              options={tab.branches}
-              onPick={branch => onNavigate(withCiScope(pathname, search, { branch }))}
-            />
-          </div>
-          <ul className="m-0 grid list-none gap-xs p-0" data-ci-mains="">
+          <h2 className="m-0 text-title font-semibold text-fg">On main</h2>
+          <ul className={PANEL} data-ci-mains="">
             {tab.mains.map(card => (
-              <MainCard card={card} key={repoName(card.repo)} now={now} />
+              <MainRow
+                card={card}
+                href={card.row === undefined ? undefined : runHref(card.repo, card.row.open.id)}
+                key={repoName(card.repo)}
+                now={now}
+                onNavigate={onNavigate}
+                open={card.row !== undefined && open.has(card.row.key)}
+                runHref={runHref}
+                toggle={toggle}
+              />
             ))}
           </ul>
+          <div className="flex min-w-0 flex-wrap items-center gap-xs" data-ci-filters="">
+            <div aria-label="Show" className="flex min-w-0 flex-wrap gap-xs" role="toolbar">
+              {chips.map(chip => (
+                <button
+                  aria-pressed={chip.key === scope.state}
+                  className="kt-tab !px-xs min-w-0"
+                  data-ci-chip={chip.key ?? 'all'}
+                  key={chip.label}
+                  onClick={() => onNavigate(withCiScope(pathname, search, { state: chip.key }))}
+                  type="button"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+            <div className="ml-auto flex min-w-0 flex-wrap gap-xs">
+              <SelectBox
+                label="Repository"
+                onChange={repo =>
+                  onNavigate(withCiScope(pathname, search, { repo: repo === '' ? undefined : repo, branch: undefined }))
+                }
+                options={[
+                  { value: '', label: 'All repositories' },
+                  ...tab.repos.map(each => ({ value: each, label: each })),
+                ]}
+                value={scope.repo ?? ''}
+              />
+              <SelectBox
+                label="Branch"
+                onChange={branch =>
+                  onNavigate(withCiScope(pathname, search, { branch: branch === '' ? undefined : branch }))
+                }
+                options={[
+                  { value: '', label: 'All branches' },
+                  ...tab.branches.map(each => ({ value: each, label: each })),
+                ]}
+                value={scope.branch ?? ''}
+              />
+            </div>
+          </div>
           {tab.rows.length === 0 ? (
             <p className="m-0 text-meta text-muted" data-runs-empty="">
               No run to show.
             </p>
           ) : (
-            <ul className="m-0 grid list-none gap-xs p-0" data-project-runs="">
+            <ul className={PANEL} data-project-runs="">
               {tab.rows.map(row => (
                 <CommitRow
                   href={runHref(row.repo, row.open.id)}
                   key={row.key}
                   now={now}
                   onNavigate={onNavigate}
+                  open={open.has(row.key)}
                   row={row}
+                  runHref={runHref}
+                  toggle={toggle}
                 />
               ))}
             </ul>
@@ -118,125 +175,188 @@ export function ProjectRuns({
   );
 }
 
-const ROW =
-  'flex min-h-[44px] min-w-0 flex-1 flex-col items-start gap-xs rounded-panel border border-border-strong bg-surface-2 px-panel py-2 text-left no-underline sm:flex-row sm:items-center sm:justify-between';
+/** ONE panel with quiet rows and a line between them (never a bar for each row). */
+const PANEL =
+  'm-0 grid list-none overflow-hidden rounded-panel border border-border-strong bg-surface-2 p-0 divide-y divide-border';
+const ROW = 'flex min-h-[44px] w-full min-w-0 items-center gap-sm px-panel py-2 text-left no-underline';
 
-function CiWord({
+type RunHref = (repo: RepoRef, runId: number) => string | undefined;
+
+/** The sign at the left of a row (an icon with its own shape), then a title and a second line, then ONE word at the right. */
+function RowFace({
   ci,
+  title,
+  line,
   word,
-  minutes,
+  warn = false,
 }: {
   readonly ci: CiState;
+  readonly title: string;
+  readonly line: string;
   readonly word: string;
-  readonly minutes?: number | undefined;
+  readonly warn?: boolean;
 }) {
   const status = CI_STATUS[ci];
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 text-meta font-medium ${status === undefined ? 'text-faint' : STATUS_TEXT[status]}`}
-      data-run-ci={ci}
-    >
-      {status !== undefined && <StatusIcon status={status} />}
-      {word}
-      {minutes === undefined ? '' : ` ${minutes} min`}
-    </span>
+    <>
+      <span
+        className={`inline-flex w-5 shrink-0 justify-center ${status === undefined ? 'text-faint' : STATUS_TEXT[status]}`}
+      >
+        {status !== undefined && <StatusIcon status={status} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-ui font-medium text-fg">
+          <bdi>{title}</bdi>
+        </span>
+        <span className="block truncate text-meta text-muted">
+          <bdi>{line}</bdi>
+        </span>
+      </span>
+      <span
+        className={`shrink-0 text-meta font-medium ${warn ? 'text-warn' : status === undefined ? 'text-faint' : STATUS_TEXT[status]}`}
+        data-run-ci={ci}
+      >
+        {word}
+      </span>
+    </>
   );
 }
 
-/** One repository: its newest commit on main and the one word for main's CI. Not read says since when; the old facts stay. */
-function MainCard({ card, now }: { readonly card: CiMainCard; readonly now: number }) {
-  const { facts, repo } = card;
-  const unread = facts.unread;
+/** The workflows of an open commit: each with its own sign, word and minutes, each a link to its own run. */
+function Workflows({
+  row,
+  now,
+  onNavigate,
+  runHref,
+}: {
+  readonly row: CiCommitRow;
+  readonly now: number;
+  readonly onNavigate: (to: string) => void;
+  readonly runHref: RunHref;
+}) {
   return (
-    <li className={ROW} data-ci-main={repoName(repo)}>
-      <span className="min-w-0 text-ui font-medium text-fg [overflow-wrap:anywhere]">
-        {repoName(repo)} <span className="font-normal text-muted">{facts.branch ?? ''}</span>
-        {facts.commit !== undefined && (
-          <span className="block font-normal text-muted">
-            <bdi>{facts.commit.line}</bdi>
-            {facts.commit.by === undefined ? '' : ` · ${facts.commit.by}`} · {agoLabel(now, facts.commit.at)}
-          </span>
-        )}
-        {facts.mainState === 'empty' && <span className="block font-normal text-muted">{NO_COMMITS_WORD}</span>}
-      </span>
-      {unread !== undefined ? (
-        <span className="shrink-0 text-meta font-medium text-warn" data-ci-unread="">
-          Not read since {localTime(unread.since)}
-        </span>
-      ) : facts.ci.code === 'not-read' ? (
-        <span className="shrink-0 text-meta text-faint">{CI_NOT_READ}</span>
+    <ul className="m-0 grid list-none p-0" data-ci-workflows="">
+      {row.workflows.map(run => {
+        const to = runHref(row.repo, run.id);
+        const word = rowWord(
+          run.ci,
+          run.ci === 'running' || run.ci === 'queued' ? undefined : runMinutes(run),
+          runningMinutes([run], now),
+        );
+        const face = <RowFace ci={run.ci} line={run.event} title={run.name} word={word} />;
+        return (
+          <li className="flex min-w-0 bg-surface-1 pl-sm" data-ci-workflow={run.id} key={run.id}>
+            {to === undefined ? (
+              <div className={ROW}>{face}</div>
+            ) : (
+              <RouteLink className={ROW} onNavigate={onNavigate} to={to}>
+                {face}
+              </RouteLink>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** One repository on main: its newest commit and the one word. A press opens the newest commit's workflows in place. */
+function MainRow({
+  card,
+  href,
+  now,
+  onNavigate,
+  open,
+  runHref,
+  toggle,
+}: {
+  readonly card: CiMainCard;
+  readonly href: string | undefined;
+  readonly now: number;
+  readonly onNavigate: (to: string) => void;
+  readonly open: boolean;
+  readonly runHref: RunHref;
+  readonly toggle: (key: string) => void;
+}) {
+  const { facts, repo, row } = card;
+  const unread = facts.unread;
+  const code = facts.ci.code === 'not-read' ? 'none' : facts.ci.code;
+  const ago =
+    facts.ci.commitsAgo === undefined
+      ? ''
+      : `, ${facts.ci.commitsAgo} commit${facts.ci.commitsAgo === 1 ? '' : 's'} ago`;
+  const word =
+    unread !== undefined
+      ? `Not read since ${localTime(unread.since)}`
+      : facts.ci.code === 'not-read'
+        ? CI_NOT_READ
+        : `${rowWord(code, row?.ci === code ? row.minutes : undefined, row === undefined ? 1 : runningMinutes(row.workflows, now))}${ago}`;
+  const line =
+    facts.mainState === 'empty'
+      ? NO_COMMITS_WORD
+      : facts.commit === undefined
+        ? (facts.branch ?? '')
+        : `${facts.commit.line} · ${ageWords(now, facts.commit.at)}`;
+  const face = <RowFace ci={code} line={line} title={repoName(repo)} warn={unread !== undefined} word={word} />;
+  const single = row !== undefined && row.workflows.length === 1;
+  return (
+    <li className="grid min-w-0" data-ci-main={repoName(repo)}>
+      {row === undefined ? (
+        <div className={ROW}>{face}</div>
+      ) : single && href !== undefined ? (
+        <RouteLink className={ROW} onNavigate={onNavigate} to={href}>
+          {face}
+        </RouteLink>
       ) : (
-        <CiWord ci={facts.ci.code} word={facts.ci.word} />
+        <button aria-expanded={open} className={ROW} onClick={() => toggle(row.key)} type="button">
+          {face}
+        </button>
       )}
+      {open && row !== undefined && <Workflows now={now} onNavigate={onNavigate} row={row} runHref={runHref} />}
     </li>
   );
 }
 
-/** One commit of one branch: its workflows as a single row, worst state first; a press opens the worst run. */
+/** One commit of one branch: its workflows as a single row, worst state first. A press opens it in place, or goes to the run when there is one. */
 function CommitRow({
   row,
   href,
   now,
   onNavigate,
+  open,
+  runHref,
+  toggle,
 }: {
   readonly row: CiCommitRow;
   readonly href: string | undefined;
   readonly now: number;
   readonly onNavigate: (to: string) => void;
+  readonly open: boolean;
+  readonly runHref: RunHref;
+  readonly toggle: (key: string) => void;
 }) {
-  const body = (
-    <>
-      <span className="min-w-0 text-ui font-medium text-fg [overflow-wrap:anywhere]">
-        <bdi>{row.title}</bdi>{' '}
-        <span className="font-normal text-muted">
-          {row.repo.name} · {row.branch}
-          {row.sha === undefined ? '' : ` · ${row.sha.slice(0, 7)}`} · {row.workflows.length}{' '}
-          {row.workflows.length === 1 ? 'workflow' : 'workflows'} · {agoLabel(now, row.updatedAt)}
-        </span>
-      </span>
-      <CiWord ci={row.ci} minutes={row.minutes} word={CI_WORDS[row.ci].row} />
-    </>
+  const where = row.pr === undefined ? row.branch : `#${row.pr}`;
+  const face = (
+    <RowFace
+      ci={row.ci}
+      line={`${row.repo.name} · ${where} · ${ageWords(now, row.updatedAt)}`}
+      title={row.title}
+      word={rowWord(row.ci, row.minutes, runningMinutes(row.workflows, now))}
+    />
   );
   return (
-    <li className="flex min-w-0" data-run-row={row.key} data-on-main={row.onMain ? '' : undefined}>
-      {href === undefined ? (
-        <div className={ROW}>{body}</div>
-      ) : (
+    <li className="grid min-w-0" data-run-row={row.key} data-on-main={row.onMain ? '' : undefined}>
+      {row.workflows.length === 1 && href !== undefined ? (
         <RouteLink className={ROW} onNavigate={onNavigate} to={href}>
-          {body}
+          {face}
         </RouteLink>
+      ) : (
+        <button aria-expanded={open} className={ROW} onClick={() => toggle(row.key)} type="button">
+          {face}
+        </button>
       )}
+      {open && <Workflows now={now} onNavigate={onNavigate} row={row} runHref={runHref} />}
     </li>
-  );
-}
-
-function FilterSelect({
-  label,
-  value,
-  options,
-  onPick,
-}: {
-  readonly label: string;
-  readonly value: string | undefined;
-  readonly options: readonly string[];
-  readonly onPick: (value: string | undefined) => void;
-}) {
-  return (
-    <label className="grid gap-xs text-meta text-muted">
-      {label}
-      <select
-        className="min-h-[44px] rounded-panel border border-border-strong bg-surface-2 px-2 text-ui text-fg"
-        onChange={event => onPick(event.target.value === '' ? undefined : event.target.value)}
-        value={value ?? ''}
-      >
-        <option value="">All</option>
-        {options.map(each => (
-          <option key={each} value={each}>
-            {each}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
