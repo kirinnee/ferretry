@@ -137,7 +137,7 @@ describe("SignInRuns: the owner's press is refused in words", () => {
       ...base,
       fields: Array.from({ length: 6 }, (_, index) => ({
         ...template,
-        fieldId: `code-${String(index + 1)}`,
+        fieldId: `code_${String(index + 1)}`,
         backendNodeId: index + 1,
       })),
     };
@@ -165,7 +165,7 @@ describe("SignInRuns: the owner's press is refused in words", () => {
       ...base,
       fields: Array.from({ length: 6 }, (_, index) => ({
         ...template,
-        fieldId: `code-${String(index + 1)}`,
+        fieldId: `code_${String(index + 1)}`,
         backendNodeId: index + 1,
       })),
     };

@@ -7,6 +7,7 @@ import {
   PageFactsSchema,
   SignInPageStepSchema,
 } from '../../../contract/index.ts';
+import { boxIdsOf } from '../../../daemon/lib/sign-in-run/run.ts';
 import { pageFacts } from '../daemon/sign-in-run/world.ts';
 
 /** Real page facts with `count` boxes, each its own field id (a split code is one box a digit). */
@@ -17,13 +18,30 @@ const boxes = (count: number) => {
     ...base,
     fields: Array.from({ length: count }, (_, index) => ({
       ...template,
-      fieldId: `code-${String(index + 1)}`,
+      fieldId: `code_${String(index + 1)}`,
       backendNodeId: index + 1,
     })),
   };
 };
 
 describe('how many boxes a page may show', () => {
+  it('should read facts for a split code named as the run names its boxes, up to the longest code', () => {
+    for (const count of [6, INPUT_MAX_PAGE_FIELDS]) {
+      const named = boxIdsOf({
+        kind: 'code',
+        origin: 'https://login.example.com',
+        fields: Array.from({ length: count }, (_, index) => ({
+          role: 'code' as const,
+          selector: `#c${String(index)}`,
+        })),
+      });
+      const base = boxes(count);
+      const facts = { ...base, fields: base.fields.map((field, index) => ({ ...field, fieldId: named[index]?.id })) };
+
+      should(PageFactsSchema.safeParse(facts).success).equal(true);
+    }
+  });
+
   it('should read a code of six small boxes, and up to the longest split code a sign-in step names', () => {
     should(PageFactsSchema.safeParse(boxes(6)).success).equal(true);
     should(PageFactsSchema.safeParse(boxes(INPUT_MAX_PAGE_FIELDS)).success).equal(true);

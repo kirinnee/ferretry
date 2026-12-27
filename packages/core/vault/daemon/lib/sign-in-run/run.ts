@@ -798,7 +798,7 @@ function secretJob(facts: PageFacts, boxIds: readonly string[]): ClearJob | unde
   return fields.length === 0 ? undefined : { navigationId: facts.navigationId, fields };
 }
 
-/** The boxes of a step, each with the id it is looked at and typed by: one box for a role, or `code-1`…`code-n` when the page has a box for each character. */
+/** The boxes of a step, each with the id it is looked at and typed by: one box for a role, or `code_1`…`code_n` when the page has a box for each character. */
 export function boxIdsOf(at: SignInPageStep): { id: string; role: HeldRole; selector: string }[] {
   const codes = at.fields.filter(field => field.role === 'code');
   let next = 0;
@@ -806,7 +806,7 @@ export function boxIdsOf(at: SignInPageStep): { id: string; role: HeldRole; sele
     if (field.role !== 'code' || codes.length < 2)
       return { id: field.role, role: field.role, selector: field.selector };
     next += 1;
-    return { id: `code-${String(next)}`, role: field.role, selector: field.selector };
+    return { id: `code_${String(next)}`, role: field.role, selector: field.selector };
   });
 }
 

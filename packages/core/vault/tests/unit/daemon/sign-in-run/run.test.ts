@@ -732,7 +732,7 @@ function codeBoxes(count: number): PageFacts {
     ...base,
     fields: Array.from({ length: count }, (_, index) => ({
       ...template,
-      fieldId: `code-${String(index + 1)}`,
+      fieldId: `code_${String(index + 1)}`,
       backendNodeId: index + 1,
     })),
   };
@@ -904,7 +904,7 @@ describe('VaultSignInRun: a code with one box for each character', () => {
     should(t.run.answer(new Map([['code', ONE_TIME]]))).equal('taken');
     should(await pending).equal('typed');
     should(t.typed.length).equal(1);
-    should(t.typed[0]?.values).eql([...ONE_TIME].map((text, index) => ({ field: `code-${String(index + 1)}`, text })));
+    should(t.typed[0]?.values).eql([...ONE_TIME].map((text, index) => ({ field: `code_${String(index + 1)}`, text })));
   });
 
   it('should refuse a code of another length with the count and take nothing', async () => {
