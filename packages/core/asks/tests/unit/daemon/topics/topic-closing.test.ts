@@ -206,6 +206,33 @@ describe('the owner closes a topic', () => {
     expect(jsonBody(await call(`/v1/topics/${topic.id}/open`, {}))).toEqual({ opened: true });
     expect(await stateOf(topic.id)).toBe('open');
   });
+  test("a close that lands between the read and the write: a part's raise still arrives, on no topic", async () => {
+    const topic = await made();
+    const store = rig.store();
+    const real = store.commit.bind(store);
+    let once = true;
+    store.commit = (async (mutation: Parameters<typeof real>[0]) => {
+      if (once && mutation.request.caller === 'board') {
+        once = false;
+        await topics.closeTopic('host', topic.id, 'late');
+      }
+      return await real(mutation);
+    }) as never;
+    try {
+      const item = await topics.raiseAgenda('board', agenda(topic.id), {
+        ...meta('board'),
+        raiseKey: `k:${crypto.randomUUID()}`,
+      });
+      const [stored] = await store.rows<{ topic_id: number; ask_id: number }>({
+        sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
+        params: [Number(item.slice(1))],
+      });
+      expect(stored?.topic_id).toBe(stored?.ask_id);
+      expect(await stateOf(topic.id)).toBe('archived');
+    } finally {
+      store.commit = real as never;
+    }
+  });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
