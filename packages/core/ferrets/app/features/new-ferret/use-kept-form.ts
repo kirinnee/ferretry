@@ -3,7 +3,14 @@
 import type { ContinuePick } from '@ferretry/core-ferrets/contract';
 import { useEffect, useRef, useState } from 'react';
 import type { FerretsClient } from '../../lib/client.ts';
-import { emptyNewFerretDraft, type NewFerretDraft, type StartAttempt, startedByAttempt } from './new-ferret-draft.ts';
+import {
+  emptyNewFerretDraft,
+  keepableAttempt,
+  type NewFerretDraft,
+  restoredAttempt,
+  type StartAttempt,
+  startedByAttempt,
+} from './new-ferret-draft.ts';
 import { dropForm, keepForm, type KeptForm, keptForm } from './new-ferret-kept.ts';
 
 /** How the page was opened: what its address names (a Launch button's runtime, the folder of "Start a ferret here"), and where. */
@@ -65,7 +72,7 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
       ...linked,
     },
     kept,
-    attempt: whole ? kept.attempt : undefined,
+    attempt: whole && kept.attempt !== undefined ? restoredAttempt(kept.attempt) : undefined,
     picked: chosen === undefined ? null : (kept.picked ?? null),
   };
 }
@@ -144,7 +151,7 @@ export function useKeptForm(options: {
       link: opened.link,
       chosen: { ...chosen, runtime: lastRuntime.current },
       ...(picked === null ? {} : { picked }),
-      ...(pending === undefined ? {} : { attempt: pending }),
+      ...(pending === undefined || keepableAttempt(pending) === undefined ? {} : { attempt: keepableAttempt(pending) }),
     });
     setRefused(!kept);
   };

@@ -4,7 +4,11 @@ import {
   canStartFerret,
   emptyNewFerretDraft,
   type NewFerretDraft,
+  keepableAttempt,
+  restoredAttempt,
+  sealedAttempt,
   startAttemptFor,
+  startedByAttempt,
   startFerret,
 } from '../../../../app/features/new-ferret/new-ferret-draft.ts';
 import { type Call, scripted } from '../support/client.ts';
@@ -274,6 +278,36 @@ describe('a start that carries files', () => {
     expect(startAttemptFor(draft(), first, [FILE])).toBe(first);
     expect(startAttemptFor(draft(), first, [])).not.toBe(first);
     expect(startAttemptFor(draft(), first, [FILE, { ...FILE, filename: 'b.txt' }]).requestId).not.toBe(first.requestId);
+  });
+
+  it('keeps a start with files as its id and digest only, never as the body, and reads an old record as before', async () => {
+    const withFiles = await sealedAttempt(startAttemptFor(draft(), undefined, [FILE]));
+    expect(withFiles.digest).toMatch(/^[0-9a-f]{64}$/u);
+    const kept = keepableAttempt(withFiles);
+    expect(kept).toEqual({ requestId: withFiles.requestId, digest: withFiles.digest });
+    expect(JSON.stringify(kept)).not.toContain(FILE.base64);
+    const plain = startAttemptFor(draft());
+    expect(keepableAttempt(plain)).toEqual({ requestId: plain.requestId, payload: plain.payload });
+    // Read back: the old form (a body) as it was, the new one (a digest) as a start that carried files.
+    expect(restoredAttempt({ requestId: 'r', payload: '{"a":1}' })).toEqual({ requestId: 'r', payload: '{"a":1}' });
+    expect(restoredAttempt({ requestId: 'r', digest: 'd'.repeat(64) })).toEqual({
+      requestId: 'r',
+      payload: '',
+      digest: 'd'.repeat(64),
+      withFiles: true,
+    });
+    // A start with files and no digest (no WebCrypto) is not kept at all: its files are never put in the store.
+    expect(keepableAttempt(startAttemptFor(draft(), undefined, [FILE]))).toBeUndefined();
+  });
+
+  it('asks the daemon about a restored start by its digest, and a reload without the files is a new start', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ 'GET /v1/ferrets/by-request/:requestId': { id: 'F2', state: 'running' } }, calls);
+    const restored = restoredAttempt({ requestId: 'req-9', digest: 'a'.repeat(64) });
+    expect(await startedByAttempt(client, restored)).toBe('F2');
+    expect(calls[0]?.query).toEqual({ payload: 'a'.repeat(64) });
+    // The files are gone after a reload: the same words with no files are another body, so another request.
+    expect(startAttemptFor(draft(), restored).requestId).not.toBe('req-9');
   });
 
   it('sends them with the start call', async () => {
