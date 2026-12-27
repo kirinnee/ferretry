@@ -1044,7 +1044,7 @@ describe('VaultSignInRun: giving the tab back', () => {
 
   it('should hold no value while the page is asked to empty its boxes', async () => {
     const t = await typedOnce();
-    should(t.holder.has('password')).equal(true);
+    should(t.holder.canKeep()).equal(true);
     await t.run.end('stopped');
 
     should(t.cleared.count).equal(1);

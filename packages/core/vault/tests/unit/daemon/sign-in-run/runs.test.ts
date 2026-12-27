@@ -440,7 +440,7 @@ describe('SignInRuns: the Save question', () => {
     await flush();
     await press(t, FERRET, run, { password: SECRET });
     await second;
-    await run.end('worked');
+    await run.end('worked', { oneSite: true });
     const [request] = await t.service.list(HOST, FERRET);
     const result = await t.service.saveSignIn(FERRET, request?.id as string, saveBody('save'), HOST);
 
