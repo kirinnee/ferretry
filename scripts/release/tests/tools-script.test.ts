@@ -87,3 +87,53 @@ describe('the installer runs the daemon’s own text for git, Chrome and a sign-
     }
   });
 });
+
+describe('the root lock is held by the text alone, never by what the text starts', () => {
+  /** The app's text for one tool, run by a real sh in a folder of its own: the lock folder and PATH point into it, apt-get is a stand-in. */
+  const world = (aptGet: string, manager: 'apt' | 'dnf' = 'apt', tool: ToolId = 'git') => {
+    const dir = mkdtempSync(join(tmpdir(), 'tools-lock-'));
+    dirs.push(dir);
+    const bin = join(dir, 'bin');
+    Bun.spawnSync(['mkdir', '-p', bin]);
+    writeFileSync(join(bin, manager === 'apt' ? 'apt-get' : 'dnf'), aptGet, { mode: 0o755 });
+    const text = (scriptFor(manager, [tool]) ?? '')
+      .replaceAll('/var/lib/ferretry', join(dir, 'lib'))
+      .replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin', `PATH=${bin}:/usr/sbin:/usr/bin:/sbin:/bin`);
+    const run = (): string => {
+      const out = Bun.spawnSync([SH, '-c', text], { stdin: 'ignore' });
+      expect(out.exitCode).toBe(0);
+      return out.stdout.toString();
+    };
+    return { run, text };
+  };
+  const HAS_FLOCK = Bun.which('flock') !== null;
+
+  test.skipIf(!HAS_FLOCK)(
+    'apt-get leaves a sleeping child behind (a package that starts its own service): the text ends, and a second run is NOT busy',
+    () => {
+      const w = world('#!/bin/sh\n(sleep 6 >/dev/null 2>&1 &)\nexit 0\n');
+      expect(w.run()).toContain('@@ok git');
+      const second = w.run();
+      expect(second).not.toContain('@@busy');
+      expect(second).toContain('@@ok git');
+    },
+  );
+
+  test.skipIf(!HAS_FLOCK)('while the text itself still runs, a second run IS busy and changes nothing', () => {
+    const w = world('#!/bin/sh\nsleep 3\nexit 0\n');
+    const first = Bun.spawn([SH, '-c', w.text], { stdin: 'ignore', stdout: 'pipe' });
+    Bun.sleepSync(1000);
+    const out = Bun.spawnSync([SH, '-c', w.text], { stdin: 'ignore' });
+    expect(out.stdout.toString()).toContain('@@busy');
+    expect(out.stdout.toString()).not.toContain('@@start');
+    return first.exited;
+  });
+
+  test('a computer with no flock at all goes on without the lock: never "busy", the install runs', () => {
+    const w = world('#!/bin/sh\nexit 0\n');
+    const noFlock = w.text.replace(/\bflock\b/g, 'flock-is-not-here-xyz');
+    const out = Bun.spawnSync([SH, '-c', noFlock], { stdin: 'ignore' });
+    expect(out.stdout.toString()).not.toContain('@@busy');
+    expect(out.stdout.toString()).toContain('@@ok git');
+  });
+});
