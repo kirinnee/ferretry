@@ -1,7 +1,6 @@
 # Fireworks AI for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint), for OpenCode on the same key: one key, three tools.
 label: Fireworks
 summary: Claude Code, Codex and OpenCode on open models with one Fireworks key. A Fire Pass key does not work in Codex.
-group: makers
 docs: https://docs.fireworks.ai/tools-sdks/anthropic-compatibility
 verified: '2026-12-26'
 catalog: fireworks

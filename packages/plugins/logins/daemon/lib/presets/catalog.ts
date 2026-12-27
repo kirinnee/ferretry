@@ -30,6 +30,13 @@ import openrouter from '../../data/endpoints/openrouter.yaml' with { type: 'text
 import qwenCodingPlan from '../../data/endpoints/qwen-coding-plan.yaml' with { type: 'text' };
 import vercelAiGateway from '../../data/endpoints/vercel-ai-gateway.yaml' with { type: 'text' };
 import zaiGlm from '../../data/endpoints/zai-glm.yaml' with { type: 'text' };
+import baseten from '../../data/endpoints/baseten.yaml' with { type: 'text' };
+import deepinfra from '../../data/endpoints/deepinfra.yaml' with { type: 'text' };
+import fireworks from '../../data/endpoints/fireworks.yaml' with { type: 'text' };
+import friendli from '../../data/endpoints/friendli.yaml' with { type: 'text' };
+import novita from '../../data/endpoints/novita.yaml' with { type: 'text' };
+import synthetic from '../../data/endpoints/synthetic.yaml' with { type: 'text' };
+import together from '../../data/endpoints/together.yaml' with { type: 'text' };
 import { readConfigText } from '@ferretry/std/yaml';
 import { type ProviderPreset, ProviderPresetFileSchema, presetFromFile } from './schema.ts';
 
@@ -61,6 +68,13 @@ const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   'ollama-codex': ollamaCodex,
   'github-copilot-api-key': githubCopilotApiKey,
   'kiro-api-key': kiroApiKey,
+  baseten,
+  deepinfra,
+  fireworks,
+  friendli,
+  novita,
+  synthetic,
+  together,
 });
 
 /** A built-in preset that does not check: a defect in this repository, never a person's mistake. */

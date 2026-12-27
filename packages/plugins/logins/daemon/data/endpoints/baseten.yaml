@@ -1,7 +1,6 @@
 # Baseten Model APIs for Claude Code (its Anthropic Messages endpoint) and, on the same key, OpenCode.
 label: Baseten
 summary: Claude Code and OpenCode on open models with one Baseten key.
-group: makers
 docs: https://docs.baseten.co/reference/inference-api/messages
 verified: '2026-12-26'
 catalog: baseten
