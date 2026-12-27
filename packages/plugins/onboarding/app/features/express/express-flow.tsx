@@ -45,6 +45,7 @@ import {
   runFor,
   wordsOf,
 } from './express-ops.ts';
+import { ConnectGithubPage } from './github-panel.tsx';
 import { keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts';
 import {
   HavePage,
@@ -935,6 +936,8 @@ function Ready({
       live = false;
     };
   }, [client, ferret, place.tool]);
+  // "Connect GitHub" on the last page: a panel on this same page flow, Back returns to the last page.
+  const [connectingGithub, setConnectingGithub] = useState(false);
   const offers = useMemo<readonly Offer[]>(() => {
     if (ferret === undefined) return [];
     const at = (id: string, title: string, line: string, href: string | undefined): readonly Offer[] =>
@@ -958,6 +961,12 @@ function Ready({
         'Instructions, skills and settings you already use',
         daemonSettingsHref(daemon, 'runtimes', 'import'),
       ),
+      {
+        id: 'github',
+        title: 'Connect GitHub',
+        line: 'Pick the account your ferrets push as',
+        onPress: () => setConnectingGithub(true),
+      },
     ];
   }, [daemon, ferret, place.tool, runtime, standing.words]);
   if (have === undefined) return null;
@@ -966,6 +975,7 @@ function Ready({
     giveUp(place.secret === undefined ? {} : { login: place.login, secret: place.secret });
     back();
   };
+  if (connectingGithub) return <ConnectGithubPage daemon={daemon} onBack={() => setConnectingGithub(false)} />;
   if (needsLine && tools.view !== undefined)
     return (
       <LinePage
