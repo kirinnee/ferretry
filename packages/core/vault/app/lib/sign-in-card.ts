@@ -21,12 +21,7 @@ interface AddressView {
   readonly ascii: string | undefined;
   /** `https`: the lock. Anything else (this very computer over `http`) shows no lock and says "not encrypted". */
   readonly secure: boolean;
-  /** A part longer than this is allowed to break when it is longer than the whole line, so the whole address stands once more below. */
-  readonly repeat: boolean;
 }
-
-/** A part longer than this many characters may be wider than a phone's line. */
-const LONG_PART = 28;
 
 const BASE = 36;
 const T_MIN = 1;
@@ -95,7 +90,7 @@ export function addressView(origin: string): AddressView {
     url = new URL(origin);
   } catch {
     // The contract only carries exact origins; anything else is drawn as the whole text, never cut.
-    return { text: origin, parts: [{ text: origin, upTo: origin }], ascii: undefined, secure: false, repeat: false };
+    return { text: origin, parts: [{ text: origin, upTo: origin }], ascii: undefined, secure: false };
   }
   const port = url.port === '' ? '' : `:${url.port}`;
   const host = readable(url.hostname);
@@ -109,7 +104,6 @@ export function addressView(origin: string): AddressView {
     parts,
     ascii,
     secure: url.protocol === 'https:',
-    repeat: labels.some(label => label.length > LONG_PART),
   };
 }
 
@@ -191,15 +185,31 @@ export function stepWords(card: Pick<SignInCard, 'steps' | 'phase'>): string {
 }
 
 export const DONE_WORDS = 'sent, the site went on';
-export const DONE_AT_END_WORDS = 'taken';
 export const TYPED_WAITING_WORDS = 'typed, waiting for the site';
-export const ASLEEP_CODE_WORDS = 'The site sends this code after your password';
-export const ASLEEP_WORDS = 'Comes next';
+
+const SLEEP_NAME: Readonly<Record<SignInStepKind, string>> = {
+  username: 'Username',
+  password: 'Password',
+  login: 'Username and password',
+  code: 'Code',
+  phone: 'Your phone',
+  person: 'Your turn',
+};
+
+/** One quiet line for a step that is not asked yet. It names no address: that comes when the step wakes up. */
+export const sleepWords = (kind: SignInStepKind): string =>
+  kind === 'code' ? 'Code: the site sends it after your password.' : `${SLEEP_NAME[kind]}: comes next.`;
+
+/** A sentence pair as two parts, the first one to be drawn stronger: "What happened. What to do." */
+export function twoSentences(words: string): readonly [string, string] {
+  const at = words.indexOf('. ');
+  return at < 0 ? [words, ''] : [words.slice(0, at + 1), words.slice(at + 2)];
+}
 
 /** The one line under a password or a code box: what the ferret does not see. `undefined` under a username: it may stand on the page. */
 export function neverSeesWords(role: Role, who: string): string | undefined {
-  if (role === 'password') return `${who} never sees your password`;
-  if (role === 'code') return `${who} never sees your code`;
+  if (role === 'password') return `${who} never sees your password.`;
+  if (role === 'code') return `${who} never sees your code.`;
   return undefined;
 }
 

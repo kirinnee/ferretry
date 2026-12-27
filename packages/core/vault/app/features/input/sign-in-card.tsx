@@ -19,12 +19,9 @@ import { cancelInput, deliverInput, saveSignIn } from '../../lib/input-api.ts';
 import { inputFailure } from '../../lib/input-card.ts';
 import {
   addressView,
-  ASLEEP_CODE_WORDS,
-  ASLEEP_WORDS,
   CODE_ASKED_EACH_TIME,
   CODE_FROM_CHOICES,
   CODE_FROM_QUESTION,
-  DONE_AT_END_WORDS,
   DONE_WORDS,
   landedWords,
   neverSeesWords,
@@ -40,14 +37,16 @@ import {
   SAVE_USES_WORDS,
   savingTimeOver,
   SEND_WORDS,
+  sleepWords,
   stepWords,
   STOP_WORDS,
   stoppedWords,
   TOO_LATE_WORDS,
   TYPED_WAITING_WORDS,
+  twoSentences,
   wrongWords,
 } from '../../lib/sign-in-card.ts';
-import { Eye, EyeOff, type VaultClient } from '../../shell.tsx';
+import { AlertTriangle, Eye, EyeOff, type VaultClient } from '../../shell.tsx';
 
 interface SignInCardProps {
   readonly request: InputRequest;
@@ -88,7 +87,7 @@ function Lock() {
   return (
     <svg
       aria-label="encrypted"
-      className="shrink-0 text-ok"
+      className="mr-1 inline-block shrink-0 align-[-2px] text-ok"
       data-sign-in-lock=""
       fill="none"
       height="14"
@@ -111,19 +110,19 @@ function Address({ origin, big = false }: { readonly origin: string; readonly bi
   const view = addressView(origin);
   return (
     <span className="flex min-w-0 max-w-full flex-col" data-sign-in-address="">
-      <span className={`flex min-w-0 flex-wrap items-baseline gap-x-1 ${big ? 'text-ui' : 'text-meta'}`}>
-        {view.secure ? <Lock /> : null}
-        <span className="min-w-0 max-w-full" data-sign-in-address-text={view.text}>
-          {view.parts.map(part => (
-            // A part stays whole; only a part longer than the whole line may break, and then it is written again below.
-            // The text up to and including a part is its key: the same label twice (a.a.example) still gets two.
+      <span className={`min-w-0 max-w-full ${big ? 'text-ui' : 'text-meta'}`}>
+        <span data-sign-in-address-text={view.text}>
+          {view.parts.map((part, at) => (
+            // A part stays whole; only a part longer than the whole line may break inside. The lock stands in front of the first
+            // letter, in the first part, so it never has a line of its own. The text up to and including a part is its key.
             <span className="inline-block max-w-full [overflow-wrap:anywhere]" key={part.upTo}>
+              {at === 0 && view.secure ? <Lock /> : null}
               {part.text}
             </span>
           ))}
         </span>
         {view.secure ? null : (
-          <span className="text-warn" data-sign-in-not-encrypted="">
+          <span className="ml-1 text-warn" data-sign-in-not-encrypted="">
             {NOT_ENCRYPTED}
           </span>
         )}
@@ -133,11 +132,6 @@ function Address({ origin, big = false }: { readonly origin: string; readonly bi
           {view.ascii}
         </span>
       )}
-      {view.repeat ? (
-        <span className="break-all text-meta text-muted" data-sign-in-address-again="">
-          {view.text}
-        </span>
-      ) : null}
     </span>
   );
 }
@@ -158,47 +152,35 @@ const Ring = () => (
 );
 
 /** A line above the field: a step that was sent, or one that runs. */
-function RowLine({
-  row,
-  ending,
-  running,
-}: {
-  readonly row: Step;
-  readonly ending: boolean;
-  readonly running: boolean;
-}) {
+function RowLine({ row, running }: { readonly row: Step; readonly running: boolean }) {
   return (
+    // A step that was sent needs no address: it stands in the head, at the box one types into and in the Save lines.
     <li
-      className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui text-fg"
       data-sign-in-row={row.state}
       data-sign-in-row-kind={row.kind}
     >
-      <span className="flex min-w-0 items-center gap-2 text-ui text-fg">
-        {running ? <Ring /> : <Tick />}
-        <span className="font-semibold">{ROW_NAME[row.kind]}</span>
-        <span className="text-meta text-muted" data-sign-in-row-state="">
-          {running ? TYPED_WAITING_WORDS : ending ? DONE_AT_END_WORDS : DONE_WORDS}
-        </span>
+      {running ? <Ring /> : <Tick />}
+      <span className="font-semibold">{ROW_NAME[row.kind]}</span>
+      <span className="text-meta text-muted" data-sign-in-row-state="">
+        {running ? TYPED_WAITING_WORDS : DONE_WORDS}
       </span>
-      <Address origin={row.origin} />
     </li>
   );
 }
 
-/** A step that is not asked yet: asleep, dashed, grey. A code says why it waits. */
+/** A step that is not asked yet: ONE quiet line, no address (it comes when the step wakes up). */
 function AsleepRow({ row }: { readonly row: Step }) {
   return (
-    <li
-      className="flex min-w-0 flex-col gap-1 rounded-panel border border-dashed border-border p-panel text-meta text-muted"
-      data-sign-in-row="next"
-      data-sign-in-row-kind={row.kind}
-    >
-      <span className="font-semibold text-muted">{ROW_NAME[row.kind]}</span>
-      <span>{row.kind === 'code' ? ASLEEP_CODE_WORDS : ASLEEP_WORDS}</span>
-      <Address origin={row.origin} />
+    <li className="m-0 text-meta text-muted" data-sign-in-row="next" data-sign-in-row-kind={row.kind}>
+      {sleepWords(row.kind)}
     </li>
   );
 }
+
+/** Two buttons: each half the width on a phone, Send at the right; at a desk they sit at the right, as wide as their words. */
+const ACTIONS =
+  'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end [&>*:only-child]:col-span-2';
 
 const roleOf = (id: string): Role | undefined =>
   id === 'username' || id === 'password' || id === 'code' ? id : undefined;
@@ -480,17 +462,21 @@ export function SignInCard({
 
   // The steps in the order the site asked them; the boxes stand in the place of the step that is asked now.
   const rows: ReactNode[] = [];
+  /** Steps not asked yet: one quiet line each, after the buttons, so the box, its sentence and Send are seen together. */
+  const sleeping: ReactNode[] = [];
   let placed = false;
-  card.steps.forEach((row, at) => {
-    const key = `row-${at}`;
-    if (row.state === 'done') rows.push(<RowLine ending={card.phase === 'save'} key={key} row={row} running={false} />);
-    else if (row.state === 'now') {
-      if (asking) {
-        placed = true;
-        rows.push(fieldsBlock);
-      } else if (card.phase === 'typing') rows.push(<RowLine ending={false} key={key} row={row} running />);
-    } else rows.push(<AsleepRow key={key} row={row} />);
-  });
+  // At the Save question the steps are gone: "Signed in", then the question (they stand in its lines anyway).
+  if (card.phase !== 'save')
+    card.steps.forEach((row, at) => {
+      const key = `row-${at}`;
+      if (row.state === 'done') rows.push(<RowLine key={key} row={row} running={false} />);
+      else if (row.state === 'now') {
+        if (asking) {
+          placed = true;
+          rows.push(fieldsBlock);
+        } else if (card.phase === 'typing') rows.push(<RowLine key={key} row={row} running />);
+      } else sleeping.push(<AsleepRow key={key} row={row} />);
+    });
   // A card that asks for a box with no row to stand in (the daemon moved on first) still shows the box.
   if (asking && !placed) rows.push(fieldsBlock);
 
@@ -500,7 +486,7 @@ export function SignInCard({
   return (
     <form
       aria-labelledby={headingId}
-      className="mx-auto flex w-full min-w-0 max-w-[460px] flex-col gap-3"
+      className={`mx-auto flex w-full min-w-0 max-w-[460px] flex-col gap-3${embedded === true ? '' : ' kt-panel p-[16px]'}`}
       data-sign-in-card=""
       data-sign-in-phase={card.phase}
       onSubmit={event => void send(event)}
@@ -522,13 +508,16 @@ export function SignInCard({
       </div>
 
       {wrong === undefined ? null : (
-        <p
-          className="m-0 rounded-panel border border-warn-border bg-warn-bg p-panel text-ui text-fg"
+        <div
+          className="m-0 flex items-start gap-2 rounded-panel border border-warn-border bg-warn-bg p-panel text-ui text-fg"
           data-sign-in-wrong=""
           role="alert"
         >
-          {wrong}
-        </p>
+          <AlertTriangle aria-hidden="true" className="mt-[2px] shrink-0 text-warn" size={16} />
+          <p className="m-0">
+            <strong className="[font-weight:650]">{twoSentences(wrong)[0]}</strong> {twoSentences(wrong)[1]}
+          </p>
+        </div>
       )}
 
       {rows.length === 0 ? null : <ul className="m-0 flex list-none flex-col gap-3 p-0">{rows}</ul>}
@@ -609,12 +598,12 @@ export function SignInCard({
             {SAVE_USES_WORDS}
           </p>
           {save.pressed === undefined ? null : (
-            <p className="m-0 text-ui text-fg" data-sign-in-pressed="">
+            <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-pressed="">
               {pressedWords(save.pressed)}
             </p>
           )}
           {save.landed === undefined ? null : (
-            <p className="m-0 text-ui text-fg" data-sign-in-landed="">
+            <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-landed="">
               {landedWords(save.landed)}
             </p>
           )}
@@ -650,9 +639,9 @@ export function SignInCard({
               {TOO_LATE_WORDS}
             </p>
           ) : (
-            <div className="flex flex-wrap items-center justify-end gap-2" ref={actionsRef}>
+            <div className={ACTIONS} ref={actionsRef}>
               <Button
-                className="min-h-[44px]"
+                className="min-h-[44px] w-full sm:w-auto"
                 data-sign-in-not-now=""
                 disabled={sending}
                 onClick={() => void answerSave('not_now')}
@@ -663,7 +652,7 @@ export function SignInCard({
               <Button
                 busy={sending}
                 busyLabel="Saving…"
-                className="min-h-[44px] justify-center"
+                className="min-h-[44px] w-full justify-center sm:w-auto"
                 data-sign-in-save-button=""
                 disabled={sending || name.trim() === ''}
                 onClick={() => void answerSave('save')}
@@ -676,9 +665,9 @@ export function SignInCard({
           )}
         </div>
       ) : card.phase === 'save' ? null : (
-        <div className="flex flex-wrap items-center justify-end gap-2" ref={actionsRef}>
+        <div className={ACTIONS} ref={actionsRef}>
           <Button
-            className="min-h-[44px]"
+            className="min-h-[44px] w-full sm:w-auto"
             data-input-cancel=""
             disabled={sending}
             onClick={() => void stop()}
@@ -690,7 +679,7 @@ export function SignInCard({
             <Button
               busy={sending}
               busyLabel="Sending…"
-              className="min-h-[44px] justify-center"
+              className="min-h-[44px] w-full justify-center sm:w-auto"
               data-input-send=""
               disabled={off || !allFilled}
               type="submit"
@@ -701,6 +690,7 @@ export function SignInCard({
           ) : null}
         </div>
       )}
+      {sleeping.length === 0 ? null : <ul className="m-0 flex list-none flex-col gap-1 p-0">{sleeping}</ul>}
     </form>
   );
 }
