@@ -3,9 +3,8 @@
  * (docs/agenda.md). Today it was one row of the shell's ferret Actions menu; that registry is gone, and a plugin draws its
  * own control in the ferret's toolbar (`ferret.toolbar`, as Lessons draws "Passive lessons"), so this is that control.
  *
- * The switch decides only what the ferret is TOLD — whether it keeps an agenda the owner can see. Its instructions were
- * fixed when it started, so a change takes effect at its next launch and nothing is sent to it; the daemon's own `note`
- * says so, and that line shows it.
+ * Off, the ferret answers in its chat and makes no new item. It holds from the next message on, with no restart; the daemon's own `note`
+ * says so, and that line shows it. What stands open stays.
  *
  * The state is Agenda's own (`GET /v1/ferrets/:ferretId/agenda-mode`), read when the switch is drawn. Once switched, the
  * answer the daemon gave is what the switch shows, so it never flips back under the reader.
@@ -116,7 +115,7 @@ export function AgendaModeSwitch({
         onChange={event => flip(event.target.checked)}
       />
       <ListTodo size={15} aria-hidden="true" />
-      Agenda mode
+      Agenda
       <span className="text-meta text-muted">{known ? (on ? 'On' : 'Off') : ''}</span>
     </label>
   );

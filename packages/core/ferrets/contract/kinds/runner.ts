@@ -293,6 +293,14 @@ export interface Runner {
   ): Promise<Result<RunningFerret, AttachRefusal>>;
   alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean>;
   /**
+   * Additive: why this runner cannot START a ferret right now, as ONE sentence a person reads (the app and `fy` show it as it
+   * is), or `undefined` when it can. Ferrets asks it BEFORE a start, a resume or a revive writes anything, and never of a
+   * ferret that already runs; the asking is not cached by Ferrets, so a program installed a minute later is seen by the next
+   * start with no restart. It must run nothing that could hurt. An absent method, `undefined`, a rejection and an answer later
+   * than about two seconds all mean "not blocked": the start goes on as before and a later failure is told by `explained`.
+   */
+  unavailable?(): Promise<string | undefined>;
+  /**
    * A raw process signal: `interrupt` is the runner's own interrupt key (tmux: `C-c`), which can QUIT a harness at an
    * idle prompt. Never a harness's turn stop: that is {@link Runner.stopTurn}.
    */

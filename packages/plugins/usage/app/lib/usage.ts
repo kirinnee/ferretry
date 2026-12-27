@@ -56,6 +56,8 @@ export interface ResolvedQuota {
   readonly weeklyPercent?: number;
   readonly fiveHourResetAt?: number;
   readonly weeklyResetAt?: number;
+  /** When THIS login's own reading was taken (an instant), when the daemon knows it. */
+  readonly readAt?: string;
   readonly atLimit?: boolean;
   readonly authOk?: boolean;
   /** An environment login's prepaid credit, when its provider reports one. */
@@ -127,6 +129,7 @@ export class DaemonUsageIndex {
         weeklyPercent: account.weeklyPercent,
         fiveHourResetAt: account.fiveHourResetAt,
         weeklyResetAt: account.weeklyResetAt,
+        ...(account.readAt === undefined ? {} : { readAt: account.readAt }),
         atLimit: account.atLimit,
         authOk: account.authOk,
         ...(account.balance === undefined ? {} : { balance: account.balance }),

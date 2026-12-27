@@ -327,9 +327,10 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
 | Hypermedia (`ferretry-hypermedia`)                                       | a ferret whose switch is `1`; an interactive ferret by default | `FY_HYPERMEDIA`                               |
 | Pack mode (`ferretry-pack`), with the routing line                       | a ferret whose switch is `1`                                   | `FY_PACK`, `FY_PACK_ROUTING`                  |
 
-- **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
-  permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn also asks for an
-  answer that stands only in the chat (on); what the owner must do is asked for as an item either way. The rules for asking are the instructions of the Agenda (`agenda.md`) or, with it off, of Asks (`chat.md`, `notify.md`), which reach a lead
+- **Agenda mode has a text at launch only when it is off** (`agenda-off`, a lead's last word on it: answer in the chat, make no new item). Its old
+  words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` withholds no instruction yet: a lead that starts with it off reads the
+  agenda's text and then that it does not hold. A running ferret hears a switch with its next message
+  ([agenda.md](agenda.md#agenda-mode-is-a-switch)). The rules for asking are the instructions of the Agenda (`agenda.md`) or, with it off, of Asks (`chat.md`, `notify.md`), which reach a lead
   whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
   report to your lead". A new section added to the wrapper's lists must be said here or named in
   `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
@@ -418,7 +419,8 @@ so the next message queues nothing. The Instructions row then shows the new size
   the next owner message offers it again.
 - **A record with no fingerprint** (launched before they were kept) compares sizes. A session with no
   record at all is told nothing, because nothing says what it has.
-- **The per-ferret sections** (Hypermedia, Pack mode, Agenda mode, Learning) still change only at a restart. They depend
+- **Agenda mode** holds from the ferret's next message on ([agenda.md](agenda.md#agenda-mode-is-a-switch)).
+- **The other per-ferret sections** (Hypermedia, Pack mode, Learning) still change only at a restart. They depend
   on switches and on the routing prompt. The Settings row's "Running with older settings — Restart to apply"
   still covers every change, because the wrapper that carries all the sections is part of its digest.
 

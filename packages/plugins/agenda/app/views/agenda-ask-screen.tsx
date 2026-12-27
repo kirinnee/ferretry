@@ -17,7 +17,7 @@ import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { placeFromSearch, placeHref } from '../lib/places.ts';
-import { useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
+import { topicAddress, useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
@@ -87,6 +87,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
           key={ask.data}
           ofRequest={ofRequest}
           onAnswering={onAnswering}
+          onTopic={topic => navigate(topicAddress({ daemon, ferret: topic.from, topic: topic.id }), { replace: true })}
           onBack={back}
           runtime={runtime}
         />

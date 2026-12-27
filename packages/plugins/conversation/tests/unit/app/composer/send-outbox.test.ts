@@ -323,11 +323,11 @@ describe('SendOutbox', () => {
     const { outcome } = await outbox.submit({ ...input('see attached'), files: [text('big.bin')] });
     expect(outcome).toMatchObject({
       kind: 'refused',
-      reason: 'big.bin could not be uploaded: Files must be 20 MiB or smaller',
+      reason: 'big.bin could not be uploaded: This file is too big for one request. Send it again.',
     });
     expect(outbox.snapshot()[0]).toMatchObject({
       refused: true,
-      reason: 'big.bin could not be uploaded: Files must be 20 MiB or smaller',
+      reason: 'big.bin could not be uploaded: This file is too big for one request. Send it again.',
     });
     expect(host.received).toEqual([]);
   });

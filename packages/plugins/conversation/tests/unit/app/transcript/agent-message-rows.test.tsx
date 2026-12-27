@@ -50,7 +50,13 @@ const proved = (navigated: string[]) => ({
 });
 
 describe('a message from another ferret', () => {
-  test("shows the sender's label as a small chip beside the kind, and none when it sent none", () => {
+  test('says only "blocker" of the sender’s label: action and fyi say nothing', () => {
+    for (const quiet of ['action', 'fyi'] as const)
+      expect(
+        render(<TranscriptRow entry={{ ...PEER, peer: { ...PEER.peer!, label: quiet } }} />).root.findAllByProps({
+          className: 'fy-peer-label',
+        }),
+      ).toHaveLength(0);
     const labelled = render(<TranscriptRow entry={{ ...PEER, peer: { ...PEER.peer!, label: 'blocker' } }} />);
     const chip = labelled.root.findByProps({ className: 'fy-peer-label' });
     expect(chip.props['data-peer-label']).toBe('blocker');
@@ -71,7 +77,9 @@ describe('a message from another ferret', () => {
     const text = textOf(view);
     expect(text).not.toContain('You');
     expect(text).toContain('Message from ferret');
-    expect(view.root.findByProps({ className: 'fy-peer-avatar' }).children).toEqual(['T']);
+    // No round letter and no visible word "ferret": the screen reader still hears who it is from.
+    expect(view.root.findAllByProps({ className: 'fy-peer-avatar' })).toHaveLength(0);
+    expect(view.root.findAllByProps({ className: 'fy-peer-role' })).toHaveLength(0);
     // The sender is a real reference, through the one renderer, so it opens that ferret's session.
     const [link] = view.root.findAllByType('a');
     expect(link?.props.href).toBe('/d1/conversation/chat?ferret=mvb0sw7d-27f71326');
@@ -85,28 +93,27 @@ describe('a message from another ferret', () => {
     expect(view.root.findByProps({ 'data-transcript-kind': 'user' }).props['data-peer']).toBe('torrey');
   });
 
-  test('minimises a bulky message to its first line, and opens it on "Show more"', () => {
+  test('shows two lines of a bulky message at rest and opens the rest on a press, whole in the page either way', () => {
     const bulky = { ...PEER, text: '## Status report\n\n- one\n- two\n\nLots more detail follows here.' };
     const view = render(<TranscriptRow entry={bulky} />);
     expect(view.root.findByProps({ 'data-peer': 'torrey' })).toBeDefined();
-    expect(view.root.findByProps({ 'data-peer-preview': '' }).children).toEqual(['Status report']);
-    expect(textOf(view)).not.toContain('Lots more detail');
+    const words = view.root.findByProps({ className: 'fy-peer-text' });
+    expect(words.props['data-open']).toBeUndefined();
+    // The cut is the stylesheet's (two lines): nothing is measured, so the whole text is in the page.
+    expect(textOf(view)).toContain('Lots more detail');
     const more = view.root.findByProps({ 'data-peer-more': '' });
     expect(more.props['aria-expanded']).toBe(false);
     run(() => more.props.onClick());
-    expect(textOf(view)).toContain('Lots more detail');
-    expect(view.root.findAllByProps({ 'data-peer-preview': '' })).toHaveLength(0);
+    expect(view.root.findByProps({ className: 'fy-peer-text' }).props['data-open']).toBe('');
     expect(view.root.findByProps({ 'data-peer-more': '' }).children).toEqual(['Show less']);
+    run(() => view.root.findByProps({ className: 'fy-peer-text' }).props.onClick({ target: { closest: () => null } }));
+    expect(view.root.findByProps({ className: 'fy-peer-text' }).props['data-open']).toBeUndefined();
   });
 
-  test('cuts a long single line at about 120 characters, and shows a short message whole with no control', () => {
-    const long = { ...PEER, text: `${'word '.repeat(60)}end` };
-    const view = render(<TranscriptRow entry={long} />);
-    const preview = view.root.findByProps({ 'data-peer-preview': '' }).children.join('');
-    expect(preview.length).toBeLessThanOrEqual(121);
-    expect(preview.endsWith('…')).toBe(true);
-    const short = render(<TranscriptRow entry={PEER} />);
-    expect(short.root.findAllByProps({ 'data-peer-more': '' })).toHaveLength(0);
+  test('a press on a link in the words opens nothing', () => {
+    const view = render(<TranscriptRow entry={PEER} />);
+    run(() => view.root.findByProps({ className: 'fy-peer-text' }).props.onClick({ target: { closest: () => ({}) } }));
+    expect(view.root.findByProps({ className: 'fy-peer-text' }).props['data-open']).toBeUndefined();
   });
 
   test('draws an instructions update as one folded gear line with no text prefix, and opens its sections', () => {
@@ -127,48 +134,34 @@ describe('a message from another ferret', () => {
     expect(view.root.findByProps({ 'data-instructions-update': '' })).toBeDefined();
   });
 
-  test('offers a quiet link to the sender’s own conversation, which a modifier-click leaves to the browser', () => {
+  test('opens that ferret’s chat by its NAME, once: there is no second "Open chat" link', () => {
     const navigated: string[] = [];
     const view = render(
       <ReferenceSurfaceProvider surface={proved(navigated)}>
         <TranscriptRow entry={PEER} />
       </ReferenceSurfaceProvider>,
     );
-    const open = view.root.findByProps({ className: 'fy-peer-open' });
-    // The foot's row says only "Open chat ›" — never cut, even on the narrowest phone; the name it
-    // opens stays in the spoken name.
-    expect(open.children[0]).toBe('Open chat');
-    const [chevron, spoken] = open.children.filter(child => typeof child !== 'string');
-    expect(chevron?.props['aria-hidden']).toBe('true');
-    expect(spoken?.props.className).toBe('sr-only');
-    expect(spoken?.children.join('')).toBe(' with Torrey');
-    expect(open.props.href).toBe('/d1/conversation/chat?ferret=mvb0sw7d-27f71326');
+    expect(view.root.findAllByProps({ className: 'fy-peer-open' })).toHaveLength(0);
+    expect(textOf(view)).not.toContain('Open chat');
+    const links = view.root.findAllByType('a');
+    expect(links).toHaveLength(1);
+    expect(links[0]?.props.href).toBe('/d1/conversation/chat?ferret=mvb0sw7d-27f71326');
     let prevented = 0;
-    run(() => open.props.onClick({ preventDefault: () => (prevented += 1), button: 0, metaKey: true }));
-    run(() => open.props.onClick({ preventDefault: () => (prevented += 1), button: 1 }));
+    run(() => links[0]?.props.onClick({ preventDefault: () => (prevented += 1), button: 0, metaKey: true }));
     expect(prevented).toBe(0);
-    run(() => open.props.onClick({ preventDefault: () => (prevented += 1), button: 0 }));
+    run(() => links[0]?.props.onClick({ preventDefault: () => (prevented += 1), button: 0 }));
     expect(prevented).toBe(1);
     expect(navigated).toEqual(['/d1/conversation/chat?ferret=mvb0sw7d-27f71326']);
   });
 
-  test('proves a sender with no session id by its name, and offers nothing to click without a destination', () => {
+  test('a sender with no session id is proved by its name', () => {
     const { sessionId: _id, ...unnamed } = PEER.peer as NonNullable<TranscriptEntry['peer']>;
     const byName = render(
       <ReferenceSurfaceProvider surface={proved([])}>
         <TranscriptRow entry={{ ...PEER, peer: unnamed }} />
       </ReferenceSurfaceProvider>,
     );
-    expect(byName.root.findByProps({ className: 'fy-peer-open' }).props.href).toBe(
-      '/d1/conversation/chat?ferret=mvb0sw7d-27f71326',
-    );
-    const { onNavigate: _nav, ...nowhere } = proved([]);
-    const inert = render(
-      <ReferenceSurfaceProvider surface={nowhere}>
-        <TranscriptRow entry={PEER} />
-      </ReferenceSurfaceProvider>,
-    );
-    expect(inert.root.findAllByProps({ className: 'fy-peer-open' })).toHaveLength(0);
+    expect(byName.root.findByType('a').props.href).toBe('/d1/conversation/chat?ferret=mvb0sw7d-27f71326');
   });
 
   test('shows an unproved sender as a plain name with nothing to click', () => {
@@ -181,7 +174,7 @@ describe('a message from another ferret', () => {
     const question = render(
       <TranscriptRow entry={{ ...PEER, peer: { name: 'kamila', kind: 'question', replyExpected: true, note: '' } }} />,
     );
-    expect(textOf(question)).toContain('waiting for a reply');
+    expect(textOf(question)).toContain('waits for a reply');
     const reply = render(
       <TranscriptRow entry={{ ...PEER, peer: { name: 'kamila', kind: 'reply', replyExpected: false, note: '' } }} />,
     );
@@ -189,29 +182,20 @@ describe('a message from another ferret', () => {
     expect(render(<TranscriptRow entry={PEER} />).root.findAllByProps({ className: 'fy-peer-kind' })).toHaveLength(0);
   });
 
-  test('carries Show more, the quiet link and the time on the foot’s ONE line, controls first', () => {
-    const bulky = { ...PEER, text: '## Status report\n\n- one\n- two\n\nLots more detail follows here.' };
-    const view = render(
-      <ReferenceSurfaceProvider surface={proved([])}>
-        <TranscriptRow entry={bulky} />
-      </ReferenceSurfaceProvider>,
-    );
-    // The three controls that each took a row of their own share the receipt line: the controls as
-    // its `lead` at the left, the time and ticks behind them.
-    const foot = view.root.findByProps({ 'data-message-footer': '' });
-    expect(foot.props['data-side']).toBe('other');
-    expect(foot.findByProps({ 'data-peer-more': '' })).toBeDefined();
-    expect(foot.findByProps({ className: 'fy-peer-sep' }).props['aria-hidden']).toBe('true');
-    expect(foot.findByProps({ className: 'fy-peer-open' })).toBeDefined();
-    expect(foot.findByType('time').children).toEqual([clockOfInstant(PEER.at)?.short ?? '']);
+  test('has no foot: the time and ticks end the HEAD line, after the name and the one quiet word', () => {
+    const view = render(<TranscriptRow entry={PEER} />);
+    const head = view.root.findByType('header');
+    expect(head.findAllByProps({ 'data-message-footer': '' })).toHaveLength(1);
+    expect(head.findByProps({ 'data-message-footer': '' }).props['data-side']).toBe('other');
+    expect(head.findByType('time').children).toEqual([clockOfInstant(PEER.at)?.short ?? '']);
+    expect(view.root.findAll(node => node.props?.className === 'fy-peer-controls')).toHaveLength(0);
   });
 
-  test('carries its time at the foot, on the reader’s clock, never in the header', () => {
+  test('carries its time on the reader’s clock', () => {
     const view = render(<TranscriptRow entry={PEER} />);
     const clock = clockOfInstant(PEER.at);
     expect(view.root.findByProps({ 'data-message-footer': '' }).props['data-side']).toBe('other');
     expect(view.root.findByType('time').children).toEqual([clock?.short ?? '']);
-    expect(view.root.findByType('header').findAllByType('time')).toHaveLength(0);
     const { at: _at, ...undated } = PEER;
     expect(render(<TranscriptRow entry={undated} />).root.findAllByType('time')).toHaveLength(0);
   });

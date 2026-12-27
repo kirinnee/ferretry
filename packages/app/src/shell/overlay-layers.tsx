@@ -30,10 +30,12 @@ import { DeadComputerBar } from './dead-computer.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
+import { PageStripPlace } from './page-strip.tsx';
 import { ScreenView } from './views.tsx';
 
 /** The least height (px) the sheet needs under the chat's head to stand over its messages only. */
-const MIN_OWN_CHAT_ROOM = 360;
+// A phone of 844 px with its keyboard up leaves about 370 under the chat's head: too little for an item, its answers and its box.
+const MIN_OWN_CHAT_ROOM = 420;
 
 /**
  * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
@@ -104,6 +106,7 @@ export const useOverlayOwnChat = (): string | null | undefined => useContext(Own
 const PageCovered = createContext(false);
 /** For a harness that draws a covered page without the frame. */
 export const PageCoveredProvider = PageCovered.Provider;
+export const OverlayOwnChatProvider = OwnChat.Provider;
 /**
  * For what a page shows elsewhere once it is out of sight: under an overlay it stays mounted, but nobody can see or press it. A voice
  * call's controls move to the call bar then, as they do on every other page.
@@ -133,7 +136,16 @@ export function useLayers(): {
     const href = typeof window === 'undefined' ? '/' : `${window.location.pathname}${window.location.search}`;
     held.current = { route, entryKey, href, index };
   }
-  const under = over === undefined ? (held.current as HeldPage) : underOf(over, held.current);
+  // WHAT AN OVERLAY STANDS OVER is fixed when its history entry first draws: item > card > Back is the same item again, and a card seen between
+  // (an ordinary page, held for a moment) is not what closing it gives back. Closing shows what stood there before the Inbox.
+  const overs = useRef(new Map<string, HeldPage>());
+  let under: HeldPage;
+  if (over === undefined) under = held.current as HeldPage;
+  else {
+    const known = overs.current.get(entryKey) ?? underOf(over, held.current);
+    overs.current.set(entryKey, known);
+    under = known;
+  }
   const opened = useRef<string | null | undefined>(undefined);
   if (over === undefined) opened.current = undefined;
   else if (opened.current === undefined) {
@@ -302,6 +314,8 @@ export function OverlayFrame({
                   </button>
                 </div>
               )}
+              {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
+              <PageStripPlace />
               {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
       box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
               {stop === undefined && routeDaemon(under.route) !== over.daemon ? (

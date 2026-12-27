@@ -47,6 +47,9 @@ export interface AuditedRouteRule {
 
 export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   { method: 'POST', path: '/v1/pair/code', event: 'pairing.code-minted' },
+  // "Update now" (Updates): a press that went through is "an update was started"; one that was refused stays a security record,
+  // so the log never says an update started when it did not.
+  { method: 'POST', path: '/v1/update-door', event: 'update.started', refusedEvent: 'security.changed' },
   { method: 'DELETE', path: '/v1/pair/code/:pairingId', event: 'pairing.code-revoked', subject: 'pairingId' },
   {
     method: 'DELETE',

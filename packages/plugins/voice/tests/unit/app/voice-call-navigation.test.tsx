@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
-import { PageCoveredProvider } from '@ferretry/app/testing/router';
+import { OverlayOwnChatProvider, PageCoveredProvider } from '@ferretry/app/testing/router';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { PageStripPlace, ScreenHrefProvider } from '@ferretry/app';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_FOLLOW_FERRET_HOOK,
@@ -14,7 +14,7 @@ import { decodeClaimFrame, type StreamSnapshot } from '../../../contract/index.t
 import { CallBar } from '../../../app/features/call/call-bar.tsx';
 import { createCallBoard } from '../../../app/features/call/call-board.ts';
 import { ResumeFerretButton } from '../../../app/components/resume-ferret-button.tsx';
-import { CallHost } from '../../../app/features/call/call-host.tsx';
+import { CallHost, callHostView } from '../../../app/features/call/call-host.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
@@ -65,7 +65,12 @@ const chat = (rows: readonly ConversationRowEntry[]): ConversationAboveComposerP
 
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch }, [], PANEL_CLASS);
 
-const rig = () => {
+/**
+ * `viaShell`: the call host exactly as voice's index hands it to the shell (`callHostView`), outside every provider of this rig, and the
+ * person's stored choices in the settings store the page holds. Without it the host stands in a provider of the rig's own, which hides a
+ * host that mounts without one.
+ */
+const rig = (options: { readonly viaShell?: Record<string, unknown> | string | null } = {}) => {
   const sent: (string | Uint8Array)[] = [];
   const closes: (number | undefined)[] = [];
   let listeners!: PluginSocketListeners;
@@ -142,7 +147,17 @@ const rig = () => {
   const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
   const reader = createReadAloud({ speaker, language: () => 'en-US' });
   const board = createCallBoard(createVoiceModeStore());
-  const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
+  const written: string[] = [];
+  const stored =
+    options.viaShell === undefined || options.viaShell === null
+      ? null
+      : typeof options.viaShell === 'string'
+        ? options.viaShell
+        : JSON.stringify({ format: 1, ...options.viaShell });
+  const settings = new LiveVoiceSettingsStore({
+    getItem: () => stored,
+    setItem: (_key, value) => void written.push(value),
+  });
   const surfaces = voiceSurfaces(client as never, { board });
   const session = {
     createMic: () => mic,
@@ -151,6 +166,11 @@ const rig = () => {
     },
     deviceSpeaker: () => speaker,
   };
+  // The host as the shell mounts it: beside the page, not inside any provider the page has.
+  const shellHost =
+    options.viaShell === undefined
+      ? null
+      : callHostView(board, settings, session)({ daemon: '', client: client as never });
   const follow = {
     follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void, gone?: () => void) => {
       followed.push(ferretId);
@@ -162,12 +182,32 @@ const rig = () => {
     },
   };
   /** The app with `open` on screen: the call host outside the page, and that ferret's chat (or no chat: another page). */
-  const app = (open: string | null, covered = false): ReactElement => (
+  /** An agenda item of `open` over its chat, with a message box of its own that holds a half-written answer. */
+  const item = (ferret: string, onSubmit: () => void): ReactElement => (
+    <OverlayOwnChatProvider value={`d1/${ferret}`}>
+      <PageStripPlace />
+      <form
+        className="fy-composer"
+        data-item=""
+        onSubmit={event => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <textarea defaultValue="Half an answer" />
+        <input type="file" />
+        <surfaces.VoiceModeButtonPanel subject={ferret} />
+        <button data-composer-send="" title="lake.png" type="submit" />
+      </form>
+    </OverlayOwnChatProvider>
+  );
+  const app = (open: string | null, covered = false, over: ReactElement | null = null): ReactElement => (
     <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
       <VoiceClientProvider client={client as unknown as VoicePluginClient}>
+        {shellHost}
         <LiveVoiceSettingsProvider store={settings}>
           <ReadAloudProvider controller={reader}>
-            <CallHost board={board} daemon="" session={session} />
+            {shellHost === null ? <CallHost board={board} daemon="" session={session} /> : null}
             {open === null ? (
               <p data-page="" />
             ) : (
@@ -184,6 +224,7 @@ const rig = () => {
                 </div>
               </PageCoveredProvider>
             )}
+            {over}
           </ReadAloudProvider>
         </LiveVoiceSettingsProvider>
       </VoiceClientProvider>
@@ -191,6 +232,8 @@ const rig = () => {
   );
   return {
     app,
+    written,
+    item,
     board,
     ferrets,
     /** How many listeners are following a ferret's changes now. */
@@ -263,6 +306,98 @@ const onCall = async (ferret = A, facts?: Record<string, unknown>) => {
   await settle();
   return r;
 };
+
+describe('the call host as the shell mounts it (the view the voice index gives the shell)', () => {
+  const startOf = (r: ReturnType<typeof rig>, nth = 0): Record<string, unknown> => {
+    const starts = r.sent
+      .filter((frame): frame is string => typeof frame === 'string')
+      .map(frame => JSON.parse(frame) as Record<string, unknown>);
+    return starts.filter(frame => frame['purpose'] === 'chat')[nth] ?? {};
+  };
+  const begin = async (r: ReturnType<typeof rig>, ferret = A) => {
+    await interact(() => r.store.start(ferret, 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await settle();
+  };
+
+  test('the lock, its level and the pause length the person stored reach the start record', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true, lockLevel: 'strict', pauseStyle: 'thinker' } });
+    mounted = await mount(r.app(A));
+    await begin(r);
+    expect(startOf(r)).toMatchObject({ purpose: 'chat', speaker: 'on', speakerLevel: 'strict', style: 'thinker' });
+  });
+
+  test('nothing stored: the start record is as it always was (speaker off, quick, no level)', async () => {
+    for (const none of [null, {}]) {
+      const r = rig({ viaShell: none });
+      mounted = await mount(r.app(A));
+      await begin(r);
+      const start = startOf(r);
+      expect(start).toMatchObject({ purpose: 'chat', speaker: 'off', style: 'quick' });
+      expect('speakerLevel' in start).toBe(false);
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a broken stored record, or a broken field in it, never stops a call from starting', async () => {
+    for (const broken of [
+      'this is not json {',
+      '[1, 2]',
+      JSON.stringify({ format: 99, lockToMyVoice: true, lockLevel: 'strict' }),
+      JSON.stringify({
+        format: 1,
+        lockToMyVoice: 'yes',
+        lockLevel: 'extreme',
+        pauseStyle: 5,
+        replyRoute: {},
+        speakProgress: 'often',
+      }),
+    ]) {
+      const r = rig({ viaShell: broken });
+      mounted = await mount(r.app(A));
+      await begin(r);
+      const start = startOf(r);
+      expect(start).toMatchObject({ purpose: 'chat', speaker: 'off', style: 'quick' });
+      expect('speakerLevel' in start).toBe(false);
+      expect(r.opened()).toBe(1);
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a field that is fine is kept when another is broken, field by field', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true, lockLevel: 'extreme', pauseStyle: 'normal' } });
+    mounted = await mount(r.app(A));
+    await begin(r);
+    expect(startOf(r)).toMatchObject({ speaker: 'on', style: 'normal' });
+    expect('speakerLevel' in startOf(r)).toBe(false);
+  });
+
+  test('a level chosen in the lock menu during the call is stored in the one store of the page, goes to the machine, and is what the next start sends', async () => {
+    const r = rig({ viaShell: { lockToMyVoice: true } });
+    mounted = await mount(r.app(A));
+    await begin(r);
+    await interact(() => r.listeners().onFrame(unit({ speaker: { lock: 'locked' } })));
+    await settle();
+    expect(startOf(r)).toMatchObject({ speaker: 'on' });
+    expect('speakerLevel' in startOf(r)).toBe(false);
+    await click('.fy-speaker-mark__button');
+    await interact(() => (document.querySelectorAll('[role="menuitemcheckbox"]')[2] as HTMLElement).click());
+    await settle();
+    expect(r.written.at(-1)).toContain('"lockLevel":"strict"');
+    expect(
+      r.sent.filter((frame): frame is string => typeof frame === 'string').map(frame => JSON.parse(frame)),
+    ).toContainEqual({
+      t: 'level',
+      level: 'strict',
+    });
+    await interact(() => r.store.end(A));
+    await settle();
+    await begin(r);
+    expect(startOf(r, 1)).toMatchObject({ purpose: 'chat', speaker: 'on', speakerLevel: 'strict' });
+  });
+});
 
 describe('a voice call goes on when the person opens another page', () => {
   test('on a page with no chat the stream stays, the mic still sends, the lock holds and A’s next reply is spoken', async () => {
@@ -417,6 +552,71 @@ describe('a voice call goes on when the person opens another page', () => {
     await click('[data-call-bar-end]');
     expect(r.store.get(A).active).toBe(false);
     expect(r.micStops()).toBeGreaterThan(0);
+  });
+
+  test('a picture or an Enter in the box of an item over a running call sends nothing: the box has no keys of the call', async () => {
+    const r = await onCall();
+    let submitted = 0;
+    await mounted?.render(
+      r.app(
+        A,
+        true,
+        r.item(A, () => (submitted += 1)),
+      ),
+    );
+    await settle();
+    expect(q('[data-item] [data-voice-mode-controls]')).toBeNull();
+    expect(q('[data-item] [data-voice-mode-start]'), 'no second start either').toBeNull();
+    expect(q(`[data-call-bar="${A}"]`), 'Mute and End are in the bar').not.toBeNull();
+    const input = must(q('[data-item] input'), 'the file input') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'lake.png')] });
+    await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await clockWait(200);
+    const words = must(q('[data-item] textarea'), 'the words');
+    await interact(() => words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    await settle();
+    expect(submitted).toBe(0);
+  });
+
+  test('Talk in the box of an item starts ONE call, with this ferret, and its keys go to the call bar', async () => {
+    const r = rig();
+    mounted = await mount(
+      r.app(
+        A,
+        true,
+        r.item(A, () => undefined),
+      ),
+    );
+    await click('[data-item] [data-voice-mode-start]');
+    expect(r.store.get(A).active).toBe(true);
+    expect(r.opened()).toBe(1);
+    expect(r.followed).toEqual([A]);
+    expect(q('[data-item] [data-voice-mode-start]')).toBeNull();
+    expect(q(`[data-call-bar="${A}"]`)).not.toBeNull();
+    await click('[data-call-bar-end]');
+    expect(r.store.get(A).active).toBe(false);
+    expect(q('[data-item] [data-voice-mode-start]')).not.toBeNull();
+  });
+
+  test('what Talk has to say is seen over the item, once, and is back in the chat when the item closes', async () => {
+    const r = rig();
+    r.engine.push(Promise.resolve('installing'));
+    mounted = await mount(
+      r.app(
+        A,
+        true,
+        r.item(A, () => undefined),
+      ),
+    );
+    await click('[data-item] [data-voice-mode-start]');
+    expect(r.store.get(A).offer).toBeDefined();
+    const seen = () => [...(mounted?.container.querySelectorAll('.fy-voice-mode-notice') ?? [])];
+    expect(seen()).toHaveLength(1);
+    expect(seen()[0]?.closest('[data-page-strip]')).not.toBeNull();
+    await mounted.render(r.app(A));
+    await settle();
+    expect(seen()).toHaveLength(1);
+    expect(seen()[0]?.closest('[data-chat]')).not.toBeNull();
   });
 
   test('Talk on the new ferret is one press with no question', async () => {

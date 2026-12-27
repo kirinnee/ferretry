@@ -1,11 +1,12 @@
 /**
  * THE TOPIC TAB BESIDE A CHAT (`ferret.side`): the topics of ONE ferret. One open topic is drawn at once, by the same component as the
- * topic's own page; more than one is a short list first, with the earlier (archived) ones under it. The way back to the list is there only
- * where the list has another one. A topic named in the chat and pressed there is shown here, whoever leads it. It asks the owner nothing, so
+ * topic's own page; more than one is a list first, with the earlier (archived) ones under it. The arrow before its title always leads to that
+ * list, so it can be found with one topic too. A topic named in the chat and pressed there is shown here, whoever leads it. It asks the owner nothing, so
  * nothing here counts or calls: a topic is read.
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useState } from 'react';
+import { pageAddress } from '../lib/topic-pages.ts';
 import { readEarlierTopicsOf, readTopicsOf, type TopicRow } from '../lib/topic-list.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button, useLiveRead } from '../shell.ts';
@@ -16,20 +17,29 @@ export interface FerretTopicsProps {
   readonly runtime: TopicRuntime;
   readonly ferret: string;
   /** The topic a press in the chat asked for; each press is a new object. */
-  readonly asked?: { readonly topic: string } | undefined;
-  /** A fixed clock for "Started N ago". */
+  readonly asked?: { readonly topic: string; readonly page?: string | undefined } | undefined;
+  /** A fixed clock for "started N ago". */
   readonly now?: number;
 }
+
+interface Picked {
+  readonly topic?: string;
+  readonly tab?: string;
+}
+const pickedOf = (asked: FerretTopicsProps['asked']): Picked | undefined =>
+  asked === undefined
+    ? undefined
+    : { topic: asked.topic, ...(asked.page === undefined ? {} : { tab: pageAddress(asked.page) }) };
 
 const CUT = 'This machine has more topics than were looked through, so one may be missing here.';
 
 export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps) {
   const { state, reload } = useLiveRead(runtime.client, ferret, readTopicsOf, AsksChangedV2);
   const earlier = useLiveRead(runtime.client, ferret, readEarlierTopicsOf, AsksChangedV2).state;
-  // What the reader picked: a topic, or the list. Nothing yet: the one open topic, or the list.
-  const [picked, setPicked] = useState<{ readonly topic?: string } | undefined>(asked);
+  // What the reader picked: a topic (and its tab, as `?tab=` writes it), or the list. Nothing yet: the one open topic, or the list.
+  const [picked, setPicked] = useState<Picked | undefined>(() => pickedOf(asked));
   useEffect(() => {
-    if (asked !== undefined) setPicked(asked);
+    if (asked !== undefined) setPicked(pickedOf(asked));
   }, [asked]);
   // The one topic drawn by itself is what the reader has open from then on: a second one the ferret starts does not put the list in its place.
   const only = state.kind === 'ready' && state.value.rows.length === 1 ? state.value.rows[0]?.id : undefined;
@@ -57,25 +67,20 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
   if (topic !== undefined)
     return (
       <div className="fy-ferret-topics" data-ferret-topic={topic}>
-        {[...rows, ...past].some(each => each.id !== topic) ? (
-          <Button
-            aria-label="Topics of this ferret"
-            className="fy-ferret-topics__back"
-            data-ferret-topics-list=""
-            onClick={() => setPicked({})}
-            type="button"
-            variant="quiet"
-          >
-            <span aria-hidden="true">←</span> Topics
-          </Button>
-        ) : null}
-        <TopicPage key={topic} now={now} runtime={runtime} topic={topic} />
+        <TopicPage
+          key={topic}
+          now={now}
+          onList={() => setPicked({})}
+          onTab={tab => setPicked({ topic, tab })}
+          runtime={runtime}
+          tab={picked?.tab ?? null}
+          topic={topic}
+        />
       </div>
     );
   const open = (id: string): void => setPicked({ topic: id });
   return (
-    <div className="fy-ferret-topics fy-ferret-topics__line" data-ferret-topics={ferret}>
-      <h2 className="fy-topic__label">Topics of this ferret</h2>
+    <div className="fy-ferret-topics fy-ferret-topics__list" data-ferret-topics={ferret}>
       {rows.length === 0 ? (
         <p className="fy-topic__muted" data-ferret-topics-none="" role="status">
           No topic is open. A topic holds what is wanted and what is known of work that goes on for days.

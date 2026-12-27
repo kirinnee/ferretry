@@ -1,4 +1,5 @@
 import { implementCli, type TerminalIo, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
@@ -143,6 +144,24 @@ export default implementCli(manifest, {
         }),
         'board status': verb(async invocation => {
           await projects.status(target(invocation));
+        }),
+        // Work mode: whether a ferret may make tasks of its own (`fy agenda mode`'s twin).
+        'task mode': verb(async invocation => {
+          const ferret = text(invocation, 'ferret')?.trim();
+          if (ferret === undefined || ferret === '') throw new CliInputError('say which ferret: --ferret <id>');
+          const state = first(invocation).trim().toLowerCase();
+          if (state !== '' && state !== 'on' && state !== 'off')
+            throw new CliInputError(`work mode is "on" or "off", not "${first(invocation)}": leave it out to read it`);
+          const params = { ferretId: ferret };
+          if (state === '') {
+            const mode = ModeReadingSchema.parse(await client.call('GET /v1/ferrets/:ferretId/work-mode', { params }));
+            io.out(`Work mode is ${mode.enabled ? 'on' : 'off'}. ${mode.note}\n`);
+            return;
+          }
+          const switched = ModePatchResultSchema.parse(
+            await client.call('PATCH /v1/ferrets/:ferretId/work-mode', { params, body: { enabled: state === 'on' } }),
+          );
+          io.out(`Work mode is now ${switched.enabled ? 'on' : 'off'}. ${switched.note}\n`);
         }),
         'task new': verb(async invocation => {
           await board.create(invocation.args, {

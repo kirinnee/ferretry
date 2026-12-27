@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
-import { announcePanelReveal, showTopicHere } from '../../../src/shell/panel-reveal.ts';
+import { announcePanelReveal, showTopicHere, topicAddress } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { WorkspaceInstances } from '../../../src/shell/workspace-instances.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -53,8 +53,8 @@ afterEach(async () => {
   sidePaneOpen.set(false);
 });
 
-const open = async (off: readonly string[] = []) => {
-  const app = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page', off: { d1: [...off] } });
+const open = async (off: readonly string[] = [], path = '/d/d1/page') => {
+  const app = await bootApp({ surfaces, machines: ['d1'], path, off: { d1: [...off] } });
   view = app.view;
   await interact(() => sidePaneOpen.set(true));
   await settle();
@@ -117,8 +117,54 @@ describe('a topic pressed in the chat', () => {
   });
 });
 
+describe('an address that names a topic', () => {
+  test('is the chat of the topic’s own ferret, or the topic’s own page when no ferret leads it', () => {
+    expect(topicAddress({ daemon: 'd1', ferret: 'zoe', topic: 'A12' })).toBe('/d/d1/ferrets/zoe/chat?topic=A12');
+    expect(topicAddress({ daemon: 'd1', ferret: undefined, topic: 'A12' })).toBe('/d/d1/topic/A12');
+    const page = { daemon: 'd1', topic: 'A12', page: 'plan' };
+    expect(topicAddress({ ...page, ferret: 'zoe' })).toBe('/d/d1/ferrets/zoe/chat?topic=A12&page=plan');
+    expect(topicAddress({ ...page, ferret: undefined })).toBe('/d/d1/topic/A12?tab=page:plan');
+  });
+
+  test('opens the topic beside the chat, once: a tab the reader goes to afterwards is not taken from them', async () => {
+    const root = await open([], '/d/d1/page?topic=A12');
+    expect(sidePaneOpen.get()).toBe(true);
+    expect(root.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked')).toBe('show-topic A12');
+    expect(root.querySelector('[data-phone-chip="topics.topic"]')?.getAttribute('aria-selected')).toBe('true');
+    await interact(() => root.querySelector<HTMLElement>('[data-phone-chip="terminals.console"]')?.click());
+    await settle();
+    expect(root.querySelector('[data-phone-chip="terminals.console"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  test('names the page of the topic it wants, here as in a press', async () => {
+    const root = await open([], '/d/d1/page?topic=A12&page=plan');
+    const asked = (): string | null | undefined =>
+      root.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked');
+    expect(asked()).toBe('show-topic A12/plan');
+    await interact(() => void showTopicHere({ daemon: 'd1', ferret: 'zoe', topic: 'A12', page: 'notes' }));
+    await settle();
+    expect(asked()).toBe('show-topic A12/notes');
+    await view?.unmount();
+    const odd = await open([], '/d/d1/page?topic=A12&page=../x');
+    expect(odd.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked')).toBe('show-topic A12');
+  });
+
+  test('that is no topic’s number asks for nothing', async () => {
+    const root = await open([], '/d/d1/page?topic=../x');
+    expect(root.querySelector('[data-drawn="topic"]')).toBeNull();
+  });
+
+  test('where Topics is off goes to the topic’s own page, which says so', async () => {
+    await open(['topics'], '/d/d1/page?topic=A12');
+    expect(window.location.pathname).toBe('/d/d1/topic/A12');
+    await view?.unmount();
+    await open(['topics'], '/d/d1/page?topic=A12&page=plan');
+    expect(window.location.pathname + window.location.search).toBe('/d/d1/topic/A12?tab=page:plan');
+  });
+});
+
 describe('a tab that stands in the store', () => {
-  const topic = { key: 'topics.topic', panel: 'topics.topic', label: 'Topic' };
+  const topic = { key: 'topics.topic', panel: 'topics.topic', label: 'Topics' };
   const shell = { key: 'terminals.terminals:dev', panel: 'terminals.terminals', label: 'dev' };
   test('goes first, once: one the person closed stays closed', async () => {
     const store = new WorkspaceInstances();

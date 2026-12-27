@@ -49,6 +49,8 @@ describe('security log words for a plugin own kinds', () => {
       expect(auditEventWords(kind), kind).toMatch(/^A (used )?Claude connector /u);
     }
     expect(auditEventWords('device.paired')).toBe('A device was paired');
+    expect(auditEventWords('update.started')).toBe('An update was started');
+    expect(auditEventWords('security.changed')).toBe('A security setting was changed');
     expect(auditEventWords('connector.unheard-of')).toBe('connector.unheard-of');
   });
 });

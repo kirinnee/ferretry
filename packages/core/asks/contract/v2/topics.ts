@@ -335,7 +335,7 @@ export const LATER_DEFAULT_DAYS = 14;
 export const MAX_ONE_OFF_KEY = 185;
 
 /**
- * WHAT AN OLDER BUILD MADE; a request is said once now and no producer makes this (`closeTwin` ends one that is left).
+ * WHAT AN OLDER BUILD MADE; a request is said once now and no producer makes this; one that is left is an ordinary item the owner closes.
  * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) got its OWN small topic and one agenda on it,
  * pruned like any other: `oneOff` makes both, once per `key`. The request itself stays with whoever owns it (a Vault input is
  * still typed on its own form): the agenda only says it is waiting, and the owner's `got-it` on it is that owner's to apply.

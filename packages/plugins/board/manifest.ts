@@ -29,7 +29,16 @@ import {
   SitrepLines,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
-import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import {
+  CONVERSATION_MODES_SLOT,
+  ConversationPort,
+  MODES_FILE_FORMAT,
+  ModesFileSchema,
+  ReferenceCatalog,
+  SearchSources,
+  TurnEnded,
+} from '@ferretry/plugin-conversation/contract';
+import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
@@ -42,6 +51,7 @@ import {
   workLoosenings,
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
+  WORK_MODE_CHANGED_AUDIT,
   TASK_STARTED_AUDIT,
   TOPIC_SPLIT_AUDIT,
   TaskProgressToolInputSchema,
@@ -94,6 +104,14 @@ const ANSWERS = defineState({
   schema: AnswersFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
+/** Each ferret's own recorded work mode (`state/board/modes.json`); a recorded value always wins over "on". */
+const MODES = defineState({
+  name: 'modes',
+  path: 'modes.json',
+  store: 'json',
+  format: MODES_FILE_FORMAT,
+  schema: ModesFileSchema,
+});
 /** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
 const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
@@ -153,6 +171,23 @@ export default definePlugin({
 
   actions: {
     routes: [
+      // Work mode: whether a ferret may make tasks of its own (the switch Agenda has, beside it in the ferret's Options).
+      route('GET /v1/ferrets/:ferretId/work-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of one switch' },
+        guard: { none: 'a boolean and a sentence' },
+      }),
+      route('PATCH /v1/ferrets/:ferretId/work-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: ANSWER_RIGHT,
+        noStore: true,
+        audit: { record: WORK_MODE_CHANGED_AUDIT },
+        naturallyIdempotent: 'sets one switch; the same press again changes nothing and leaves no second line',
+        guard: { none: 'a boolean and a sentence' },
+      }),
       route('GET /v1/board', {
         minimum: 'operator',
         caller: 'any',
@@ -492,21 +527,21 @@ export default definePlugin({
         summary: 'the owner’s open decisions, ranked by how much work each frees',
         args: [],
         options: [
-          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
+          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only decisions on this topic (T12)' },
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('topic tasks', {
         withPlugin: 'topics',
         summary: 'a topic’s tasks: lanes, counts and the live to-do list',
-        args: [{ name: 'topic', help: 'the topic’s ask id: A12' }],
+        args: [{ name: 'topic', help: 'the topic, like T12 (without the #: a shell drops it)' }],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),
       verb('topic split', {
         withPlugin: 'topics',
         summary: 'suggest splitting a topic: raises ONE agenda for the owner (Split / Not now)',
         args: [
-          { name: 'topic', help: 'the topic’s ask id: A12' },
+          { name: 'topic', help: 'the topic, like T12 (without the #: a shell drops it)' },
           { name: 'tasks', help: 'the top tasks that would move: &F21 &F22', variadic: true },
         ],
         options: [
@@ -519,7 +554,7 @@ export default definePlugin({
         withPlugin: 'topics',
         summary: 'move top tasks onto another topic: the owner, or the lead with the owner’s yes',
         args: [
-          { name: 'topic', help: 'the topic they leave: A12' },
+          { name: 'topic', help: 'the topic they leave, like T12 (without the #: a shell drops it)' },
           { name: 'tasks', help: 'the top tasks to move: &F21 &F22', variadic: true },
         ],
         options: [
@@ -536,7 +571,7 @@ export default definePlugin({
         args: [],
         options: [
           { flag: '--project <id>', help: 'only this project (its id, or unfiled); default: every project' },
-          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only the tasks of this topic (an ask: A12 or ^A12)' },
+          { withPlugin: 'topics', flag: '--topic <ask>', help: 'only the tasks of this topic (T12)' },
           { flag: '--before <cursor>', help: 'the page after the one that named this cursor' },
           { flag: '--limit <n>', help: 'entries a page holds, 1 to 50 (default 25)' },
           { flag: '--json', help: 'print the daemon response as JSON' },
@@ -592,6 +627,11 @@ export default definePlugin({
           { flag: '--project <name>', help: "the project's name or id; default: the board of the calling session" },
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
+      }),
+      verb('task mode', {
+        summary: 'switch work mode for a ferret: whether it may make tasks of its own',
+        args: [{ name: 'mode', help: 'on or off', optional: true }],
+        options: [{ flag: '--ferret <id>', help: 'the ferret to read or switch' }],
       }),
       verb('task new', {
         summary: 'make a task',
@@ -1102,6 +1142,7 @@ export default definePlugin({
     ],
     panels: [
       panel('ferret.side', { id: 'cards-of-ferret', order: 20 }),
+      panel(CONVERSATION_MODES_SLOT, { id: 'ferret-work-mode', order: 20 }),
       panel('card.detail', { id: 'card-progress', order: 10 }),
       // The Agenda's topic page (Work E16): the topic's tasks in the nine lanes, and its health line (`app/views/topic-tasks.tsx`).
       panel(TOPIC_TASKS_SLOT, { id: 'topic-tasks', order: 10 }),
@@ -1120,7 +1161,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL, MODES],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],

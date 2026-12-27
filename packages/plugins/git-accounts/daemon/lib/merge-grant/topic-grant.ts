@@ -20,6 +20,8 @@ export type TopicGrant =
 const no = (why: string): TopicGrant => ({ granted: false, why });
 
 async function judge(facts: MergeGrantFacts, request: GrantRequest): Promise<TopicGrant> {
+  // Topics off for the ferret that wants to merge does here what Topics off on the computer does: its stored "own" grants nothing (and stays stored).
+  if (!(await facts.topicsOn(request.ferret))) return no('Topics is off for you: the topic grant does not hold');
   const linked = await linkedTasks(facts, request);
   if (linked.tasks === undefined) return no(linked.why);
   const topics = new Set<string>();

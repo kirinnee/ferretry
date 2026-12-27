@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
-import { usePageCovered } from '../../../src/index.ts';
+import { PageStripPlace, usePageCovered, usePageStripPlace } from '../../../src/index.ts';
 import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
 import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
@@ -15,6 +15,15 @@ import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 /** What a part of a page reads about its own place. */
 /** The computer an overlay over this part is about (what the passkey prompt and the unlock line ask for). */
 const OverFor = () => <i data-testid="over-for">{useOverlayDaemon() ?? 'none'}</i>;
+/** Where a dictation of the page under would be drawn: over the item, at the foot of the sheet, or nowhere. */
+const StripAt = () => {
+  const place = usePageStripPlace();
+  return (
+    <i data-testid="strip-at">
+      {place === null ? 'none' : place.closest('[data-item-box]') === null ? 'sheet' : 'item'}
+    </i>
+  );
+};
 const Covered = ({ id }: { readonly id: string }) => <i data-testid={id}>{usePageCovered() ? 'covered' : 'seen'}</i>;
 
 /**
@@ -53,6 +62,7 @@ const half = provideToShell(
             <div data-testid="page">
               <textarea data-testid="draft" />
               <Covered id="page-covered" />
+              <StripAt />
               <OverFor />
               <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
                 other
@@ -76,6 +86,12 @@ const half = provideToShell(
           return (
             <div>
               <p data-testid="item">item {params.ask}</p>
+              <a data-testid="open-card" href="/d/d1/ferrets/f2/chat">
+                card
+              </a>
+              <div data-item-box="">
+                <PageStripPlace />
+              </div>
               <a data-testid="next-item-other-ferret" href="/d/d1/agenda/f2/A9">
                 next
               </a>
@@ -171,6 +187,24 @@ describe('an overlay screen', () => {
     expect(q('draft')).toBe(draft);
   });
 
+  test('item, card, Back, then Escape: closing shows what stood there BEFORE the Agenda, never the card', async () => {
+    await boot('/d/d1/ferrets/f1/chat');
+    await interact(() => must(q('open-own-item'), 'the item link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda/f1/A3');
+    // A card is an ordinary page (here another ferret's chat stands for it): for a moment it is the page last on screen.
+    await interact(() => must(q('open-card'), 'the card link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/ferrets/f2/chat');
+    await interact(() => window.history.back());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda/f1/A3');
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/ferrets/f1/chat');
+    expect(overlay()).toBeNull();
+  });
+
   test("Escape closes it by taking its steps out, so the next Back is the page's own", async () => {
     await boot('/d/d1/page');
     await interact(() => must(q('open-list'), 'the link').click());
@@ -193,6 +227,24 @@ describe('an overlay screen', () => {
     await interact(() => must(document.querySelector<HTMLElement>('[data-overlay-close]'), 'X').click());
     await settle();
     expect(q('page-covered')?.textContent).toBe('seen');
+  });
+
+  test('what still runs on the page under has a place in the overlay: the foot of the sheet, and the item’s own when it offers one', async () => {
+    await boot('/d/d1/page');
+    const at = () => q('strip-at')?.textContent;
+    expect(at()).toBe('none');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(at()).toBe('sheet');
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    expect(at()).toBe('item');
+    await interact(() => window.history.back());
+    await settle();
+    expect(at()).toBe('sheet');
+    await interact(() => window.history.back());
+    await settle();
+    expect(at()).toBe('none');
   });
 
   test('on a phone the title bar is not drawn while it is open, and come back after (the status strip above stays)', async () => {

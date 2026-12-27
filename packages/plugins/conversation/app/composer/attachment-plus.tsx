@@ -3,18 +3,18 @@
  *
  * The delivery is Conversation's shared Add to chat (`addToChatFor`, the same action `conversation.add-to-chat` hands
  * every other surface), so the token reaches only the composer of THIS daemon and THIS ferret, and says its outcome in
- * the one set of words every caller uses. The token is `%attachment:<attachment id>/<delivered name>`
- * (docs/reference-standard.md): the last two parts of the path the agent was handed the file at, so two files of one
- * name are two tokens and each names its own copy.
+ * the one set of words every caller uses. The token is `%attachment:<first 10 digits of the id>/<delivered name>`
+ * (docs/reference-standard.md): short, so a phone's message box shows what the message is about; read back by ONE rule that
+ * needs the digits to fit exactly one file of this chat, so two files of one name are two tokens.
  *
  * A file whose delivered name the grammar cannot write down (one that ends in a dot or a dash) says so in those words
  * instead of inserting something the reader could never prove.
  */
 
-import { deliveredFilename } from '@ferretry/core-mailbox/contract';
 import { cn } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
+import { fileKey } from '../files/stored-files.ts';
 import { referenceToken } from './composer-references.ts';
 import { addToChatFor } from './add-to-chat.ts';
 import type { StoredTranscriptAttachment } from './attachments.ts';
@@ -27,7 +27,7 @@ export const attachmentToken = (
   referenceToken({
     kind: 'surface',
     surface: 'attachment',
-    key: `${attachment.attachmentId}/${deliveredFilename(attachment.filename)}`,
+    key: fileKey({ id: attachment.attachmentId, filename: attachment.filename }),
   });
 
 interface AttachmentPlusProps {

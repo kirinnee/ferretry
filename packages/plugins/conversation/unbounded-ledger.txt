@@ -3,6 +3,7 @@
 
 10 packages/plugins/conversation/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); +1 the answers-feed cursor (train C4; one small document)
 1 packages/plugins/conversation/daemon/attachments/adapters/originals.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+6 packages/plugins/conversation/daemon/attachments/large/uploads.ts::walk  # names of small notes, one per large file or upload of this computer: an unfinished upload goes after 24 hours, a purged ferret's notes at the next hourly look (docs/files.md); an index per ferret replaces them when a list grows
 1 packages/plugins/conversation/daemon/attachments/worker/pdf-decrypt.worker.ts::whole-read  # today: whole file read
 1 packages/plugins/conversation/daemon/delivery/adapters/state-send-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 14 packages/plugins/conversation/daemon/links/lib/conversation-index.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)

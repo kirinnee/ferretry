@@ -219,7 +219,7 @@ describe('Add a login: dsh, a tool of DeepSeek’s shared key', () => {
     const view = await mount(<AddLoginPanel client={client} />);
     await settle();
     expect(view.container.querySelector('[data-other-tool-note="dsh"]')?.textContent).toBe(
-      'Uses a login you add: DeepSeek.',
+      'Needs an account: DeepSeek.',
     );
     await interact(() =>
       must(view.container.querySelector<HTMLElement>('[data-other-tool-button="dsh"]'), 'the dsh tile').click(),

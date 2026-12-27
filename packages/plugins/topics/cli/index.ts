@@ -1,5 +1,7 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { requireTopicId } from '@ferretry/core-asks/contract/v2';
+import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
 import { TopicsController } from './lib/topics.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
@@ -34,9 +36,35 @@ export default implementCli(manifest, {
         }
       };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
-    const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
+    const id = (invocation: VerbInvocation): string => requireTopicId(invocation.args[0]);
     return {
       verbs: {
+        // Topics mode: whether a ferret may make topics of its own (`fy task mode`'s twin).
+        'topic mode': async (invocation: VerbInvocation): Promise<number> => {
+          const target = word(invocation, 'ferret');
+          if (target === undefined) {
+            io.err('say which ferret: --ferret <id>\n');
+            return 1;
+          }
+          const state = invocation.args[0]?.trim().toLowerCase();
+          if (state !== undefined && state !== 'on' && state !== 'off') {
+            io.err(`topics mode is "on" or "off", not "${invocation.args[0] ?? ''}": leave it out to read it\n`);
+            return 1;
+          }
+          const params = { ferretId: target };
+          if (state === undefined) {
+            const mode = ModeReadingSchema.parse(
+              await client.call('GET /v1/ferrets/:ferretId/topics-mode', { params }),
+            );
+            io.out(`Topics mode is ${mode.enabled ? 'on' : 'off'}. ${mode.note}\n`);
+            return 0;
+          }
+          const switched = ModePatchResultSchema.parse(
+            await client.call('PATCH /v1/ferrets/:ferretId/topics-mode', { params, body: { enabled: state === 'on' } }),
+          );
+          io.out(`Topics mode is now ${switched.enabled ? 'on' : 'off'}. ${switched.note}\n`);
+          return 0;
+        },
         'topic new': run((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
         'topic show <id>': run((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
         'topic put <id>': run((c, v) => c.putTopic(id(v), word(v, 'file'))),

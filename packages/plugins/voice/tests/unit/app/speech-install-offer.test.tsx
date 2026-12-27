@@ -45,7 +45,11 @@ const rig = (answers: (route: string) => unknown) => {
   return { calls, client, store };
 };
 
-const show = async (r: ReturnType<typeof rig>, installing = false) => {
+const show = async (
+  r: ReturnType<typeof rig>,
+  installing = false,
+  sentence = 'Voice mode needs speech installed on desk.',
+) => {
   mounted = await mount(
     <VoiceModeSlot
       client={r.client as never}
@@ -57,7 +61,7 @@ const show = async (r: ReturnType<typeof rig>, installing = false) => {
     />,
   );
   await interact(() =>
-    r.store.end('f1', 'Voice mode needs speech installed on desk.', {
+    r.store.end('f1', sentence, {
       machine: 'desk',
       sizeBytes: 698_905_830,
       installing,
@@ -133,6 +137,9 @@ describe('the install offer above the composer', () => {
     await press('[data-voice-install]');
     await settle();
     expect(mounted?.container.querySelector('[data-voice-install-error]')?.textContent).toContain('lost desk');
+    // Nobody knows whether the install goes on over there, so the first line claims neither.
+    expect(text()).toContain('desk stopped answering while speech was installing.');
+    expect(text()).not.toContain('Speech is not installed');
     expect(mounted?.container.querySelector('[data-voice-install]')?.textContent).toContain('Try again');
   });
 
@@ -144,6 +151,17 @@ describe('the install offer above the composer', () => {
     await press('[data-voice-install]');
     await settle(50);
     expect(mounted?.container.querySelector('[data-voice-install-error]')?.textContent).toBe('The disk is full.');
+  });
+
+  test('an install that Talk started and that failed no longer says it is installing', async () => {
+    const r = rig(() =>
+      view({ state: 'failed', failure: { code: 'no_disk', sentence: 'The disk is full.' } as never }),
+    );
+    await show(r, true, 'Installing speech on desk…');
+    await settle(1_200);
+    expect(text()).toContain('Speech is not installed on desk.');
+    expect(text()).toContain('The disk is full.');
+    expect(text()).not.toContain('Installing');
   });
 
   test('Dismiss clears the notice', async () => {

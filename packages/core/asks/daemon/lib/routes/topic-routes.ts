@@ -29,6 +29,8 @@ import {
   requireOwner,
 } from '../../../contract/v2/index.ts';
 import { ferretOf } from '@ferretry/core-gate/contract';
+import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
+import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
@@ -62,6 +64,10 @@ export function topicRoutes(
   checks = true,
   /** Who started whom: a sub-ferret raises nothing for the owner, the same refusal as `add` with flags. */
   subFerrets?: SubFerretDirectory,
+  /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a Request). */
+  agendaOn?: AgendaOn,
+  /** Whether topics are on for a ferret: off, its own new topic is refused, `newTopic` inside an item too. */
+  topicsOn?: TopicsOn,
 ) {
   const create =
     createWith ??
@@ -98,13 +104,22 @@ export function topicRoutes(
       const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
+    if (!isOwner(by)) await refuseWhileOff(agendaOn, by);
     headersHeld(by, { about: body.item.about });
-    return await service.createItem('asks', body, { requestId, by }, { near: checks });
+    // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
+    const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
+    return await service.createItem(
+      'asks',
+      body,
+      { requestId, by },
+      { near: checks, ...(topicsOff ? { topicsOff: true as const } : {}) },
+    );
   };
 
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
+      if (!isOwner(actorId(call))) await refuseTopicWhileOff(topicsOn, actorId(call));
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       return jsonResponse(
         await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {
@@ -151,6 +166,7 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
       if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
+      if (!isOwner(by) && either.body.request === undefined) await refuseWhileOff(agendaOn, by);
       return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {
@@ -164,8 +180,11 @@ export function topicRoutes(
         const [agendas, own] = await Promise.all([service.ownAgendas(ferret), service.ownTopics(ferret)]);
         // The ferret's own open topics, each as a topic read gives it, so a page that lists them needs no route of the Topics plugin.
         // While topics are off the field is left out and `topicsOff` says why (an older daemon says nothing).
+        // The page of `fy agenda all` is printed after a compaction, where the words of the start stand again: it says how the switch is NOW.
+        const mode = await agendaOn?.(ferret).catch(() => undefined);
         return jsonResponse({
           agendas,
+          ...(mode === undefined ? {} : { agendaMode: mode ? 'on' : 'off' }),
           ...(own === undefined
             ? { topicsOff: true }
             : {

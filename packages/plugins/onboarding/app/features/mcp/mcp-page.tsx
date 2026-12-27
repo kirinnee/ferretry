@@ -9,7 +9,7 @@
  * "Skip" of its own recorded it done, and the end page then ticked a step nobody did).
  */
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
-import { Button, ExternalLink, SegmentedChoice } from '@ferretry/app/ui';
+import { Button, SegmentedChoice, SignInLine, useButtonSettle } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -145,6 +145,7 @@ function SignIn({
   readonly onDone: () => void;
 }): ReactNode {
   const [flow, setFlow] = useState<{ url: string; flowId: string }>();
+  const [opened, setOpened] = useState(false);
   const [pasted, setPasted] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -176,7 +177,24 @@ function SignIn({
         </Button>
       ) : (
         <form onSubmit={finish} className="fy-mcp-paste">
-          <ExternalLink href={flow.url}>Open the sign-in page</ExternalLink>
+          <SignInLine
+            tool={name}
+            words={`Open the sign-in page for ${name}, then paste the address you land on.`}
+            url={flow.url}
+            opened={opened}
+            onOpened={() => setOpened(true)}
+            renew={async () => {
+              try {
+                const next = await startSignIn(call, name);
+                setFlow(next);
+                setOpened(false);
+                return next.url;
+              } catch (cause) {
+                setProblem(sentenceOf(cause));
+                return undefined;
+              }
+            }}
+          />
           <input
             className="kt-input"
             aria-label={`The address you land on after signing in to ${name}`}
@@ -296,35 +314,24 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     });
   };
 
+  // "Add" turns into "Test" in the same place, and Test RUNS commands on the computer: a tap meant for the first never counts on the second.
+  const settle = useButtonSettle(stage.kind);
   const untested = stage.kind === 'check' ? stage.servers.filter(awaitsTest).length : 0;
 
-  // The footer's one act. Its handler is read through a ref, so the act is set only when what it SAYS changes.
-  const handler = useRef<() => void>(() => undefined);
-  const act: { label: string; disabled: boolean } | null =
-    stage.kind === 'pick' && picks.length > 0
-      ? {
-          label: needsProfile ? 'Pick a profile' : `Add ${plural(picks.length, 'server')}`,
-          disabled: needsProfile,
-        }
+  // The footer only goes on: Next is dark until nothing is left to add, sign in to or test, and a line says what is missing.
+  // Dark only while something chosen still waits: nothing ticked, or a test that failed, never locks the page.
+  const waitsOn: string | null =
+    stage.kind === 'pick'
+      ? picks.length > 0
+        ? 'Press Add for the servers you ticked, or skip for now.'
+        : null
       : untested > 0
-        ? { label: `Test ${plural(untested, 'server')}`, disabled: false }
+        ? 'Test the servers first, or skip for now.'
         : null;
-  handler.current = () => void (stage.kind === 'pick' ? add() : testThese(awaitsTest));
-  const label = act?.label;
-  const disabled = act?.disabled ?? false;
+  const dark = waitsOn !== null;
   useEffect(() => {
-    host.current?.act?.(
-      label === undefined
-        ? null
-        : {
-            label,
-            disabled,
-            busy,
-            busyLabel: label.startsWith('Test') ? 'Testing…' : 'Adding…',
-            onClick: () => handler.current(),
-          },
-    );
-  }, [label, disabled, busy]);
+    host.current?.act?.(dark ? { label: 'Next', disabled: true, onClick: () => undefined } : null);
+  }, [dark]);
 
   if (stage.kind === 'loading')
     return <WaitLine mark="data-mcp-wait">Looking for MCP servers on this machine…</WaitLine>;
@@ -366,7 +373,28 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     return (
       <div className="fy-mcp" data-testid="mcp-step" data-outcome="check">
         {notes}
-        {untested > 0 ? <p className="fy-mcp-quiet">Testing runs or calls what is shown under each server.</p> : null}
+        {untested > 0 ? (
+          <div className="fy-mcp-act">
+            <p className="fy-mcp-quiet">Testing runs or calls what is shown under each server.</p>
+            <div>
+              <Button
+                size="sm"
+                variant="primary"
+                busy={busy}
+                busyLabel="Testing…"
+                onClick={settle(() => void testThese(awaitsTest))}
+                data-mcp-test-all=""
+              >
+                {`Test ${plural(untested, 'server')}`}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {waitsOn === null ? null : (
+          <p className="fy-mcp-quiet" data-mcp-missing="">
+            {waitsOn}
+          </p>
+        )}
         <ul className="fy-mcp-list">
           {stage.servers.map(server => (
             <li
@@ -453,6 +481,28 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
         disabled={busy}
         groups={[{ id: 'found', label: 'Found on this machine', options }]}
       />
+      <div className="fy-mcp-act">
+        <Button
+          size="sm"
+          variant="primary"
+          busy={busy}
+          busyLabel="Adding…"
+          disabled={needsProfile || picks.length === 0}
+          onClick={settle(() => void add())}
+          data-mcp-add=""
+        >
+          {needsProfile
+            ? 'Pick a profile'
+            : picks.length === 0
+              ? 'Add servers'
+              : `Add ${plural(picks.length, 'server')}`}
+        </Button>
+      </div>
+      {waitsOn === null ? null : (
+        <p className="fy-mcp-quiet" data-mcp-missing="">
+          {waitsOn}
+        </p>
+      )}
       {stage.data.problems.map(problem => (
         <p key={problem} className="fy-mcp-quiet">
           Not read: {problem}

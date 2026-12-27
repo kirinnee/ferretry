@@ -18,9 +18,12 @@
  */
 
 import type { PanelIntent } from '@ferretry/kernel/manifest';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PanelRef } from '../layout/engine.ts';
-import { panelKey, STANDING_PANEL } from './ferret-workspace-model.ts';
+import { useOptionalRouter } from '../router/router.tsx';
+import { daemonHomeHref } from '../router/routes.ts';
+import { usePluginOff } from './app-hooks.ts';
+import { isStandingPanel, panelKey, STANDING_PANEL } from './ferret-workspace-model.ts';
 
 /** A tiny observable, shaped for `useSyncExternalStore`. */
 class Signal<T> {
@@ -118,14 +121,54 @@ export const showTopicHere = (at: {
   readonly daemon: string;
   readonly ferret: string;
   readonly topic: string;
+  /** The topic's own page to open it on (`plan`); absent: its Now. */
+  readonly page?: string | undefined;
 }): boolean =>
   offered({
     daemon: at.daemon,
     ferret: at.ferret,
     panel: panelKey(STANDING_PANEL),
-    page: at.topic,
+    page: topicTarget(at.topic, at.page),
     action: 'show-topic',
   });
+
+/** What a `show-topic` asks for: the topic, and its page when one is named (`A12/plan`; an id holds no slash). */
+const topicTarget = (topic: string, page: string | undefined): string =>
+  page === undefined ? topic : `${topic}/${page}`;
+
+/** What an address asks for beside a ferret's chat: `?topic=A12`, with `&page=plan` that page of it. */
+const topicOfAddress = (search: string): { readonly topic: string; readonly page?: string } | undefined => {
+  const asked = new URLSearchParams(search);
+  const topic = asked.get('topic') ?? '';
+  const page = asked.get('page') ?? '';
+  if (!/^A[1-9]\d{0,14}$/u.test(topic)) return undefined;
+  return /^[a-z0-9-]{1,40}$/u.test(page) ? { topic, page } : { topic };
+};
+
+/**
+ * Where a topic is, for a page that is not its ferret's chat: that chat with the topic open beside it. A topic with no ferret has the page of
+ * its own (`/topic/A12`), which every old link still opens.
+ */
+export const topicAddress = (at: {
+  readonly daemon: string;
+  readonly ferret: string | undefined;
+  readonly topic: string;
+  /** The topic's own page to open it on (`plan`); absent: its Now. */
+  readonly page?: string | undefined;
+}): string =>
+  at.ferret === undefined
+    ? ownTopicPage(at.daemon, at.topic, at.page)
+    : `${daemonHomeHref(at.daemon)}/ferrets/${encodeURIComponent(at.ferret)}/chat?topic=${encodeURIComponent(at.topic)}${at.page === undefined ? '' : `&page=${encodeURIComponent(at.page)}`}`;
+
+/** The page of its own keeps a page of the topic as `?tab=page:plan`, as it always did. */
+const ownTopicPage = (daemon: string, topic: string, page?: string): string =>
+  `${daemonHomeHref(daemon)}/topic/${encodeURIComponent(topic)}${page === undefined ? '' : `?tab=page:${encodeURIComponent(page)}`}`;
+
+/**
+ * The navigation whose `?topic=` was last acted on (its history entry): a workspace that is drawn again on the same entry (a phone turned
+ * on its side) must not take the reader back to a tab they left. A new visit, Back and Forward are other entries.
+ */
+let topicShownFor: string | undefined;
 
 export interface PanelRevealOptions {
   readonly daemon: string;
@@ -165,6 +208,27 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
       sinks.delete(sink);
     };
   }, [enabled, daemon, subject, phone, panels, onShow]);
+  // An address that names a topic opens it beside this chat, once for each visit of the address.
+  const router = useOptionalRouter();
+  const entry = router?.entryKey ?? '';
+  const topicsOff = usePluginOff(daemon, STANDING_PANEL.plugin);
+  const act = useRef(onShow);
+  act.current = onShow;
+  const go = useRef(router?.navigate);
+  go.current = router?.navigate;
+  useEffect(() => {
+    const asked = topicOfAddress(globalThis.location?.search ?? '');
+    if (!enabled || asked === undefined) return;
+    const target = topicTarget(asked.topic, asked.page);
+    const visit = `${entry}\n${subject}\n${target}`;
+    if (topicShownFor === visit) return;
+    const panel = panels.find(isStandingPanel);
+    if (panel !== undefined) act.current(panel, { action: 'show-topic', target });
+    // Topics are switched off here: the topic's own page says so, a chat with nothing beside it would not.
+    else if (topicsOff) go.current?.(ownTopicPage(daemon, asked.topic, asked.page), { replace: true });
+    else return;
+    topicShownFor = visit;
+  }, [enabled, entry, daemon, subject, panels, topicsOff]);
   useEffect(() => {
     if (shown !== undefined) clearUnseen(daemon, subject, shown);
   }, [daemon, subject, shown]);

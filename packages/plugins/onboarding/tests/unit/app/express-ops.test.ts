@@ -169,6 +169,18 @@ describe('finishSignIn', () => {
     const client = answering([flow('awaiting-code', { verificationUrl: url }), flow('complete')]);
     expect(await finishSignIn(client, 'f1', 'code', 0)).toEqual({ kind: 'signed-in', login: 'claude' });
   });
+  const answeringWith = (answer: object) => ({ call: async () => answer }) as never;
+  it('a code refused in words keeps the sign-in waiting: refused, with the machine’s sentence', async () => {
+    const client = answeringWith({ outcome: 'refused', reason: 'That is not the address.' });
+    expect(await finishSignIn(client, 'f1', 'code')).toEqual({ kind: 'refused', words: 'That is not the address.' });
+  });
+  it('a conflict or an unconfirmed answer still ends it', async () => {
+    for (const outcome of ['conflict', 'unconfirmed'])
+      expect(await finishSignIn(answeringWith({ outcome, reason: 'No.' }), 'f1', 'code')).toEqual({
+        kind: 'failed',
+        words: 'No.',
+      });
+  });
   it('a refused code asks for a new one', async () => {
     const client = answering([flow('awaiting-code', { verificationUrl: url, lastCode: 'rejected' })]);
     expect(await finishSignIn(client, 'f1', 'code')).toMatchObject({ kind: 'open', rejected: true });

@@ -35,6 +35,11 @@ export interface CapabilityDemand {
    */
   readonly grantOnly?: true;
   /**
+   * What a device that only reads and chats is told at a `grantOnly` door, when the common words ("Answer on another one") name
+   * the wrong act. Words only: it changes nothing a device may do.
+   */
+  readonly limitedWords?: string;
+  /**
    * THE HANDLER ASKS THE PASSKEY ITSELF, bound to one staged subject (the owner's value reveal): admission asks and spends
    * NO generic step-up for it, so the browser's first and only prompt is the subject-bound one. The grants (daemon-wide and
    * the device's own), the device and the unlock are still asked, and a caller with no device is still refused. It never

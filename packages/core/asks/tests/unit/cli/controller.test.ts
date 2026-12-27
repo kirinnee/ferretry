@@ -360,7 +360,7 @@ describe('asks controller resolve and dismiss', () => {
     const { controller, gateway, out } = build(SESSION, snapshot([]));
 
     // Act
-    await controller.dismiss('?A1', { note: 'no longer relevant' });
+    await controller.dismiss('^A1', { note: 'no longer relevant' });
 
     // Assert
     should(gateway.applied[0]?.request).deepEqual({ action: 'dismiss', id: 'A1', note: 'no longer relevant' });

@@ -1,0 +1,1402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "approval": {
+      "additionalProperties": false,
+      "properties": {
+        "ferret": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^A[1-9][0-9]*$",
+          "type": "string"
+        }
+      },
+      "required": ["ferret", "id"],
+      "type": "object"
+    },
+    "ask": {
+      "properties": {
+        "source": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["text", "source"],
+      "type": "object"
+    },
+    "askedBy": {
+      "enum": ["person", "agent"],
+      "type": "string"
+    },
+    "assignee": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "blocked": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "on": {
+              "const": "external",
+              "type": "string"
+            },
+            "reason": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            "since": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            }
+          },
+          "required": ["on", "reason", "since"],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "brief": {
+      "maxLength": 65536,
+      "type": "string"
+    },
+    "clarifications": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "by": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "owner",
+                    "type": "string"
+                  },
+                  "via": {
+                    "enum": ["admin-token", "limited-device"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ferret": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "ferret",
+                    "type": "string"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "name", "ferret"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ferret": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "daemon",
+                    "type": "string"
+                  }
+                },
+                "required": ["kind"],
+                "type": "object"
+              }
+            ]
+          },
+          "source": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["text", "source", "at", "by"],
+        "type": "object"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "context": {
+      "maxLength": 16384,
+      "type": "string"
+    },
+    "createdAt": {
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "type": "string"
+    },
+    "createdBy": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "owner",
+              "type": "string"
+            },
+            "via": {
+              "enum": ["admin-token", "limited-device"],
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ferret": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "const": "ferret",
+              "type": "string"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["kind", "name", "ferret"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ferret": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "const": "daemon",
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        }
+      ]
+    },
+    "dependsOn": {
+      "items": {
+        "properties": {
+          "freedAt": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "freedBy": {
+            "maxLength": 48,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "nudgeAt": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "override": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "type": "string"
+              },
+              "by": {
+                "const": "owner",
+                "type": "string"
+              },
+              "reason": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["by", "reason", "at"],
+            "type": "object"
+          },
+          "since": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "task": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "pattern": "^[BFIC][1-9][0-9]{0,8}$",
+                "type": "string"
+              },
+              "machineId": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "until": {
+            "description": "a block kind",
+            "maxLength": 48,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        },
+        "required": ["task", "until"],
+        "type": "object"
+      },
+      "maxItems": 128,
+      "type": "array"
+    },
+    "dropped": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            "reason": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["reason", "at"],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "facts": {
+      "additionalProperties": false,
+      "properties": {
+        "claimWaits": {
+          "default": [],
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "pattern": "^[BFIC][1-9][0-9]{0,8}$",
+                "type": "string"
+              },
+              "machineId": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "claims": {
+          "additionalProperties": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "default": {},
+          "propertyNames": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "released": {
+          "default": [],
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "pattern": "^[BFIC][1-9][0-9]{0,8}$",
+                "type": "string"
+              },
+              "machineId": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unfiledOnPurpose": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "files": {
+      "items": {
+        "maxLength": 1024,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 256,
+      "type": "array"
+    },
+    "format": {
+      "const": 1,
+      "type": "number"
+    },
+    "howToTest": {
+      "default": "",
+      "maxLength": 16384,
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[BFIC][1-9][0-9]{0,8}$",
+      "type": "string"
+    },
+    "kind": {
+      "enum": ["bug", "feature", "infra", "chore"],
+      "type": "string"
+    },
+    "laneId": {
+      "type": "string"
+    },
+    "links": {
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commits": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "docs": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "prs": {
+          "items": {
+            "properties": {
+              "baseRefName": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "changes": {
+                "enum": ["docs-tests", "code"],
+                "type": "string"
+              },
+              "changesRevision": {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              "checks": {
+                "enum": ["none", "pending", "passing", "failing"],
+                "type": "string"
+              },
+              "checksRevision": {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              "createdAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "draft": {
+                "type": "boolean"
+              },
+              "headRefName": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "mergeSha": {
+                "anyOf": [
+                  {
+                    "pattern": "^[0-9a-f]{40}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mergedAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "number": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "polledAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reassociatedAt": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "type": "string"
+              },
+              "releasedIn": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "type": "string"
+                      },
+                      "tag": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "version": {
+                        "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["version", "tag", "at"],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repo": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "specVersion": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "state": {
+                "enum": ["unknown", "open", "closed", "merged"],
+                "type": "string"
+              },
+              "url": {
+                "maxLength": 512,
+                "pattern": "^https:\\/\\/github\\.com\\/([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+)\\/pull\\/([1-9][0-9]*)$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "number",
+              "repo",
+              "state",
+              "draft",
+              "checks",
+              "mergedAt",
+              "mergeSha",
+              "releasedIn",
+              "polledAt"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        }
+      },
+      "required": ["prs", "branch", "commits", "docs"],
+      "type": "object"
+    },
+    "machineId": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "order": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "owner": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "pattern": "^[BFIC][1-9][0-9]{0,8}$",
+              "type": "string"
+            },
+            "machineId": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["id"],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "premise": {
+      "maxLength": 4096,
+      "type": "string"
+    },
+    "progress": {
+      "additionalProperties": false,
+      "properties": {
+        "doneSoFar": {
+          "maxLength": 8192,
+          "type": "string"
+        },
+        "next": {
+          "maxLength": 8192,
+          "type": "string"
+        },
+        "now": {
+          "maxLength": 8192,
+          "type": "string"
+        }
+      },
+      "required": ["now", "doneSoFar", "next"],
+      "type": "object"
+    },
+    "projectId": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
+        {
+          "const": "unfiled",
+          "type": "string"
+        }
+      ]
+    },
+    "summary": {
+      "maxLength": 140,
+      "type": "string"
+    },
+    "terms": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "meaning": {
+            "maxLength": 400,
+            "minLength": 1,
+            "type": "string"
+          },
+          "term": {
+            "maxLength": 80,
+            "type": "string"
+          }
+        },
+        "required": ["term", "meaning"],
+        "type": "object"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    },
+    "topic": {
+      "additionalProperties": false,
+      "properties": {
+        "ferret": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^A[1-9][0-9]*$",
+          "type": "string"
+        }
+      },
+      "required": ["ferret", "id"],
+      "type": "object"
+    },
+    "visibility": {
+      "enum": ["public", "private"],
+      "type": "string"
+    },
+    "visibilitySource": {
+      "enum": ["default", "chosen"],
+      "type": "string"
+    },
+    "work": {
+      "additionalProperties": false,
+      "properties": {
+        "deadline": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "type": "string"
+        },
+        "discovery": {
+          "additionalProperties": false,
+          "properties": {
+            "assumptions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "blocking": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "default": "open",
+                    "enum": ["open", "settled"],
+                    "type": "string"
+                  },
+                  "text": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": ["text", "blocking"],
+                "type": "object"
+              },
+              "maxItems": 64,
+              "type": "array"
+            },
+            "outcome": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "const": "clear",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["outcome"],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "learned": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "options": {
+                          "items": {
+                            "enum": ["widen-bound", "change-approach", "park", "drop"],
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "outcome": {
+                          "const": "inconclusive",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["outcome", "learned", "options"],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "children": {
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "outcome": {
+                          "const": "fanned-out",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["outcome", "children"],
+                      "type": "object"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["outcome", "assumptions"],
+          "type": "object"
+        },
+        "doneSignalledAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "type": "string"
+        },
+        "emergency": {
+          "type": "boolean"
+        },
+        "helpers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "ferret": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["key", "ferret"],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "intent": {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "config": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "ferret": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "id": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "enum": ["start", "continue", "lead", "stop"],
+              "type": "string"
+            },
+            "nextAt": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            "outcome": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "done",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind"],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "cancelled",
+                      "type": "string"
+                    },
+                    "why": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "why"],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "gave-up",
+                      "type": "string"
+                    },
+                    "why": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "why"],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "after": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "code": {
+                      "enum": ["no-lead", "no-folder", "no-authority", "start-refused"],
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "refused",
+                      "type": "string"
+                    },
+                    "why": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "code", "why", "after"],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": ["id", "kind", "key", "config", "attempt"],
+          "type": "object"
+        },
+        "kind": {
+          "enum": ["find-out", "make", "act", "watch"],
+          "type": "string"
+        },
+        "launches": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "made": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "milestones": {
+          "additionalProperties": false,
+          "properties": {
+            "builtAt": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            "earlier": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "builtAt": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "type": "string"
+                  },
+                  "provenAt": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": ["version"],
+                "type": "object"
+              },
+              "maxItems": 20,
+              "type": "array"
+            },
+            "provenAt": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "origin": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": ["mitigation", "scoping"],
+              "type": "string"
+            },
+            "of": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["kind", "of"],
+          "type": "object"
+        },
+        "ownerHold": {
+          "additionalProperties": false,
+          "properties": {
+            "ask": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "by": {
+              "const": "rounds",
+              "type": "string"
+            },
+            "since": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            "words": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["by", "ask", "since", "words"],
+          "type": "object"
+        },
+        "priority": {
+          "enum": ["urgent", "high", "normal", "low"],
+          "type": "string"
+        },
+        "proof": {
+          "additionalProperties": false,
+          "properties": {
+            "since": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            "via": {
+              "enum": ["watch", "stage-run"],
+              "type": "string"
+            }
+          },
+          "required": ["via", "since"],
+          "type": "object"
+        },
+        "resumeTo": {
+          "enum": ["triage", "discovery", "spec", "plans", "work", "built", "proven", "done"],
+          "type": "string"
+        },
+        "roundTrips": {
+          "items": {
+            "maxLength": 200,
+            "pattern": "^loops\\.trip:[BFIC][1-9][0-9]{0,8}:g[1-9][0-9]*:(?:0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "type": "string"
+                },
+                "by": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "via": {
+                  "enum": ["owner", "lead", "none"],
+                  "type": "string"
+                }
+              },
+              "required": ["via", "at"],
+              "type": "object"
+            },
+            "boundCrossed": {
+              "const": true,
+              "type": "boolean"
+            },
+            "bytes": {
+              "maximum": 32768,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "markdown": {
+              "type": "string"
+            },
+            "version": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["version", "bytes"],
+          "type": "object"
+        },
+        "stage": {
+          "enum": [
+            "triage",
+            "discovery",
+            "spec",
+            "plans",
+            "work",
+            "built",
+            "proven",
+            "done",
+            "parked",
+            "superseded",
+            "dropped",
+            "stalled",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "topic": {
+          "additionalProperties": false,
+          "properties": {
+            "ferret": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "id": {
+              "pattern": "^A[1-9][0-9]*$",
+              "type": "string"
+            }
+          },
+          "required": ["ferret", "id"],
+          "type": "object"
+        },
+        "triage": {
+          "additionalProperties": false,
+          "properties": {
+            "assumptions": {
+              "default": [],
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "blocking": {
+                    "type": "boolean"
+                  },
+                  "text": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": ["text", "blocking"],
+                "type": "object"
+              },
+              "maxItems": 48,
+              "type": "array"
+            },
+            "clarity": {
+              "additionalProperties": false,
+              "properties": {
+                "answers": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "approachKnown": {
+                      "type": "boolean"
+                    },
+                    "doneCheckable": {
+                      "type": "boolean"
+                    },
+                    "easyToUndo": {
+                      "type": "boolean"
+                    },
+                    "inputsReachable": {
+                      "type": "boolean"
+                    },
+                    "noBlockingUnknowns": {
+                      "type": "boolean"
+                    },
+                    "placeKnown": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "doneCheckable",
+                    "placeKnown",
+                    "approachKnown",
+                    "inputsReachable",
+                    "noBlockingUnknowns",
+                    "easyToUndo"
+                  ],
+                  "type": "object"
+                },
+                "goalUnclear": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["answers", "goalUnclear"],
+              "type": "object"
+            },
+            "discovery": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": ["investigation", "survey", "scoping", "evaluation", "spike", "risk-review"],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "emergency": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": ["find-out", "make", "act", "watch"],
+              "type": "string"
+            },
+            "performance": {
+              "additionalProperties": false,
+              "properties": {
+                "mode": {
+                  "enum": ["absolute", "felt"],
+                  "type": "string"
+                },
+                "params": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": ["params", "mode"],
+              "type": "object"
+            },
+            "quick": {
+              "const": true,
+              "type": "boolean"
+            },
+            "risk": {
+              "additionalProperties": false,
+              "properties": {
+                "level": {
+                  "enum": ["low", "medium", "high"],
+                  "type": "string"
+                },
+                "tags": {
+                  "default": [],
+                  "items": {
+                    "enum": ["data", "security", "money", "prod", "contract", "hard-to-undo", "multi-repo"],
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["level"],
+              "type": "object"
+            },
+            "size": {
+              "enum": ["tiny", "small", "medium", "large"],
+              "type": "string"
+            }
+          },
+          "required": ["kind", "size", "clarity", "discovery", "risk", "emergency"],
+          "type": "object"
+        }
+      },
+      "required": ["kind", "stage"],
+      "type": "object"
+    },
+    "worldBlocks": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "freedAt": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "freedBy": {
+            "maxLength": 48,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "a block kind",
+            "maxLength": 48,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "nudgeAt": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "on": {
+            "type": "null"
+          },
+          "since": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "on", "freedBy", "since", "note"],
+        "type": "object"
+      },
+      "maxItems": 64,
+      "type": "array"
+    }
+  },
+  "required": [
+    "format",
+    "id",
+    "machineId",
+    "projectId",
+    "laneId",
+    "kind",
+    "title",
+    "summary",
+    "ask",
+    "clarifications",
+    "premise",
+    "context",
+    "terms",
+    "brief",
+    "owner",
+    "assignee",
+    "parent",
+    "dependsOn",
+    "blocked",
+    "dropped",
+    "links",
+    "files",
+    "order",
+    "createdAt",
+    "createdBy",
+    "work"
+  ],
+  "type": "object"
+}

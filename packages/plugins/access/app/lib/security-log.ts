@@ -17,7 +17,7 @@ import type { AuditEvent } from '../shell-grants.ts';
 /** One record as `GET /v1/audit` answers it (Gate's view omits the stored `format`). */
 type AuditRecord = AuditView['records'][number];
 
-/** What a plugin's own kinds are called to a person (the Claude connector's: `packages/plugins/connector`). */
+/** What a plugin's own kinds are called to a person (the Claude connector's: `packages/plugins/connector`; Updates': a started update). */
 const PLUGIN_AUDIT_EVENT_WORDS: Readonly<Record<string, string>> = {
   'connector.client-registered': 'A Claude connector client registered',
   'connector.grant-approved': 'A Claude connector sign-in was approved',
@@ -25,6 +25,7 @@ const PLUGIN_AUDIT_EVENT_WORDS: Readonly<Record<string, string>> = {
   'connector.grant-revoked': 'A Claude connector grant was ended',
   'connector.refresh-reused': 'A used Claude connector refresh token was presented again, so its grant was ended',
   'connector.tool': 'A Claude connector tool was called',
+  'update.started': 'An update was started',
 };
 
 /** Every event the log can hold, as a sentence. Closed over the wire’s own list, so a new kind fails typecheck here. */

@@ -89,3 +89,12 @@ describe('board cli: a refused patch still says where the bad line is', () => {
     expect(!read.ok && read.problem).toMatch(/line 2, column \d+: the aliases \(\*name\) in this file expand too far/u);
   });
 });
+
+test('a patch whose words YAML would drop is refused with its line; a real comment and a quoted text are not', () => {
+  const read = readPatchText('title: x\nsummary: waits on #T3 and &F4\n', 'p.yaml');
+  expect(!read.ok && read.problem).toStartWith('p.yaml, line 2: YAML reads #T3 as a comment');
+  expect(readPatchText('# note\ntitle: x # why\nsummary: "waits on #T3"\n', 'p.yaml')).toEqual({
+    ok: true,
+    value: { title: 'x', summary: 'waits on #T3' },
+  });
+});

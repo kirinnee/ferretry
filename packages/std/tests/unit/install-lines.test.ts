@@ -40,7 +40,7 @@ describe('the line for each computer on a RELEASE build', () => {
   it('gives a person who uses Nix the flake line then fy setup, whatever the computer', () => {
     for (const computer of COMPUTER_IDS)
       expect(installPlan(computer, true, RELEASE)).toEqual({
-        install: 'nix profile install github:kirinnee/ferretry',
+        install: 'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry',
         start: START_COMMAND,
       });
   });
@@ -59,7 +59,8 @@ describe('the line for each computer on the PREVIEW (before v5.0.0 exists)', () 
       expect(installPlan('fedora', false, tag).install).toBe(PREVIEW_INSTALLER);
       expect(installPlan('linux', false, tag).install).toBe(PREVIEW_INSTALLER);
       expect(installPlan('linux', true, tag)).toEqual({
-        install: 'nix profile install github:kirinnee/ferretry/rebuild/preview#v5',
+        install:
+          'nix --extra-experimental-features "nix-command flakes" profile install "github:kirinnee/ferretry/rebuild/preview#v5"',
         start: START_COMMAND,
       });
     });
@@ -102,7 +103,9 @@ describe('the get-started page stamp', () => {
     const stamped = stampGetStarted(page, '5.0.1', RELEASE).split(SEPARATOR);
     expect(stamped[0]).toBe(`${BREW_INSTALL}\n${START_COMMAND}`);
     expect(stamped[1]).toBe(installPlan('debian', false, RELEASE).install);
-    expect(stamped[4]).toBe(`nix profile install github:kirinnee/ferretry\n${START_COMMAND}`);
+    expect(stamped[4]).toBe(
+      `nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry\n${START_COMMAND}`,
+    );
     expect(stamped[5]).toBe('5.0.1');
     expect(stamped.join('')).not.toContain('%FY_');
   });

@@ -1,5 +1,5 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
-import { AGENDA_CONFIG, AgendaPort, BUZZES, MODES, NUDGES, REST_NUDGES, SEEN } from './contract/index.ts';
+import { AGENDA_CONFIG, AgendaPort, BUZZES, MODES, NOTICES, NUDGES, REST_NUDGES, SEEN } from './contract/index.ts';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AccessPort } from './contract/others.ts';
@@ -50,7 +50,7 @@ export default definePlugin({
   ui,
 
   data: {
-    state: [SEEN, BUZZES, MODES, NUDGES, REST_NUDGES],
+    state: [SEEN, BUZZES, MODES, NUDGES, REST_NUDGES, NOTICES],
     config: [AGENDA_CONFIG],
     readModels: ['open', 'daemon-agenda', 'mode'],
     ...data,

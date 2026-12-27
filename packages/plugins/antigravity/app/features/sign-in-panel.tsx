@@ -2,10 +2,14 @@
  * Antigravity's own sign-in, on screen: the same shape as Claude's (a link out, one code back), driven by the daemon through
  * `/v1/antigravity/sign-in`. Nothing here is a token: the page holds Google's sign-in link and, for one moment, the code a
  * person pastes, which goes to the daemon in a body and is emptied from the field the moment it is sent.
+ *
+ * THE BUTTON RULE (docs/design/button-rule.md): the same lines as every other sign-in. Open and Copy link are real buttons in the
+ * line, the code is checked by itself after a paste (and by Check for a typed one), once; the daemon says when the sign-in ends
+ * (`expiresAt`) and a sign-in nobody used ends quietly, with a new link made at the press on Open or Copy link.
  */
 import { Spinner } from '@ferretry/app/ui';
-import { Button, SecretInput, useSecretField } from '@ferretry/app/ui';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Button, SignInCode, SignInLine } from '@ferretry/app/ui';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { AntigravitySignIn } from '../../contract/index.ts';
 import { wordsOf } from './sign-in-words.ts';
 
@@ -23,30 +27,54 @@ const POLL_MS = 2_000;
 export function AntigravitySignInPanel({
   api,
   onSignedIn,
+  clock = Date.now,
+  pollMs = POLL_MS,
 }: {
   readonly api: AntigravitySignInApi;
   /** Told once the sign-in finished (the page reads the tools again). */
   readonly onSignedIn?: () => void;
+  /** Supplied in tests: the clock the end of a sign-in is read on. */
+  readonly clock?: () => number;
+  /** Supplied in tests. */
+  readonly pollMs?: number;
 }): ReactNode {
   const [state, setState] = useState<AntigravitySignIn>({ state: 'idle' });
   const [problem, setProblem] = useState<string | undefined>(undefined);
-  const code = useSecretField(typed => typed.trim().length);
+  /** The link was opened or copied: its line says "Open again". */
+  const [opened, setOpened] = useState(false);
+  /** The sign-in ran out before anybody used it: it ended QUIETLY, and its link stays until a press makes a new one. */
+  const [ended, setEnded] = useState(false);
   const told = useRef(false);
+  const latest = useRef<AntigravitySignIn>(state);
+  const openedNow = useRef(false);
+  openedNow.current = opened;
 
   const take = useCallback(
     (next: AntigravitySignIn): void => {
+      const before = latest.current;
+      const ranOut =
+        next.state === 'failed' &&
+        before.state === 'awaiting-code' &&
+        !openedNow.current &&
+        clock() >= Date.parse(String(before.expiresAt));
+      if (ranOut) {
+        setEnded(true);
+        return;
+      }
+      latest.current = next;
       setState(next);
+      if (next.state === 'awaiting-code' || next.state === 'starting') setEnded(false);
       if (next.state === 'signed-in' && !told.current) {
         told.current = true;
         onSignedIn?.();
       }
     },
-    [onSignedIn],
+    [clock, onSignedIn],
   );
   const run = useCallback(
-    (call: () => Promise<AntigravitySignIn>): void => {
+    (call: () => Promise<AntigravitySignIn>): Promise<void> => {
       setProblem(undefined);
-      call().then(take, (cause: unknown) =>
+      return call().then(take, (cause: unknown) =>
         setProblem(cause instanceof Error ? cause.message : 'This machine did not answer.'),
       );
     },
@@ -55,23 +83,30 @@ export function AntigravitySignInPanel({
 
   // One read on show (a sign-in may already be running), then again while one runs.
   useEffect(() => {
-    run(api.read);
+    void run(api.read);
   }, [api, run]);
-  const running = state.state === 'starting' || state.state === 'awaiting-code';
+  const running = (state.state === 'starting' || state.state === 'awaiting-code') && !ended;
   useEffect(() => {
     if (!running) return undefined;
-    const timer = setInterval(() => run(api.read), POLL_MS);
+    const timer = setInterval(() => void run(api.read), pollMs);
     return () => clearInterval(timer);
-  }, [api, run, running]);
+  }, [api, pollMs, run, running]);
 
-  const send = (event: FormEvent): void => {
-    event.preventDefault();
-    const value = code.read().trim();
-    if (value === '') return;
-    // Emptied BEFORE the request settles, so a code never sits in a rendered tree.
-    code.clear();
-    run(() => api.submit(value));
+  /** A new link at the press on Open or Copy link of a sign-in that ran out: the old one ends and a new one starts over it. */
+  const renew = async (): Promise<string | undefined> => {
+    try {
+      await api.cancel().catch(() => undefined);
+      const next = await api.start();
+      setOpened(false);
+      take(next);
+      return next.state === 'awaiting-code' ? next.verificationUrl : undefined;
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : 'This machine did not answer.');
+      return undefined;
+    }
   };
+
+  const send = (code: string): Promise<void> => run(() => api.submit(code));
 
   return (
     <div className="flex min-w-0 flex-col gap-2" data-antigravity-sign-in={state.state}>
@@ -85,42 +120,60 @@ export function AntigravitySignInPanel({
         </p>
       )}
       {state.state === 'awaiting-code' ? (
-        <form className="flex min-w-0 flex-col gap-2" onSubmit={send}>
-          <a
-            href={state.verificationUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-cell font-semibold text-accent underline"
-            data-antigravity-link=""
-          >
-            Open Google’s sign-in page
-          </a>
-          <label className="text-cell text-muted" htmlFor="antigravity-code">
-            The code the page shows
-          </label>
-          <SecretInput id="antigravity-code" field={code} className="kt-input w-full font-mono text-meta" required />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" variant="secondary" disabled={!code.filled} data-antigravity-send="">
-              Finish sign-in
-            </Button>
-            <Button variant="quiet" onClick={() => run(api.cancel)} data-antigravity-cancel="">
+        <div className="flex min-w-0 flex-col gap-3">
+          <SignInLine
+            tool="Google"
+            words="1 · Open Google’s sign-in page and sign in."
+            url={state.verificationUrl}
+            expired={ended}
+            expiresAt={Date.parse(String(state.expiresAt))}
+            now={clock}
+            renew={renew}
+            opened={opened}
+            onOpened={() => setOpened(true)}
+          />
+          <SignInCode
+            key={state.verificationUrl}
+            id="antigravity-code"
+            label="2 · Copy the code it shows. Paste it here."
+            kind="token"
+            link={state.verificationUrl}
+            send={send}
+            problem={
+              state.lastCode === 'rejected'
+                ? 'Antigravity did not take that code. Open the page again and paste the whole code it shows.'
+                : undefined
+            }
+          />
+          <div>
+            <Button variant="quiet" onClick={() => void run(api.cancel)} data-antigravity-cancel="">
               Cancel
             </Button>
           </div>
-        </form>
+        </div>
       ) : null}
       {state.state === 'idle' || state.state === 'failed' ? (
         <div>
-          <Button variant="secondary" onClick={() => run(api.start)} data-antigravity-start="">
+          <Button variant="secondary" onClick={() => void run(api.start)} data-antigravity-start="">
             {state.state === 'failed' ? 'Try again' : 'Sign in with Google'}
           </Button>
         </div>
       ) : null}
       {state.state === 'starting' ? (
-        <div>
-          <Button variant="quiet" onClick={() => run(api.cancel)} data-antigravity-cancel="">
-            Cancel
-          </Button>
+        <div className="flex min-w-0 flex-col gap-2">
+          <SignInLine
+            tool="Google"
+            words="1 · Open Google’s sign-in page and sign in."
+            url={undefined}
+            renew={renew}
+            opened={false}
+            onOpened={() => undefined}
+          />
+          <div>
+            <Button variant="quiet" onClick={() => void run(api.cancel)} data-antigravity-cancel="">
+              Cancel
+            </Button>
+          </div>
         </div>
       ) : null}
     </div>

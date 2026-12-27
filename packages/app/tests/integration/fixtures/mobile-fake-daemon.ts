@@ -609,14 +609,16 @@ const boardAnswer = (request: TransportRequest): unknown => {
 
 // ─── the Agenda and the Board with ROWS: a page that is only an error line has nothing to scroll ──────────────────────
 // Thirty open questions and twenty-five cards in one lane, in the shapes the pages read today.
-const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
+/** `?counts=three`: besides the thirty that need him, twelve updates and three put off, so every tab of the Inbox carries a number. */
+const COUNTS_THREE = new URLSearchParams(globalThis.location?.search ?? '').get('counts') === 'three';
+const ASK_ROWS = Array.from({ length: COUNTS_THREE ? 45 : 30 }, (_, index) => ({
   id: `A${index + 1}`,
   ref: `^A${index + 1}`,
   type: 'choice',
   state: 'open',
   title: `Invented question number ${index + 1}?`,
   urgency: 1,
-  waiting: 'owner',
+  waiting: index < 30 ? 'owner' : index < 42 ? 'ferret' : 'snoozed',
   about: { kind: 'ferret', ref: 'zoe' },
   from: 'zoe',
   raisedBy: 'agent',

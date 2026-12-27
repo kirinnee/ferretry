@@ -87,6 +87,9 @@ function openReference(
     case 'attention':
       surface.onAgendaOpen?.(target.id, opener);
       return;
+    case 'topic':
+      surface.onTopicOpen?.(target.id, opener);
+      return;
     case 'loop':
       // No opener until the Loops screens (L4) lend one.
       return;
@@ -114,6 +117,8 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
         return surface.onTaskOpen !== undefined;
       case 'attention':
         return surface.onAgendaOpen !== undefined;
+      case 'topic':
+        return surface.onTopicOpen !== undefined;
       case 'loop':
         return false;
       case 'project':
@@ -187,6 +192,7 @@ export function ReferenceProofProvider({
       file: path => paths.get(path) ?? null,
       task: surface.taskReferenceResolver,
       attention: surface.agendaReferenceResolver,
+      topic: surface.topicReferenceResolver,
       surface: surface.surfaceReferenceResolver,
       skill: surface.skillReferenceResolver,
       project: surface.projectReferenceResolver,
@@ -228,9 +234,11 @@ export function ReferenceProofProvider({
             ? (surface.taskHref?.(target.id) ?? referenceHref(target))
             : target.kind === 'attention'
               ? (surface.agendaHref?.(target.id) ?? referenceHref(target))
-              : target.kind === 'project'
-                ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
-                : referenceHref(target),
+              : target.kind === 'topic'
+                ? (surface.topicHref?.(target.id) ?? referenceHref(target))
+                : target.kind === 'project'
+                  ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
+                  : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
   }, [answersKey, fileBase, fileLinks, key, linkCandidates, paths, resolved?.key, screenHref, surface]);

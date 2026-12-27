@@ -314,6 +314,8 @@ export interface TmuxRunnerOptions {
    * the bare name, as before.
    */
   readonly locate?: (name: string) => Promise<string | undefined>;
+  /** Why no ferret can start on this computer now ({@link Runner.unavailable}); absent: this runner is never said to be blocked. */
+  readonly unavailable?: () => Promise<string | undefined>;
   readonly socketPath: string;
   readonly instantOf: (epochSeconds: number) => Instant;
   readonly now: () => Instant;
@@ -463,6 +465,10 @@ export class TmuxRunner implements Runner {
     if (ferret !== undefined) this.#stopper.rememberPane(ferret, handle);
     await this.options.remember?.(ferret ?? facts.session.slice(FERRET_TMUX_PREFIX.length), running);
     return ok(running);
+  }
+
+  async unavailable(): Promise<string | undefined> {
+    return await this.options.unavailable?.();
   }
 
   async alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean> {

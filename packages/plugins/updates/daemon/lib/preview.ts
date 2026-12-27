@@ -151,8 +151,9 @@ export class PreviewUpdates {
   async #count(): Promise<void> {
     const now = this.#options.clock.now();
     const kept = await this.#options.presses.read();
-    // A file that cannot be read counts as a full hour, and the state port never writes over it: the press then starts nothing until the
-    // file is gone, and `fy update` on the computer still works. A start in the future (the clock was moved) counts as one of now.
+    // A file that cannot be read counts as a full hour ONCE: it is replaced by a file that says so, so the press starts nothing for that
+    // hour (also over a restart) and works again after it; `fy update` on the computer works throughout. A start in the future (the
+    // clock was moved) counts as one of now.
     const starts = (kept ?? Array.from({ length: STARTS_AN_HOUR }, () => now))
       .map(at => Math.min(at, now))
       .filter(at => now - at < HOUR_MS)
@@ -160,7 +161,9 @@ export class PreviewUpdates {
       .slice(-STARTS_AN_HOUR);
     const oldest = starts[0];
     const full = starts.length === STARTS_AN_HOUR && oldest !== undefined;
-    await this.#options.presses.write(full ? starts : [...starts, now]);
+    const next = full ? starts : [...starts, now];
+    if (kept === undefined) await this.#options.presses.replaceDamaged(next);
+    else await this.#options.presses.write(next);
     if (!full) return;
     const minutes = Math.ceil((oldest + HOUR_MS - now) / 60_000);
     throw new DaemonUpdateRefusal(

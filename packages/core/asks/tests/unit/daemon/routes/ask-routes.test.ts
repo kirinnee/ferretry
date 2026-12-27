@@ -3,7 +3,6 @@ import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../..
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
-import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
@@ -170,8 +169,10 @@ describe('the list is the snapshot the app reads', () => {
   });
 });
 
-describe('verbs 5.0 removed answer 410, whoever asks', () => {
-  for (const action of [...GONE_ACTIONS, 'resolve-with-confirms']) {
+const REMOVED_ACTIONS = ['edit', 'progress', 'needs-info', 'discuss', 'surface', 'rest', 'log', 'merge', 'split'];
+
+describe('verbs 5.0 removed are refused as an invalid request (no special 410), whoever asks', () => {
+  for (const action of [...REMOVED_ACTIONS, 'resolve-with-confirms']) {
     test(`${action}`, async () => {
       const body =
         action === 'resolve-with-confirms'
@@ -190,11 +191,42 @@ describe('verbs 5.0 removed answer 410, whoever asks', () => {
             };
       for (const who of [human, agentIn(FERRET)]) {
         const answer = await send(FERRET, who, body);
-        expect([action, answer.status]).toEqual([action, 410]);
-        expect(answer.body).toContain('removed in 5.0');
+        // A body with `confirms` is refused by the schema itself, never taken with the field passed over.
+        expect([action, answer.status]).toEqual([action, 400]);
+        expect(answer.body).not.toContain('removed in 5.0');
       }
     });
   }
+});
+
+describe('a removed verb never wakes an item that is put off', () => {
+  test.each(REMOVED_ACTIONS)('%s, with a whole body, is refused and the item stays put off', async action => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: `Put off ${action}` })),
+    );
+    const id = added.items.find(item => item.subject === `Put off ${action}`)?.id as string;
+    await send(FERRET, device('phone'), { action: 'snooze', id, until: '2999-01-01T00:00:00.000Z' });
+    const whole = {
+      action,
+      id,
+      step: 0,
+      done: true,
+      note: 'n',
+      why: 'w',
+      from: 'A2',
+      text: 't',
+      mode: 'reply',
+      item: ADD,
+    };
+    for (const who of [human, agentIn(FERRET)]) expect((await send(FERRET, who, whole)).status).toBe(400);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.waiting).toBe('snoozed');
+    // The rig is shared by the file: a ferret holds at most 20 open asks, so this one is closed again.
+    await send(FERRET, agentIn(FERRET), { action: 'dismiss', id });
+  });
 });
 
 describe('who may do what', () => {
@@ -509,7 +541,7 @@ describe('the brief, the focus and the ferret’s own words', () => {
     expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
     // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
     expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'x' })).status).toBe(410);
-    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(400);
   });
 
   test('an ask raised by a lead is tied to the task Board says it focuses on, and an unknown ferret has no board', async () => {
@@ -1124,6 +1156,50 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
     const silent = await read(quiet, 'Do not buzz me');
     expect([buzzing?.type, buzzing?.urgency]).toEqual(['notice', NOTICE_BUZZ_URGENCY]);
     expect([silent?.type, silent?.urgency]).toEqual(['notice', 1]);
+  });
+
+  test('sent with --no-ack its row says that it only tells; without it the row waits for a Got it', async () => {
+    const rows = async () =>
+      (
+        await rig
+          .service()
+          .view('asks')
+          .find({ in: `ferret:${OTHER}`, type: ['notice'], limit: 100 })
+      ).rows;
+    await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Only so you know', ack: false });
+    await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Please see this' });
+    const all = await rows();
+    expect(all.find(row => row.title === 'Only so you know')?.told).toBe(true);
+    expect(all.find(row => row.title === 'Please see this')).not.toHaveProperty('told');
+  });
+
+  test('a --no-ack notice sent again under the same request id stays one row', async () => {
+    const again = { ...(agentIn(OTHER) as object), 'x-fy-request-id': 'told-twice' } as never;
+    await send(OTHER, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    await send(OTHER, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    const { rows } = await rig
+      .service()
+      .view('asks')
+      .find({ in: `ferret:${OTHER}`, limit: 100 });
+    expect(rows.filter(row => row.title === 'Sent two times')).toHaveLength(1);
+  });
+
+  test('--no-ack is refused in words on anything but a notice, and together with --buzz; nothing is raised', async () => {
+    const titles = async () =>
+      (
+        await rig
+          .service()
+          .view('asks')
+          .find({ in: `ferret:${OTHER}`, limit: 100 })
+      ).rows.map(row => row.title);
+    const { notice: _notice, ...plain } = NOTICE;
+    const task = await send(OTHER, agentIn(OTHER), { ...plain, subject: 'No notice at all', ack: false });
+    const both = await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Ring and go', ping: true, ack: false });
+    expect([task.status, both.status]).toEqual([400, 400]);
+    expect(JSON.stringify(jsonBody(task))).toContain('only a notice');
+    expect(JSON.stringify(jsonBody(both))).toContain('waits for a Got it');
+    expect(await titles()).not.toContain('No notice at all');
+    expect(await titles()).not.toContain('Ring and go');
   });
 });
 

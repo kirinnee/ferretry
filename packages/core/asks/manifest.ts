@@ -12,6 +12,8 @@ import {
   AsksPortV2,
   OwnerWordsReads,
   TopicActivity,
+  AgendaModes,
+  TopicsModes,
   TopicsLive,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
@@ -60,6 +62,9 @@ export default definePlugin({
       { hook: AgendaContext },
       { hook: TopicActivity },
       { hook: TopicsLive },
+      { hook: AgendaModes },
+      // Topics' switch for one ferret: asked at each topic a ferret makes and by every reader of a right (merge, plan, "own").
+      { hook: TopicsModes },
     ],
     takes: [{ hook: SyncObjects }],
   },

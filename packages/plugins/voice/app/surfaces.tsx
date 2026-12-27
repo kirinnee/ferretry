@@ -36,7 +36,7 @@ import type { LiveVoiceSettingsStore } from './lib/voice-chat/live-settings.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
 import { createVoiceStore, StoreProvider, type VoiceStore } from './lib/voice-store.tsx';
 import { DictationPanelBody, DictationSettingsBody } from './surfaces-dictation.tsx';
-import { daemonConnection, VoiceClientProvider } from './shell-voice.ts';
+import { daemonConnection, useOverlayOwnChat, VoiceClientProvider } from './shell-voice.ts';
 
 /** The daemon every call goes to is the one the shell's client is for; the connection only carries an identity. */
 const THIS_DAEMON = daemonConnection({
@@ -236,6 +236,11 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
 
   function VoiceModeButtonBody({ subject }: { readonly subject: string }) {
+    // In an agenda item's box stands only the icon that STARTS a call. A running call's keys there would make it a voice box: a picture
+    // added to the answer would be sent at once (send-files-at-once.ts). The call bar over the item has Mute and End.
+    const inItem = useOverlayOwnChat() !== undefined;
+    const { active } = useVoiceMode(voiceMode, subject);
+    if (inItem && active) return null;
     return <VoiceModeButton call={call} client={client} ferretId={subject} store={voiceMode} />;
   }
 

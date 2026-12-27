@@ -141,10 +141,12 @@ describe('where the modes are contributed', () => {
     expect(contributedSlots('conversation.')).toContain(CONVERSATION_MODES_SLOT);
     expect([...panelsInSlot(CONVERSATION_MODES_SLOT)].sort()).toEqual([
       'agenda.ferret-agenda-mode',
+      'board.ferret-work-mode',
       'conversation.compact-at',
       'conversation.hypermedia',
       'lessons.ferret-lessons',
       'packs.pack-mode',
+      'topics.ferret-topics-mode',
     ]);
     // The main line is the name, the status (and why it stopped or its ladder step, shown only then; Usage adds the spend limit's own sentence for a ferret a budget stopped) and whose turn it is: no mode, no Info, no Actions.
     expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual([

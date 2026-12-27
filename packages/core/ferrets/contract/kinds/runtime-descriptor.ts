@@ -1,3 +1,4 @@
+import type { DownloadProgress } from '../pinned-archive.ts';
 import type { HarnessInstall, HarnessMissing } from './harness.ts';
 
 /** Public discovery only. Credentials stay behind the login/Vault launch path. */
@@ -19,7 +20,7 @@ export interface HarnessRuntimeDescriptor {
   readonly binary: string;
   /**
    * Who holds the harness's sign-in. `'machine'`: its own CLI, once per machine (the OS keyring), so Ferretry holds no credential:
-   * a runtime of it names no login record, spends none, and at most ONE exists. Absent: a login record is required, as always.
+   * a runtime of it names no login record and spends none; several runtimes may use it, and they share its limits. Absent: a login record is required, as always.
    */
   readonly signIn?: 'machine';
   /** Environment variable names and paths relative to a private runtime home; never credential values. */
@@ -38,7 +39,8 @@ export interface HarnessRuntimeDescriptor {
      * first, and an empty answer leaves it out. It is still installable on demand (`machine install <tool>`, the app's Install).
      */
     readonly optIn?: true;
-    readonly run: () => Promise<{ readonly installed: boolean }>;
+    /** `onBytes` is told how far the download is (received, total bytes), when the program is a pinned download. */
+    readonly run: (onBytes?: DownloadProgress) => Promise<{ readonly installed: boolean }>;
   };
   readonly models: (login: string) => Promise<HarnessRuntimeModels>;
 }

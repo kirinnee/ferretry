@@ -6,9 +6,12 @@ import {
   cleanKey,
   HAVES,
   haveOf,
+  KEYS_RUN_LINE,
+  pickWith,
   placeFor,
   readPlace,
   refusedWords,
+  TILES,
   tasksOf,
   toolLine,
   whoseKey,
@@ -21,6 +24,42 @@ const have = (id: string) => {
   if (found === undefined) throw new Error(id);
   return found;
 };
+
+describe('the four tiles of "What do you have?"', () => {
+  it('are Claude, ChatGPT, Google and Kiro, in the one tool order, the last two leading to the Advanced way with an agent', () => {
+    expect(TILES.map(tile => tile.id)).toEqual(['claude', 'chatgpt', 'google', 'kiro']);
+    expect(TILES.map(tile => ('agent' in tile ? tile.agent : undefined))).toEqual([
+      undefined,
+      undefined,
+      'antigravity',
+      'kiro',
+    ]);
+    expect(TILES.map(tile => tile.line).slice(2)).toEqual(['Google account, runs Antigravity', 'Kiro account']);
+  });
+  it('say only the coding agents Express really runs a key in; a Mistral key ends with Codex, not Claude Code', () => {
+    expect(KEYS_RUN_LINE).toBe('Runs in Claude Code or Codex. We pick one that fits.');
+    expect(have('mistral').tools).toEqual(['codex']);
+    expect(have('glm').tools[0]).toBe('claude-code');
+  });
+});
+
+describe('the pick the agents page opens with', () => {
+  const picked = (said: unknown) => JSON.parse(pickWith(said, 'antigravity'));
+  it('is just the agent where nothing was ticked before, or only the default stood', () => {
+    expect(picked(undefined)).toEqual({ ticked: ['antigravity'], others: {}, decided: true });
+    expect(picked(JSON.stringify({ ticked: ['claude-code'], others: {} }))).toEqual({
+      ticked: ['antigravity'],
+      others: {},
+      decided: true,
+    });
+    expect(picked('not json')).toEqual({ ticked: ['antigravity'], others: {}, decided: true });
+  });
+  it('keeps what the person ticked before and adds the agent once', () => {
+    const before = JSON.stringify({ ticked: ['codex'], others: { deepseek: 'codex' }, decided: true });
+    expect(picked(before)).toEqual({ ticked: ['codex', 'antigravity'], others: { deepseek: 'codex' }, decided: true });
+    expect(picked(pickWith(before, 'antigravity')).ticked).toEqual(['codex', 'antigravity']);
+  });
+});
 
 describe('what Express offers', () => {
   it('names only presets the shipped catalog offers, each on tools that preset can drive', () => {
