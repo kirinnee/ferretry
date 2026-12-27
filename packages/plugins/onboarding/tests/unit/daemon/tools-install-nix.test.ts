@@ -29,6 +29,7 @@ interface World {
   readonly root?: (programs: Set<string>) => string[];
   readonly person?: (programs: Set<string>) => string[];
   readonly downloads?: boolean;
+  readonly folderOk?: boolean;
 }
 
 const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
@@ -90,6 +91,7 @@ function world(options: World) {
       note: async state => {
         calls.push(`note:${state}`);
       },
+      folderOk: async () => options.folderOk !== false,
       choose: async way => {
         calls.push(`choose:${way}`);
       },
@@ -284,6 +286,17 @@ describe('a home whose name our text cannot hold', () => {
     expect(view.nix).toMatchObject({ fits: false, way: 'system', prelude: [], end: [] });
     expect(view.nix?.reason).toContain('has a name Nix cannot use');
     expect(view.tools.length).toBeGreaterThan(0);
+  });
+});
+
+describe('our own folders cannot be made the safe way', () => {
+  test('left-out with the folder sentence, nothing downloaded, nothing run as root for Nix; apt is the way', async () => {
+    const w = world({ folderOk: false, root: () => [] });
+    const job = await finished(w.job, await w.job.start(['tmux'], BY, undefined, 'nix'));
+    expect(job.nix).toMatchObject({ state: 'left-out' });
+    expect(job.nix?.why).toContain('could not make its own folder for Nix safely');
+    expect(w.calls).not.toContain('download');
+    expect(w.runs.every(run => !run.text.includes('nixgo'))).toBe(true);
   });
 });
 

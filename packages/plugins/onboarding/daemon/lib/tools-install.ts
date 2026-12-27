@@ -70,6 +70,8 @@ export interface ToolsInstallDeps {
     note(state: 'began' | 'done'): Promise<void>;
     /** The way the person pressed with (the tick box), stored so a reload shows it again. Optional: a failure here never stops a press. */
     choose?(way: ToolWay): Promise<void>;
+    /** Our own folders are there or can be made the safe way (the person's, 700, no link): asked right before the press. */
+    folderOk?(): Promise<boolean>;
     /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
     fyHome(): Promise<string | undefined>;
   };
@@ -252,6 +254,8 @@ export class ToolsInstaller {
         nixState = { state: 'left-out', why: HOME_ELSEWHERE };
       else if (!isPlainPath((await nixGear.fyHome().catch(() => undefined)) ?? ''))
         nixState = { state: 'left-out', why: ODD_HOME };
+      else if (nixGear.folderOk !== undefined && !(await nixGear.folderOk().catch(() => false)))
+        nixState = { state: 'left-out', why: LEFT_OUT.folder };
       else if (look.there) {
         // Nix was there before us: nothing says "Nix is installing", so the job has no Nix part.
         useNix = true;
@@ -472,7 +476,7 @@ export class ToolsInstaller {
       if (switched && outcome.answers.has(tool.id)) continue;
       if (ids.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
         tool.state = 'failed';
-        tool.why = moved === 'lost' ? LINK_LOST : NOT_ANSWERED;
+        tool.why = outcome.nix?.state === 'left-out' ? outcome.nix.why : moved === 'lost' ? LINK_LOST : NOT_ANSWERED;
         tool.byHand = byHandOf(manager, tool.id);
       }
     }

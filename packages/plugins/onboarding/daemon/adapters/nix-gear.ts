@@ -187,6 +187,21 @@ export function nixGear(deps: NixGearDeps) {
       });
     },
     /** The person's choice (the tick box). */
+    /** Whether our own folders can be made (or are there) the safe way, as the person; asked right before a press. */
+    folderOk: async (): Promise<boolean> => {
+      try {
+        const root = await base();
+        if (root === undefined) return false;
+        const ran = await deps.spawn.run(
+          'sh',
+          ['-c', `${GUARDED_MKDIR}\nmk "$1" "$2"`, 'folders', root.slice(0, -'/nix'.length), root],
+          { timeout: seconds(10), sealed: true, env: LOCALE, discardOutput: true },
+        );
+        return ran.exitCode === 0;
+      } catch {
+        return false;
+      }
+    },
     choose: async (way: ToolWay): Promise<void> => {
       await deps.state.update(ONBOARDING_NIX, (current: NixNote | undefined) => ({
         ...(current ?? EMPTY_NIX_NOTE),

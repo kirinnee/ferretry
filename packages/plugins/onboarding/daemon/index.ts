@@ -88,6 +88,7 @@ export default implementDaemon(manifest, {
         fontsLink: gear.fontsLink,
         note: gear.note,
         choose: gear.choose,
+        folderOk: gear.folderOk,
         fyHome: gear.fyHome,
         cleanup: gear.cleanup,
       },

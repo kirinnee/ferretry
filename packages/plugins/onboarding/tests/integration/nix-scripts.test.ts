@@ -213,3 +213,30 @@ describe('our own folders are made by the person, never through a link (real sh)
     expect(mk(home, [join(home, '.local/share/ferretry')]).exitCode).toBe(4);
   });
 });
+
+describe('a group that can write above our folders (real sh)', () => {
+  const mkAt = (mode: number, groupName?: string) => {
+    const home = mkdtempSync(join(tmpdir(), 'nixgrp-'));
+    const share = join(home, '.local/share');
+    mkdirSync(share, { recursive: true });
+    chmodSync(share, mode);
+    const base = join(share, 'ferretry');
+    const got = Bun.spawnSync(['sh', '-c', `${GUARDED_MKDIR}\nmk '${base}' '${base}/nix'`], {
+      env: { PATH: '/usr/bin:/bin', HOME: home },
+    });
+    return { code: got.exitCode, groupName };
+  };
+  test('775 with the person’s own group (Ubuntu’s normal): made', () => {
+    // the temp folder takes the person's primary group; the test machine's person has a group of their own name or not:
+    // the rule is only "own group named like the person", so on a machine without that the same text refuses: both are the rule
+    const id = Bun.spawnSync(['sh', '-c', 'echo "$(id -gn) $(id -un)"']).stdout.toString().trim().split(' ');
+    const ownGroup = id[0] === id[1];
+    expect(mkAt(0o775).code).toBe(ownGroup ? 0 : 4);
+  });
+  test('777: refused', () => {
+    expect(mkAt(0o777).code).toBe(4);
+  });
+  test('755: made', () => {
+    expect(mkAt(0o755).code).toBe(0);
+  });
+});

@@ -168,6 +168,8 @@ export const GUARDED_MKDIR =
   // person's own and not writable by others (the world; a user-private group, as Ubuntu makes, is fine). Looked at every time the text runs, so right before the press as well.
   'mk() { p=$(dirname "$1"); mkdir -p "$p" 2>/dev/null; r=$(cd -P "$p" 2>/dev/null && pwd -P) || return 4; [ -O "$r" ] || return 4; ' +
   '[ -z "$(find "$r" -maxdepth 0 -perm /002 2>/dev/null)" ] || return 4; ' +
+  // A group that can write is fine only when it is the person's OWN group (Ubuntu gives each person one, and folders come out 775).
+  'if [ -n "$(find "$r" -maxdepth 0 -perm /020 2>/dev/null)" ]; then g=$(id -gn); [ "$g" = "$(id -un)" ] && [ -z "$(find "$r" -maxdepth 0 ! -group "$g" 2>/dev/null)" ] || return 4; fi; ' +
   'for d in "$@"; do if [ -L "$d" ] || { [ -e "$d" ] && { [ ! -d "$d" ] || [ ! -O "$d" ]; }; }; then return 4; fi; [ -d "$d" ] || mkdir -m 700 "$d" || return 4; done; }';
 
 export type NixLeftOutWord = (typeof NIX_LEFT_OUT_WORDS)[number];
