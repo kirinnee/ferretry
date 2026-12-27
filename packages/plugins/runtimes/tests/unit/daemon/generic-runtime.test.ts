@@ -2443,7 +2443,7 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
   const ids = async (f: Awaited<ReturnType<typeof fixture>>) => (await f.api.list()).map(row => row.id as string);
 
   test('a login only this tool takes yields a row named by the login, which can be read and started on', async () => {
-    const f = await fixture({ keyOfThisToolOnly: true, files: {} });
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
     expect(await ids(f)).toEqual(['key']);
     const row = await f.api.get('key' as never);
     expect(row).toMatchObject({ id: 'key', harness: 'fourth', login: 'key' });
@@ -2452,6 +2452,7 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
 
   test('a file of the person that names the login wins: no second row is made', async () => {
     const f = await fixture({
+      configured: false,
       keyOfThisToolOnly: true,
       files: { mine: { harness: 'fourth', login: 'key', profile: 'plain' } },
     });
@@ -2459,7 +2460,7 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
   });
 
   test('removing the derived row keeps it removed, and it cannot be edited in place', async () => {
-    const f = await fixture({ keyOfThisToolOnly: true, files: {} });
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
     const edit = await f.proposal({ kind: 'runtime.label', name: 'key', label: 'Mine' });
     expect(edit.status).toBe(409);
     expect(JSON.stringify(edit.body)).toContain('made by itself');
@@ -2470,7 +2471,7 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
   });
 
   test('the setup scan says which tools have a ready row', async () => {
-    const f = await fixture({ keyOfThisToolOnly: true, files: {} });
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
     const scan = (await f.host.request('GET', '/v1/runtimes/setup/scan')).json<{
       tools: { harness: string; hasReadyRow?: true }[];
     }>();

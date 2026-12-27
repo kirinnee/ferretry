@@ -1106,6 +1106,8 @@ export class GenericRuntimes {
           return { ...old, runtimes: [...old.runtimes, ...(await this.views())] };
         },
         propose: async (requested, caller) => {
+          // A name that is only a derived row is known before anything is asked of it.
+          await this.deriveFor('name' in requested && typeof requested.name === 'string' ? requested.name : undefined);
           const change = await this.withLoginHarness(requested);
           // One rule for every tool: the check reads the files of Claude, Codex and the others together.
           if (change.kind === 'runtime.label' || (change.kind === 'runtime.put' && change.label !== undefined))
