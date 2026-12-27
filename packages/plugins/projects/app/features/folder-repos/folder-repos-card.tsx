@@ -81,7 +81,7 @@ export function FolderReposCard({ client, folder, onProject, onOpenProject }: Fo
         <button
           type="button"
           className="kt-btn min-h-control justify-self-start"
-          onClick={() => onOpenProject(existing.id)}
+          onClick={() => onOpenProject(existing.id as ProjectId)}
         >
           Open {existing.name}
         </button>
@@ -101,21 +101,24 @@ export function FolderReposCard({ client, folder, onProject, onOpenProject }: Fo
         </p>
       ) : (
         <ul className="m-0 grid list-none gap-xs p-0">
-          {answer.repos.map(repo => (
-            <li key={repo.path} className="grid gap-0.5" data-folder-repo={repo.path}>
-              <span className="mono text-ui break-all">{repo.remote ?? repo.name}</span>
-              <span className="text-meta text-muted">{rowLine(rowState(repo, answer.accountsHidden))}</span>
-              {repo.project !== undefined && (
-                <button
-                  type="button"
-                  className="kt-btn kt-btn--sm justify-self-start"
-                  onClick={() => onOpenProject(repo.project.id)}
-                >
-                  Open {repo.project.name}
-                </button>
-              )}
-            </li>
-          ))}
+          {answer.repos.map(repo => {
+            const elsewhere = repo.project;
+            return (
+              <li key={repo.path} className="grid gap-0.5" data-folder-repo={repo.path}>
+                <span className="mono text-ui break-all">{repo.remote ?? repo.name}</span>
+                <span className="text-meta text-muted">{rowLine(rowState(repo, answer.accountsHidden))}</span>
+                {elsewhere !== undefined && (
+                  <button
+                    type="button"
+                    className="kt-btn kt-btn--sm justify-self-start"
+                    onClick={() => onOpenProject(elsewhere.id as ProjectId)}
+                  >
+                    Open {elsewhere.name}
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {answer.truncated && (

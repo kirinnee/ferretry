@@ -2,7 +2,7 @@ import { endpoint, endpoints } from '@ferretry/kernel/contract';
 import { GIT_PROVIDERS } from '@ferretry/std';
 import { z } from 'zod';
 import { MAX_PROJECT_REPOS } from './repos.ts';
-import { ProjectIdSchema, ProjectPathSchema } from './wire.ts';
+import { ProjectPathSchema } from './wire.ts';
 
 /**
  * "A folder that is there already" (setup page 7/8): what git repositories lie in ONE chosen folder that is not a project yet, so the page can
@@ -55,7 +55,7 @@ export const FolderRepoSchema = z.strictObject({
    * folder is the home or above) lists every repository below it and is NEVER named here: a folder with two repositories, home a project,
    * has no "already in" and both can be ticked.
    */
-  project: z.strictObject({ id: ProjectIdSchema, name: z.string().min(1) }).optional(),
+  project: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }).optional(),
 });
 export type FolderRepo = z.infer<typeof FolderRepoSchema>;
 
@@ -66,7 +66,7 @@ export type FolderRepo = z.infer<typeof FolderRepoSchema>;
  * project already is it named, as `same`, so a second one is not made of it.
  */
 export const FolderProjectSchema = z.strictObject({
-  id: ProjectIdSchema,
+  id: z.string().min(1),
   name: z.string().min(1),
   /** `same`: the folder is the project; `inside`: the folder lies inside it. */
   relation: z.enum(['same', 'inside']),
