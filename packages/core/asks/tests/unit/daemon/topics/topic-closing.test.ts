@@ -695,6 +695,39 @@ describe('the lead is told that the owner closed its topic', () => {
     expect(told).toHaveLength(0);
   });
 
+  test('opening it again takes the line back: the lead reads the close and then that the work goes on; a failed tell never undoes the opening', async () => {
+    told.length = 0;
+    const topic = await made();
+    tick += 1;
+    await telling.closeTopic('host', topic.id, 'by mistake');
+    tick += 1;
+    expect(await telling.openTopic('host', topic.id)).toEqual({ opened: true });
+    expect(told.map(each => each.to)).toEqual(['ferret-a', 'ferret-a']);
+    expect(told[0]?.text).toContain('closed #T');
+    expect(told[1]?.text).toContain(`The owner opened #T${topic.id.slice(1)} again on`);
+    expect(told[1]?.text).toContain('go on with it');
+    expect(told[1]?.sendId).toContain(`topic-opened:${topic.id.slice(1)}:`);
+    refuse = true;
+    try {
+      tick += 1;
+      await telling.closeTopic('host', topic.id, undefined);
+      tick += 1;
+      expect(await telling.openTopic('host', topic.id)).toEqual({ opened: true });
+      expect(await stateOf(topic.id)).toBe('open');
+    } finally {
+      refuse = false;
+    }
+  });
+
+  test('a topic the machine put away tells nobody when it is opened: nobody was told it was closed', async () => {
+    told.length = 0;
+    const topic = await made();
+    await raw("UPDATE asks SET state = 'archived', version = version + 1 WHERE id = ?", [Number(topic.id.slice(1))]);
+    tick += 1;
+    expect(await telling.openTopic('host', topic.id)).toEqual({ opened: true });
+    expect(told).toHaveLength(0);
+  });
+
   test('a service with nobody to tell closes as before', async () => {
     const topic = await made();
     tick += 1;

@@ -128,15 +128,24 @@ const openClosedStatement = (row: Pick<AskDb, 'id' | 'version'>, at: string): St
  * topic nobody reads. The line is held (it wakes nobody), is the same sentence a write onto the closed topic is refused with, and a failure
  * to tell never undoes the close: it has happened and stays.
  */
-async function tellLead(ctx: TopicsContext, row: Pick<AskDb, 'id' | 'from_ferret'>, fact: ClosedFact): Promise<void> {
+async function tellLead(
+  ctx: TopicsContext,
+  row: Pick<AskDb, 'id' | 'from_ferret'>,
+  text: string,
+  sendId: string,
+): Promise<void> {
   const lead = row.from_ferret;
   if (ctx.deps.tell === undefined || lead === null || lead === '' || isOwner(lead)) return;
   try {
-    await ctx.deps.tell(lead, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`);
+    await ctx.deps.tell(lead, text, sendId);
   } catch {
-    // A ferret that cannot be told learns it from the refusal of its next write: the close is the owner's and stays.
+    // A ferret that cannot be told learns it from the refusal of its next write: what the owner did is theirs and stays.
   }
 }
+
+/** What the lead reads when the owner opens a topic they closed: the earlier line (the close) is taken back, in order. */
+const openedSentence = (id: number, at: string): string =>
+  `The owner opened #T${String(id)} again on ${new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })}: go on with it.`;
 
 /** Closes the topic `ref` for the owner. An already closed or archived topic is left as it is. */
 export async function closeTopic(
@@ -171,7 +180,7 @@ export async function closeTopic(
     throw new AskRefusedError(`${ref} changed while it was closed: read it again`, 'stale');
   if (!unwrap(done).replayed) {
     ctx.deps.publish.changed({ ask: idText(row.id) });
-    await tellLead(ctx, row, fact);
+    await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`);
   }
   return { closed: true };
 }
@@ -183,6 +192,8 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
   // Any archived topic: the owner may open one its ferret or the machine put away as well as one they closed (the button on the foot never refuses).
   if (row.state !== 'archived') return { opened: false };
+  const was = await closedOf(ctx, row);
+  const at = ctx.deps.clock.now();
   const done = await ctx.deps.store.commit({
     request: {
       caller: 'asks',
@@ -190,11 +201,16 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
       digest: digestOf('open-topic', ref),
       result: '{}',
     },
-    statements: [openClosedStatement(row, ctx.deps.clock.now())],
+    statements: [openClosedStatement(row, at)],
     changes: [mark(row.id)],
   });
   if (!done.ok && done.error.kind === 'stale')
     throw new AskRefusedError(`${ref} changed while it was opened: read it again`, 'stale');
-  if (!unwrap(done).replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
+  if (!unwrap(done).replayed) {
+    ctx.deps.publish.changed({ ask: idText(row.id) });
+    // The lead was told of the close only when the owner closed it: then it is told, in order, that the work goes on. A topic the machine put away was never announced.
+    if (was?.by === 'owner')
+      await tellLead(ctx, row, openedSentence(row.id, at), `topic-opened:${String(row.id)}:${at}`);
+  }
   return { opened: true };
 }
