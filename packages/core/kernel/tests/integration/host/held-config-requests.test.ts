@@ -13,7 +13,7 @@ import { errorResponse } from '../../../contract/http.ts';
 import { bootHost, type RunningHost } from '../../../host/host.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
-import { recordingAdmission, request } from '../../unit/host/fixtures.ts';
+import { existingHomeAt, recordingAdmission, request } from '../../unit/host/fixtures.ts';
 
 const homes: string[] = [];
 const running: RunningHost[] = [];
@@ -59,6 +59,7 @@ async function boot(admission: Admission, asks = standInAsks()) {
   const parent = await mkdtemp(`${tmpdir()}/fy-held-requests-`);
   homes.push(parent);
   const home = `${parent}/home`;
+  await existingHomeAt(home);
   const gate = definePlugin({
     id: 'gate',
     title: 'Gate',
@@ -189,6 +190,7 @@ describe('POST /v1/config/discard over the booted host', () => {
     const parent = await mkdtemp(`${tmpdir()}/fy-held-requests-`);
     homes.push(parent);
     const home = `${parent}/home`;
+    await existingHomeAt(home);
     const gate = definePlugin({
       id: 'gate',
       title: 'Gate',

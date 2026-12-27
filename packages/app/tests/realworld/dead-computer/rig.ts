@@ -87,10 +87,12 @@ export const boot = async (opts: {
   readonly version: string;
   readonly registry: Awaited<ReturnType<typeof realDaemonRegistry>>;
   readonly port?: number;
+  /** `false`: the home is left as a start MAKES it (a new home is given `work: on` itself); the default turns it on the owner's way too. */
+  readonly workOn?: false;
 }): Promise<Computer> => {
   const daemon = await startDaemon({ name: 'A', daemon: opts.registry } as never, {
     version: opts.version,
-    workOn: true,
+    workOn: opts.workOn !== false,
     // The machine's own name, so no pairing offers to name it and no host name is ever drawn.
     seed: async home => {
       await mkdir(join(home, 'config'), { recursive: true });

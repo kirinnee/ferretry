@@ -7,6 +7,7 @@ import { defineEvent, definePort, defineState } from '../../../contract/define.t
 import { jsonResponse } from '../../../contract/http.ts';
 import { DoctorChecks, SESSION_CREDENTIAL_FEATURE } from '../../../contract/kernel.ts';
 import { milliseconds } from '@ferretry/std';
+import { HOME_PLUGINS_TEXT } from '../../../contract/home.ts';
 import { bootHost, type RunningHost } from '../../../host/host.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon, route, skeletonDaemon } from '../../../manifest/index.ts';
@@ -204,7 +205,27 @@ async function boot(home: string, admission: Admission = recordingAdmission(), e
   return host;
 }
 
-async function bootRaw(home: string, admission: Admission, events: string[]) {
+/**
+ * A home that EXISTS already (its `home.json` is there), as every home of today is. A home this start MAKES is new and is given
+ * `work: on`, so a test that means the old default (Board, Agenda and Topics off) starts from an existing one.
+ */
+async function existingHome(home: string): Promise<void> {
+  if (
+    await stat(home).then(
+      () => true,
+      () => false,
+    )
+  )
+    return;
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await writeFile(
+    `${home}/home.json`,
+    JSON.stringify({ format: 1, createdBy: 'boot test', createdAt: '2026-12-01T00:00:00.000Z' }),
+  );
+}
+
+async function bootRaw(home: string, admission: Admission, events: string[], madeNew = false) {
+  if (!madeNew) await existingHome(home);
   const outcome = await bootHost({
     home,
     version: '5.0.0',
@@ -453,6 +474,82 @@ describe('GET /v1/plugins is projected by Gate (§9.6)', () => {
     const other = await boot(await freshHome(), broken as never);
     const core = body(await other.dispatch(request('GET', '/v1/plugins'))) as { plugins: { id: string }[] };
     expect(core.plugins.map(plugin => plugin.id)).toEqual(['kernel', 'gate']);
+  });
+});
+
+describe('a NEW home starts with Agenda, Board and Topics on, and nothing waits for a yes', () => {
+  const statusOf = async (host: RunningHost) =>
+    body(await host.dispatch(request('GET', '/v1/config/status'))) as {
+      pending: { path: string; etag: string; changes: string[] }[];
+    };
+
+  test("the three run from the first start, the file is the daemon's own text, nothing is pending, a second start keeps it", async () => {
+    const home = await freshHome();
+    const events: string[] = [];
+    const first = await bootRaw(home, recordingAdmission(), events, true);
+    running.push(first);
+    expect(await readFile(`${home}/config/plugins.yaml`, 'utf8')).toBe(HOME_PLUGINS_TEXT);
+    expect(first.plugins.get('board')?.status).toBe('serving');
+    expect(first.plugins.get('agenda')?.status).toBe('serving');
+    expect((await statusOf(first)).pending).toEqual([]);
+    await first.stop();
+    running.splice(0);
+    const second = await bootRaw(home, recordingAdmission(), events);
+    running.push(second);
+    expect(second.plugins.get('board')?.status).toBe('serving');
+    expect((await statusOf(second)).pending).toEqual([]);
+    expect(await readFile(`${home}/config/plugins.yaml`, 'utf8')).toBe(HOME_PLUGINS_TEXT);
+  });
+
+  test('the text changed between the write and the first load is held, and the three stay off', async () => {
+    const home = await freshHome();
+    const adapters = realAdapters(home, () => {}, { binary: 'fy' });
+    const meddling = {
+      ...adapters,
+      fs: {
+        ...adapters.fs,
+        writeAtomic: async (path: string, data: string | Uint8Array, mode?: number) => {
+          await adapters.fs.writeAtomic(path, data, mode);
+          if (path.endsWith('config/plugins.yaml'))
+            await writeFile(path, `${HOME_PLUGINS_TEXT}plugins:\n  loops: on\n`);
+        },
+      },
+    };
+    const outcome = await bootHost({
+      home,
+      version: '5.0.0',
+      implementations: plugins(recordingAdmission(), []),
+      adapters: meddling,
+    });
+    if (outcome.kind !== 'running') throw new Error(outcome.sentence);
+    running.push(outcome.host);
+    expect(outcome.host.plugins.get('board')?.status).toBe('off');
+    expect((await statusOf(outcome.host)).pending.map(entry => entry.path)).toEqual(['plugins.yaml']);
+  });
+
+  test("a home that exists, with the daemon's own text but no record of it (a start killed before its first load), asks once", async () => {
+    const home = await freshHome();
+    await (await bootRaw(home, recordingAdmission(), [])).stop();
+    await writeFile(`${home}/config/plugins.yaml`, HOME_PLUGINS_TEXT);
+    const host = await bootRaw(home, recordingAdmission(), []);
+    running.push(host);
+    expect(host.plugins.get('board')?.status).toBe('off');
+    expect((await statusOf(host)).pending.map(entry => entry.path)).toEqual(['plugins.yaml']);
+  });
+
+  test('a home that exists with no file, no work line or work: off is not changed by any start', async () => {
+    for (const file of [undefined, 'plugins:\n  loops: on\n', 'work: off\n']) {
+      const home = await freshHome();
+      await (await bootRaw(home, recordingAdmission(), [])).stop();
+      if (file !== undefined) await writeFile(`${home}/config/plugins.yaml`, file);
+      const host = await bootRaw(home, recordingAdmission(), []);
+      running.push(host);
+      expect(host.plugins.get('board')?.status).toBe('off');
+      const found = await readFile(`${home}/config/plugins.yaml`, 'utf8').catch(() => undefined);
+      expect(found).toBe(file);
+      await host.stop();
+      running.splice(0);
+    }
   });
 });
 
