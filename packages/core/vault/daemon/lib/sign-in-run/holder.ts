@@ -36,7 +36,7 @@ export type HeldRole = 'username' | 'password' | 'code';
  * What {@link SignInHolder.use} came to. `elsewhere`: the page, its lifetime or its address is not the one the value was taken
  * for: nothing was typed and EVERY value not typed yet was let go, so the owner is asked again from the step the page is at.
  * `failed` is `write` throwing: its message is NOT passed on, it may hold the value, and the value is let go like a refused one. */
-export type UseOutcome = 'typed' | 'nothing' | 'too_old' | 'failed' | 'elsewhere';
+export type UseOutcome = 'typed' | 'nothing' | 'too_old' | 'failed' | 'elsewhere' | 'untouched';
 
 /** Where a value is about to be typed, as the caller saw it a moment ago: the page, its lifetime and its exact address. */
 export interface HolderAt {
@@ -144,34 +144,67 @@ export class SignInHolder {
   }
 
   /**
-   * Hands the text to `write`, ONCE, and only where it was taken for: `at` must be this holder's own page and lifetime and the
-   * very address the value was taken for (the same string: not a subdomain, another port, another scheme). Any difference types
-   * nothing, lets go of every value not typed yet and answers `elsewhere`. It is marked used BEFORE `write` runs, so a write that throws, hangs or is raced by a
-   * second `use` still types nothing twice. A used username or password stays for saving; a code is gone now. Whatever
-   * `write` throws is not passed on: it may carry the text.
+   * Hands the text to `write`, ONCE. See {@link SignInHolder.spendAll}: this is the same for one role.
    */
   async use(role: HeldRole, at: HolderAt, write: (text: string) => Promise<void> | void): Promise<UseOutcome> {
+    return await this.spendAll([role], at, async texts => {
+      await write(texts.get(role) as string);
+      return true;
+    });
+  }
+
+  /**
+   * Hands the text of every role in `roles` to ONE `write`, and only where it was taken for: `at` must be this holder's own
+   * page and lifetime and the very address each value was taken for (the same string: not a subdomain, another port, another
+   * scheme). Any difference types nothing, lets go of every value not typed yet and answers `elsewhere`; a role with nothing
+   * held answers `nothing` and none is used. Each value is marked used BEFORE `write` runs, so a write that throws, hangs or
+   * is raced by a second `use` still types nothing twice. A used username or password stays for saving; a code is gone once
+   * typed. Whatever `write` throws is not passed on, and what it may have half typed is let go like a refused value.
+   *
+   * `write` answers `true` when it typed, or may have, and `false` ONLY when it knows that nothing reached the page (the target refused before the first key): the
+   * values are then held and unused again and the outcome is `untouched`. Anything else, a throw included, counts as typed or lost.
+   */
+  async spendAll(
+    roles: readonly HeldRole[],
+    at: HolderAt,
+    write: (texts: ReadonlyMap<HeldRole, string>) => Promise<boolean> | boolean,
+  ): Promise<UseOutcome> {
     this.#expire();
-    const slot = this.#slots.get(role);
-    if (this.#ended || slot === undefined) return this.#tooOld.has(role) ? 'too_old' : 'nothing';
-    if (this.#codeIsOld(role, slot)) return 'too_old';
-    if (slot.used || slot.text === '') return 'nothing';
-    if (at.page !== this.#binding.page || at.lifetime !== this.#binding.lifetime || at.origin !== slot.origin) {
+    if (this.#ended) return roles.some(role => this.#tooOld.has(role)) ? 'too_old' : 'nothing';
+    const slots: Slot[] = [];
+    for (const role of roles) {
+      const slot = this.#slots.get(role);
+      if (slot === undefined) return this.#tooOld.has(role) ? 'too_old' : 'nothing';
+      if (this.#codeIsOld(role, slot)) return 'too_old';
+      slots.push(slot);
+    }
+    if (slots.some(slot => slot.used || slot.text === '')) return 'nothing';
+    if (
+      at.page !== this.#binding.page ||
+      at.lifetime !== this.#binding.lifetime ||
+      slots.some(slot => at.origin !== slot.origin)
+    ) {
       this.#dropUnused();
       return 'elsewhere';
     }
-    const text = slot.text;
-    slot.used = true;
-    // A code is never kept, not for saving either: its text is let go before it is typed.
-    if (role === 'code') slot.text = '';
+    const texts = new Map(roles.map((role, index) => [role, (slots[index] as Slot).text] as const));
+    for (const slot of slots) slot.used = true;
+    let typed: boolean;
     try {
-      await write(text);
-      return 'typed';
+      typed = await write(texts);
     } catch {
-      // The value may stand anywhere now (half typed, in a field, in a log of the page): it is let go like a refused one.
-      if (this.#slots.get(role) === slot) this.refused(role);
+      // The values may stand anywhere now (half typed, in a field, in a log of the page): they are let go like refused ones.
+      for (const [index, role] of roles.entries()) if (this.#slots.get(role) === slots[index]) this.refused(role);
       return 'failed';
     }
+    for (const [index, role] of roles.entries()) {
+      const slot = slots[index] as Slot;
+      if (this.#slots.get(role) !== slot) continue;
+      // A code is never kept, not for saving either: its text is let go once it is typed.
+      if (typed && role === 'code') slot.text = '';
+      if (!typed && slot.text !== '') slot.used = false;
+    }
+    return typed ? 'typed' : 'untouched';
   }
 
   /** The site did not take `role`: it is gone, for typing and for saving. */
@@ -191,7 +224,7 @@ export class SignInHolder {
     this.#expire();
     const password = this.#slots.get('password');
     const username = this.#slots.get('username');
-    const typedName = username !== undefined && username.used && username.text !== '' ? username : undefined;
+    const typedName = username?.used === true && username.text !== '' ? username : undefined;
     if (this.#ended || password === undefined || !password.used || password.text === '') {
       this.drop();
       return 'nothing';
@@ -215,6 +248,11 @@ export class SignInHolder {
     for (const slot of this.#slots.values()) slot.text = '';
     this.#slots.clear();
     this.#tooOld.clear();
+  }
+
+  /** Lets go of every value that was not typed yet (the page is not what they were taken for); what was typed stays for saving only. */
+  letGoUnused(): void {
+    this.#dropUnused();
   }
 
   /** Lets go of every value that was not typed yet; what was typed stays for saving only. */

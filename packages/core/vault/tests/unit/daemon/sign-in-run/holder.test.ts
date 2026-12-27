@@ -76,7 +76,7 @@ describe('SignInHolder: use once', () => {
 
     should(holder.has('password')).equal(false);
     should(holder.canKeep()).equal(true);
-    should(await holder.use('password', AT, () => undefined)).equal('nothing');
+    should(await holder.use('password', AT, () => true)).equal('nothing');
   });
 
   it('should let go of a code after use, also for saving', async () => {
@@ -268,7 +268,7 @@ describe('SignInHolder: a code from an app', () => {
     young.holder.take('code', ORIGIN, ONE_TIME, 'app');
     young.advance(SIGN_IN_APP_CODE_SECONDS - 1);
     should(young.holder.has('code')).equal(true);
-    should(await young.holder.use('code', AT, () => undefined)).equal('typed');
+    should(await young.holder.use('code', AT, () => true)).equal('typed');
 
     const old = build();
     old.holder.take('code', ORIGIN, ONE_TIME, 'app');
@@ -374,6 +374,7 @@ describe('SignInHolder: masks and prints', () => {
         'ferret',
         'has',
         'keep',
+        'letGoUnused',
         'lifetime',
         'over',
         'page',
@@ -382,6 +383,7 @@ describe('SignInHolder: masks and prints', () => {
         'toJSON',
         'toString',
         'use',
+        'spendAll',
       ].toSorted(),
     );
     const everything = members.map(name => {
@@ -481,5 +483,87 @@ describe('SignInHolder: only where it was taken for', () => {
       should(holder.take('password', bad, SECRET)).equal(false);
     should(holder.has('password')).equal(false);
     should(holder.deadline()).equal(undefined);
+  });
+});
+
+describe('SignInHolder: several values in one write', () => {
+  it('should hand every role to ONE write, marked used before it runs', async () => {
+    const { holder } = build();
+    holder.take('username', ORIGIN, NAME);
+    holder.take('password', ORIGIN, SECRET);
+    const calls: Array<Array<[string, string]>> = [];
+
+    should(
+      await holder.spendAll(['username', 'password'], AT, texts => {
+        calls.push([...texts]);
+        should(holder.has('username')).equal(false);
+        return true;
+      }),
+    ).equal('typed');
+    should(calls).eql([
+      [
+        ['username', NAME],
+        ['password', SECRET],
+      ],
+    ]);
+    should(await holder.spendAll(['username', 'password'], AT, () => undefined)).equal('nothing');
+  });
+
+  it('should mark none used when one role has nothing held', async () => {
+    const { holder } = build();
+    holder.take('username', ORIGIN, NAME);
+    const written: string[] = [];
+
+    should(await holder.spendAll(['username', 'password'], AT, () => written.push('x') > 0)).equal('nothing');
+    should(written).eql([]);
+    should(holder.has('username')).equal(true);
+  });
+
+  it('should answer elsewhere for both when one is for another address, and drop every unused value', async () => {
+    const { holder } = build();
+    holder.take('username', ORIGIN, NAME);
+    holder.take('password', 'https://id.example.com', SECRET);
+    const written: string[] = [];
+
+    should(await holder.spendAll(['username', 'password'], AT, () => written.push('x') > 0)).equal('elsewhere');
+    should(written).eql([]);
+    should(holder.has('username')).equal(false);
+  });
+
+  it('should hold the values unused again when the write answers false (nothing reached the page)', async () => {
+    const { holder } = build();
+    holder.take('password', ORIGIN, SECRET);
+    holder.take('code', ORIGIN, ONE_TIME);
+
+    should(await holder.spendAll(['password', 'code'], AT, () => false)).equal('untouched');
+    should(holder.has('password')).equal(true);
+    should(holder.has('code')).equal(true);
+    should(await holder.spendAll(['password', 'code'], AT, () => undefined)).equal('typed');
+    should(holder.has('code')).equal(false);
+  });
+
+  it('should let go of every value when the write throws', async () => {
+    const { holder } = build();
+    holder.take('username', ORIGIN, NAME);
+    holder.take('password', ORIGIN, SECRET);
+
+    should(
+      await holder.spendAll(['username', 'password'], AT, () => {
+        throw new Error(SECRET);
+      }),
+    ).equal('failed');
+    should(holder.has('username')).equal(false);
+    should(holder.canKeep()).equal(false);
+  });
+
+  it('should let go of what is not typed yet at letGoUnused and keep what was typed for saving', async () => {
+    const { holder } = build();
+    holder.take('password', ORIGIN, SECRET);
+    await holder.use('password', AT, () => undefined);
+    holder.take('code', ORIGIN, ONE_TIME);
+    holder.letGoUnused();
+
+    should(holder.has('code')).equal(false);
+    should(holder.canKeep()).equal(true);
   });
 });

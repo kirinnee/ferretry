@@ -1282,6 +1282,29 @@ The Vault holds what the owner types for it in `SignInHolder` (`daemon/lib/sign-
   by the injected timer. A code from an app waits **30 seconds** (`SIGN_IN_APP_CODE_SECONDS`) for its page; an older one
   answers only `too_old` and that one field is asked again.
 
+### A sign-in is one request: the run
+
+`VaultSignInRun` (`daemon/lib/sign-in-run/run.ts`) is the Vault's half of `SignInRun`; Browsers decides which step a page is at and
+whether it moved on, the run decides whether a value fits.
+
+- **Look first.** Every `step` starts with the daemon's own look at the page (`InputTargetPort.observe`, never the step that
+  was handed in earlier). A page that is not the run's page, lifetime and address answers `moved`, types nothing and keeps the
+  values. A box in a frame of ANOTHER address, or a box that is not what its role says (a password into a code or a card box,
+  a username into a password box), types nothing, lets go of every value not typed and **stops** the sign-in with a fixed sentence.
+- **One write.** The values of a step go into ONE `type` with submit, handed over by `SignInHolder.spendAll` and typed only at
+  the address each value was taken for (the one on the card when the owner pressed Send). A write the target refused before the
+  first key (`target_changed`, `target_gone`, `guard_refused`) answers `moved` and the values are held and unused again;
+  `uncertain` counts as typed.
+- **Seen again is refused.** The same kind on the same address after it was typed means the site did not take it: the values of
+  that step are let go, the card says so and asks that box anew. Three refusals stop the sign-in. A later call of the run (a step,
+  a person step, `yours`, the end) takes the place of a waiting one, which answers `moved`; that is never a refusal.
+- **A step the owner did by hand** (`person`) lets go of every value not typed yet: nothing held is typed any more without asking anew.
+- **The tab** is closed to the ferret from the first typed value and open in the same moment as every end; `yours` gives it back
+  only once the page reports that no typed secret stands in it (the typed nodes are emptied or gone).
+- **The end.** `worked` with a typed password opens the Save question (the ferret already reads `delivered` and is told nothing
+  of the question); anything else ends the request. `unclear` offers no Save and keeps no way. The way kept is the steps that were
+  typed plus the person steps, as names only.
+
 ### Accounts and sign-ins (data model)
 
 > **The store, the daemon's side of the input and the app's Accounts screen have landed.** The shapes are in
