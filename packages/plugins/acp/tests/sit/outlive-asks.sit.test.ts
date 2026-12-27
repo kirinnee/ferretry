@@ -50,20 +50,6 @@ describe('tools the launch mode allows by itself, over a restart (SIT)', () => {
     const answersBefore = await inLog(rig, 'permissionAnswer');
     const yesBefore = await inLog(rig, '"optionId":"yo"');
     const id = await startFerret(rig, 'Run ten tools.');
-    await Bun.sleep(5_000);
-    console.log(
-      'DEBUGJ',
-      JSON.stringify({
-        log: (
-          await Bun.file(rig.logPath)
-            .text()
-            .catch(() => 'nolog')
-        ).slice(0, 1500),
-        card: await cardOf(rig, id),
-        state: await stateOf(rig, id),
-        daemon: rig.daemon.logs().slice(-1500),
-      }),
-    );
     await waitFor(
       rig,
       'five tools were allowed',
