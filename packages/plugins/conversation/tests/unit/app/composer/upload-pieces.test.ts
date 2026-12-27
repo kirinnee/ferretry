@@ -318,8 +318,9 @@ describe('a file above 20 MiB goes in pieces', () => {
     });
     await waiting.promise;
     live.say(false);
-    await Bun.sleep(5);
-    expect(held.next).toBe(0);
+    // No real timer here: it would let a timer an earlier file left behind run out inside this row.
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    expect(client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads')).toHaveLength(1);
     live.say(true);
     expect((await upload) as unknown).toEqual(view);
     expect(held.next).toBe(file.size);
@@ -337,7 +338,7 @@ describe('a file above 20 MiB goes in pieces', () => {
     const live = liveFeed();
     const upload = uploadInPieces({ ...client, feed: live.feed }, scope, file, {
       wait: async () => {
-        setTimeout(() => live.say(true), 0);
+        live.say(true);
         await new Promise<never>(() => {});
       },
     });

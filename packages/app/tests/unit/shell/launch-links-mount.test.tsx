@@ -49,10 +49,9 @@ async function settle(turns = 20): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
 }
 
-/** Turns the app until `there()`, at most 4 s: how long a screen takes to load is the machine's, and the row then says what is missing. */
+/** Turns the app until `there()`, at most 300 turns: how long a screen takes to load is the machine's; the row then says what is missing. */
 async function until(there: () => boolean): Promise<void> {
-  const end = performance.now() + 4_000;
-  while (!there() && performance.now() < end) await settle(1);
+  for (let turn = 0; turn < 300 && !there(); turn += 1) await settle(1);
 }
 
 async function boot(inbox: LaunchInbox | undefined) {
