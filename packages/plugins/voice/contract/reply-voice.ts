@@ -49,6 +49,8 @@ export interface ReplySpeech {
   readonly samples: Float32Array;
   /** The milliseconds it took to turn the text into these samples. */
   readonly speakMs: number;
+  /** Which engine made them (`native` or `wasm`), for the stream's end-of-call counts. Optional: a voice that does not say leaves it out. */
+  readonly engine?: string;
 }
 
 /** The reply voice seen from the daemon: the voice stream and the routes. */
