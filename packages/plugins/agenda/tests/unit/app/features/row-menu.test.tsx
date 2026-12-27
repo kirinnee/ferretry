@@ -86,7 +86,7 @@ describe('opening the menu of a row', () => {
     expect(item('answer')?.textContent).toBe('Approve');
     // Every entry has the place of a sign (an empty one where it has none), so the words stand on one line.
     for (const key of keys())
-      expect(item(key)?.querySelector(':scope > span.shrink-0'), `the sign's place of ${key}`).not.toBeNull();
+      expect(item(key ?? '')?.querySelector(':scope > span.shrink-0'), `the sign's place of ${key}`).not.toBeNull();
     expect(item('open')?.querySelector('svg')).toBeNull();
     expect(item('link')?.querySelector('svg')).not.toBeNull();
     expect(world.daemon.asked.length).toBe(before);
