@@ -3,7 +3,7 @@ import { RouteLink } from '@ferretry/app/ui';
 import { KanbanSquare } from 'lucide-react';
 import { createElement, type ReactNode, useEffect, useState } from 'react';
 import type { ProjectInfo, ProjectsInsights } from '../../../contract/index.ts';
-import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
+import type { ProjectsClient } from '../../lib/client.ts';
 import { readMergeConsent } from '../../lib/merge-consent-api.ts';
 import { projectSettingsScreenPath } from '../../lib/paths.ts';
 import { ProjectBoardSwitch } from '../../views/project-board-switch.tsx';
@@ -28,7 +28,7 @@ function useMergingWord(client: ProjectsClient, projectId: string): string | und
     setWord(undefined);
     readMergeConsent(client, projectId).then(
       answer => !stale && setWord(mergeSummary(answer.setting)),
-      (cause: unknown) => !stale && setWord(`Not read: ${reasonOf(cause)}`),
+      () => !stale && setWord('Not read'),
     );
     return () => {
       stale = true;

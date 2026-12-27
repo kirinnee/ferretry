@@ -9,6 +9,8 @@ import { FILTERS, type Filter } from './model.ts';
 export interface ListScope {
   readonly project?: string;
   readonly filter?: Filter;
+  /** One repository of the project (`owner~name`, the Overview's press on a repository): the list shows only its PRs. */
+  readonly repo?: string;
 }
 
 const isFilter = (value: string | null): value is Filter => FILTERS.some(each => each === value);
@@ -17,7 +19,9 @@ export const readScope = (search: string): ListScope => {
   const params = new URLSearchParams(search);
   const project = params.get('project');
   const filter = params.get('filter');
+  const repo = params.get('repo');
   return {
+    ...(repo === null || repo === '' ? {} : { repo }),
     ...(project === null || project === '' ? {} : { project }),
     ...(isFilter(filter) ? { filter } : {}),
   };
@@ -27,10 +31,14 @@ export const readScope = (search: string): ListScope => {
 export const withScope = (
   pathname: string,
   search: string,
-  changes: { readonly project?: string | undefined; readonly filter?: Filter | undefined },
+  changes: {
+    readonly project?: string | undefined;
+    readonly filter?: Filter | undefined;
+    readonly repo?: string | undefined;
+  },
 ): string => {
   const params = new URLSearchParams(search);
-  for (const key of ['project', 'filter'] as const) {
+  for (const key of ['project', 'filter', 'repo'] as const) {
     if (!(key in changes)) continue;
     const value = changes[key];
     if (value === undefined) params.delete(key);

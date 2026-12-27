@@ -6,6 +6,7 @@ import {
   PROJECT_TABS,
   prCountWord,
   selectedTab,
+  settingsCardHref,
   tabHref,
   TAB_LABEL,
   visibleTabs,
@@ -124,6 +125,10 @@ describe('the tabs', () => {
   it('writes the tab into the project’s address', () => {
     expect(tabHref('/d/box/projects/p1', 'ci')).toBe('/d/box/projects/p1?tab=ci');
     expect(tabHref('/d/box/projects/p1', 'settings')).toBe('/d/box/projects/p1?tab=settings');
+    // "Paste a link" lands on the repositories card, not on the six cards
+    expect(settingsCardHref('/d/box/projects/p1', 'repositories')).toBe(
+      '/d/box/projects/p1?tab=settings&card=repositories',
+    );
   });
 
   it('puts a number at PRs only: whole to 99, "99+" from 100, "N+" when it is a floor, nothing for none', () => {
