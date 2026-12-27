@@ -325,7 +325,7 @@ const coreView = <T,>(read: T) => ({ read, refresh: () => undefined, answer: asy
 const coreRequests = {
   read: {
     status: 'ready',
-    open: OPEN_ALL.filter(each => each.request !== undefined),
+    open: OPEN_ALL.filter(each => (each as { readonly request?: string }).request !== undefined),
     later: [],
     ended: [],
     moreOpen: false,
