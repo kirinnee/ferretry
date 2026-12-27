@@ -1073,7 +1073,7 @@
 /* one small moving ferret on the top edge of every part's window; it is a picture, never over words, and the svg is still under reduced motion */
 .part-ferret {
   position: absolute;
-  right: 34px;
+  left: 34px;
   top: -36px;
   width: 66px;
   z-index: 2;
@@ -1088,7 +1088,7 @@
     padding-top: 50px;
   }
   .part-ferret {
-    right: 14px;
+    left: 14px;
     top: -12px;
     width: 54px;
   }

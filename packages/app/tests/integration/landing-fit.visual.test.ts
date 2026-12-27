@@ -164,15 +164,39 @@ describe('the opening fits every screen', () => {
 /** Runs inside the page: every place where a line of text lies on a ferret, is cut by the screen's edge, or is too small. */
 const sweep = (): readonly string[] => {
   const found: string[] = [];
+  // a ferret that a clipping box cuts (the herd's hills) is only where it is still seen
   const ferrets = Array.from(document.querySelectorAll('img[src*="/landing/f-"]'))
-    .map(el => ({ el, r: el.getBoundingClientRect() }))
-    .filter(({ r }) => r.width > 0 && r.height > 0)
-    .map(({ el, r }) => {
+    .map(el => {
+      const r = el.getBoundingClientRect();
+      let l = r.left;
+      let t = r.top;
+      let rr = r.right;
+      let bb = r.bottom;
+      for (let up = el.parentElement; up !== null; up = up.parentElement) {
+        const css = getComputedStyle(up);
+        if (css.overflowX === 'visible' && css.overflowY === 'visible' && css.clipPath === 'none') continue;
+        const c = up.getBoundingClientRect();
+        l = Math.max(l, c.left);
+        t = Math.max(t, c.top);
+        rr = Math.min(rr, c.right);
+        bb = Math.min(bb, c.bottom);
+      }
+      return { el, l, t, r: rr, b: bb, w: r.width, h: r.height, ol: r.left, ot: r.top };
+    })
+    .filter(f => f.w > 0 && f.h > 0 && f.r > f.l && f.b > f.t)
+    .map(f => {
       // the picture's box has an empty margin: only the middle 80 percent is ferret
-      const x = r.width * 0.1;
-      const y = r.height * 0.08;
-      return { name: el.getAttribute('src') ?? '', l: r.left + x, t: r.top + y, r: r.right - x, b: r.bottom - y };
-    });
+      const x = f.w * 0.1;
+      const y = f.h * 0.08;
+      return {
+        name: f.el.getAttribute('src') ?? '',
+        l: Math.max(f.l, f.ol + x),
+        t: Math.max(f.t, f.ot + y),
+        r: Math.min(f.r, f.ol + f.w - x),
+        b: Math.min(f.b, f.ot + f.h - y),
+      };
+    })
+    .filter(f => f.r > f.l && f.b > f.t);
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const text = node.textContent?.trim() ?? '';
