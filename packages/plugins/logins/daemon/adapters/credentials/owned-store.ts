@@ -32,6 +32,7 @@ import {
   cacheNamesOf,
   type CredentialFolderCount,
 } from '../../lib/credentials/credential-folder.ts';
+import { type ClaudeAccountIds, claudeAccountIdsOf } from '../../lib/credentials/claude-account.ts';
 import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import {
@@ -354,18 +355,10 @@ export class OwnedLoginStore {
    * which Claude Code compares a conversation's owner records with. Both or nothing; no other key of the file is looked at (it
    * sits beside tokens in some layouts). Codex has none.
    */
-  async accountIds(
-    source: CredentialEmailSource,
-  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
+  async accountIds(source: CredentialEmailSource): Promise<ClaudeAccountIds | undefined> {
     if (isHarness(source, 'codex')) return undefined;
     try {
-      const root = asRecord(JSON.parse(await this.root.readText(this.#path(source.accountFile))) as unknown);
-      const account = asRecord(root?.oauthAccount);
-      const accountUuid = nonEmpty(account?.accountUuid);
-      const organizationUuid = nonEmpty(account?.organizationUuid);
-      return accountUuid === undefined || organizationUuid === undefined
-        ? undefined
-        : { accountUuid, organizationUuid };
+      return claudeAccountIdsOf(await this.root.readText(this.#path(source.accountFile)));
     } catch {
       return undefined;
     }
