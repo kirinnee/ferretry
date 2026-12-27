@@ -401,6 +401,25 @@ describe('a project that changes account', () => {
   });
 });
 
+describe('an account linked before any repository exists (New project, no GitHub repo yet)', () => {
+  test('the key is made at once, and a repository that comes later (naming no account) keeps that same key: no second one', async () => {
+    const github = new KeyGithub();
+    // No `repos` at all: a folder with no GitHub repository, linked to an account.
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const first = await world.until(each => each.keys.length === 1);
+    expect(first.keys[0]).toMatchObject({ projectId: P1, accountId: A, complete: true });
+    expect(github.keys).toHaveLength(1);
+    // A scan later finds a GitHub repository that names no account: the project's own account is the one it uses.
+    world.projects.list = [app({ accounts: [A], repos: [{ path: 'zinc', provider: 'github' as const }] })];
+    world.host.emit(ProjectChanged, { id: P1 as never });
+    await world.host.settle();
+    const later = await world.read();
+    expect(later.keys.map(key => key.accountId)).toEqual([A]);
+    expect(github.keys).toHaveLength(1);
+  });
+});
+
 describe('a scan that drops a repository’s own account', () => {
   test('ProjectChanged retires the key of the account only that repository named, and keeps the project’s own', async () => {
     const github = new KeyGithub();

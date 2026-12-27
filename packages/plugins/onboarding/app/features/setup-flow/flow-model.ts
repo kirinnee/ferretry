@@ -77,13 +77,25 @@ const NONE: ReadonlySet<string> = new Set();
 /**
  * OFFERS: device pages that are held out to a run that is going on anyway, never a reason to open one. A setup that was
  * finished before (every other page answered, or passing itself over) must not be pulled back for a page added later, so an
- * offer is walked only when the run drew a page before it (`passesOffer`); a run that starts with nothing else to ask ends.
+ * offer is walked only when the run drew a page before it, or this device already left project setup unfinished for this
+ * machine (the "project setup shown" mark of `project-resume.ts`, also written when the offer is truly drawn): a person who
+ * closed the browser on the offer comes back to it. A page that passes ITSELF over unanswered (the first ferret on a machine
+ * that has a project) leaves no mark, so a finished setup stays closed. An offer answered or skipped once is never asked again.
  */
 const OFFERS: ReadonlySet<string> = new Set(['projects.github']);
 export const isOffer = (key: string): boolean => OFFERS.has(key);
 
-/** Whether the offer page at `key` is passed over now: a page of this run was never drawn before it (`drawn`). */
-export const passesOffer = (key: string, drawn: ReadonlySet<string>): boolean => isOffer(key) && drawn.size === 0;
+/**
+ * Whether the offer page at `key` is passed over now: nothing was drawn before it in this run (`drawn`), this device holds no
+ * unfinished project setup for this machine (`resumed`), and the run has no first ferret left to ask (`firstFerretLeft`: a run that
+ * still asks it also draws GitHub, so a person who closed the browser one page before meets it once).
+ */
+export const passesOffer = (
+  key: string,
+  drawn: ReadonlySet<string>,
+  resumed: boolean,
+  firstFerretLeft: boolean,
+): boolean => isOffer(key) && drawn.size === 0 && !resumed && !firstFerretLeft;
 
 /** Every page the run does not draw: the ones it gave up on and the ones marked not needed. */
 export const passedOver = (state: Pick<RunState, 'gone' | 'notNeeded' | 'aside'>): ReadonlySet<string> =>
@@ -329,11 +341,9 @@ export function progressOf(
   // An offer is decided by the answers like any page: it counts when the run has a page of its own to draw before it (the run
   // would walk it), never by whether the person has reached it yet, so the total does not move when they walk up to it.
   const counted = pages.filter(
-    (page, index) =>
+    page =>
       asked(page) &&
-      (!isOffer(page.key) ||
-        page.key === here.key ||
-        pages.slice(0, index).some(earlier => !isOffer(earlier.key) && asked(earlier))),
+      (!isOffer(page.key) || page.key === here.key || pages.some(other => !isOffer(other.key) && asked(other))),
   );
   const upcoming = counted[counted.indexOf(here) + 1];
   const nextLabel =
