@@ -51,6 +51,7 @@ import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import { maskedPageText } from '../masked-text.ts';
 import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
+import type { TabAct } from './sign-in-drive.ts';
 
 /**
  * THE BROWSER TOOLS: today's `AgentToolService`, its `browser.*` half, moved.
@@ -207,6 +208,10 @@ export interface BrowserToolPorts {
   readonly takeovers?: {
     landed(sessionId: string, keys: readonly string[]): Promise<void>;
   };
+  /** What a ferret wrote to a tab, and a person's takeover of it: the evidence a sign-in run's "nobody but the Vault acted" is judged on. */
+  readonly tabActs?: { record(ferret: string, page: string | undefined, act: TabAct): void };
+  /** The tabs a sign-in run holds now: a refused call on one says so in the run's words. */
+  readonly signInHolds?: { has(page: string): boolean };
 }
 
 /** The tools that change what a person would see, and so put up the driving marker. */
@@ -400,6 +405,13 @@ export class BrowserTools {
         note = this.ports.pageActs?.acted(caller.sessionId, call.tool === 'browser.eval') ?? undefined;
       // The page is known only once the call has run: dispatch resolves it.
       const answer = await this.dispatch(caller, call, seen);
+      // A write that went through counts against a sign-in run on that tab; a refused one touched nothing.
+      if (caller.kind === 'agent' && actsOnPage(call))
+        this.ports.tabActs?.record(
+          caller.sessionId,
+          call.tool === 'browser.open' || seen.surface?.surface !== 'browser' ? undefined : seen.surface.id,
+          call.tool === 'browser.click' ? { by: 'ferret', what: 'click' } : { by: 'ferret', what: 'other' },
+        );
       return await solveCheck(this.ports.captcha, caller, seen.surface, answer);
     } catch (error) {
       throw await this.withheld(caller, call, (await this.failure(error)) ?? error);
@@ -528,6 +540,7 @@ export class BrowserTools {
       const surface = await this.resolve(sessionId, request.key);
       if (request.action === 'takeover') {
         await this.ports.control.takeover(sessionId, surface, by);
+        this.ports.tabActs?.record(sessionId, surface.id, { by: 'owner' });
         // Told after it landed, and never failing it: a card that cannot be refused now is refused when it is allowed.
         await this.ports.takeovers
           ?.landed(
@@ -593,12 +606,18 @@ export class BrowserTools {
   private async heldPage(
     sessionId: string,
     key: string,
-  ): Promise<{ readonly id: string; readonly reference: string } | undefined> {
+  ): Promise<{ readonly id: string; readonly reference: string; readonly signIn?: boolean } | undefined> {
     const found = await this.ports.browser
       .status(sessionId)
       .then(status => status.pages.find(page => page.name === key || page.id === key))
       .catch(() => undefined);
-    return found === undefined ? undefined : { id: found.id, reference: surfaceReference(found.name ?? found.id) };
+    return found === undefined
+      ? undefined
+      : {
+          id: found.id,
+          reference: surfaceReference(found.name ?? found.id),
+          ...(this.ports.signInHolds?.has(found.id) === true ? { signIn: true } : {}),
+        };
   }
 
   // ── the page tools' host (`../target/tools`, bound by `./page-host.ts`) ──────────────────────────────────────────

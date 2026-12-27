@@ -186,6 +186,14 @@ function classify(look: RecoverySnapshot): Look {
   }
 }
 
+/** The step this page is at, when the reader is sure of it and a value may go to it: what a run is opened for. Nothing otherwise. */
+export function readableStep(
+  look: RecoverySnapshot,
+): { readonly step: SignInPageStep; readonly origin: string } | undefined {
+  const here = classify(look);
+  return here.kind === 'step' ? { step: here.step, origin: here.origin } : undefined;
+}
+
 type Ended = 'done';
 
 /** Runs one sign-in to its end. It resolves when the run is over; it never throws, and it ends the run exactly once. */
@@ -366,7 +374,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         continue;
       }
 
-      if (here.kind === 'person') {
+      if (here.kind === 'person' || here.kind === 'press') {
         const phone = ports.phone === undefined ? undefined : await ports.phone(look).catch(() => undefined);
         if (phone !== undefined) {
           // The sign-in's own card shows the number: no separate phone card is raised, and the drive goes on when the tab moves on.
@@ -387,6 +395,9 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
           continue;
         }
         phoneSince = undefined;
+      }
+
+      if (here.kind === 'person') {
         personCalls += 1;
         if (personCalls > PERSON_MAX) {
           await end('unclear', { why: DRIVE_WORDS.notSure });
@@ -412,7 +423,6 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       }
 
       // here.kind === 'press': a chooser, an error, "Continue with ...", "Stay signed in?": the ferret's to look at or press.
-      phoneSince = undefined;
       if (!ports.ferretTab) {
         await end(typedAny ? 'unclear' : 'stopped', { why: typedAny ? DRIVE_WORDS.notSure : DRIVE_WORDS.notAStep });
         return;

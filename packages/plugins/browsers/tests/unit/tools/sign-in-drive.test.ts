@@ -75,7 +75,8 @@ describe('the drive of a sign-in run', () => {
     const world = driveWorld([snapshot('password', { doc: 'same' })]);
     await driveSignIn(world.ports);
     should(world.run.result).equal('unclear');
-    should(world.run.steps.length).be.above(1);
+    should(world.run.steps).have.length(24);
+    should(world.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.tooMany);
     should(world.clock.t).be.aboveOrEqual(20_000 * world.run.steps.length);
   });
 

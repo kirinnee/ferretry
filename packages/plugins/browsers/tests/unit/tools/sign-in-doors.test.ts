@@ -1,0 +1,230 @@
+import { describe, it } from 'bun:test';
+import { holdSentence } from '../../../daemon/holds/index.ts';
+import should from 'should';
+import { DRIVE_WORDS } from '../../../daemon/tools/sign-in-drive.ts';
+import { FRESH_NO_STEP, OFFER_WORDS, SignInDoors, TabActs } from '../../../daemon/tools/sign-in-doors.ts';
+import { FakeRun, FakeTab, snapshot, StepClock } from '../../support/sign-in-run.ts';
+
+/**
+ * THE TWO DOORS INTO A SIGN-IN RUN: `browser_request_input` on a ferret's page, and `sign_in` with no saved account. Every
+ * refusal is today's call (door 1) or a sentence (door 2); a run opens only when the daemon's own reader says so.
+ */
+
+interface Options {
+  readonly pages?: ReturnType<typeof snapshot>[];
+  readonly secure?: boolean;
+  readonly profile?: string | undefined;
+  readonly vault?: 'refuses' | 'absent';
+  readonly lease?: 'refused' | 'absent';
+  readonly allowed?: boolean;
+  readonly opens?: boolean;
+}
+
+const PASSWORD = [snapshot('password', { doc: 'a' })];
+
+function world(options: Options = {}) {
+  const run = new FakeRun();
+  const tab = new FakeTab(options.pages ?? PASSWORD);
+  const clock = new StepClock();
+  const log = { opened: [] as unknown[], released: 0, closed: [] as string[], windows: [] as unknown[] };
+  let released: () => void = () => undefined;
+  const done = new Promise<void>(resolve => {
+    released = resolve;
+  });
+  // The drive ends at the first step: no typing, just the wiring.
+  run.onStep = () => 'over';
+  const guide =
+    options.lease === 'absent'
+      ? undefined
+      : {
+          beginSignIn: async () =>
+            options.lease === 'refused'
+              ? { refused: 'Another sign-in is running.' }
+              : {
+                  release: () => {
+                    log.released += 1;
+                    released();
+                  },
+                },
+        };
+  const doors = new SignInDoors({
+    vault: () =>
+      options.vault === 'absent'
+        ? ({} as never)
+        : {
+            openSignIn: async (_ferret: unknown, ask: unknown) => {
+              log.opened.push(ask);
+              return options.vault === 'refuses'
+                ? { ok: false, error: 'A saved account signs in there.' }
+                : { ok: true, value: run };
+            },
+          },
+    guide: () => guide as never,
+    profileOf: async () => ('profile' in options ? options.profile : 'agent'),
+    secure: async () => options.secure === true,
+    acts: new TabActs(),
+    tabOf: () => tab,
+    sleep: clock.sleep,
+    nowMs: clock.nowMs,
+    window: {
+      allowed: async () => options.allowed !== false,
+      open: async ask => {
+        log.windows.push(ask);
+        return options.opens === false ? undefined : { id: 'win', lifetime: undefined };
+      },
+      close: async (_ferret, page) => {
+        log.closed.push(page);
+      },
+    },
+  });
+  return { doors, run, tab, log, done };
+}
+
+const ask = (selectors: readonly (string | undefined)[] = ['#password']) => ({
+  ferret: 'f1',
+  page: { id: 'page1' },
+  selectors,
+});
+
+describe("door 1: browser_request_input on a ferret's page", () => {
+  it('should open a run when the reader is sure and the boxes are the ones it proved, and hold the tab until it ends', async () => {
+    const w = world();
+    const answer = await w.doors.offer(ask());
+    should(answer).eql({ request: 'req_fake', sentence: OFFER_WORDS });
+    should(w.log.opened).eql([{ page: 'page1', start: 'https://login.example.com' }]);
+    await w.done;
+    should(w.log.released).equal(1);
+    should(w.doors.holds('page1')).equal(false);
+  });
+
+  it('should hold the tab from the moment the run opens', async () => {
+    const w = world();
+    let held: boolean | undefined;
+    w.run.onStep = () => {
+      held = w.doors.holds('page1');
+      return 'over';
+    };
+    await w.doors.offer(ask());
+    await w.done;
+    should(held).equal(true);
+  });
+
+  it("should answer nothing, so the call is today's request, when the page is not a step the reader is sure of", async () => {
+    const w = world({ pages: [snapshot('home')] });
+    should(await w.doors.offer(ask())).equal(undefined);
+    should(w.log.opened).eql([]);
+  });
+
+  it('should answer nothing for a secure ferret, a page outside the shared profile, and a ferret that names a box by ref', async () => {
+    should(await world({ secure: true }).doors.offer(ask())).equal(undefined);
+    should(await world({ profile: undefined }).doors.offer(ask())).equal(undefined);
+    const byRef = world();
+    should(await byRef.doors.offer(ask([undefined]))).equal(undefined);
+    should(byRef.log.opened).eql([]);
+  });
+
+  it('should answer nothing when the ferret names other boxes than the reader proved, or more, or fewer', async () => {
+    for (const selectors of [['#other'], ['#password', '#extra'], []]) {
+      const w = world();
+      should(await w.doors.offer(ask(selectors))).equal(undefined);
+      should(w.log.opened).eql([]);
+    }
+  });
+
+  it('should answer nothing when a frame from elsewhere is on the page', async () => {
+    const w = world({ pages: [snapshot('password', { hosts: ['login.example.com', 'evil.example.net'] })] });
+    should(await w.doors.offer(ask())).equal(undefined);
+    should(w.log.opened).eql([]);
+  });
+
+  it("should answer nothing, and give the profile's turn back, when the Vault will not open the run", async () => {
+    const w = world({ vault: 'refuses' });
+    should(await w.doors.offer(ask())).equal(undefined);
+    should(w.log.released).equal(1);
+    should(w.doors.holds('page1')).equal(false);
+  });
+
+  it("should answer nothing when the Vault offers no run, or the profile's turn is not free", async () => {
+    should(await world({ vault: 'absent' }).doors.offer(ask())).equal(undefined);
+    const busy = world({ lease: 'refused' });
+    should(await busy.doors.offer(ask())).equal(undefined);
+    should(busy.log.opened).eql([]);
+    should(await world({ lease: 'absent' }).doors.offer(ask())).equal(undefined);
+  });
+});
+
+describe('door 2: sign_in with no saved account', () => {
+  const url = 'https://login.example.com/start';
+
+  it("should open the machine's own window, take the sign-in as one request, and close the window at the end", async () => {
+    const w = world();
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'waiting', request: 'req_fake' });
+    should(w.log.windows).eql([{ ferret: 'f1', identity: 'agent', url }]);
+    await w.done;
+    // The window closes after the turn is given back, in the one place that ends the drive.
+    await Promise.resolve();
+    should(w.log.closed).eql(['win']);
+  });
+
+  it('should stop, asking for the login page itself, when the page shows no sign-in step, and close the window', async () => {
+    const w = world({ pages: [snapshot('home')] });
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP });
+    should(w.log.closed).eql(['win']);
+    should(w.log.opened).eql([]);
+  });
+
+  it('should stop when the owner turned the browser off, no window opened, or the address is not https', async () => {
+    should((await world({ allowed: false }).doors.fresh({ ferret: 'f1', profile: 'agent', url })).status).equal(
+      'stopped',
+    );
+    should((await world({ opens: false }).doors.fresh({ ferret: 'f1', profile: 'agent', url })).status).equal(
+      'stopped',
+    );
+    const plain = world();
+    should(
+      (await plain.doors.fresh({ ferret: 'f1', profile: 'agent', url: 'http://login.example.com/' })).status,
+    ).equal('stopped');
+    should(plain.log.windows).eql([]);
+  });
+
+  it('should say why the Vault refused, close the window and give the turn back', async () => {
+    const w = world({ vault: 'refuses' });
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'stopped', why: 'A saved account signs in there.' });
+    should(w.log.closed).eql(['win']);
+    should(w.log.released).equal(1);
+  });
+
+  it("should not open a run, nor give anything to a ferret, when the machine's window shows only a chooser", async () => {
+    const w = world({ pages: [snapshot('picker')] });
+    await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    // No step is readable, so no run opened and nothing was given to a ferret.
+    should(w.run.yoursSaid).eql([]);
+  });
+});
+
+describe('what is done to a tab while a run holds it', () => {
+  it("should say, in the run's words, that the owner is signing in on this tab", () => {
+    const said = holdSentence('input_pending', '%browser:app', 'agent', true);
+    should(said).match(/The owner is signing in on this tab/);
+    should(said).not.equal(holdSentence('input_pending', '%browser:app', 'agent'));
+  });
+
+  it("should count a ferret's write on this tab and on every tab, and the owner's takeover, from the moment a run began", () => {
+    const acts = new TabActs();
+    acts.record('f1', 'p1', { by: 'ferret', what: 'click' });
+    const since = acts.since('f1', 'p1');
+    acts.record('f1', 'p1', { by: 'ferret', what: 'click' });
+    acts.record('f1', undefined, { by: 'ferret', what: 'other' });
+    acts.record('f1', 'p2', { by: 'ferret', what: 'other' });
+    acts.record('f2', 'p1', { by: 'ferret', what: 'other' });
+    acts.record('f1', 'p1', { by: 'owner' });
+    should(since()).eql([{ by: 'ferret', what: 'click' }, { by: 'ferret', what: 'other' }, { by: 'owner' }]);
+  });
+
+  it("should keep the drive's words fixed", () => {
+    should(DRIVE_WORDS.ownerTook).match(/owner took the tab over/);
+  });
+});
