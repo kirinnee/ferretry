@@ -85,15 +85,16 @@ export function InboxHead({
       {answerQuickly === undefined || answerQuickly.rows === 0 ? null : (
         <Button
           aria-label="Answer quickly"
-          className="fy-inbox-head__tool"
+          className="fy-inbox-head__tool fy-inbox-head__quick"
           data-answer-quickly=""
           onClick={answerQuickly.onPress}
           title="Answer quickly"
           type="button"
           variant="primary"
         >
-          {/* An icon of the same size as the other tools: on a phone four tabs and four tools must still fit (natalie draws the final form). */}
+          {/* The words come from 640 px of the head's own width; below it the sign alone, the size of the other tools (natalie, 2026-12-26). */}
           <Zap aria-hidden="true" size={20} />
+          <span className="fy-inbox-head__quick-words">Answer quickly</span>
         </Button>
       )}
       {close === undefined ? null : (

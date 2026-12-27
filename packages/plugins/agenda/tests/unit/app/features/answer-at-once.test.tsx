@@ -179,11 +179,19 @@ describe('a press while the machine has not answered', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat&chat=ferret-1`);
   });
 
-  it('goes on across every ferret when the item was not opened from a chat', async () => {
-    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
+  it('stays with the ferret of the item when it was not opened from a chat: its next item, else back to the Inbox, never another ferret', async () => {
+    // A1 and A3 are ferret-1's, A2 is ferret-2's: Enter on A1 goes on to A3 (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret").
+    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' }), choice(3)]);
     const root = await open(slow, item(1));
     await click(root, '[data-answer="choice-0"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+    await mounted?.unmount();
+    mounted = null;
+    // None left of this ferret: back to the Inbox, though another ferret has an item.
+    const alone = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
+    const again = await open(alone, item(1));
+    await click(again, '[data-answer="choice-0"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
   it('goes to the Inbox after a Request, never on to an item of the Agenda', async () => {
