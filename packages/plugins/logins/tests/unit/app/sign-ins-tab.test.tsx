@@ -687,7 +687,12 @@ describe('the add-login panel', () => {
     const form = must(view.container.querySelector('[data-add-login-form="zai-glm"]'), 'the prefilled form');
     // The plain value the paste carried fills its field; the secret stays a reference to a NAME.
     const fields = Array.from(form.querySelectorAll('input'));
-    expect(fields.map(field => field.value)).toEqual(['https://api.z.ai/api/paas/v4', `\${secret:ZAI_API_KEY}`, '']);
+    expect(fields.map(field => field.value)).toEqual([
+      'https://api.z.ai/api/paas/v4',
+      `\${secret:ZAI_API_KEY}`,
+      '',
+      '',
+    ]);
     expect(form.querySelector('[data-paste-secrets]')?.textContent).toContain(
       'Your pasted ZAI_API_KEY is in the secret store',
     );
@@ -806,6 +811,8 @@ describe('the add-login panel', () => {
           allowEmpty: false,
           harnesses: ['claude-code'],
         },
+        // A value only the person knows (not an address): the tile opens the full form, as a paste does.
+        { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
       ],
     };
     const client = scripted({
@@ -846,6 +853,8 @@ describe('the add-login panel', () => {
       expect(Array.from(form.querySelectorAll('input')).map(field => field.value)).toEqual([
         '',
         `\${secret:ZAI_API_KEY}`,
+        '',
+        '',
         '',
       ]);
       await interact(() =>
@@ -949,6 +958,7 @@ describe('the add-login panel', () => {
     expect(Array.from(form.querySelectorAll('input')).map(field => field.value)).toEqual([
       'https://openrouter.ai/api',
       `\${secret:OPENROUTER_API_KEY}`,
+      '',
       '',
     ]);
     await view.unmount();
