@@ -4,16 +4,18 @@
  * words: see `launch-basis.ts`.) Pure.
  */
 import type { InstructionEntry } from '@ferretry/kernel/contract';
-import type { FerretRecord } from '../../../contract/index.ts';
+import { type FerretRecord, isBackground } from '../../../contract/index.ts';
 
-/** The entries a launch gives this ferret: its role and its harness decide (an entry that names none is for everyone). */
+/** The entries a launch gives this ferret: its role, its harness and whether it works in the background decide (an entry that names none is for everyone). */
 export function applicableInstructions(
   entries: readonly InstructionEntry[],
-  ferret: Pick<FerretRecord, 'role' | 'harness'>,
+  ferret: Pick<FerretRecord, 'role' | 'harness' | 'mode' | 'birth'>,
 ): readonly InstructionEntry[] {
+  const background = isBackground(ferret);
   return entries.filter(
     entry =>
       (entry.when.role === undefined || entry.when.role === 'any' || entry.when.role === ferret.role) &&
-      (entry.when.harness === undefined || entry.when.harness === ferret.harness),
+      (entry.when.harness === undefined || entry.when.harness === ferret.harness) &&
+      (entry.when.background === undefined || entry.when.background === background),
   );
 }

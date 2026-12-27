@@ -58,12 +58,14 @@ describe('the texts a lead ferret reads', async () => {
   const textOf = (plugin: string, path: string): string =>
     readFileSync(join(model.ws.byId(plugin)?.dir ?? '', path), 'utf8');
   // In the order they start (`fyd` gives the texts in that order), which is not the order of their names.
-  const partsWith = (on: readonly string[]) => {
+  const partsWith = (on: readonly string[], background = false) => {
     const { order, manifests } = buildGraph(
       model.loaded.filter(({ id }) => !(SWITCHED as readonly string[]).includes(id) || on.includes(id)),
     );
     const started = (order ?? []).flatMap(id => manifests.get(id) ?? []);
-    return buildSnapshot(started, [], textOf).instructions.filter(({ when }) => when.role !== 'helper');
+    return buildSnapshot(started, [], textOf).instructions.filter(
+      ({ when }) => when.role !== 'helper' && (when.background ?? background) === background,
+    );
   };
 
   for (const { on } of COMBINATIONS) {
@@ -104,6 +106,17 @@ describe('the texts a lead ferret reads', async () => {
       ]);
     });
   }
+
+  // The owner, 26 Dec 2026: "background ferrets (like auto ferrets) should NOT even be allowed to open agendas".
+  test('one that works in the background reads nothing of the agenda, and is told where a question of its own belongs', () => {
+    for (const { on } of COMBINATIONS) {
+      const parts = partsWith(on, true);
+      for (const { id, text } of parts) expect([id, WORDS.agenda.exec(text)?.[0]]).toEqual([id, undefined]);
+      expect(parts.filter(({ id }) => id === 'background').map(({ text }) => text.split('\n')[0])).toEqual([
+        '## You work in the background',
+      ]);
+    }
+  });
 
   test('the owner is asked for the same things on the agenda and in the chat', () => {
     for (const on of [['agenda'], []]) {

@@ -31,7 +31,8 @@ import {
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
-import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
+import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -68,6 +69,8 @@ export function topicRoutes(
   agendaOn?: AgendaOn,
   /** Whether topics are on for a ferret: off, its own new topic is refused, `newTopic` inside an item too. */
   topicsOn?: TopicsOn,
+  /** Refuses what a helper or a background ferret puts before the owner, and hands the words to its lead; absent, the plain refusal of a helper. */
+  refuseRaise: RefuseRaise = raiseRefusal({ subFerrets: subFerrets ?? NO_SUB_FERRETS }),
 ) {
   const create =
     createWith ??
@@ -100,11 +103,10 @@ export function topicRoutes(
    * equal adds at once make one; a repeat of a request finds what it made and is never refused.
    */
   const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
-    if (subFerrets !== undefined && !isOwner(by)) {
-      const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
-      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+    if (!isOwner(by)) {
+      await refuseRaise(by, () => wordsOfItem(body.item));
+      await refuseWhileOff(agendaOn, by);
     }
-    if (!isOwner(by)) await refuseWhileOff(agendaOn, by);
     headersHeld(by, { about: body.item.about });
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
@@ -166,7 +168,10 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
       if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
-      if (!isOwner(by) && either.body.request === undefined) await refuseWhileOff(agendaOn, by);
+      if (!isOwner(by) && either.body.request === undefined) {
+        await refuseRaise(by, () => wordsOfAgenda(either.body));
+        await refuseWhileOff(agendaOn, by);
+      }
       return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {

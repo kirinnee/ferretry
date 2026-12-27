@@ -17,6 +17,7 @@ describe('the Notify instruction', () => {
   test('is for leads only, and only while the agenda is off: with it on, everything for the owner is an item', () => {
     expect(manifest.instructions?.find(entry => entry.id === 'notify')?.when).toEqual({
       role: 'lead',
+      background: false,
       withoutPlugin: 'agenda',
     });
   });
