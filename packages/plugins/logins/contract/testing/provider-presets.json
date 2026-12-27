@@ -652,6 +652,14 @@
           },
           "docs": "https://platform.kimi.ai/docs/guide/codex-kimi",
           "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
+          "models": []
         }
       ],
       "detect": {
@@ -724,6 +732,14 @@
             "available": true
           },
           "docs": "https://platform.minimax.io/docs/token-plan/codex.md",
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
           "models": []
         }
       ],
@@ -804,6 +820,14 @@
             "available": true
           },
           "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
+          "models": []
         }
       ],
       "detect": {
@@ -866,6 +890,14 @@
           "offered": {
             "available": true
           },
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
           "models": []
         }
       ],
@@ -947,6 +979,14 @@
             "available": true
           },
           "docs": "https://openrouter.ai/docs/cookbook/coding-agents/codex-cli",
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
           "models": []
         }
       ],
@@ -1316,6 +1356,14 @@
           "offered": {
             "available": true
           },
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
           "models": []
         }
       ],
