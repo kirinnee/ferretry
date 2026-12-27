@@ -52,7 +52,7 @@ test('one writer after the other: the list read last lands last', async () => {
       isPrivate: async () => true,
       publish: async (_name, text) => {
         // The first write is the slow one.
-        if (landed.length === 0 && reads === 1) await new Promise(resolve => setTimeout(resolve, 20));
+        if (text.includes('acme/r1x')) await new Promise(resolve => setTimeout(resolve, 20));
         landed.push(/acme\/(r[0-9]+x)"/u.exec(text)?.[1] ?? '');
       },
     },
