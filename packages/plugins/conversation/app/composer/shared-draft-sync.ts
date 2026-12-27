@@ -31,6 +31,7 @@ import {
   isNoopTextOp,
   normalizeTextOp,
   DRAFT_EDIT_BUDGET,
+  DRAFT_MAX_CHARS,
   type DraftClientFrame,
   type DraftItem,
   type DraftServerFrame,
@@ -403,7 +404,15 @@ const fromSnapshot = (
   // words here replace them, they are offered back.
   const madeIn = state.unanswered?.epoch ?? state.inflight?.epoch ?? state.position?.epoch;
   const over = madeIn !== undefined && state.position?.generation === snapshot.generation && snapshot.epoch > madeIn;
-  if (!firstPush && mine !== snapshot.text && (newer || state.typed === true) && !(over && sending && mine === '')) {
+  // Longer than the machine's draft can be: these words were never sent from another device nor held by the machine, so
+  // this device's copy, kept over a reload, is the only one there is.
+  const alone = state.position === undefined && mine.length > DRAFT_MAX_CHARS;
+  if (
+    !firstPush &&
+    mine !== snapshot.text &&
+    (newer || state.typed === true || alone) &&
+    !(over && sending && mine === '')
+  ) {
     // Words this device's own SEND took out are never offered back: a second tap would send them twice.
     const theirs =
       (!sending || over) && snapshot.text.trim() !== '' && !mine.includes(snapshot.text) ? snapshot.text : undefined;

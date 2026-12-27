@@ -10,7 +10,8 @@ export const DRAFTS_KEY = localKey('conversation', 'drafts');
  */
 const DRAFT_RESTORE_KEY = localKey('conversation', 'draft-restore');
 export const MAX_DRAFTS = 50;
-export const MAX_DRAFT_LEN = 16_000;
+/** How long a kept draft may be: far past what the machine's shared draft holds (16,000), so a long paste outlives a reload. */
+export const MAX_DRAFT_LEN = 200_000;
 
 interface DraftEntry {
   readonly text: string;
@@ -69,11 +70,12 @@ export const evictDraftLru = (store: DraftStore, max = MAX_DRAFTS): DraftStore =
   return { format: RECORD_FORMAT, drafts };
 };
 
-/** Upserts a daemon-scoped draft; blank or oversized input removes it. */
+/** Upserts a daemon-scoped draft; blank input removes it. One too long to keep changes nothing: the older copy is better than none. */
 export const upsertDraft = (store: DraftStore, scope: DaemonFerretScope, text: string, at: number): DraftStore => {
   const key = daemonFerretKey(scope);
   const drafts = { ...store.drafts };
-  if (text.trim() === '' || text.length > MAX_DRAFT_LEN) {
+  if (text.length > MAX_DRAFT_LEN) return store;
+  if (text.trim() === '') {
     delete drafts[key];
     return { format: RECORD_FORMAT, drafts };
   }
@@ -132,8 +134,11 @@ export class DaemonDraftStore {
     return this.#read().drafts[daemonFerretKey(scope)]?.text ?? '';
   }
 
-  save(scope: DaemonFerretScope, text: string, at = Date.now()): void {
-    this.#write(upsertDraft(this.#read(), scope, text, at));
+  /** Keeps the text; `false` when this device could not, so a reload would lose it (what was kept before stays). */
+  save(scope: DaemonFerretScope, text: string, at = Date.now()): boolean {
+    const store = this.#read();
+    const next = upsertDraft(store, scope, text, at);
+    return next !== store && this.#write(next);
   }
 
   clear(scope: DaemonFerretScope): void {
@@ -157,11 +162,12 @@ export class DaemonDraftStore {
     }
   }
 
-  #write(store: DraftStore): void {
-    if (!this.#storage) return;
+  /** Whether the newest draft is stored. */
+  #write(store: DraftStore): boolean {
+    if (!this.#storage) return false;
     try {
       this.#storage.setItem(this.#key, JSON.stringify(store));
-      return;
+      return true;
     } catch {
       // Quota failures are deterministic for an unchanged document. Retain
       // the newest drafts and progressively shrink the retry until it fits;
@@ -184,6 +190,7 @@ export class DaemonDraftStore {
         upper = retained - 1;
       }
     }
+    return lower > 1;
   }
 }
 

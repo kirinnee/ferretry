@@ -22,6 +22,7 @@ import { forgetLateWords, textBeforeLateWords } from './late-words.ts';
 import {
   applyTextOp,
   composeTextOps,
+  DRAFT_MAX_CHARS,
   DRAFT_STREAM_RESYNC_CLOSE,
   diffToTextOp,
   type DraftClientFrame,
@@ -33,7 +34,7 @@ import {
   transformTextOps,
 } from '../../contract/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type DaemonDraftStore, documentRestoreStore, MAX_DRAFT_LEN } from './drafts.ts';
+import { type DaemonDraftStore, documentRestoreStore } from './drafts.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
 import type { DraftStreamClient } from './seam-drafts.ts';
 import { openSharedDraftStream, type SharedDraftStreamLink } from './shared-draft-stream.ts';
@@ -135,9 +136,10 @@ const restoreCopies = (
   let box = text;
   const kept: string[] = [];
   for (const copy of copies) {
-    // Added to what is there, never in place of it: what is there is somebody's too.
-    const next = box.trim() === '' ? copy : `${box}\n${copy}`;
-    if (next.length <= MAX_DRAFT_LEN) box = next;
+    // Added to what is there, never in place of it: what is there is somebody's too. One alone goes back however long it is.
+    const alone = box.trim() === '';
+    const next = alone ? copy : `${box}\n${copy}`;
+    if (alone || next.length <= DRAFT_MAX_CHARS) box = next;
     else kept.push(copy);
   }
   return { text: box, kept };

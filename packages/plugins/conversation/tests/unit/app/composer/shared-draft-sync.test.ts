@@ -174,6 +174,16 @@ describe('applyServerFrame', () => {
     });
   });
 
+  test('a kept text longer than the machine can hold stays in the box after a reload; the machine’s words are offered back', () => {
+    const long = 'x'.repeat(16_001);
+    const met = applyServerFrame(initialSharedDraftState(long), snapshot('older words', 3, 1), counter('a'));
+    expect(met.state.text).toBe(long);
+    expect(met.conflict).toBe('older words');
+    // A kept text the machine could have held gives way to it, as ever.
+    const kept = applyServerFrame(initialSharedDraftState('kept'), snapshot('older words', 3, 1), counter('a'));
+    expect(kept.state.text).toBe('older words');
+  });
+
   test('words typed here before the first snapshot stay in the box when the daemon holds other words; the daemon’s are offered back (F8188)', () => {
     const ids = counter('e');
     const typed = applyLocalText(initialSharedDraftState(''), 'h', ids).state;

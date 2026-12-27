@@ -90,10 +90,10 @@ describe('daemon-scoped drafts', () => {
     should(removeDaemonDrafts(store, daemonA.daemonId).drafts).deepEqual({});
   });
 
-  it('should drop blank and oversized drafts and keep the newest entries within the LRU cap', () => {
+  it('should drop blank drafts, leave an older copy where one is too long, and keep the newest within the LRU cap', () => {
     const seeded = upsertDraft(emptyDraftStore(), scopeA, 'saved', 1);
     should(upsertDraft(seeded, scopeA, ' ', 2).drafts).deepEqual({});
-    should(upsertDraft(seeded, scopeA, 'x'.repeat(MAX_DRAFT_LEN + 1), 2).drafts).deepEqual({});
+    should(upsertDraft(seeded, scopeA, 'x'.repeat(MAX_DRAFT_LEN + 1), 2)).equal(seeded);
 
     let store = emptyDraftStore();
     for (let index = 0; index < MAX_DRAFTS + 1; index++) {
@@ -102,6 +102,15 @@ describe('daemon-scoped drafts', () => {
     should(Object.keys(store.drafts)).have.length(MAX_DRAFTS);
     should(Object.values(store.drafts).map(entry => entry.text)).not.containEql('0');
     should(evictDraftLru(store, MAX_DRAFTS)).equal(store);
+  });
+
+  it('should keep a long paste over a reload, and say when it cannot', () => {
+    const storage = new MemoryStorage();
+    const long = 'x'.repeat(16_001);
+    should(new DaemonDraftStore(storage).save(scopeA, long, 1)).be.true();
+    should(new DaemonDraftStore(storage).load(scopeA)).equal(long);
+    should(new DaemonDraftStore(storage).save(scopeA, 'x'.repeat(MAX_DRAFT_LEN + 1), 2)).be.false();
+    should(new DaemonDraftStore(storage).load(scopeA)).equal(long);
   });
 
   it('should load, save, and clear only the requested daemon scope', () => {
@@ -215,7 +224,7 @@ describe('daemon-scoped drafts', () => {
     };
     const drafts = new DaemonDraftStore(overflowing);
 
-    should(() => drafts.save(scopeB, oversized, 2)).not.throw();
+    should(drafts.save(scopeB, oversized, 2)).be.false();
     // the full two-entry document (2) and the lone oversized draft (1) both overflow; the empty
     // document is never tried, so the previously persisted good draft survives untouched
     should(attempts).deepEqual([2, 1]);
