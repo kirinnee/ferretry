@@ -72,6 +72,8 @@ export interface ReplaceDraftOptions {
   readonly note?: string;
   /** Beside `note`: the words of a button that puts the box back as it was before this delivery. */
   readonly takeOut?: string;
+  /** What that button puts back, when it is not what stands in the box now (the words were put there before a reload). */
+  readonly before?: string;
 }
 
 /** What a box holds beside its words (files, a place), as words an answer can carry; or the sentence why it cannot go now. */

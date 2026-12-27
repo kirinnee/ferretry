@@ -10,10 +10,26 @@ import { boxWords, carryWords, type EarlierRound, leftTyped, withoutLeft } from 
 import type { AgendaRound } from '../lib/agenda-round.ts';
 import { keepForm } from '../lib/form-values.ts';
 import { currentRound, type ItemPageView, itemDraftKey } from '../lib/item-page.ts';
-import { fitsKept, forgetKept, peekKept, rewriteKept } from './use-kept.ts';
+import { fitsKept, forgetKept, peekKept, putKept, rewriteKept } from './use-kept.ts';
 
 /** The box has saved its own draft by then (`use-saved-draft.ts` writes well within a second). */
 const HELD_MS = 1_500;
+
+const SAYS = { focus: false, note: 'From an earlier question, not sent yet.', takeOut: 'Take it out' } as const;
+
+/** What the box held right after words were put into it, and before that: a reload says the line again as long as nothing was changed. */
+interface Boxed {
+  readonly draft: string;
+  readonly before: string;
+}
+const boxedOf = (raw: string): Boxed | undefined => {
+  try {
+    const { draft, before } = JSON.parse(raw) as { draft?: unknown; before?: unknown };
+    return typeof draft === 'string' && draft !== '' && typeof before === 'string' ? { draft, before } : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Where the open round keeps what is typed for it: a long form's own place, else the form's (a round that is no form has it too). */
 const keyOf = (
@@ -117,6 +133,26 @@ export function useWordsBack(input: {
   const { owner, daemon, read, page, may, composer, heard } = input;
   /** What this page put into the box: never put there again, also when he took it out. */
   const put = useRef<{ readonly key: string; readonly words: string } | null>(null);
+  /** The box as this page last said the line over it. */
+  const said = useRef<string | undefined>(undefined);
+  const boxedKey = read === undefined ? undefined : `${daemon}/${read.id}/boxed`;
+  // Before the words are put in, so what is looked at here is always what the box itself has said. Not bound to `may`: the line only tells.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `heard` says the box changed; it is what makes this look again
+  useEffect(() => {
+    if (boxedKey === undefined) return;
+    const boxed = boxedOf(peekKept(owner, boxedKey));
+    const box = composer();
+    if (boxed === undefined || box === null) return;
+    const now = box.draft();
+    if (now !== boxed.draft) {
+      // He changed them, took them out or sent them. An empty box this page has not said the line over may still be reading its draft.
+      if (now !== '' || said.current === boxed.draft) forgetKept(owner, boxedKey);
+      return;
+    }
+    if (said.current === boxed.draft) return;
+    said.current = boxed.draft;
+    box.replaceDraft(boxed.draft, { ...SAYS, before: boxed.before });
+  }, [boxedKey, heard, composer, owner]);
   const key = read === undefined || !may ? undefined : keyOf(daemon, read, page);
   const raw = key === undefined ? '' : peekKept(owner, key);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `heard` says the box changed; it is what makes this look again
@@ -131,11 +167,12 @@ export function useWordsBack(input: {
       // He is typing there right now: the words wait until he is done, so nothing moves under his hands.
       if (box.draft().trim() !== '' && document.activeElement?.closest('[data-ask-reply]') != null) return undefined;
       put.current = { key, words };
-      box.replaceDraft([box.draft().trimEnd(), words].filter(part => part !== '').join('\n\n'), {
-        focus: false,
-        note: 'From an earlier question, not sent yet.',
-        takeOut: 'Take it out',
-      });
+      const before = box.draft();
+      const draft = [before.trimEnd(), words].filter(part => part !== '').join('\n\n');
+      const boxed = JSON.stringify({ draft, before } satisfies Boxed);
+      if (boxedKey !== undefined && fitsKept(boxed)) putKept(owner, boxedKey, boxed);
+      said.current = draft;
+      box.replaceDraft(draft, SAYS);
       // `heard` comes back once the box holds them.
       return undefined;
     }
@@ -145,5 +182,5 @@ export function useWordsBack(input: {
       if (boxWords(leftTyped(now)) === words) rewriteKept(owner, key, withoutLeft(now));
     }, HELD_MS);
     return () => clearTimeout(timer);
-  }, [key, raw, heard, composer, owner]);
+  }, [key, raw, heard, composer, owner, boxedKey]);
 }
