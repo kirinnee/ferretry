@@ -36,7 +36,7 @@ const linkedKinds = (page: Page) =>
   });
 
 describe('D7 references at 390', () => {
-  it('an open item and a topic page link every kind they can prove', () =>
+  it('an open item and the first tab and own tab of a topic link all nine kinds', () =>
     sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
       // The topic is read twice: its first tab (what every topic opens on) and its own tab `page:notes`.
       for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/topic/A40?tab=page:notes']) {
@@ -44,8 +44,8 @@ describe('D7 references at 390', () => {
         await page.waitForTimeout(3500);
         await settled(page, { within: 30_000 }).catch(() => undefined);
         const seen = new Set(await linkedKinds(page));
-        // :agent and @file need the ferret list and the file opener, which only the item has tonight (josey's point 3: a topic's page goes with seven).
-        const wanted = path.includes('/topic/') ? KINDS.filter(kind => kind !== 'agent' && kind !== 'file') : KINDS;
+        // All nine kinds are links on the topic's tabs too: :ferret and @file prove through Ferrets' fleet reader, in the lead's own folder.
+        const wanted = KINDS;
         for (const kind of wanted) expect(seen.has(kind), `${path}: ${kind} is a link`).toBe(true);
       }
     }));
