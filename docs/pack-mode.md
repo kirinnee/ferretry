@@ -534,6 +534,15 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   `fy notify`, every task verb except the three below, and editing a project's lanes. The message reads
   `You are a sub-ferret, so you can't <this>. You may <what it may>. For anything else ask your lead: fy send <lead-callsign> "…"`.
   For a `move`, `focus` or commit/doc `link` on a task its lead holds the last sentence is "Your lead holds this task: claim it first: fy task claim <id>": `fy task claim` takes the task (only from an ancestor, never a sibling's or cousin's), and the holder may then do exactly those, not `drop` or re-plan it ([board.md](board.md#claiming-a-task-your-lead-holds)). A sub-ferret that leads a subtree may still `drop` and `assign` tasks in it ([board.md](board.md#authority)).
+- **A refused item or notice reaches the lead for certain** (owner, 2026-12-26: background ferrets open nothing on the agenda). The daemon
+  itself hands the whole words on, once, as the sub-ferret's own message (never as the owner's), and the refusal says so; the lead decides,
+  or asks in its own name. It never starts a stopped lead: with one that has ended, the refusal tells the sub-ferret to say it in its own
+  result. The same words tried again are the same message.
+- **A ferret with no lead that works in the background** (`mode: auto`, and its recorded `birth` is `agent` or `daemon`) may put nothing
+  before the owner either (`409 background`): its question stands in its own chat and result, and its first texts say that in place of
+  every text about the agenda. A ferret a **person** started is never refused, also in `auto` (the New ferret page starts there), nor is a
+  record that does not say who started it. What blocks a ferret (a Request, a value to type, an approval), what the program raises itself, and items
+  that are open already stay as they are. The rule is one file: `packages/core/asks/daemon/lib/background-raise.ts`.
 - **Allowed:** `fy send` to the lead and to a sibling (and peers it names); `fy task note`, and `fy task link --pr` / `--branch`, on a task;
   `fy task edit <id>` naming only the status (`--status-now|--status-done|--status-next|--status-file`) and How to test
   (`--how-to-test`), on the task it holds;
