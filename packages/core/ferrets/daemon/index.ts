@@ -899,6 +899,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     sitrepSources: () => hooks.contributions(SitrepLines).map(contribution => contribution.item),
     instructions: () => kernel.snapshot.current().instructions,
+    adoptModes: async (ferret, modes) => {
+      for (const source of [...hooks.contributions(LaunchParts).map(contribution => contribution.item)])
+        await source.adopt?.(ferret, modes);
+    },
+    instructionVariants: () => {
+      const { variants, runs } = kernel.snapshot.current();
+      return variants === undefined || runs === undefined ? undefined : { variants, runs };
+    },
     folder: path => {
       if (!path.startsWith('/')) return err('the folder must be an absolute path');
       return ok(path as FencedPath);

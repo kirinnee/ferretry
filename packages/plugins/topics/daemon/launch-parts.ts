@@ -12,3 +12,15 @@ export const TOPICS_COMPACTION: CompactionExtras = {
 export const topicsCompactionPart: LaunchPartSource = {
   parts: async ({ role }) => (role === 'lead' ? [{ kind: 'compaction', ...TOPICS_COMPACTION }] : []),
 };
+
+/** Topics mode at a launch: a ferret with it off is not given the topics texts at all, and a new ferret's tick is written before the texts are chosen. */
+export const topicsModeLaunch = (
+  on: (ferret: string) => Promise<boolean>,
+  adopt: (ferret: string, on: boolean) => Promise<void>,
+): LaunchPartSource => ({
+  parts: async () => [],
+  without: async ({ ferret }) => ((await on(ferret).catch(() => true)) ? [] : ['topics']),
+  adopt: async (ferret, modes) => {
+    if (modes.topics !== undefined) await adopt(ferret, modes.topics);
+  },
+});

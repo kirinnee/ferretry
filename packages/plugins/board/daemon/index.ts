@@ -393,7 +393,11 @@ export default implementDaemon(manifest, {
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
-        'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
+        'launch.parts': () =>
+          boardLaunchParts(kernel, stateOf('planning-skill'), {
+            on: workOn,
+            adopt: async (ferret, on) => await workModes.write(ferret, on, String(kernel.clock.now())),
+          }),
         // A turn ended (Conversation): the turn-end check.
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);

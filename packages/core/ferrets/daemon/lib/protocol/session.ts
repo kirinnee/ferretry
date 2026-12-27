@@ -454,6 +454,8 @@ const StartSessionBaseSchema = z.strictObject({
   name: z.string().min(1).optional(),
   teammate: z.string().min(1).optional(),
   teammateFallback: z.boolean().optional(),
+  /** New ferret's ticks (`agenda`, `work`, `topics`): see `StartOptions.modes`. */
+  modes: z.record(z.enum(['agenda', 'work', 'topics']), z.boolean()).optional(),
   label: z.string().min(1).optional(),
   parent: z.string().min(1).optional(),
   cwd: z.string().min(1).optional(),

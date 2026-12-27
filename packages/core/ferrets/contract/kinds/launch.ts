@@ -174,6 +174,17 @@ export interface LaunchPartSource {
   readonly required?: boolean;
   parts(spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>): Promise<readonly LaunchPart[]>;
   /**
+   * OPTIONAL: the plugins whose instruction texts THIS ferret is not given, because a mode of theirs is off for it (Agenda, Work, Topics). Asked
+   * BEFORE the texts are chosen, with only the ferret and its role; a ferret asked about gets the texts as a computer without those plugins would
+   * (the variants that say `withoutPlugin` stand in). Absent, failing or empty: no change, the texts are word for word as before.
+   */
+  without?(who: { readonly ferret: string; readonly role: string }): Promise<readonly string[]>;
+  /**
+   * OPTIONAL: a new ferret's own choice of modes (the ticks of New ferret), handed over with its id BEFORE the texts are chosen, so a first start has the
+   * right texts. Each source writes only its own small state, and only for the keys it owns.
+   */
+  adopt?(ferret: string, modes: Readonly<Record<string, boolean>>): Promise<void>;
+  /**
    * OPTIONAL, for a rule whose words depend on a switch ANOTHER source set (an `env` part such as `FY_PACK`): called once
    * every source has answered, with all of what they said (this source's own first answer included). Its parts stand in
    * this source's place, after its own. It is judged like `parts`: when it throws, an optional source is skipped and a `required` one refuses the launch.

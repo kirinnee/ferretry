@@ -10,7 +10,27 @@ import type { FerretRecord } from '../../../contract/index.ts';
 export function applicableInstructions(
   entries: readonly InstructionEntry[],
   ferret: Pick<FerretRecord, 'role' | 'harness'>,
+  /** Plugins whose mode is off for THIS ferret: the texts are then judged again from the variants against what runs minus these. */
+  off?: {
+    readonly variants: readonly InstructionEntry[];
+    readonly runs: readonly string[];
+    readonly without: readonly string[];
+  },
 ): readonly InstructionEntry[] {
+  if (off !== undefined && off.without.length > 0) {
+    const running = new Set(off.runs.filter(plugin => !off.without.includes(plugin)));
+    return applicableInstructions(
+      off.variants.filter(entry => {
+        const { withPlugin, withoutPlugin } = entry.when;
+        return (
+          !off.without.includes(String(entry.plugin)) &&
+          (withPlugin === undefined || running.has(withPlugin)) &&
+          (withoutPlugin === undefined || !running.has(withoutPlugin))
+        );
+      }),
+      ferret,
+    );
+  }
   return entries.filter(
     entry =>
       (entry.when.role === undefined || entry.when.role === 'any' || entry.when.role === ferret.role) &&

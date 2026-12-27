@@ -1,4 +1,3 @@
-import { modeLine } from './agenda-mode.ts';
 import type { CompactionExtras, LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 
 /** The pane's agenda variable (read by `instructions` and the agenda prompt section): `1` told, `0` not told. */
@@ -9,14 +8,22 @@ const AGENDA_ENV = 'FY_AGENDA';
  * machine default when none was), so the pane is told what every surface shows and Ferrets records it for `instructions`. A lead that starts with
  * it off reads that at the end of its instructions: the agenda's own text is chosen for the whole machine and still stands above.
  */
-export const agendaLaunchPart = (enabled: (ferret: string) => Promise<boolean>): LaunchPartSource => ({
-  parts: async ({ ferret, role }): Promise<readonly LaunchPart[]> => {
-    const on = await enabled(ferret);
-    return [
-      { kind: 'env', env: { [AGENDA_ENV]: on ? '1' : '0' } },
-      ...(on || role !== 'lead' ? [] : [{ kind: 'instruction' as const, id: 'agenda-off', text: modeLine(false) }]),
-    ];
-  },
+export const agendaLaunchPart = (
+  enabled: (ferret: string) => Promise<boolean>,
+  adopt?: (ferret: string, on: boolean) => Promise<void>,
+): LaunchPartSource => ({
+  parts: async ({ ferret }): Promise<readonly LaunchPart[]> => [
+    { kind: 'env', env: { [AGENDA_ENV]: (await enabled(ferret)) ? '1' : '0' } },
+  ],
+  // A lead started with the agenda off is not given the agenda's texts at all: it gets the ones a computer without the agenda has.
+  without: async ({ ferret, role }) => (role === 'lead' && !(await enabled(ferret)) ? ['agenda'] : []),
+  ...(adopt === undefined
+    ? {}
+    : {
+        adopt: async (ferret: string, modes: Readonly<Record<string, boolean>>) => {
+          if (modes.agenda !== undefined) await adopt(ferret, modes.agenda);
+        },
+      }),
 });
 
 /** The owner's rules, which a helper writes down too. Where `fy agenda all` can be printed, the page stands below the list instead. */

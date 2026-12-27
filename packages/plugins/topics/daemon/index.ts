@@ -9,7 +9,7 @@ import {
   TOPICS_SWITCH,
 } from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
-import { topicsCompactionPart } from './launch-parts.ts';
+import { topicsCompactionPart, topicsModeLaunch } from './launch-parts.ts';
 
 /**
  * Topics' daemon half (step 2): the five `/v1/topics…` routes, mounted from the handlers Asks built over its one service (the stored
@@ -49,7 +49,16 @@ export default implementDaemon(manifest, {
               .forget(ferret)
               .catch(error => kernel.log.warn(`topics could not forget the switch of ${ferret}: ${String(error)}`));
         },
-        'launch.parts': () => [{ id: 'topics-compaction', item: topicsCompactionPart }],
+        'launch.parts': () => [
+          { id: 'topics-compaction', item: topicsCompactionPart },
+          {
+            id: 'topics-modes',
+            item: topicsModeLaunch(
+              topicsOn,
+              async (ferret, on) => await store.write(ferret, on, String(kernel.clock.now())),
+            ),
+          },
+        ],
       },
       routes: {
         ...modeSwitchRoutes('topics', modes, needs.ferrets, undefined, TOPICS_ON_IS_THE_OWNERS),

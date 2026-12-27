@@ -54,7 +54,15 @@ export interface OnboardingEntry {
 
 /** Frozen after every build (§7.6 step 5). */
 export interface PostBuildSnapshot {
+  /** The texts for the plugins that run on this computer, judged once at the boot. */
   readonly instructions: readonly InstructionEntry[];
+  /**
+   * EVERY started plugin's text with its `when`, in the same order, whichever plugins run: the ONE reader is a launch of a ferret for which a
+   * plugin's mode is off, which decides per ferret (`runs` minus what is off for it). Nobody else may read it: `instructions` is the answer.
+   */
+  readonly variants?: readonly InstructionEntry[];
+  /** The ids of the plugins that run (the set `instructions` was judged against). */
+  readonly runs?: readonly string[];
   readonly words: readonly (Word & { readonly plugin: PluginId })[];
   readonly nav: readonly NavEntry[];
   readonly doctor: readonly DoctorEntry[];

@@ -390,7 +390,13 @@ export default implementDaemon(manifest, {
         'launch.parts': () => {
           const enabled = async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode;
           return [
-            { id: 'agenda', item: agendaLaunchPart(enabled) },
+            {
+              id: 'agenda',
+              item: agendaLaunchPart(
+                enabled,
+                async (ferret, on) => await modeStore.write(ferret, on, String(clock.now())),
+              ),
+            },
             // What the ferret reads again after a compaction: its rules, and a lead its topics and items.
             { id: 'agenda-compaction', item: agendaCompactionParts(enabled) },
           ];

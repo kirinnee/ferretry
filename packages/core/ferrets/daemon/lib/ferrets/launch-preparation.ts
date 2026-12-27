@@ -1,4 +1,4 @@
-import type { ChildEnvironment } from '@ferretry/kernel/contract';
+import type { ChildEnvironment, InstructionEntry } from '@ferretry/kernel/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   LaunchRefusal,
@@ -94,4 +94,35 @@ function instructionsOnce(parts: readonly LaunchPart[]): readonly LaunchPart[] {
     const own = text(part);
     return own === undefined || !parts.slice(at + 1).some(later => text(later) === own);
   });
+}
+
+/**
+ * The plugins whose texts THIS ferret is not given (a mode of theirs is off for it), asked of every launch source that says so (`without`), and
+ * the variants to judge again against. Empty (the usual case, and every source failing): `undefined`, so the texts are the ones judged at the boot.
+ */
+export async function withoutFor(
+  ports: {
+    launchParts(): readonly LaunchPartSource[];
+    instructionVariants?():
+      | { readonly variants: readonly InstructionEntry[]; readonly runs: readonly string[] }
+      | undefined;
+  },
+  record: { readonly id: string; readonly role: string },
+): Promise<
+  | {
+      readonly variants: readonly InstructionEntry[];
+      readonly runs: readonly string[];
+      readonly without: readonly string[];
+    }
+  | undefined
+> {
+  const known = ports.instructionVariants?.();
+  if (known === undefined) return undefined;
+  const answers = await Promise.all(
+    ports
+      .launchParts()
+      .map(async source => (await source.without?.({ ferret: record.id, role: record.role }).catch(() => [])) ?? []),
+  );
+  const without = [...new Set(answers.flat())];
+  return without.length === 0 ? undefined : { ...known, without };
 }

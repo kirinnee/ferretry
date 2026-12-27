@@ -128,6 +128,12 @@ export const StartOptionsSchema = z.strictObject({
   /** With a name: take a free callsign instead of failing when the name is held. */
   teammateFallback: z.boolean().optional(),
   /**
+   * New ferret's ticks: which per-ferret modes this ferret STARTS with (`agenda`, `work`, `topics`). A request fact, never stored in `details.json`:
+   * each mode keeps its own small state, written before the first launch chooses the texts. Absent (or a key absent): the machine's answer, on. A helper
+   * follows its lead and takes none.
+   */
+  modes: z.record(z.enum(['agenda', 'work', 'topics']), z.boolean()).optional(),
+  /**
    * Files attached to the opening message (`start -f`). A start's own request only: the start hands them to the
    * attachment owner and writes none into the ferret's `details.json` (that file omits this member), so the bytes live
    * only in the ferret's own `attachments/` folder.

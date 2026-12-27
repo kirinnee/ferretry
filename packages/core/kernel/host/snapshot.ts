@@ -1,5 +1,5 @@
 import type { PluginId } from '../contract/ids.ts';
-import type { PostBuildSnapshot, Word } from '../contract/snapshot.ts';
+import type { InstructionEntry, PostBuildSnapshot, Word } from '../contract/snapshot.ts';
 import type { Manifest } from '../manifest/types.ts';
 
 /** A data plugin as the loader accepted it (§3.1): data kinds only, no halves. */
@@ -27,7 +27,25 @@ export function buildSnapshot(
 ): PostBuildSnapshot {
   const id = (value: string): PluginId => value as PluginId;
   const runs = new Set([...started, ...data].map(plugin => plugin.id));
+  const variantsOf = (): InstructionEntry[] =>
+    started
+      .flatMap(manifest =>
+        (manifest.instructions ?? []).flatMap(entry => {
+          const text = instructionText(manifest.id, entry.text);
+          if (text === undefined) return [];
+          return [
+            {
+              order: entry.order ?? USUAL_ORDER,
+              said: { plugin: id(manifest.id), id: entry.id, text, when: entry.when ?? {} },
+            },
+          ];
+        }),
+      )
+      .sort((a, b) => a.order - b.order)
+      .map(each => each.said);
   const snapshot: PostBuildSnapshot = {
+    variants: variantsOf(),
+    runs: [...runs],
     instructions: [
       ...started.flatMap(manifest =>
         (manifest.instructions ?? []).flatMap(entry => {

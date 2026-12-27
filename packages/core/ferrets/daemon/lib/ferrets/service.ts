@@ -31,7 +31,13 @@ import {
   unusedCompactAtDetails,
 } from './launch-options.ts';
 import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
-import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
+import {
+  collectLaunchParts,
+  harnessProgram,
+  prepareLaunchHome,
+  type PreparedLaunch,
+  withoutFor,
+} from './launch-preparation.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
@@ -307,6 +313,12 @@ export interface FerretsPorts {
   conversationStage?(): ConversationStageSource | undefined;
   sitrepSources(): readonly SitrepLineSource[];
   instructions(): readonly InstructionEntry[];
+  /** Every text with its `when` and the plugins that run: read only for a ferret a mode is off for (`LaunchPartSource.without`). Absent: none. */
+  /** Hands a new ferret's ticks to the plugins that keep each mode, BEFORE the first launch chooses its texts. A refusal says why. */
+  adoptModes?(ferret: string, modes: Readonly<Record<string, boolean>>): Promise<void>;
+  instructionVariants?():
+    | { readonly variants: readonly InstructionEntry[]; readonly runs: readonly string[] }
+    | undefined;
   /** The folder fenced by the kernel's `work` root, or why not. */
   folder(path: string): Result<FencedPath, string>;
   /**
@@ -1441,7 +1453,17 @@ export class FerretsService
           if (!opening.ok) return opening;
           if (request.options !== undefined) {
             // The opening attachments are this start's request alone: their bytes are never written into `details.json`.
-            const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options;
+            const { title, initialAttachments: _attached, allowScratch: _scratch, modes, ...options } = request.options;
+            if (modes !== undefined && Object.keys(modes).length > 0 && request.parent === undefined) {
+              try {
+                await this.ports.adoptModes?.(id, modes as Readonly<Record<string, boolean>>);
+              } catch {
+                return failed(
+                  'refused',
+                  'the modes this ferret was asked to start with could not be kept, so it was not started',
+                );
+              }
+            }
             await this.saveDetails(id, {
               ...(notice === undefined ? {} : { notice }),
               ...(Object.keys(options).length === 0 ? {} : { options }),
@@ -2791,7 +2813,7 @@ export class FerretsService
       ...(ownCompactAt === undefined ? {} : { compactAt: ownCompactAt }),
       folder: record.folder as FencedPath,
       home: home.value,
-      instructions: applicableInstructions(this.ports.instructions(), record),
+      instructions: applicableInstructions(this.ports.instructions(), record, await withoutFor(this.ports, record)),
       ...(prompt === undefined ? {} : { prompt }),
       ...(conversation === undefined ? {} : { harnessConversation: conversation }),
       ...(readable.length === 0 ? {} : { readable }),
