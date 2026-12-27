@@ -432,7 +432,7 @@ exactly that, and a negotiated discount, a batch discount or a free tier is not 
 - id: claude-opus-5-6
   label: Opus 5.6
   price:
-    provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba
+    provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba | google | mistral | xai
     input: 4 # USD per million tokens, to six decimals
     output: 20
     cacheRead: 0.2
@@ -459,11 +459,14 @@ price:
 The live session cost (Usage, `GET /v1/usage/cost`) prices each call at its own tier. Insights prices a whole session, so it still uses the short
 rates and a long-context session is under-counted THERE (the catalog's `unverified:` says so). Not for Anthropic, whose cache writes are priced by lifetime.
 
-**Every shipped model is priced**, or its catalog's `unverified:` says why not (`gpt-oss` on Ollama runs
-locally and has no per-token price; MiniMax-M2.7 is not on MiniMax's pricing page) —
-`packages/fleet/tests/unit/models-prices.test.ts` refuses a model that is neither. Every assumption a
-price makes is in `unverified:` too: a long-prompt tier priced at its lower rate, a cache write charged as
-input where a provider lists no cache-write price, a regional premium.
+**Every shipped model is priced, or says why not in one sentence.** A model with no list price carries `noPrice:` (a person reads it:
+`gpt-oss` on Ollama "runs on your own computer"; Kiro Auto "bills credits"; a Mistral `-latest` alias "moves to the newest model"),
+never both. Prices are read for ALL harness halves (`claude`, `codex`, `gemini`, `copilot`, `kiro`, `opencode`) and merged by model
+identity, the maker's catalog first, so the same model in a gateway's or Copilot's list is not priced twice. Claude ids spelled with a
+dot (`claude-opus-5.5`, GitHub Copilot's spelling) are aliases of the dashed id. `usage/tests/unit/analytics/default-models-priced-or-reasoned.test.ts`
+refuses a model that is neither. Every assumption a price makes is in `unverified:` too: a long-prompt tier priced at its lower rate,
+a cache write charged as input where a provider lists no cache-write price, an introductory price with an end date, a regional premium.
+Copilot bills premium requests, not tokens: its models show the maker's list price as a value ("worth $4.10 at list price").
 
 ### Why every session read "Unpriced" before this
 

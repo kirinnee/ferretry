@@ -36,6 +36,8 @@ export const AccountUsageSchema = z.object({
   balance: ProviderQuotaBalanceSchema.optional(),
   /** Equivalent cost this month from this machine's transcripts, when no provider endpoint answers. */
   spendUsd: NonNegativeFiniteSchema.optional(),
+  /** What the login IS to the money: a plan (a sign-in, or a plan key) or a key paid by use. Absent: not known. */
+  billing: z.enum(['plan', 'key']).optional(),
 });
 export type AccountUsage = z.infer<typeof AccountUsageSchema>;
 
@@ -58,6 +60,7 @@ export const UsageAccountViewSchema = z.object({
   authOk: z.boolean().optional(),
   balance: ProviderQuotaBalanceSchema.optional(),
   spendUsd: NonNegativeFiniteSchema.optional(),
+  billing: z.enum(['plan', 'key']).optional(),
 });
 export type UsageAccountView = z.infer<typeof UsageAccountViewSchema>;
 

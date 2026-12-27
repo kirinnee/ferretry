@@ -648,7 +648,7 @@ function SessionCostFigures({
               ? own === null
                 ? live
                   ? 'Not known yet'
-                  : 'Unpriced'
+                  : 'No list price'
                 : formatUsd(own)
               : moneyWords(own, money.ownFloor, money.ownNoPrice)
           }
