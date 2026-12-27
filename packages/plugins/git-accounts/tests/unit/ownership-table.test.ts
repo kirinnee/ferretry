@@ -4,7 +4,7 @@
  * launch, so the account a ferret pushes as is the account the table names, and nothing else.
  */
 import { describe, expect, test } from 'bun:test';
-import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { type LaunchPart, LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { OWNERSHIP_TABLE, TABLE_HOME } from '@ferretry/plugin-projects/contract/testing';
 import type { GitAccount } from '../../contract/index.ts';
 import { accountForFolder, decideAccountForFolder } from '../../daemon/lib/account-for-folder.ts';
@@ -23,6 +23,9 @@ const gitAccount = (id: string): GitAccount =>
     keys: {},
     createdAt: '2026-12-21T00:00:00.000Z',
   }) as GitAccount;
+
+const wordsOf = (parts: readonly LaunchPart[]): string =>
+  parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : [])).join(' ');
 
 describe('the account a folder pushes as is the ownership table’s, on every row and in both list orders', () => {
   for (const row of OWNERSHIP_TABLE)
@@ -51,6 +54,10 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
             );
             expect(plain).toBeUndefined();
             break;
+          case 'linked-below':
+            expect(decided !== undefined && 'linkedBelow' in decided ? decided.linkedBelow.length : 0).toBeGreaterThan(0);
+            expect(plain).toBeUndefined();
+            break;
           case 'unlisted':
             expect(decided !== undefined && 'unlisted' in decided ? decided.unlisted.id : decided).toBe(
               row.account.project as never,
@@ -59,7 +66,7 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
             break;
         }
 
-        const launch = accountLaunchParts({
+        const deps = {
           commonDirectory: common,
           home: async () => TABLE_HOME,
           projects: async () => projects,
@@ -71,7 +78,13 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
             auth: false,
             signing: false,
           }),
-        }).parts({ folder: row.folder } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
+        };
+        const start = async (closedPushes: () => Promise<string | undefined>) =>
+          await accountLaunchParts({ ...deps, closedPushes }).parts({ folder: row.folder } as unknown as Omit<
+            LaunchSpec,
+            'parts' | 'credential'
+          >);
+        const launch = start(async () => "/run/it's/closed");
         if (row.account.kind === 'conflict') {
           await expect(launch).rejects.toBeInstanceOf(LaunchRefusal);
           continue;
@@ -83,14 +96,25 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
         if (row.account.kind === 'unlisted') {
           expect(said).toEqual(['git-accounts-folder-unlisted']);
           expect(env).toContain('IdentityAgent=none');
+          if (row.line === '8a') expect(wordsOf(parts)).toContain('list of repositories is cut short');
         }
-        if (row.account.kind === 'several') {
-          expect(said).toEqual(['git-accounts-folder-several']);
-          const [words = ''] = parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : []));
-          for (const stopped of ['git push', 'git pull', 'git fetch', 'git clone'])
-            expect(words).toContain(`\`${stopped}\``);
-          expect(words).toContain('over GitHub do not work, a public repository included');
-          expect(env).toContain('IdentityAgent=none');
+        if (row.account.kind === 'several' || row.account.kind === 'linked-below') {
+          const id = `git-accounts-folder-${row.account.kind}`;
+          expect(said).toEqual([id]);
+          // Git stays the person's own, but for a push to a linked repository.
+          expect(parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))).toEqual([
+            { GIT_CONFIG_PARAMETERS: String.raw`'include.path'='/run/it'\''s/closed'` },
+          ]);
+          expect(wordsOf(parts)).toContain('any other repository linked to a Ferretry project, is closed here');
+          // Too many to close one by one, or not written: no identity, and the truth about what that stops.
+          for (const none of [async () => undefined, async () => await Promise.reject(new Error('full'))]) {
+            const instead = await start(none);
+            expect(instead.flatMap(part => (part.kind === 'instruction' ? [part.id] : []))).toEqual([id]);
+            expect(JSON.stringify(instead)).toContain('IdentityAgent=none');
+            for (const stopped of ['git push', 'git pull', 'git fetch', 'git clone'])
+              expect(wordsOf(instead)).toContain(`\`${stopped}\``);
+            expect(wordsOf(instead)).toContain('over GitHub do not work, a public repository included');
+          }
         }
         if (row.account.kind === 'linked') {
           expect(said).toEqual([]);

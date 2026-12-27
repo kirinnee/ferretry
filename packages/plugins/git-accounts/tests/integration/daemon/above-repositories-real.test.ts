@@ -18,8 +18,11 @@ import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+import type { SpawnPort } from '@ferretry/kernel/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { checkoutCommonDirectory } from '../../../daemon/adapters/checkout.ts';
+import { personPushRules } from '../../../daemon/adapters/push-rules.ts';
+import { closedPushSettings } from '../../../daemon/features/launch/closed-push-settings.ts';
 import { accountLaunchParts } from '../../../daemon/features/launch/parts.ts';
 import { GitSshCheck } from '../../../daemon/features/push-check/check.ts';
 import { account, kit, other, project } from '../../support/push-check-world.ts';
@@ -100,23 +103,29 @@ function folderAbove(names: readonly string[]) {
 async function started(
   world: ReturnType<typeof folderAbove>,
   projects: ProjectInfo[],
-  options: { home?: string; yes?: boolean } = {},
+  options: { home?: string; yes?: boolean; person?: string } = {},
 ) {
   const asked: string[] = [];
+  // The person's own Git settings, for the ferret's git and for Ferretry's look at them.
+  const person = join(world.root, 'person');
+  mkdirSync(person, { recursive: true });
+  writeFileSync(join(person, '.gitconfig'), options.person ?? '');
+  const program = async () => ({ program: Bun.which('git') as string, path: PLAIN.PATH });
+  const spawn: Pick<SpawnPort, 'run'> = {
+    run: async (command, args, opts) => {
+      const answer = Bun.spawnSync([command, ...args], { env: opts?.env as Record<string, string> });
+      return {
+        exitCode: answer.exitCode,
+        signal: null,
+        stdout: answer.stdout.toString(),
+        stderr: answer.stderr.toString(),
+      };
+    },
+  };
   const deps = {
     commonDirectory: checkoutCommonDirectory(
-      {
-        run: async (program, args, opts) => {
-          const answer = Bun.spawnSync([program, ...args], { env: opts?.env as Record<string, string> });
-          return {
-            exitCode: answer.exitCode,
-            signal: null,
-            stdout: answer.stdout.toString(),
-            stderr: answer.stderr.toString(),
-          };
-        },
-      },
-      async () => ({ program: Bun.which('git') as string, path: PLAIN.PATH }),
+      spawn,
+      program,
       async path => await realpath(path).catch(() => undefined),
     ),
     home: async () => options.home ?? '/home/nobody-here',
@@ -166,6 +175,15 @@ async function started(
     ...deps,
     accounts,
     kit: async () => kit,
+    closedPushes: closedPushSettings(
+      {
+        path: world.root,
+        isPrivate: async () => true,
+        publish: async (name, text) => writeFileSync(join(world.root, name), text),
+      },
+      async () => projects,
+      personPushRules(spawn, program, () => person),
+    ),
     sshHelper: async () =>
       executable(join(world.root, 'git-ssh'), `#!/bin/sh\nexec '${process.execPath}' '${helper}' "$@"\n`),
   }).parts({ folder: world.above } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
@@ -178,12 +196,12 @@ async function started(
   const push = async (cwd: string, ...args: string[]) => {
     const done = Bun.spawn(['git', ...args], {
       cwd,
-      env: { ...PLAIN, PATH: `${world.bin}:${PLAIN.PATH}`, ...env },
+      env: { ...PLAIN, GIT_CONFIG_GLOBAL: join(person, '.gitconfig'), PATH: `${world.bin}:${PLAIN.PATH}`, ...env },
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    const said = await new Response(done.stderr).text();
-    return { ok: (await done.exited) === 0, said };
+    const [said, out] = await Promise.all([new Response(done.stderr).text(), new Response(done.stdout).text()]);
+    return { ok: (await done.exited) === 0, said, out };
   };
   return { push, asked, said: words(parts), started: parts.length > 0 };
 }
@@ -223,17 +241,20 @@ describe('a push from the folder above the repositories', () => {
     expect(world.used()).toEqual(['project-key-ssh']);
   });
 
-  test('two accounts below: the ferret starts, both repositories are named, and nothing is pushed as anybody', async () => {
+  test('two accounts: the ferret starts, both repositories are named, a push to them is closed, and fetching goes on', async () => {
     const world = folderAbove(['app', 'api']);
     const ferret = await started(world, [above(world, [row('app'), row('api', { account: other.id })])]);
     expect(ferret.said).toContain('acme/app as @octo, acme/api as @right');
     expect(ferret.said).toContain("started in the repository's own folder");
-    for (const name of ['app', 'api'])
+    for (const name of ['app', 'api']) {
       for (const ref of ['main', 'refs/heads/apples']) {
         const pushed = await ferret.push(join(world.above, name), 'push', 'origin', `HEAD:${ref}`);
         expect([pushed.ok, world.heads(name)]).toEqual([false, '']);
+        expect(pushed.said).toContain(`start-this-ferret-in-the-own-folder-of/acme/${name}`);
       }
-    expect(world.used()).not.toContain('project-key-ssh');
+      expect(world.used()).toEqual(name === 'app' ? [] : ['ssh']);
+      expect((await ferret.push(join(world.above, name), 'fetch', 'origin')).ok).toBe(true);
+    }
   });
 
   test('a repository that joined the project after the start is pushed the same way', async () => {
@@ -265,5 +286,56 @@ describe('a push from the folder above the repositories', () => {
       expect((await ferret.push(join(world.above, 'app'), 'push', 'origin', 'HEAD:refs/heads/apples')).ok).toBe(true);
       expect(world.used()).toEqual(['ssh']);
     }
+  });
+});
+
+describe('a folder no linked project holds, above repositories linked to projects of their own', () => {
+  const PERSON = '[url "git@github.com:"]\n\tinsteadOf = gh:\n\tinsteadOf = https://github.com/\n[person]\n\town = kept\n';
+  /** `app` is linked in its own project, and so is `far`, which stands elsewhere; the others nobody linked. */
+  const code = async () => {
+    const world = folderAbove(['app', 'app-two', 'app.github.io', 'web', 'far']);
+    const linked = (name: string, at: string, extra: Partial<Repo> = {}) =>
+      ({ ...project, id: name, name, path: at, repos: [row(name, { ...extra, path: '.' })] }) as unknown as ProjectInfo;
+    const projects = [linked('app', join(world.above, 'app'), { via: 'work' }), linked('far', '/srv/far')];
+    return { world, ferret: await started(world, projects, { person: PERSON }) };
+  };
+
+  test('every spelling of the linked one is closed for a push, for main and for a branch, before any program runs', async () => {
+    const { world, ferret } = await code();
+    expect(ferret.said).toContain('(acme/app as @octo)');
+    expect(ferret.said).toContain('any other repository linked to a Ferretry project');
+    const both = ['git@github.com:', 'https://github.com/', 'ssh://git@github.com/', 'work:', 'git@work:', 'gh:'];
+    const rare = ['github.com:', 'ssh://github.com/', 'ssh://git@ssh.github.com:443/', 'http://github.com/', 'ssh://git@work/'];
+    const addresses = ['origin', ...both.flatMap(at => [`${at}acme/app`, `${at}acme/app.git`]), ...rare.map(at => `${at}acme/app.git`)];
+    for (const address of addresses)
+      for (const ref of ['main', 'refs/heads/apples']) {
+        const pushed = await ferret.push(join(world.above, 'app'), 'push', address, `HEAD:${ref}`);
+        expect([address, pushed.ok, pushed.said.includes('start-this-ferret-in-the-own-folder-of/acme/app')]).toEqual([address, false, true]);
+      }
+    expect([world.heads('app'), world.used()]).toEqual(['', []]);
+  });
+
+  test('fetching it, and everything about the ones nobody linked, is the person’s own as before', async () => {
+    const { world, ferret } = await code();
+    const app = join(world.above, 'app');
+    expect((await ferret.push(app, 'fetch', 'origin')).ok).toBe(true);
+    for (const address of ['git@github.com:', 'https://github.com/', 'gh:', 'ssh://git@github.com/'])
+      for (const name of ['app-two', 'app-two.git', 'app.github.io', 'web']) {
+        const pushed = await ferret.push(app, 'push', `${address}acme/${name}`, `HEAD:refs/heads/${address.replace(/[^a-z]/gu, '')}-${name.replace('.', '-')}`);
+        expect([address, name, pushed.ok, pushed.said.includes('fatal')]).toEqual([address, name, true, false]);
+      }
+    expect(world.used()).toEqual(['ssh']);
+    expect((await ferret.push(app, 'config', 'person.own')).out).toBe('kept\n');
+  });
+
+  test('a linked repository it copies there itself is closed too, though it was not below at the start', async () => {
+    const { world, ferret } = await code();
+    git(join(world.above, 'far'), 'push', '-q', join(world.root, 'remotes', 'acme', 'far.git'), 'HEAD:refs/heads/main');
+    const before = world.heads('far');
+    expect((await ferret.push(world.above, 'clone', '-q', 'gh:acme/far', 'mine')).ok).toBe(true);
+    const mine = join(world.above, 'mine');
+    git(mine, 'commit', '-q', '--allow-empty', '-m', 'two');
+    const pushed = await ferret.push(mine, 'push', 'origin', 'HEAD:main');
+    expect([pushed.ok, pushed.said.includes('own-folder-of/acme/far'), world.heads('far')]).toEqual([false, true, before]);
   });
 });

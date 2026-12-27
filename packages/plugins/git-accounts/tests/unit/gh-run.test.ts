@@ -64,6 +64,8 @@ async function boot(
   options: {
     projects?: readonly object[];
     ferretFolders?: Record<string, string>;
+    /** Checkouts no project names, by folder. */
+    trees?: Record<string, string>;
     standing?: () => CallStanding;
     spawn?: (call: Call) => SpawnResult | Promise<SpawnResult>;
     bindProgram?: PathsPort['bindProgram'];
@@ -78,7 +80,7 @@ async function boot(
   const gate = new FakeGate();
   const calls: Call[] = [];
   const host = await testHost({
-    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never) })],
+    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never, options.trees) })],
     ...ghHost(
       options.where?.path,
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
@@ -472,6 +474,21 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
       try {
         expect(await ran(['pr', 'list'], '/w')).toContain('cut short. Listed are: acme/app as @octo-fake');
         expect(await ran(['pr', 'list'], '/w/app')).toBe('pr list -R acme/app');
+      } finally {
+        await world.host.stop();
+      }
+    });
+
+    test('a ferret in a clone past the cut is in no listed repository, and goes into none', async () => {
+      const world = await boot({
+        projects: [linked('/w', { repos: [row('app', { checkouts: 3, checkoutPaths: ['app', 'app-2'] }), row('app-3/lib')] })],
+        ferretFolders: { mine: '/w/app-3' },
+        trees: { '/w/app-3': '/w/app-3' },
+        standing: () => ferretStanding('mine' as never),
+      });
+      try {
+        const { refused } = (await world.gh(['pr', 'list'], '/w/app-3/lib')).json<{ refused?: string }>();
+        expect(refused).toContain('only for the folder this ferret works in');
       } finally {
         await world.host.stop();
       }

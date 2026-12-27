@@ -70,7 +70,6 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
     ok: true,
     scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-a' } },
   },
-  'a folder in no repository is the deepest holder’s': { ok: false, why: 'no-repo' },
   'a project’s named worktree folder is its own, ahead of a project that holds it by path': {
     ok: false,
     why: 'no-repo',
@@ -90,7 +89,7 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
     why: 'no-repo',
   },
   'one repository with an account and one with none is not one account': { ok: false, why: 'no-account' },
-  'the repository of a project nested below gives no account here': {
+  'the repository of a project nested below gives no account here, and is closed for a push': {
     ok: true,
     scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-inner-app' } },
   },
@@ -101,11 +100,30 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
     ok: true,
     scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-new-lib' } },
   },
-  'the home project gives no plain folder its account, whatever it holds below': {
+  'the home project gives no plain folder its account, and what it links below is closed': {
     ok: true,
     scope: { project: 'home', account: 'acc-h', repo: { provider: 'github', owner: 'o', name: 'home-code-app' } },
   },
-  'a plain folder BESIDE the repositories of a linked project gets nothing': {
+  'a folder in no repository is the deepest holder’s, and takes its account': { ok: false, why: 'no-repo' },
+  'beside repositories with two accounts it takes neither': { ok: false, why: 'no-repo' },
+  'an EMPTY project folder takes the project’s first account': { ok: false, why: 'no-repo' },
+  'so does one nobody has looked at, and a folder a running copy stands in': { ok: false, why: 'no-repo' },
+  'an empty project folder with no account gives nothing (owner Q7)': { ok: false, why: 'no-account' },
+  'a project whose repositories are attached from elsewhere gives its own folder their account': { ok: false, why: 'no-repo' },
+  'an attached repository and a pinned one are two accounts': {
+    ok: true,
+    scope: { project: 'p', account: 'pin', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
+  },
+  'beside a list cut at its cap nothing is said to be all of them': { ok: false, why: 'no-account' },
+  'a repository Git could not read is still its row’s, not the ones below it': {
+    ok: true,
+    scope: { project: 'p', account: 'pin', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
+  },
+  'a folder no project holds, above a linked repository, gets no account, and that one is closed': { ok: false, why: 'no-project' },
+  'a project with no account, above a linked project’s repository, closes that one': { ok: false, why: 'no-account' },
+  'a folder above repositories nobody linked is nobody’s (owner Q7)': { ok: false, why: 'no-project' },
+  'the home folder itself is left alone, whatever stands below it': { ok: false, why: 'no-project' },
+  'a plain folder BESIDE the one repository of a linked project takes its account': {
     ok: true,
     scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
   },
