@@ -52,7 +52,7 @@ export const CHECK_LINE = "Ferretry checks this project's pushes and GitHub writ
 export const NO_GITHUB_LINE = 'No GitHub repos here yet. The account you pick is used when one comes.';
 /** Said BEFORE the press: linking an account makes a key at GitHub, with or without a repo here; skipping makes none. */
 export const keyNoticeLine = (login: string): string =>
-  `Pressing Use this account makes a key for this project on @${login} at GitHub. Skipping makes none.`;
+  `This makes a key for this project at GitHub, on @${login}. Skipping makes none.`;
 export const NO_ACCOUNT_LINE = 'No GitHub account is connected yet. Connect one to pick it.';
 /** For a person with no GitHub account at all: GitHub itself makes it; Ferretry never does. */
 export const GITHUB_SIGNUP_URL = 'https://github.com/signup';

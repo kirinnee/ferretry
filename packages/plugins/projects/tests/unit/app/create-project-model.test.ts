@@ -94,3 +94,12 @@ describe('create-project model', () => {
     expect(nextLine('github', 'folder')).toContain('defaults');
   });
 });
+
+describe('the clone half says what its account is for', () => {
+  it('names the computer’s own git setup and the pick for pushes', async () => {
+    const { CLONE_NOTE } = await import('../../../app/features/create-project/clone-note.tsx');
+    expect(CLONE_NOTE).toBe(
+      "Uses this computer's own git setup. The GitHub account you pick next is for your ferrets' pushes.",
+    );
+  });
+});

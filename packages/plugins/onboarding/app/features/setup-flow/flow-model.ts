@@ -77,26 +77,20 @@ const NONE: ReadonlySet<string> = new Set();
 /**
  * OFFERS: device pages that are held out to a run that is going on anyway, never a reason to open one. A setup that was
  * finished before (every other page answered, or passing itself over) must not be pulled back for a page added later, so an
- * offer is walked only when the run has another page of its own to ask, drawn before it or still waiting after it
- * (`passesOffer`): a person who closed the browser right before the offer comes back to it, and a run that starts with
- * nothing else to ask ends. An offer that was answered or skipped once is never asked again.
+ * offer is walked only when the run drew a page before it, or this device already left project setup unfinished for this
+ * machine (the "project setup shown" mark of `project-resume.ts`, also written when the offer is truly drawn): a person who
+ * closed the browser on the offer comes back to it. A page that passes ITSELF over unanswered (the first ferret on a machine
+ * that has a project) leaves no mark, so a finished setup stays closed. An offer answered or skipped once is never asked again.
  */
 const OFFERS: ReadonlySet<string> = new Set(['projects.github']);
 export const isOffer = (key: string): boolean => OFFERS.has(key);
 
 /**
- * Whether the offer page at `key` is passed over now: nothing was drawn before it in this run (`drawn`) AND no other
- * non-offer page of the setup is still unanswered (so a finished setup stays closed, a half-done one asks it).
+ * Whether the offer page at `key` is passed over now: nothing was drawn before it in this run (`drawn`) and this device
+ * holds no unfinished project setup for this machine (`resumed`).
  */
-export const passesOffer = (
-  key: string,
-  drawn: ReadonlySet<string>,
-  pages: readonly FlowStep[],
-  answered: ReadonlySet<string>,
-): boolean =>
-  isOffer(key) &&
-  drawn.size === 0 &&
-  !pages.some(page => !isOffer(page.key) && page.key !== key && !answered.has(page.key));
+export const passesOffer = (key: string, drawn: ReadonlySet<string>, resumed: boolean): boolean =>
+  isOffer(key) && drawn.size === 0 && !resumed;
 
 /** Every page the run does not draw: the ones it gave up on and the ones marked not needed. */
 export const passedOver = (state: Pick<RunState, 'gone' | 'notNeeded' | 'aside'>): ReadonlySet<string> =>

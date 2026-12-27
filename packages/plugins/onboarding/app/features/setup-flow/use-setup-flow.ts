@@ -32,7 +32,7 @@ import { type RuntimesRead, useRuntimesRead, withRuntimesRead } from './runtimes
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import {
   flattenFlow,
@@ -48,7 +48,12 @@ import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
 import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
 import { nowSaved, readNotSaved } from './not-saved.ts';
-import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
+import {
+  forgetProjectDraft,
+  markProjectSetupShown,
+  PROJECT_SETUP_STEP,
+  unfinishedProjectSetup,
+} from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
 import { useAway } from './use-away.ts';
@@ -383,7 +388,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const shown = useCallback(
     (step: FlowStep): void => {
       drawn.current.add(step.key);
-      if (step.key === PROJECT_SETUP_STEP && target !== undefined)
+      if ((step.key === PROJECT_SETUP_STEP || isOffer(step.key)) && target !== undefined)
         markProjectSetupShown(env.current.storage(), target, env.current.now());
     },
     [target],
@@ -445,7 +450,12 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
-  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current, pages, answered);
+  // The device left project setup unfinished on this machine (read once per machine, before this run writes its own mark).
+  const resumedHere = useMemo(
+    () => target !== undefined && unfinishedProjectSetup(env.current.storage()) === target,
+    [target],
+  );
+  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current, resumedHere);
   const live = offerPassed ? markNotNeeded(run, pages, answered, run.at) : run;
   runNow.current = live;
   useEffect(() => {
