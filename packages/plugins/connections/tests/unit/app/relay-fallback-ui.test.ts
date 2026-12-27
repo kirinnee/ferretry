@@ -38,7 +38,7 @@ test('the selector offers the unchosen Default AND a strict "Relay only" as two 
   );
   expect(html).toContain('data-carrier-preference="default"');
   expect(html).toContain('Default (tunnel, then relay)');
-  expect(html).toContain('uses the direct connection it was paired over');
+  expect(html).toContain('If neither answers, the address this device paired over.');
   expect(html).toContain('data-carrier-preference-option="relay"');
   expect(html).toContain('Relay only');
   expect(html).toContain('even when it can’t be reached');
