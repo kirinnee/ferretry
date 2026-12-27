@@ -136,6 +136,7 @@ export const startWorld = async (options: {
     const site = serveSite(built.files);
     release.push(() => site.stop());
     const seedHome = async (home: string): Promise<void> => {
+      if (process.env.FLOR_LOOPS === "on") { await mkdir(join(home, "config"), { recursive: true }); await writeFile(join(home, "config", "plugins.yaml"), "work: on\nloops: on\n"); }
       if (relay !== undefined) {
         await mkdir(join(home, 'config'), { recursive: true });
         await writeFile(
