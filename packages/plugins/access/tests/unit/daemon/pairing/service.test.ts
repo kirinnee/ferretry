@@ -797,6 +797,38 @@ describe('PairingService redemption', () => {
     should(await service.devices()).have.length(PAIRING_MAX_DEVICES);
   });
 
+  it('P131 should say, before a code is made, that the list is full (naming the device unused longest) or that the hour is spent, and not otherwise', async () => {
+    const { clock, service } = fixture();
+    should(service.mintBlock()).equal(undefined);
+    // Ten on the relay spend the relay hour only: a device can still come in over the bound address.
+    for (let index = 0; index < PAIRING_GRANTS_PER_HOUR; index += 1) {
+      const code = service.mint().code;
+      await redeemRelayed(service, { code, deviceName: `relay ${String(index)}` });
+    }
+    should(service.mintBlock()).equal(undefined);
+    for (let index = 0; index < PAIRING_GRANTS_PER_HOUR; index += 1) {
+      const code = service.mint().code;
+      await redeemDirect(service, { code, deviceName: `direct ${String(index)}` }, `peer-${String(index)}`);
+    }
+    const spent = service.mintBlock();
+    should(spent?.kind).equal('hour');
+    should(spent && 'retryInMs' in spent ? spent.retryInMs : -1).equal(60 * 60 * 1_000);
+    clock.nowMs += 30 * 60 * 1_000;
+    should(service.mintBlock()).containEql({ kind: 'hour', retryInMs: 30 * 60 * 1_000 });
+    clock.nowMs += 31 * 60 * 1_000;
+    should(service.mintBlock()).equal(undefined);
+    // A full list says so, and names the device nobody used for longest.
+    for (let index = 20; index < PAIRING_MAX_DEVICES; index += 1) {
+      if (index % PAIRING_GRANTS_PER_HOUR === 0) clock.nowMs += 60 * 60 * 1_000;
+      const code = service.mint().code;
+      await redeemDirect(service, { code, deviceName: `more ${String(index)}` }, `q${String(index)}`);
+    }
+    const full = service.mintBlock();
+    should(full?.kind).equal('devices');
+    should(full && full.kind === 'devices' ? full.most : 0).equal(PAIRING_MAX_DEVICES);
+    should(full && full.kind === 'devices' ? typeof full.unusedLongest : '').equal('string');
+  });
+
   it('P94 should keep endpoint rate limiting independent from the active code attempt budget', async () => {
     const clock = new FakeClock();
     const limiter = new PairingRateLimiter(clock, 1, 60_000);
