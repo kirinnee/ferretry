@@ -210,6 +210,7 @@ describe('a send outlives its page: the end of the send x where the page is', ()
       it(`${end}, page ${where}`, async () => {
         const key = keptKey('studio', ADDRESS);
         posts = 0;
+        dropKept(key);
         const answer = deferred();
         let view = await mount(
           dockWith(
