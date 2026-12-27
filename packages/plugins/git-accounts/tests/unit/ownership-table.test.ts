@@ -106,7 +106,7 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
           expect(said).toEqual([id]);
           // Git stays the person's own, but for a push to a linked repository.
           expect(parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))).toEqual([
-            { GIT_CONFIG_PARAMETERS: String.raw`'include.path'='/run/it'\''s/closed'` },
+            { GIT_CONFIG_PARAMETERS: String.raw`'protocol.ssh.allow'='never' 'protocol.https.allow'='never' 'protocol.http.allow'='never' 'include.path'='/run/it'\''s/closed'` },
           ]);
           expect(wordsOf(parts)).toContain('any other repository linked to a Ferretry project, is closed here');
           // Too many to close one by one, or not written: no identity, and the truth about what that stops.

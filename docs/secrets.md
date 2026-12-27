@@ -3700,10 +3700,15 @@ folder it starts in decides:
 **How a push is closed** (`daemon/lib/closed-pushes.ts`): the ferret's Git reads one more settings file, which sends a push to any repository
 linked on this computer to a path that cannot exist, `/dev/null/start-this-ferret-in-the-own-folder-of/OWNER/NAME`. It fails at once, before a
 program or the network is asked. The person's own Git settings stay and count as before. The file is written at a start and when a project changes, so a
-repository linked later is closed too. More than about 200 linked repositories: no identity instead, as for a list cut short.
+repository linked later is closed too. More than about 200 linked repositories: no identity instead, as for a list cut short, and a ferret that runs already keeps the list it had.
+**The file gone or broken while a ferret runs:** nothing opens. The start itself forbids Git ssh and https, and only the file allows them again
+(as the person has them), so without it every push and fetch ends with `transport 'ssh' not allowed`; a broken file ends every Git command with
+`bad config line`. The ferret is told what that means. The next start, or the next change of a project, writes the file again.
 It stops a **mistake**, not a program that means to get round it. Not caught: a remote with a `pushurl` of its own, an address with a
-name or token in it, other capital letters or an extra slash, rare spellings without `.git` (`github.com:`, `http://`, port 443), an
-`insteadOf` in the repository's own settings, and a repository of a linked project on another host than GitHub.
+name or token in it (such text is never written down), other capital letters or an extra slash, rare spellings without `.git` (`github.com:`, `http://`, port 443), an
+`insteadOf` in the repository's own settings or in an `includeIf` of the person's, and a repository of a linked project on another host than GitHub. Closed too much: a repository called `app.git…` beside a linked `app` (names with `.github`, `.gitlab`
+and `.gitops` are not), and, when the person's own settings put a token into the address, every name that begins with a linked one.
+Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a linked project: it says so and does nothing.
 
 - A ferret that runs already keeps what it was given. Restart it to get the account.
 

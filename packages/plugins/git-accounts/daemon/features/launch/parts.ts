@@ -4,6 +4,7 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { GUARDED_TRANSPORTS } from '../../lib/closed-pushes.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
@@ -163,13 +164,15 @@ function closed(why: WhyNoAccount, repositories: string, settings: string): read
     {
       kind: 'instruction',
       id: `git-accounts-folder-${why}`,
-      text: `${IN_NONE(why, repositories)} \`git push\` to one of them, or to any other repository linked to a Ferretry project, is closed here, and going into it does not change that. To push, ${OWN_FOLDER} \`git pull\`, \`git fetch\` and \`git clone\` work, and so does a push to a repository no project links.${GH_THERE[why]}`,
+      text: `${IN_NONE(why, repositories)} \`git push\` to one of them, or to any other repository linked to a Ferretry project, is closed here, and going into it does not change that. To push, ${OWN_FOLDER} \`git pull\`, \`git fetch\` and \`git clone\` work, and so does a push to a repository no project links. If Git says that a transport is not allowed, Ferretry's settings for it are gone: tell the person to restart this ferret.${GH_THERE[why]}`,
     },
     // Git applies these parameters after everything else, and a start appends them to the person's own: nothing of theirs is replaced.
     {
       kind: 'pane-env',
       plugin: GIT_ACCOUNTS_PLUGIN,
-      env: { GIT_CONFIG_PARAMETERS: `'include.path'='${settings.replaceAll("'", "'\\''")}'` },
+      env: {
+        GIT_CONFIG_PARAMETERS: `${GUARDED_TRANSPORTS.map(name => `'protocol.${name}.allow'='never' `).join('')}'include.path'='${settings.replaceAll("'", "'\\''")}'`,
+      },
     },
   ];
 }
