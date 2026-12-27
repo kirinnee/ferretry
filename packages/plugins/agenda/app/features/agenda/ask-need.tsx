@@ -68,6 +68,8 @@ export interface AskNeedProps {
   readonly asksNothing?: boolean;
   /** A program asks: what follows the answer stands INSIDE this card, before any form and button (the page puts it in the children after the facts), not under the card. */
   readonly afterInside?: boolean;
+  /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
+  readonly becausePrefix?: boolean;
 }
 
 /** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */
@@ -95,6 +97,10 @@ export const AfterLine = ({ words }: { readonly words: string }) => {
     </section>
   );
 };
+
+/** The reason of a pick as it is read: "Because ..." before a FERRET's own reason (not twice if it begins so), a program's sentence exactly as written. */
+export const reasonWords = (why: string, ferretsOwn: boolean): string =>
+  !ferretsOwn || /^because\b/iu.test(why.trim()) ? why : `Because ${because(why)}.`;
 
 /** The small print of an answer, unless it only says the label again. */
 const detailOfChoice = (choice: AskChoice): string | undefined =>
@@ -141,6 +147,7 @@ export function AskNeed({
   titled = true,
   asksNothing = false,
   afterInside = false,
+  becausePrefix = true,
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const confirmField = useId();
@@ -174,7 +181,7 @@ export function AskNeed({
           {detailOf(choice) === undefined ? null : <span className="fy-ask-choice__detail">{detailOf(choice)}</span>}
           {choice === picked ? (
             <span className="fy-ask-choice__why" data-ask-recommend="">
-              Because {because(why as string)}.
+              {reasonWords(why as string, becausePrefix)}
             </span>
           ) : null}
         </li>
@@ -242,7 +249,7 @@ export function AskNeed({
                       )}
                       {listed && choice === picked ? (
                         <span className="fy-ask-choice__why" data-ask-recommend="">
-                          Because {because(why as string)}.
+                          {reasonWords(why as string, becausePrefix)}
                         </span>
                       ) : null}
                     </span>

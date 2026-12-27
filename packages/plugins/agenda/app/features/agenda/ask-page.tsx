@@ -1575,6 +1575,7 @@ export function AskPage({
                 after={itemAnswers ? undefined : after}
                 asksNothing={shown.type === 'notice'}
                 afterInside={program}
+                becausePrefix={!program}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 asWords={inDock}

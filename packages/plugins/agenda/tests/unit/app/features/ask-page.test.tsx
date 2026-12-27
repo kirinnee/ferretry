@@ -867,7 +867,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     const root = await open(setup(), 'A9');
 
     expect(labels(root)).toEqual([
-      'ApproveMy pickThe spec is right: start the work.Because approve starts the work when you say yes.',
+      'ApproveMy pickThe spec is right: start the work.Approve starts the work when you say yes.',
       'ChangeIt needs changes.',
       'Not now',
     ]);
