@@ -134,6 +134,8 @@ describe('what the browser lets a page open', () => {
       blocked: false,
     });
     expect(directNote([own, 'https://desk.example.test'], hosted)).toBeUndefined();
+    // An address nobody can read is not called a local one.
+    expect(directNote(['not an address'], { secure: false, hostname: 'desk.example.test' })).toBeUndefined();
     for (const hostname of ['127.0.0.1', 'localhost'])
       expect(directNote([own], { secure: false, hostname })).toBeUndefined();
   });
