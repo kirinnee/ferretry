@@ -19,7 +19,7 @@ import {
 import { join } from 'node:path';
 import type { FolderPins } from './pins.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
-import { belowHome } from '../folders/fence.ts';
+import { belowHome, visibilityOf } from '../folders/fence.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { ProjectFolderRefused } from './build.ts';
 import { type CachedStatus, IndexCacheBusy, type ProjectIndexCache } from './cache.ts';
@@ -212,6 +212,9 @@ export const fileContentRoute =
       );
     await admit(call, cache, project, place).catch(refusal);
     await mayShow(await pins(), project.path, path).catch(refusal);
+    // What the list never shows to anyone (a key, a sign-in file, a private folder's name wherever it sits) is not opened either.
+    if (visibilityOf(path) === 'secret')
+      throw new ApiError(403, 'this file is private and is not shown', 'project_file_private');
     return jsonResponse(await read(project.path, path, isFerretCall(call)));
   };
 

@@ -26,6 +26,8 @@ async function setup() {
     'src/a.txt': 'hello',
     '.ssh/config': 'Host x',
     '.aws/credentials': '[default]',
+    '.env': 'TOKEN=abc',
+    'src/.env.local': 'TOKEN=abc',
     '.gnupg/pubring.kbx': 'k',
     'keys/id_rsa': 'PRIVATE',
     'deep/x/auth.json': '{}',
@@ -77,6 +79,8 @@ describe('GET /v1/projects/:id/files/content over a real disk', () => {
     for (const path of [
       '.ssh/config',
       '.aws/credentials',
+      '.env',
+      'src/.env.local',
       '.gnupg/pubring.kbx',
       'keys/id_rsa',
       'deep/x/note.txt',
@@ -86,7 +90,9 @@ describe('GET /v1/projects/:id/files/content over a real disk', () => {
     }
     expect(results).toEqual({
       '.ssh/config': { status: 403, code: 'project_folder_private' },
-      '.aws/credentials': { status: 403, code: 'project_folder_private' },
+      '.aws/credentials': { status: 403, code: 'project_file_private' },
+      '.env': { status: 403, code: 'project_file_private' },
+      'src/.env.local': { status: 403, code: 'project_file_private' },
       '.gnupg/pubring.kbx': { status: 403, code: 'project_folder_private' },
       'keys/id_rsa': { status: 403, code: 'project_folder_private' },
       'deep/x/note.txt': { status: 403, code: 'project_folder_private' },
