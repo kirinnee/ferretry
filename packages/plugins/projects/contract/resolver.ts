@@ -34,7 +34,7 @@ import type { ProjectInfo } from './wire.ts';
  * | 8  | nobody names C (or there is no C): a project holds the folder by path (its named worktree folder, else the deepest folder or attached repository) | it (`path`) | none |
  * | 9  | nothing holds it                                                             | none (`none`)                   | none                                     |
  *
- * Not reached, declared: a repository the scan itself never listed (it stops at 50 repositories, at its folder limit and at its time);
+ * Not reached, declared: a repository the scan itself never listed (it stops at 500 repositories, at its folder limit and at its time);
  * the home folder itself and above, and any folder outside every linked project with no linked repository below it.
  * They are line 8 or 9 and get none, so a ferret there pushes as the owner, also to a linked repository it walks to.
  *

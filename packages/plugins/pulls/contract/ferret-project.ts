@@ -13,11 +13,11 @@ import {
   MAX_FAILING_NAMED,
 } from './ferret-repo-status.ts';
 import { CI_NOT_READ, NO_COMMITS_WORD, repoFacts } from './repo-facts.ts';
-import type { WatchedRepo, WatchProjectView } from './watch.ts';
+import { MAX_WATCHED_REPOS, type WatchedRepo, type WatchProjectView } from './watch.ts';
 import { RepoRefSchema } from './wire.ts';
 
-/** Scan rows and attached repositories, 50 of each. */
-const MAX_REPOS = 100;
+/** Scan rows and attached repositories: every one a project's watch can hold. */
+const MAX_REPOS = MAX_WATCHED_REPOS;
 
 export const FerretProjectSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
