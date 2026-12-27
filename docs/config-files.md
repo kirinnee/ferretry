@@ -61,6 +61,18 @@ edit only those keys and keep comments and hidden values), an edit or `rm` asks 
 says how to confirm it. Declared GAPs: `show` does not list which profiles use the item, and `rm
 --remove-from-profiles` is refused (take it out of the profiles first).
 
+## A new home's plugins.yaml
+
+**A home a start MAKES (a missing or empty folder, or the scaffolding of a first start that was killed) is given `config/plugins.yaml`
+with `work: on`** — Agenda, Board and Topics run from the first start, Loops stays off (owner, 26 Dec 2026: "All three on"). It is
+the very next write after `home.json`, and only when no such file is there: a home that EXISTS (its `home.json` is there) is never
+given it and never changed, so a home from before with no file, no `work` line or `work: off` keeps the three off, and the default in
+the code stays "off". The daemon says "this text is mine" to the config service before the first load, so exactly that text is in
+effect with its ordinary accepted record and nothing waits for a yes; the same text edited by anybody before that load has another
+digest and is held like any unconfirmed edit. A start killed between the two writes leaves a home with the three off (turn them on in
+Settings, General, Plugins); one killed after the file and before its first load asks for the yes once. A failed write is one line in
+the log and the start goes on. The version before this one reads the file, whose only key (`work`) it knows.
+
 ## Daemon archive setting
 
 The automatic session archive pass is **off by default**. Its existing switch is the daemon environment variable

@@ -21,7 +21,7 @@ when it does not.
 ## The board is opt-in
 
 The owner's decision (2026-11-01): "board is overkill — most ferrets should not use tasks or boards — ask before
-doing that". So each project's board has a switch, **off unless the owner turns it on**, and a ferret makes a task
+doing that". So each project's board has a switch, **off in a home from before until the owner turns it on, and on in a home made new** (its first start writes `work: on`; owner, 26 Dec 2026: "All three on"), and a ferret makes a task
 only when
 
 1. the project's board is on (`fy board status`),

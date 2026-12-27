@@ -22,7 +22,7 @@ import type {
 } from '../contract/ports.ts';
 import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
-import { decideHome } from '../contract/home.ts';
+import { decideHome, HOME_PLUGINS_FILE, HOME_PLUGINS_TEXT } from '../contract/home.ts';
 import type {
   AgentControlReader,
   InputHolds,
@@ -229,6 +229,8 @@ export interface HostConfig {
   /** What every declared file stands at (`GET /v1/config/status`, `config_read`). Absent: none can be listed. */
   status?(): ConfigStatus;
   reload(): Promise<void>;
+  /** The daemon's own text of a file, said before the first load: exactly that text is accepted (see the config service). Absent: none is. */
+  acknowledge?(path: string, text: string): void;
   /** Writes the editors' JSON Schema for every declared file under `config/.schema/`. Absent: none is written. */
   publishSchemas?(): Promise<void>;
   startWatching?(): () => void;
@@ -674,6 +676,11 @@ async function bootLocked(
     await configEtagKey(identity),
     startsOff,
   );
+  // A start that just made this home wrote its `config/plugins.yaml` itself (Agenda, Board and Topics on): that exact text is the
+  // daemon's own, so it is in effect and nothing waits for a yes on the first screen. Any other text, or the same text edited
+  // by anybody before this load, has another digest and is held as every unconfirmed edit is.
+  if (opened.pluginsFileWritten === true)
+    config.acknowledge?.(HOME_PLUGINS_FILE.replace(/^config\//u, ''), HOME_PLUGINS_TEXT);
   await config.reload();
   // The modeline of every file points an editor at its schema, so the schemas are there once a daemon serves.
   await config.publishSchemas?.().catch((cause: unknown) =>

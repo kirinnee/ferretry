@@ -28,7 +28,7 @@ export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
  */
 export const HOME_PLUGINS_FILE = 'config/plugins.yaml';
 export const HOME_PLUGINS_TEXT =
-  '# Agenda, Board and Topics are on. Turn them off here (work: off) or in Settings, General, Plugins.\nwork: on\n';
+  '# work: on runs Agenda, Board and Topics; work: off turns all three off. Also in Settings, General, Plugins.\nwork: on\n';
 
 /** The largest the lock file may be and still be ours: it holds no state, so a bigger one is somebody's file. */
 export const HOME_LOCK_MAX_BYTES = 65_536;

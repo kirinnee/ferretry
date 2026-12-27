@@ -308,6 +308,12 @@ export interface ConfigFiles {
   confirm(id: string): Promise<boolean>;
   /** Drops ONE held edit: the file goes back to the version in effect. Only ever tightens. */
   discard(id: string): Promise<boolean>;
+  /**
+   * The daemon says "this text of this file is mine" before its first load: when the disk then holds EXACTLY that text, it is
+   * accepted as if the person had confirmed it (the ordinary record is written, with its plugin). A text that differs by a
+   * byte is held as any unconfirmed edit. Used once, by a start that made a new home and wrote its `config/plugins.yaml`.
+   */
+  acknowledge(path: string, text: string): void;
   /** Scan, evaluate, remember. Boot calls it once before any plugin reads; the watcher calls it on a change. */
   reload(): Promise<void>;
   /**
@@ -1903,6 +1909,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     held: () => heldOf(settled),
     confirm,
     discard,
+    acknowledge,
     reload: async () => await serial(async () => await load(true)),
     onStateChange: listener => {
       const entry = (plugin: string, move: ConfigFileMove): void => listener(plugin, move);

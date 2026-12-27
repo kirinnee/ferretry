@@ -249,6 +249,8 @@ describe('a NEW home is given work: on right after home.json, an existing one is
       const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
       expect(outcome.kind === 'ready' && outcome.created).toBe(true);
       expect(outcome.kind === 'ready' && outcome.pluginsFileFailed).toBeUndefined();
+      // The start is told it wrote the file, so the config service can take exactly that text as the daemon's own.
+      expect(outcome.kind === 'ready' && outcome.pluginsFileWritten).toBe(true);
       expect(await read(home)).toBe(HOME_PLUGINS_TEXT);
       expect((await decide(home)).kind).toBe('start');
     }
@@ -268,6 +270,7 @@ describe('a NEW home is given work: on right after home.json, an existing one is
     expect((await decide(home)).kind).toBe('start');
     const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
     expect(outcome.kind === 'ready' && outcome.created).toBe(false);
+    expect(outcome.kind === 'ready' && outcome.pluginsFileWritten).toBeUndefined();
     expect(await read(home)).toBeUndefined();
   });
 

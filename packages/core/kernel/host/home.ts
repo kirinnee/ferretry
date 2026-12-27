@@ -34,6 +34,8 @@ export type HomeOutcome =
       readonly kind: 'ready';
       readonly created: boolean;
       readonly logs?: 'made' | 'tightened';
+      /** This start wrote `config/plugins.yaml` (a new home): the exact text is the daemon's own. */
+      readonly pluginsFileWritten?: true;
       /** A new home whose `config/plugins.yaml` could not be written: the start goes on with the three off, and says why. */
       readonly pluginsFileFailed?: string;
     }
@@ -111,7 +113,7 @@ export async function openHome(fs: HostFs, home: string, createdBy: string, now:
   }
   // A NEW home starts with Agenda, Board and Topics on. AFTER home.json, the very next write: a start killed between the two
   // leaves a home with the three off, like every home from before, never one that a reader of a half-made home must understand.
-  const pluginsFileFailed = created ? await givePluginsFile(fs, home) : undefined;
+  const given = created ? await givePluginsFile(fs, home) : undefined;
   await fs.chmod(home, 0o700);
   await fenceFolders(fs, home);
   const logs = await ensureLogs(fs, home);
@@ -120,7 +122,8 @@ export async function openHome(fs: HostFs, home: string, createdBy: string, now:
     kind: 'ready',
     created,
     ...(logs === 'present' ? {} : { logs }),
-    ...(pluginsFileFailed === undefined ? {} : { pluginsFileFailed }),
+    ...(given === 'written' ? { pluginsFileWritten: true as const } : {}),
+    ...(given === undefined || given === 'written' || given === 'there' ? {} : { pluginsFileFailed: given.failed }),
   };
 }
 
@@ -128,13 +131,13 @@ export async function openHome(fs: HostFs, home: string, createdBy: string, now:
  * `config/plugins.yaml` with `work: on` for a home this start just made, unless a file of that name is already there (never
  * written over). A failure (a full disk) is returned as its reason, not thrown: the start goes on with the three off.
  */
-async function givePluginsFile(fs: HostFs, home: string): Promise<string | undefined> {
+async function givePluginsFile(fs: HostFs, home: string): Promise<'written' | 'there' | { readonly failed: string }> {
   try {
-    if ((await fs.lstat(`${home}/${HOME_PLUGINS_FILE}`)) !== undefined) return undefined;
+    if ((await fs.lstat(`${home}/${HOME_PLUGINS_FILE}`)) !== undefined) return 'there';
     await fs.writeAtomic(`${home}/${HOME_PLUGINS_FILE}`, HOME_PLUGINS_TEXT, 0o600);
-    return undefined;
+    return 'written';
   } catch (error) {
-    return error instanceof Error ? error.message : 'unknown error';
+    return { failed: error instanceof Error ? error.message : 'unknown error' };
   }
 }
 
