@@ -1,6 +1,6 @@
 /**
  * THE FOUR SEGMENTS of an item and of a topic, in ONE place: what each is called, its sign, and its colour role. An item draws them in the
- * same order everywhere (What you wanted, Based on, Around it, Where we are); a topic page draws the same four. A segment is told by its
+ * same order everywhere (What you wanted, Based on, Context, Where we are); a topic page draws the same four. A segment is told by its
  * NAME and its SIGN, never by colour alone: the colour (`--seg-<role>`, a role token a theme may change) is a thin edge, a faint ground and the
  * ink of the name (`ask-page.css`, measured at 4.5 : 1 in both modes).
  *
@@ -35,7 +35,7 @@ export const SEGMENTS: readonly SegmentSpec[] = [
     Sign: Target,
   },
   { id: 'based', name: 'Based on', token: '--seg-based', parts: ['basis'], Sign: Link2 },
-  { id: 'around', name: 'Around it', token: '--seg-around', parts: ['around', 'background'], Sign: CircleDot },
+  { id: 'around', name: 'Context', token: '--seg-around', parts: ['around', 'background'], Sign: CircleDot },
   { id: 'where', name: 'Where we are', token: '--seg-where', parts: ['where'], Sign: MapPin },
 ];
 

@@ -183,7 +183,7 @@ export function AgendaRoundRest({
         <AskSection
           allows={allows}
           docKey={`agenda:${id}:around`}
-          label="Around it"
+          label="Context"
           part="around"
           shut={isLong(words.around)}
           text={words.around}
@@ -194,7 +194,7 @@ export function AgendaRoundRest({
           <AskSection
             allows={allows}
             docKey={`agenda:${id}:context`}
-            label={says === undefined ? 'Around it' : `What ${displayCallsign(says.name)} says`}
+            label={says === undefined ? 'Context' : `What ${displayCallsign(says.name)} says`}
             ownName={says !== undefined}
             part="background"
             shut={says === undefined && isLong(words.background)}

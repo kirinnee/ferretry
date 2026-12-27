@@ -731,7 +731,7 @@
 @container (min-width: 640px) {
   .fy-ask-part__box {
     display: grid;
-    grid-template-columns: 142px minmax(0, 1fr);
+    grid-template-columns: 156px minmax(0, 1fr);
     padding-block: 7px;
   }
   .fy-ask-part__box::after {
@@ -741,9 +741,14 @@
     float: none;
     margin: 0;
   }
-  .fy-ask-part__box .fy-ask-part__label,
+  /* A wide page reads the words at 15 px and the name at 14, on a 23 px line. */
+  .fy-ask-part__box .fy-ask-part__label {
+    font-size: 14px;
+    line-height: 23px;
+  }
   .fy-ask-part__box .fy-ask-part__text {
-    line-height: 22px;
+    font-size: 15px;
+    line-height: 23px;
   }
   .fy-ask-part__box > :not(.fy-ask-part__head) {
     grid-column: 2;

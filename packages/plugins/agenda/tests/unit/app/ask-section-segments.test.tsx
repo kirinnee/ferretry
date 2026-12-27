@@ -20,8 +20,8 @@ const LONG = `${'A long background that goes on and on. '.repeat(40)}`;
 const NAMES: readonly (readonly [string, string, string])[] = [
   ['about', 'What you wanted', 'wanted'],
   ['basis', 'Based on', 'based'],
-  ['around', 'Around it', 'around'],
-  ['background', 'Around it', 'around'],
+  ['around', 'Context', 'around'],
+  ['background', 'Context', 'around'],
   ['where', 'Where we are', 'where'],
 ];
 

@@ -32,7 +32,7 @@ const mapOf = (mode: ThemeMode, id: string = palette): Map<string, string> =>
 
 describe('the four segments', () => {
   it('are four, each with its own name, role token and sign', () => {
-    expect(SEGMENTS.map(each => each.name)).toEqual(['What you wanted', 'Based on', 'Around it', 'Where we are']);
+    expect(SEGMENTS.map(each => each.name)).toEqual(['What you wanted', 'Based on', 'Context', 'Where we are']);
     expect(new Set(SEGMENTS.map(each => each.token)).size).toBe(4);
     for (const each of SEGMENTS) expect(basePalette).toContain(`${each.token}:`);
   });
@@ -42,9 +42,9 @@ describe('the four segments', () => {
     expect(mapOf('dark').get('seg-based')).toBe('#d58ac0');
   });
 
-  it('draws the name into the first line of a narrow segment, in a 142 px column of its own on a wide one, 8 px apart', () => {
+  it('draws the name into the first line of a narrow segment, in a 156 px column of its own on a wide one, 8 px apart', () => {
     expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*float: inline-start/u);
-    expect(css).toMatch(/@container \(min-width: 640px\) \{[^@]*grid-template-columns: 142px minmax\(0, 1fr\)/u);
+    expect(css).toMatch(/@container \(min-width: 640px\) \{[^@]*grid-template-columns: 156px minmax\(0, 1fr\)/u);
     expect(css).toMatch(/\.fy-ask-part\[data-seg\] \{[^}]*container-type: inline-size/u);
     // Words that begin with a list, a table or a heading start under the name.
     expect(css).toMatch(/:has\(:is\(ul, ol, table, pre, h1[^)]*\):first-child\) \{\s*clear: inline-start/u);
