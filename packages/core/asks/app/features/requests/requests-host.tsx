@@ -135,21 +135,25 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       dismissed: now.dismissed,
       pinnedAsk: pinned,
     });
-    // The open window's card left the list and nobody chose another (no tap, no Next): it stays, and nothing else opens by itself.
+    // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
+    // its way. Nothing else opens by itself from now on, and when another card would take its place and nobody chose that (no
+    // tap, no Next), the window keeps this one, as last read, until its answer comes or the owner closes it.
+    const kept = now.kept;
     if (
-      key !== undefined &&
-      key !== now.currentKey &&
       now.currentKey !== undefined &&
       now.currentKey === now.shownKey &&
       pinned === undefined &&
       !now.ownerStep &&
       now.settledKey !== now.currentKey &&
-      now.kept?.key === now.currentKey &&
-      !list.some(card => card.key === now.currentKey)
+      kept?.key === now.currentKey &&
+      !list.some(card => card.key === now.currentKey) &&
+      (kept.ask === undefined || !now.onScreen.has(kept.ask))
     ) {
-      now.leftKey = now.currentKey;
       setAfterSend(true);
-      return;
+      if (key !== undefined && key !== now.currentKey) {
+        now.leftKey = now.currentKey;
+        return;
+      }
     }
     if (read && pinned !== undefined && list.some(card => card.key === key && card.ask === pinned))
       now.pinnedAsk = undefined;
