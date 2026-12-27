@@ -7,7 +7,7 @@
  */
 import { defineConfig, defineEvent, defineState, neverLoosens, type ConfigFileDef } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { PullSummarySchema, RepoRefSchema } from './wire.ts';
+import { CI_STATES, PullSummarySchema, RepoRefSchema } from './wire.ts';
 
 // ─── what can notify ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -136,6 +136,61 @@ export const WatchedPullSchema = PullSummarySchema.extend({
 });
 export type WatchedPull = z.infer<typeof WatchedPullSchema>;
 
+const WatchUrl = z.url().max(500);
+
+/** One workflow run of ANY branch, out of the read the watch already makes. Text strangers wrote is cleaned and cut before it is kept. */
+export const WatchedRunSchema = z.strictObject({
+  id: z.number().int().positive(),
+  /** The workflow's name. */
+  name: z.string().max(100),
+  /** The run's title (a commit line or a PR title), cleaned and cut. */
+  title: z.string().max(200),
+  branch: z.string().max(255),
+  event: z.string().max(40),
+  /** Our one CI word for the run. */
+  ci: z.enum(CI_STATES),
+  startedAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  by: z.string().max(100).optional(),
+  url: WatchUrl.optional(),
+});
+export type WatchedRun = z.infer<typeof WatchedRunSchema>;
+
+/** One commit of the default branch. */
+export const WatchedCommitSchema = z.strictObject({
+  sha: z.string().regex(/^[0-9a-f]{7,64}$/u),
+  /** The first line of the message, cleaned and cut. */
+  line: z.string().max(200),
+  by: z.string().max(100).optional(),
+  at: z.iso.datetime(),
+  url: WatchUrl.optional(),
+});
+export type WatchedCommit = z.infer<typeof WatchedCommitSchema>;
+
+/** The repository's default branch: its newest commits and the CI word of the newest one. */
+export const WatchedMainSchema = z.strictObject({
+  branch: z.string().max(255),
+  /** Newest first; empty for a repository with no commit. */
+  commits: z.array(WatchedCommitSchema).max(5),
+  /** CI of the newest commit; absent when that was not read (never `passing` by default). */
+  ci: z.enum(CI_STATES).optional(),
+  /** The last GOOD look at this part. */
+  lookedAt: z.iso.datetime(),
+  /** Why the latest look did not answer; the commits above are then the last good ones. A code of ours. */
+  problem: z.string().max(60).optional(),
+});
+export type WatchedMain = z.infer<typeof WatchedMainSchema>;
+
+export const WatchedReleaseSchema = z.strictObject({
+  /** Absent with `lookedAt` present = looked, and the repository has no release. (The whole part absent = never read.) */
+  tag: z.string().max(255).optional(),
+  at: z.iso.datetime().optional(),
+  url: WatchUrl.optional(),
+  lookedAt: z.iso.datetime(),
+  problem: z.string().max(60).optional(),
+});
+export type WatchedRelease = z.infer<typeof WatchedReleaseSchema>;
+
 export const WatchedRepoSchema = z.strictObject({
   repo: RepoRefSchema,
   /** A `github-…` id: the account whose eyes these are. */
@@ -147,6 +202,13 @@ export const WatchedRepoSchema = z.strictObject({
   problem: z.string().max(60).optional(),
   /** Workflow runs queued or running in this repository right now, with or without an open PR (a branch push starts CI first). */
   activeRuns: z.number().int().nonnegative().max(1000).optional(),
+  /** The newest runs of any branch (up to 30), from the same read as `activeRuns`. Absent in a watch stored before this part. */
+  runs: z.array(WatchedRunSchema).max(30).optional(),
+  /** When `runs` was last read well, and why the latest read did not answer (a code of ours; `runs` then stays as it was). */
+  runsAt: z.iso.datetime().optional(),
+  runsProblem: z.string().max(60).optional(),
+  main: WatchedMainSchema.optional(),
+  release: WatchedReleaseSchema.optional(),
 });
 export type WatchedRepo = z.infer<typeof WatchedRepoSchema>;
 
