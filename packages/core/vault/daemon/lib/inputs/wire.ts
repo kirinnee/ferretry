@@ -191,6 +191,8 @@ export const ownerTapped = (by: LoginObserverBy): boolean => by === 'device';
 export const InputAgentViewSchema = z.strictObject({
   id: AgendaIdSchema,
   state: InputRequestStateSchema,
+  /** What the request is on, for the words the ferret reads: a page or a sign-in says "the page", a terminal "the terminal". */
+  kind: z.enum(['page', 'sign-in']).optional(),
   observed: z
     .strictObject({
       consumer: boundedLine(256).optional(),

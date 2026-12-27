@@ -271,3 +271,15 @@ describe('SignInRuns: saving corners', () => {
     should(await run.yours('The page needs a press.')).equal('closed');
   });
 });
+
+describe('SignInRuns: what the ferret reads names the request as a sign-in', () => {
+  it('should tell the ferret the kind of a run, and of a request on a page', async () => {
+    const t = build();
+    await open(t);
+    const [request] = await t.service.list(HOST, FERRET);
+    const view = await t.service.agentView(FERRET, request?.agendaItemId as never, 0);
+
+    should(view.kind).equal('sign-in');
+    should(view.state).equal('pending');
+  });
+});

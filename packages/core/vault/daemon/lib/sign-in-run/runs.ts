@@ -111,7 +111,7 @@ export class SignInRuns {
   view(held: Held): InputAgentView | undefined {
     if (held.request.target.kind !== 'sign-in') return undefined;
     const request = held.agentSees ?? held.request;
-    const base = { id: request.agendaItemId, state: request.state } as const;
+    const base = { id: request.agendaItemId, state: request.state, kind: 'sign-in' } as const;
     if (request.state === 'pending') {
       // The tab was given back to the ferret for a look or a press: it reads that, not "the owner is signing in".
       const yours = this.#active.get(request.id)?.yours;

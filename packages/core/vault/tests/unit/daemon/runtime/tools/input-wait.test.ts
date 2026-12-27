@@ -10,6 +10,7 @@ import {
 } from '../../../../../contract/index.ts';
 import { InputRequestError } from '../../../../../daemon/lib/inputs/errors.ts';
 import type { InputRequestService } from '../../../../../daemon/lib/inputs/service.ts';
+import { RUN_SENTENCES } from '../../../../../daemon/lib/sign-in-run/run.ts';
 import type { InputAgentView } from '../../../../../daemon/lib/inputs/wire.ts';
 import { inputTools } from '../../../../../daemon/lib/runtime/tools/input-wait.ts';
 
@@ -293,5 +294,58 @@ describe('the secret_request tool', () => {
     const answer = await waitFor({ state: 'pending', results: [{ id: 'a', status: 'saved' }] });
 
     should(answer.text).containEql('some rows are saved, the rest are not');
+  });
+});
+
+describe('the input_wait tool: the words of a sign-in and of a page', () => {
+  const signIn = (state: InputAgentView['state'], note?: string) =>
+    waitFor({ kind: 'sign-in', state, ...(note === undefined ? {} : { note }) });
+
+  it('should say a sign-in that worked is done, and the tab is the ferret’s again', async () => {
+    should((await signIn('delivered', 'saved a note nobody reads')).text).equal(
+      '^A7: the sign-in is done and the tab is yours again. Read the page.',
+    );
+  });
+
+  it('should say every other end of a sign-in in the run’s own sentence', async () => {
+    should((await signIn('cancelled', RUN_SENTENCES.stoppedByOwner)).text).equal('^A7: You stopped the sign-in.');
+    should((await signIn('cancelled', RUN_SENTENCES.notWorked)).text).equal(
+      '^A7: Ferretry could not see whether the sign-in worked. Read the page.',
+    );
+    should((await signIn('refused', RUN_SENTENCES.refusedThrice)).text).equal(
+      '^A7: The site did not take the sign-in three times, so Ferretry stopped.',
+    );
+    should((await signIn('expired', RUN_SENTENCES.time)).text).equal(
+      '^A7: The sign-in took too long, so it stopped and nothing was kept.',
+    );
+    should((await signIn('cancelled')).text).equal('^A7: the sign-in ended (cancelled).');
+  });
+
+  it('should say a sign-in that goes on is waiting, with the sentence of why, never the terminal', async () => {
+    should((await signIn('pending', 'The owner is signing in on this tab (A7).')).text).equal(
+      '^A7: The owner is signing in on this tab (A7). Wait again with input_wait.',
+    );
+    should((await signIn('pending', 'Look at the page, then press.')).text).equal(
+      '^A7: Look at the page, then press. Wait again with input_wait.',
+    );
+    should((await signIn('delivering', 'The owner is signing in on this tab (A7).')).text.includes('terminal')).equal(
+      false,
+    );
+  });
+
+  it('should say "the page" for a request on a page, and keep "the terminal" for any other', async () => {
+    const page = (answer: Partial<InputAgentView>) => waitFor({ kind: 'page', ...answer });
+    should((await page({ state: 'delivered', submitted: true })).text).equal(
+      '^A7: the owner typed the value and pressed Enter. Read the page to see what happened.',
+    );
+    should((await page({ state: 'delivered', source: 'sealed' })).text).equal(
+      '^A7: the secure copy was pasted. Read the page at once.',
+    );
+    should((await page({ state: 'refused' })).text).equal(
+      '^A7 was refused: the value was not typed. Look at the page, then raise a new request if it is still needed.',
+    );
+    should((await waitFor({ state: 'delivered' })).text).equal(
+      '^A7: the owner typed the value. Read the terminal to see what happened.',
+    );
   });
 });
