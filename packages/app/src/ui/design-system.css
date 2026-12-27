@@ -2749,17 +2749,3 @@ body {
   opacity: 0.75;
   font-size: 0.9rem;
 }
-
-/* THE TYPED YES: the word field and the button it wakes share ONE warning edge and no fill, locked or awake. Locked is dimmed like every disabled
-   button, awake is full strength; neither looks like the recommended answer. No new line, word or icon: "To pick X, type: word" says it. */
-input[data-warn-confirm],
-.kt-btn.kt-btn[data-warn-confirm] {
-  border: var(--stroke-control, 1px) solid var(--warn-border);
-}
-.kt-btn.kt-btn[data-warn-confirm] {
-  background: transparent;
-  color: var(--warn);
-}
-.kt-btn.kt-btn[data-warn-confirm]:hover:not(:disabled) {
-  background: transparent;
-}

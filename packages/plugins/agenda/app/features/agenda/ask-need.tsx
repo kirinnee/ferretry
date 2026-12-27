@@ -155,7 +155,6 @@ export function AskNeed({
                     autoComplete="off"
                     autoCorrect="off"
                     data-ask-confirm-word=""
-                    data-warn-confirm=""
                     disabled={disabled}
                     id={confirmField}
                     maxLength={200}
@@ -171,7 +170,6 @@ export function AskNeed({
                 className="fy-ask-choice"
                 data-answer={choice.key}
                 data-recommended={choice.recommended === true ? '' : undefined}
-                data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
                 disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
                 onClick={choice.onPress}
                 type="button"

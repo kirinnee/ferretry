@@ -157,7 +157,6 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
                 Type “{match.text}” to say yes
                 <input
                   className="kt-input"
-                  data-warn-confirm=""
                   id={`${headingId}-word`}
                   disabled={busy !== null}
                   onChange={event => setTyped(event.target.value)}
@@ -175,7 +174,6 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
                   <Button
                     busy={busy === option.id}
                     className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
-                    data-warn-confirm={match?.yes === option.id ? '' : undefined}
                     disabled={busy !== null || (match?.yes === option.id && typed.trim() !== match.text)}
                     onClick={() => pick(option.id)}
                     type="button"
