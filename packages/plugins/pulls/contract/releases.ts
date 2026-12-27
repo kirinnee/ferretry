@@ -80,5 +80,7 @@ export type ReleaseEntry = z.infer<typeof ReleaseEntrySchema>;
 export const ReleasesAnswerSchema = z.strictObject({
   project: z.string().min(1).max(128),
   repos: z.array(ReleaseEntrySchema).max(MAX_RELEASE_REPOS),
+  /** How many of the project's repositories came after the {@link MAX_RELEASE_REPOS}th and were not read; absent when all were. */
+  notListed: z.number().int().positive().optional(),
 });
 export type ReleasesAnswer = z.infer<typeof ReleasesAnswerSchema>;

@@ -334,6 +334,11 @@ export interface PluginSocketListeners {
    * it. Until its turn `wait` stays closed; `ask`, for a stream that is written to, ends at once.
    */
   readonly extra?: 'wait' | 'ask';
+  /**
+   * The stream can be taken up again on another session: when the page moves to a better way, `onOpen` is called AGAIN and
+   * every frame from there is the new session's. Without it the stream stays on the way it was opened on until it ends.
+   */
+  readonly moves?: true;
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;

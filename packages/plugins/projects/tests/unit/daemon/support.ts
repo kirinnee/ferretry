@@ -1,5 +1,5 @@
 import type { Instant } from '@ferretry/std';
-import type { ProjectInfo, ProjectsFile } from '../../../contract/index.ts';
+import { PROJECTS_FORMAT, type ProjectInfo, type ProjectsFile } from '../../../contract/index.ts';
 import { ProjectRegistry } from '../../../daemon/lib/registry.ts';
 import type { ProjectFolders, RegistryStore } from '../../../daemon/lib/ports.ts';
 import { ProjectJobs } from '../../../daemon/features/jobs/index.ts';
@@ -93,7 +93,7 @@ export function fakeMachine(
 function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { file: ProjectsFile } {
   let chain: Promise<unknown> = Promise.resolve();
   const store = {
-    file: { format: 1, projects: [...initial] } as ProjectsFile,
+    file: { format: PROJECTS_FORMAT, projects: [...initial] } as ProjectsFile,
     read: async () => store.file.projects,
     tombstones: async () => store.file.tombstones ?? [],
     update: (change: (current: ProjectsFile) => ProjectsFile | Promise<ProjectsFile>) => {

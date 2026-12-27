@@ -29,14 +29,16 @@ const memory = (
 };
 
 describe('carrierOrder', () => {
-  test('R6 walks direct, WebRTC, tunnel then relay on Auto, and only the one kind otherwise', () => {
-    should(carrierOrder('auto')).eql(['direct', 'webrtc', 'tunnel', 'relay']);
+  test('R6 walks direct, tunnel then relay on Auto, never waiting for WebRTC, and only the one kind otherwise', () => {
+    should(carrierOrder('auto')).eql(['direct', 'tunnel', 'relay']);
+    should(carrierOrder('direct')).eql(['direct']);
     should(carrierOrder('webrtc')).eql(['webrtc']);
     should(carrierOrder('tunnel')).eql(['tunnel']);
     should(carrierOrder('relay')).eql(['relay']);
     should(DEFAULT_CARRIER_PREFERENCE).equal('relay');
     should(CARRIER_PREFERENCES.map(preference => CARRIER_PREFERENCE_LABEL[preference])).eql([
       'Auto',
+      'Direct only',
       'WebRTC only',
       'Tunnel only',
       'Relay only',
@@ -45,7 +47,7 @@ describe('carrierOrder', () => {
 });
 
 describe('reading a stored preference', () => {
-  test('R5 reads the four words, and anything else as no choice at all (the unchosen default, Relay)', () => {
+  test('R5 reads the known words, and anything else as no choice at all (the unchosen default, Relay)', () => {
     for (const preference of CARRIER_PREFERENCES) should(parseCarrierPreference(preference)).equal(preference);
     should(parseCarrierPreference('Relay')).equal(undefined);
     should(parseCarrierPreference('carrier-pigeon')).equal(undefined);
