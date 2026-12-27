@@ -16,6 +16,7 @@ import {
   Button,
   isCarrierOutage,
   PanelSlot,
+  PluginSign,
   type PluginFacts,
   SettingGroup,
   SettingRow,
@@ -35,6 +36,7 @@ import { reasonOf } from '../lib/client.ts';
 import { PLUGINS_FILE, readPluginsFile } from './lib/file.ts';
 import { type CompiledPlugin, neededByWords, type PluginRow, buildRows, runningOf } from './lib/rows.ts';
 import { sessionFor } from './lib/session.ts';
+import { iconOf, PLUGIN_INITIALS } from './lib/signs.ts';
 import { stateWord } from './lib/state-words.ts';
 import {
   bannerOf,
@@ -284,6 +286,7 @@ function PluginRowView({
   return (
     <SettingRow
       name={row.title}
+      leading={<PluginSign name={PLUGIN_INITIALS[row.id] ?? row.title} icon={iconOf(row.id)} />}
       {...(row.purpose === undefined ? {} : { hint: row.purpose })}
       dataAttributes={{ 'data-plugin': row.id }}
       control={labelId =>

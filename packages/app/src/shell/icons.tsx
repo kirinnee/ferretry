@@ -62,7 +62,7 @@ import type { NavEntry } from '../layout/engine.ts';
  * destination and every Settings item reads the same size and weight. A name nothing here answers to draws nothing (the
  * label still stands), and `icons.test.ts` fails a declaration whose name is missing, so that never reaches a person.
  */
-const ICONS: Readonly<Record<string, LucideIcon>> = {
+export const ICONS: Readonly<Record<string, LucideIcon>> = {
   // destinations (nav targets)
   list: List,
   inbox: Inbox,

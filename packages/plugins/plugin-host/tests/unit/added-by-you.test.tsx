@@ -110,6 +110,9 @@ describe('Added by you', () => {
     );
     expect(hello).not.toContain('data-added-state');
     expect(markup).not.toContain('role="switch"');
+    // Every added plugin has initials, never an icon of ours: none can look like Vault or Warden.
+    expect(markup).not.toContain('data-plugin-sign="icon"');
+    expect(markup.match(/data-plugin-sign="initials"/gu)).toHaveLength(5);
   });
 
   test('a waiting plugin leads to the ask that exists today, and offers no second way to say yes', async () => {

@@ -127,6 +127,14 @@ describe('the view', () => {
     expect(markup).not.toContain('data-plugins-banner');
   });
 
+  it('draws a sign at the start of every row: the icon of the part, or its initials, hidden from a screen reader', () => {
+    const markup = draw(FRESH);
+    expect(markup.match(/data-plugin-sign="icon"/gu)).toHaveLength(2);
+    expect(markup.match(/data-plugin-sign="initials"/gu)).toHaveLength(2);
+    expect(markup).toContain('>K<');
+    expect(markup).toContain('>O<');
+  });
+
   it('says the state under the name only when it is not the ordinary one: Off, Stopped with its reason, Screen not shown', () => {
     const facts = new Map([
       [

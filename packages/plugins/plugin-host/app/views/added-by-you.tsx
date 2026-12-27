@@ -1,6 +1,7 @@
 import {
   Button,
   Markdown,
+  PluginSign,
   type PluginFacts,
   type PluginFactsView,
   SettingGroup,
@@ -120,6 +121,7 @@ function AddedRow({
     return (
       <SettingRow
         name={facts.id}
+        leading={<PluginSign name={facts.id} />}
         hint="Removed. Its folder is deleted."
         dataAttributes={{ 'data-added-plugin': facts.id }}
       />
@@ -127,6 +129,7 @@ function AddedRow({
   return (
     <SettingRow
       name={facts.id}
+      leading={<PluginSign name={facts.id} />}
       hint={words === undefined ? undefined : <span data-added-state={facts.state}>{words}</span>}
       dataAttributes={{ 'data-added-plugin': facts.id }}
       control={() => (
