@@ -5,7 +5,7 @@ import { ticksComment } from '../../../cli/lib/agenda-doc.ts';
 import { ItemDocumentSchema, pageOf, projectItem } from '../../../contract/v2/index.ts';
 import manifest from '../../../manifest.ts';
 
-const FILE = `topic: A12
+const FILE = `topic: T12
 title: Three jobs on the frame
 type: todo
 about: The frame needs three jobs.
@@ -68,7 +68,7 @@ describe('fy agenda add --file (one door)', () => {
     expect(t.err.join('')).toContain('needs `type:`');
     // An item names no topic of necessity (with topics off there is none): the refusal sends no ferret after one.
     expect(t.err.join('')).not.toContain('newTopic');
-    expect(t.err.join('')).not.toContain('topic: A12');
+    expect(t.err.join('')).not.toContain('topic: T12');
     expect(t.err.join('')).toContain('under 45 characters');
     expect(t.calls).toEqual([]);
   });
@@ -97,7 +97,7 @@ describe('fy agenda add --file (one door)', () => {
     expect(own.out.join('')).toContain('item A13 created (A13.v1)');
     const named = rig({ file: FILE });
     await named.verb('agenda add [ask...]', [], { file: 'f.yaml' });
-    expect(named.out.join('')).toContain('item A13 created on A12 (A13.v1)');
+    expect(named.out.join('')).toContain('item A13 created on #T12 (A13.v1)');
   });
 
   test('a daemon from before items answers a plain sentence, never a raw schema error', async () => {
@@ -184,7 +184,7 @@ describe('fy agenda show --yaml of an item', () => {
       reply: route => (route === 'GET /v1/agendas/:id' ? read : undefined),
     });
     expect(await named.verb('agenda show <id>', ['A13'], { yaml: true })).toBe(0);
-    expect(named.out.join('')).toMatch(/^topic: A12$/mu);
+    expect(named.out.join('')).toMatch(/^topic: T12$/mu);
   });
 
   test("the ferret gets the item file with his ticks as a comment, when today's document read refuses an agenda", async () => {
@@ -234,5 +234,42 @@ describe('fy agenda show --yaml of an item', () => {
     });
     expect(await put.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(0);
     expect(put.out.join('')).toContain('he had ticked: «Fit the braces»');
+  });
+});
+
+describe('a topic in an item’s file', () => {
+  test('topic: T12 and "#T12" are the topic kept as A12; A12 and ^A12 are none, and the cure is said', async () => {
+    for (const typed of ['A12', '^A12']) {
+      const t = rig({ file: FILE.replace('topic: T12', `topic: ${typed}`) });
+      expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(1);
+      expect(t.err.join('')).toContain(`"${typed}" is no topic: write it like T12`);
+      expect(t.calls).toEqual([]);
+    }
+    for (const typed of ['T12', '"#T12"']) {
+      const t = rig({ file: FILE.replace('topic: T12', `topic: ${typed}`) });
+      expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(0);
+      expect(t.calls[0]?.body).toMatchObject({ item: { topic: 'A12' } });
+    }
+  });
+
+  test('words behind a bare #T3 would be lost: the file is refused with its line, on add and on put, and nothing is sent', async () => {
+    const t = rig({ file: FILE.replace('The base is level.', 'The base is level, see #T3 for the plan.') });
+    expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(1);
+    expect(t.err.join('')).toContain('f.yaml, line 5: YAML reads #T3 as a comment');
+    expect(await t.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(1);
+    expect(t.calls).toEqual([]);
+  });
+
+  test('a verb of an item with no number is an error, and touches nothing', async () => {
+    const t = rig({ file: FILE });
+    for (const verb of [
+      'topic agenda put <id>',
+      'topic agenda answer <id>',
+      'agenda doc put <id>',
+      'agenda doc answer <id>',
+    ])
+      expect(await t.verb(verb, [], { file: 'f.yaml' })).toBe(1);
+    expect(t.err.join('')).toContain('nothing is named: write its number, like A12');
+    expect(t.calls).toEqual([]);
   });
 });

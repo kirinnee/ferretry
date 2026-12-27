@@ -16,7 +16,7 @@ const AUDIT = {
 const GUARD = {
   none: 'ask words a ferret, the daemon or the owner wrote; an input holds its prompt, never the value typed',
 } as const;
-const ID: VerbArgDecl = { name: 'id', help: 'the topic, like A12' };
+const ID: VerbArgDecl = { name: 'id', help: 'the topic, like T12 (without the #: a shell drops it)' };
 const FILE: VerbOptionDecl = { flag: '-f, --file <path>', help: 'the document, YAML or JSON, or - for stdin' };
 
 const read = { minimum: 'operator', caller: 'any', noStore: true, audit: AUDIT, guard: GUARD } as const;

@@ -71,6 +71,15 @@ describe('a row of pages', () => {
     expect([now?.id, now?.getAttribute('aria-controls')]).toEqual([pageTabId('t', 'now'), pagePanelId('t')]);
   });
 
+  test('draws a page’s mark before its name, in the row and in the ruler it is measured by', async () => {
+    const { root } = await draw([TABS[0]!, { key: 'garden', title: 'The garden', mark: <i data-mark="" /> }]);
+    const tab = root.querySelector('[data-item-tab="garden"]');
+    expect(tab?.firstElementChild?.hasAttribute('data-mark')).toBe(true);
+    expect(tab?.textContent).toBe('The garden');
+    expect(root.querySelector('[data-item-tab="now"] [data-mark]')).toBeNull();
+    expect(root.querySelectorAll('.kt-page-tabs__ruler [data-mark]')).toHaveLength(1);
+  });
+
   test('keeps what fits and puts the rest behind More; a page chosen there comes into the row', async () => {
     room = 330;
     const { root, picked } = await draw();

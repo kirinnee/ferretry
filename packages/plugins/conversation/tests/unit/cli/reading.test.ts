@@ -104,7 +104,7 @@ describe('the reading verbs', () => {
     });
     expect(
       await run(verbs.search, ['backend'], {
-        topic: 'lead/A12',
+        topic: 'lead/T12',
         state: 'closed',
         offset: '40',
         limit: '2',

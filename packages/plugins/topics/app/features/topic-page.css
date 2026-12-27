@@ -63,6 +63,55 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* The arrow to the list, on the title's own line: a finger's room around it that costs the line no height. */
+.fy-topic__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-xs);
+}
+.fy-topic__toList.kt-btn {
+  flex: none;
+  align-self: flex-start;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 0;
+  margin: calc((1.5rem - 2.75rem) / 2) calc((1rem - 2.75rem) / 2);
+  padding: 0;
+  justify-content: center;
+}
+/* The way to the whole topic stands on the first line of its page in an item, at the right: the first words run beside it, so it costs no line. */
+.fy-topic-part {
+  display: flow-root;
+  min-width: 0;
+}
+.fy-topic__open.kt-btn {
+  /* Over the heading it stands beside: a heading's box runs under a float and would take the press. */
+  position: relative;
+  z-index: 1;
+  float: right;
+  height: 2.75rem;
+  margin-block: calc((1.5rem - 2.75rem) / 2);
+  margin-inline: var(--gap-sm) calc(-1 * var(--stroke-control));
+  padding: 0;
+  font-size: max(14px, var(--text-sm));
+}
+.fy-topic-part > [data-fy-work-prose] {
+  display: block;
+}
+/* What no words can run beside (a table, a drawing, code) keeps the whole width, under it. */
+.fy-topic-part > .fy-data,
+.fy-topic-part :is(.dh-doc, .md) > :first-child:not(h1, h2, h3, h4, h5, h6, p, ul, ol) {
+  clear: right;
+}
+/* A page of data has its own row on top: the switch of its views, which gives way to the button. */
+.fy-topic-part > .fy-data:has(> .fy-data__switch:first-child) {
+  clear: none;
+  display: block;
+}
+.fy-topic-part > .fy-data > .fy-data__switch:first-child {
+  max-width: calc(100% - 7.5rem);
+  margin-bottom: var(--gap-sm);
+}
 /* A quiet Back sits at the start of the line, not stretched across the page. */
 .fy-topic > .kt-btn:first-child {
   align-self: flex-start;

@@ -1,5 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { topicReference } from '../snapshot/ask-reference.ts';
 import { AskIdSchema } from './ids.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
@@ -194,7 +195,7 @@ const TYPE_OWNS: Readonly<Record<ItemType, readonly ('options' | 'steps' | 'fiel
 export function itemProblems(item: ItemBase): readonly (readonly [path: string, message: string])[] {
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
-  if (both) problems.push(['newTopic', 'name `topic: A12` or `newTopic: "<title>"`, not both']);
+  if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
   if (item.about === NOT_NEEDED && item.where === NOT_NEEDED && item.need === NOT_NEEDED)
     problems.push(['about', `about, where and need are all ${NOT_NEEDED}: say at least one`]);
   const owned = TYPE_OWNS[item.type];
@@ -240,9 +241,9 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
     const ids = item.tabs.map(tab => tab.id);
     if (new Set(ids).size !== ids.length) problems.push(['tabs', 'tab ids must be unique']);
     if (item.newTopic !== undefined && item.tabs.some(tab => 'from-topic' in tab))
-      problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: A12`']);
+      problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: T12`']);
     else if (item.topic === undefined && item.tabs.some(tab => 'from-topic' in tab))
-      problems.push(['tabs', '`from-topic` shows a page of a topic: it needs `topic: A12`']);
+      problems.push(['tabs', '`from-topic` shows a page of a topic: it needs `topic: T12`']);
   }
   return problems;
 }
@@ -390,7 +391,7 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
     for (const tab of item.tabs)
       blocks.push(
         'from-topic' in tab
-          ? `See the topic ^${projection.topic}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
+          ? `See the topic ${topicReference(projection.topic)}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
           : 'from-work' in tab
             ? `See the ${tab['from-work']} of &${tab.task}`
             : `## ${tab.title}\n\n${tab.body}`,
