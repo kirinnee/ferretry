@@ -157,11 +157,14 @@ async function oneRun(
   const jitter = JITTER > 0 ? jitterOf(JITTER, random) : undefined;
   let lastPacketAt = 0;
   let packetFrames = 0;
+  const streamLog: string[] = [];
   const bridge = startBridge(
     engines,
     scene,
     undefined,
-    undefined,
+    (message, fields) => {
+      if (streamLog.length < 40) streamLog.push(`${message} ${JSON.stringify(fields ?? {})}`.slice(0, 160));
+    },
     { codecs },
     {
       ...(jitter === undefined ? {} : { hold: () => jitter() }),
@@ -242,6 +245,9 @@ async function oneRun(
       packetFrames,
       clockStalls: stalls,
       linesSaid: log.lines.filter(line => line.what === 'said').length,
+      lineOutcomes: log.lines.map(line => line.what).slice(0, 20),
+      speakFrames: stamps.speakFrameAt.length,
+      streamLog: spoke.length === 0 ? streamLog : undefined,
     };
   } finally {
     links.stop();
