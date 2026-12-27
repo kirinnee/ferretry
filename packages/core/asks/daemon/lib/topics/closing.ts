@@ -106,7 +106,7 @@ const closeTopicStatements = (row: Pick<AskDb, 'id' | 'version'>, fact: ClosedFa
 ];
 
 /** Opens a topic the OWNER closed (the fact dies by the version: it needs no erasing). */
-export const openClosedStatement = (row: Pick<AskDb, 'id' | 'version'>, at: string): Statement => ({
+const openClosedStatement = (row: Pick<AskDb, 'id' | 'version'>, at: string): Statement => ({
   sql: `UPDATE asks SET state = 'open', closed_at = ?, version = version + 1
         WHERE id = ? AND kind = 'topic' AND state = 'archived' AND version = ?`,
   params: [at, row.id, row.version],

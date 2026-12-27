@@ -136,10 +136,42 @@ describe('the five wakers leave a closed topic shut', () => {
     expect(done.ok).toBe(false);
     expect(await stateOf(topic.id)).toBe('archived');
   });
-  test('2. a new round on an item of it is refused', async () => {
+  test('2. a new round on an item the owner answered is refused (a round after the reply is what would wake the topic)', async () => {
     tick += 1;
-    const topic = await made('With an item');
-    const item = await topics.createAgenda('asks', agenda(topic.id), meta('ferret-a'));
+    const topic = await made();
+    const choice = agenda(topic.id);
+    const item = await topics.createAgenda(
+      'asks',
+      {
+        ...choice,
+        agenda: {
+          ...choice.agenda,
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'a', label: 'A' },
+                  { id: 'b', label: 'B' },
+                ],
+                recommended: 'a',
+                why: 'Because.',
+              },
+              after: 'Then.',
+            },
+          ],
+        },
+      } as never,
+      meta('ferret-a'),
+    );
+    const asked = await topics.readAgenda(item.id as AskId, { existing: false });
+    if (asked === undefined) throw new Error('no agenda');
+    await topics.answerAgenda(
+      'asks',
+      item.id as AskId,
+      { etag: asked.etag, reply: { type: 'choice', choice: 'a' } } as never,
+      meta('device:phone'),
+    );
     await topics.closeTopic('host', topic.id, 'closed it');
     const read = await topics.readAgenda(item.id as AskId, { existing: false });
     if (read === undefined) throw new Error('no agenda');
@@ -147,7 +179,10 @@ describe('the five wakers leave a closed topic shut', () => {
       topics.replaceAgenda(
         'asks',
         item.id as AskId,
-        { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Moved on.' } } as never,
+        {
+          etag: read.etag,
+          agenda: { ...read.agenda, rounds: [...read.agenda.rounds, { action: { type: 'got-it' }, after: 'More.' }] },
+        } as never,
         meta('ferret-a'),
       ),
     );
