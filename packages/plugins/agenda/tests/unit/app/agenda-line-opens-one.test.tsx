@@ -72,4 +72,43 @@ describe('the agenda number, one press', () => {
     expect(root.querySelector('[data-agenda-drawer]'), 'the list opens').not.toBeNull();
     expect(window.location.pathname, 'nothing was opened over the chat').toBe('/');
   });
+
+  it('opens the LIST when the one that needs the owner has a resting one beside it (not one item in all groups)', async () => {
+    const root = await mountLine([
+      mine(1),
+      row(2, { title: 'Question 2', from: 'ferret-1', waiting: 'snoozed', at: '2026-12-09T10:05:00.000Z' }),
+    ]);
+    expect(root.querySelector('[data-agenda-line]')?.getAttribute('aria-label')).not.toContain('open it');
+    await press(root);
+    await spin();
+    expect(root.querySelector('[data-agenda-drawer]'), 'the list opens').not.toBeNull();
+  });
+
+  it('keeps the focus on the number when it is pressed, and a second item that arrives later changes nothing but the number', async () => {
+    const world = askWorld({ '': page([mine(1)]) });
+    const table = tableOf(world, DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    await spin();
+    await press(root);
+    await spin();
+    const where = window.location.pathname;
+    expect(where).toMatch(/\/agenda\/[^/]+\/[^/]+$/u);
+    expect(document.activeElement, 'the focus stands on the number, where it comes back to').toBe(
+      root.querySelector('[data-agenda-line]'),
+    );
+    world.daemon.pages[''] = page([mine(1), mine(2)]);
+    world.changed();
+    await spin();
+    expect(window.location.pathname, 'the item stays open: nothing else moves').toBe(where);
+    expect(root.querySelector('[data-agenda-drawer]'), 'no list springs open').toBeNull();
+    expect(root.querySelector('[data-agenda-line]')?.getAttribute('aria-label'), 'only the number changes').toContain(
+      '2 need you',
+    );
+  });
 });
