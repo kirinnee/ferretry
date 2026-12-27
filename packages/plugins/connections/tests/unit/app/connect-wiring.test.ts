@@ -358,6 +358,15 @@ describe('the new network and the Connection panel', () => {
     expect(log.networkChanges).toBe(2);
   });
 
+  test('a new guess about the line’s speed throws no peer-to-peer path away', () => {
+    const { stand, log } = dialer(undefined);
+    const wired = connectWith(storedList([DIRECT]), stand);
+
+    wired.signal('line-estimate');
+
+    expect(log.networkChanges).toBe(0);
+  });
+
   test('R686 the panel asks the peer connection for its round trip only while a WebRTC choice is drawn', async () => {
     const { stand, log } = dialer(31);
     const webrtc: ConnectionChoice = {
