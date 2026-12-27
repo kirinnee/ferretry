@@ -22,6 +22,7 @@ export function FerretsTab({
   failure,
   active,
   onNavigate,
+  onWorktreesRead,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
@@ -30,6 +31,8 @@ export function FerretsTab({
   readonly failure: string | null;
   readonly active: readonly FerretRow[];
   readonly onNavigate: (to: string) => void;
+  /** Every repository's worktree list has answered (or failed): what stood in front of the rest of the page is done. */
+  readonly onWorktreesRead?: () => void;
 }) {
   return (
     <>
@@ -89,7 +92,13 @@ export function FerretsTab({
       <section className="kt-panel grid gap-sm p-panel" aria-label="Branches & worktrees">
         <h2 className="m-0 text-title font-semibold text-fg">Branches & worktrees</h2>
         {/* Keyed by project: same-daemon navigation reuses this tree. */}
-        <ProjectWorktrees key={project.id} client={client} project={project} start={phase !== 'unread'} />
+        <ProjectWorktrees
+          key={project.id}
+          client={client}
+          project={project}
+          start={phase !== 'unread'}
+          onAllRead={onWorktreesRead}
+        />
       </section>
     </>
   );

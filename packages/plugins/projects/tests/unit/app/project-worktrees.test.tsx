@@ -50,6 +50,31 @@ const ready = async (mounted: Mounted): Promise<void> =>
   );
 
 describe('the project page: Branches & worktrees (F-120, F-121)', () => {
+  it('tells once when every repository has answered, and at once when the project has none', async () => {
+    let told = 0;
+    const calls: Call[] = [];
+    const mounted = await mount(
+      <RouterProvider>
+        <ProjectWorktrees client={page({}, calls)} project={TWO} onAllRead={() => (told += 1)} />
+      </RouterProvider>,
+    );
+    await settleUntil(() => told > 0, 'every list answered', interact);
+    expect(calls.filter(call => call.route === LIST)).toHaveLength(2);
+    await mounted.unmount();
+    let none = 0;
+    const empty = await mount(
+      <RouterProvider>
+        <ProjectWorktrees
+          client={page({}, [])}
+          project={ProjectInfoSchema.parse({ ...PROJECT, repos: [] })}
+          onAllRead={() => (none += 1)}
+        />
+      </RouterProvider>,
+    );
+    await settleUntil(() => none > 0, 'told at once', interact);
+    await empty.unmount();
+  });
+
   it('with 100 repositories never more than twelve lists are being read at once, so a Send always has a place', async () => {
     let live = 0;
     let most = 0;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { warmFileList } from '../../../app/features/file-finder/warm-files.ts';
+import { mount } from '@ferretry/app/testing';
+import { useWarmFileList, warmFileList } from '../../../app/features/file-finder/warm-files.ts';
 import { type Call, scripted } from './support/client.ts';
 
 const FILES = 'GET /v1/projects/:id/files';
@@ -30,5 +31,27 @@ describe('warmFileList', () => {
     // the failure forgot p1: the next opening tries again
     failing = false;
     expect(warmFileList(client, 'p1')).toBe(true);
+  });
+});
+
+function Warm({ client, hold, holdMs }: { client: ReturnType<typeof scripted>; hold: boolean; holdMs: number }) {
+  useWarmFileList(client, 'held', true, hold, holdMs);
+  return null;
+}
+
+describe('useWarmFileList', () => {
+  it('starts at once when nothing is in front of it, and only after the hold when the worktree reads are', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ [FILES]: () => ({ files: [], total: 0, index: {} }) }, calls);
+    const held = await mount(<Warm client={client} hold={true} holdMs={40} />);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(calls).toHaveLength(0);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(calls).toHaveLength(1);
+    await held.unmount();
+    const free = scripted({ [FILES]: () => ({ files: [], total: 0, index: {} }) }, calls);
+    const now = await mount(<Warm client={free} hold={false} holdMs={40} />);
+    expect(calls).toHaveLength(2);
+    await now.unmount();
   });
 });

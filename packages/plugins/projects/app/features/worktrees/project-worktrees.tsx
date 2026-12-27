@@ -137,6 +137,7 @@ function RepoGroup({
   listedElsewhere,
   onListed,
   start,
+  onSettled,
 }: {
   readonly client: ProjectsClient;
   readonly source: WorktreeSource;
@@ -146,6 +147,8 @@ function RepoGroup({
   readonly onListed: (commonDir: string, paths: readonly string[]) => void;
   /** False until the reads the person sees first (the ferret list) have answered: the herd of worktree reads starts after them. */
   readonly start: boolean;
+  /** Told once this repository's list has answered or failed. */
+  readonly onSettled: (commonDir: string) => void;
 }) {
   const { commonDir, name } = source;
   const [reading, setReading] = useState<Reading>({ kind: 'unread' });
@@ -176,6 +179,9 @@ function RepoGroup({
     },
     [client, source, project],
   );
+  useEffect(() => {
+    if (reading.kind !== 'unread') onSettled(commonDir);
+  }, [reading.kind, commonDir, onSettled]);
   useEffect(() => {
     if (reading.kind === 'ready')
       onListed(
@@ -275,10 +281,13 @@ export function ProjectWorktrees({
   project,
   start: answered = true,
   holdMs = WORKTREE_HOLD_MS,
+  onAllRead,
 }: {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
   readonly holdMs?: number;
+  /** Told once every repository's list has answered or failed (at once when there is none). */
+  readonly onAllRead?: () => void;
   /** The Ferrets tab holds the reads back until its own list has answered, so 50 lists never stand in front of it. */
   readonly start?: boolean;
 }) {
@@ -291,6 +300,14 @@ export function ProjectWorktrees({
     return () => clearTimeout(timer);
   }, [answered, holdMs]);
   const start = answered || waited;
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
+  const onSettled = useCallback((commonDir: string) => {
+    setSettled(previous => (previous.has(commonDir) ? previous : new Set(previous).add(commonDir)));
+  }, []);
+  const allRead = sources.every(source => settled.has(source.commonDir));
+  useEffect(() => {
+    if (allRead) onAllRead?.();
+  }, [allRead, onAllRead]);
   const [listed, setListed] = useState<Readonly<Record<string, readonly string[]>>>({});
   const onListed = useCallback((commonDir: string, paths: readonly string[]) => {
     setListed(previous => {
@@ -323,6 +340,7 @@ export function ProjectWorktrees({
           }
           onListed={onListed}
           start={start}
+          onSettled={onSettled}
         />
       ))}
     </div>

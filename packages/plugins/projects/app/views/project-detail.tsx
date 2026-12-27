@@ -75,7 +75,14 @@ function ProjectDetailView({
   const folder = useFolderPresence(client, project.id, project.path);
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
   // The list of files is built now, while the person looks at something else, so the Files tab is not empty when it opens.
-  useWarmFileList(client, project.id, folder.presence !== 'missing');
+  // On the Ferrets tab the worktree reads are in front of it: it starts after them (or after 20 s).
+  const [worktreesRead, setWorktreesRead] = useState<string | null>(null);
+  useWarmFileList(
+    client,
+    project.id,
+    folder.presence !== 'missing',
+    offered.selected === 'ferrets' && worktreesRead !== project.id,
+  );
   // A saved link or a clone changes the project record, so the registry is read again and the list re-renders from the daemon's word.
   const onAccountsSaved = (): void => {
     void projectsStoreFor(client)
@@ -181,6 +188,7 @@ function ProjectDetailView({
             failure={read.failure}
             active={active}
             onNavigate={onNavigate}
+            onWorktreesRead={() => setWorktreesRead(project.id)}
           />
         )}
         {offered.selected === 'files' && (

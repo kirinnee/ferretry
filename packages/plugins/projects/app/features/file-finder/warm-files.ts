@@ -20,8 +20,27 @@ export const warmFileList = (client: ProjectsClient, projectId: string): boolean
   return true;
 };
 
-export function useWarmFileList(client: ProjectsClient, projectId: string, folderThere: boolean): void {
+/** The longest the warm-up stands back for the reads in front of it. */
+const WARM_HOLD_MS = 20_000;
+
+/**
+ * `hold`: something the person is looking at is reading right now (the worktree lists of the Ferrets tab): the build of the file list
+ * would take the machine's time from it, so it starts after them, or after the hold at the latest. Not held: it starts at once.
+ */
+export function useWarmFileList(
+  client: ProjectsClient,
+  projectId: string,
+  folderThere: boolean,
+  hold = false,
+  holdMs = WARM_HOLD_MS,
+): void {
   useEffect(() => {
-    if (folderThere) warmFileList(client, projectId);
-  }, [client, projectId, folderThere]);
+    if (!folderThere) return undefined;
+    if (!hold) {
+      warmFileList(client, projectId);
+      return undefined;
+    }
+    const timer = setTimeout(() => warmFileList(client, projectId), holdMs);
+    return () => clearTimeout(timer);
+  }, [client, projectId, folderThere, hold, holdMs]);
 }
