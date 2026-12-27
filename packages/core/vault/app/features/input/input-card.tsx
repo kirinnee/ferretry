@@ -898,6 +898,13 @@ function OneInputCard({
       data-input-request={request.id}
       data-input-state={settled === null ? request.state : 'settled'}
     >
+      {/* In the window the ferret's name stands large and alone: the person sees WHO asks before anything else, and two
+          requests from two ferrets cannot be taken for each other. A page names the ferret in its own heading. */}
+      {embedded && namedAgent !== undefined ? (
+        <p className="m-0 min-w-0 break-words text-display font-semibold text-fg" data-input-ferret="">
+          {namedAgent}
+        </p>
+      ) : null}
       <header className="flex items-baseline gap-x-2">
         {/* The title and the target wrap among themselves; the time left keeps its own column, never a line of its own. */}
         {codeCard ? (
