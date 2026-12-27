@@ -16,18 +16,30 @@ export function scriptedDialer(network: Pick<BrowserNetwork, 'openSocket'>, time
   const attempts: WebRtcAttempt[] = [];
   const channels: RelayCarrierSocket[] = [];
   const released: string[] = [];
+  /** Whether the connection is up: it is from the first channel until it is released, or until a test takes it down. */
+  const peer = { up: false };
   const dial = async (attempt: WebRtcAttempt): Promise<RelayCarrierSocket> => {
     attempts.push(attempt);
     if (behaviour === 'fails') throw new Error(NO_PATH);
-    if (behaviour === 'needs-introducer') await attempt.request('/v1/webrtc/offer', { method: 'POST' });
+    // One offer per connection, as the real dialer does: later channels need none.
+    if (behaviour === 'needs-introducer' && !peer.up) await attempt.request('/v1/webrtc/offer', { method: 'POST' });
     const channel = createBrowserRelayDial({ openSocket: network.openSocket, after: timers.after })(
       `wss://${PEER_HOST}/v1/rendezvous/${attempt.daemon.daemonId}/client`,
     );
     channels.push(channel);
+    peer.up = true;
     return channel;
   };
   return {
-    dialer: { dial, release: (daemonId: string) => void released.push(daemonId) },
+    dialer: {
+      dial,
+      release: (daemonId: string) => {
+        peer.up = false;
+        released.push(daemonId);
+      },
+      standing: () => peer.up,
+    },
+    peer,
     attempts,
     channels,
     released,

@@ -445,35 +445,6 @@ describe('while the machine is away', () => {
     w.r.fx.layer.close();
   });
 
-  test('under Auto a stuck walk that follows another onto the relay does not hold the page there: the next session is on WebRTC', async () => {
-    let machine = false;
-    const w = await away({
-      preference: 'auto',
-      offers: async () => {
-        if (!machine) throw new Error('the connection was lost');
-        return new Response('{}');
-      },
-    });
-    w.hosts[RELAY_HOST] = { kind: 'silent' };
-    w.hosts[PEER_HOST] = { kind: 'carries', carrier: 'webrtc' };
-    const chat = w.stream('/v1/events');
-    await settle();
-    await w.passes(FIRST_RETRY_MS);
-    back(w);
-    await w.passes(TURN_LASTS_MS);
-    await w.passes(STREAM_LEADS_AFTER_MS);
-    expect(chat.seen).toEqual(['open']);
-    expect(await w.ask()).toBe('200');
-
-    machine = true;
-    const bus = w.stream('/v1/bus');
-    await settle();
-    expect(bus.seen).toEqual(['open']);
-    const choice = w.r.router.choice(w.r.fx.daemonId);
-    expect(choice?.ok === true && choice.method.kind).toBe('webrtc');
-    w.r.fx.layer.close();
-  });
-
   test('sessions that joined a silent race before the outage was known go the way of the one that gets in later', async () => {
     const w = await away({
       preference: 'default',
@@ -890,9 +861,6 @@ describe('what never waits, and what sets everybody free', () => {
   });
 });
 
-/** The WebRTC leg's own deadline: gathering, connecting, and the session over it. */
-const OFFER_LASTS_MS = 15_000;
-
 describe('a relay that opens and says nothing, before the page knows that the machine is away', () => {
   /** A page whose sessions all ended without a request under them: nothing has told it that the machine is away. */
   const lost = async (preference: 'default' | 'auto', had = true) => {
@@ -929,12 +897,10 @@ describe('a relay that opens and says nothing, before the page knows that the ma
       const w = await lost(preference);
       const streams = ['/v1/events', '/v1/bus'].map(path => w.stream(path));
       await settle();
-      if (preference === 'auto') await w.passes(OFFER_LASTS_MS);
       const asked = w.dials(RELAY_HOST);
       expect(asked).toBeGreaterThan(0);
-      const first = preference === 'auto' ? TUNNEL_TRY_EVERY_MS : ATTEMPT_LASTS_MS;
       const before = w.dials(TUNNEL_HOST);
-      await w.passes(first);
+      await w.passes(ATTEMPT_LASTS_MS);
       expect(w.dials(TUNNEL_HOST) - before).toBe(1);
       expect(streams.map(each => each.seen)).toEqual([[], []]);
 

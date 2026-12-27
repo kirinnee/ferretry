@@ -65,6 +65,7 @@ describe('watchConnectionSignals', () => {
       networkChanged: () => undefined,
       checkLiveness: () => events.push('liveness'),
       askForLife: () => events.push('ask'),
+      shown: () => events.push('shown'),
     };
     return {
       environment,
@@ -84,6 +85,7 @@ describe('watchConnectionSignals', () => {
     h.emit('visible');
     h.emit('network-change');
     expect(h.events).toEqual([
+      'shown',
       'liveness',
       `retry ${laptop}`,
       `retry ${workstation}`,
@@ -106,7 +108,7 @@ describe('watchConnectionSignals', () => {
     const h = harness([]);
     watchConnectionSignals(h.environment, h.targets);
     h.emit('visible');
-    expect(h.events).toEqual(['liveness']);
+    expect(h.events).toEqual(['shown', 'liveness']);
   });
 
   it('R88 retries a reconnecting machine of the real health model at once, on online and on visible', () => {
@@ -267,6 +269,7 @@ describe('watchConnectionSignals, when the device changes networks', () => {
         retryNow: () => undefined,
         checkLiveness: () => undefined,
         askForLife: () => undefined,
+        shown: () => undefined,
         networkChanged: () => {
           changed += 1;
         },
@@ -297,6 +300,7 @@ describe('watchConnectionSignals, when the device changes networks', () => {
         networkChanged: () => undefined,
         checkLiveness: () => (checked += 1),
         askForLife: () => undefined,
+        shown: () => undefined,
       },
     );
 

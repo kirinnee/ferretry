@@ -29,8 +29,8 @@ const memory = (
 };
 
 describe('carrierOrder', () => {
-  test('R6 walks direct, WebRTC, tunnel then relay on Auto, and only the one kind otherwise', () => {
-    should(carrierOrder('auto')).eql(['direct', 'webrtc', 'tunnel', 'relay']);
+  test('R6 walks direct, tunnel then relay on Auto, never waiting for WebRTC, and only the one kind otherwise', () => {
+    should(carrierOrder('auto')).eql(['direct', 'tunnel', 'relay']);
     should(carrierOrder('webrtc')).eql(['webrtc']);
     should(carrierOrder('tunnel')).eql(['tunnel']);
     should(carrierOrder('relay')).eql(['relay']);
