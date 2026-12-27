@@ -24,6 +24,7 @@ import {
   adoptHeld,
   isRestoredWithFiles,
   knownByAttempt,
+  wordsDigest,
   sealedAttempt,
   type StartAttempt,
   startAttemptFor,
@@ -52,11 +53,8 @@ type TextDraftField = Exclude<keyof NewFerretDraft, 'mode' | 'fast' | 'remoteCon
 
 const fieldId = (field: TextDraftField): string => `fy-new-ferret-${field}`;
 
-/** Whether the words now are the words a start before a reload was sent with (words typed since are the next ferret's). */
-const sameWords = (
-  before: { readonly prompt: string; readonly title: string } | undefined,
-  now: NewFerretDraft,
-): boolean => before !== undefined && before.prompt === now.prompt && before.title === now.title;
+/** The first start went through and the words changed since: nothing goes away. It is no error, so the page says it in its own line. */
+class WentThrough extends Error {}
 
 /** The sentence saying why Start is unavailable, and the button's description. */
 const CREATE_BLOCKER_ID = 'fy-new-ferret-create-blocker';
@@ -249,10 +247,6 @@ export function NewFerretPage({
   // The shared message box carries its own Start: then the page's own button is left out (one Start, not two).
   const [boxDrawn, setBoxDrawn] = useState(false);
   const heldRef = useRef(0);
-  // The words of the kept form this page opened on: what the start before the reload was sent with.
-  const sentWords = useRef(
-    opened.kept === undefined ? undefined : { prompt: opened.kept.prompt, title: opened.kept.title },
-  );
   const [wentThrough, setWentThrough] = useState<string | null>(null);
   // Raised by the page's own Start when the shared box is drawn: the box then sends (it holds the files).
   const [press, setPress] = useState(0);
@@ -462,19 +456,26 @@ export function NewFerretPage({
           attempt.current = undefined;
           // The words as they were sent (the "Start without them" case): that ferret is the one wanted. Words CHANGED since are the next
           // ferret's: nothing goes away, the box keeps them and the files, the link to the first ferret stands, and the next press is a new start.
-          if (sameWords(sentWords.current, sent)) {
+          // Compared with what that start was SENT with (its digest), never with the words kept last; no digest counts as changed.
+          const sentWith = before.words;
+          const nowWords = await wordsDigest(sent);
+          if (sentWith !== undefined && nowWords !== undefined && sentWith === nowWords) {
             kept.started(sent);
             onNavigate(ferretChatHref(daemon, known));
             return;
           }
+          // The kept start is taken out at once and the form written with the new words (a reload then finds nothing to compare).
+          kept.refusedStart();
           setLostFiles(false);
           setWentThrough(known);
-          throw new Error(
-            'Your first start went through. This new message is still here; press Start again to send it as another ferret.',
-          );
+          throw new WentThrough('This new message is still here; press Start again to send it as another ferret.');
         }
       }
-      kept.sending(tried);
+      // What this start is sent WITH is kept beside its request id: a reload compares the words then with it.
+      const words = await wordsDigest(sent);
+      const keptTried = words === undefined ? tried : { ...tried, words };
+      attempt.current = keptTried;
+      kept.sending(keptTried);
       const { id, notice } = await startFerret(client, sent, attempt.current, initial).catch(
         async (failure: unknown) => {
           // The daemon proved that id's ferret failed at its start and is over: the same words go once more, as a new start.
@@ -483,9 +484,10 @@ export function NewFerretPage({
           const next = startAttemptFor(sent, attempt.current === tried ? undefined : attempt.current, initial);
           attempt.current = next;
           const again = await sealedAttempt(next);
-          attempt.current = again;
-          kept.sending(again);
-          return await startFerret(client, sent, again, initial);
+          const againKept = words === undefined ? again : { ...again, words };
+          attempt.current = againKept;
+          kept.sending(againKept);
+          return await startFerret(client, sent, againKept, initial);
         },
       );
       attempt.current = undefined;
@@ -496,7 +498,7 @@ export function NewFerretPage({
     } catch (caught) {
       if (startWasRefused(caught)) kept.refusedStart();
       setSubmitting(false);
-      setError(caught instanceof Error ? caught.message : String(caught));
+      if (!(caught instanceof WentThrough)) setError(caught instanceof Error ? caught.message : String(caught));
       setErrorCode(
         typeof caught === 'object' && caught !== null && 'code' in caught
           ? String((caught as { code: unknown }).code)

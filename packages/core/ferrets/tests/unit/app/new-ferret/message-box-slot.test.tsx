@@ -237,6 +237,21 @@ describe('the New ferret page and the message box slot', () => {
     expect(box().words).toBe('A longer, different message for the next ferret');
     expect(again.navigated).toEqual([]);
     expect(again.view.root.findAll(node => node.props['data-new-ferret-went-through'] !== undefined)).toHaveLength(1);
+    // It is no error: the line says it, no red box repeats it.
+    expect(again.view.root.findAll(node => node.props.role === 'alert')).toHaveLength(0);
+    // The kept start is out: after a reload (the ferret is up by now) the NEW words are still there and nothing old is kept.
+    expect(JSON.stringify(Object.fromEntries(Object.entries(globalThis.localStorage ?? {})))).not.toContain('"digest"');
+    again.view.unmount();
+    holder.props = undefined;
+    const third = page({
+      reloaded: true,
+      wrap: wrapped(),
+      props: { entry: 'e1' },
+      routes: { 'GET /v1/ferrets/by-request/:requestId': { id: 'F-known', state: 'running' } },
+    });
+    await runAsync(turns);
+    expect(box().words).toBe('A longer, different message for the next ferret');
+    expect(posts(third)).toHaveLength(0);
   });
 
   it('files in the box when it goes away block Start with the sentence (never a start without the photo)', async () => {

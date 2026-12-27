@@ -4,6 +4,7 @@ import type { ContinuePick } from '@ferretry/core-ferrets/contract';
 import { useEffect, useRef, useState } from 'react';
 import type { FerretsClient } from '../../lib/client.ts';
 import {
+  wordsDigest,
   emptyNewFerretDraft,
   keepableAttempt,
   type NewFerretDraft,
@@ -190,14 +191,19 @@ export function useKeptForm(options: {
     const sent = before?.attempt;
     if (before === undefined || sent === undefined) return undefined;
     let live = true;
-    void startedByAttempt(client, restoredAttempt(sent)).then(ferret => {
+    void startedByAttempt(client, restoredAttempt(sent)).then(async ferret => {
       if (!live || over.current || ferret === undefined) return;
       // Pressed again meanwhile: that press answers by itself.
       if (attempt.current !== undefined && attempt.current.requestId !== sent.requestId) return;
+      // The words are compared with what the start was SENT with (its digest), never with what was kept last: those may be the changed ones.
+      // A start that carries no digest of its words counts as changed, so the words stay.
+      const sentWith = restoredAttempt(sent).words;
+      const now = await wordsDigest({ prompt: latest.current.prompt, title: latest.current.title });
+      if (!live || over.current) return;
       attempt.current = undefined;
       setStartedBefore(ferret);
-      // Words changed since are the next ferret's, and stay.
-      if (latest.current.prompt !== before.prompt || latest.current.title !== before.title) latest.current.write();
+      // Words changed since are the next ferret's, and stay: the kept start is taken out at once and the form written.
+      if (sentWith === undefined || now === undefined || now !== sentWith) latest.current.write();
       else {
         dropForm(daemon, before.id);
         latest.current.onStartedBefore();

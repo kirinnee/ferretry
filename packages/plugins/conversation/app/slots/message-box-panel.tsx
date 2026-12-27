@@ -114,7 +114,13 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
         const taken: MessageBoxFile[] = ids.map(id => {
           const file = heldOf(form).get(id);
           if (file === undefined)
-            throw new Error(`${names.get(`${form}/${id}`) ?? 'A file'} is gone from this page; add it again.`);
+            // A refusal that is the box's own: said in the box, not left to the host's Start.
+            throw Object.assign(
+              new Error(`${names.get(`${form}/${id}`) ?? 'A file'} is gone from this page; add it again.`),
+              {
+                boxOwn: true,
+              },
+            );
           return { name: file.name, type: file.type, blob: file };
         });
         await latest.current.onSend(taken);

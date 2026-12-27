@@ -59,7 +59,12 @@ const KeptFormSchema = z.object({
    * files are the person's own and too big for the browser's store, and the by-request question needs no more. Records of the old form read as before.
    */
   attempt: z
-    .object({ requestId: z.string().min(1), payload: z.string().optional(), digest: z.string().optional() })
+    .object({
+      requestId: z.string().min(1),
+      payload: z.string().optional(),
+      digest: z.string().optional(),
+      words: z.string().optional(),
+    })
     .refine(each => each.payload !== undefined || each.digest !== undefined)
     .optional(),
 });

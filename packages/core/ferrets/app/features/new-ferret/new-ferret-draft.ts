@@ -131,7 +131,15 @@ export interface StartAttempt {
   readonly digest?: string;
   /** The body carried files: the attempt is kept as a digest, never as the body. */
   readonly withFiles?: true;
+  /** The SHA-256 of the words (prompt and title) this start was SENT with: what a reload compares the words now with. Absent counts as changed. */
+  readonly words?: string;
 }
+
+/** The digest of the words a draft is sent with. */
+export const wordsDigest = async (draft: {
+  readonly prompt: string;
+  readonly title: string;
+}): Promise<string | undefined> => await sha256Hex(JSON.stringify([draft.prompt, draft.title])).catch(() => undefined);
 
 /** The attempt with its digest worked out (a start with files is kept by it). Without WebCrypto the attempt is returned as it was. */
 export async function sealedAttempt(attempt: StartAttempt): Promise<StartAttempt> {
@@ -145,12 +153,14 @@ export function restoredAttempt(kept: {
   readonly requestId: string;
   readonly payload?: string | undefined;
   readonly digest?: string | undefined;
+  readonly words?: string | undefined;
 }): StartAttempt {
   return {
     requestId: kept.requestId,
     payload: kept.payload ?? '',
     ...(kept.digest === undefined ? {} : { digest: kept.digest }),
     ...(kept.payload === undefined ? { withFiles: true as const } : {}),
+    ...(kept.words === undefined ? {} : { words: kept.words }),
   };
 }
 
@@ -172,9 +182,12 @@ export function adoptHeld(sealed: StartAttempt, held: StartAttempt | undefined):
 /** What may stand in the browser's store: a start with files is only its id and digest (never the files). Without a digest it is not kept at all. */
 export function keepableAttempt(
   attempt: StartAttempt,
-): { readonly requestId: string; readonly payload?: string; readonly digest?: string } | undefined {
-  if (attempt.withFiles !== true) return { requestId: attempt.requestId, payload: attempt.payload };
-  return attempt.digest === undefined ? undefined : { requestId: attempt.requestId, digest: attempt.digest };
+):
+  | { readonly requestId: string; readonly payload?: string; readonly digest?: string; readonly words?: string }
+  | undefined {
+  const words = attempt.words === undefined ? {} : { words: attempt.words };
+  if (attempt.withFiles !== true) return { requestId: attempt.requestId, payload: attempt.payload, ...words };
+  return attempt.digest === undefined ? undefined : { requestId: attempt.requestId, digest: attempt.digest, ...words };
 }
 
 /**

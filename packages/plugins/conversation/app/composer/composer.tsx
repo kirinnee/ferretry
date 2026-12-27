@@ -1036,7 +1036,9 @@ export function Composer({
       if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
       // A host with a Start of its own says a refusal beside that Start; the promise still rejects, words and files stay.
       else if (held === undefined) {
-        if (detached?.sendFromHost === undefined) setError(sendFailure(end.cause));
+        // Only the host's refusal is left to the host; one that is the box's own (a file gone from the page) is said here.
+        if (detached?.sendFromHost === undefined || (end.cause as { boxOwn?: unknown } | null)?.boxOwn === true)
+          setError(sendFailure(end.cause));
       } else setOccupied({ draft: held, busy: false });
     };
     if (instant) {

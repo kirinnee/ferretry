@@ -62,6 +62,9 @@ const SCAN_ROUTE = 'GET /v1/runtimes/setup/scan';
 const RUNTIMES_ROUTE = 'GET /v1/runtimes';
 const START_ROUTE = 'POST /v1/ferrets';
 
+/** The first start went through and a new message came after it: nothing goes away. It is no error; the page says it in its own line. */
+class WentThrough extends Error {}
+
 const StartedSchema = z.object({ id: z.string().min(1) });
 const BY_REQUEST_ROUTE = 'GET /v1/ferrets/by-request/:requestId';
 /** A ferret that is up (a start still `starting` may yet fail, a `stopped` one may never have run: neither confirms a start). */
@@ -303,9 +306,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
             clearAttempt(storage(), daemon);
             setLostFiles(false);
             setWentThrough(known.data.id);
-            throw new Error(
-              'Your first start went through. This new message is still here; press Start again to send it as another ferret.',
-            );
+            throw new WentThrough('This new message is still here; press Start again to send it as another ferret.');
           }
         }
         held.current = attempt;
@@ -333,6 +334,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
         });
         host.current?.next();
       } catch (cause) {
+        if (cause instanceof WentThrough) throw cause;
         throw new Error(startFailedWords(cause));
       } finally {
         working$.current = false;
@@ -342,7 +344,9 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
     [chosenFolder, chosenRuntime, chatHref, client, daemon, projectFor, prompt],
   );
   const start = useCallback(async (): Promise<void> => {
-    await run([]).catch((cause: unknown) => setRefused(startFailedWords(cause)));
+    await run([]).catch((cause: unknown) => {
+      if (!(cause instanceof WentThrough)) setRefused(startFailedWords(cause));
+    });
   }, [run]);
 
   // The page's own act is the footer's primary, in place of Next (step-host rule 10).
@@ -428,7 +432,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
           }}
           onSend={files =>
             run(files).catch((cause: unknown) => {
-              setRefused(startFailedWords(cause));
+              if (!(cause instanceof WentThrough)) setRefused(startFailedWords(cause));
               throw cause;
             })
           }
