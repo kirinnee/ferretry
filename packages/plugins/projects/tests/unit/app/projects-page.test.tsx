@@ -69,11 +69,7 @@ const used = (path: string) => ({
 /** The explorer's listing of a folder (empty), as the daemon answers it: the page's "Add project" is the Create flow. */
 const folderListing = (path: string) => ({
   path,
-  // The crumbs end at the folder itself, as the daemon's do: the bar says the chosen folder with its last crumb.
-  crumbs: [
-    { name: '~', path: '/home/k' },
-    ...(path === '/home/k' ? [] : [{ name: path.split('/').at(-1) ?? path, path }]),
-  ],
+  crumbs: [{ name: '~', path: '/home/k' }],
   entries: [],
   truncated: false,
 });
@@ -100,9 +96,9 @@ const press = async (element: Element): Promise<void> => {
   await interact(() => element.dispatchEvent(clickEvent()));
 };
 
-/** The folder the create flow has chosen: the folder the bar says, its last crumb. */
+/** The folder the create flow has chosen: what the old typed path field held. */
 const chosenFolder = (mounted: Mounted): string =>
-  [...mounted.container.querySelectorAll('[data-explorer-crumb]')].at(-1)?.getAttribute('data-explorer-crumb') ?? '';
+  must(mounted.container.querySelector('[data-create-chosen] .mono'), 'the chosen folder').textContent ?? '';
 
 const buttonNamed = (mounted: Mounted, text: string): Element =>
   must(
@@ -580,9 +576,7 @@ describe('ProjectsPage', () => {
 
     // Same daemon id, a new client: a re-pair, not a different machine. The status must still be dropped, because the
     // refusal belongs to a credential that no longer exists.
-    await mounted.render(
-      page(scripted({ [LIST]: [], [FERRETS]: [], [FOLDERS]: folderListing('/home/k/scratch') }), 'workstation'),
-    );
+    await mounted.render(page(registry([]), 'workstation'));
     await settle();
     release();
     await settle();
@@ -590,8 +584,6 @@ describe('ProjectsPage', () => {
     const alerts = [...mounted.container.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? '');
     expect(alerts.some(text => text.includes('the old credential was revoked'))).toBe(false);
     // The draft is kept: "this app can no longer tell you what happened" is not a reason to delete what was chosen.
-    // The bar says the kept folder once the re-paired client has read it.
-    await settled(mounted, () => chosenFolder(mounted) === '/home/k/scratch', 'the kept folder in the bar');
     expect(chosenFolder(mounted)).toBe('/home/k/scratch');
     await mounted.unmount();
   });
