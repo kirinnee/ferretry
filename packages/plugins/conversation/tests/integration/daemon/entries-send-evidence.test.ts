@@ -22,6 +22,36 @@ const evidenceOver = (entries: readonly TranscriptEntry[] | Error, harness = 'cl
   return { evidence, reads };
 };
 
+describe('where a read cut to its newest part starts', () => {
+  const cutAt = (when: string) =>
+    new EntriesSendEvidence(async () => ({
+      harness: 'claude',
+      reader: {
+        read: async () => [],
+        readCovering: async since => ({
+          entries: [user('u1', 'FIXTURE first kept', when)],
+          covered: Date.parse(when) <= Date.parse(since),
+        }),
+      },
+    }));
+
+  it('should say from when on a send was read in full, a minute after the first record it kept', async () => {
+    should(await cutAt('2026-11-09T12:00:00.000Z').read('f1', '2026-11-09T10:00:00.000Z')).match({
+      readable: false,
+      readableFrom: '2026-11-09T12:01:00.000Z',
+    });
+  });
+
+  it('should say nothing of it for a read that covers all, or a first record without a time', async () => {
+    const whole = await cutAt('2026-11-09T09:00:00.000Z').read('f1', '2026-11-09T10:00:00.000Z');
+    const timeless = await cutAt('soon').read('f1', '2026-11-09T10:00:00.000Z');
+    should(whole.readable).be.true();
+    should(whole).not.have.property('readableFrom');
+    should(timeless.readable).be.false();
+    should(timeless).not.have.property('readableFrom');
+  });
+});
+
 describe('whether the harness went on in another conversation (asked only when absence is about to be said)', () => {
   const over = (newer: readonly string[] | Error | undefined) => {
     const asked: string[] = [];
