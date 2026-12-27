@@ -146,11 +146,12 @@ describe('useNextItem', () => {
       table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').map(each => each.params?.ask);
     expect(readAhead()).toEqual(['A3']);
     expect(String(seen.current?.()?.id)).toBe('A3');
-    // Opened from the Inbox it is the next one of any ferret.
+    // Opened from the Inbox too (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret"): the next one of the
+    // ferret of the item just answered. Only Answer quickly goes across ferrets.
     await mounted.render(<Probe />);
     await spin();
-    expect(String(seen.current?.()?.id)).toBe('A2');
-    expect(readAhead()).toEqual(['A3', 'A2']);
+    expect(String(seen.current?.()?.id)).toBe('A3');
+    expect(readAhead()).toEqual(['A3']);
   });
 });
 

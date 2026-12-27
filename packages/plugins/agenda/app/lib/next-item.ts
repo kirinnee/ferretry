@@ -3,8 +3,8 @@
  * item just answered, in the order of the Inbox, then from the top. A Request is never next: it is no agenda item and stands in its own group.
  *
  * OPENED FROM A FERRET'S CHAT (Kirin, 2026-12-26: "when moving on from an agenda, scope it to the current ferret ONLY"): `ferret` is that chat's ferret, and the
- * next item is one of THIS ferret only; none left means none, and the page goes back to its chat. Opened from the Inbox, the search or Sort quickly there is no
- * `ferret`, and it goes on across every ferret.
+ * next item is one of THIS ferret only; none left means none, and the page goes back to its chat. Opened from the Inbox or the search, `ferret` is the ferret of the item just answered (use-next-item.ts), so it never goes
+ * to another ferret; only Answer quickly crosses ferrets.
  */
 
 import type { AskRow } from '../../contract/index.ts';
