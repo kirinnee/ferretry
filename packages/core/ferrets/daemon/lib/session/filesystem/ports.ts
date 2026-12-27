@@ -396,11 +396,14 @@ export interface SessionGit {
   /**
    * `noIndex` asks as if nothing were tracked (`check-ignore --no-index`): a folder that holds one tracked file is still "ignored" by its
    * rule. Only the questions about FOLDERS and made-up names use it (a tracked file under an ignored folder must not open the folder).
+   *
+   * `below` asks the repository whose top is that folder below the working directory; `rels` are then relative to it. THROWS when no
+   * repository answers with exactly that folder as its top.
    */
   ignoredPaths(
     cwd: GitWorkingDirectory,
     rels: readonly string[],
-    options?: { readonly noIndex?: true },
+    options?: { readonly noIndex?: true; readonly below?: string },
   ): Promise<ReadonlySet<string>>;
   /**
    * The rule Git applies to the first of these paths it ignores, as `<source>:<line>: <pattern>`, or
