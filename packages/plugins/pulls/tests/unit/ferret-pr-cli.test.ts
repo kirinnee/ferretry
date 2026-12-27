@@ -60,7 +60,7 @@ describe('fy pr status', () => {
     expect(text).toContain('502  lint');
     expect(text).toContain('fy pr logs');
     expect(w.calls).toEqual([
-      { route: 'GET /v1/pulls/for-ferret/:ferret', init: { params: { ferret: 'f1' }, query: { branch: 'feat/x' } } },
+      { route: 'GET /v1/pulls/for-ferret/:ferret', init: { params: { ferret: 'f1' }, query: { folder: '/work/demo/src', branch: 'feat/x' } } },
     ]);
   });
 
@@ -84,7 +84,7 @@ describe('fy pr status', () => {
     const w = world({ outcome: 'unavailable', why: 'no-account', message: 'Link an account.' }, {}, ENV);
     expect(await w.verbs['pr status']({ args: [], options: {} })).toBe(1);
     expect(w.out.join('')).toContain('Link an account.');
-    expect(w.calls[0]?.init).toEqual({ params: { ferret: 'f1' } });
+    expect(w.calls[0]?.init).toEqual({ params: { ferret: 'f1' }, query: { folder: '/work/demo/src' } });
   });
 
   test('no PR yet tells how to open one; a paused GitHub says to wait', () => {

@@ -35,6 +35,20 @@ export const commonDirectoryFor = (
   worktrees: readonly { readonly path: string; readonly commonDirectory: string }[] = [],
 ): string | undefined => real ?? worktrees.find(tree => holds(plain(tree.path), plain(folder)))?.commonDirectory;
 
+/** The project a folder is in, by the same rule. */
+export const projectOfFolder = (
+  folder: string,
+  projects: readonly ProjectInfo[],
+  common?: string,
+  home?: string,
+): ProjectInfo | undefined =>
+  decideFolder({ projects, folder: plain(folder), commonDirectory: common, home }).project;
+
+/** Whether `folder` is `own` or stands in it, as text. A path with `..`, `.` or an empty part is no folder anybody stands in. */
+export const standsIn = (own: string, folder: string): boolean =>
+  !plain(folder).slice(1).split('/').some(part => part === '' || part === '.' || part === '..') &&
+  holds(plain(own), plain(folder));
+
 /**
  * The scope is the ONE ownership rule's answer (`decideFolder`, its decision table): when a project names the folder's repository
  * (table lines 1-6) the project, its row or attached repository and its account are the rule's, so the PR is read as the account
