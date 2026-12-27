@@ -339,6 +339,64 @@ describe('a descendant folder is judged by the shared folder policy', () => {
     expect(paths(index.files)).toEqual(['ok.txt']);
     expect(skip(index.summary, 'denied')).toBeGreaterThanOrEqual(2);
   });
+
+  test('a sign-in file that Git ignores, or that is only a link or a pipe, closes its folder all the same', async () => {
+    const w = await world();
+    git(w.project, w.user, 'init', '-q');
+    await put(w.project, {
+      '.gitignore': 'ID_RSA\n',
+      'ok/a.txt': '',
+      'ignored/ID_RSA': 'x',
+      'ignored/notes.txt': '',
+      'linked/notes.txt': '',
+    });
+    await symlink('/nowhere', join(w.project, 'linked', 'auth.json'));
+    // A pipe is not named by a listing, so its folder is asked by name; one that is no marker closes nothing.
+    await put(w.project, { 'piped/notes.txt': '', 'pipes/kept.txt': '' });
+    expect(
+      Bun.spawnSync(['mkfifo', join(w.project, 'piped', 'id_rsa'), join(w.project, 'pipes', 'other')]).exitCode,
+    ).toBe(0);
+
+    const index = await w.build();
+
+    expect(paths(index.files)).toEqual(['.gitignore', 'ok/a.txt', 'pipes/kept.txt']);
+  });
+
+  test('a folder with more names than one look reads is left out and said, or private when a known marker is in it', async () => {
+    const w = await world();
+    git(w.project, w.user, 'init', '-q');
+    const many = Object.fromEntries(Array.from({ length: 5_001 }, (_, at) => [`f${at}.txt`, '']));
+    for (const folder of ['wide', 'vault'])
+      await put(w.project, Object.fromEntries(Object.keys(many).map(name => [`${folder}/${name}`, ''])));
+    await put(w.project, { 'ok/a.txt': '', 'vault/id_rsa': 'x' });
+
+    const index = await w.build();
+
+    expect(paths(index.files)).toEqual(['ok/a.txt']);
+    expect(skip(index.summary, 'truncated')).toBe(5_001);
+    // The marker itself is a secret name; everything beside it is under a private folder.
+    expect(skip(index.summary, 'denied')).toBe(5_002);
+  });
+});
+
+describe('a project of many repositories', () => {
+  test('is indexed whole: every file of every repository, none cut short', async () => {
+    const w = await world();
+    for (let repo = 0; repo < 12; repo++) {
+      const at = join(w.project, repo % 3 === 0 ? 'group' : '', `repo-${repo}`);
+      await put(
+        at,
+        Object.fromEntries(Array.from({ length: 300 }, (_, file) => [`src/d${file % 60}/f${file}.ts`, ''])),
+      );
+      git(at, w.user, 'init', '-q');
+    }
+
+    const index = await w.build();
+
+    expect(index.summary.indexed).toBe(3_600);
+    expect(index.summary.coverage).toBe('complete');
+    expect(index.late).toBeUndefined();
+  });
 });
 
 describe('one candidate budget covers the whole project', () => {
