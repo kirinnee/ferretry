@@ -165,6 +165,14 @@ export function startAttemptFor(draft: NewFerretDraft, held?: StartAttempt): Sta
 export const startIsOver = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && error.code === START_NEVER_RAN;
 
+/** Whether the daemon read the start and said no (a 4xx): no ferret came of it. A 5xx may have got further, so it stays open. */
+export const startWasRefused = (error: unknown): boolean =>
+  error instanceof Error &&
+  'status' in error &&
+  typeof error.status === 'number' &&
+  error.status >= 400 &&
+  error.status < 500;
+
 /** Whether a call died without an answer from the daemon (a dropped carrier, a network error, a deadline): the start may still have happened. */
 function lostAnswer(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;

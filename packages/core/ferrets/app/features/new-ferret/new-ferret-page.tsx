@@ -22,6 +22,7 @@ import {
   type StartAttempt,
   startAttemptFor,
   startIsOver,
+  startWasRefused,
   startFerret,
 } from './new-ferret-draft.ts';
 import { MoreOptions } from './more-options.tsx';
@@ -215,10 +216,14 @@ export function NewFerretPage({
 }: NewFerretPageProps) {
   // What was typed here before a reload stands in the box again; nothing starts from it.
   const [opened] = useState(() =>
-    openForm(daemon, {
-      ...(initialPrompt === undefined ? {} : { prompt: initialPrompt }),
-      ...(initialFolder === undefined ? {} : { folder: initialFolder }),
-    }),
+    openForm(
+      daemon,
+      {
+        ...(initialAgent === undefined ? {} : { agent: initialAgent }),
+        ...(initialFolder === undefined ? {} : { folder: initialFolder }),
+      },
+      initialPrompt,
+    ),
   );
   const [draft, setDraft] = useState<NewFerretDraft>(opened.draft);
   const [submitting, setSubmitting] = useState(false);
@@ -408,6 +413,7 @@ export function NewFerretPage({
       if (notice !== undefined) setStarted({ id, notice });
       else onNavigate(ferretChatHref(daemon, id));
     } catch (caught) {
+      if (startWasRefused(caught)) kept.refusedStart();
       setError(caught instanceof Error ? caught.message : String(caught));
       setSubmitting(false);
     }

@@ -132,6 +132,22 @@ describe('what is typed on New ferret', () => {
     expect(keptForm(HERE)?.folder).toBe('/work/garden');
   });
 
+  it('keeps a folder changed after a link named one: the same address again is a reload', () => {
+    const h = page({ props: { initialFolder: '/work/pond' } });
+    type(h, 'prompt', 'Dig');
+    type(h, 'folder', '/work/garden');
+    expect(shown(reload(h, { props: { initialFolder: '/work/pond' } }), 'folder')).toBe('/work/garden');
+  });
+
+  it('brings no runtime of a refused start back, so a Launch button of another one is obeyed', async () => {
+    const h = typed({ start: refused() });
+    await start(h);
+    expect(keptForm(HERE)?.attempt).toBeUndefined();
+    const launched = reload(h, { props: { initialAgent: 'claude-b' } });
+    expect(shown(launched, 'prompt')).toBe('Port the page');
+    expect(launched.slot()).toMatchObject({ value: '', preferred: 'claude-b' });
+  });
+
   it('is not wiped by a second tab that only opens, nor by one that writes its own', () => {
     const first = page();
     const second = page({ reloaded: true });
@@ -195,6 +211,23 @@ describe('a reload in the middle of a start', () => {
     expect(posts(again).map(requestOf)).toEqual([first]);
     expect(posts(again)[0]?.body).toEqual(posts(h)[0]?.body);
     expect(keptForm(HERE)).toBeUndefined();
+  });
+
+  it('is the same request too where the address named another folder and runtime than the start used', async () => {
+    const props = { initialFolder: '/work/pond', initialAgent: 'claude-b' };
+    const h = typed({ start: lost(), props });
+    await start(h);
+    const again = reload(h, { props });
+    expect(shown(again, 'folder')).toBe('/work/garden');
+    expect(shown(again, 'runtime')).toBe('claude-a');
+    await start(again);
+    expect(requestOf(posts(again)[0])).toBe(requestOf(posts(h)[0]));
+  });
+
+  it('gives way to a Launch button of another runtime: the words stay, the runtime is the button’s', async () => {
+    const launched = reload(await sentAndLost(), { props: { initialAgent: 'claude-b' } });
+    expect(shown(launched, 'prompt')).toBe('Port the page');
+    expect(launched.slot()).toMatchObject({ value: '', preferred: 'claude-b' });
   });
 
   it('is another request once the words are changed', async () => {

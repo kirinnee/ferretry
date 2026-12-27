@@ -31,6 +31,8 @@ const KeptFormSchema = z.object({
   folder: z.string(),
   /** Set while the folder is one that was picked, not typed (see `NewFerretDraft.folderExact`). */
   folderExact: z.string().optional(),
+  /** What the address named when these words were typed: the same address again is a reload, another one is another wish. */
+  link: z.object({ agent: z.string().optional(), folder: z.string().optional() }).optional(),
   /** The start that was sent for these words and not confirmed yet, and the conversation it continues. */
   attempt: z.object({ requestId: z.string().min(1), payload: z.string() }).optional(),
   picked: KeptPickSchema.optional(),
