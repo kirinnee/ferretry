@@ -87,6 +87,7 @@ export default implementDaemon(manifest, {
         switchLink: gear.switchLink,
         fontsLink: gear.fontsLink,
         note: gear.note,
+        choose: gear.choose,
         fyHome: gear.fyHome,
         cleanup: gear.cleanup,
       },

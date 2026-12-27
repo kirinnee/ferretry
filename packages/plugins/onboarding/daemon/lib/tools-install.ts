@@ -22,6 +22,8 @@ import {
   isPlainPath,
   NIX_LEFT_OUT_WORDS,
   HOME_ELSEWHERE,
+  NIX_BY_HAND,
+  HALF_BY_HAND,
   ODD_HOME,
   type NixLeftOutWord,
   nixIdsOf,
@@ -61,11 +63,13 @@ export interface ToolsInstallDeps {
     /** The downloaded installer is taken away when the root run is over. */
     cleanup(): Promise<void>;
     /** Switches `$FY_HOME/nix/now` to this pin's profile (a new link beside it, then a plain rename); false when it could not. */
-    switchLink(): Promise<boolean>;
+    switchLink(): Promise<'moved' | 'lost' | 'failed'>;
     /** Links the fonts of the profile into the person's own fonts folder, through `now`. */
     fontsLink(): Promise<void>;
     /** Our own note: began (before the installer) or done (after the programs are in). Words for the page only. */
     note(state: 'began' | 'done'): Promise<void>;
+    /** The way the person pressed with (the tick box), stored so a reload shows it again. Optional: a failure here never stops a press. */
+    choose?(way: ToolWay): Promise<void>;
     /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
     fyHome(): Promise<string | undefined>;
   };
@@ -116,6 +120,10 @@ const LEFT_OUT: Readonly<Record<NixLeftOutWord, string>> = {
 };
 const isLeftOutWord = (word: string | undefined): word is NixLeftOutWord =>
   NIX_LEFT_OUT_WORDS.some(known => known === word);
+const LINK_LOST =
+  'The new set lacks a program the old one had, so the link was not moved and nothing on the search path changed.';
+const STILL_MISSING = 'The install ran, but this program is still not on the computer. The line below is yours to run.';
+const TIMED_OUT = 'The programs could not be fetched from cache.nixos.org. Try again in a minute.';
 const NOT_ANSWERED = 'It did not answer when asked, so it was not put on the search path.';
 
 const lines = async (stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> => {
@@ -231,6 +239,7 @@ export class ToolsInstaller {
     // work the page did not name.
     const look = view.nix;
     const nixGear = this.deps.nix;
+    if (asked !== undefined) await nixGear?.choose?.(asked).catch(() => undefined);
     let nixState: JobNix | undefined;
     let useNix = false;
     if (asked === 'nix') {
@@ -255,10 +264,22 @@ export class ToolsInstaller {
     } else if (asked === undefined && nixGear !== undefined && nixIdsOf(missing).length > 0) {
       nixState = { state: 'left-out', why: NO_WAY };
     }
+    // A half /nix that is not ours: nothing is pressed for any tool, whatever way the request names; the system's line is by hand.
+    const halfByHand = look?.half !== undefined && !look.half.began;
     const carried = useNix ? nixIdsOf(missing) : [];
+    // Nix there, but this home cannot use it: what Nix carries is never pressed and never goes to apt/dnf; only the Nix line by hand.
+    const homeFound = await nixGear?.fyHome().catch(() => undefined);
+    const homeUsable = homeFound !== undefined && isPlainPath(homeFound);
+    const byHandNix: readonly ToolId[] =
+      look?.there === true && !useNix && (nixGear === undefined || !homeUsable || nixState?.state === 'left-out')
+        ? nixIdsOf(missing)
+        : [];
     // What root gets: the tools the system manager carries (everything when Nix is left out), and Nix itself when it must be installed.
     const needsInstall = useNix && look?.there !== true;
-    const rootIds = missing.filter(id => !carried.includes(id) && commandOf(view.manager, id) !== undefined);
+    const rootIds = missing.filter(
+      id =>
+        !halfByHand && !carried.includes(id) && !byHandNix.includes(id) && commandOf(view.manager, id) !== undefined,
+    );
     const rootWork = needsInstall || rootIds.length > 0;
     const privilege =
       rootWork && needsRoot(view.manager) ? await this.deps.privilege().catch((): Privilege => 'unknown') : 'root';
@@ -274,6 +295,8 @@ export class ToolsInstaller {
         const row = view.tools.find(entry => entry.id === id);
         if (row?.state === 'present') return { id, state: 'here' };
         if (row?.state !== 'missing') return { id, state: 'failed', why: COULD_NOT_TELL };
+        if (halfByHand) return { id, state: 'failed', why: HALF_BY_HAND, byHand: byHandOf(view.manager, id) };
+        if (byHandNix.includes(id)) return { id, state: 'failed', why: NIX_BY_HAND, byHand: byHandOf('nix', id) };
         if (carried.includes(id)) {
           // Through Nix as the person, no root: unless Nix itself still has to be installed (root, so the password).
           const runs = !needsInstall || canRoot;
@@ -440,14 +463,15 @@ export class ToolsInstaller {
     const answered = ids.filter(id => outcome.answers.has(id));
     // The link is switched when tmux answers (no ferret starts without it): one program that does not come keeps only ITSELF off the path.
     const mustAnswer = ids.includes('tmux') ? outcome.answers.has('tmux') : answered.length > 0;
-    const switched = outcome.built && mustAnswer && (await gear.switchLink().catch(() => false));
+    const moved = outcome.built && mustAnswer ? await gear.switchLink().catch((): 'failed' => 'failed') : 'failed';
+    const switched = moved === 'moved';
     if (switched && answered.includes('fonts')) await gear.fontsLink().catch(() => undefined);
     // The ones that did not answer (or all, when the link could not be switched) are not on the search path.
     for (const tool of job.tools) {
       if (switched && outcome.answers.has(tool.id)) continue;
       if (ids.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
         tool.state = 'failed';
-        tool.why = NOT_ANSWERED;
+        tool.why = moved === 'lost' ? LINK_LOST : NOT_ANSWERED;
         tool.byHand = byHandOf(manager, tool.id);
       }
     }
@@ -468,7 +492,7 @@ export class ToolsInstaller {
         row === undefined || row.state === 'unknown'
           ? COULD_NOT_TELL
           : tried
-            ? undefined
+            ? STILL_MISSING
             : began
               ? STOPPED_BEFORE
               : job.refused === 'wrong-password' || job.refused === 'paused'
@@ -527,7 +551,7 @@ export class ToolsInstaller {
           row === undefined || row.state === 'unknown'
             ? COULD_NOT_TELL
             : tried
-              ? undefined
+              ? STILL_MISSING
               : began
                 ? STOPPED_BEFORE
                 : job.refused === 'wrong-password' || job.refused === 'paused'
@@ -559,6 +583,8 @@ export class ToolsInstaller {
           if (tool.state === 'waiting') tool.state = 'installing';
           if (marker === '@@failed' && person && deferred.includes(tool.id)) {
             tool.state = 'failed';
+            // A program that does not come with "build nothing" has not been fetched: the cache could not be reached (or was too slow).
+            tool.why = TIMED_OUT;
             tool.byHand = byHandOf(manager, tool.id);
             return;
           }

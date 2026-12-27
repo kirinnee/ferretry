@@ -146,6 +146,7 @@ mcp:oauth.json	json	1	0	aac2b75e88e458809d877a5f81c76cccd4b3ec991a03caa62848e0c1
 mcp:sign-in-asks.json	json	1	0	6cd2f81497c82f3eac38e0a4cd5a0a9bd1aa86ff12682c56d450c8663de42719	initial
 mcp:token-bindings.json	json	2	0	35910316e4e11c4e450ac897efaadb83df74b84def840a2931d1ce1fc20e4f0c	initial
 mcp:wrapper-grants.json	json	1	0	9c3ae554567328e6c67310386c7370f07bd4bc691d156bda6bd7fba957f17e78	initial
+onboarding:nix.json	json	1	0	719d2695ec768650f5039d902379a23b69fa945eabc84417ac63a8a233467fe8	initial
 onboarding:progress.json	json	1	0	54df39950b26f4ffea5bdcd1ff0a842ddd0533862baef182aae31ab1019dd892	initial
 opencode:bindings/*.json	json	1	0	3305f3fc810c7c0d757f8eea53adce62d14191372251c19a2de0859e152ecc0a	initial
 packs:replaced.json	json	1	0	7f67225443d67cff1d960cfa69b5b20742a3d9b22806e39c1b21cc581d85f3e3	initial

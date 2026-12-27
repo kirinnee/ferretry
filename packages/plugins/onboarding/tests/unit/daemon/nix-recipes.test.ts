@@ -5,6 +5,7 @@ import {
   NIX_SEARCH_PATH,
   NIX_SWITCHES,
   nixCarries,
+  nixLinesOf,
   nixIdsOf,
   personScriptFor,
   quoted,
@@ -156,7 +157,7 @@ describe('the person text', () => {
     expect(text).not.toContain('profile add');
     const calls = text.split('\n').filter(line => line.includes(' profile install '));
     expect(calls.length).toBe(3);
-    for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile install --profile "$P"`);
+    for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile install --max-jobs 0 --profile "$P"`);
     expect(NIX_SWITCHES).toContain('nix-command flakes');
   });
 
@@ -169,7 +170,7 @@ describe('the person text', () => {
   });
 
   test('each program is asked before the link is switched; the first call is tried once more', () => {
-    expect(text).toContain('twice() { "$@" || "$@"; }');
+    expect(text).toContain('twice() { lim "$@"; r=$?;');
     expect(text).toContain('@@answers tmux');
     expect(text).toContain('@@answers git');
     expect(text).toContain('@@answers fonts');
@@ -180,5 +181,17 @@ describe('the person text', () => {
   test('nothing Nix carries = no text; the profile is one folder per pin', () => {
     expect(personScriptFor('/h/.ferretry', ['chrome'])).toBeUndefined();
     expect(text).toMatch(/P='\/home\/anna\/\.ferretry\/nix\/[0-9a-f]{12}\/profile'/u);
+  });
+});
+
+describe('fetch only', () => {
+  test('every install carries "build nothing", and the text shown is the text run', () => {
+    expect(nixLinesOf('tmux')?.join('\n')).toContain('--max-jobs 0');
+  });
+  test('each program has a limit around it, and a run that hit it is not tried a second time', () => {
+    const text = personScriptFor('/home/anna/.ferretry', ['tmux'], 90) ?? '';
+    expect(text).toContain('timeout -k 10 90');
+    expect(text).toContain('[ $r -eq 124 ] || [ $r -eq 137 ]');
+    expect(text).toContain('@@timeout');
   });
 });

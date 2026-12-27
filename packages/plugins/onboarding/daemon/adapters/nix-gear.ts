@@ -28,18 +28,21 @@ const LOOK_SCRIPT = [
 ].join('\n');
 
 /** Switches a link by a NEW link beside it and a rename (GNU mv takes -T; a Mac's takes -h): arguments are the profile and the link. */
-const LINK_SCRIPT = [
+export const LINK_SCRIPT = [
   'set -e',
   'profile=$1; now=$2',
   'mkdir -p "$(dirname "$now")"',
   'rm -f "$now.new"',
   // A new pin makes a new profile that holds only what was asked: the link moves only when nothing the old one had is missing.
-  'if [ -d "$now/bin" ]; then for f in "$now"/bin/*; do [ -e "$profile/bin/${f##*/}" ] || exit 3; done; fi',
+  'if [ -d "$now/bin" ]; then for f in "$now"/bin/*; do [ -e "$f" ] || continue; [ -e "$profile/bin/${f##*/}" ] || exit 3; done; fi',
   'ln -s "$profile" "$now.new"',
   'mv -fT "$now.new" "$now" 2>/dev/null || mv -fh "$now.new" "$now"',
   // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link, only when no tmux is found anywhere and
   // nothing has that name; it goes away with Nix.
-  'if ! command -v tmux >/dev/null 2>&1 && [ ! -e "$HOME/.local/bin/tmux" ] && [ ! -L "$HOME/.local/bin/tmux" ] && [ -x "$now/bin/tmux" ]; then',
+  // A tmux that lives inside $now does not count as found: the daemon's own path names it, an older build's does not.
+  't=$(command -v tmux 2>/dev/null || true)',
+  'case "$t" in "$now"/*) t="" ;; esac',
+  'if [ -z "$t" ] && [ ! -e "$HOME/.local/bin/tmux" ] && [ ! -L "$HOME/.local/bin/tmux" ] && [ -x "$now/bin/tmux" ]; then',
   '  mkdir -p "$HOME/.local/bin" && ln -s "$now/bin/tmux" "$HOME/.local/bin/tmux"',
   'fi',
 ].join('\n');
@@ -226,18 +229,19 @@ export function nixGear(deps: NixGearDeps) {
         return undefined;
       }
     },
-    switchLink: async (): Promise<boolean> => {
+    /** `moved`; `lost` (the old profile had a program the new one lacks: the link stays); `failed`. */
+    switchLink: async (): Promise<'moved' | 'lost' | 'failed'> => {
       try {
         const root = await base();
-        if (root === undefined) return false;
+        if (root === undefined) return 'failed';
         const ran = await deps.spawn.run(
           'sh',
           ['-c', LINK_SCRIPT, 'link', `${root}/${pinFolder()}/profile`, `${root}/now`],
           { timeout: seconds(15), sealed: true, env: LOCALE, discardOutput: true },
         );
-        return ran.exitCode === 0;
+        return ran.exitCode === 0 ? 'moved' : ran.exitCode === 3 ? 'lost' : 'failed';
       } catch {
-        return false;
+        return 'failed';
       }
     },
     fontsLink: async (): Promise<void> => {
