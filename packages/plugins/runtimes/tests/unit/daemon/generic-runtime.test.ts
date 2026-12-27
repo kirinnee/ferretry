@@ -97,6 +97,8 @@ async function fixture(
     codexToo?: true;
     /** The login `key` drives this tool alone, so no Claude runtime comes with it. */
     keyOfThisToolOnly?: true;
+    /** Profile files that already stand beside `plain`. */
+    profilesToo?: Readonly<Record<string, unknown>>;
     solo?: boolean;
     /** A paired phone that holds every grant; `fresh` is how many passkey proofs it can still give (each is taken once). */
     governed?: { fresh: number };
@@ -280,7 +282,7 @@ async function fixture(
         ...(options.configured === false ? {} : { custom: { harness: key, login: 'key', profile: 'plain' } }),
         ...options.files,
       },
-      profiles: { plain: { contents: [...(options.profile ?? [])] } },
+      profiles: { plain: { contents: [...(options.profile ?? [])] }, ...options.profilesToo },
       'model-sets': {
         pinned: { models: ['provider/model'], default: 'provider/model' },
         gone: { models: ['missing/model'], default: 'missing/model' },
@@ -2623,6 +2625,47 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
       expect(await f.api.get('key' as never)).toMatchObject({ id: 'key', harness: 'fourth' });
     });
   }
+
+  test('a tool whose check fails or finds nothing has no row, and the row shows as soon as it is found', async () => {
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    f.detectFailure(true);
+    expect(await ids(f)).toEqual([]);
+    f.detectFailure(false);
+    const later = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    expect(await ids(later)).toEqual(['key']);
+  });
+
+  test('the reply route picked on a derived row writes its file with the channel; the row stays', async () => {
+    const f = await fixture({ key: 'opencode', configured: false, keyOfThisToolOnly: true, files: {} });
+    (f.facts as { protocol?: unknown }).protocol = {
+      kind: 'acp',
+      streams: true,
+      typedRoute: true,
+      evidence: 'measured',
+    };
+    const staged = await f.proposal({ kind: 'runtime.channel', name: 'key', channel: 'protocol' });
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('key')).toMatchObject({
+      harness: 'opencode',
+      login: 'key',
+      channel: 'protocol',
+    });
+    expect(await ids(f)).toEqual(['key']);
+  });
+
+  test('a derived row whose plain profile is a file already does not write that profile again', async () => {
+    const f = await fixture({
+      configured: false,
+      keyOfThisToolOnly: true,
+      files: {},
+      profilesToo: { 'plain-fourth': { contents: [] } },
+    });
+    const staged = await f.proposal({ kind: 'runtime.label', name: 'key', label: 'Mine' });
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('key')).toMatchObject({ label: 'Mine' });
+  });
 
   test('the setup scan says which tools have a ready row', async () => {
     const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
