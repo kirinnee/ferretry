@@ -6,10 +6,12 @@ import { type Mounted, mount, registerDom } from '../../support/dom.ts';
 
 registerDom();
 
-const GROUP = groupTabs(
+const FOUND = groupTabs(
   ['Plan / Costs', 'Plan / Dates', 'Plan / Risks'].map((title, index) => ({ id: `p${String(index)}`, title })),
 ).find(each => each.kind === 'group');
-if (GROUP === undefined || GROUP.kind !== 'group') throw new Error('a group');
+if (FOUND === undefined || FOUND.kind !== 'group') throw new Error('a group');
+/** Named after the guard, so the rows below keep the narrow type. */
+const GROUP = FOUND;
 
 let view: Mounted | null = null;
 const rects = new Map<string, { top: number; bottom: number; left: number }>();
