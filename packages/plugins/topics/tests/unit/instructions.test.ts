@@ -28,6 +28,10 @@ describe('the Topics instructions', () => {
       '`premise` and `context` are headers: one short line each, never the news.',
       '`fy topic new --file t.yaml`',
       '`fy topic put T12 --file t.yaml`',
+      // The owner, 26 Dec 2026: "topics should be read in full and re-written, like a contiunously updated report".
+      'a report that is true today, never a list of additions',
+      'read it WHOLE, every tab, and write it anew',
+      'What the owner decided, and their own words, may move but never go.',
       'In a text `#T12`, in a command `T12`: a shell, and YAML without quotes, drops `#T12`',
       "only on the owner's yes",
     ])

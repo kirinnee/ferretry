@@ -33,6 +33,14 @@ Good, anybody can answer after it:
 - **Nothing twice.** What stands on another page is named there, not copied.
 - **Old text goes out.** Rewrite the page as it is true today. No "update:" under the old words.
 
+A topic is one report, for somebody who opens it today. When the state really changes, read all of its pages, then write the whole anew:
+
+1. What is true now comes first, on the first page.
+2. Two places that say the same become one.
+3. What is settled becomes one line, or goes out.
+4. Pages stand in the order of what matters now. A page with two lines left goes into another.
+5. What the owner decided, and their own words, may move to another place. They never go out.
+
 What goes where:
 
 - In the item itself: what they need to answer now. Never "see the tab" for the one thing that decides it.

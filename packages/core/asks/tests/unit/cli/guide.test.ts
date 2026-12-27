@@ -20,6 +20,8 @@ describe('the guide to writing for the owner', () => {
       '**Headings that say something.**',
       '**Nothing twice.**',
       '**Old text goes out.**',
+      'read all of its pages, then write the whole anew',
+      'They never go out.',
       'In the item itself: what they need to answer now.',
       'On a page of a topic: what stays true after this question is answered.',
       'at most 4 columns',
