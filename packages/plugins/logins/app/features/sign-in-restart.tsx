@@ -10,9 +10,9 @@
  */
 
 import type { HarnessLoginFlow } from '../../contract/index.ts';
-import { RotateCcw, ShieldCheck } from 'lucide-react';
-import { useId, useState } from 'react';
-import { Button, cn, type ClipboardWriter, CopyButton } from '../ui.ts';
+import { RotateCcw } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Button, type ClipboardWriter, SignInLine, type WindowOpener } from '../ui.ts';
 
 /** Said when a start picked up a sign-in already running for this login. */
 const RESUMED_SENTENCE = 'You started this sign-in earlier, so it carries on from where you left it.';
@@ -27,7 +27,7 @@ export function ResumedNote({ flow }: { readonly flow: HarnessLoginFlow | null }
 }
 
 /** An alternative to the running sign-in, so outlined — never the filled main action. */
-export function StartOverButton({
+function StartOverButton({
   onStartOver,
   busy,
 }: {
@@ -36,109 +36,101 @@ export function StartOverButton({
 }) {
   if (onStartOver === undefined) return null;
   return (
-    <Button type="button" variant="outline" onClick={onStartOver} disabled={busy} data-sign-in-start-over="">
+    <Button type="button" variant="quiet" onClick={onStartOver} disabled={busy} data-sign-in-start-over="">
       <RotateCcw size={16} aria-hidden="true" />
       Start over
     </Button>
   );
 }
 
-/** A link at least this long is shown cut short, with a button for the rest (C59 O5: "the link is too long"). */
-export const LONG_LINK = 48;
-
 /**
- * The sign-in link both harnesses show: one line cut with an ellipsis, and "Show full" / "Show less" to open it. The
- * Copy button always has the whole link. `name` is the tool the link signs in to, for the Copy button's label.
+ * What the link of a running sign-in needs from the screen that holds it (`LoginSignIn`): the way to make a new link, whether this
+ * one was opened, the end the daemon gave it. The panels hand it on to the shared line; they hold none of it themselves.
  */
-export function SignInLink({
+export interface LinkLife {
+  /** Ends the running sign-in and starts a new one over it; answers its link, or nothing when it could not. */
+  readonly renew: () => Promise<string | undefined>;
+  /** The link of THIS sign-in was opened or copied. */
+  readonly opened: boolean;
+  readonly onOpened: () => void;
+  /** The daemon ended the sign-in before anybody used it, or its end passed. */
+  readonly expired: boolean;
+  /** The instant the daemon ends it (ms); absent: alive until the daemon says it ended. */
+  readonly expiresAt?: number | undefined;
+  readonly now?: (() => number) | undefined;
+  readonly open?: WindowOpener | undefined;
+}
+
+/** What a panel shown on its own (a test, a preview) uses: nothing opens, nothing renews. */
+export const NO_LIFE: LinkLife = {
+  renew: async () => undefined,
+  opened: false,
+  onOpened: () => undefined,
+  expired: false,
+};
+
+/** The line of a sign-in with a link: Open and Copy link as buttons in the line, the same for every tool. */
+export function LinkLine({
+  tool,
+  words,
   url,
+  life,
   copy,
-  name = 'Claude',
+  refusal,
+  onRetry,
 }: {
-  readonly url: string;
+  readonly tool: string;
+  readonly words: ReactNode;
+  /** Absent while the sign-in is being prepared: both buttons are busy. */
+  readonly url: string | undefined;
+  readonly life: LinkLife;
   readonly copy: ClipboardWriter;
-  readonly name?: string;
+  readonly refusal?: string | undefined;
+  readonly onRetry?: (() => void) | undefined;
 }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const long = url.length >= LONG_LINK;
-  const shown = !long || open;
   return (
-    <div className="mt-2 flex min-w-0 items-start gap-2">
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <code
-          id={id}
-          data-sign-in-link=""
-          data-expanded={shown}
-          className={cn(
-            'block min-w-0 rounded-control border border-border bg-surface px-2 py-2 font-mono text-meta leading-base text-fg',
-            shown ? 'break-all' : 'truncate',
-          )}
-        >
-          {url}
-        </code>
-        {long ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="self-start"
-            aria-expanded={open}
-            aria-controls={id}
-            data-sign-in-link-toggle=""
-            onClick={() => setOpen(value => !value)}
-          >
-            {open ? 'Show less' : 'Show full'}
-          </Button>
-        ) : null}
-      </div>
-      <CopyButton text={url} label={`Copy the ${name} sign-in link`} write={copy} />
-    </div>
+    <SignInLine
+      tool={tool}
+      words={words}
+      url={url}
+      expired={life.expired}
+      {...(life.expiresAt === undefined ? {} : { expiresAt: life.expiresAt })}
+      {...(life.now === undefined ? {} : { now: life.now })}
+      {...(life.open === undefined ? {} : { open: life.open })}
+      renew={life.renew}
+      opened={life.opened}
+      onOpened={life.onOpened}
+      copy={copy}
+      refusal={refusal}
+      {...(onRetry === undefined ? {} : { onRetry })}
+    />
   );
 }
 
-/**
- * The answers under the paste field, the same for both harnesses: Finish the column's width, then Start over and Cancel
- * as one balanced row (one full-width Cancel where there is no Start over).
- */
-export function SignInAnswers({
-  finishLabel,
-  finishDisabled,
-  finishBusy,
-  finishBusyLabel,
+/** Start over and Cancel under a field: the quiet ways out, never the way on (that is the page's Next). */
+export function WayOut({
   busy,
   onStartOver,
   onCancel,
+  extra,
 }: {
-  readonly finishLabel: string;
-  readonly finishDisabled: boolean;
-  readonly finishBusy: boolean;
-  readonly finishBusyLabel: string;
   readonly busy: boolean;
   readonly onStartOver: (() => void) | undefined;
-  readonly onCancel: () => void;
+  /** Absent in the setup: Back is the way out there. */
+  readonly onCancel: (() => void) | undefined;
+  /** One more quiet button in the same row (the setup page's "Use a key instead"). */
+  readonly extra?: ReactNode;
 }) {
+  if (onStartOver === undefined && onCancel === undefined && extra === undefined) return null;
   return (
-    <div className="flex flex-col gap-3" data-sign-in-actions="">
-      <Button
-        type="submit"
-        variant="primary"
-        disabled={finishDisabled}
-        icon={<ShieldCheck size={16} />}
-        busy={finishBusy}
-        busyLabel={finishBusyLabel}
-      >
-        {finishLabel}
-      </Button>
-      <div
-        className={cn('grid gap-3', onStartOver === undefined ? 'grid-cols-1' : 'grid-cols-2')}
-        data-sign-in-secondary=""
-      >
-        <StartOverButton onStartOver={onStartOver} busy={busy} />
-        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+    <div className="flex flex-wrap items-center gap-2" data-sign-in-secondary="">
+      <StartOverButton onStartOver={onStartOver} busy={busy} />
+      {extra}
+      {onCancel === undefined ? null : (
+        <Button type="button" variant="quiet" onClick={onCancel} disabled={busy} data-sign-in-cancel="">
           Cancel
         </Button>
-      </div>
+      )}
     </div>
   );
 }

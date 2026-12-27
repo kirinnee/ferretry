@@ -1,4 +1,4 @@
-import { installPinnedArchive } from '@ferretry/core-ferrets/contract';
+import { type DownloadProgress, installPinnedArchive } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
 import { KIRO_BINARY_PATH, KIRO_VERSION, releaseFor, type KiroRelease } from './release.ts';
@@ -24,6 +24,7 @@ export type InstallOutcome =
 export async function installRelease(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pick: (uname: string) => KiroRelease | undefined = releaseFor,
+  onBytes?: DownloadProgress,
 ): Promise<InstallOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -41,6 +42,7 @@ export async function installRelease(
     pin: release,
     member: KIRO_BINARY_PATH,
     destination,
+    ...(onBytes === undefined ? {} : { onBytes }),
   });
   if (!done.installed) return done;
   const binary = await installedProgram(kernel);

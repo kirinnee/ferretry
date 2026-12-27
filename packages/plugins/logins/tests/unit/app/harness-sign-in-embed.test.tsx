@@ -362,8 +362,12 @@ describe('the harness sign-in embed', () => {
   });
 });
 
-describe('the idle sign-in press is the page footer’s when the page asks (onboarding O3)', () => {
-  it('with onAct: no button in the body, and the footer gets "Sign in to <tool>" which adds the login and starts the sign-in', async () => {
+describe('the setup page’s sign-in is prepared as it opens (the button rule)', () => {
+  const STEP_UP = {
+    capabilities: [{ capability: 'fleet', use: true, configure: false, configureRefusal: 'step-up-required' }],
+  };
+
+  it('setup: adds the login and starts the sign-in by itself, once, with no press in the body and nothing for the footer', async () => {
     const calls: Call[] = [];
     let added = false;
     const client = scripted(
@@ -386,24 +390,17 @@ describe('the idle sign-in press is the page footer’s when the page asks (onbo
       },
       calls,
     );
-    const acts: ({ label: string; onClick: () => void; disabled?: boolean } | null)[] = [];
-    const view = await mount(
-      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
-    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" setup />);
+    await settle();
     await settle();
     expect(view.container.querySelector('[data-change-submit]')).toBeNull();
-    const act = acts.findLast(spec => spec !== null);
-    expect(act?.label).toBe('Sign in to Claude Code');
-    expect(act?.disabled).toBe(false);
-    await interact(() => act?.onClick());
-    await settle();
     expect(calls.filter(call => call.route === START)).toHaveLength(1);
-    // The sign-in is under way: the footer is given back.
-    expect(acts.at(-1)).toBeNull();
+    expect(view.container.querySelector('[data-sign-in-open]')).not.toBeNull();
+    expect(view.container.querySelector('[data-sign-in-copy-link]')).not.toBeNull();
     await view.unmount();
   });
 
-  it('a login that already needs signing in (expired, or imported not signed in): no button in the body, the footer gets the press', async () => {
+  it('setup: a login that already needs signing in is started by itself, once', async () => {
     const calls: Call[] = [];
     const client = scripted(
       {
@@ -413,24 +410,56 @@ describe('the idle sign-in press is the page footer’s when the page asks (onbo
       },
       calls,
     );
-    const acts: ({ label: string; onClick: () => void } | null)[] = [];
-    const view = await mount(
-      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
-    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" setup />);
     await settle();
-    expect(view.container.querySelector('[data-login-sign-in="start"]')).not.toBeNull();
-    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
-    expect(acts.findLast(spec => spec !== null)?.label).toBe('Sign in to Claude Code');
-    expect(calls.some(call => call.route === START)).toBe(false);
+    await settle();
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
     await view.unmount();
   });
 
-  it('without onAct the panel keeps drawing its own button', async () => {
-    const view = await mount(
-      <HarnessSignInEmbed client={scripted({ [LIST]: loginList(), [GRANTS]: OPEN })} harness="claude-code" />,
-    );
+  it('setup: where a passkey would be asked, nothing starts and the ordinary press stays in the body', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ [LIST]: loginList(), [GRANTS]: STEP_UP }, calls);
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" setup />);
     await settle();
+    await settle();
+    expect(calls.some(call => call.route === START || call.route === STAGE)).toBe(false);
     expect(view.container.querySelector('[data-change-submit]')?.textContent).toBe('Sign in to Claude Code');
     await view.unmount();
+  });
+
+  it('outside the setup nothing starts by itself: the panel keeps its own press', async () => {
+    const calls: Call[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed client={scripted({ [LIST]: loginList(), [GRANTS]: OPEN }, calls)} harness="claude-code" />,
+    );
+    await settle();
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')?.textContent).toBe('Sign in to Claude Code');
+    expect(calls.some(call => call.route === START || call.route === STAGE)).toBe(false);
+    await view.unmount();
+  });
+
+  it('names the account that came in, and says plain "Signed in" where the tool does not tell', async () => {
+    const named = await mount(
+      <HarnessSignInEmbed
+        client={scripted({ [LIST]: loginList(login({ id: 'claude-you', email: 'anna@example.com' })), [GRANTS]: OPEN })}
+        harness="claude-code"
+      />,
+    );
+    await settle();
+    expect(named.container.querySelector('[data-harness-sign-in-who]')?.textContent).toBe(
+      'Signed in as anna@example.com',
+    );
+    await named.unmount();
+    const plain = await mount(
+      <HarnessSignInEmbed
+        client={scripted({ [LIST]: loginList(login({ id: 'claude-you', email: undefined })), [GRANTS]: OPEN })}
+        harness="claude-code"
+      />,
+    );
+    await settle();
+    expect(plain.container.querySelector('[data-harness-sign-in-who]')?.textContent).toBe('Signed in');
+    await plain.unmount();
   });
 });

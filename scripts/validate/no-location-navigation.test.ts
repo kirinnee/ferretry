@@ -37,6 +37,11 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     places: 1,
     reason: 'handing an external link to the real browser (installed iOS app): the address is not a page of this app',
   },
+  'packages/app/src/ui/sign-in-line.tsx': {
+    places: 1,
+    reason:
+      'the sign-in page of another company goes into the NEW window taken at the press, never into this page: the app stays where it is',
+  },
   'packages/app/src/shell/long-wait.tsx': {
     places: 1,
     reason:

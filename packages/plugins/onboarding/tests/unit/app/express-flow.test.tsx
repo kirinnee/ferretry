@@ -24,7 +24,7 @@ const signInFlow = (state: string, more: object = {}) => ({
   loginId: 'claude',
   identity: 'claude-code:claude',
   startedAt: AT,
-  expiresAt: AT,
+  expiresAt: '2999-01-01T00:00:00.000Z',
   state,
   ...(state === 'complete' ? {} : { verificationUrl: 'https://claude.example.test/oauth' }),
   ...more,
@@ -254,7 +254,7 @@ describe('Express, as the person meets it', () => {
     await turns(40);
     expect(find('[data-express-problem]')?.textContent).toContain('There is no money left on your DeepSeek account.');
     // Try again asks for a new ferret, and the one that failed is ended.
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     expect(fake.stops).toEqual(['f1']);
     expect(new Set(fake.starts.map(start => start.requestId)).size).toBe(2);
@@ -279,71 +279,157 @@ describe('Express, as the person meets it', () => {
     expect(sessionStorage.getItem(PLACE)).toBe('{"at":"start"}');
   });
 
-  it('a plan opens one page, takes one code back and goes on by itself; a refused code asks again', async () => {
+  /** A plan whose tool is here: the sign-in starts as the page opens (after the one press that installed the tool). */
+  const planWorld = (refuseFirst = false) => {
     const machine = helloMachine();
-    const codes: unknown[] = [];
+    const codes: (string | undefined)[] = [];
+    const starts: unknown[] = [];
+    const ended: unknown[] = [];
+    const posted: number[] = [];
+    const pages: string[] = [];
     const { call } = machine.client;
     const client = {
       ...machine.client,
-      call: (async (route: string, init: { body?: { code?: string } } = {}) => {
-        if (route === 'POST /v1/logins/sign-in') return signInFlow('awaiting-code');
+      call: (async (route: string, init: { body?: { code?: string }; params?: object } = {}) => {
+        if (route === 'POST /v1/logins/sign-in') {
+          starts.push(init.body);
+          return signInFlow('awaiting-code');
+        }
+        if (route === 'DELETE /v1/logins/sign-in/:flowId') return ended.push(init.params);
         if (route === 'POST /v1/logins/sign-in/:flowId') {
           codes.push(init.body?.code);
+          posted.push(codes.length);
+          // The daemon refuses the first one in words and the sign-in goes on waiting (as it does for an address that is not right).
+          if (refuseFirst && codes.length === 1)
+            return { outcome: 'refused', reason: 'That is not the address this sign-in ends on.' };
           return {
             outcome: 'accepted',
-            flow: codes.length === 1 ? signInFlow('awaiting-code', { lastCode: 'rejected' }) : signInFlow('complete'),
+            flow:
+              codes.length === 1 && !refuseFirst
+                ? signInFlow('awaiting-code', { lastCode: 'rejected' })
+                : signInFlow('complete'),
           };
         }
         return call(route as never, init as never);
       }) as unknown as typeof call,
     };
-    const pages: unknown[] = [];
     const real = window.open;
-    window.open = ((url: string) => pages.push(url)) as unknown as typeof window.open;
+    window.open = ((url: string) => {
+      pages.push(url);
+      return { closed: false, location: { href: '' }, close: () => undefined };
+    }) as unknown as typeof window.open;
+    return { machine, client, codes, starts, ended, pages, restore: () => (window.open = real) };
+  };
+
+  it('a code the machine refuses in words keeps the field, the link and the login: nothing ends, and a right one after it signs in', async () => {
+    const world = planWorld(true);
     try {
-      await draw({ client });
+      await draw({ client: world.client });
       await press('[data-express-go="express"]');
       await press('[data-express-go="claude"]');
       await turns();
-      expect(text()).toContain('Claude will run in Claude Code. We install it for you.');
-      await press('[data-step-next]');
-      await turns();
-      await press('[data-step-next]');
-      expect(pages).toEqual(['https://claude.example.test/oauth']);
-      await paste('wrong');
-      expect(find('[data-express-problem]')?.textContent).toContain('Claude did not accept that.');
-      await paste('right');
-      expect(codes).toEqual(['wrong', 'right']);
+      await press('[data-express-sign-in]');
       await turns(40);
+      await press('[data-sign-in-open]');
+      await turns();
+      await paste('wrong#x');
+      // The sentence stands once, under the field; the link is still there; the sign-in was not ended and no login was taken away.
+      expect(text().split('That is not the address this sign-in ends on.').length - 1).toBe(1);
+      expect(find('[data-sign-in-open]')).not.toBeNull();
+      expect(find('[data-express-key]')).not.toBeNull();
+      expect(world.ended).toEqual([]);
+      expect(world.starts).toHaveLength(1);
+      await paste('right#x');
+      await turns(40);
+      expect(world.codes).toEqual(['wrong#x', 'right#x']);
+      expect(find('[data-express-signed-in]')?.textContent).toBe('Signed in.');
+    } finally {
+      world.restore();
+    }
+  });
+
+  it('a plan: nothing starts until the tool is here; then the sign-in is ready by itself, Next is dark until a code is accepted, and Next only goes on', async () => {
+    const world = planWorld();
+    try {
+      await draw({ client: world.client });
+      await press('[data-express-go="express"]');
+      await press('[data-express-go="claude"]');
+      await turns();
+      // THE TOOL IS NOT HERE: the first line asks for it, and nothing installs or starts without the press.
+      expect(text()).toContain('Claude Code is needed first.');
+      expect(world.starts).toEqual([]);
+      expect((find('[data-step-next]') as HTMLButtonElement).disabled).toBe(true);
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(world.starts).toHaveLength(1);
+      // The link is two buttons in the line, never text; nothing opened by itself.
+      expect(find('[data-sign-in-open]')).not.toBeNull();
+      expect(find('[data-sign-in-copy-link]')).not.toBeNull();
+      expect(text()).not.toContain('claude.example.test');
+      expect(world.pages).toEqual([]);
+      expect((find('[data-step-next]') as HTMLButtonElement).disabled).toBe(true);
+      expect(find('[data-express-missing]')?.textContent).toBe('Open Claude first.');
+      await press('[data-sign-in-open]');
+      await turns();
+      expect(find('[data-express-missing]')?.textContent).toBe('Paste the code first.');
+      // A live link is opened by the page's own link (href), not by a window the script takes: nothing here took one.
+      expect(world.pages).toEqual([]);
+      // A refused code: the sentence at the field, the sign-in still there; the new paste is a new request.
+      await paste('wrong#x');
+      expect(find('[data-express-problem]')?.textContent).toContain('Claude did not accept that.');
+      await paste('right#x');
+      expect(world.codes).toEqual(['wrong#x', 'right#x']);
+      await turns(40);
+      // ACCEPTED: both lines ticked, the account said as it is known, and the page does not jump.
+      expect(find('[data-express-signed-in]')?.textContent).toBe('Signed in.');
+      expect((find('[data-step-next]') as HTMLButtonElement).disabled).toBe(false);
       expect(JSON.stringify({ ...sessionStorage })).not.toContain('right');
+      expect(view?.container.innerHTML).not.toContain('right#x');
+      await press('[data-step-next]');
+      await turns(40);
+      // Next only goes on: no code is sent from the bottom button, and no second sign-in starts.
+      expect(world.codes).toEqual(['wrong#x', 'right#x']);
+      expect(world.starts).toHaveLength(1);
       expect(sessionStorage.getItem(PLACE)).toContain('"login":"claude"');
     } finally {
-      window.open = real;
+      world.restore();
+    }
+  });
+
+  it('a plan: one code is one request however many presses reach it (paste, Check, a double press)', async () => {
+    const world = planWorld();
+    try {
+      await draw({ client: world.client });
+      await press('[data-express-go="express"]');
+      await press('[data-express-go="claude"]');
+      await press('[data-express-sign-in]');
+      await turns(40);
+      await paste('right#x');
+      await press('[data-express-check]').catch(() => undefined);
+      await press('[data-express-check]').catch(() => undefined);
+      await turns(40);
+      expect(world.codes.filter(code => code === 'right#x')).toHaveLength(1);
+    } finally {
+      world.restore();
     }
   });
 
   it('another way in the middle of a plan’s sign-in ends it and takes its empty login away', async () => {
-    const machine = helloMachine();
-    const ended: unknown[] = [];
-    const { call } = machine.client;
-    const client = {
-      ...machine.client,
-      call: (async (route: string, init: { params?: object } = {}) => {
-        if (route === 'POST /v1/logins/sign-in') return signInFlow('awaiting-code');
-        if (route === 'DELETE /v1/logins/sign-in/:flowId') return ended.push(init.params);
-        return call(route as never, init as never);
-      }) as unknown as typeof call,
-    };
-    await draw({ client });
-    await press('[data-express-go="express"]');
-    await press('[data-express-go="claude"]');
-    await press('[data-step-next]');
-    await turns();
-    expect([...machine.logins]).toEqual(['claude']);
-    await press('[data-step-back]');
-    await turns();
-    expect(ended).toEqual([{ flowId: 'f1' }]);
-    expect([...machine.logins]).toEqual([]);
+    const world = planWorld();
+    try {
+      await draw({ client: world.client });
+      await press('[data-express-go="express"]');
+      await press('[data-express-go="claude"]');
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect([...world.machine.logins]).toEqual(['claude']);
+      await press('[data-step-back]');
+      await turns();
+      expect(world.ended).toEqual([{ flowId: 'f1' }]);
+      expect([...world.machine.logins]).toEqual([]);
+    } finally {
+      world.restore();
+    }
   });
 
   it('what could not be taken away now is taken away the next time, never forgotten', async () => {
@@ -439,7 +525,7 @@ describe('Express, as the person meets it', () => {
       }),
     });
     await turns(40);
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     expect(fake.starts).toHaveLength(1);
     stop.release();
@@ -450,7 +536,7 @@ describe('Express, as the person meets it', () => {
     refuses = false;
     stop = gate();
     stop.release();
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     expect(fake.stops).toEqual(['f1']);
     expect(fake.starts).toHaveLength(2);
@@ -469,7 +555,7 @@ describe('Express, as the person meets it', () => {
       }),
     });
     await turns(40);
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     await press('[data-step-back]');
     await turns(40);
@@ -501,7 +587,7 @@ describe('Express, as the person meets it', () => {
     });
     await press('[data-express-go="express"]');
     await press('[data-express-go="claude"]');
-    await press('[data-step-next]');
+    await press('[data-express-sign-in]');
     await turns();
     await press('[data-step-back]');
     await turns();
