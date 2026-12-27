@@ -2,6 +2,7 @@ import { describeGrantRefusal, ferretOf, grantRefusalCode, STEP_UP_REQUIRED_CODE
 import { jsonResponse } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import { GIT_ACCOUNT_CAPS, GitGhEndpoints } from '../../../contract/index.ts';
+import { type GhActsConfig, ghActsRoutes } from '../../lib/gh-acts-page.ts';
 import { ghHelpArgs } from '../../lib/gh-format.ts';
 import { actorOf } from '../../routes.ts';
 import { mergeActOf } from '../merge-consent/target.ts';
@@ -54,3 +55,9 @@ export function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
     },
   });
 }
+
+/** Every route about `gh`: Ferretry's own `gh` run, and the page "GitHub" that says what ferrets may do with it. */
+export const ghRoutes = (runner: Pick<GhRunner, 'run'>, config: GhActsConfig) => ({
+  ...ghRunRoutes(runner),
+  ...ghActsRoutes(config),
+});
