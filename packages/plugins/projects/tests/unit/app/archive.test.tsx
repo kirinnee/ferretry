@@ -29,12 +29,16 @@ const afterNext = async (mounted: Mounted, waitForNext = true): Promise<void> =>
   await press(buttonNamed(mounted, 'Make it a project'));
   if (!waitForNext) return;
   const probe = (): string => (mounted.container.textContent ?? '').slice(0, 400);
-  await settled(
-    mounted,
-    c =>
-      c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
-    `the page after the press (PROBE: ${probe()})`,
-  );
+  try {
+    await settled(
+      mounted,
+      c =>
+        c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
+      `the page after the press (PROBE: ${probe()})`,
+    );
+  } catch (cause) {
+    throw new Error(`PROBE ${(mounted.container.textContent ?? '').slice(0, 500)} :: ${String(cause)}`);
+  }
   if (mounted.container.querySelector('[data-create-step="name"]') !== null)
     await press(buttonNamed(mounted, 'Create project'));
 };
