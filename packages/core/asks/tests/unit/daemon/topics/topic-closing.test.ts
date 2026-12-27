@@ -107,6 +107,10 @@ describe('the owner closes a topic', () => {
     expect(await stateOf(topic.id)).toBe('archived');
     expect(await topics.closeTopic('host', topic.id, 'again')).toEqual({ closed: false });
   });
+  test('what is no topic is refused, to close and to open', async () => {
+    expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
+    expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
+  });
   test('opening it again brings it back whole', async () => {
     const topic = await closed();
     expect(await topics.openTopic('host', topic.id)).toEqual({ opened: true });
