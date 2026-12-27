@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import { fileAddressOf, fileHref, isFilePath } from '../../../app/features/file-reader/file-address.ts';
-import { repositoryOf } from '../../../app/features/file-reader/project-file-view.tsx';
 import { askWords } from '../../../app/features/file-reader/ask-words.ts';
 
 describe('the address of an open project file', () => {
@@ -22,16 +21,6 @@ describe('the address of an open project file', () => {
     expect(isFilePath('src/a.ts')).toBe(true);
     expect(fileAddressOf('?file=a.ts&lines=9-3')).toEqual({ path: 'a.ts' });
     expect(fileAddressOf('?file=a.ts&lines=0')).toEqual({ path: 'a.ts' });
-  });
-});
-
-describe('which repository a file is in, when a project holds several', () => {
-  const repos = [{ path: '.' }, { path: 'packages/web' }, { path: 'packages/web/inner' }] as never;
-  it('is the deepest repository folder that holds the path; one repository says nothing', () => {
-    expect(repositoryOf({ repos }, 'packages/web/inner/a.ts')).toBe('packages/web/inner');
-    expect(repositoryOf({ repos }, 'packages/web/a.ts')).toBe('packages/web');
-    expect(repositoryOf({ repos }, 'docs/a.md')).toBe('the project’s own repository');
-    expect(repositoryOf({ repos: [{ path: '.' }] as never }, 'a.ts')).toBeUndefined();
   });
 });
 

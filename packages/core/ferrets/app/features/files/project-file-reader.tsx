@@ -3,8 +3,9 @@
  *
  * It reads through the route Projects owns (`GET /v1/projects/:id/files/content`: a person's masked read, behind the file list's
  * own privacy rules) and draws the answer with the same `FileBody` a ferret's file view uses, so a project file looks and
- * behaves like a ferret's. It is read only and knows nothing of a ferret: no edit, no version, no "open in a ferret". The bar
- * marks lines (the caller keeps them in the address), copies, and carries one slot the caller fills (Projects' "Ask a ferret").
+ * behaves like a ferret's. It is read only and knows nothing of a ferret: no edit, no version, no "open in a ferret". The one-row
+ * head holds what the caller leads with (a back arrow), the path, Copy as an icon and one slot the caller fills (Projects' "Ask a ferret").
+ * Text is marked by selecting it; lines named in the address (`?lines=`) are marked too.
  */
 import { Check, Copy } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -95,77 +96,12 @@ const useProjectFile = (client: FerretsClient, projectId: string, path: string) 
   return { read, retry: () => setAttempt(count => count + 1) };
 };
 
-const number = (text: string): number | undefined => {
-  const value = Number(text);
-  return Number.isInteger(value) && value >= 1 ? value : undefined;
-};
-
-/** From / To fields that mark lines, and a button that clears the mark. */
-function MarkLines({
-  selection,
-  onSelect,
-}: {
-  readonly selection: FerretsFileReaderSelection | undefined;
-  readonly onSelect: (selection: FerretsFileReaderSelection | undefined) => void;
-}) {
-  const [from, setFrom] = useState(selection === undefined ? '' : String(selection.line));
-  const [to, setTo] = useState(selection?.endLine === undefined ? '' : String(selection.endLine));
-  useEffect(() => {
-    setFrom(selection === undefined ? '' : String(selection.line));
-    setTo(selection?.endLine === undefined ? '' : String(selection.endLine));
-  }, [selection]);
-  const start = number(from);
-  const end = to === '' ? undefined : number(to);
-  const valid = start !== undefined && (to === '' || (end !== undefined && end >= start));
-  return (
-    <form
-      className="flex flex-wrap items-center gap-xs text-meta text-muted"
-      data-file-reader-mark=""
-      onSubmit={event => {
-        event.preventDefault();
-        if (valid && start !== undefined) onSelect(end === undefined ? { line: start } : { line: start, endLine: end });
-      }}
-    >
-      <label className="flex items-center gap-1">
-        Lines from
-        <input
-          className="kt-input"
-          style={{ width: '4.5rem' }}
-          inputMode="numeric"
-          value={from}
-          onChange={event => setFrom(event.target.value)}
-          aria-label="Mark lines from"
-        />
-      </label>
-      <label className="flex items-center gap-1">
-        to
-        <input
-          className="kt-input"
-          style={{ width: '4.5rem' }}
-          inputMode="numeric"
-          value={to}
-          onChange={event => setTo(event.target.value)}
-          aria-label="Mark lines to"
-        />
-      </label>
-      <button type="submit" className="kt-btn kt-btn--sm" disabled={!valid}>
-        Mark
-      </button>
-      {selection !== undefined && (
-        <button type="button" className="kt-btn kt-btn--sm" onClick={() => onSelect(undefined)}>
-          Clear mark
-        </button>
-      )}
-    </form>
-  );
-}
-
 function ProjectFileReaderView({
   client,
   projectId,
   path,
   selection,
-  onSelect,
+  lead,
   renderAsk,
 }: FerretsFileReaderProps & { readonly client: FerretsClient }) {
   const { read, retry } = useProjectFile(client, projectId, path);
@@ -197,26 +133,30 @@ function ProjectFileReaderView({
 
   return (
     <div className="grid min-w-0 max-w-full gap-xs" data-file-reader={path}>
-      <div className="flex flex-wrap items-center justify-between gap-xs">
-        <span className="mono min-w-0 break-all text-ui text-fg" data-file-reader-path="">
-          {path}
+      <div className="flex min-w-0 items-center gap-xs" data-file-reader-head="">
+        {lead as ReactNode}
+        {/* The path is cut at its FRONT (the file's own name is the part to read); the whole path is on a press and as the title. */}
+        <span
+          className="mono min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-ui text-fg"
+          style={{ direction: 'rtl', textAlign: 'left' }}
+          title={path}
+          data-file-reader-path=""
+        >
+          <bdi>{path}</bdi>
         </span>
-        <span className="flex flex-wrap items-center gap-xs">
-          {file !== undefined && content !== undefined && (
-            <button
-              type="button"
-              className="kt-btn kt-btn--sm"
-              onClick={copy}
-              aria-label="Copy the marked or selected text, or the file"
-            >
-              {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          )}
-          {ask}
-        </span>
+        {file !== undefined && content !== undefined && (
+          <button
+            type="button"
+            className="kt-btn kt-btn--sm shrink-0"
+            onClick={copy}
+            aria-label={copied ? 'Copied' : 'Copy the selected or marked text, or the file'}
+            title="Copy"
+          >
+            {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+          </button>
+        )}
+        {ask}
       </div>
-      {file !== undefined && content !== undefined && <MarkLines selection={selection} onSelect={onSelect} />}
       {read.state === 'loading' && <Loading what="the file" kind="panel" />}
       {read.state === 'refused' && (
         <Note tone="warn" role="status">

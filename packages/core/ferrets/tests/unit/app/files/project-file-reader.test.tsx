@@ -31,7 +31,7 @@ const settled = async (view: Awaited<ReturnType<typeof mount>>, ready: (c: HTMLE
 
 const draw = (client: FerretsClient, props: Record<string, unknown> = {}) => {
   const reader = createFileReader(client);
-  return reader.render({ projectId: 'p-1', path: 'src/a.ts', onSelect: () => undefined, ...props }) as never;
+  return reader.render({ projectId: 'p-1', path: 'src/a.ts', ...props }) as never;
 };
 
 describe('ferrets.file-reader (a project file, drawn with the ferret file viewer)', () => {
@@ -108,6 +108,27 @@ describe('ferrets.file-reader (a project file, drawn with the ferret file viewer
     expect(selectedIn(body)).toContain('two');
     globalThis.getSelection()?.removeAllRanges();
     expect(selectedIn(body)).toBe('');
+    await view.unmount();
+  });
+
+  it('is ONE row: what the caller leads with, the path cut at its front (whole path as the title), Copy as an icon, then the ask slot; no lines form', async () => {
+    const view = await mount(
+      draw(
+        clientWith(() => ({ path: 'src/a.ts', size: 5, content: 'x\n' })),
+        {
+          path: 'argon/lib/very/deep/long.ts',
+          lead: <b data-lead="">back</b>,
+          renderAsk: () => <i data-ask-slot="">ask</i>,
+        },
+      ),
+    );
+    await settled(view, c => c.querySelector('[data-file-reader-head] button') !== null, 'the head');
+    const head = view.container.querySelector('[data-file-reader-head]') as HTMLElement;
+    expect([...head.children].map(node => node.tagName)).toEqual(['B', 'SPAN', 'BUTTON', 'I']);
+    expect(head.querySelector('[data-file-reader-path]')?.getAttribute('title')).toBe('argon/lib/very/deep/long.ts');
+    expect(head.querySelector('button')?.textContent).toBe('');
+    expect(view.container.querySelector('[data-file-reader-mark]')).toBeNull();
+    expect(view.container.textContent).not.toContain('Lines from');
     await view.unmount();
   });
 });

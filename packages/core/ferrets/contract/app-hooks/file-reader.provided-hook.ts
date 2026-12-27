@@ -32,8 +32,8 @@ export interface FerretsFileReaderProps {
   readonly path: string;
   /** The marked lines, when the address names some. */
   readonly selection?: FerretsFileReaderSelection;
-  /** The person marked other lines (or cleared the mark with `undefined`): the caller writes it into the address. */
-  readonly onSelect: (selection: FerretsFileReaderSelection | undefined) => void;
+  /** Drawn first in the viewer's one-row head (Projects' back arrow). */
+  readonly lead?: unknown;
   /** Drawn in the viewer's bar: given a reader of what is marked or selected right now. */
   readonly renderAsk?: (about: () => FerretsFileAbout) => unknown;
 }

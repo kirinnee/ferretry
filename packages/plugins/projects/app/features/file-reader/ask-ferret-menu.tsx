@@ -12,7 +12,7 @@ import { askWords } from './ask-words.ts';
 const STATE_WORDS: Readonly<Record<FerretRow['state'], string>> = {
   starting: 'Starting',
   working: 'Working',
-  idle: 'Waiting for you',
+  idle: 'Rests',
   stopped: 'Stopped',
 };
 
