@@ -143,7 +143,7 @@ const ItemShape = {
   type: ItemTypeSchema,
   /** What the owner wanted ("What you wanted"), or with `idea` the ferret's own idea. */
   about: part('about'),
-  /** Two more parts, each written only when it says something: what this rests on ("Based on") and what lies beside it ("Around it"). */
+  /** Two more parts, each written only when it says something: what this rests on ("Based on") and what lies beside it ("Context"). */
   basis: part('basis').optional(),
   around: part('around').optional(),
   /** The owner did not ask for this: it is the ferret's own idea. A fact, so no reader guesses it from how `about` begins. */
@@ -391,7 +391,7 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
   const blocks: string[] = [];
   if (item.need !== NOT_NEEDED) blocks.push(`**What I need from you:** ${item.need}`);
   if (said(item.basis)) blocks.push(`**Based on:** ${item.basis}`);
-  if (said(item.around)) blocks.push(`**Around it:** ${item.around}`);
+  if (said(item.around)) blocks.push(`**Context:** ${item.around}`);
   if (item.steps !== undefined)
     blocks.push(
       [
