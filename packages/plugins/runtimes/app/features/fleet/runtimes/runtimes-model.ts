@@ -24,7 +24,7 @@ import {
   profileDisplayName,
   runtimeWords,
 } from '../../../../contract/index.ts';
-import type { LoginStatusWord, PlanLoginFacts } from '@ferretry/plugin-logins/contract';
+import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
 import { type HarnessKind, otherHarnessesShort, plural } from '../../../lib/logins-view.ts';
 import {
@@ -229,8 +229,6 @@ export interface PickableLogin extends WordsLogin {
   readonly harnesses: readonly HarnessKind[];
   /** The agents the daemon offers this login for NEWLY (narrower than `harnesses`); absent: every one of `harnesses`. */
   readonly offeredFor?: readonly HarnessKind[] | undefined;
-  /** What the login says of its variables and preset: what a maker's plan rule reads (`planWarning`). */
-  readonly environment?: PlanLoginFacts['environment'];
   readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
   /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
   readonly machine?: { readonly label: string; readonly signedIn: string };

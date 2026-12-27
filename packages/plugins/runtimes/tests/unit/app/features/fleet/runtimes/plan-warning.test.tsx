@@ -114,9 +114,18 @@ describe('Add runtime', () => {
 
 describe('an account’s page: Use it with', () => {
   const draw = async (login: Record<string, unknown>, lines: Record<string, string> | undefined) => {
+    // An agent is offered for an account when the machine has a model for it on that account.
+    const withModels = machine({
+      tools: TOOLS.tools,
+      nativeModels: ['opencode', 'copilot'].map(harness => ({
+        login: String(login['id']),
+        harness,
+        models: ['glm-5.4'],
+      })),
+    });
     const view = await mount(
       <AccountUses
-        machine={TOOLS}
+        machine={withModels}
         runtimes={[]}
         loginId={String(login['id'])}
         name="Plan"

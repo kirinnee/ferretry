@@ -200,7 +200,8 @@ export function AddRuntimeForm({
     machine?.tools.find(tool => tool.harness === key)?.label ?? harnessName(key);
   const native = harness !== undefined && !HARNESSES.includes(harness);
   // One plain line, asking nothing: the maker's plan does not list this agent (plan-rules.ts owns it); said once the account AND the agent stand.
-  const planLine = credential === undefined || harness === undefined ? undefined : planWarning(credential, harness);
+  const planLogin = credential === undefined ? undefined : logins.find(item => item.id === credential.id);
+  const planLine = planLogin === undefined || harness === undefined ? undefined : planWarning(planLogin, harness);
 
   // What the daemon checks a model against: a runtime already on this login and harness says it with its names, else the harness does.
   const known = harness === undefined ? undefined : onLogin(harness, runtimes);
