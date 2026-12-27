@@ -91,6 +91,7 @@ describe('config confirm (POST /v1/config/confirm) claims loosen-config', () => 
 describe('claimOwnerOnly with the act its refusal names', () => {
   test.each([
     ['the browser proxy test (test-browser-proxy)', STEP_UP_ACTS.testBrowserProxy, STEP_UP_ACTS.loosenConfig],
+    ['deleting older copies (delete-older-copies)', STEP_UP_ACTS.deleteOlderCopies, STEP_UP_ACTS.loosenConfig],
   ] as const)('should accept %s’s own proof once and refuse another act’s', async (_name, own, other) => {
     const accepted = await enrolled();
     await accepted.prove(own);
