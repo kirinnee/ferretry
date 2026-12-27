@@ -891,17 +891,7 @@ export class AcpRunner implements Runner, AcpApi {
     const child = live?.child;
     if (live === undefined || child === undefined || live.sessionId === undefined || live.view.phase === 'exited')
       return { kind: 'unavailable' };
-    if (
-      live.view.phase !== 'idle' ||
-      live.held !== undefined ||
-      live.sending !== undefined ||
-      live.prompting !== undefined ||
-      live.queue.length > 0 ||
-      live.configuring ||
-      live.delivering ||
-      live.replaying
-    )
-      return { kind: 'busy' };
+    if (this.#occupied(live)) return { kind: 'busy' };
     live.configuring = true;
     try {
       const names = (Object.keys(options) as (keyof AcpConfig)[]).filter(name => options[name] !== undefined);
@@ -1092,6 +1082,30 @@ export class AcpRunner implements Runner, AcpApi {
     if (live === undefined) return 'gone';
     if (ferret !== undefined && live.ferret !== ferret) return undefined;
     return { handle, ...(live.child === undefined ? {} : { pid: live.child.pid }), processStart: live.startedAt };
+  }
+
+  /**
+   * Whether anything is under way: a turn, a question held for a person, a prompt being written or waiting in the queue, a change of
+   * options or a replay, or an extension call a person approved (it runs OUTSIDE a turn, so the phase stays idle while it does).
+   */
+  #occupied(live: Live): boolean {
+    return (
+      live.view.phase !== 'idle' ||
+      live.held !== undefined ||
+      live.sending !== undefined ||
+      live.prompting !== undefined ||
+      live.queue.length > 0 ||
+      live.configuring ||
+      live.delivering ||
+      live.replaying ||
+      live.extensionsInFlight > 0
+    );
+  }
+
+  async quiet(handle: RunnerHandle, ferret: FerretId): Promise<'idle' | 'busy' | undefined> {
+    const live = this.#liveOf(handle, ferret);
+    if (live === undefined) return undefined;
+    return this.#occupied(live) ? 'busy' : 'idle';
   }
 
   async look(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerLook | undefined> {

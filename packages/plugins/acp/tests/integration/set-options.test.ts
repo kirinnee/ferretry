@@ -165,3 +165,43 @@ describe('what the agent says it runs, after the start options were sent', () =>
     expect(w.runner.agentModels?.(FERRET)?.current).toBe('m1');
   });
 });
+
+describe('is anything under way (the one answer setOptions and the move gate both read)', () => {
+  test('at rest it is idle, and a handle nothing runs has no answer', async () => {
+    const { w, handle } = await started({ setAnswer: 'echo' });
+    expect(await w.runner.quiet?.(handle, FERRET)).toBe('idle');
+    expect(await w.runner.quiet?.('%none' as RunnerHandle, FERRET)).toBeUndefined();
+  });
+
+  test('a turn under way is busy, and idle again when it ends', async () => {
+    const { w, handle } = await started({ setAnswer: 'echo', prompts: [[{ wait: 300 }, { end: 'end_turn' }]] });
+    await w.runner.deliver(handle, { text: 'work' });
+    expect(await w.runner.quiet?.(handle, FERRET)).toBe('busy');
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    expect(await w.runner.quiet?.(handle, FERRET)).toBe('idle');
+  });
+
+  test('a message held or being written between two turns is busy: a restart there would lose it', async () => {
+    const { w, handle } = await started({ setAnswer: 'echo', prompts: [[{ end: 'end_turn' }]] });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const delivered = w.runner.deliver(handle, { text: 'first', beforeWrite: async () => await gate });
+    expect(await w.runner.quiet?.(handle, FERRET)).toBe('busy');
+    release();
+    await delivered;
+    await until(async () => (await w.runner.quiet?.(handle, FERRET)) === 'idle');
+  });
+
+  test('an approved extension call runs outside a turn and still counts: busy for the gate and for setOptions, idle once it ends', async () => {
+    const { w, handle } = await started({ setAnswer: 'echo' });
+    const call = w.runner.request(FERRET, '_ferretry/hang' as never, {}, 400);
+    await until(async () => (await w.runner.quiet?.(handle, FERRET)) === 'busy');
+    expect(await w.runner.setOptions(FERRET, { model: 'm2' })).toEqual({ kind: 'busy' });
+    expect(await setCalls(w)).toBe(0);
+    await call;
+    expect(await w.runner.quiet?.(handle, FERRET)).toBe('idle');
+    expect((await w.runner.setOptions(FERRET, { model: 'm2' })).kind).toBe('set');
+  });
+});

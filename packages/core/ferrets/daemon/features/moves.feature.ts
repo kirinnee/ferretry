@@ -112,6 +112,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         pane,
         // What identifies the pane a rollback must find unchanged: handle, pid and start; unknown proves nothing.
         paneIdentity: async id => paneIdentityKey(await identify(id)),
+        // An agent with no log (an ACP agent) is asked of its own runner: a turn, a tool, a question, a held message or an extension call under way.
+        agentState: async id => {
+          const ferret = id as unknown as FerretId;
+          const record = registry.get(ferret);
+          if (record?.handle === undefined) return 'gone';
+          const runner = runnerOf(ferret);
+          // A runner that cannot say is NOT "free". One with nothing live behind the handle has no agent to hurt.
+          if (runner?.quiet === undefined) return 'unanswered';
+          return (await runner.quiet(record.handle as RunnerHandle, ferret)) ?? 'gone';
+        },
         // No tool names are read from the transcript yet, so an open tool is classified unknown and the gate refuses on it
         // (the fail-closed answer a session with no transcript always gave).
         transcripts: { tail: async () => [] },

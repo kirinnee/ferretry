@@ -39,6 +39,13 @@ runtime serves, the same one New ferret shows. The change goes in this order, an
    runtime, with the same conversation and the new model, through the move onto its own runtime. It is the Restart's own gate:
    work that would be lost refuses, in words, and nothing is changed. A ferret cannot restart itself this way; a person or its lead can.
 
+**The gate of a Restart and of Change login, for such an agent.** It keeps no log the gate can read open tools from, so the gate asks the
+agent's own runner (`Runner.quiet`, one answer: is anything under way?): a turn, a tool, a question held for a person, a message
+held or being written, an options change, or an approved extension call (it runs outside a turn) is `busy` and is refused in the plain
+sentence "The agent is in the middle of a turn. Try again when this turn has ended.", as a model change is, and `setOptions` reads the
+same function. A runner that cannot answer is NOT free: it refuses. An agent nothing runs is not in anybody's way. A force press says
+that what the agent was in the middle of is lost.
+
 Speed (fast) is not offered for these agents, and the app shows no control for it. Claude and Codex keep their pane switch unchanged.
 
 Which models a ferret may be switched to is what **the runtime it was started on** serves, read from the ferret's own record
