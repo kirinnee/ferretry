@@ -158,7 +158,7 @@ describe('Now', () => {
     const world = topicWorld();
     world.topic = topicRead({ state: 'archived', topic: { ...topicRead().topic, context: '', tabs: [] } });
     const root = await draw(world);
-    expect(root.textContent).not.toContain('Context');
+    expect(root.textContent).not.toContain('Around it');
     expect(root.querySelector('[data-topic-archived]')).not.toBeNull();
   });
 });
