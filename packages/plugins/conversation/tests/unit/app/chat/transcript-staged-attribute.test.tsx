@@ -43,8 +43,14 @@ test('marker gone, no data-staged left on any row; while it stands, exactly the 
   const content = must(view.container.querySelector('.fy-transcript-content'), 'the content box');
   const seen: string[] = [];
   let sawMarker = false;
-  const watch = new MutationObserver(() => {
-    if (content.querySelector('.fy-transcript-staged') !== null) sawMarker = true;
+  const watch = new MutationObserver(records => {
+    // The marker may be put in and taken out again before this runs, so look at what was ADDED, not at what stands.
+    if (
+      records.some(record =>
+        [...record.addedNodes].some(node => node instanceof Element && node.classList.contains('fy-transcript-staged')),
+      )
+    )
+      sawMarker = true;
     const wrong = problem(content);
     if (wrong !== null) seen.push(wrong);
   });
@@ -61,5 +67,6 @@ test('marker gone, no data-staged left on any row; while it stands, exactly the 
   expect(problem(content)).toBeNull();
   // The older page is on screen (mounted) once released.
   expect(view.container.textContent).toContain('Invented 0');
-  expect(typeof sawMarker).toBe('boolean');
+  // The older page really was staged (the marker was put in): otherwise nothing above proves anything.
+  expect(sawMarker).toBe(true);
 });
