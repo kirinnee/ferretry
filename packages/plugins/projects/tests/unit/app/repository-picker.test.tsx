@@ -210,26 +210,30 @@ describe('the repository picker', () => {
   });
 
   it('shows 250 rows and 1,200 (the newest 1,000 and a search that finds more) without losing the button', async () => {
-    const big = await open({ [READ]: answer('github-1', 'anna', many(250)) });
-    await settled(big.mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
-    // A long list draws only what is seen (60 rows), the foot still counts all of them.
-    expect(big.mounted.container.querySelectorAll('[data-choice]')).toHaveLength(60);
-    expect(text(big.mounted)).toContain('250 repositories, newest first');
-    await big.mounted.unmount();
-    // The end of the drawn rows coming into view draws the next 60, until all are there.
+    // The page's own watcher of the end of the drawn rows, named by hand (whether the test DOM has one varies by suite group).
     const real = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver = class {
-      constructor(private readonly onSee: (entries: { isIntersecting: boolean }[]) => void) {}
-      observe(): void {
-        this.onSee([{ isIntersecting: true }]);
-      }
-      disconnect(): void {}
-      unobserve(): void {}
-      takeRecords(): never[] {
-        return [];
-      }
-    } as unknown as typeof IntersectionObserver;
+    const watcher = (sees: boolean) =>
+      class {
+        constructor(private readonly onSee: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe(): void {
+          if (sees) this.onSee([{ isIntersecting: true }]);
+        }
+        disconnect(): void {}
+        unobserve(): void {}
+        takeRecords(): never[] {
+          return [];
+        }
+      } as unknown as typeof IntersectionObserver;
     try {
+      // A long list draws only what is seen (60 rows), the foot still counts all of them.
+      globalThis.IntersectionObserver = watcher(false);
+      const big = await open({ [READ]: answer('github-1', 'anna', many(250)) });
+      await settled(big.mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
+      expect(big.mounted.container.querySelectorAll('[data-choice]')).toHaveLength(60);
+      expect(text(big.mounted)).toContain('250 repositories, newest first');
+      await big.mounted.unmount();
+      // The end of the drawn rows coming into view draws the next 60, until all are there.
+      globalThis.IntersectionObserver = watcher(true);
       const seen = await open({ [READ]: answer('github-1', 'anna', many(250)) });
       await settled(
         seen.mounted,
