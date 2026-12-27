@@ -24,6 +24,8 @@ beforeAll(async () => {
     clock,
     publish: { changed: () => undefined },
     activity: (() => 'unavailable') as never,
+    isHelper: async ferret => ferret === 'helper-ferret',
+    mask: async texts => texts.map(text => text.replaceAll('hunter2-made-up', '[secret]')),
   });
 });
 afterAll(async () => await rig.dispose());
@@ -73,6 +75,14 @@ const answer = async (id: AskId) => {
     { etag: read.etag, reply: { type: 'choice', choice: 'a' } },
     { ...meta(), by: 'device:phone' },
   );
+};
+const raw = async (sql: string, params: readonly unknown[]): Promise<void> => {
+  const done = await rig.store().commit({
+    request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+    statements: [{ sql, params: [...params] }],
+    changes: [],
+  });
+  if (!done.ok) throw new Error('raw statement failed');
 };
 const cards = async (query: { ferret?: string } = {}) => await topics.topicCards('asks', query);
 
@@ -138,6 +148,49 @@ describe('what waits for the owner, and the decisions', () => {
     expect((await cards()).cards.find(each => each.id === made.id)?.waiting).toBe(0);
     await raise(made.id, 'Decide me');
     expect((await cards()).cards.find(each => each.id === made.id)?.waiting).toBe(1);
+  });
+  test('a to-do with a step open waits for the owner though its action is Got it; ticked or a plain Got it it does not', async () => {
+    tick += 1;
+    const made = await topic('Jobs and news', []);
+    const job = await raise(made.id, 'Restart the laptop', 'got-it');
+    const waitingNow = async () => (await cards()).cards.find(each => each.id === made.id)?.waiting;
+    expect(await waitingNow()).toBe(0);
+    const page = (done: object) =>
+      JSON.stringify({ type: 'todo', steps: [{ id: 'one', text: 'Restart' }], ticks: { round: 1, done } });
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.page', json(?)) WHERE ask_id = ?", [
+      page({}),
+      Number(String(job.id).slice(1)),
+    ]);
+    expect(await waitingNow()).toBe(1);
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.page', json(?)) WHERE ask_id = ?", [
+      page({ one: 'x' }),
+      Number(String(job.id).slice(1)),
+    ]);
+    expect(await waitingNow()).toBe(0);
+  });
+
+  test("a helper's question to its lead is not counted as waiting for the owner", async () => {
+    tick += 1;
+    const made = await topic('Helper asks', []);
+    await topics.raiseAgenda('board', agenda(made.id, 'Which way?'), {
+      ...meta(),
+      by: 'helper-ferret',
+      raiseKey: 'k:helper',
+    });
+    const card = (await cards()).cards.find(each => each.id === made.id);
+    expect(card?.waiting).toBe(0);
+  });
+
+  test('a saved secret in a premise or a status tab is hidden in the line, and the line follows the newest version only', async () => {
+    tick += 1;
+    const one = await topic('Secret premise', [], 'The key is hunter2-made-up. More.');
+    const two = await topic('Secret status', [
+      { id: 's', title: 'Status', type: 'status', body: 'Use hunter2-made-up now. Then more.' },
+    ]);
+    const lines = (await cards()).cards;
+    expect(lines.find(each => each.id === one.id)?.line?.text).toBe('The key is [secret].');
+    expect(lines.find(each => each.id === two.id)?.line?.text).toBe('Use [secret] now.');
+    expect(JSON.stringify(lines)).not.toContain('hunter2');
   });
   test('a Got it that was read is no decision, and nothing waiting shows 0 (the page draws nothing for it)', async () => {
     tick += 1;

@@ -154,6 +154,13 @@ export default implementDaemon(manifest, {
       // A topic or agenda write marks its ask for the search index: `v2.changed` announces it AND starts the index job.
       publish: { changed: payload => v2.changed(payload) },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
+      mask: async texts =>
+        await kernel.redaction.read(async scope =>
+          Promise.all(
+            texts.map(async text => (scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text))),
+          ),
+        ),
+      isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
     });
     // Requests: agendas that block work. They expire in the SAME job that wakes snoozes (no second timer).
     const requests = new RequestsService({
