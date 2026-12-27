@@ -440,6 +440,13 @@ export interface BrowsersApi {
   /** The pages one ferret holds, by id and name only. */
   pagesOf(ferret: FerretId): Promise<readonly BrowserPageRef[]>;
   /**
+   * The ferret's LIVE pages that stand with the owner: a page it asked the owner to look at, or one the owner took over
+   * (a takeover ends the ask, so the ask alone is not the answer). Ids and names only, like {@link pagesOf}: no address,
+   * no title. A control record or a page list that cannot be read THROWS, never an empty list. Optional: an absent method
+   * means the reader cannot tell, and a reader that needs the answer treats that as held (the Warden's move rule).
+   */
+  pagesWithOwner?(ferret: FerretId): Promise<readonly BrowserPageRef[]>;
+  /**
    * The ADDRESS of the page `name` that `ferret` holds, as `scheme://host[:port]` only (never a path, query or fragment:
    * what a page's address carries is the page's to say). THE AGENT-CONTROL GATE IS ASKED HERE, live on every call:
    * with "What agents may control › Browsers" off (or undetermined) it refuses with `ApiError(403,

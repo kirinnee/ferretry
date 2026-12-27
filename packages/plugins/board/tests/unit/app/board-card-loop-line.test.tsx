@@ -23,6 +23,22 @@ const envOf = (model: BoardModel): BoardTaskEnv => ({
   places: taskPlaces(model),
 });
 
+describe('the line of a card that went back', () => {
+  it('says who and why, whole, and a card that did not has none', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'doing', lane: 'doing', wentBack: 'Moved back by Nova: the wrong folder' }),
+      boardTask('F2', { laneId: 'doing', lane: 'doing' }),
+    ]);
+    view = await mount(
+      <KanbanView env={envOf(model)} hideClosed={false} model={model} projectName={() => 'ferretry'} />,
+    );
+    const line = (task: string): string | undefined =>
+      view?.container.querySelector<HTMLElement>(`[data-task="${task}"] [data-went-back]`)?.textContent ?? undefined;
+    expect(line('F1')).toBe('Moved back by Nova: the wrong folder');
+    expect(line('F2')).toBeUndefined();
+  });
+});
+
 describe('the line "now" of a card', () => {
   it('has a row of its own with the words, and a card with no loop has none', async () => {
     const model = await boardModelOf([
