@@ -86,7 +86,7 @@ const NIX_BIN = '/nix/var/nix/profiles/default/bin';
 export const NIX_SEARCH_PATH = `$HOME/.nix-profile/bin:${NIX_BIN}:/run/current-system/sw/bin`;
 
 /** The profile of this pin: a link a `nix profile install --profile` makes; `now` will name it. */
-export const profileOf = (dataHome: string): string => `${dataHome}/nix/${pinFolder()}/profile`;
+const profileOf = (dataHome: string): string => `${dataHome}/nix/${pinFolder()}/profile`;
 
 /** What each carried tool must answer before the link is switched. */
 const ANSWERS: Readonly<Record<string, string>> = {

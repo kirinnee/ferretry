@@ -186,7 +186,6 @@ export function nixGear(deps: NixGearDeps) {
         discardOutput: true,
       });
     },
-    /** The person's choice (the tick box). */
     /** Whether our own folders can be made (or are there) the safe way, as the person; asked right before a press. */
     folderOk: async (): Promise<boolean> => {
       try {
@@ -202,6 +201,7 @@ export function nixGear(deps: NixGearDeps) {
         return false;
       }
     },
+    /** The person's choice (the tick box). */
     choose: async (way: ToolWay): Promise<void> => {
       await deps.state.update(ONBOARDING_NIX, (current: NixNote | undefined) => ({
         ...(current ?? EMPTY_NIX_NOTE),
