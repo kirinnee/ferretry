@@ -353,7 +353,7 @@ export function OverlayFrame({
             inert={columnHidden}
             style={
               columnHidden
-                ? { display: 'none' }
+                ? { visibility: 'hidden' }
                 : chatRect === null
                   ? undefined
                   : ({
