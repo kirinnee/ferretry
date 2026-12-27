@@ -47,6 +47,8 @@ export interface CopyDeps extends Pick<PlacementDeps, 'keyPresent' | 'loginOf' |
   readonly projects: Pick<ProjectsApi, 'find' | 'list' | 'folderGate' | 'adoptCopy' | 'setAccounts'>;
   /** The project's key for the account: its files, or a refusal (never the computer's own access). */
   readonly keyKit: (account: GitAccountId, project: string) => Promise<AccountKit>;
+  /** True when ssh, ssh-agent and ssh-add are all found on this computer; false names the one fault that is told as it is. */
+  readonly sshPresent?: () => Promise<boolean>;
   readonly disk: CopyDisk;
   readonly newId: () => string;
   readonly now: () => number;
@@ -231,6 +233,13 @@ export class CopyService {
     try {
       if (ticked.length > 0) await this.deps.keyKit(account.id, project.id);
     } catch {
+      const noSsh = (await this.deps.sshPresent?.().catch(() => true)) === false;
+      if (noSsh)
+        throw new ApiError(
+          503,
+          `${GIT_COPY_WORDS.sshMissing}${linked ? GIT_COPY_WORDS.stillLinked(account.login).replace(/^/u, ' ') : ''}`,
+          GIT_ACCOUNT_CODES.agentUnavailable,
+        );
       throw new ApiError(
         503,
         `Ferretry could not make or use a key for @${account.login} in this project, so nothing was copied.${linked ? GIT_COPY_WORDS.stillLinked(account.login).replace(/^/u, ' ') : ''}`,

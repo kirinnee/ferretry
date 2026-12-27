@@ -59,6 +59,8 @@ interface Options {
   platform?: NodeJS.Platform;
   ends?: Record<string, CopyEnd | (() => Promise<CopyEnd>)>;
   keyFails?: boolean;
+  /** ssh is not on the computer. */
+  noSsh?: boolean;
   free?: number;
   githubNow?: Record<number, { owner: string; name: string } | 404>;
   /** GitHub ANSWERS a status (as the real api does) instead of a repository. */
@@ -165,6 +167,7 @@ function world(options: Options = {}) {
       return { socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: true, signing: false };
     },
     keyPresent: async () => false,
+    sshPresent: async () => options.noSsh !== true,
     loginOf: async id => accounts.get(id as GitAccountId)?.login,
     freeKb: async () => options.free,
     platform: options.platform ?? 'linux',
@@ -266,6 +269,20 @@ describe('a press', () => {
     await expect(w.press([1])).rejects.toMatchObject({ status: 503, message: expect.stringContaining('@anna') });
     expect(w.ran).toEqual([]);
     expect(w.linked).toEqual([[ANNA]]);
+  });
+  test('no ssh on the computer: said as it is, with the way to fix it, the link stays and is said, nothing else is blamed', async () => {
+    const w = world({ keyFails: true, noSsh: true });
+    const said = (await w.press([1]).catch((e: unknown) => e)) as ApiError;
+    expect(said.status).toBe(503);
+    expect(said.message).toContain(GIT_COPY_WORDS.sshMissing);
+    expect(said.message).toContain(GIT_COPY_WORDS.stillLinked('anna'));
+    expect(w.ran).toEqual([]);
+    expect(w.linked).toEqual([[ANNA]]);
+    // a key that fails with ssh present keeps today's sentence
+    const other = world({ keyFails: true });
+    await expect(other.press([1])).rejects.toMatchObject({
+      message: expect.stringContaining('could not make or use a key'),
+    });
   });
   test('a changed placement is a 409 with the new answer; nothing is linked or copied', async () => {
     const w = world();
