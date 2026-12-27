@@ -242,6 +242,9 @@ export const WATCH_STATE = defineState({
   // Format 2 held at most 50 repositories and no `bytesCut`; both only widen, so the step passes the body on (docs/upgrade-step.md).
   // A format 1 file is one step too old (the Ferretry in between does that step), as the kernel's one-step rule says.
   upgrade: { from: 2, run: widenWatchLimits },
+  // A snapshot is only what GitHub last said and is read again: a file the code cannot read (too old to upgrade, say a format 1 one from
+  // a computer that skipped releases) never takes the whole plugin down. It reads as "never looked", and the store replaces it on the next write.
+  onDamaged: { narrower: 'reads as never looked: the next look is a silent baseline and rewrites the file' },
   schema: WatchSnapshotSchema,
   // 8 MiB. The schema's own bounds (`max(MAX_WATCHED_REPOS)`, `max(100)` PRs) allow far more than this, so the DAEMON cuts a snapshot
   // to `SNAPSHOT_BUDGET_BYTES` (6 MiB, newest PRs kept, the repository says `morePulls`) BEFORE it writes: the store's refusal is the
