@@ -24,6 +24,31 @@ export interface PreviewRun {
   readonly alive: boolean;
 }
 
+/** One copy of the Ferretry folder an update made beside it. */
+export interface HomeCopy {
+  /** When it was made, by the computer's own clock, and its only name here: `20261227-121100`. The path never leaves the host. */
+  readonly stamp: string;
+  readonly kilobytes: number;
+  /** Whether the press would delete it: never one of the newest three, and never the one `back` goes back to. */
+  readonly older: boolean;
+}
+
+export interface HomeCopies {
+  /** The newest first. */
+  readonly copies: readonly HomeCopy[];
+  /** The copy the way back would take, `null` when there is none with its programs beside it. Never `older`. */
+  readonly back: string | null;
+  /** What a deletion that was cut off left; the next press takes it too. */
+  readonly unfinishedKilobytes: number;
+  /** A deletion runs now. The sizes are the ones known before it. */
+  readonly deleting: boolean;
+  /** The last deletion could not take everything away. */
+  readonly failed: boolean;
+}
+
+/** `changed`: the copies are not the ones that were shown any more; nothing was deleted. `busy`: a deletion runs already. */
+export type DeleteCopiesOutcome = { readonly kind: 'started' | 'changed' | 'busy' };
+
 /**
  * EVERY VARIABLE A PREVIEW UPDATE GETS from whoever starts it; nothing else reaches the script that replaces the programs. So no
  * shell and no service can name another place to download from, another daemon, or code for bash to run first (`BASH_ENV`).
@@ -87,6 +112,10 @@ export interface UpdateHostPort {
   launchPreview(): Promise<UpdateLaunchOutcome>;
   /** The preview update started last, also by the daemon before this one; `undefined` when there was none. */
   previewRun(): Promise<PreviewRun | undefined>;
+  /** The copies the updates left beside the Ferretry folder. Reads their sizes from the disk, so only a page that shows them asks. */
+  homeCopies(): Promise<HomeCopies>;
+  /** Deletes the older ones, and only when `stamps` are exactly the ones {@link HomeCopy.older} marks now. */
+  deleteOlderCopies(stamps: readonly string[]): Promise<DeleteCopiesOutcome>;
   /**
    * `<fy> daemon restart`, detached the same way: the client's own restart verb, so the restart takes the same lifecycle
    * claim, hands the daemon back to whatever supervises it (or starts it again itself) and keeps ferrets running. The
