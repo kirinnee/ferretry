@@ -4,7 +4,7 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
-import { ferret, owner, testHost, type TestHost } from '@ferretry/kernel/testing';
+import { ferret, owner, type TestCaller, testHost, type TestHost } from '@ferretry/kernel/testing';
 import topics from '../../daemon/index.ts';
 
 /**
@@ -27,9 +27,12 @@ beforeAll(async () => {
 });
 afterAll(async () => await host.stop());
 
-const press = async (enabled: boolean, as = owner()) => await host.request('PATCH', SWITCH, { as, body: { enabled } });
+/** Every write names its request, as the app and `fy` do. */
+const write = () => ({ headers: { 'x-fy-request-id': crypto.randomUUID() } });
+const press = async (enabled: boolean, as: TestCaller = owner()) =>
+  await host.request('PATCH', SWITCH, { ...write(), as, body: { enabled } });
 const newTopic = async (title: string, by: FerretId = LEAD) =>
-  await host.request('POST', '/v1/topics', { as: ferret(by), body: topicOf(title) });
+  await host.request('POST', '/v1/topics', { ...write(), as: ferret(by), body: topicOf(title) });
 
 describe('one ferret\u2019s Topics switch, through the real Asks', () => {
   test('off: its new topic is refused, another ferret\u2019s is made; on again: it is made', async () => {

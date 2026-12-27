@@ -66,7 +66,7 @@ export function createWorkModePanel(runtime: BoardRuntime) {
           Work
           <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
         </label>
-        {line === '' ? null : <p className="pb-1 text-meta text-muted">{line}</p>}
+        {line === '' ? null : <p className="px-2 pb-1 text-meta text-muted">{line}</p>}
       </div>
     );
   };
