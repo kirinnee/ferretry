@@ -1,6 +1,7 @@
 /** The agents' folder over this plugin's own kernel-made `downloads` root: `<home>/state/git-accounts/downloads`. */
 import type { FencedPath, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { CLOSED_PUSHES_FILE } from '../lib/closed-pushes.ts';
 
 type RunRoot = Pick<
   RootHandle,
@@ -70,7 +71,7 @@ export function rootRunFolder(root: RunRoot): RunFolder {
 }
 
 /**
- * Shim repair owns two EXACT scopes under agent-homes, separate from downloads. Each base is checked against the
+ * Shim repair owns two EXACT scopes under agent-homes, separate from downloads; beside them lies ONE file, the closed pushes. Each base is checked against the
  * home anchor; a symlink to a sibling is refused. Removing the config is ONE descriptor-relative tree removal,
  * rather than a list followed by separately resolved removes that a swapped parent could redirect.
  */
@@ -94,6 +95,10 @@ export function rootGhShimFolder(roots: Pick<RootsPort, 'root'>): RunFolder {
       throw new Error('git-accounts: shim removal is not supported');
     },
     publish: async (name, text, mode) => {
+      if (name === CLOSED_PUSHES_FILE) {
+        await managed.publish(locate(managed, name), new TextEncoder().encode(text), { mode });
+        return;
+      }
       if (name !== 'shims/gh' && name !== 'shims/git-ssh') throw new Error('git-accounts: unexpected shim name');
       await shims.publish(locate(shims, name.slice('shims/'.length)), new TextEncoder().encode(text), { mode });
     },
