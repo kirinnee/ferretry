@@ -413,7 +413,7 @@ for (const [width, wide] of [
     () =>
       scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
         await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
-        await page.waitForSelector('[data-answer-quickly]');
+        await page.waitForSelector(wide ? '[data-answer-quickly="head"]' : '[data-answer-quickly="line"]');
         await settled(page);
         const seen = await page.evaluate(() => {
           const shown = (selector: string): DOMRect | null => {
