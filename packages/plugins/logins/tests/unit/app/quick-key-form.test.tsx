@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
-import { QuickKeyForm, quickKeyVariable } from '../../../app/features/quick-key-form.tsx';
+import { QuickKeyForm, quickKeyFields } from '../../../app/features/quick-key-form.tsx';
 import type { ProviderPresetView } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { typeInto } from './support/typing.ts';
+
+/** The variable that names the key in the quick form (the full form has none). */
+const keyOf = (preset: ProviderPresetView) => quickKeyFields(preset)?.key;
 
 // The one-click provider form: it asks only for the key, files it in the Vault under the preset's secret name, and the
 // login holds a `${secret:NAME}` reference — the key reaches no field, sentence or login file.
@@ -97,7 +100,7 @@ const routes = (held: unknown, calls: Call[]) =>
   );
 
 const mountForm = async (client: ReturnType<typeof routes>, added: string[] = [], more: string[] = []) => {
-  const variable = must(quickKeyVariable(ZAI), 'the key variable');
+  const variable = must(keyOf(ZAI), 'the key variable');
   return mount(
     <QuickKeyForm
       client={client}
@@ -119,20 +122,21 @@ afterEach(() => {
 
 describe('which providers get the key-only form', () => {
   it('picks the one secret of a preset that asks for nothing else a person must type', () => {
-    expect(quickKeyVariable(ZAI)?.name).toBe('ANTHROPIC_AUTH_TOKEN');
+    expect(keyOf(ZAI)?.name).toBe('ANTHROPIC_AUTH_TOKEN');
   });
 
   it('leaves a preset that needs a typed value, a second key or a cloud credential to the full form', () => {
     const url = must(ZAI.variables[0], 'the base URL');
     const token = must(ZAI.variables[1], 'the key');
     const timeout = must(ZAI.variables[2], 'the timeout');
-    const typed = { ...ZAI, variables: [{ ...url, value: undefined }, token, timeout] } as ProviderPresetView;
-    expect(quickKeyVariable(typed)).toBeUndefined();
+    // A value only the person knows (not the address of their own endpoint) is another field: the full form.
+    const typed = { ...ZAI, variables: [url, token, { ...timeout, required: true }] } as ProviderPresetView;
+    expect(keyOf(typed)).toBeUndefined();
     const second = { ...ZAI, variables: [...ZAI.variables, { ...token, name: 'OTHER_KEY', secret: 'OTHER' }] };
-    expect(quickKeyVariable(second as ProviderPresetView)).toBeUndefined();
+    expect(keyOf(second as ProviderPresetView)).toBeUndefined();
     const cloud = { ...ZAI, cloudCredential: { kinds: ['aws'], suggested: 'aws-main' } };
-    expect(quickKeyVariable(cloud as unknown as ProviderPresetView)).toBeUndefined();
-    expect(quickKeyVariable({ ...ZAI, variables: [url] } as ProviderPresetView)).toBeUndefined();
+    expect(keyOf(cloud as unknown as ProviderPresetView)).toBeUndefined();
+    expect(keyOf({ ...ZAI, variables: [url] } as ProviderPresetView)).toBeUndefined();
   });
 });
 
@@ -302,6 +306,27 @@ describe('the key-only form', () => {
     expect(c.innerHTML).not.toContain(KEY);
     for (const input of Array.from(c.querySelectorAll('input'))) expect(input.value).toBe('');
     for (const input of Array.from(c.querySelectorAll('input'))) expect(input.getAttribute('value') ?? '').toBe('');
+    await view.unmount();
+  });
+
+  it('says the field was emptied, and files and adds nothing, when the page was in the background during the question', async () => {
+    const calls: Call[] = [];
+    const view = await mountForm(routes(holding('ZAI_API_KEY'), calls));
+    const c = view.container;
+    await type(view, KEY);
+    await press(c.querySelector('[data-change-submit]'), 'Add');
+    await until(() => c.querySelector('[data-quick-key-held]') !== null, 'the question');
+    await interact(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    await press(c.querySelector('[data-quick-key-replace]'), 'replace');
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the sentence');
+    expect(c.querySelector('[data-change-refusal]')?.textContent).toContain(
+      'The key field was emptied while this page was in the background. Paste the key again.',
+    );
+    expect(calls.filter(call => call.route === FILE || call.route === STAGE)).toHaveLength(0);
     await view.unmount();
   });
 
@@ -525,7 +550,7 @@ const mountBoth = async (calls: Call[], added: string[]) => {
     <QuickKeyForm
       client={client}
       preset={BOTH}
-      variable={must(quickKeyVariable(BOTH), 'the key variable')}
+      variable={must(keyOf(BOTH), 'the key variable')}
       onAdded={id => added.push(id)}
       onCancel={() => undefined}
       onMore={() => undefined}
@@ -534,19 +559,59 @@ const mountBoth = async (calls: Call[], added: string[]) => {
 };
 
 describe('a preset that drives several CLIs', () => {
-  it('asks which CLI, and with the 2nd one makes a Codex login that carries only Codex’s variables', async () => {
+  it('with no tool chosen asks nothing about tools: ONE login with every half, every variable, no halves sent', async () => {
     const calls: Call[] = [];
     const added: string[] = [];
     const view = await mountBoth(calls, added);
     const c = view.container;
-    const radios = Array.from(c.querySelectorAll<HTMLInputElement>('[data-quick-key-harness] input[type="radio"]'));
-    expect(radios.map(radio => radio.value)).toEqual(['claude-code', 'codex']);
-    expect(radios.find(radio => radio.checked)?.value).toBe('claude-code');
-    await interact(() => must(radios[1] ?? null, 'the Codex card').click());
+    expect(c.querySelector('[data-quick-key-harness]')).toBeNull();
+    expect(c.querySelector('input[type="radio"]')).toBeNull();
     await type(view, KEY);
     await press(c.querySelector('[data-change-submit]'), 'Add');
     await until(() => added.length > 0, 'the login to be added');
+    expect(calls.find(call => call.route === STAGE)?.body).toEqual({
+      kind: 'login.add',
+      id: 'claude-both-cli',
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'both-cli',
+      env: {
+        ANTHROPIC_BASE_URL: 'https://both.test/anthropic',
+        OPENAI_BASE_URL: 'https://both.test/v1',
+        BOTH_API_KEY: `\${secret:BOTH_KEY}`,
+      },
+    });
+    await view.unmount();
+  });
 
+  it('locked to Codex makes a Codex login that carries only Codex’s variables and its own half', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'BOTH_KEY' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const view = await mount(
+      <QuickKeyForm
+        client={client}
+        preset={BOTH}
+        variable={must(keyOf(BOTH), 'the key variable')}
+        lock="codex"
+        onAdded={id => added.push(id)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+      />,
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => added.length > 0, 'the login to be added');
     expect(calls.find(call => call.route === STAGE)?.body).toEqual({
       kind: 'login.add',
       id: 'codex-both-cli',
@@ -555,26 +620,6 @@ describe('a preset that drives several CLIs', () => {
       store: 'environment',
       preset: 'both-cli',
       env: { OPENAI_BASE_URL: 'https://both.test/v1', BOTH_API_KEY: `\${secret:BOTH_KEY}` },
-    });
-    await view.unmount();
-  });
-
-  it('makes a Claude Code login with only Claude Code’s variables when the first CLI is left chosen', async () => {
-    const calls: Call[] = [];
-    const added: string[] = [];
-    const view = await mountBoth(calls, added);
-    await type(view, KEY);
-    await press(view.container.querySelector('[data-change-submit]'), 'Add');
-    await until(() => added.length > 0, 'the login to be added');
-
-    expect(calls.find(call => call.route === STAGE)?.body).toEqual({
-      kind: 'login.add',
-      id: 'claude-both-cli',
-      harness: 'claude-code',
-      halves: ['claude-code'],
-      store: 'environment',
-      preset: 'both-cli',
-      env: { ANTHROPIC_BASE_URL: 'https://both.test/anthropic', BOTH_API_KEY: `\${secret:BOTH_KEY}` },
     });
     await view.unmount();
   });
@@ -597,7 +642,7 @@ describe('a preset that drives several CLIs', () => {
       <QuickKeyForm
         client={client}
         preset={BOTH}
-        variable={must(quickKeyVariable(BOTH), 'the key variable')}
+        variable={must(keyOf(BOTH), 'the key variable')}
         lock="ferretry-free"
         spenderTool
         onAdded={id => added.push(id)}
@@ -644,9 +689,11 @@ describe('the tile', () => {
     await press(c.querySelector('[data-quick-key-more]'), 'More fields…');
     expect(c.querySelector('[data-quick-key-form]')).toBeNull();
     const fields = Array.from(c.querySelectorAll<HTMLInputElement>('[data-add-login-form="zai-glm"] input'));
+    // The address, the slot's reference, the key field, the timeout, the nickname.
     expect(fields.map(field => field.value)).toEqual([
       'https://api.z.ai/api/anthropic',
       `\${secret:ZAI_API_KEY}`,
+      '',
       '',
       '',
     ]);
@@ -654,8 +701,14 @@ describe('the tile', () => {
   });
 
   it('sends a preset that needs more than a key to the full form straight away', async () => {
-    const [url, ...rest] = ZAI.variables;
-    const needy = { ...ZAI, variables: [{ ...url, value: undefined }, ...rest] };
+    // A model nothing fills in is a value only the person knows (an address would be asked in the quick form).
+    const needy = {
+      ...ZAI,
+      variables: [
+        ...ZAI.variables,
+        { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
+      ],
+    };
     const client = scripted({ 'GET /v1/logins/presets': { presets: [needy] }, [LIST]: loginList(login()) });
     const view = await mount(<AddLoginPanel client={client} />);
     const c = view.container;
@@ -703,7 +756,7 @@ describe('a provider only another tool spends (a GitHub Copilot token)', () => {
       <QuickKeyForm
         client={client}
         preset={copilot}
-        variable={must(quickKeyVariable(copilot), 'the token variable')}
+        variable={must(keyOf(copilot), 'the token variable')}
         onAdded={id => added.push(id)}
         onCancel={() => undefined}
         onMore={() => undefined}

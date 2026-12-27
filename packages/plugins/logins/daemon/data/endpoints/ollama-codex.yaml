@@ -1,7 +1,7 @@
 # Codex on a model served by Ollama on this machine.
 label: Ollama (local)
 harness: codex
-summary: Codex on a model Ollama serves on this machine, through Codex's own Ollama provider. Nothing leaves the machine.
+summary: A model Ollama serves on this machine. Nothing leaves the machine.
 group: self-hosted
 docs: https://docs.ollama.com/integrations/codex
 verified: '2026-10-16'
