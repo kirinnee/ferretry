@@ -13,7 +13,6 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
-import { pairPhone } from './bad-network/phone.ts';
 import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 import { pageSettled } from '../support/browser/index.ts';
@@ -68,7 +67,23 @@ const startPressed = async (): Promise<void> => {
 
 beforeAll(async () => {
   world = await startWorld({ seed: 17, talk: true, board: false });
-  ({ context, page } = await pairPhone(world));
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  await page.goto(target.url);
+  // The code goes in AFTER, in the page: no tool echoes it, and it is never logged or screenshotted.
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+    timeout: 240_000,
+    polling: 500,
+  });
 }, 900_000);
 
 afterAll(async () => {
