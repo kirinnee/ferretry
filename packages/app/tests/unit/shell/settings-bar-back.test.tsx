@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '../../../src/connect/provides.ts';
-import { type Mounted } from '../../support/dom.ts';
+import { settleUntil } from '../../../src/testing/settle.ts';
+import { interact, type Mounted } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf } from './frame-fixtures.tsx';
 
 /**
@@ -12,7 +13,10 @@ import { bootApp, entryOf, manifestOf } from './frame-fixtures.tsx';
 
 const demo = manifestOf('demo', {
   ui: {
-    screens: [{ id: 'inbox', path: 'inbox', nav: { label: 'Inbox', order: 1 } }],
+    screens: [
+      { id: 'inbox', path: 'inbox', nav: { label: 'Inbox', order: 1 } },
+      { id: 'item', path: 'item', layer: 'overlay' },
+    ],
     settings: [{ id: 'one', label: 'Logins', order: 10, group: 'supervision' }],
   },
 });
@@ -20,7 +24,10 @@ const demoEntry = entryOf(
   demo,
   provideToShell(
     implementApp(demo, {
-      build: () => ({ screens: { inbox: () => <p>inbox page</p> }, settings: { one: () => <p>one</p> } }),
+      build: () => ({
+        screens: { inbox: () => <p>inbox page</p>, item: () => <p>item page</p> },
+        settings: { one: () => <p>one</p> },
+      }),
     }),
     {},
   ),
@@ -63,5 +70,33 @@ describe('the title bar inside a Settings page (phone)', () => {
     });
     view = wide.view;
     expect(q('.fy-settings-back')).toBeNull();
+  });
+
+  test('the way back is in the NEW bar after an item opened over the page and closed again', async () => {
+    const app = await bootApp({
+      surfaces: [demoEntry],
+      machines: ['d1'],
+      path: '/d/d1/settings/demo/one',
+      viewport: 'phone',
+    });
+    view = app.view;
+    expect(q('[data-slot="phone-title-back"] .fy-settings-back')?.textContent).toBe('‹ Logins');
+    const go = async (path: string): Promise<void> => {
+      await interact(() => {
+        window.history.pushState(null, '', path);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    };
+    await go('/d/d1/item');
+    await settleUntil(() => q('[data-overlay-screen]') !== null, 'the item over the page', interact);
+    await interact(() => document.body.querySelector<HTMLElement>('[data-overlay-close]')?.click());
+    await settleUntil(() => q('[data-overlay-screen]') === null, 'the item closed', interact);
+    await settleUntil(
+      () => q('[data-slot="phone-title-back"] .fy-settings-back') !== null,
+      'the way back in the bar again',
+      interact,
+    );
+    expect(q('[data-slot="phone-title-back"] .fy-settings-back')?.textContent).toBe('‹ Logins');
+    expect(view.container.querySelectorAll('.fy-settings-back').length, 'one way back, not two').toBe(1);
   });
 });
