@@ -12,7 +12,10 @@ import type { AgendaAction, AgendaRound, AnswerInput, ItemPage } from '../../../
 import type { AskDb } from '../store/rows.ts';
 import type { Plan } from '../store/queries.ts';
 
-/** Whether the round asks something: a choice, a form or a later always; a to-do while a step is open; a Got it never. */
+/**
+ * Whether the round asks something: a choice, a form or a later always; a to-do while a step is open; a Got it never.
+ * Its SQL twin is `TOLD_SQL` (`daemon/find/plans.ts`, told = not asking); change the one and the table row in open-task-links.test.ts says so.
+ */
 export const asksTheOwner = (
   action: Pick<AgendaAction, 'type'>,
   page?: Pick<ItemPage, 'type' | 'steps' | 'ticks'>,

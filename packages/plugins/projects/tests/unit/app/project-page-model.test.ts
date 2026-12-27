@@ -62,7 +62,7 @@ describe('the needs-you words', () => {
 describe('the tabs', () => {
   it('draws every tab when every plugin is offered, in the design’s order', () => {
     expect(visibleTabs(ALL)).toEqual(['board', 'prs', 'ferrets', 'files', 'runs', 'more']);
-    expect(PROJECT_TABS.map(tab => TAB_LABEL[tab])).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'Runs', 'More']);
+    expect(PROJECT_TABS.map(tab => TAB_LABEL[tab])).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'CI', 'More']);
   });
 
   it('hides a tab whose plugin is not offered', () => {

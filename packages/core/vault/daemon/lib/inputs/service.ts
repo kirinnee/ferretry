@@ -1057,7 +1057,7 @@ export class InputRequestService {
   }
 
   /** What the agent reads about its request: where it stands, never the value. Waits up to `waitMs` for a final state. */
-  async agentView(sessionId: string, id: AgendaId, waitMs: number): Promise<InputAgentView> {
+  async agentView(sessionId: string, id: string, waitMs: number): Promise<InputAgentView> {
     await this.sweep();
     const held = this.byCard(sessionId, id);
     if (held === undefined) throw new InputRequestError('not_found', `no input request ${id} in this session`);
@@ -2887,11 +2887,10 @@ export class InputRequestService {
       );
   }
 
-  private byCard(sessionId: string, id: AgendaId): Held | undefined {
-    for (const held of this.held.values()) {
-      if (held.request.sessionId === sessionId && held.request.agendaItemId === id) return held;
-    }
-    return undefined;
+  /** The held request of THIS session by its `^A` id or by its own number (another session's answers as none). */
+  private byCard(sessionId: string, id: string): Held | undefined {
+    const named = (held: Held): string[] => [held.request.agendaItemId, held.request.id];
+    return [...this.held.values()].find(held => held.request.sessionId === sessionId && named(held).includes(id));
   }
 
   view(held: Held): InputAgentView {

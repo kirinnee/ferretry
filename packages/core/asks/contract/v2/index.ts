@@ -23,11 +23,14 @@ export { ferretInTitle, idInWords, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } fro
 export * from './search.ts';
 export * from './sources.ts';
 export * from './state.ts';
+export * from './task-link.ts';
 export * from './requests.ts';
 export * from './request-rows.ts';
 export * from './told-rows.ts';
 export * from './changes.ts';
 export * from './topics.ts';
+export * from './topic-cards.ts';
+export * from './topic-groups.ts';
 export * from './topic-read.ts';
 export * from './questions.ts';
 

@@ -110,66 +110,31 @@ describe('Go to file', () => {
     expect(calls[0]?.params).toEqual({ id: PROJECT.id });
   });
 
-  it('choosing a file opens THAT file in the file view of the project’s newest ferret', async () => {
+  it('choosing a file opens THAT file in the project’s own Files tab, whatever ferrets work there (none is asked for)', async () => {
     const { source, changes, navigated } = harness(HERE, [], {
       ferrets: [
         ferret('older', PROJECT.path, { stateAt: '2026-08-01T10:00:00.000Z' }),
         ferret('newer', PROJECT.path, { stateAt: '2026-08-06T10:00:00.000Z' }),
-        ferret('elsewhere', '/home/k/scratch', { stateAt: '2026-08-07T10:00:00.000Z' }),
       ],
     });
     source.list('scan', {});
     await nextChange(changes, 0);
     entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(`/d/${DAEMON}/ferrets/newer/chat?file=${encodeURIComponent(SCAN)}`);
+    expect(await navigatedTo(navigated)).toBe(`${HERE}?tab=files&file=${encodeURIComponent(SCAN)}`);
   });
 
-  it('a ferret in a nested folder is given the file relative to ITS folder, so the right file opens', async () => {
-    const { source, changes, navigated } = harness(HERE, [], {
-      ferrets: [ferret('web', `${PROJECT.path}/packages/plugins/projects`)],
-    });
-    source.list('scan', {});
-    await nextChange(changes, 0);
-    entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(
-      `/d/${DAEMON}/ferrets/web/chat?file=${encodeURIComponent('daemon/features/repos/scan.ts')}`,
-    );
-  });
-
-  it('a newer ferret whose folder does not contain the file is passed over for one that does; with none, the finder is seeded', async () => {
-    const outside = ferret('docs', `${PROJECT.path}/docs`, { stateAt: '2026-08-07T10:00:00.000Z' });
-    const attached = ferret('attached', '/elsewhere/attached', { stateAt: '2026-08-08T10:00:00.000Z' });
-    const first = harness(HERE, [], {
-      ferrets: [outside, attached, ferret('root', PROJECT.path, { stateAt: '2026-08-01T10:00:00.000Z' })],
-    });
-    first.source.list('scan', {});
-    await nextChange(first.changes, 0);
-    entriesOf(first.source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(first.navigated)).toBe(`/d/${DAEMON}/ferrets/root/chat?file=${encodeURIComponent(SCAN)}`);
-
-    const none = harness(HERE, [], { ferrets: [outside] });
+  it('with no ferret at all, or a ferret list that cannot be read, the same file opens in the same place', async () => {
+    const none = harness(HERE);
     none.source.list('scan', {});
     await nextChange(none.changes, 0);
     entriesOf(none.source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(none.navigated)).toBe(`${HERE}?tab=files&find=${encodeURIComponent(SCAN)}`);
-  });
+    expect(await navigatedTo(none.navigated)).toBe(`${HERE}?tab=files&file=${encodeURIComponent(SCAN)}`);
 
-  it('with no ferret working there a chosen file opens the project page with its finder seeded', async () => {
-    const { source, changes, navigated } = harness(HERE);
-    source.list('scan', {});
-    await nextChange(changes, 0);
-    entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(`${HERE}?tab=files&find=${encodeURIComponent(SCAN)}`);
-  });
-
-  it('a ferret list that cannot be read falls back to the seeded project page, never to nowhere', async () => {
-    const { source, changes, navigated } = harness(HERE, [], {
-      ferrets: refusal(403, 'the fleet is not yours to read', 'grant-denied'),
-    });
-    source.list('scan', {});
-    await nextChange(changes, 0);
-    entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(`${HERE}?tab=files&find=${encodeURIComponent(SCAN)}`);
+    const refused = harness(HERE, [], { ferrets: refusal(403, 'the fleet is not yours to read', 'grant-denied') });
+    refused.source.list('scan', {});
+    await nextChange(refused.changes, 0);
+    entriesOf(refused.source.list('scan', {}))[0]?.run();
+    expect(await navigatedTo(refused.navigated)).toBe(`${HERE}?tab=files&file=${encodeURIComponent(SCAN)}`);
   });
 
   it('a burst of keystrokes is one read, and the earlier text’s files are never listed under the new text', async () => {

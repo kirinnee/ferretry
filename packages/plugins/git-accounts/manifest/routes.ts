@@ -10,6 +10,7 @@ import {
   GIT_ACCOUNT_GUARD,
   GIT_ACCOUNT_KEY_GUARD,
   GIT_ACCOUNT_MERGE_GUARD,
+  GIT_ACCOUNT_REPOSITORY_GUARD,
 } from '../contract/index.ts';
 
 /** The repeat rule of a delete of a named thing. */
@@ -102,6 +103,71 @@ export const GIT_ACCOUNT_ROUTES = [
     noStore: true,
     audit: GIT_ACCOUNT_AUDIT_SKIP.list,
     guard: GIT_ACCOUNT_KEY_GUARD,
+  }),
+  // The repositories an account may see, to choose from instead of pasting an address: a PERSON's reads (never a ferret's), held in memory only.
+  route('GET /v1/git-accounts/:id/repositories', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.repositories,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+  }),
+  route('POST /v1/git-accounts/:id/repositories/refresh', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.repositories,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent:
+      'it only reads: GitHub is asked again (at most every ten seconds) and nothing is changed anywhere',
+  }),
+  route('POST /v1/git-accounts/:id/repositories/search', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.repositories,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: 'it only reads: the same words ask the same question and nothing is changed anywhere',
+  }),
+  // Copy the ticked repositories into a project (A2): where they will lie, the press, what runs, and Cancel. A PERSON's routes.
+  route('POST /v1/git-accounts/:id/repositories/placement', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.copyRead,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: 'it only reads: the same ids ask the same question and nothing is changed anywhere',
+  }),
+  route('POST /v1/git-accounts/:id/repositories/copy', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: filesystemConfigure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.repositoriesCopy),
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent:
+      "a repeated press finds the first press's folders taken: the placement then differs and it is refused with 409, so nothing is copied twice",
+  }),
+  route('GET /v1/git-accounts/:id/repositories/copy-state/:project', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.copyRead,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+  }),
+  route('DELETE /v1/git-accounts/:id/repositories/copy/:job', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.repositoriesCopyCancelled),
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: GONE,
   }),
   route('POST /v1/git-accounts/:id/keys', {
     minimum: 'operator',

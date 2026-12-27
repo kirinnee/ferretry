@@ -3,9 +3,8 @@
  *
  * It is offered only on a project's own page (`/d/<daemon>/projects/<id>`): "the current project" is the one whose address
  * is on screen, so there is no folder to pick and nothing to remember. Typing searches that project's file index on the
- * daemon (the same route as the page's finder) and lists the best few matches. Choosing one OPENS THAT FILE in the file
- * view of the ferret most recently active in the project (the ferret page's own gated read, `?file=`); with no ferret
- * working there it opens the project page with its finder seeded with the path (`?tab=files&find=`), where the path can be copied.
+ * daemon (the same route as the page's finder) and lists the best few matches. Choosing one OPENS THAT FILE in the project's
+ * own Files tab (`?tab=files&file=`): no ferret is needed, so it never lands in "a random ferret".
  *
  * The bar asks its sources on every keystroke and cannot wait, so this one follows the shape the Ferrets source uses: it
  * answers what it holds, reads the rest once the typing pauses and asks the bar to list again (`changed`). While a read is
@@ -18,10 +17,9 @@
  */
 import type { PluginCommandContext } from '@ferretry/app';
 import type { CommandBarEntry, CommandBarSource } from '@ferretry/app/ui';
-import { fetchProjects } from '../../lib/projects-api.ts';
 import { reasonOf } from '../../lib/client.ts';
-import { ferretOpening, projectFerrets, readFerrets } from '../../lib/ferrets.ts';
-import { ferretFilePath, isProjectId, projectPath } from '../../lib/paths.ts';
+import { isProjectId, projectPath } from '../../lib/paths.ts';
+import { fileHref } from '../file-reader/file-address.ts';
 import { findFiles, isRefusal, statusOf } from './finder-api.ts';
 import { filesHref, tabHref } from '../project-page/tabs-model.ts';
 import { searchText, splitPath } from './finder-model.ts';
@@ -121,27 +119,6 @@ export const goToFileSource =
       }, debounceMs);
     };
 
-    /**
-     * Where a chosen file opens: the file view of the project's newest ferret, or, with none (or when the lists cannot be
-     * read), the project page with its finder seeded. Read when chosen, so the bar holds no ferret list of its own.
-     */
-    const destinationOf = async (projectId: string, path: string): Promise<string> => {
-      const seeded = filesHref(projectPath(context.daemon, projectId), path);
-      try {
-        const projects = await fetchProjects(context.client);
-        const project = projects.find(row => row.id === projectId);
-        if (project === undefined) return seeded;
-        const opening = ferretOpening(
-          project.path,
-          path,
-          projectFerrets(project, projects, await readFerrets(context.client)),
-        );
-        return opening === undefined ? seeded : ferretFilePath(context.daemon, opening.ferret.id, opening.path);
-      } catch {
-        return seeded;
-      }
-    };
-
     const fileEntry = (projectId: string, path: string, rank: number): CommandBarEntry => {
       const { folder, name } = splitPath(path);
       return {
@@ -151,7 +128,8 @@ export const goToFileSource =
         description: folder === '' ? 'Top of the project' : folder,
         keywords: [path],
         order: rank,
-        run: () => void destinationOf(projectId, path).then(context.navigate),
+        // The file opens in the project's own Files tab: no ferret is needed, and the daemon reads it behind the list's privacy rules.
+        run: () => context.navigate(fileHref(projectPath(context.daemon, projectId), path)),
       };
     };
 

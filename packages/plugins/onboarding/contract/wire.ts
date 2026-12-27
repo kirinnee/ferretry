@@ -90,6 +90,11 @@ export const HarnessViewSchema = z.strictObject({
    */
   signIn: z.literal('machine').optional(),
   /**
+   * For a tool whose own CLI holds the sign-in: whether it is signed in on this machine, by a look that spends nothing and never
+   * carries an account, a path or an address (`yes` / `no` / `unknown`: it cannot say, e.g. a keyring). Absent: no look was possible or it was slow.
+   */
+  signedIn: z.enum(['yes', 'no', 'unknown']).optional(),
+  /**
    * Whether the tool is on this machine, from its own cached `discover()` (never taken on this request). ABSENT means "still
    * checking": the first answer after the daemon starts the read, and a later one carries it. `found: true` names the
    * version; `found: false` carries the harness's own sentence (Antigravity: how to get it); that sentence may name the binary's path (claude-code and codex do), as the same reason already does on `GET /v1/runtimes` under the same `fleet.use` gate.

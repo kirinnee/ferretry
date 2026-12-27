@@ -8,6 +8,8 @@ export interface Late {
   words: string;
   /** What stood in the scope's unsent words before the first of the kept words was put behind it. */
   before: string;
+  /** The words were kept to stand on their own lines (see `keepWords`), also when put behind an older draft. */
+  apart?: boolean;
   /** The text the box showed with the words in it, once known: a different text before the machine's answer is the person's edit. */
   shown: string | undefined;
 }

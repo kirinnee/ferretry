@@ -6,6 +6,7 @@ import manifest from '../manifest.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
+import { forgetPullsOf } from './lib/forget.ts';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which is also why the
@@ -16,6 +17,7 @@ const loadCiRun = (): Promise<Record<string, unknown>> => import(`./features/ci-
 const loadList = (): Promise<Record<string, unknown>> => import(`./features/list/${'screen'}.tsx`);
 const loadIssue = (): Promise<Record<string, unknown>> => import(`./features/issues/${'screen'}.tsx`);
 const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/ferret-pr/${'screen'}.tsx`);
+const loadProjectSide = (): Promise<Record<string, unknown>> => import(`./features/project-side/${'screen'}.tsx`);
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 
@@ -54,7 +56,7 @@ const projectSection = (client: PullsClient) => {
   return { title: 'PRs & CI', panel: (props: SectionProps) => createElement(Section as never, props) };
 };
 
-/** The Runs tab and the strip's red-checks source on a project's page (Projects' hooks, given by name). */
+/** The CI tab and the strip's red-checks source on a project's page (Projects' hooks, given by name). */
 const RUNS_HOOK = 'projects.runs';
 const CHECKS_HOOK = 'projects.needs-checks';
 
@@ -65,7 +67,7 @@ const projectRuns = (client: PullsClient) => {
     };
     return props => createElement(ProjectRunsInShell as never, { ...props, client });
   });
-  return { title: 'Runs', panel: (props: SectionProps) => createElement(Runs as never, props) };
+  return { title: 'CI', panel: (props: SectionProps) => createElement(Runs as never, props) };
 };
 
 const projectChecks = (client: PullsClient) => {
@@ -96,11 +98,15 @@ export default provideToShell(
         'ferret-pr': lazyComponent<PanelProps>(async () =>
           ((await loadFerretPr()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
         ),
+        'project-side': lazyComponent<PanelProps>(async () =>
+          ((await loadProjectSide()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
+        ),
       },
     }),
   }),
   {
     commands: pullsCommands,
+    forget: forgetPullsOf,
     hooks: {
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
       [RUNS_HOOK]: ({ client }) => projectRuns(client),

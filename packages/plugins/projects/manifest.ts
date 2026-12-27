@@ -350,6 +350,16 @@ export default definePlugin({
         audit: { skip: 'a read of file names inside a registered project folder' },
         guard: 'secrets',
       }),
+      // The project's file reader: ONE file's content below a registered folder, a person's masked read done by Ferrets
+      // (the same service as `fs/file`). `filesystem.use` as that read; a ferret or the Warden's token is refused.
+      route('GET /v1/projects/:id/files/content', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a file read records nothing, as fs/file does not' },
+        guard: 'secrets',
+      }),
       route('GET /v1/projects/:id/files/status', {
         minimum: 'operator',
         caller: 'person',

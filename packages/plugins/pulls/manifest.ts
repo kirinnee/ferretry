@@ -59,7 +59,11 @@ export default definePlugin({
 
   actions: {
     routes: PULLS_ROUTES,
-    cli: [verb('pr status', FERRET_PR_VERBS.status), verb('pr logs', FERRET_PR_VERBS.logs)], // P12: fy pr status | logs
+    cli: [
+      verb('pr status', FERRET_PR_VERBS.status), // P12
+      verb('pr logs', FERRET_PR_VERBS.logs),
+      verb('project status', FERRET_PR_VERBS.project),
+    ],
   },
 
   // P12: the one instruction that teaches push, PR and CI to a ferret in a linked project.
@@ -79,7 +83,11 @@ export default definePlugin({
       screen('ci-run', { path: 'pulls/:project/:repo/runs/:runId' }),
     ],
     // P12: the PR & CI strip above the composer, for the ferret's own branch.
-    panels: [panel(FERRET_PR_SLOT, { id: 'ferret-pr', order: 35 })],
+    // H3: the project and its pull requests beside the chat (one panel; the list of open PRs, the PR itself).
+    panels: [
+      panel(FERRET_PR_SLOT, { id: 'ferret-pr', order: 35 }),
+      panel('ferret.side', { id: 'project-side', order: 21 }),
+    ],
   },
 
   data: {

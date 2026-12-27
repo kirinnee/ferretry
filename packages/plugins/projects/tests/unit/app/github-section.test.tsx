@@ -344,7 +344,7 @@ describe('the GitHub step body', () => {
     const { mounted } = await open({});
     await listed(mounted);
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await mounted.unmount();
   });

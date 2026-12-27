@@ -159,6 +159,7 @@ describe('what a look and an observation say', () => {
     },
     'fake-acp',
     mask,
+    'tool-key',
   );
 
   test('a busy session works, an idle one is at its prompt, and the frame moves with every change', () => {
@@ -288,6 +289,15 @@ describe('every other event the fold records', () => {
     ]);
     expect(records).toEqual([{ v: 1, at: AT, kind: 'error', message: 'the agent sent something that is not a frame' }]);
     expect(view.phase).toBe('exited');
+  });
+
+  test('a line that closes the message still merging writes its words and nothing else', () => {
+    const { view, records } = fold([chunk('half a '), chunk('sentence'), { t: 'closed', at: AT }]);
+    expect(records.map(record => record.kind)).toEqual(['assistant']);
+    expect(records.map(record => ('text' in record ? record.text : ''))).toEqual(['half a sentence']);
+    // Nothing is merging any more: the next words are a message of their own.
+    const next = reduce(view, chunk('and more'));
+    expect(next.records).toEqual([]);
   });
 
   test('a payload over the cap is cut and says so', () => {

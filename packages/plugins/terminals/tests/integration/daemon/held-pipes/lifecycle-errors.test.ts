@@ -2,10 +2,10 @@ import { afterEach, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
-import { HeldPipes } from '../../../../daemon/adapters/held-pipes/service.ts';
+
 import type { TmuxCommandPort } from '../../../../daemon/lib/tmux/contracts.ts';
-import { heldWorld, hostProof, realClock, Lines, type Held } from '../support/held-fixture.ts';
-import { hostSpawn, BunTmuxProcess } from '../support/host-spawn.ts';
+import { heldWorld, hostProof, Lines, type Held } from '../support/held-fixture.ts';
+import { BunTmuxProcess } from '../support/host-spawn.ts';
 import { waitFor } from '../support/wait-for.ts';
 const worlds: Held[] = [];
 const handles: HeldPipe[] = [];
@@ -19,7 +19,7 @@ async function world(...args: Parameters<typeof heldWorld>) {
   return w;
 }
 async function launched(w: Held) {
-  const r = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() });
+  const r = await w.pipes.launch(w.spec());
   if (!r.ok) throw new Error(r.error);
   handles.push(r.value);
   return r.value;
@@ -27,21 +27,13 @@ async function launched(w: Held) {
 test('a failed lookup cannot poison the next operation on the ferret lifecycle queue', async () => {
   const w = await world();
   let lookups = 0;
-  const service = new HeldPipes(
-    hostSpawn,
-    realClock,
-    new BunTmuxProcess('tmux', w.socket),
-    w.files,
-    hostProof,
-    true,
-    undefined,
-    process.execPath,
-    async () => {
+  const service = w.service({
+    which: async () => {
       if (lookups++ === 0) throw new Error('invented lookup failure');
       return process.execPath;
     },
-  );
-  const launch = { ferret: w.ferret, cwd: w.root, command: ['lookup', w.command()[1] as string] as const };
+  });
+  const launch = w.spec(['lookup', w.command()[1] as string]);
   const first = service.launch(launch).then(
     () => '',
     error => (error as Error).message,
@@ -65,7 +57,7 @@ test('unavailable pane proof during an interrupted start refuses a replacement',
     },
   );
   await w.files.create(w.ferret, '0'.repeat(24));
-  expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+  expect(await w.pipes.launch(w.spec())).toEqual({
     ok: false,
     error: 'already-running',
   });
@@ -99,14 +91,10 @@ for (const failedCommand of ['if-shell', 'display-message'])
 test('unreadable output never yields a writable reattachment', async () => {
   const w = await world();
   const pipe = await launched(w);
-  pipe.detach();
+  await pipe.detach();
   await rm(join(w.folder(pipe.generation), 'out.jsonl'));
-  await waitFor(
-    () => Bun.spawnSync(['flock', '-n', join(w.folder(pipe.generation), 'lock'), 'true']).exitCode === 0,
-    'old writer released',
-  );
   const result = await w.pipes.reattach(w.ferret, { generation: pipe.generation, offset: 0 });
-  expect(result).toEqual({ ok: false, error: 'writer-busy' });
+  expect(result).toEqual({ ok: false, error: 'unreadable' });
   expect(() => w.pipes.reattach(w.ferret, { generation: pipe.generation, offset: -1 })).toThrow('offset');
   expect(await w.pipes.alive(w.ferret)).toBe(true);
 });

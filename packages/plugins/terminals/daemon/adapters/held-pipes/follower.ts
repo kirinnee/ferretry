@@ -15,6 +15,7 @@ export class Follower {
   #finished = false;
   #reading = false;
   #position: number;
+  #handed: number;
   #abort = new AbortController();
   constructor(
     private readonly output: HeldOutput,
@@ -24,6 +25,12 @@ export class Follower {
   ) {
     this.#cursor = new LineCursor(offset, maxLine);
     this.#position = offset;
+    this.#handed = offset;
+  }
+
+  /** The offset after the last whole record handed over: the most that may be erased. */
+  get consumed(): number {
+    return this.#handed;
   }
 
   finish(): void {
@@ -53,7 +60,10 @@ export class Follower {
         idleMs = 10;
         this.#position += bytes.length;
         for (const record of this.#cursor.push(bytes).records) {
+          // A line that starts with a NUL byte is erased disk, never output: it does not reach the caller.
+          if (record.kind === 'lines' && record.bytes[0] === 0) throw new Error('the held output holds erased bytes');
           if (this.#stopped) return;
+          this.#handed = record.offset;
           yield record;
         }
       }

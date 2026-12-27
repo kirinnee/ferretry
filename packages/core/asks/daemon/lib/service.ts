@@ -1912,6 +1912,11 @@ export class AsksService {
     return this.#reader.find(caller, input);
   }
 
+  /** Every open agenda an agent raised, as (item, task) pairs, one page after the pair last read (`FindReader.openTaskLinks`). */
+  openTaskLinks(after: { readonly id: number; readonly task: string } | undefined, limit: number) {
+    return this.#reader.openTaskLinks(after, limit);
+  }
+
   /** What waits on the owner about these tasks (`FindReader.waitingAbout`). */
   waitingAbout(caller: string, tasks: readonly string[], limit: number): Promise<Page<AskRow>> {
     return this.#reader.waitingAbout(caller, tasks, limit);
