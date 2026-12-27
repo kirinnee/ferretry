@@ -1,6 +1,6 @@
 # One row per stored file this repo declares. Owned by scripts/validate/store-schemas.ts: do not edit by hand,
 # run `bun scripts/validate/store-schemas.ts --write` after a schema change. Read docs/upgrade-step.md first.
-# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none.
+# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none | wider (a column: proven wider).
 # kind uncovered: the file cannot be hashed (hash -); "covered" is the reason. A change to its shape is NOT caught.
 id	kind	format	statements	hash	covered
 access:ask-buzzes.jsonl	jsonl	1	0	1d2078939170e3bd6544d901cf6c0064d26be06705663d0a0d5e67bb3e1c3fbf	initial
@@ -26,9 +26,19 @@ agenda:nudges.json	json	1	0	c08e4d145d733e62e7ba14a7224dcb7f1842b3dfddce9a7644d6
 agenda:rest-nudges.json	json	1	0	b08ec641ae8370009a01c8154e97c3a38123cec287bb1c64c52f34f90b54ce04	initial
 agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7fa1a7a9f24	initial
 asks:asks.sqlite	sqlite	1	39	f3f25a8419af4bd0f4be18c79f12085cbcad5bf24b3bcb2fbb35cd6d432db713	initial
+asks:asks.sqlite#ask_acts.answer_json	column	1	0	202ea72dfaecf9b1b6c2b9ef08c75715dc64c22a0a8aaea9057be8fe4fac02d6	initial
+asks:asks.sqlite#ask_objects.answering	uncovered	0	0	-	an interface only (PendingAnswer): no schema on either side
+asks:asks.sqlite#ask_objects.body_json	column	1	0	2f3c8509cb905e8dcd543b82b8d6c8a20c07b31f8a46c76bcc418c63cc77eca5	initial
+asks:asks.sqlite#ask_requests.request_json	column	1	0	f9961bf0dd1c8bb0cee57325e974a059a2303b16dd04d83b7864ebafed45c0b4	initial
+asks:asks.sqlite#ask_versions.content_json	column	1	0	f6312c1e470a7f408c66b32e0dd104b5062baff8d3cd040c48b041b0c91e2910	initial
+asks:asks.sqlite#asks.answer_json	column	1	0	202ea72dfaecf9b1b6c2b9ef08c75715dc64c22a0a8aaea9057be8fe4fac02d6	initial
+asks:asks.sqlite#asks.fields_json	column	1	0	1578e3d702ab84501093f066dc172b59ea468bd1c3214301394c673e29b31ff4	initial
+asks:asks.sqlite#asks.options_json	column	1	0	6fae93d1b891211698c7b87990e22c89a49b0c87d7bb0f426de87374f5026563	initial
 asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef0f0af3fe600	initial
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
+board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
+board:board.sqlite#tasks.body	column	1	0	a78006346622bf20dda5e0b5469b215e40c757900ea5fe9bb897a99472faa85d	initial
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
 board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
@@ -139,6 +149,16 @@ logins:models.json	json	1	0	b77490e5cefd8d643ece9feb459c7019c057b7138b6eb64f27b7
 logins:notices.json	json	1	0	c16a8e484be11a1c194bb2e371bead643008efe66fccf6f57ab75e49de722d2b	initial
 logins:passive-assignments.json	json	1	0	feed8d6d7749e96cb51aa3142bfc01a6b9f19dec26ea1c815df2721109e0fc6b	initial
 loops:loops.sqlite	sqlite	1	56	8b8e911aaf9666045474b34210635f4d83cb0de5fd512f4e3cacc986a3466179	earlier
+loops:loops.sqlite#findings.json	column	1	0	fdc164559fc9b2d4e241d6c0224d7d42367aa0d98c1f57f08eb685736bb1f6db	initial
+loops:loops.sqlite#round_judged.needs	uncovered	0	0	-	NeedMarks, an interface only: no schema on either side
+loops:loops.sqlite#round_judgements.reasons	column	1	0	2190d6662be33cc8404337fcfd79f46425dd7c264c108ca10f0817fe0bc3540f	initial
+loops:loops.sqlite#round_outbox.built	uncovered	0	0	-	the board answer `{ moved, reason? }`, an inline type only: no schema on either side
+loops:loops.sqlite#round_outbox.message	column	1	0	23e23188117c389b74ebed514465dae2016715c5577d6b59296693df5a7aa7d6	initial
+loops:loops.sqlite#round_runs.config	column	1	0	f2581d93ea40bcffa03c075272eb40aa0ae4174e696595e28a4ef492d9b91240	initial
+loops:loops.sqlite#rounds.checkpoint	uncovered	0	0	-	free JSON a reviewer sends, bounded by its size only: no schema on either side
+loops:loops.sqlite#rulings.evidence_seen	column	1	0	629af624a6a1b405cb8434c19a2884d227d234337eda1ff6fbdafc9152343cae	initial
+loops:loops.sqlite#watches.spec_json	column	1	0	2d24e1b96510bdc0352c3ba90a7963514eb58b77b3f93d7c5f739ef80958ea06	initial
+loops:loops.sqlite#watches.stats_json	column	1	0	85794ae40192e1e84c0e5456ed5d2569fa00403bc63dfa66641e9ee6bcf80cd4	initial
 mailbox:*/attempts.jsonl	jsonl	1	0	c72e7c0bed94ae1a902881e2c464644662f33a8b372b9a6504b11165abb74df5	initial
 mcp:catalog.json	json	1	0	0b14c946696f1fb66cccab72c316e82bcfd9222188f95b7b9527c9478442bdb0	initial
 mcp:evening.json	json	1	0	15d8febfbb0d14228ddd0f657b2eafc8cd80748dc9090230cfdbeaf54f5d5982	initial
