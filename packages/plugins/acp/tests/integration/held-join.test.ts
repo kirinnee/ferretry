@@ -543,7 +543,7 @@ describe('a change of the model on a held agent, and a restart', () => {
     expect(runOf(journals).queue).toEqual([]);
   });
 
-  test('a message held during a change that ends first starts by the prompt\'s own step: a restart then sends it no second time', async () => {
+  test("a message held during a change that ends first starts by the prompt's own step: a restart then sends it no second time", async () => {
     const { w, journals } = await open();
     const handle = await started(w, { ...echo, prompts: [[{ update: text('ok') }], []] });
     const changing = w.runner.setOptions(FERRET, { model: 'm2' });
