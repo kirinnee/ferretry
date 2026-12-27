@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { createElement, type ReactElement, useEffect, useRef, useState } from 'react';
+import { DRAFT_MAX_CHARS } from '../../contract/index.ts';
 import { daemonFerretKey } from './seam.ts';
 import type { DaemonDraftStore } from './drafts.ts';
 import type { DaemonFerretScope } from './seam.ts';
@@ -30,6 +31,8 @@ interface Pending {
   /** What this box last loaded or wrote for that ferret: the words a write would not change. */
   baseline: { readonly key: string; readonly text: string };
   timer: ReturnType<typeof setTimeout> | null;
+  /** Told whether this device kept the words. */
+  tell: (kept: boolean) => void;
 }
 
 const pendingWrites = new Set<() => void>();
@@ -44,13 +47,26 @@ const writeIfChanged = (store: Pick<DaemonDraftStore, 'save'>, now: Pending): vo
   if (now.timer !== null) clearTimeout(now.timer);
   now.timer = null;
   if (now.baseline.text === now.latest.text) return;
-  store.save(now.latest.scope, now.latest.text);
+  const kept = store.save(now.latest.scope, now.latest.text);
+  // Up to the shared draft's own limit the machine holds the words as well, so a browser that keeps nothing loses nothing.
+  now.tell(kept || now.latest.text.length <= DRAFT_MAX_CHARS);
   now.baseline = { key: now.baseline.key, text: now.latest.text };
 };
 
-export const useSavedDraft = (store: Pick<DaemonDraftStore, 'save'>, scope: DaemonFerretScope, draft: string): void => {
+/** Answers the one line to show by the box while this device cannot keep its words, else `null`. */
+export const useSavedDraft = (
+  store: Pick<DaemonDraftStore, 'save'>,
+  scope: DaemonFerretScope,
+  draft: string,
+): ReactElement | null => {
   const key = daemonFerretKey(scope);
-  const state = useRef<Pending>({ latest: { scope, text: draft }, baseline: { key, text: draft }, timer: null });
+  const [lost, setLost] = useState<string | null>(null);
+  const state = useRef<Pending>({
+    latest: { scope, text: draft },
+    baseline: { key, text: draft },
+    timer: null,
+    tell: kept => setLost(kept ? null : state.current.baseline.key),
+  });
   const now = state.current;
   // The first words a box has for a ferret are the ones it loaded, not ones it typed.
   if (now.baseline.key !== key) now.baseline = { key, text: draft };
@@ -73,4 +89,11 @@ export const useSavedDraft = (store: Pick<DaemonDraftStore, 'save'>, scope: Daem
       write();
     };
   }, [now, store]);
+  return lost !== key
+    ? null
+    : createElement(
+        'p',
+        { className: 'fy-composer-presence', 'data-composer-unkept': '', role: 'status' },
+        'This text is too long to keep on this device. A reload would lose it.',
+      );
 };
