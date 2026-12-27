@@ -48,7 +48,8 @@ export const bringForward = (input: {
   const { owner, daemon, read, page, wordsOf } = input;
   const round = currentRound(read);
   const found: (EarlierRound & { readonly key: string })[] = [];
-  for (let at = round - 1; at >= 1; at -= 1)
+  // Place 0 is no round: words set aside in the first one wait there (`setAside`).
+  for (let at = round - 1; at >= 0; at -= 1)
     for (const key of [`${daemon}/${read.id}/form/${at}`, itemDraftKey(daemon, read.id, at)]) {
       const raw = peekKept(owner, key);
       if (raw !== '') found.push({ key, raw, taken: takenIn(read, at) });
@@ -77,7 +78,7 @@ export const bringForward = (input: {
 
 /**
  * Before an answer goes: typed words of an earlier question that still wait for the message box (he was typing there) and are not in what is
- * `sent` go back to the round before, so the answer does not take them along unseen. The next round that may finds them there.
+ * `sent` go back to the place before this round's, so the answer does not take them along unseen. The next round that may finds them there.
  */
 export const setAside = (input: {
   readonly owner: object;
@@ -91,9 +92,13 @@ export const setAside = (input: {
   const key = keyOf(daemon, read, page);
   const raw = peekKept(owner, key);
   const waiting = leftTyped(raw).filter(each => !sent.includes(boxWords([each])));
-  if (round < 2 || waiting.length === 0) return;
+  if (waiting.length === 0) return;
   const left = waiting.map(each => ({ id: each.question, ...each }));
-  rewriteKept(owner, `${daemon}/${read.id}/form/${round - 1}`, keepForm([], {}, left));
+  // The nearest place before this round's that is free: one that holds more than this device stores is never written over.
+  const places = Array.from({ length: round }, (_, at) => `${daemon}/${read.id}/form/${round - 1 - at}`);
+  const free = places.find(place => peekKept(owner, place) === '');
+  if (free === undefined) return;
+  rewriteKept(owner, free, keepForm([], {}, left));
   rewriteKept(owner, key, withoutLeft(raw));
 };
 

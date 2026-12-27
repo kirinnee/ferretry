@@ -4,8 +4,8 @@
  * was typed for an earlier round stands in the form again or in the message box ("why do we need to quote that?"). Made-up content.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { flushKept, KEPT_STORAGE_KEY, putKept } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
 import { TOO_OLD } from '../../../../app/lib/ask-answers.ts';
@@ -14,6 +14,12 @@ import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { FERRET, openWithBox } from '../../../support/app/item-box.tsx';
 
 ensureDom();
+
+// The page forgets the kept words a moment after the box holds them: a clock the test moves, so no real wait is spent.
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
 
 let page: { readonly mounted: Mounted; readonly release: () => void } | undefined;
 const close = async (): Promise<void> => {
@@ -25,6 +31,7 @@ afterEach(async () => {
   await close();
   flushKept();
   globalThis.localStorage.clear();
+  clock.restore();
 });
 
 const FIELDS: readonly FormField[] = [
@@ -87,7 +94,7 @@ const keep = (table: ReturnType<typeof tableOf>, place: string, text: string): v
   held.kept[`${table.runtime.connection.daemonId}/A1/${place}`] = { text, at: Date.now() };
   globalThis.localStorage.setItem(KEPT_STORAGE_KEY, JSON.stringify(held));
 };
-const held = () => new Promise(resolve => setTimeout(resolve, 1_600));
+const held = () => clock.advance(1_600);
 
 describe('one send takes everything', () => {
   it('no Send in the form; the arrow sleeps with nothing in it, wakes with one field, and sends fields, words and file at once', async () => {
@@ -147,9 +154,12 @@ describe('one send takes everything', () => {
     } as never;
     await interact(first.send);
     await spin(20);
+    expect(first.root.querySelector('[data-ask-refused]')?.textContent).toBe(TOO_OLD);
+    expect(first.root.querySelector('[data-form-count]')?.textContent).toContain('1 of 3 answered');
+    expect(first.box.draft).toContain('Mind the frost.');
+    // And on the item opened again.
     const again = await open(formRound(), table);
     await spin(20);
-    expect(again.root.querySelector('[data-ask-refused]')?.textContent).toBe(TOO_OLD);
     expect(again.root.querySelector('[data-form-count]')?.textContent).toContain('1 of 3 answered');
     expect(again.box.draft).toContain('Mind the frost.');
   });
