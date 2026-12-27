@@ -669,10 +669,11 @@ describe('FolderExplorer bar', () => {
     const mounted = await open(
       [],
       {
-        [LIST]: (call: Call) => ({
-          ...listingFor(call),
-          ...(listingFor(call).path === '/home/k' ? { broad: true } : {}),
-        }),
+        [LIST]: (call: Call) => {
+          const home = call.query?.path === '~' || call.query?.path === '/home/k';
+          const read = listingFor(home ? { ...call, query: { ...call.query, path: '/home/k' } } : call);
+          return home ? { ...read, broad: true } : read;
+        },
       },
       path => chosen.push(path),
     );
