@@ -10,6 +10,7 @@ import {
   offLine,
   passwordFromLine,
 } from '../../../app/features/host-tools/nix-words.ts';
+import { NIX_SEARCH_PATH } from '../../../daemon/lib/nix-recipes.ts';
 import { initialTicks, needsPassword, whatRuns } from '../../../app/features/host-tools/tools-model.ts';
 
 const look = (more: Partial<NixLook> = {}): NixLook => ({
@@ -160,5 +161,23 @@ describe('one way: what runs and what is sent never differ', () => {
     });
     expect(initialTicks(view(look(), [onlyNix]))).toEqual(['git']);
     expect(initialTicks(view(look({ way: 'system' }), [onlyNix]))).toEqual([]);
+  });
+});
+
+describe('a broken Nix is left alone, said on both pages', () => {
+  const half = look({
+    fits: false,
+    half: { began: false },
+    reason: 'Nix is half installed on this computer.',
+    way: 'system',
+  });
+  it('says so in Custom and on the Express card, and finds a Nix that is only in the person’s own profile', () => {
+    expect(noBoxLine('apt', half.reason, true)).toBe(
+      'A Nix that does not work is on this computer. We leave it alone and use apt.',
+    );
+    expect(installLine(planOf(view(half, [row('tmux')])))).toBe(
+      'Installs tmux with apt. A minute or two. A Nix that does not work is on this computer. We leave it alone and use apt.',
+    );
+    expect(NIX_SEARCH_PATH).toContain('$HOME/.nix-profile/bin');
   });
 });

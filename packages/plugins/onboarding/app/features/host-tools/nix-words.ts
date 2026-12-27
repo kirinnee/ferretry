@@ -41,8 +41,13 @@ export function nixBox(look: NixLook): { title: string; line: string; ticked: bo
 }
 
 /** Under the list instead of the box: Nix does not fit, or the box is off. */
-export const noBoxLine = (manager: string, reason: string | undefined): string =>
-  `Uses ${manager}. Nix does not fit here${reason === undefined ? '.' : `: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`}`;
+/** A /nix is there but no Nix answers: it is left alone (never cleaned, never run over) and the system's manager is used. */
+export const halfWords = (manager: string): string =>
+  `A Nix that does not work is on this computer. We leave it alone and use ${manager}.`;
+export const noBoxLine = (manager: string, reason: string | undefined, half = false): string =>
+  half
+    ? halfWords(manager)
+    : `Uses ${manager}. Nix does not fit here${reason === undefined ? '.' : `: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`}`;
 export const offLine = (manager: string): string =>
   `Off: everything but Chrome comes from ${manager}, this computer’s own packages.`;
 

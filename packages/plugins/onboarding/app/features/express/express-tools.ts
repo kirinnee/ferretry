@@ -4,7 +4,7 @@
  * carries the running job, so a reload finds it again) and decides nothing about screens: `express-flow.tsx` and `pages.tsx` draw it.
  */
 import type { InstallJob, ToolId, ToolsView, ToolWay } from '../../../contract/index.ts';
-import { nixFootWords, nixRow, passwordInstallLine } from '../host-tools/nix-words.ts';
+import { halfWords, nixFootWords, nixRow, passwordInstallLine } from '../host-tools/nix-words.ts';
 import type { Task } from './express-model.ts';
 import { initialTicks, needsPassword, sentenceNames } from '../host-tools/tools-model.ts';
 
@@ -33,6 +33,8 @@ export interface ToolsPlan {
   readonly via: ToolWay;
   /** Nix is there already: the card says "with the Nix on this computer". */
   readonly nixThere: boolean;
+  /** A /nix is there but no Nix answers: the card says it is left alone. */
+  readonly halfNix: boolean;
   readonly chrome: boolean;
   /** sudo asks for a password. */
   readonly asks: boolean;
@@ -71,6 +73,7 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
     manager: WAYS[view.manager],
     via: viaOf(view),
     nixThere: view.nix?.there === true,
+    halfNix: view.nix?.half !== undefined,
     chrome: ids.includes('chrome'),
     asks: needsPassword(view, ids, viaOf(view)),
   };
@@ -88,7 +91,8 @@ export function installLine(plan: ToolsPlan | undefined): string | undefined {
     if (plan.nixThere) return `Installs ${andList(names)} with the Nix on this computer.`;
     return `Installs ${andList(['Nix', ...names])}. ${time}${pass}.`;
   }
-  return `Installs ${andList(names)}${plan.manager === undefined ? '' : ` with ${plan.manager}`}. ${time}${pass}.`;
+  const system = `Installs ${andList(names)}${plan.manager === undefined ? '' : ` with ${plan.manager}`}. ${time}${pass}.`;
+  return plan.halfNix ? `${system} ${halfWords(plan.manager ?? 'the system')}` : system;
 }
 
 /** The sentence under the password page's title. */
