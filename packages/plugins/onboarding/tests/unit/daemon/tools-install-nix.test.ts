@@ -515,7 +515,7 @@ describe('Nix there, home cannot be used: the by-hand line is the pasted line an
     for (const id of ['tmux', 'git', 'gh', 'jq'] as const) {
       const row = view.tools.find(tool => tool.id === id);
       if (row === undefined || row.state !== 'missing') continue;
-      expect(row.get).toEqual({ byHand: row.hand });
+      expect(row.get).toEqual({ byHand: row.hand ?? '' });
       expect(row.hand).not.toContain('twice');
       expect(row.hand).not.toContain('$P');
     }

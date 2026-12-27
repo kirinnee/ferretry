@@ -1,8 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { ToolId } from '../../../contract/index.ts';
 import { NIX_INSTALLERS, nixpkgsAddress } from '../../../daemon/lib/nix-pin.ts';
 import {
   fromOf,
@@ -161,7 +157,7 @@ describe('the person text', () => {
     expect(text).not.toContain('profile add');
     const calls = text.split('\n').filter(line => line.includes(' profile install '));
     expect(calls.length).toBe(3);
-    for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile install --profile "$P"`);
+    for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile install --max-jobs 0 --profile "$P"`);
     expect(NIX_SWITCHES).toContain('nix-command flakes');
   });
 
@@ -174,7 +170,7 @@ describe('the person text', () => {
   });
 
   test('each program is asked before the link is switched; the first call is tried once more', () => {
-    expect(text).toContain('twice() { "$@" || "$@"; }');
+    expect(text).toContain('twice() { lim "$@"; r=$?;');
     expect(text).toContain('@@answers tmux');
     expect(text).toContain('@@answers git');
     expect(text).toContain('@@answers fonts');
@@ -188,40 +184,14 @@ describe('the person text', () => {
   });
 });
 
-describe('the limit around each program (real sh, a stand-in nix)', () => {
-  const run = (nixBody: string, ids: readonly ToolId[], limit: number) => {
-    const home = mkdtempSync(join(tmpdir(), 'nixlimit-'));
-    const bin = join(home, '.nix-profile/bin');
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, 'nix'), `#!/bin/sh\necho x >> "${home}/calls"\n${nixBody}\n`);
-    chmodSync(join(bin, 'nix'), 0o755);
-    const text = personScriptFor(`${home}/.ferretry`, ids, limit) ?? '';
-    const started = Date.now();
-    const got = Bun.spawnSync(['sh', '-c', text], { env: { PATH: '/usr/bin:/bin', HOME: home }, timeout: 60_000 });
-    const calls = existsSync(join(home, 'calls'))
-      ? readFileSync(join(home, 'calls'), 'utf8').split('\n').filter(Boolean).length
-      : 0;
-    return { out: got.stdout.toString(), calls, seconds: (Date.now() - started) / 1000 };
-  };
-
-  test('a nix that hangs ends at the limit, is not tried twice, says timeout, and the rest are named at once', () => {
-    const got = run('sleep 300', ['tmux', 'git'], 2);
-    expect(got.seconds).toBeLessThan(30);
-    expect(got.calls).toBe(1);
-    expect(got.out).toContain('@@timeout tmux');
-    expect(got.out).toContain('@@failed tmux');
-    expect(got.out).toContain('@@timeout git');
-    expect(got.out).toContain('@@end');
+describe('fetch only', () => {
+  test('every install carries "build nothing", and the text shown is the text run', () => {
+    expect(nixLinesOf('tmux')?.join('\n')).toContain('--max-jobs 0');
   });
-
-  test('a nix that fails at once is tried twice, as before, and says no timeout', () => {
-    const got = run('exit 1', ['tmux'], 30);
-    expect(got.calls).toBe(2);
-    expect(got.out).toContain('@@failed tmux');
-    expect(got.out).not.toContain('@@timeout');
-  });
-
-  test('every install carries "build nothing" and a connect timeout, and the text shown is the text run', () => {
-    expect(nixLinesOf('tmux')?.join('\n')).toContain('--max-jobs 0 --option connect-timeout 15');
+  test('each program has a limit around it, and a run that hit it is not tried a second time', () => {
+    const text = personScriptFor('/home/anna/.ferretry', ['tmux'], 90) ?? '';
+    expect(text).toContain('timeout -k 10 90');
+    expect(text).toContain('[ $r -eq 124 ] || [ $r -eq 137 ]');
+    expect(text).toContain('@@timeout');
   });
 });

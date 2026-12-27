@@ -100,8 +100,8 @@ const ANSWERS: Readonly<Record<string, string>> = {
   fonts: '[ -d "$P/share/fonts" ]',
 };
 
-/** Nothing is ever built from source (only programs the cache has), and a connection that does not come up ends in 15 s. */
-export const NIX_FETCH_ONLY = '--max-jobs 0 --option connect-timeout 15';
+/** Nothing is ever built from source (only programs the cache has): without the cache a program fails at once instead of building for hours. */
+export const NIX_FETCH_ONLY = '--max-jobs 0';
 
 /** The longest ONE program may take, in seconds (a slow line is generous; a cache that cannot be reached is ended here). */
 export const NIX_PROGRAM_LIMIT_SECONDS = 1200;

@@ -123,8 +123,7 @@ const isLeftOutWord = (word: string | undefined): word is NixLeftOutWord =>
 const LINK_LOST =
   'The new set lacks a program the old one had, so the link was not moved and nothing on the search path changed.';
 const STILL_MISSING = 'The install ran, but this program is still not on the computer. The line below is yours to run.';
-const TIMED_OUT =
-  'Nix could not reach the place its programs come from, or it took too long. Try again later, or use the system’s own packages.';
+const TIMED_OUT = 'The programs could not be fetched from cache.nixos.org. Try again in a minute.';
 const NOT_ANSWERED = 'It did not answer when asked, so it was not put on the search path.';
 
 const lines = async (stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> => {
@@ -532,7 +531,6 @@ export class ToolsInstaller {
     let said = '';
     let nix: JobNix | undefined;
     const answers = new Set<ToolId>();
-    const timedOut = new Set<ToolId>();
     let settling: Promise<void> = Promise.resolve();
     const settle = (id: ToolId, final: boolean): void => {
       if (deferred.includes(id) && !final) return;
@@ -576,8 +574,6 @@ export class ToolsInstaller {
         if (marker === '@@nix' && id === 'ready') nix = { state: 'ready' };
         else if (marker === '@@nix' && id === 'left-out')
           nix = { state: 'left-out', why: isLeftOutWord(third) ? LEFT_OUT[third] : LEFT_OUT.installer };
-        if (marker === '@@timeout' && id !== undefined && TOOL_IDS.some(known => known === id))
-          timedOut.add(id as ToolId);
         if (marker === '@@answers' && id !== undefined && TOOL_IDS.some(known => known === id))
           answers.add(id as ToolId);
         const tool = id === undefined ? undefined : toolOf(id);
@@ -587,7 +583,8 @@ export class ToolsInstaller {
           if (tool.state === 'waiting') tool.state = 'installing';
           if (marker === '@@failed' && person && deferred.includes(tool.id)) {
             tool.state = 'failed';
-            tool.why = timedOut.has(tool.id) ? TIMED_OUT : NOT_ANSWERED;
+            // A program that does not come with "build nothing" has not been fetched: the cache could not be reached (or was too slow).
+            tool.why = TIMED_OUT;
             tool.byHand = byHandOf(manager, tool.id);
             return;
           }

@@ -1,0 +1,119 @@
+// The real shell texts of the Nix way (link switch, way-back link, limit around each program), run in a temp folder. Integration tier: real processes.
+import { describe, expect, test } from 'bun:test';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ToolId } from '../../contract/index.ts';
+import { LINK_SCRIPT } from '../../daemon/adapters/nix-gear.ts';
+import { personScriptFor } from '../../daemon/lib/nix-recipes.ts';
+
+const profile = (root: string, name: string, programs: string[]): string => {
+  const dir = join(root, name, 'bin');
+  mkdirSync(dir, { recursive: true });
+  for (const program of programs) {
+    writeFileSync(join(dir, program), '#!/bin/sh\n');
+    chmodSync(join(dir, program), 0o755);
+  }
+  return join(root, name);
+};
+const link = (profileDir: string, now: string, home: string, path = '/usr/bin:/bin') =>
+  Bun.spawnSync(['sh', '-c', LINK_SCRIPT, 'link', profileDir, now], { env: { PATH: path, HOME: home } });
+
+describe('the link switch (real sh, a temp folder)', () => {
+  test('the first move makes the link; a bigger new profile moves it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixlink-'));
+    const a = profile(root, 'a', ['tmux']);
+    const b = profile(root, 'b', ['tmux', 'git']);
+    const now = join(root, 'now');
+    expect(link(a, now, root).exitCode).toBe(0);
+    expect(readlinkSync(now)).toBe(a);
+    expect(link(b, now, root).exitCode).toBe(0);
+    expect(readlinkSync(now)).toBe(b);
+  });
+
+  test('old profile with git and tmux, new one with only fonts: exit 3 and the link stays', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixlink-'));
+    const old = profile(root, 'old', ['tmux', 'git']);
+    const fonts = profile(root, 'new', ['fc-list']);
+    const now = join(root, 'now');
+    symlinkSync(old, now);
+    expect(link(fonts, now, root).exitCode).toBe(3);
+    expect(readlinkSync(now)).toBe(old);
+  });
+
+  test('an empty now/bin (the star stays a star) does not block the move', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixlink-'));
+    const empty = profile(root, 'empty', []);
+    const next = profile(root, 'next', ['tmux']);
+    const now = join(root, 'now');
+    symlinkSync(empty, now);
+    expect(link(next, now, root).exitCode).toBe(0);
+    expect(readlinkSync(now)).toBe(next);
+  });
+});
+
+describe('the way back (real sh)', () => {
+  test('a tmux found only inside now/bin (it is on the daemon path) still gets the ~/.local/bin link', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixback-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const a = profile(root, 'a', ['tmux']);
+    const now = join(root, 'now');
+    expect(link(a, now, home, `${now}/bin:/usr/bin:/bin`).exitCode).toBe(0);
+    expect(readlinkSync(join(home, '.local/bin/tmux'))).toBe(`${now}/bin/tmux`);
+  });
+
+  test('a tmux elsewhere on the path means no link is made', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixback-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const own = profile(root, 'own', ['tmux']);
+    const a = profile(root, 'a', ['tmux']);
+    const now = join(root, 'now');
+    expect(link(a, now, home, `${own}/bin:${now}/bin:/usr/bin:/bin`).exitCode).toBe(0);
+    expect(() => readlinkSync(join(home, '.local/bin/tmux'))).toThrow();
+  });
+});
+
+describe('the limit around each program (real sh, a stand-in nix)', () => {
+  const run = (nixBody: string, ids: readonly ToolId[], limit: number) => {
+    const home = mkdtempSync(join(tmpdir(), 'nixlimit-'));
+    const bin = join(home, '.nix-profile/bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'nix'), `#!/bin/sh\necho x >> "${home}/calls"\n${nixBody}\n`);
+    chmodSync(join(bin, 'nix'), 0o755);
+    const text = personScriptFor(`${home}/.ferretry`, ids, limit) ?? '';
+    const started = Date.now();
+    const got = Bun.spawnSync(['sh', '-c', text], { env: { PATH: '/usr/bin:/bin', HOME: home }, timeout: 60_000 });
+    const calls = existsSync(join(home, 'calls'))
+      ? readFileSync(join(home, 'calls'), 'utf8').split('\n').filter(Boolean).length
+      : 0;
+    return { out: got.stdout.toString(), calls, seconds: (Date.now() - started) / 1000 };
+  };
+
+  test('a nix that hangs ends at the limit, is not tried twice, says timeout, and the rest are named at once', () => {
+    const got = run('sleep 300', ['tmux', 'git'], 2);
+    expect(got.seconds).toBeLessThan(30);
+    expect(got.calls).toBe(1);
+    expect(got.out).toContain('@@timeout tmux');
+    expect(got.out).toContain('@@failed tmux');
+    expect(got.out).toContain('@@timeout git');
+    expect(got.out).toContain('@@end');
+  });
+
+  test('a nix that fails at once is tried twice, as before, and says no timeout', () => {
+    const got = run('exit 1', ['tmux'], 30);
+    expect(got.calls).toBe(2);
+    expect(got.out).toContain('@@failed tmux');
+    expect(got.out).not.toContain('@@timeout');
+  });
+});
