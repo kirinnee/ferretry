@@ -132,6 +132,8 @@ describe('a message from another ferret', () => {
     run(() => toggle.props.onClick());
     expect(textOf(view)).toContain('all work is a card');
     expect(view.root.findByProps({ 'data-instructions-update': '' })).toBeDefined();
+    // The note says itself that it draws "Show" (the style rules hang on this, with no :has()).
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBe('');
   });
 
   test('opens that ferret’s chat by its NAME, once: there is no second "Open chat" link', () => {
@@ -306,6 +308,7 @@ describe('a Ferretry message from any part of Ferretry', () => {
       />,
     );
     const line = view.root.findByProps({ className: 'fy-system-line' });
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBe('');
     expect(line.children.join('')).toBe('You ended your turn without raising the item.');
     run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
     const detail = view.root.findByProps({ 'data-ferretry-detail': '' });
@@ -317,6 +320,7 @@ describe('a Ferretry message from any part of Ferretry', () => {
   test('a note that is only its headline has no Show and nothing hidden', () => {
     const view = render(<TranscriptRow entry={entryFor('Agenda', 'Still with us?')} />);
     expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBeUndefined();
     expect(textOf(view)).toContain('Still with us?');
   });
 
