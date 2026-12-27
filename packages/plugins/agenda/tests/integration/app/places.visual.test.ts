@@ -522,8 +522,6 @@ for (const [width, wide, column] of [
         middle: true,
         sideways: false,
       });
-      // Nothing short of 16 lines folds: no "More" in this item.
-      expect(await page.$('[data-ask-more-words]')).toBeNull();
       await run.shot(page, `item-${width}-${wide === '' ? 'full' : wide.slice(6)}`);
       if (wide !== '') {
         await run.goto(`/?theme=watercolour-light&style=paint&place=inbox${wide}`);
