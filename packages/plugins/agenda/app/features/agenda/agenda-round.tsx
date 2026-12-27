@@ -156,14 +156,6 @@ const papersOf = ({ agenda }: AgendaRound): string =>
     })),
   );
 
-/** Whether {@link AgendaRoundRest} has nothing to draw. */
-export const nothingToLookUp = (round: AgendaRound, words: PageWords): boolean =>
-  words.where === undefined &&
-  words.around === undefined &&
-  words.background === undefined &&
-  round.agenda.links.tasks.length === 0 &&
-  papersOf(round) === '';
-
 /** What an agenda holds to look up, under its answers: where we are, the background, its links and the tasks it is about. */
 export function AgendaRoundRest({
   id,

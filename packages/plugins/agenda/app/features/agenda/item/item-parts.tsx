@@ -71,10 +71,8 @@ export interface ItemAskProps {
 export interface ItemPartsProps {
   readonly read: AgendaRound;
   readonly daemon: string;
-  /** What stands under "Now": the parts to look up (where we are, the background, the links, the tasks). */
+  /** The cards of the item (context, where we are, links, tasks): they stand ABOVE the row of tabs, which holds only the item's own pages. */
   readonly children?: ReactNode;
-  /** There is nothing to look up but the tabs: no "Now", the first tab stands open. */
-  readonly onlyTabs?: boolean | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
   readonly renderTopicTab: (topicTab: string) => ReactNode;
   /** The title of a topic page, for the tab; absent: the page's id. */
@@ -87,9 +85,6 @@ export interface ItemPartsProps {
 
 /** A topic's page the item itself does not name: a colon cannot be in a tab id, so it never takes one of the item's. */
 const fromTopic = (page: string): ItemTab => ({ kind: 'topic', id: `topic:${page}`, topicTab: page });
-
-/** The key of the item's own page among its tabs: a colon cannot be in a tab id, so no tab can ever take it. */
-const NOW = ':now';
 
 const workTitle = (tab: Extract<ItemTab, { kind: 'work' }>): string =>
   `${tab.work === 'spec' ? 'Spec' : 'Cards'} of ${tab.task}`;
@@ -223,12 +218,11 @@ export function ItemAsk({
   );
 }
 
-/** What is looked up: the item's own tabs and the pages of its topic, beside "Now". With no tab there is no strip, only what the page hands in. */
+/** The cards of the item, then its own tabs and the pages of its topic: the first tab stands open, no tab means no row (an old link to "Now" opens the item at its top). */
 export function ItemParts({
   read,
   daemon,
   children,
-  onlyTabs = false,
   renderTopicTab,
   topicTabTitle,
   topicPages = [],
@@ -236,59 +230,56 @@ export function ItemParts({
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
-  const [shown, setShown] = useState(NOW);
+  const [shown, setShown] = useState('');
   const own = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
   const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
-  const tab = tabs.find(each => each.id === shown) ?? (onlyTabs ? tabs[0] : undefined);
-  const selected = tab === undefined ? NOW : tab.id;
-  if (onlyTabs && tabs.length === 0 && !topicComing) return null;
+  const tab = tabs.find(each => each.id === shown) ?? tabs[0];
+  const selected = tab === undefined ? '' : tab.id;
+  if (tabs.length === 0 && !topicComing) return <>{children}</>;
   return (
-    <div className="fy-item" data-item-looked-up="">
-      {topicComing && tabs.length === 0 ? (
-        <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
-      ) : null}
-      <PageTabs
-        base={base}
-        current={selected}
-        label="Pages of this item"
-        marker="data-item-tab"
-        onPick={setShown}
-        tabs={[
-          ...(onlyTabs ? [] : [{ key: NOW, title: 'Now' }]),
-          ...tabs.map(each => ({
+    <>
+      {children}
+      <div className="fy-item" data-item-looked-up="">
+        {topicComing && tabs.length === 0 ? (
+          <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
+        ) : null}
+        <PageTabs
+          base={base}
+          current={selected}
+          label="Pages of this item"
+          marker="data-item-tab"
+          onPick={setShown}
+          sideways
+          tabs={tabs.map(each => ({
             key: each.id,
             title: titleOf(each, topicTabTitle),
             ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
-          })),
-        ]}
-      />
-      {/* One tab alone has no strip to be named by. */}
-      {onlyTabs && tab !== undefined && tabs.length === 1 ? (
-        <h2 className="fy-ask-part__label">{titleOf(tab, topicTabTitle)}</h2>
-      ) : null}
-      <div
-        className="fy-item__panel"
-        id={pagePanelId(base)}
-        {...(tabs.length + (onlyTabs ? 0 : 1) < 2
-          ? {}
-          : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
-      >
-        {tab === undefined ? (
-          children
-        ) : tab.kind === 'own' ? (
-          <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
-        ) : tab.kind === 'unknown' ? (
-          <p className="fy-item__line" data-item-unknown="" role="status">
-            Update the app to see this page.
-          </p>
-        ) : tab.kind === 'topic' ? (
-          // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
-          <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>
-        ) : (
-          <WorkTab daemon={daemon} read={read} tab={tab} />
-        )}
+          }))}
+        />
+        {/* One tab alone has no strip to be named by. */}
+        {tab !== undefined && tabs.length === 1 ? (
+          <h2 className="fy-ask-part__label">{titleOf(tab, topicTabTitle)}</h2>
+        ) : null}
+        <div
+          className="fy-item__panel"
+          id={pagePanelId(base)}
+          {...(tabs.length < 2 ? {} : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
+        >
+          {tab === undefined ? null : tab.kind === 'own' ? (
+            <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+          ) : tab.kind === 'unknown' ? (
+            <p className="fy-item__line" data-item-unknown="" role="status">
+              Update the app to see this page.
+            </p>
+          ) : tab.kind === 'topic' ? (
+            // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
+            <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>
+          ) : (
+            <WorkTab daemon={daemon} read={read} tab={tab} />
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

@@ -57,3 +57,13 @@
 .kt-page-tabs__ruler .kt-page-tab {
   font-weight: var(--weight-strong);
 }
+/* The agenda item's row: every page stands in it and it scrolls sideways, the last name cut off when it does not fit (no "More" behind a press). */
+.kt-page-tabs[data-sideways] .kt-page-tabs__list {
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.kt-page-tabs[data-sideways] .kt-page-tabs__list::-webkit-scrollbar {
+  display: none;
+}

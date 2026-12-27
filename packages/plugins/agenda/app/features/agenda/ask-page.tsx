@@ -104,7 +104,6 @@ import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import {
   AgendaRoundForm,
   AgendaRoundRest,
-  nothingToLookUp,
   roundChoices,
   roundIsOpen,
   roundWords,
@@ -1719,12 +1718,7 @@ export function AskPage({
               </div>
             )}
             {readyRound === undefined ? null : (
-              <ItemRound
-                onlyTabs={nothingToLookUp(readyRound, once)}
-                onRefresh={() => setRoundTurn(turn => turn + 1)}
-                read={readyRound}
-                runtime={runtime}
-              >
+              <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
                 <AgendaRoundRest daemon={daemon} id={id} round={readyRound} words={once} />
               </ItemRound>
             )}
