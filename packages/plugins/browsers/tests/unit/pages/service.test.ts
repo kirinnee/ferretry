@@ -14,12 +14,13 @@ import {
   pendingDialogOf,
 } from '../../../daemon/pages/service.ts';
 import { TypedIdentities } from '../../../daemon/target/sign-in/identities.ts';
+import type { BrowserSignInWatch } from '../../../daemon/target/sign-in/watch.ts';
 import type { ViewerTerminalSignal } from '../../../daemon/stream/viewer-contracts.ts';
 import { Tabs } from '../../support/tabs.ts';
 
 const known = new Set(['s1', 's2']);
 
-function harness(tabs = new Tabs(), idle?: BrowserIdlePolicy, signIns?: TypedIdentities) {
+function harness(tabs = new Tabs(), idle?: BrowserIdlePolicy, signIns?: BrowserSignInWatch) {
   let launches = 0;
   const service = new BrowserSessionService(
     {
@@ -1617,9 +1618,9 @@ describe('the machine agent browser — a page’s lifecycle', () => {
 describe('I154 I155 the machine agent browser — who a page signs in (secrev-1331-delta N1)', () => {
   const HOST = 'accounts.google.com';
   /** The browser with the daemon's real record of who each page signs in, the ferret having typed sam-oss@mail.example on `app`. */
-  async function signingIn(tabs = new Tabs()) {
+  async function signingIn(tabs = new Tabs(), watch?: BrowserSignInWatch) {
     const identities = new TypedIdentities(() => Date.parse('2026-10-16T10:00:00.000Z'));
-    const { service } = harness(tabs, undefined, identities);
+    const { service } = harness(tabs, undefined, watch ?? identities);
     const page = await service.openPage('s1', 'app', { url: `https://${HOST}/` });
     await service.act('s1', { action: 'activate-page', pageId: page.id });
     const plant = (): void => identities.typed('s1', page.id, HOST, 'sam-oss@mail.example');
@@ -1693,6 +1694,27 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
     should(afterMoves).equal('sam-oss@mail.example');
     should(afterPress).be.undefined();
     should(who()).be.undefined();
+  });
+
+  it('should tell the sign-in watch once for each press, key or text the owner puts in the live view, never for a move, a wheel or a release', async () => {
+    const told: string[] = [];
+    const watch: BrowserSignInWatch = {
+      cleared: () => undefined,
+      forget: () => undefined,
+      ownerActed: (session, page) => void told.push(`${session}:${page}`),
+    };
+    const { service, page, viewer } = await signingIn(new Tabs(), watch);
+    const at = { x: 10, y: 10 } as const;
+    for (const type of ['mouseMoved', 'mouseWheel', 'mouseReleased'] as const)
+      await service.dispatchHumanInput('s1', { kind: 'mouse', type, ...at }, viewer);
+    should(told).eql([]);
+    await service.dispatchHumanInput(
+      's1',
+      { kind: 'mouse', type: 'mousePressed', button: 'left', clickCount: 1, ...at },
+      viewer,
+    );
+    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'abc' }, viewer);
+    should(told).eql([`s1:${page.id}`, `s1:${page.id}`]);
   });
 
   it('should forget who the page signs in before an agent act that may change it, and keep it through one that cannot', async () => {

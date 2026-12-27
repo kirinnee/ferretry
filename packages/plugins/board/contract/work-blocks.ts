@@ -118,6 +118,16 @@ export const waitsOnWorld = (task: {
   readonly worldBlocks?: readonly NonCardBlock[] | undefined;
 }): boolean => (task.blocked !== null && task.blocked !== undefined) || openNonCardBlocks(task).length > 0;
 
+/** The block kinds that wait for the owner himself: a task held only by these waits for him; it is not stuck. */
+const OWNER_BLOCK_KINDS: ReadonlySet<string> = new Set(['decision', 'owner-action', 'approval']);
+
+/** Whether a block waits for the owner himself. */
+export const isOwnerBlock = (block: Pick<NonCardBlock, 'kind'>): boolean => OWNER_BLOCK_KINDS.has(block.kind);
+
+/** Whether a task waits on the world for something that is NOT the owner (someone else, an event, access, any kind of its own): what "blocked" means. */
+export const waitsOnWorldNotOwner = (task: Parameters<typeof waitsOnWorld>[0]): boolean =>
+  openNonCardBlocks(task).some(block => !isOwnerBlock(block));
+
 /** Whether a stored `until` is the older spelling (`shipped`, `released`) rather than a block kind. */
 export const isStoredUntil = (until: string): boolean => Object.hasOwn(STORED_UNTIL, until);
 

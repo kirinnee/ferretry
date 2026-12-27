@@ -65,6 +65,7 @@ export * from './every-terminal.ts';
 export * from './limits.ts';
 export * from './secrets.ts';
 export * from './saved-logins.ts';
+export * from './sign-in-run.ts';
 export * from './clone-parts.ts';
 export * from './secure-copy.ts';
 export * from './store.ts';

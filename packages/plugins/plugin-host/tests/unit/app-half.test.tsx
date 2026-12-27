@@ -6,17 +6,22 @@ import app from '../../app/index.ts';
 import manifest from '../../manifest.ts';
 
 describe("Plugin Host's app half", () => {
-  test('the manifest declares the Settings › Plugins tab, filed under This machine', () => {
-    expect(manifest.ui?.settings).toEqual([
-      { id: 'plugins', icon: 'plug-zap', group: 'machine', label: 'Plugins', order: 63 },
+  test('the manifest has NO settings tab of its own (the list is gone) and offers two parts of the kernel\u2019s Plugins page', () => {
+    expect((manifest.ui as { readonly settings?: unknown } | undefined)?.settings).toBeUndefined();
+    expect(manifest.ui?.panels).toEqual([
+      { slot: 'plugins.more', id: 'added-by-you', order: 10 },
+      { slot: 'plugins.notice', id: 'list-notice', order: 10 },
     ]);
   });
 
-  test('builds that one tab, and the tab draws nothing outside a machine view', () => {
+  test('builds those two panels, and each draws nothing outside a machine view', () => {
     const built = app.build?.({ client: {} as PluginClient } as never) as unknown as {
-      settings: { plugins: () => unknown };
+      panels: Record<string, unknown>;
+      settings?: unknown;
     };
-    expect(Object.keys(built.settings)).toEqual(['plugins']);
-    expect(renderToStaticMarkup(createElement(built.settings.plugins as never))).toBe('');
+    expect(Object.keys(built.panels).sort()).toEqual(['added-by-you', 'list-notice']);
+    expect(built.settings).toBeUndefined();
+    for (const panel of Object.values(built.panels))
+      expect(renderToStaticMarkup(createElement(panel as never))).toBe('');
   });
 });

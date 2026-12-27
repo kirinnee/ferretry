@@ -488,6 +488,7 @@ export default implementDaemon(manifest, {
         }
       },
       cancelInput: async (ferret, id) => await inputs.service.cancelForFerret(ferret, id),
+      openSignIn: async (ferret, ask) => await inputs.service.signIns.open(ferret, ask),
       inputState: async id => await inputs.service.requestState(id),
       // What a ferret did to a page and where page scripts ran, told by Browsers (lead DECISIONS-2 #5, I98–I100):
       // the login observer's act notes and the machine-wide script taint a page card's lock reads.

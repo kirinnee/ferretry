@@ -1,17 +1,16 @@
 /**
  * A project's watch controls, drawn at the FOOT of its PR list (r11 S7). A project with a linked GitHub account is
  * watched without anyone setting anything up, so the only watch control is a quiet "Stop watching" (and, once stopped,
- * one line with "Watch again"). A project with no linked account says so, with a way to link one. "What notifies your
- * phone" stays as a disclosure; a project watched only by default pushes nothing until an event is ticked.
+ * one line with "Watch again"). A project with no linked account says so, with a way to link one. The phone news and the webhook live in the project's Settings (phone-news.tsx).
  *
  * Every change is one PATCH of what changed; the screen then reads again, so what is drawn is what the daemon holds. A
  * change the daemon holds for the owner (it would loosen something) is shown as the daemon worded it, never as done.
  */
 import { Info } from 'lucide-react';
 import { useAction } from '@ferretry/app';
-import type { WatchEvent, WatchPatch, WatchProjectView } from '../../../contract/index.ts';
+import type { WatchPatch, WatchProjectView } from '../../../contract/index.ts';
 import { type PullsClient, pullsApi, reasonOf } from '../../lib/client.ts';
-import { EVENT_ORDER, EVENT_WORDS, EMPTY_WORDS, STOP_WATCHING_TIP } from './model.ts';
+import { EMPTY_WORDS, STOP_WATCHING_TIP } from './model.ts';
 
 /** A quiet text button: no border, no fill, never a full row. */
 const QUIET =
@@ -58,33 +57,6 @@ export function WatchControls({ client, view, onChanged }: WatchControlsProps) {
       )}
       {view.watch && (
         <>
-          <details className="text-ui" data-pulls-notify="">
-            <summary className="flex min-h-[44px] cursor-pointer items-center text-meta font-medium text-fg-soft">
-              What notifies your phone
-            </summary>
-            {view.watchedBy === 'default' && (
-              <p className="m-0 text-meta text-muted" data-pulls-notify-hint="">
-                Pick what should notify your phone.
-              </p>
-            )}
-            <ul className="m-0 grid list-none gap-1 p-0 pt-1">
-              {EVENT_ORDER.map((event: WatchEvent) => (
-                <li key={event}>
-                  <label className="flex min-h-[44px] items-center gap-xs">
-                    <input
-                      checked={view.notify[event]}
-                      className="size-4 shrink-0"
-                      data-pulls-notify-event={event}
-                      disabled={busy}
-                      onChange={changeEvent => change({ notify: { [event]: changeEvent.currentTarget.checked } })}
-                      type="checkbox"
-                    />
-                    <span>{EVENT_WORDS[event]}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </details>
           <div>
             <button
               aria-describedby={tipId}

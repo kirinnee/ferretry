@@ -383,7 +383,7 @@ describe('the board page and its views', () => {
   it('S-0038 BoardPage: the board screen draws the page with its view tabs', async () => {
     const root = await drawBoard();
     expect(root.querySelector('h1')).not.toBeNull();
-    expect(root.querySelectorAll('[data-view-tab]').length).toBeGreaterThan(0);
+    expect(root.querySelectorAll('[data-view-tab]')).toHaveLength(2);
   });
 
   it('W-89 BoardPage: the one project is named with its count, and the tab says what the view is', async () => {
@@ -392,7 +392,7 @@ describe('the board page and its views', () => {
     expect(root.querySelector('.fy-board-project__count')?.textContent).toMatch(/^\d+ tasks?$/);
     expect(root.querySelector('[data-board-hint]')).toBeNull();
     expect(root.querySelector('[data-view-tab="kanban"]')?.getAttribute('title')).toContain('Each project is a row');
-    expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one table');
+    expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one list');
   });
 
   it('S-0124 KanbanView: the default view is lanes of cards', async () => {
@@ -400,15 +400,15 @@ describe('the board page and its views', () => {
     expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('New');
   });
 
-  it('S-0266 TableView S-0263 SummaryRowView: ?view=list draws the summary rows', async () => {
+  it('S-0266 BoardList: ?view=list draws the List, one line a task, grouped by stage', async () => {
     await at('/d/studio/board?view=list');
     const root = await draw<ScreenProps>(
       half?.screens.board,
       { params: {} },
-      node => node.querySelector('.fy-board-summary__row') !== null,
-      'the summary rows',
+      node => node.querySelector('.fy-board-list__row') !== null,
+      'the list rows',
     );
-    expect(root.querySelector('.fy-board-summary__head')).not.toBeNull();
+    expect(root.querySelector('.fy-board-list__head')).not.toBeNull();
   });
 
   it('S-0273 TreeView: ?view=tree indents a child under its lead', async () => {

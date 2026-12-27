@@ -1,4 +1,4 @@
-import type { ProjectNeed, ProjectNeedReading } from '../../../contract/index.ts';
+import type { ProjectNeed, ProjectNeedItem, ProjectNeedReading } from '../../../contract/index.ts';
 
 /** The kinds of thing the strip counts, in the order it shows them. */
 const NEED_KINDS = ['asks', 'checks'] as const;
@@ -21,12 +21,20 @@ const SOURCE_WORDS: Readonly<Record<NeedKind, string>> = { asks: 'asks', checks:
 /** What the strip draws for one kind: a count to tap, and/or one short line saying what could not be read yet. */
 export interface NeedItem {
   readonly id: NeedKind;
+  /** A count to press (a source that cannot name each thing). */
   readonly button?: { readonly words: string; readonly to: string };
+  /** Each thing by its name, one row each (a source that can). */
+  readonly rows?: readonly ProjectNeedItem[];
   readonly note?: string;
 }
 
 const counted = (kind: NeedKind, need: ProjectNeed | undefined) =>
-  need !== undefined && need.count > 0 ? { words: COUNT_WORDS[kind](need.count), to: need.to } : undefined;
+  need !== undefined && need.items === undefined && need.count > 0
+    ? { words: COUNT_WORDS[kind](need.count), to: need.to }
+    : undefined;
+
+const named = (need: ProjectNeed | undefined): readonly ProjectNeedItem[] | undefined =>
+  need?.items === undefined || need.items.length === 0 ? undefined : need.items;
 
 /**
  * The strip's items. Every offered source is one of four (ready, failed, hidden, loading): a ready zero and a hidden source
@@ -40,10 +48,21 @@ export const needItems = (offered: readonly NeedKind[], reading: NeedsReading): 
     if (source.state === 'loading') return [{ id, note: `Checking ${SOURCE_WORDS[id]}…` }];
     if (source.state === 'failed') {
       const last = counted(id, source.last);
-      return [{ id, note: `Couldn’t check ${SOURCE_WORDS[id]}`, ...(last === undefined ? {} : { button: last }) }];
+      const rows = named(source.last);
+      return [
+        {
+          id,
+          note: `Couldn’t check ${SOURCE_WORDS[id]}`,
+          ...(last === undefined ? {} : { button: last }),
+          ...(rows === undefined ? {} : { rows }),
+        },
+      ];
     }
     const button = counted(id, source.need);
-    return button === undefined ? [] : [{ id, button }];
+    const rows = named(source.need);
+    return button === undefined && rows === undefined
+      ? []
+      : [{ id, ...(button === undefined ? {} : { button }), ...(rows === undefined ? {} : { rows }) }];
   });
 
 /** The whole strip's counts as a sentence ("2 asks, 1 red check"), or `null` when no source has a count to say. */
@@ -56,7 +75,13 @@ export const needsSentence = (reading: NeedsReading): string | null => {
 };
 
 const sameNeed = (a: ProjectNeed | undefined, b: ProjectNeed | undefined): boolean =>
-  a === b || (a !== undefined && b !== undefined && a.count === b.count && a.to === b.to);
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.count === b.count &&
+    a.to === b.to &&
+    a.more === b.more &&
+    JSON.stringify(a.items ?? null) === JSON.stringify(b.items ?? null));
 
 /**
  * Whether two reports say the same thing, by VALUE. A source that draws again reports again, and a strip that took every

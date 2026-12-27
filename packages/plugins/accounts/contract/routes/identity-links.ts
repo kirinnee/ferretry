@@ -121,6 +121,28 @@ export const SavedFillNoticeSchema = z.strictObject({
 });
 export type SavedFillNotice = z.infer<typeof SavedFillNoticeSchema>;
 
+/**
+ * How long after a run ended its signed-in report may still be taken: the Save question stands until the run's hold ends (15
+ * minutes after the first value was pressed, and the run ended after that press), and the report is sent when the owner
+ * saves, so it is taken up to those 15 minutes plus one for the clocks and the save itself.
+ */
+export const SIGNED_IN_NOTICE_MAX_AGE_MS = 16 * 60_000;
+
+/**
+ * A sign-in run that WORKED, after its account was saved: the page is signed in at this host. Names and times only. The run has
+ * already proved it (the site moved on and the page showed no login), so nothing waits for a page to move. `at` is when the run
+ * ended. It never enters as a page notice: it is kind-tagged, and the Vault refuses a kind-tagged report from Browsers.
+ */
+export const SignedInNoticeSchema = z.strictObject({
+  kind: z.literal('signed-in'),
+  account: AccountIdSchema,
+  page: NoticePageSchema,
+  lifetime: NoticeLifetimeSchema,
+  host: LoginDomainSchema,
+  at: InstantSchema,
+});
+export type SignedInNotice = z.infer<typeof SignedInNoticeSchema>;
+
 /** A page ended (including a worker exit): pending deliveries must not survive reuse of its worker-local id. */
 export const PageClosedNoticeSchema = z
   .strictObject({

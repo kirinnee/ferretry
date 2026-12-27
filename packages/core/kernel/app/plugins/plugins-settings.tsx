@@ -15,14 +15,18 @@
 import {
   Button,
   isCarrierOutage,
+  PanelSlot,
+  PluginSign,
+  type PluginFacts,
   SettingGroup,
   SettingRow,
   SettingSwitch,
   useCompiledPlugins,
+  usePluginFacts,
   useViewPlace,
 } from '@ferretry/app';
 import { ActionRow, Loading } from '@ferretry/app/ui';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { terminalLine } from '../../contract/terminal-line.ts';
 import { confirmHeld } from '../config-files/api.ts';
 import { ConfirmButton, type ConfirmState, IDLE } from '../config-files/confirm-button.tsx';
@@ -32,6 +36,8 @@ import { reasonOf } from '../lib/client.ts';
 import { PLUGINS_FILE, readPluginsFile } from './lib/file.ts';
 import { type CompiledPlugin, neededByWords, type PluginRow, buildRows, runningOf } from './lib/rows.ts';
 import { sessionFor } from './lib/session.ts';
+import { iconOf, PLUGIN_INITIALS } from './lib/signs.ts';
+import { stateWord } from './lib/state-words.ts';
 import {
   bannerOf,
   confirmAnswer,
@@ -79,6 +85,12 @@ export interface PluginsViewProps {
   readonly onCancel: () => void;
   readonly onRestart: () => void;
   readonly onDismiss: () => void;
+  /** What the app's loader knows of each plugin the machine lists (its reason when stopped, a screen that cannot show), by id. */
+  readonly facts?: ReadonlyMap<string, PluginFacts>;
+  /** What must be said first about the machine's list (Plugin Host's `plugins.notice`); nothing when the slot is empty. */
+  readonly notice?: ReactNode;
+  /** Plugins added by the person (Plugin Host's `plugins.more`): drawn between the switches and the always-on group. */
+  readonly more?: ReactNode;
 }
 
 export function PluginsSettingsView({
@@ -96,6 +108,9 @@ export function PluginsSettingsView({
   onCancel,
   onRestart,
   onDismiss,
+  facts,
+  notice,
+  more,
 }: PluginsViewProps) {
   const titleOf = (id: string): string => rows.find(row => row.id === id)?.title ?? id;
   const banner = bannerOf(state);
@@ -176,6 +191,7 @@ export function PluginsSettingsView({
           />
         </div>
       )}
+      {notice}
       {state.held === undefined ? null : (
         <div role="status" data-plugins-held="" className="flex min-w-0 flex-col gap-2 kt-panel p-panel">
           <p className="m-0 text-ui font-semibold text-fg">{HELD_HEAD}</p>
@@ -211,16 +227,31 @@ export function PluginsSettingsView({
             row={row}
             state={state}
             busy={busy === row.id || state.phase === 'restarting'}
+            facts={facts?.get(row.id)}
             onSwitch={onSwitch}
           />
         ))}
       </SettingGroup>
+      {more}
       {core.length === 0 ? null : (
-        <SettingGroup label="Built in">
-          {core.map(row => (
-            <PluginRowView key={row.id} row={row} state={state} busy={false} onSwitch={onSwitch} />
-          ))}
-        </SettingGroup>
+        // The parts that cannot be turned off have no switch to draw, not a dead one: a group of their own, folded.
+        <details className="min-w-0" data-plugins-always-on="">
+          <summary className="flex min-h-[44px] cursor-pointer items-center px-1 text-ui font-semibold text-fg">
+            Show the parts that are always on
+          </summary>
+          <SettingGroup label="Always on">
+            {core.map(row => (
+              <PluginRowView
+                key={row.id}
+                row={row}
+                state={state}
+                busy={false}
+                facts={facts?.get(row.id)}
+                onSwitch={onSwitch}
+              />
+            ))}
+          </SettingGroup>
+        </details>
       )}
     </section>
   );
@@ -230,31 +261,36 @@ function PluginRowView({
   row,
   state,
   busy,
+  facts,
   onSwitch,
 }: {
   readonly row: PluginRow;
   readonly state: SwitchState;
   readonly busy: boolean;
+  readonly facts: PluginFacts | undefined;
   readonly onSwitch: (id: string, to: Direction) => void;
 }) {
   const needed = neededByWords(row);
   const way = row.on === undefined ? undefined : wayWords(state, row.id, row.on);
-  const note = [needed, way, row.on === undefined && !row.core ? 'This machine does not report it.' : undefined].filter(
-    (line): line is string => line !== undefined,
-  );
+  const word = stateWord({
+    on: row.on,
+    target: row.on === undefined ? undefined : targetOf(state, row.id, row.on),
+    way,
+    facts,
+  });
+  const note = [
+    word,
+    needed,
+    row.on === undefined && !row.core ? 'This machine does not report it.' : undefined,
+  ].filter((line): line is string => line !== undefined);
   return (
     <SettingRow
       name={row.title}
+      leading={<PluginSign name={PLUGIN_INITIALS[row.id] ?? row.title} icon={iconOf(row.id)} />}
       {...(row.purpose === undefined ? {} : { hint: row.purpose })}
       dataAttributes={{ 'data-plugin': row.id }}
       control={labelId =>
-        row.core ? (
-          <span className="flex flex-1 justify-end" data-plugin-control="">
-            <span className="text-cell font-semibold text-muted" data-plugin-always-on="">
-              Required
-            </span>
-          </span>
-        ) : row.on === undefined ? null : (
+        row.core || row.on === undefined ? null : (
           <span className="flex flex-1 justify-end" data-plugin-control="">
             <SettingSwitch
               checked={targetOf(state, row.id, row.on)}
@@ -267,7 +303,10 @@ function PluginRowView({
       }
     >
       {note.length === 0 ? null : (
-        <p className="m-0 pb-3 pl-panel pr-1 text-meta leading-base text-muted" data-plugin-note="">
+        <p
+          className="m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted"
+          data-plugin-note=""
+        >
           {note.join(' ')}
         </p>
       )}
@@ -407,7 +446,17 @@ export function PluginsSettings({
     }
   }, [client, session]);
 
-  const rows = useMemo(() => buildRows(compiledOf(compiled), running), [compiled, running]);
+  // What the app's loader knows of each plugin, and which ones were ADDED (they are Plugin Host's group, not a row with a switch).
+  const loaded = usePluginFacts(place?.daemon ?? '');
+  const facts = useMemo(() => new Map(loaded.plugins.map(entry => [entry.id, entry])), [loaded.plugins]);
+  const rows = useMemo(
+    () => buildRows(compiledOf(compiled), running).filter(row => facts.get(row.id)?.added !== true),
+    [compiled, running, facts],
+  );
+  const daemon = place?.daemon;
+  // Plugin Host fills these two (its `ui.panels`); with it off nothing stands there and the switches work as they did.
+  const notice = daemon === undefined ? undefined : <PanelSlot daemon={daemon} slot="plugins.notice" quietWhenOff />;
+  const more = daemon === undefined ? undefined : <PanelSlot daemon={daemon} slot="plugins.more" quietWhenOff />;
   if (running === undefined)
     return readProblem === undefined ? (
       <Loading kind="page" label="Reading the plugins…" />
@@ -419,6 +468,9 @@ export function PluginsSettings({
   return (
     <PluginsSettingsView
       rows={rows}
+      facts={facts}
+      notice={notice}
+      more={more}
       state={state}
       slow={slow}
       confirming={confirming}
