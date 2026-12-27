@@ -1514,6 +1514,11 @@ const EffortSchema = z.string().regex(/^[a-z]{2,12}$/u);
  */
 export const ModelPriceHalfSchema = z.strictObject({
   models: z.array(z.strictObject({ id: ModelIdSchema, price: CatalogPriceSchema })).readonly(),
+  /** The models that state NO list price, each with the maker's own reason in one sentence (the catalog's `noPrice`). */
+  unpriced: z
+    .array(z.strictObject({ id: ModelIdSchema, why: z.string().min(1).max(300) }))
+    .readonly()
+    .optional(),
   tiers: z
     .strictObject({
       opus: ModelIdSchema.optional(),
@@ -1526,6 +1531,11 @@ export const ModelPriceCatalogSchema = z.strictObject({
   id: z.string().min(1),
   claude: ModelPriceHalfSchema.optional(),
   codex: ModelPriceHalfSchema.optional(),
+  // The later harness halves. Their models were priced nowhere before: only claude and codex were read.
+  gemini: ModelPriceHalfSchema.optional(),
+  copilot: ModelPriceHalfSchema.optional(),
+  kiro: ModelPriceHalfSchema.optional(),
+  opencode: ModelPriceHalfSchema.optional(),
 });
 export type ModelPriceCatalog = z.infer<typeof ModelPriceCatalogSchema>;
 

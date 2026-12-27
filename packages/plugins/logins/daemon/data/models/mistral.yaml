@@ -6,22 +6,25 @@ unverified:
   - "Mistral's models page names Mistral Large 4, Medium 3.5 and Small 4 but renders their API ids in the browser; the `-latest` aliases and context sizes come from models.dev (provider mistral), 2026-11-23."
   - 'mistral-large-latest is marked beta by models.dev.'
   - "Mistral does not rank its models for coding, so the tiers follow size; a person's own file can re-rank them."
-  - "No reasoning effort is listed, and the models are not priced here (the price maker list has no Mistral); Suggestions carry models.dev's list cost."
+  - 'No reasoning effort is listed. The three `latest` names are aliases that move, so none states a price (see noPrice); the pinned ids are priced in mistral-codex.yaml.'
 customIds: true
 opencode:
   models:
     - id: mistral-large-latest
+      noPrice: "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
       label: Mistral Large (latest)
       tier: best
       context: 1048576
       reasoning: true
     - id: mistral-medium-latest
+      noPrice: "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
       label: Mistral Medium (latest)
       tier: balanced
       context: 262144
       reasoning: true
       default: true
     - id: mistral-small-latest
+      noPrice: "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
       label: Mistral Small (latest)
       tier: fast
       context: 262144

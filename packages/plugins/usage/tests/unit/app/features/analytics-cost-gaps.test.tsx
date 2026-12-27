@@ -106,16 +106,18 @@ describe('a cost that some sessions could not state', () => {
   });
 
   it('says why in plain words, and falls back to the reason itself', () => {
-    expect(costGapReason('transcript_unresolved')).toBe('transcript not found');
-    expect(costGapReason('missing_pricing_model')).toBe('no model name recorded');
-    expect(costGapReason('pricing_outside_validity_window')).toBe('no price in force that day');
-    expect(costGapReason('unknown')).toBe('reason not recorded');
-    expect(costGapReason('some_new_reason')).toBe('some new reason');
+    expect(costGapReason('transcript_unresolved')).toBe('Its transcript was not found');
+    expect(costGapReason('missing_pricing_model')).toBe('The transcript names no model, so no price can be chosen');
+    expect(costGapReason('pricing_outside_validity_window', { model: 'gpt-x' })).toBe(
+      'No price for gpt-x was in force that day',
+    );
+    expect(costGapReason('unknown')).toBe('No reason was recorded');
+    expect(costGapReason('some_new_reason')).toBe('Some new reason');
   });
 
   it('counts the unpriced sessions in the label', () => {
-    expect(unpricedLabel({ transcript_unresolved: 6, missing_pricing_model: 4 })).toBe('10 unpriced');
-    expect(unpricedLabel({ unknown: 1 })).toBe('1 unpriced');
+    expect(unpricedLabel({ transcript_unresolved: 6, missing_pricing_model: 4 })).toBe('10 without a cost');
+    expect(unpricedLabel({ unknown: 1 })).toBe('1 without a cost');
     expect(unpricedLabel(undefined)).toBeUndefined();
   });
 });
@@ -127,9 +129,9 @@ describe('the ledger over an incomplete group', () => {
     expect(text).toContain('≥ $412.50');
     expect(text).toContain('≥ 900,000,000');
     expect(text).not.toContain('Unpriced');
-    expect(text).toContain('10 unpriced');
-    expect(text).toContain('transcript not found');
-    expect(text).toContain('no model name recorded');
+    expect(text).toContain('10 without a cost');
+    expect(text).toContain('Its transcript was not found');
+    expect(text).toContain('The transcript names no model');
     expect(renderer.root.findAllByType('details').length).toBeGreaterThanOrEqual(2);
   });
 

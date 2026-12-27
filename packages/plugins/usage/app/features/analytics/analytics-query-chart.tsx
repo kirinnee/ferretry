@@ -195,7 +195,7 @@ export function AnalyticsQueryChart({ response }: { readonly response: Analytics
       {...(isDuration ? { formatAxis: formatAxisDuration, axisTicks: durationAxisTicks } : {})}
       flagNote={
         metric === 'cost_usd' || metric === 'cost_now_usd'
-          ? 'at least — some sessions are unpriced'
+          ? 'at least — some sessions have no list price'
           : 'at least — some sessions are unknown'
       }
       emptyText="Nothing to draw: every value is zero."

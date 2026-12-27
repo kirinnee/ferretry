@@ -50,7 +50,11 @@ export function SubFerretsTable({ analysis }: { readonly analysis: ContextAnalys
               <td className="r ctx-wide">{row.turns}</td>
               <td className="r ctx-wide">{row.peak === null ? '—' : tokensText(row.peak)}</td>
               <td className="r">
-                {row.costUsdMicros === null ? <span className="ctx-mut">unpriced</span> : usdText(row.costUsdMicros)}
+                {row.costUsdMicros === null ? (
+                  <span className="ctx-mut">no list price</span>
+                ) : (
+                  usdText(row.costUsdMicros)
+                )}
               </td>
             </tr>
           ))}

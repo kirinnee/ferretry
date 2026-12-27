@@ -151,7 +151,7 @@ export function costWords(
   const partly = partial || (coverage !== undefined && partlyRead(coverage));
   if (kind === 'none' && partly) return 'not counted yet';
   if (kind === 'unpriced')
-    return detail ? `no price for these ${String(figure.calls)} calls` : `unpriced (${String(figure.calls)})`;
+    return detail ? `no list price for these ${String(figure.calls)} calls` : `no list price (${String(figure.calls)})`;
   const floor = kind === 'floor' || partly || (coverage !== undefined && sessionsMissing(coverage) > 0);
   const priced = figure.calls - figure.unpricedCalls;
   const parts = detail && kind === 'floor' ? ` (${String(priced)} of ${String(figure.calls)} calls priced)` : '';

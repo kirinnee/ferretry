@@ -9,6 +9,7 @@ customIds: true
 kiro:
   models:
     - id: auto
+      noPrice: 'Kiro bills credits and publishes no per-token price for Auto.'
       label: Auto
       tier: balanced
       default: true

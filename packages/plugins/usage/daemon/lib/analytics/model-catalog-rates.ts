@@ -51,6 +51,9 @@ const MAKER_CATALOGS: Readonly<Record<AnalyticsPricingRate['provider'], string>>
   zai: 'zai',
   minimax: 'minimax',
   alibaba: 'qwen',
+  google: 'google-gemini',
+  mistral: 'mistral-codex',
+  xai: 'xai',
 };
 
 /** The harness halves a priced catalog carries: whatever Logins' own price wire declares, so a half added there is read here. */
@@ -59,6 +62,15 @@ export const PRICED_HALVES: readonly PriceHalf[] = (
   Object.keys(ModelPriceCatalogSchema.shape) as (keyof ModelPriceCatalog)[]
 ).filter((key): key is PriceHalf => key !== 'id');
 const TIER_NAMES = ['opus', 'sonnet', 'haiku'] as const;
+
+/**
+ * The other spelling of a Claude id: Anthropic writes `claude-opus-5-5`, GitHub Copilot (and some gateways) `claude-opus-5.5`.
+ * One model, one price, so the dotted spelling is an ALIAS of the dashed id, not a second entry or a second price.
+ */
+export function dottedSpellings(modelId: string): readonly string[] {
+  const match = /^(claude-.+)-(\d+)-(\d+)$/u.exec(modelId);
+  return match === null ? [] : [`${match[1]}-${match[2]}.${match[3]}`];
+}
 
 const micros = (usd: number): number => Math.round(usd * 1_000_000);
 
@@ -97,7 +109,7 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
         const parsed = AnalyticsPricingRateSchema.safeParse({
           pricingKey: pricingKey(catalog.id, modelId),
           modelId,
-          aliases: [],
+          aliases: dottedSpellings(modelId),
           provider: price.provider,
           currency: 'USD',
           rates: {
@@ -159,6 +171,6 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
       const maker = candidates.find(candidate => candidate.catalog === MAKER_CATALOGS[candidate.rate.provider]);
       const rate = (maker ?? (candidates[0] as Candidate)).rate;
       const aliases = [...tierAliases.entries()].filter(([, target]) => target === identity).map(([name]) => name);
-      return maker !== undefined && aliases.length > 0 ? { ...rate, aliases } : rate;
+      return maker !== undefined && aliases.length > 0 ? { ...rate, aliases: [...rate.aliases, ...aliases] } : rate;
     });
 }

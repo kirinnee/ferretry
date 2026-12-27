@@ -50,8 +50,8 @@ describe('the words of a figure', () => {
   });
 
   test('never print a price for calls that had none: unpriced, with how many', () => {
-    expect(costWords(fig(0, 3, 3), undefined, usd)).toBe('unpriced (3)');
-    expect(costWords(fig(0, 3, 3), undefined, usd, true)).toBe('no price for these 3 calls');
+    expect(costWords(fig(0, 3, 3), undefined, usd)).toBe('no list price (3)');
+    expect(costWords(fig(0, 3, 3), undefined, usd, true)).toBe('no list price for these 3 calls');
     expect(costWords(fig(0, 3, 3), covered({ pending: 1, read: 2 }), usd)).not.toContain('$');
   });
 

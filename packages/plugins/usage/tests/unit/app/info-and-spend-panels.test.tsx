@@ -236,9 +236,9 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
       const shown = text(view.container);
       expect(shown).toContain('Not reported yet');
       expect(shown).toContain('unknown');
-      expect(shown).toContain('usage unknown — no pricing for this model');
+      expect(shown).toContain('No list price for');
       expect(shown).toContain('Login quota · Other');
-      expect(shown).toContain('usage unknown');
+      expect(shown).toContain('No list price for');
     } finally {
       await view.unmount();
     }
@@ -250,8 +250,8 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
       feedOf(),
     );
     try {
-      expect(text(view.container)).toContain('usage unknown — transcript not found');
-      expect(text(view.container)).not.toContain('no pricing for this model');
+      expect(text(view.container)).toContain('Its transcript was not found');
+      expect(text(view.container)).not.toContain('No list price for');
     } finally {
       await view.unmount();
     }

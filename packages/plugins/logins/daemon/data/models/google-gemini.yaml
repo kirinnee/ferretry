@@ -5,38 +5,75 @@ verified: '2026-11-23'
 unverified:
   - "Google does not rank the Gemini 4 family, so each model's tier and the default follow its list price (https://ai.google.dev/gemini-api/docs/pricing); a person's own file can re-rank them."
   - 'No reasoning effort is listed: the API takes a thinking budget or level per model, which this catalog does not model yet.'
-  - "Models are not priced here (the price maker list has no Google); Suggestions carry models.dev's list cost."
+  - 'Prices are the Gemini API standard (paid tier) list prices read 2026-12-26; a model the price page does not list says why in "noPrice". Cache writes are not priced: Google charges none until 2027-01-12 (then 1.25x the input price), and Gemini 4 caching is implicit only.'
+  - 'Gemini 3.8 Flash is at its introductory price (input 0.75, output 3.75, cached 0.075 per million tokens) through 2026-12-31; from 2027-01-01 Google lists 1.50, 7.50 and 0.15. Update it then: a list price applies to every session however old.'
   - 'Ids were read on the Gemini API models page and cross-checked against models.dev (provider google), 2026-11-23.'
 customIds: true
 gemini:
   models:
     - id: gemini-4-neon
+      price:
+        provider: google
+        input: 3
+        output: 15
+        cacheRead: 0.15
+        source: https://ai.google.dev/gemini-api/docs/pricing
+        verified: '2026-12-26'
       label: Gemini 4 Neon
       tier: best
       context: 1048576
       reasoning: true
     - id: gemini-4-carbon
+      price:
+        provider: google
+        input: 4
+        output: 20
+        cacheRead: 0.2
+        source: https://ai.google.dev/gemini-api/docs/pricing
+        verified: '2026-12-26'
       label: Gemini 4 Carbon
       tier: balanced
       context: 1048576
       reasoning: true
       default: true
     - id: gemini-4-argon
+      noPrice: "Google's Gemini API price page lists no price for Gemini 4 Argon."
       label: Gemini 4 Argon
       tier: balanced
       context: 1048576
       reasoning: true
     - id: gemini-4-hydrogen
+      price:
+        provider: google
+        input: 1.5
+        output: 7.5
+        cacheRead: 0.075
+        source: https://ai.google.dev/gemini-api/docs/pricing
+        verified: '2026-12-26'
       label: Gemini 4 Hydrogen
       tier: fast
       context: 1048576
       reasoning: true
     - id: gemini-3.8-flash
+      price:
+        provider: google
+        input: 0.75
+        output: 3.75
+        cacheRead: 0.075
+        source: https://ai.google.dev/gemini-api/docs/pricing
+        verified: '2026-12-26'
       label: Gemini 3.8 Flash
       tier: fast
       context: 1048576
       reasoning: true
     - id: gemini-3.5-flash-lite
+      price:
+        provider: google
+        input: 0.3
+        output: 2.5
+        cacheRead: 0.03
+        source: https://ai.google.dev/gemini-api/docs/pricing
+        verified: '2026-12-26'
       label: Gemini 3.5 Flash-Lite
       tier: fast
       context: 1048576
@@ -55,6 +92,7 @@ opencode:
       reasoning: true
       default: true
     - id: gemini-4-argon
+      noPrice: "Google's Gemini API price page lists no price for Gemini 4 Argon."
       label: Gemini 4 Argon
       tier: balanced
       context: 1048576

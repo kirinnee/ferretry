@@ -44,7 +44,7 @@ const SPEND_ESTIMATE = 'API-equivalent estimate at list prices, not a bill';
 const SPEND_FLOOR =
   '* a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session lost its oldest detail';
 const SPEND_NOT_COUNTED = 'not counted yet: the read has not reached a call, so there is no figure (not $0)';
-const SPEND_UNPRICED = 'unpriced (n): n calls ran and none had a price, so there is no figure (not $0)';
+const SPEND_UNPRICED = 'no list price (n): n calls ran and none had a price, so there is no figure (not $0)';
 
 const dollars = (micros: number): string =>
   `$${(micros / 1_000_000).toFixed(micros >= 10_000_000 ? 2 : micros >= 100_000 ? 3 : 4)}`;
@@ -75,7 +75,7 @@ export function spendCell(figure: Figure, coverage?: Coverage, detail = false, p
   const partly = partial || (coverage !== undefined && partlyRead(coverage));
   if (kind === 'none' && partly) return 'not counted yet';
   if (kind === 'unpriced')
-    return detail ? `no price for these ${String(figure.calls)} calls` : `unpriced (${String(figure.calls)})`;
+    return detail ? `no list price for these ${String(figure.calls)} calls` : `no list price (${String(figure.calls)})`;
   const floor = kind === 'floor' || partly || (coverage !== undefined && missing(coverage) > 0);
   const priced =
     detail && kind === 'floor'

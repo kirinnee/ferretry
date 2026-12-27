@@ -17,7 +17,18 @@ const CatalogLongContextSchema = z.strictObject({
 
 /** List price in dollars per million tokens, as today's catalog states it (cache-write rules are the port's). */
 export const CatalogPriceSchema = z.strictObject({
-  provider: z.enum(['openai', 'anthropic', 'deepseek', 'moonshot', 'zai', 'minimax', 'alibaba']),
+  provider: z.enum([
+    'openai',
+    'anthropic',
+    'deepseek',
+    'moonshot',
+    'zai',
+    'minimax',
+    'alibaba',
+    'google',
+    'mistral',
+    'xai',
+  ]),
   input: UsdPerMillionSchema,
   output: UsdPerMillionSchema,
   cacheRead: UsdPerMillionSchema,

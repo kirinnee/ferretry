@@ -40,7 +40,7 @@ const MEASURES: readonly Measure[] = [
   {
     key: 'cost',
     label: 'Cost',
-    unknownWord: 'unpriced',
+    unknownWord: 'no list price',
     known: totals => ({ sessions: totals.sessions - totals.unpriced, sum: totals.costMicros / 1_000_000 }),
     text: formatDollars,
   },

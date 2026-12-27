@@ -99,7 +99,7 @@ const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
 const ORDER_UNKNOWN: Readonly<Record<TopSessionOrder, string>> = {
   tokens: 'not counted',
   duration: 'not timed',
-  cost: 'unpriced',
+  cost: 'no list price',
 };
 
 const TOKEN_SERIES: readonly MetricChartSeries[] = TOKEN_KINDS.map((kind, index) => ({
@@ -485,7 +485,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
           warn={totals.unpriced > 0}
           note={
             totals.unpriced > 0
-              ? `${totals.unpriced} of ${plural(totals.sessions, 'session')} unpriced, not included`
+              ? `${totals.unpriced} of ${plural(totals.sessions, 'session')} without a list price, not included`
               : 'At API rates; not what a plan bills'
           }
         />

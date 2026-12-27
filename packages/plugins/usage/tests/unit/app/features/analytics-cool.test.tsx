@@ -98,7 +98,7 @@ describe('usage#0 the ferret panel, Cool', () => {
     );
     try {
       const rows = texts(view.container, '[data-donut-row]');
-      expect(rows.join('|')).toContain('unpriced2 sess.—');
+      expect(rows.join('|')).toContain('no list price2 sess.—');
       expect(rows.join('|')).toContain('Cache writenot recorded—');
       expect(view.container.textContent).not.toMatch(/(^|\D)0%/);
     } finally {
@@ -110,7 +110,7 @@ describe('usage#0 the ferret panel, Cool', () => {
 describe('usage#0 the ferret panel with an unsure total', () => {
   it('keeps the unpriced count when nothing is priced, and says "at least" when some children were not listed', async () => {
     const none = await mount(<CostDonut label="cost" shares={[]} unpriced={2} />);
-    expect(none.container.textContent).toContain('unpriced2 sess.');
+    expect(none.container.textContent).toContain('no list price2 sess.');
     await none.unmount();
     const some = await mount(
       <CostDonut childrenPartial label="cost" shares={[{ model: 'opus', costMicros: 2_000_000, sessions: 1 }]} />,

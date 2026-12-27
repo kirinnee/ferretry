@@ -1,0 +1,77 @@
+/**
+ * WHY A SESSION HAS NO COST, in one sentence a person can act on: the ONE place the words live. The app and `fy` both read it, so
+ * a reason is never said two ways and never as a bare "unpriced". The daemon names the evidence gap (`AnalyticsRawSession.costGap`,
+ * the reasons of `AnalyticsPricingUnknownReason` and the index's own); this names it for a screen, with the model's name when the
+ * row has one. An unknown reason is shown as itself: a new daemon reason stays readable on an old page. Pure, no import.
+ */
+
+/** What a row says about itself that the sentence may use: the model the transcript named and the agent that wrote it. */
+export interface CostGapAbout {
+  readonly model?: string | null | undefined;
+  readonly harness?: string | null | undefined;
+}
+
+/** What each agent is known NOT to tell in its own surface, said once. Only the agents measured on a rig appear. */
+const NO_TOKENS_BY_HARNESS: Readonly<Record<string, string>> = {
+  kiro: 'Kiro tells no tokens in a terminal pane, so there is nothing to price',
+  antigravity: 'Antigravity told no tokens: it sends them only at the end of a turn, and not at all in a terminal pane',
+};
+
+const named = (model: string | null | undefined): string =>
+  model === null || model === undefined || model.trim() === '' ? 'its model' : model.trim();
+
+const FIXED: Readonly<Record<string, string>> = {
+  transcript_unresolved: 'its transcript was not found',
+  transcript_unreadable: 'its transcript could not be read',
+  transcript_damaged: 'its transcript is damaged',
+  transcript_incomplete: 'its transcript is still being read',
+  ambiguous_token_accounting: 'its token counts do not add up',
+  invalid_created_at: 'its start time could not be read',
+  incomplete_token_counts: 'its token counts are incomplete',
+  invalid_token_counts: 'its token counts are invalid',
+  // Kept for rows an older daemon stored: a cache count over the input is no longer a refusal.
+  negative_uncached_input: 'its token counts are inconsistent',
+  missing_anthropic_cache_write_split: 'the transcript does not split cache writes by lifetime',
+  inconsistent_anthropic_cache_write_split: 'the transcript splits cache writes inconsistently',
+  invalid_rate_table: 'the price table is invalid',
+  cost_out_of_range: 'the cost is too large to count',
+  several_models: 'it ran on several models, so no single price fits; priced call by call where the read has them',
+  unknown: 'no reason was recorded',
+};
+
+/** The sentence for a gap `reason`, with `about` naming the model and the agent. Never empty. */
+export function costGapSentence(reason: string, about: CostGapAbout = {}): string {
+  switch (reason) {
+    case 'unknown_pricing_model':
+      return `No list price for ${named(about.model)}`;
+    case 'missing_pricing_model':
+      return 'The transcript names no model, so no price can be chosen';
+    case 'pricing_outside_validity_window':
+      return `No price for ${named(about.model)} was in force that day`;
+    case 'missing_cache_write_rate':
+      return `The price list has no cache-write price for ${named(about.model)}`;
+    case 'missing_reasoning_rate':
+      return `The price list has no reasoning price for ${named(about.model)}`;
+    case 'no_usage_evidence': {
+      const harness = about.harness?.toLowerCase() ?? '';
+      const known = NO_TOKENS_BY_HARNESS[harness];
+      return known === undefined
+        ? 'The transcript records no usage'
+        : `${known[0]?.toUpperCase() ?? ''}${known.slice(1)}`;
+    }
+    default: {
+      const words = FIXED[reason];
+      const text = words ?? reason.replaceAll('_', ' ');
+      return `${text[0]?.toUpperCase() ?? ''}${text.slice(1)}`;
+    }
+  }
+}
+
+/**
+ * A cost on a login that is NOT billed per token (a plan, or Copilot's premium requests) as what it is: a VALUE at list price, never a
+ * bill. `usd` is the amount already written ("$4.10"). Copilot adds what it does count, so the number is not mistaken for its bill.
+ */
+export function listPriceWorth(usd: string, harness?: string | null): string {
+  const worth = `worth ${usd} at list price`;
+  return harness?.toLowerCase() === 'copilot' ? `${worth}. Copilot counts premium requests.` : worth;
+}

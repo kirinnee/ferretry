@@ -183,8 +183,8 @@ describe('a number that is not there is never printed as zero', () => {
     );
 
     // Assert
-    expect(text).toContain('unpriced (3)');
-    expect(text).toContain('unpriced (9)');
+    expect(text).toContain('no list price (3)');
+    expect(text).toContain('no list price (9)');
     expect(text).toContain('none had a price in the catalog, so there is no figure; it is not $0');
   });
 

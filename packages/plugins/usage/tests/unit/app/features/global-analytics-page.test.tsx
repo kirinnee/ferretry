@@ -222,7 +222,7 @@ describe('AnalyticsOverviewPage', () => {
     await choose(renderer, 'analytics-top-order', 'cost');
     const output = text(renderer);
     expect(output).toContain('≥ $1.00');
-    expect(output).toContain('unpriced');
+    expect(output).toContain('no list price');
     expect(output).toContain('Last 14 days · this machine');
   });
 

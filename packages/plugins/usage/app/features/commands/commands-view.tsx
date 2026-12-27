@@ -15,7 +15,7 @@ import {
 
 /** A dollar figure: `~$3.20`, `at least ~$3.20` for a floor, `unpriced` (never $0) when none of it could be priced. */
 function MoneyText({ money, places }: { readonly money: Money; readonly places: Places }) {
-  if (money.micros === null) return <span className="cmd-mut">unpriced</span>;
+  if (money.micros === null) return <span className="cmd-mut">no list price</span>;
   return (
     <>
       {money.atLeast ? <span className="cmd-mut">at least </span> : null}~{usdColumnText(money.micros, places)}
@@ -213,7 +213,7 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <td className="r cmd-wide">—</td>
             <td className="r" data-cell="cost">
               {sheet.inputUnpriced ? (
-                <span className="cmd-mut">unpriced</span>
+                <span className="cmd-mut">no list price</span>
               ) : (
                 `~${usdColumnText(sheet.elseMicros, places.cost)}`
               )}
@@ -229,7 +229,7 @@ export function CommandsView({ cost }: { readonly cost: CommandCost }) {
             <td className="cmd-wide" />
             <td className="r" data-cell="cost">
               {sheet.inputUnpriced ? (
-                <span className="cmd-mut">unpriced</span>
+                <span className="cmd-mut">no list price</span>
               ) : (
                 <>
                   {sheet.inputAtLeast ? <span className="cmd-mut">at least </span> : null}

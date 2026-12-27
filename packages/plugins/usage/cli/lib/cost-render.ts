@@ -103,7 +103,7 @@ export function renderLiveCost(cost: LiveCost): string[] {
         ]
       : []),
     ...(kinds.has('unpriced')
-      ? ['unpriced (n): n calls ran and none had a price in the catalog, so there is no figure; it is not $0.']
+      ? ['no list price (n): n calls ran and none had a price in the catalog, so there is no figure; it is not $0.']
       : []),
     ...(partlyRead(cost.coverage)
       ? ['not counted yet: a partly read session whose read has not reached a call; it is not $0.']

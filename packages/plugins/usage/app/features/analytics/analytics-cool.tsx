@@ -99,7 +99,7 @@ export function CostDonut({
       ? [
           {
             key: 'unpriced',
-            label: 'unpriced',
+            label: 'no list price',
             value: 0,
             text: `${String(unpriced)} ${unpriced === 1 ? 'session' : 'sess.'}`,
             share: '—',

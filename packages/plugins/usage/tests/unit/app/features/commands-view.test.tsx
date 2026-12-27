@@ -60,7 +60,7 @@ describe('usage#0 Commands section', () => {
       { partial: { why: 'A transcript was cut short.' } },
     );
     await withView(<CommandsView cost={cost} />, async page => {
-      expect(cell(page.container, 'build', 'cost')).toStartWith('unpriced');
+      expect(cell(page.container, 'build', 'cost')).toStartWith('no list price');
       expect(cell(page.container, 'test', 'cost')).toBe('at least ~$3.00');
       expect(page.container.querySelector('[data-command-more="test"] [data-cell="no-end"]')?.textContent).toBe(
         '3 with no end recorded',
@@ -69,7 +69,7 @@ describe('usage#0 Commands section', () => {
         'A transcript was cut short.',
       );
       // A row's own reason is the line under the row, full width, once; the Cost column only says "unpriced".
-      expect(cell(page.container, 'build', 'cost')).toBe('unpriced');
+      expect(cell(page.container, 'build', 'cost')).toBe('no list price');
       expect(page.container.querySelector('[data-command-more="build"]')?.textContent).toContain(
         'No price for this model.',
       );
@@ -130,8 +130,8 @@ describe('usage#0 Commands when the input cannot be priced', () => {
       ...cut,
     });
     await withView(<CommandsView cost={nothing} />, async page => {
-      expect(cell(page.container, 'everything-else', 'cost')).toBe('unpriced');
-      expect(cell(page.container, 'billed-input', 'cost')).toBe('unpriced');
+      expect(cell(page.container, 'everything-else', 'cost')).toBe('no list price');
+      expect(cell(page.container, 'billed-input', 'cost')).toBe('no list price');
       expect(page.container.textContent).not.toContain('$0.00');
     });
     await withView(<CommandsView cost={commandCost([], cut)} />, async page => {

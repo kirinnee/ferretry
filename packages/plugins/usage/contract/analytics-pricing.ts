@@ -32,6 +32,9 @@ export const ANALYTICS_PRICING_PROVIDERS = [
   'zai',
   'minimax',
   'alibaba',
+  'google',
+  'mistral',
+  'xai',
 ] as const;
 export const AnalyticsPricingProviderSchema = z.enum(ANALYTICS_PRICING_PROVIDERS);
 export type AnalyticsPricingProvider = z.infer<typeof AnalyticsPricingProviderSchema>;

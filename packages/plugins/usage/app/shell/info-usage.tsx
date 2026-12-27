@@ -16,6 +16,7 @@ import {
   type AnalyticsRawSession,
   type CostFigure,
   figureKind,
+  listPriceWorth,
   partlyRead,
   sessionsMissing,
 } from '../../contract/index.ts';
@@ -265,7 +266,7 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
       {partial && own.note !== undefined ? <p className="m-0 text-meta text-muted">{own.note}</p> : null}
       {kinds.has('unpriced') ? (
         <p className="m-0 text-meta text-muted">
-          Unpriced: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.
+          No list price: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.
         </p>
       ) : null}
       {cost.coverage.why === undefined ? null : <p className="m-0 text-meta text-muted">{cost.coverage.why}</p>}
@@ -384,11 +385,16 @@ export function FerretUsageInfoPanel({
           <Row label="Cost (equiv.)">
             {row.equivalentApiCostUsdMicros === null ? (
               <Muted>
-                usage unknown — {row.costGap == null ? 'no pricing for this model' : costGapReason(row.costGap)}
+                {costGapReason(row.costGap ?? 'unknown_pricing_model', {
+                  model: row.pricingModel,
+                  harness: row.harness,
+                })}
               </Muted>
             ) : (
               <>
-                {formatUsd(row.equivalentApiCostUsdMicros)}
+                {windows.length > 0 || row.harness?.toLowerCase() === 'copilot'
+                  ? listPriceWorth(formatUsd(row.equivalentApiCostUsdMicros), row.harness)
+                  : formatUsd(row.equivalentApiCostUsdMicros)}
                 <Muted>this ferret</Muted>
               </>
             )}
