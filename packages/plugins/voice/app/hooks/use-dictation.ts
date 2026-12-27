@@ -412,7 +412,7 @@ export function useMachineVoice(daemonName: string | undefined): MachineVoice | 
  * decodes on the machine gives its words only after Stop, which takes seconds, and the words wait for it as an open box's would (the machine's
  * own budget is 15 s).
  */
-export const DEPART_GUARD_MS = 60_000;
+const DEPART_GUARD_MS = 60_000;
 
 export function useDictation(options: UseDictationOptions): DictationHandle {
   const disabled = Boolean(options.disabled || !options.settings.enabled);

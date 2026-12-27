@@ -16,11 +16,11 @@ import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
 import { addToLeftCopy } from './use-shared-draft.ts';
 
 /** What the words become when put after `now`: one space between them unless there is a break already. */
-export const appendedWords = (now: string, words: string): string =>
+const appendedWords = (now: string, words: string): string =>
   now.trim() === '' ? words : `${now}${/\s$/.test(now) ? '' : ' '}${words}`;
 
 /** Whether `words` already stand at the END of `text`, as whole words ("yes" does not end "yesterday", "no" is not in "know"). */
-export const endsWithWords = (text: string, words: string): boolean => {
+const endsWithWords = (text: string, words: string): boolean => {
   const body = text.trimEnd();
   const tail = words.trim();
   return (
