@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { loginBilling, PLAN_QUOTA_SOURCES } from '../../../contract/index.ts';
 
 describe('loginBilling: what a login IS to the money', () => {
-  const cases: [string, Parameters<typeof loginBilling>[0], string][] = [
+  const cases: [string, Parameters<typeof loginBilling>[0], 'plan' | 'key'][] = [
     ['a sign-in on the host', { store: 'host' as const }, 'plan'],
     ['a sign-in Ferretry holds', { store: 'ferretry' as const }, 'plan'],
     [
