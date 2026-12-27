@@ -42,6 +42,15 @@ export const DIRECT_UPGRADES_PER_PEER = 30;
  */
 export const DIRECT_PROVED_PER_PEER = 300;
 export const MAX_DIRECT_UNPROVEN_PER_PEER = 2;
+/**
+ * The same bound on the built-in tunnel, whose arrivals are counted by the PUBLIC address: everybody at home shares it,
+ * and one app that opens dials several streams nearly together, each two round trips from its proof. Six is what the
+ * relay's link allows (the kernel's `MAX_PRE_CREDENTIAL_SESSIONS`). The tunnel's own total of unproven sockets stays.
+ */
+export const MAX_TUNNEL_UNPROVEN_PER_PEER = 6;
+/** The carrier's bound on unproven sockets from one address. */
+export const maxUnprovenPerPeer = (carrier: CarrierKey): number =>
+  carrier === TUNNEL_CARRIER ? MAX_TUNNEL_UNPROVEN_PER_PEER : MAX_DIRECT_UNPROVEN_PER_PEER;
 /** Admitted public-registry guests one remote address (an IPv6 /64 is one) may hold at once; a newer guest ends its oldest. */
 export const MAX_DIRECT_GUESTS_PER_PEER = 2;
 /**

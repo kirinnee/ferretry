@@ -19,6 +19,8 @@ export function nativePublication(deps: {
   readonly ledger: SendLedger;
   readonly claude?: ClaudeChannel;
   readonly notify: (sender: string, ferret: SessionId, row: LedgerRecord, dedupeId?: string) => Promise<void>;
+  /** The correction of an earlier failure notice, under the same names; silent for a sender that was never told. */
+  readonly arrived: (sender: string, ferret: SessionId, row: LedgerRecord, dedupeId?: string) => Promise<void>;
 }): { readonly project: Project; readonly alias: (ferret: SessionId, proof: SendProof) => Promise<void> } {
   return {
     project: async (ferret, entry, context) =>
@@ -56,6 +58,10 @@ export function nativePublication(deps: {
           row.retryOf === undefined
             ? await deps.notify(sender, ferret, { ...row, sendId })
             : await deps.notify(sender, ferret, row, JSON.stringify([row.sendId, sendId])),
+        arrived: async (sender, sendId, row) =>
+          row.retryOf === undefined
+            ? await deps.arrived(sender, ferret, { ...row, sendId })
+            : await deps.arrived(sender, ferret, row, JSON.stringify([row.sendId, sendId])),
         returnRefused: context.returnRefused,
         ...(context.remoteRefused === undefined ? {} : { remoteRefused: context.remoteRefused }),
       }),
