@@ -503,7 +503,7 @@ const topicLook = (page: import('playwright-core').Page) =>
     const page = getComputedStyle(document.querySelector('.fy-topic') as Element);
     const cards = [...document.querySelectorAll<HTMLElement>('.fy-topic__decision')];
     const card = getComputedStyle(cards[0] as Element);
-    const answers = [...(cards[0] as HTMLElement).querySelectorAll<HTMLElement>('.fy-topic__answer')];
+    const answers = [...(cards[0] as HTMLElement).querySelectorAll<HTMLElement>('.fy-topic__answers .kt-btn')];
     const rects = answers.map(each => box(each));
     const fills = answers.map(each => getComputedStyle(each).backgroundColor);
     const pick = answers.find(each => each.hasAttribute('data-recommended')) as HTMLElement;
@@ -522,6 +522,18 @@ const topicLook = (page: import('playwright-core').Page) =>
       fills: [...new Set(fills)],
       badge: { text: badge.content, above: px(badge.top) < 0 },
       badgeFill: badge.backgroundColor,
+      later: (() => {
+        const clock = cards[0]?.querySelector<HTMLElement>('[data-decision-later]');
+        return clock == null
+          ? null
+          : {
+              label: clock.getAttribute('aria-label'),
+              w: Math.round(box(clock).width),
+              h: Math.round(box(clock).height),
+              inRow: clock.closest('.fy-topic__answers') !== null,
+            };
+      })(),
+      stackGap: rects.length < 2 ? 0 : Math.round((rects[1] as DOMRect).top - (rects[0] as DOMRect).bottom),
       lineHeight: Math.round(box(line).height),
       lineFont: px(lineStyle.fontSize),
       lineBorder: px(lineStyle.borderTopWidth),
@@ -541,7 +553,7 @@ for (const [width, panel, gap, padding, stacked] of [
     () =>
       scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
         await run.goto(`/?${topicQuery}${panel}`);
-        await page.waitForSelector('.fy-topic__decision .fy-topic__answer');
+        await page.waitForSelector('.fy-topic__decision .fy-topic__answers .kt-btn');
         await page.waitForSelector('[data-what-changed] button');
         await settled(page);
         const look = await topicLook(page);
@@ -553,6 +565,13 @@ for (const [width, panel, gap, padding, stacked] of [
         expect(Math.min(...look.heights), 'every answer is at least 44 px').toBeGreaterThanOrEqual(44);
         expect(Math.max(...look.widths) - Math.min(...look.widths), 'equal parts').toBeLessThanOrEqual(1);
         expect(look.sameRow, 'side by side, or each on its own line when they do not fit').toBe(!stacked);
+        expect(look.later, 'Later is a small clock of 44 px, named, outside the answers').toEqual({
+          label: 'Later',
+          w: 44,
+          h: 44,
+          inRow: false,
+        });
+        if (stacked) expect(look.stackGap, 'under each other, 11 px between').toBe(11);
         expect(look.fills, 'all filled alike: the pick is a badge, not another fill').toHaveLength(1);
         expect(look.badge.text).toBe('"My pick"');
         expect(look.badge.above, 'the badge sits on the upper edge').toBe(true);
