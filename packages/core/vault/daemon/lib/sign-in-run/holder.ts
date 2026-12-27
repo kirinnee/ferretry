@@ -18,9 +18,11 @@ import type { InputClock, InputTimers } from '../inputs/ports.ts';
  * answers, and prints as "[held values]" through `JSON.stringify`, `util.inspect` and template text. Its own text lives in
  * `#` fields, which nothing outside the class can reach, not even by a cast.
  *
- * Every value is masked from every read of the ferret's session the moment it is taken, for the longest window there is,
- * before anything is typed, so a read that races the write already hides it. The MASK is `EphemeralValues`' and outlives the
- * holder on purpose: a username can still sit in a page's field after the sign-in ended, and the ferret reads that page then.
+ * A password and a code are masked from every read the moment they are taken, for the longest window there is, before
+ * anything is typed, so a read that races the write already hides it. The MASK is `EphemeralValues`' and outlives the holder on
+ * purpose: a typed password may still sit in a page's field after the sign-in ended. A USERNAME IS NOT MASKED, as no plain
+ * value is today: `EphemeralValues` scrubs in every session, and a short username would blank out the middle of ordinary words
+ * in every ferret for an hour.
  *
  * It is bound at birth to ONE ferret, ONE page and that page's lifetime, and ends on its own 15 minutes after the first
  * value arrived, by the injected clock (checked at every call, so a late timer cannot keep a value) and the injected timer.
@@ -29,7 +31,7 @@ import type { InputClock, InputTimers } from '../inputs/ports.ts';
 /** What a value is for. */
 export type HeldRole = 'username' | 'password' | 'code';
 
-/** What {@link SignInHolder.use} came to. `failed` is `write` throwing: its message is NOT passed on, it may hold the value. */
+/** What {@link SignInHolder.use} came to. `failed` is `write` throwing: its message is NOT passed on, it may hold the value, and the value is let go like a refused one. */
 export type UseOutcome = 'typed' | 'nothing' | 'too_old' | 'failed';
 
 /** What {@link SignInHolder.keep} came to. `nothing`: no password was left to save. */
@@ -101,7 +103,7 @@ export class SignInHolder {
   }
 
   /**
-   * Keeps `text` for `role` and masks it from every read of this ferret's session at once. A role that already holds a value
+   * Keeps `text` for `role`; a password or a code is masked from every read at once (a username is not). A role that already holds a value
    * (the site refused the first, and a new one came) keeps only the new one. `codeFrom: 'app'` starts the code's 30 seconds.
    * `false`: nothing kept (the holder is over, or the text is empty).
    */
@@ -110,7 +112,9 @@ export class SignInHolder {
     if (this.#ended || text.length === 0) return false;
     const now = this.#deps.clock.now();
     // The mask first: from here a read of the page already hides it, and the longest window is the sign-in's own end and more.
-    this.#deps.values.hold(this.#binding.ferret, text, `sign-in ${role}`, INPUT_MAX_REDACTION_SECONDS);
+    // A username is a plain value and stays unmasked: the mask works in every session and would eat ordinary words.
+    if (role !== 'username')
+      this.#deps.values.hold(this.#binding.ferret, text, `sign-in ${role}`, INPUT_MAX_REDACTION_SECONDS);
     this.#tooOld.delete(role);
     this.#slots.set(role, { text, used: false, takenAt: now, ...(codeFrom === undefined ? {} : { codeFrom }) });
     if (this.#firstAt === undefined) {
@@ -142,6 +146,8 @@ export class SignInHolder {
       await write(text);
       return 'typed';
     } catch {
+      // The value may stand anywhere now (half typed, in a field, in a log of the page): it is let go like a refused one.
+      if (this.#slots.get(role) === slot) this.refused(role);
       return 'failed';
     }
   }

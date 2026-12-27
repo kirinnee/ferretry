@@ -1267,11 +1267,12 @@ The Vault holds what the owner types for it in `SignInHolder` (`daemon/lib/sign-
 - **No getter.** A value leaves only through a callback the holder itself runs: `use` (to type it into a field the Vault
   checked, ONCE; it is marked used BEFORE the write, so a second `use` answers "nothing here") or `keep` (to the daemon's own
   save, ONCE, then everything is gone). A used username or password may still be saved but is never typed again; a code is
-  gone the moment it is used. What a callback throws is not passed on, because it may carry the text. The holder prints as
+  gone the moment it is used. What a callback throws is not passed on, because it may carry the text; a `use` whose write threw lets the value go like a refused one, for it may stand half typed anywhere. The holder prints as
   `[held values]` through `JSON.stringify`, `util.inspect` and template text.
-- **Masked first.** `take` masks the value in every read of the ferret's session (`EphemeralValues.hold`, the longest
-  window) before anything is typed, so a read that races the write already hides it. The mask outlives the holder: the
-  page may still show a typed username after the sign-in ended.
+- **Masked first.** `take` masks a password and a code in every read (`EphemeralValues.hold`, the longest window) before
+  anything is typed, so a read that races the write already hides it. The mask outlives the holder: the page may still show
+  a typed password after the sign-in ended. **A username is not masked**, as no plain value is: the mask works in every
+  session and a short username would blank out the middle of ordinary words in every ferret for an hour.
 - **Gone** at `refused` (the site did not take it: not typed again, not saved), `drop` (the end, a failure, Stop, a
   restart) and **15 minutes after the first value** (`SIGN_IN_HOLD_SECONDS`), checked by the injected clock at every call and
   by the injected timer. A code from an app waits **30 seconds** (`SIGN_IN_APP_CODE_SECONDS`) for its page; an older one

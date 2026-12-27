@@ -89,7 +89,7 @@ describe('SignInHolder: use once', () => {
     should(kept).eql([]);
   });
 
-  it('should answer failed, and say nothing of the text, when write throws; the value stays used', async () => {
+  it('should answer failed, and say nothing of the text, when write throws; the value is let go like a refused one', async () => {
     const { holder } = build();
     holder.take('password', SECRET);
 
@@ -98,7 +98,23 @@ describe('SignInHolder: use once', () => {
         throw new Error(`the page said ${SECRET}`);
       }),
     ).equal('failed');
+    should(holder.has('password')).equal(false);
+    should(holder.canKeep()).equal(false);
     should(await holder.use('password', () => undefined)).equal('nothing');
+    should(await holder.keep(() => undefined)).equal('nothing');
+  });
+
+  it('should let a username go too when its write fails, and take a new one afterwards', async () => {
+    const { holder } = build();
+    holder.take('username', NAME);
+    await holder.use('username', () => {
+      throw new Error('boom');
+    });
+    holder.take('username', 'another-made-up-name');
+    const typed = typedInto();
+
+    should(await holder.use('username', typed.write)).equal('typed');
+    should(typed.written).eql(['another-made-up-name']);
   });
 
   it('should answer nothing for a role that never arrived and refuse an empty text', async () => {
@@ -280,24 +296,35 @@ describe('SignInHolder: a code from an app', () => {
 });
 
 describe('SignInHolder: masks and prints', () => {
-  it('should mask every taken value from the ferret reads at once, before it is typed', () => {
+  it('should mask a password and a code from the ferret reads at once, before they are typed', () => {
     const { holder, values } = build();
-    holder.take('username', NAME);
     holder.take('password', SECRET);
     holder.take('code', ONE_TIME);
 
-    const read = values.scrub('mvv6b4qw-49d0158d', `${NAME} ${SECRET} ${ONE_TIME}`);
+    const read = values.scrub('mvv6b4qw-49d0158d', `${SECRET} ${ONE_TIME}`);
     should(read.includes(SECRET)).equal(false);
-    should(read.includes(NAME)).equal(false);
     should(read.includes(ONE_TIME)).equal(false);
+    should(values.scrubAll(SECRET).includes(SECRET)).equal(false);
+  });
+
+  it('should NOT mask a username: an ordinary word that holds it reads unchanged, here and in another session', () => {
+    const { holder, values } = build();
+    holder.take('username', 'sam');
+    holder.take('password', SECRET);
+    const text = `a sample of ${SECRET}`;
+
+    should(values.scrub('mvv6b4qw-49d0158d', text)).equal('a sample of [redacted:input sign-in password]');
+    should(values.scrub('another-ferret', 'a sample')).equal('a sample');
+    should(values.scrubAll('a sample')).equal('a sample');
+    should(values.heldCount()).equal(1);
   });
 
   it('should keep the mask after the sign-in ended, for the page may still show the value', () => {
     const { holder, values } = build();
-    holder.take('username', NAME);
+    holder.take('password', SECRET);
     holder.drop();
 
-    should(values.scrub('mvv6b4qw-49d0158d', NAME).includes(NAME)).equal(false);
+    should(values.scrub('mvv6b4qw-49d0158d', SECRET).includes(SECRET)).equal(false);
   });
 
   it('should show [held values] in JSON, inspect, template text and string conversion, never a value', async () => {
