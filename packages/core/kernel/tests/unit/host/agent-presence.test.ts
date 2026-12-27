@@ -43,9 +43,12 @@ test('another user’s process and a process that ended while it was looked at d
   expect(await ask(table({ 14: look(['agy'], 'inside', 0), 15: undefined }))).toEqual({ kind: 'clear' });
 });
 
-test('a look that throws is a process that is gone', async () => {
-  const t: ProcessTable = { pids: async () => [16], look: async () => Promise.reject(new Error('gone')) };
-  expect(await ask(t)).toEqual({ kind: 'clear' });
+test('a look that fails (not "gone") is a table that could not be read: not proved, never "gone"', async () => {
+  const t: ProcessTable = {
+    pids: async () => [16],
+    look: async () => Promise.reject(new Error('too many open files')),
+  };
+  expect(await ask(t)).toEqual({ kind: 'unproved', why: 'table_unreadable' });
 });
 
 test('/proc itself unreadable is not proved', async () => {

@@ -23,7 +23,8 @@ const PROC_ENTRY_CAP = 4_194_304;
 const COMM_BYTES = 64;
 const CMDLINE_BYTES = 4_096;
 const ENVIRON_BYTES = 262_144;
-const AT_ONCE = 64;
+/** Processes looked at together: each look holds a few descriptors for a moment, and a box with a low descriptor limit must not turn a busy look into "gone". */
+const AT_ONCE = 8;
 
 /** What one look at one process gives; `undefined` fields were unreadable, a missing look means the process is gone. */
 export interface ProcessLook {
@@ -64,11 +65,15 @@ export async function agentMayRun(question: PresenceQuestion): Promise<AgentPres
   if (pids.length > PROC_ENTRY_CAP) return { kind: 'unproved', why: 'table_unreadable' };
   let own = 0;
   for (let at = 0; at < pids.length; at += AT_ONCE) {
-    const looks = await Promise.all(
-      pids
-        .slice(at, at + AT_ONCE)
-        .map(async pid => ({ pid, look: await question.table.look(pid, question.home).catch(() => undefined) })),
-    );
+    let looks: { pid: number; look: ProcessLook | undefined }[];
+    try {
+      looks = await Promise.all(
+        pids.slice(at, at + AT_ONCE).map(async pid => ({ pid, look: await question.table.look(pid, question.home) })),
+      );
+    } catch {
+      // A look that failed for any reason but "the process is gone" is a table that could not be read: not proved.
+      return { kind: 'unproved', why: 'table_unreadable' };
+    }
     for (const { pid, look } of looks) {
       if (look === undefined || look.owner !== question.uid) continue;
       own += 1;
@@ -90,9 +95,10 @@ export function sayableProgram(name: string): string {
   return plain === '' ? '?' : plain.slice(0, 32);
 }
 
-const isDenied = (error: unknown): boolean => {
+/** A process that is not there (or ended between two looks): the only failure that means "gone". */
+const isGone = (error: unknown): boolean => {
   const code = (error as { code?: string }).code;
-  return code === 'EACCES' || code === 'EPERM';
+  return code === 'ENOENT' || code === 'ESRCH' || code === 'ENOTDIR';
 };
 
 /** The head of one `/proc` file: its text, `'denied'` when this user may not read it, `undefined` when the process is gone. */
@@ -104,7 +110,8 @@ async function head(path: string, bytes: number): Promise<{ text: string; full: 
     const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
     return { text: buffer.subarray(0, bytesRead).toString('latin1'), full: bytesRead === bytes };
   } catch (error) {
-    return isDenied(error) ? 'denied' : undefined;
+    // No permission, too many open files, an I/O error: could not be read, which is never "gone".
+    return isGone(error) ? undefined : 'denied';
   } finally {
     await handle?.close().catch(() => undefined);
   }
@@ -121,13 +128,14 @@ export const procTable: ProcessTable = {
     let owner: number;
     try {
       owner = (await lstat(root)).uid;
-    } catch {
-      return undefined;
+    } catch (error) {
+      if (isGone(error)) return undefined;
+      throw error;
     }
     const [comm, cmdline, exe, environ] = await Promise.all([
       head(`${root}/comm`, COMM_BYTES),
       head(`${root}/cmdline`, CMDLINE_BYTES),
-      readlink(`${root}/exe`).catch(error => (isDenied(error) ? ('denied' as const) : undefined)),
+      readlink(`${root}/exe`).catch(error => (isGone(error) ? undefined : ('denied' as const))),
       head(`${root}/environ`, ENVIRON_BYTES),
     ]);
     // Gone while it was looked at: everything it had answered "not there".
