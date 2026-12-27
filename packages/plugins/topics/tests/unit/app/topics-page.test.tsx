@@ -23,7 +23,14 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
 /** A machine that answers the list with `pages` in turn (a cursor is the number of the page), or refuses. */
 const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
   const asked: Record<string, string>[] = [];
-  const world = { pages, refuse, asked, cards: undefined as unknown };
+  const world = {
+    pages,
+    refuse,
+    asked,
+    cards: undefined as unknown,
+    listeners: [] as (() => void)[],
+    ferrets: [{ id: 'zoe-1', name: 'zoe' }] as unknown[],
+  };
   const client = {
     call: async (route: string, init?: { readonly query?: Record<string, string> }) => {
       if (route === 'GET /v1/topic-overview') {
@@ -31,14 +38,17 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
         if (world.cards !== undefined) return world.cards;
         throw Object.assign(new Error('no such address'), { status: 404 });
       }
-      if (route === 'GET /v1/ferrets') return { ferrets: [{ id: 'zoe-1', name: 'zoe' }] };
+      if (route === 'GET /v1/ferrets') return { ferrets: world.ferrets };
       if (route !== 'GET /v1/topics') throw new Error(`not asked for here: ${route}`);
       asked.push({ ...init?.query });
       if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
       const at = Number(init?.query?.cursor ?? 0);
       return { rows: world.pages[at] ?? [], next: at + 1 < world.pages.length ? String(at + 1) : null };
     },
-    subscribe: () => () => undefined,
+    subscribe: (_event: unknown, listener: () => void) => {
+      world.listeners.push(listener);
+      return () => undefined;
+    },
   };
   return { world, client };
 };
@@ -150,6 +160,31 @@ describe('the cards', () => {
     expect(cards[2]?.querySelector('[data-line="premise"]')?.textContent).toBe('The lake is the plan.');
     await interact(() => cards[1]?.click());
     expect(opened).toEqual(['A8']);
+  });
+
+  it('gives a lead that started after the first read its name when the page reads again', async () => {
+    const { client, world } = machine([[]]);
+    world.ferrets = [{ id: 'zoe-1', name: 'zoe' }];
+    world.cards = cardsOf([card(5, { lead: { id: 'kai-2' } })]);
+    const root = await draw(client);
+    expect(root.querySelector('[data-topic-card="A5"]')?.textContent).not.toContain('Kai');
+    // A minute later a ferret has started and leads the topic; the daemon says something changed.
+    world.ferrets = [
+      { id: 'zoe-1', name: 'zoe' },
+      { id: 'kai-2', name: 'kai' },
+    ];
+    const real = Date.now;
+    Date.now = () => real() + 120_000;
+    try {
+      await interact(() => {
+        for (const listener of world.listeners) listener();
+      });
+      await interact(() => undefined);
+      await interact(() => undefined);
+    } finally {
+      Date.now = real;
+    }
+    expect(root.querySelector('[data-topic-card="A5"]')?.textContent).toContain('Kai');
   });
 
   it('says nothing for a zero and never shows the raw id of a lead it does not know', async () => {

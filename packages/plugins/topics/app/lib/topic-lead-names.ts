@@ -9,14 +9,21 @@ const fleetPortsOf = (client: object): FleetPorts => ({
 });
 
 /**
- * The callsign of a leading ferret by id, once the list is read. `wanted` false reads nothing. An id the list does not know has NO name here:
- * a card then says no name and never the raw id.
+ * The callsign of a leading ferret by id, once the list is read. No ids = nothing is read. An id the list does not know has NO name here
+ * (a card then says no name and never the raw id); a ferret that started after the list was read gets its name when the store asks again
+ * (`noteUnknown`: at most one read a minute for the whole app, and only while some id is unknown).
  */
-export function useLeadNames(client: object, wanted: boolean): (id: string) => string | undefined {
+export function useLeadNames(client: object, ids: readonly string[]): (id: string) => string | undefined {
   const names = fleetOf(client as FleetClient, fleetPortsOf(client));
+  const wanted = ids.length > 0;
   useEffect(() => {
     if (wanted) void names.ensure();
   }, [names, wanted]);
   const fleet = useSyncExternalStore(names.subscribe, names.getSnapshot, names.getSnapshot);
+  const unknown = ids.some(id => !fleet.has(id));
+  // After every draw, not only when the list changes: the store holds its own minute, so a draw inside it asks nothing.
+  useEffect(() => {
+    if (unknown) names.noteUnknown();
+  });
   return id => fleet.get(id)?.callsign;
 }

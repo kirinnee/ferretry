@@ -19,7 +19,10 @@ export function TopicsPage({ runtime, onOpen, now }: TopicsPageProps) {
   const { state, reload } = useLiveRead(runtime.client, '', readOverview, AsksChangedV2);
   const cards = state.kind === 'ready' && state.value.kind === 'cards' ? state.value.cards : undefined;
   const rows = state.kind === 'ready' && state.value.kind === 'rows' ? state.value.list : undefined;
-  const leadName = useLeadNames(runtime.client, cards !== undefined && cards.cards.some(card => card.lead !== null));
+  const leadName = useLeadNames(
+    runtime.client,
+    cards === undefined ? [] : cards.cards.flatMap(card => (card.lead === null ? [] : [card.lead.id])),
+  );
   const none = cards !== undefined ? cards.cards.length === 0 : rows !== undefined && rows.rows.length === 0;
   return (
     <main className="fy-topic" data-topics="">
