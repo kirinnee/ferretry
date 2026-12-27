@@ -56,7 +56,11 @@ export function recordWeeks(
       next = [...kept, [at, row.usedPercent, resetsAt]];
       changed = true;
     }
-    const pruned = next.filter(sample => sample[0] >= now - KEEP_MS).slice(-KEEP_COUNT);
+    // A reading is kept only when it CHANGES, so the last one of a quiet login may be old and still true: the newest row older than
+    // the window stays too (one per login), or a login that stood still for 16 days would start again from today.
+    const recent = next.filter(sample => sample[0] >= now - KEEP_MS);
+    const older = next.findLast(sample => sample[0] < now - KEEP_MS);
+    const pruned = (older === undefined ? recent : [older, ...recent]).slice(-KEEP_COUNT);
     if (pruned.length !== next.length) changed = true;
     if (pruned.length > 0) logins[row.id] = pruned;
   }
@@ -81,14 +85,14 @@ export function burnOf(history: QuotaHistoryState, rows: readonly BurnRow[], now
     }));
     const { rises, unknownSize } = weightedRises(logins, now);
     const held = mine.reduce((sum, row) => sum + (row.size === undefined ? 0 : row.size / ULTRA_SIZE), 0);
-    // The bars are read from the moment ALL the counted logins were being read: the latest of their first readings.
+    // The bars are read from the first reading this computer saw of any counted login: one added later counts from its own first one.
     const firsts = mine.flatMap(row => history.logins[row.id]?.[0]?.[0] ?? []);
     makers.push({
       kind,
       rises: rises.map(rise => ({ at: rise.at, points: rise.points })),
       unknownSize,
       held,
-      ...(firsts.length === 0 ? {} : { since: Math.max(...firsts) }),
+      ...(firsts.length === 0 ? {} : { since: Math.min(...firsts) }),
     });
   }
   return { format: 1, makers };
