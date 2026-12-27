@@ -1,54 +1,45 @@
-/* THE ANSWERS RIGHT ON THE MESSAGE BOX (dock-answers.tsx). Moved here whole from ask-page.css, unchanged; the look follows in its own commit.
-   --ask-dock-gutter is ask-page.css's: the same edges as the box under them. */
+/* THE ANSWERS RIGHT ON THE MESSAGE BOX (dock-answers.tsx): ONE row exactly as wide as the box (--ask-dock-gutter is ask-page.css's: the same edges
+   as the box under them), equal parts for one, two or three answers, every one filled alike and 44 px high, a label up to two lines. When a label
+   needs more (the component sets data-stack), ALL answers stand under each other, each the whole width. */
 /* They touch the box: its own room above it is theirs. */
-.fy-dock-answers:not([data-measure]) ~ * .fy-chat-input {
+.fy-dock-answers ~ * .fy-chat-input {
   padding-top: 0;
 }
 .fy-dock-answers {
-  display: flex;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: var(--gap-sm);
   min-width: 0;
   margin: 0;
-  padding: 0 var(--ask-dock-gutter) 6px;
+  padding: 0 var(--ask-dock-gutter) 8px; /* 8 px between an answer and the box, so that nobody answers who means Send */
   border: 0;
 }
-.fy-dock-answers[data-measure] {
-  height: 0;
-  padding-block: 0;
-  overflow: hidden;
-  visibility: hidden;
+.fy-dock-answers[data-stack] {
+  grid-auto-flow: row;
 }
 .kt-btn.fy-dock-answer {
-  flex: 0 1 auto;
   gap: var(--gap-sm);
-  min-width: 7.5rem;
-  max-width: 20rem;
-  height: 36px;
-  min-height: 36px;
-  white-space: nowrap;
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  padding-block: 6px;
+  white-space: normal;
 }
 .fy-dock-answer__label {
   min-width: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: center;
   font-weight: var(--weight-strong);
+  line-height: 1.25;
 }
-.fy-dock-answer__pick {
+/* The recommended answer's small word: the same fill as its neighbours, told apart by the word and not by colour alone. */
+.fy-dock-answer__badge {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-@media (max-width: 767.98px) {
-  /* 8 px between an answer and the box, so that nobody answers who means Send. */
-  .fy-dock-answers:not([data-measure]) {
-    padding-bottom: 8px;
-  }
-  .kt-btn.fy-dock-answer {
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: none;
-    height: 44px;
-    min-height: 44px;
-  }
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill, 999px);
+  font-size: 0.6875rem;
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
 }
