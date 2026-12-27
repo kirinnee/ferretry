@@ -475,7 +475,7 @@ export async function startSignIn(
 }
 
 /** What the machine said to a code it did not take but still waits for: the sign-in goes on, so the page keeps field, link and login. */
-export type Refused = { readonly kind: 'refused'; readonly words: string };
+type Refused = { readonly kind: 'refused'; readonly words: string };
 
 /** Brings back the one thing the sign-in page gave (Claude's code, the address ChatGPT ended on). It is kept nowhere. */
 export async function finishSignIn(
