@@ -847,7 +847,10 @@ describe('the sign-in card: one card walked from the first step to the Save ques
   });
 
   it('should leave its box empty and take no focus when a window opens over an input the owner is typing in', async () => {
-    const elsewhere = document.createElement('input');
+    // An editor of another kind than a plain input (a chat composer, a code editor): the owner is typing in it.
+    const elsewhere = document.createElement('div');
+    elsewhere.setAttribute('contenteditable', 'true');
+    elsewhere.setAttribute('tabindex', '0');
     elsewhere.setAttribute('data-elsewhere', '');
     document.body.append(elsewhere);
     try {
@@ -896,6 +899,27 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     await again(at(2, { phase: 'ask', steps: [other(SITE)] }, ['password']));
     expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').value).toBe('');
     expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
+  });
+
+  it('should not put a refused password back into the box when the card already stands at another address', async () => {
+    const other = (origin: string) => ({ origin, kind: 'password', state: 'now' as const });
+    let refuse: () => void = () => undefined;
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [other(START)] }, ['password']), {
+      answer: route =>
+        route.endsWith('/deliver')
+          ? new Promise((_resolve, reject) => {
+              refuse = () =>
+                reject(Object.assign(new Error('the site moved on'), { status: 409, code: 'target_changed' }));
+            })
+          : undefined,
+    });
+    await typeInto(q(root, 'input[data-input-field="password"]'), 'typed-for-the-first');
+    await click(q(root, '[data-input-send]'));
+    // While the press is on its way the site moves on to a password at another address.
+    await again(at(2, { phase: 'ask', steps: [other(SITE)] }, ['password']));
+    await interact(() => refuse());
+    await settle();
+    expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').value).toBe('');
   });
 
   it('should not keep "Emptied because" over to the next step', async () => {

@@ -476,6 +476,8 @@ export class VaultSignInRun implements SignInRun {
    * everything held is gone and the tab is open at once.
    */
   async abort(why: 'owner' | 'ferret' | 'time' | 'shutdown'): Promise<void> {
+    // A stop is already waiting for the write that has begun: it ends the run, once.
+    if (this.#stopping && !this.#ended) return;
     if (this.#phase === 'save' && this.#ended) {
       // The run already ended; only the Save question was open. It closes with "Nothing was saved".
       this.#deps.holder.drop();

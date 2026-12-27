@@ -709,6 +709,30 @@ describe('VaultSignInRun: the end', () => {
     should(t.order.filter(step => step === 'clear' || step === 'open').slice(0, 2)).eql(['clear', 'open']);
   });
 
+  it('should end once when a second end comes while a stop waits for the write', async () => {
+    const t = build();
+    t.world.facts = page(['password']);
+    let release: () => void = () => undefined;
+    t.world.typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    t.holder.take('password', ORIGIN, SECRET);
+    const pending = t.run.step(stepOf('password'));
+    await flush();
+    const first = t.run.abort('owner');
+    await flush();
+    await t.run.abort('ferret');
+    // The second end returned at once: nothing was emptied, opened or settled by it.
+    should(t.cleared.count).equal(0);
+    should(t.settled.length).equal(0);
+    release();
+    await first;
+    await pending;
+
+    should(t.settled.filter(each => each.final).length).equal(1);
+    should(t.order.filter(step => step === 'clear' || step === 'open').slice(0, 2)).eql(['clear', 'open']);
+  });
+
   it('should close the Save question with the time over: nothing is kept and the tab stays open', async () => {
     const t = build();
     t.world.facts = page(['password']);
