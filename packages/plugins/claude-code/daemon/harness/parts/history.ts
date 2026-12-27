@@ -54,7 +54,7 @@ const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 
 export const historyPart = (
   core: ClaudeCore,
-): Serves<'conversations' | 'hasConversation' | 'historySources' | 'importConversation'> => ({
+): Serves<'conversations' | 'hasConversation' | 'historySources' | 'importConversation' | 'takeBackImport'> => ({
   /**
    * Whether `claude --resume <id>` would find its conversation in THIS ferret's home, where Claude keeps it as
    * `projects/<its own spelling of the folder>/<id>.jsonl`. Claude's spelling is NOT always the one Ferretry computes
@@ -135,9 +135,33 @@ export const historyPart = (
       await pool.makeDirectory(folder.value, { mode: 0o700 });
       const bytes = await history.readBytes(from.value, MAX_IMPORT_BYTES);
       await pool.writeBytes(to.value, bytes, { exclusive: true });
+      const written = await pool.stat(to.value);
+      if (written !== undefined)
+        core.imported.set(input.id, { relative: input.source, size: written.size, modified: written.modified });
       return ok(undefined);
     } catch {
       return refuse('The conversation could not be copied.');
+    }
+  },
+
+  /**
+   * The copy above taken back after its start was refused: only one THIS daemon made, that no launch resumed (`resumableAs`
+   * forgets it) and that is still the very size and time it was written with. Anything else in the pool stays. A copy that
+   * cannot be removed stays too: the next try then resumes from it, as it would have before.
+   */
+  async takeBackImport(harnessConversation: string): Promise<void> {
+    const copy = core.imported.get(harnessConversation);
+    if (copy === undefined) return;
+    core.imported.delete(harnessConversation);
+    try {
+      const pool = core.deps.roots.historyPool();
+      const file = pool.resolve(copy.relative);
+      if (!file.ok) return;
+      const now = await pool.stat(file.value);
+      if (now?.kind === 'file' && now.size === copy.size && now.modified === copy.modified)
+        await pool.remove(file.value);
+    } catch {
+      // The copy stays; the owner's own file was never part of this.
     }
   },
 

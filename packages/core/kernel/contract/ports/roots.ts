@@ -728,8 +728,8 @@ export interface RootsPort {
    * A read-only handle on exactly ONE file beside a harness home (`~/.claude.json`, which sits BESIDE `~/.claude`, so
    * no `harness-home` scope reaches it): for a plugin that may hold `harness-home` (Runtimes) and declared it in
    * `permissions.roots`, and only for a basename listed in `permissions.harnessFiles`; and for Logins, which declares no
-   * `harness-home` root, ONLY the owner's `<home>/.claude/.credentials.json` and `<home>/.codex/auth.json` (the kernel
-   * pins both, and judges the real folder the handle reaches, so a link there is refused; with no owner home known it
+   * `harness-home` root, ONLY the owner's `<home>/.claude/.credentials.json`, `<home>/.codex/auth.json` and `<home>/.claude.json` (the kernel
+   * pins all three, and judges the real folder the handle reaches, so a link there is refused; with no owner home known it
    * opens nothing). The path must be
    * absolute, normalized and outside the fence. Its folder is never listable: the handle names that one file and nothing else.
    * Throws `not_declared` (or `outside` / `fenced` for the path) at the call.

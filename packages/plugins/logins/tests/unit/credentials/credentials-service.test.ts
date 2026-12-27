@@ -1019,6 +1019,35 @@ describe('FleetCredentialsService — the account ids a launch signs in as', () 
     for (const { service } of [failing, bare]) should(await service.accountIds('claude-work')).be.undefined();
   });
 
+  it("should ask the terminal's own account file for a Claude login shared with the terminal, and never an owned store", async () => {
+    const asked: string[] = [];
+    // As the daemon wires it: a host store is not reachable through the owned root, so it names no account file there.
+    const world = (overrides: Partial<FleetCredentialsServiceDeps>) =>
+      serviceOf(
+        { accountIds: async source => (asked.push(JSON.stringify(source)), undefined), ...overrides },
+        {
+          paths: undefined,
+          resolveStore: (_id, credential) => ({
+            harness: credential.harness,
+            store: 'host',
+            unavailable: 'in your terminal',
+          }),
+        },
+      ).service;
+
+    const known = world({ hostAccountIds: async () => ({ accountUuid: 'acct-you', organizationUuid: 'org-you' }) });
+    should(await known.accountIds('claude-you')).eql({ accountUuid: 'acct-you', organizationUuid: 'org-you' });
+    should(await known.accountIds('codex-team')).be.undefined();
+    const failing = world({
+      hostAccountIds: async () => {
+        throw new Error('unreadable');
+      },
+    });
+    should(await failing.accountIds('claude-you')).be.undefined();
+    should(await world({}).accountIds('claude-you')).be.undefined();
+    should(asked).eql([]);
+  });
+
   it('should answer nothing for a login that names no account file', async () => {
     const { service } = serviceOf({ accountIds: async () => ({ accountUuid: 'a', organizationUuid: 'o' }) });
 

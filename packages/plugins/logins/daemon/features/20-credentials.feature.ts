@@ -1,6 +1,6 @@
 import { AnthropicUsageProbe, quotaFetch } from '../adapters/credentials/anthropic-usage-probe.ts';
 import { CodexUsageProbe } from '../adapters/credentials/codex-usage-probe.ts';
-import { readHostClaudeCredential } from '../adapters/credentials/host-claude-file.ts';
+import { readHostClaudeAccount, readHostClaudeCredential } from '../adapters/credentials/host-claude-file.ts';
 import { readHostSignInUsage } from '../adapters/credentials/host-sign-in-usage.ts';
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
@@ -73,6 +73,7 @@ export default {
       email: async source => await store.email(source),
       organizationType: async source => await store.organizationType(source),
       accountIds: async source => await store.accountIds(source),
+      hostAccountIds: async () => await readHostClaudeAccount(kernel.roots, kernel.paths.home()),
       machineName: () => 'this machine',
       locate: harness => PROGRAMS[harness],
       program: harnessProgram(hooks),
