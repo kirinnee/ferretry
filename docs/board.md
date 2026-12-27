@@ -396,6 +396,7 @@ rounds, so it gets the plan and the owner's yes (also on a topic left to run on 
 and what a tiny task then really changes is not looked at. **The words beside a "Build it" brake in doubt** (`besideWarning`): the press is the yes to a plan only when it is sure which one, but its words count for every task they may be about. Left out is
 only what is clearly about another: the item names that one and not this, it was the yes to its plan, or he pressed before this task was made and the ferret made another in between. They are read at the triage, and once
 more when a task called tiny earlier goes to work. When they cannot be read, a tiny task waits and the ferret is told to try again. GAP: words pressed when a tiny task is at work already.
+GAP: only a ferret's newest 1,000 items are looked at (by when they were raised): his words on an older one do not hold its tiny task.
 
 **Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
