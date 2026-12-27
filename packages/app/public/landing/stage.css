@@ -1,7 +1,14 @@
 /* One screen per part: heading, one line, ONE large scene, a few feature names that switch it. */
+/* each part is one whole screen: it is as tall as the window and the page settles on its top, so no piece of the next part looks in at the bottom */
+html {
+  scroll-snap-type: y proximity;
+}
+.part {
+  scroll-snap-align: start;
+}
 .part {
   box-sizing: border-box;
-  min-height: calc(100svh - 64px);
+  min-height: 100svh;
   display: flex;
   align-items: center;
   padding: clamp(20px, 4vh, 44px) clamp(16px, 4vw, 40px);
@@ -1215,7 +1222,7 @@
 /* phone: a part is at least one screen tall, so the next part's heading is not under the floating Get started button */
 @media (max-width: 760px) {
   .part {
-    min-height: calc(100svh - 64px);
+    min-height: 100svh;
   }
 }
 

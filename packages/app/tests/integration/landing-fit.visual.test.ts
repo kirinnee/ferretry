@@ -315,6 +315,7 @@ describe('every part is one screen', () => {
           reducedMotion: 'reduce',
         });
         const tooTall: string[] = [];
+        const tooShort: string[] = [];
         const onWords = new Set<string>();
         try {
           const page = await context.newPage();
@@ -336,6 +337,8 @@ describe('every part is one screen', () => {
                 id,
               );
               if (h > height) tooTall.push(`${id} scene ${i + 1}: ${Math.round(h)} px`);
+              // a part is one WHOLE screen: no piece of the next part looks in at the bottom
+              if (h < height - 1) tooShort.push(`${id} scene ${i + 1}: ${Math.round(h)} px of ${height}`);
               for (const line of await page.evaluate(sweep)) onWords.add(`${id} scene ${i + 1}: ${line}`);
             }
           }
@@ -343,6 +346,7 @@ describe('every part is one screen', () => {
           await context.close();
         }
         expect(tooTall, 'a part taller than the window').toEqual([]);
+        expect(tooShort, 'a part shorter than the window').toEqual([]);
         expect([...onWords]).toEqual([]);
       });
 
