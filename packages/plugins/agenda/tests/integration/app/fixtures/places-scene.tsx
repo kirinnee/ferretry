@@ -243,7 +243,7 @@ const TOPIC_ROWS: {
   id: string;
   title: string;
   recommended: string;
-  single?: true;
+  single?: boolean;
   options?: { id: string; label: string }[];
 }[] = [
   { id: 'A71', title: 'Where shall the long table stand this year?', recommended: 'middle' },
@@ -280,7 +280,8 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
         title: each.title,
         state: 'open',
         waiting: 'owner',
-        action: 'choice',
+        // The list and the item say the same kind: a card draws no answers while they differ (the round moved on).
+        action: each.single === true ? 'got-it' : 'choice',
         urgency: 1,
         at: ago(30),
       })),
