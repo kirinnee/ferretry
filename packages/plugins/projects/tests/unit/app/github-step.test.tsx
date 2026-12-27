@@ -131,11 +131,4 @@ describe('the Connect GitHub step', () => {
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await mounted.unmount();
   });
-
-  it("offers GitHub's own sign-up for a person with no account, opened on GitHub itself", async () => {
-    const { mounted } = await open({ [ACCOUNTS]: [] });
-    const link = must(mounted.container.querySelector('[data-github-signup] a'), 'the sign-up link');
-    expect(link.getAttribute('href')).toBe('https://github.com/signup');
-    await mounted.unmount();
-  });
 });

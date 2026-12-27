@@ -52,6 +52,7 @@ import {
   forgetProjectDraft,
   markProjectSetupShown,
   PROJECT_SETUP_STEP,
+  settleProjectSetup,
   unfinishedProjectSetup,
 } from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
@@ -434,7 +435,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   useEffect(() => {
     if (run.at !== END) return;
     // Before the steps are read the run sits at END too: only a run that was read and has ended forgets the project draft.
-    if (target !== undefined && ready !== undefined) forgetProjectDraft(env.current.storage(), target);
+    if (target !== undefined && ready !== undefined) {
+      forgetProjectDraft(env.current.storage(), target);
+      settleProjectSetup(env.current.storage(), target, env.current.now());
+    }
     for (const key of run.notNeeded) {
       const step = pages.find(candidate => candidate.key === key);
       // A page that holds an answer (before the run or during it) keeps it: `skipped` would replace its found / done state.

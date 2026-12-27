@@ -36,7 +36,7 @@ export function ConnectGithubPage({
   return (
     <Page
       title="Connect GitHub"
-      line="Ferrets push and sign commits as a GitHub account. You can connect more than one."
+      line="Ferrets push and open pull requests as a GitHub account. You can connect more than one. You pick the account for each project."
       page="express.github"
       pose="think"
       progress={progressAt(3)}

@@ -54,5 +54,3 @@ export const NO_GITHUB_LINE = 'No GitHub repos here yet. The account you pick is
 export const keyNoticeLine = (login: string): string =>
   `This makes a key for this project at GitHub, on @${login}. Skipping makes none.`;
 export const NO_ACCOUNT_LINE = 'No GitHub account is connected yet. Connect one to pick it.';
-/** For a person with no GitHub account at all: GitHub itself makes it; Ferretry never does. */
-export const GITHUB_SIGNUP_URL = 'https://github.com/signup';

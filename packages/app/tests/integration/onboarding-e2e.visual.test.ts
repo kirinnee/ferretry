@@ -681,7 +681,8 @@ describe('the first run, end to end', () => {
           await tab.locator('[data-defaults-row] [data-defaults-change]').count(),
           'each row has a Change link',
         ).toBe(defaultRows.length);
-        expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub is offered, not set').toBe(1);
+        // Connect GitHub is a real page of the run now (before the first ferret), so the end page no longer offers it.
+        expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub was asked as a page').toBe(0);
 
         // ── ONE counter model for the whole run (item 1): the number never goes backwards, and the bar says the same ──
         const run = countersOf(variant);

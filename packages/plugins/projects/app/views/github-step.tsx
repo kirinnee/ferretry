@@ -9,11 +9,11 @@
  *   there, and the list is one quiet "confirm" button below it.
  * - Several accounts can be connected one after the other. No account is linked to a project here: there is none yet, and the first
  *   project (New project, Your first ferret) offers the connected accounts, picked by hand and never ticked for the person.
- * - No GitHub account at all: a link to GitHub's own sign-up; Ferretry never makes an account.
+ * - No GitHub account at all: the card itself links to GitHub's own sign-up.
  * - Git accounts off on this machine: the page says so and the way out is still "Skip for now".
  */
 import { daemonOfClient, useAppHook } from '@ferretry/app';
-import { ConfirmToSee, ExternalLink } from '@ferretry/app/ui';
+import { ConfirmToSee } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { TriangleAlert } from 'lucide-react';
@@ -26,7 +26,6 @@ import {
 import { ConnectCard } from '../features/create-project/connect-card.tsx';
 import { useGitAccounts } from '../features/create-project/use-git-accounts.ts';
 import type { ProjectsClient } from '../lib/client.ts';
-import { GITHUB_SIGNUP_URL } from '../features/project-setup/github-model.ts';
 
 export interface GithubStepProps {
   readonly step: StepHost | undefined;
@@ -66,7 +65,7 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
     <div className="grid gap-md" data-projects-step="github">
       <p className="m-0 text-ui text-muted">
         Ferrets push and sign commits as a GitHub account. Connect one or several here, or skip and do it later from
-        Settings or a project&apos;s own page.
+        Settings or a project&apos;s own page. You pick the account for each project.
       </p>
       {rows.length > 0 ? (
         <div className="grid gap-xs" data-github-accounts="">
@@ -84,13 +83,6 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
           No GitHub account is connected on this machine yet.
         </p>
       ) : null}
-      <p className="m-0 text-meta text-muted" data-github-signup="">
-        No GitHub account at all?{' '}
-        <ExternalLink href={GITHUB_SIGNUP_URL} className="text-accent underline">
-          Create one on GitHub
-        </ExternalLink>
-        , then come back and connect it.
-      </p>
       <ConnectCard provided={connectAccount} connected={rows.length || justConnected} onConnected={connected} />
       {accounts.stepUp ? (
         <div data-github-step-up="">

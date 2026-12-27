@@ -71,6 +71,10 @@ describe('projects first-run steps', () => {
     const slots = manifest.ui.panels.filter(panel => panel.slot === 'onboarding.step').map(panel => panel.id);
     expect(slots).toEqual(['onboarding-step', 'github-step']);
     expect(manifest.ui.panels.find(panel => panel.id === 'github-step')?.order).toBe(89);
+    // The flow draws a step only when it is ASKED (`asked: false` leaves it to the closing page's default): the page must be drawn.
+    const entries = [...manifest.onboarding].sort((a, b) => a.order - b.order);
+    expect(entries.map(entry => entry.id)).toEqual(['github', 'first-ferret']);
+    expect(entries.every(entry => entry.asked !== false)).toBe(true);
   });
 });
 
