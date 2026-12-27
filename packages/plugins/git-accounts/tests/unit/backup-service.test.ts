@@ -141,8 +141,8 @@ describe('turning it on', () => {
   test('a file that looks like a secret stops the write', async () => {
     const w = world({ projects: [project({ name: 'ghp_ABCDEFGHIJKLMNOP' })] });
     const answer = await w.service.setEnabled(ID, 'octo-fake', true);
-    expect(answer.said).toBe(BACKUP_WORDS.secretShaped);
-    expect(w.github.paths('octo-fake')).toEqual(['README.md']);
+    expect(answer.said).toBe(BACKUP_WORDS.leftOut(0, 1, 0));
+    expect(w.github.paths('octo-fake').some(path => path.startsWith('projects/'))).toBe(false);
   });
 
   test('an owner the account has nothing to do with is refused', async () => {

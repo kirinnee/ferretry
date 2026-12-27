@@ -170,7 +170,7 @@ export const BACKUP_WORDS = {
   keptOnTurnOff: 'Backup is off. The repository on GitHub is left as it is.',
   secretShaped: 'A file looked like it held a token or a key, so nothing was written.',
   /** Some projects could not be written; the others were. `large` / `secret` are the counts of each. */
-  leftOut: (large: number, secret: number): string =>
+  leftOut: (large: number, secret: number, backedUp: number): string =>
     [
       large > 0 ? `${String(large)} ${large === 1 ? 'project is' : 'projects are'} too large to back up` : undefined,
       secret > 0
@@ -178,6 +178,6 @@ export const BACKUP_WORDS = {
         : undefined,
     ]
       .filter(part => part !== undefined)
-      .join(', ') + '. The other projects were backed up.',
+      .join(', ') + (backedUp > 0 ? '. The other projects were backed up.' : '. Nothing else was written.'),
   wait: 'GitHub asked Ferretry to wait. It will try again later.',
 } as const;

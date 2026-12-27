@@ -99,6 +99,6 @@ describe('a project of 500 GitHub repositories', () => {
   test("a ferret's project panel holds all 500 and the answer is one its contract allows", () => {
     const answer = ferretProjectStatus(project, undefined);
     expect(answer.repos).toHaveLength(REPOS);
-    expect(FerretProjectSchema.safeParse({ outcome: 'project', ...answer }).success).toBe(true);
+    expect(FerretProjectSchema.safeParse(answer).success).toBe(true);
   });
 });

@@ -15,7 +15,7 @@ describe('projects daemon half', () => {
     expect(response.json()).toEqual([]);
   });
 
-  test('registering writes format 1 first, announces after the write, and lists the record', async () => {
+  test('registering writes format 2 first, announces after the write, and lists the record', async () => {
     const host = await start();
     const response = await host.request('POST', '/v1/projects', {
       body: { kind: 'existing-folder', path: '/work/alpha' },

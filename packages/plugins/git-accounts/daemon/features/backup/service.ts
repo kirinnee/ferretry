@@ -284,7 +284,7 @@ export class BackupService {
       const leftOut =
         built.left.large.length + built.left.secret.length === 0
           ? undefined
-          : BACKUP_WORDS.leftOut(built.left.large.length, built.left.secret.length);
+          : BACKUP_WORDS.leftOut(built.left.large.length, built.left.secret.length, built.files.size - 2);
       const { head, files } = await github.files(owner, repo.branch);
       const here = new Map(files.map(file => [file.path, file.sha]));
       const write = new Map([...built.files].filter(([path, text]) => here.get(path) !== blobSha(text)));

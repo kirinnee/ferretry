@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { widenedLimits } from '../../../../plugins/projects/contract/projects.upgrade.ts';
 import { PROJECTS_STATE } from '../../../../plugins/projects/contract/state-def.ts';
 import should from 'should';
 import { compareForms, compareLooks, type FormEntry, type FormsLook } from '../../../src/lib/update/forms.ts';
@@ -164,7 +165,7 @@ describe('compareLooks — a look that was not made never passes', () => {
     });
     // The step hands the old body on as it is; a body with no projects list is refused.
     const body = { projects: [{ id: 'p' }], tombstones: [] };
-    should(PROJECTS_STATE.upgrade?.run(body)).deepEqual(body);
-    should(() => PROJECTS_STATE.upgrade?.run({})).throw();
+    should(widenedLimits(body)).deepEqual(body);
+    should(() => widenedLimits({})).throw();
   });
 });

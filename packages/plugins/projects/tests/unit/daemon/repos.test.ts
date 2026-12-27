@@ -548,7 +548,7 @@ describe("a project's accounts and repositories", () => {
     if (!project.ok) throw new Error('not registered');
     return { ...world, id: project.value.id };
   };
-  test('a record written before r9 still reads, and the file is still format 1', () => {
+  test('a record written before r9 still reads, and the file is now format 2', () => {
     const old = {
       id: '00000000-0000-4000-8000-000000000001',
       name: 'alpha',
@@ -560,7 +560,7 @@ describe("a project's accounts and repositories", () => {
     const parsed = ProjectInfoSchema.parse(old);
     expect(parsed.accounts).toBeUndefined();
     expect(parsed.repos).toBeUndefined();
-    expect(ProjectsFileSchema.safeParse({ format: 1, projects: [old] }).success).toBe(true);
+    expect(ProjectsFileSchema.safeParse({ format: 2, projects: [old] }).success).toBe(true);
   });
   test('accounts are kept in order without repeats; an empty list removes the field; an unknown project is refused', async () => {
     const { registry, id, store } = await over();

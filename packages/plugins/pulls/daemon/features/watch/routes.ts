@@ -22,19 +22,17 @@ import type { WatchService } from './service.ts';
 const readOptions = (call: CallContext): { readonly passive: boolean; readonly project?: string } => {
   const query = call.request.query;
   if (query.size === 0) return { passive: false };
-  const unknown = [...query.keys()].some(key => key !== 'passive' && key !== 'project');
-  const passive = query.getAll('passive');
-  const project = query.getAll('project');
-  const named = project.length === 1 ? WatchProjectIdSchema.safeParse(project[0]) : undefined;
-  if (
-    unknown ||
-    passive.length > 1 ||
-    project.length > 1 ||
-    (passive.length === 1 && passive[0] !== '1') ||
-    (named !== undefined && !named.success)
-  )
+  const refuse = (): never => {
     throw new ApiError(400, 'the only parameters are passive=1 and project=<id>', 'unknown_parameter');
-  return { passive: passive.length === 1, ...(named?.success ? { project: named.data } : {}) };
+  };
+  if ([...query.keys()].some(key => key !== 'passive' && key !== 'project')) return refuse();
+  const passive = query.get('passive');
+  const project = query.get('project');
+  if (passive !== undefined && (passive.length !== 1 || passive[0] !== '1')) return refuse();
+  if (project !== undefined && project.length !== 1) return refuse();
+  const named = project === undefined ? undefined : WatchProjectIdSchema.safeParse(project[0]);
+  if (named !== undefined && !named.success) return refuse();
+  return { passive: passive !== undefined, ...(named?.success ? { project: named.data } : {}) };
 };
 
 export interface WatchRouteDeps {
