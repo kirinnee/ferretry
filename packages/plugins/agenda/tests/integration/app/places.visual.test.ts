@@ -97,11 +97,10 @@ for (const width of [390, 1280]) {
         await page.waitForSelector('[data-place-search] input');
         expect(await page.getAttribute('[data-place-search] input', 'placeholder')).toBe('Search the inbox');
         await page.click('[data-search-toggle]');
-        // "Sort quickly" and the clearing are one "…" menu
-        await page.click('[data-agenda-more]');
-        expect(await page.$('[data-sort-quickly]')).not.toBeNull();
-        expect(await page.$('[data-agenda-clear-agents-button]')).not.toBeNull();
-        await page.click('[data-agenda-more]');
+        // "Answer quickly" stands in sight in the one line, and there is no "…" menu in the head any more (the owner, 2026-12-26)
+        expect(await page.$('[data-answer-quickly]')).not.toBeNull();
+        expect(await page.$('[data-agenda-more]')).toBeNull();
+        expect(await page.$('[data-agenda-clear-agents-button]')).toBeNull();
         // each Request has a sign and a button of its own
         expect(await page.$$eval('[data-place-group="requests"] .fy-request-row__sign', nodes => nodes.length)).toBe(2);
         expect(await page.$$eval('[data-request-open]', nodes => nodes.map(node => node.textContent))).toEqual([
@@ -121,7 +120,7 @@ for (const width of [390, 1280]) {
             ),
             'the list takes the whole place at 1280',
           ).toBe(true);
-        expect(await page.$('[data-agenda-more]'), 'the rare things are behind a "…" menu').not.toBeNull();
+        expect(await page.$('[data-agenda-more]'), 'there is no "…" menu in the head').toBeNull();
         // The "…" and the answer of a Request stand in one line with those of an item (to the pixel), and the group takes nothing from the list's width.
         const edges = await page.evaluate(() => {
           const right = (selector: string): number =>
@@ -401,6 +400,35 @@ for (const width of [390, 1280]) {
     );
 }
 
+/** "Answer quickly" shows its words from 640 px of the head's OWN width and the sign alone below, and is a button in the line (no "…" menu). */
+for (const [width, words] of [
+  [390, false],
+  [1280, true],
+] as const)
+  check(
+    `Answer quickly: ${words ? 'words and sign' : 'the sign alone'} at ${width}, a button in the head's one line`,
+    () =>
+      scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
+        await page.waitForSelector('[data-answer-quickly]');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const button = document.querySelector('[data-answer-quickly]') as HTMLElement | null;
+          const word = document.querySelector('.fy-inbox-head__quick-words') as HTMLElement | null;
+          const head = document.querySelector('.fy-inbox-head')?.getBoundingClientRect();
+          const box = button?.getBoundingClientRect();
+          return {
+            label: button?.getAttribute('aria-label'),
+            words: word === null ? null : getComputedStyle(word).display !== 'none',
+            inLine: head !== undefined && box !== undefined && box.top >= head.top - 1 && box.bottom <= head.bottom + 1,
+            menu: document.querySelector('[data-agenda-more]') !== null,
+          };
+        });
+        expect(seen).toEqual({ label: 'Answer quickly', words, inLine: true, menu: false });
+        expect(run.errors).toEqual([]);
+      }),
+  );
+
 for (const [width, wide, column] of [
   [390, '', 'all'],
   [1280, '', 'all'],
@@ -507,7 +535,8 @@ const topicLook = (page: import('playwright-core').Page) =>
     const rects = answers.map(each => box(each));
     const fills = answers.map(each => getComputedStyle(each).backgroundColor);
     const pick = answers.find(each => each.hasAttribute('data-recommended')) as HTMLElement;
-    const badge = getComputedStyle(pick, '::after');
+    const badgeBox = pick.querySelector('.fy-topic__pick') as HTMLElement;
+    const badge = getComputedStyle(badgeBox);
     const line = document.querySelector<HTMLElement>('[data-what-changed] button') as HTMLElement;
     const lineStyle = getComputedStyle(line);
     return {
@@ -521,7 +550,7 @@ const topicLook = (page: import('playwright-core').Page) =>
       sameRow: new Set(rects.map(each => Math.round(each.top))).size === 1,
       fills: [...new Set(fills)],
       answerFont: Number.parseFloat(getComputedStyle(answers[0] as Element).fontSize),
-      badge: { text: badge.content, above: px(badge.top) < 0 },
+      badge: { text: badgeBox.textContent, above: box(badgeBox).top < box(pick).top - 4 },
       badgeFill: badge.backgroundColor,
       later: (() => {
         const clock = cards[0]?.querySelector<HTMLElement>('[data-decision-later]');
@@ -581,7 +610,7 @@ for (const [width, panel, gap, padding, stacked] of [
         if (stacked) expect(look.stackGap, 'under each other, 11 px between').toBe(11);
         expect(look.answerFont, 'the words of an answer are 15 px').toBeGreaterThanOrEqual(15);
         expect(look.fills, 'all filled alike: the pick is a badge, not another fill').toHaveLength(1);
-        expect(look.badge.text).toBe('"My pick"');
+        expect(look.badge.text).toBe('My pick');
         expect(look.badge.above, 'the badge sits on the upper edge').toBe(true);
         expect(look.lineBorder, 'What changed has no border').toBe(0);
         expect(look.lineFont).toBe(13);
@@ -600,6 +629,109 @@ for (const [width, panel, gap, padding, stacked] of [
           await settled(page);
           expect((await topicLook(page)).sideways, 'nothing scrolls sideways at 344').toBe(false);
         }
+        expect(run.errors).toEqual([]);
+      }),
+  );
+
+/** Answers that cannot be read are the worst fault of a decision: twelve of 120 characters, and three of which one is long, stand under each other and whole. */
+check(
+  'a topic card with many or long answers: under each other, whole, none over another, no badge on a single one, at 1280',
+  () =>
+    scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
+      await run.goto(`/?${topicQuery}&long=1`);
+      await page.waitForSelector('[data-agenda="A73"] .fy-topic__answers .kt-btn', { timeout: 15_000 });
+      await settled(page);
+      const cards = await page.evaluate(() =>
+        ['A71', 'A73', 'A74', 'A75'].map(id => {
+          const card = document.querySelector(`[data-agenda="${id}"]`) as HTMLElement;
+          const answers = [...card.querySelectorAll<HTMLElement>('.fy-topic__answers .kt-btn')];
+          const rects = answers.map(each => each.getBoundingClientRect());
+          const labels = answers.map(each => each.querySelector<HTMLElement>('.fy-topic__answer-label') as HTMLElement);
+          return {
+            id,
+            count: answers.length,
+            under: rects.every((rect, at) => at === 0 || rect.top >= (rects[at - 1] as DOMRect).bottom - 0.5),
+            inside: rects.every(rect => rect.right <= card.getBoundingClientRect().right + 0.5 && rect.width > 100),
+            whole: labels.every(label => label.scrollHeight <= label.clientHeight + 1),
+            picks: card.querySelectorAll('.fy-topic__pick').length,
+          };
+        }),
+      );
+      const by = Object.fromEntries(cards.map(card => [card.id, card]));
+      expect(by.A73, 'twelve long answers').toMatchObject({
+        count: 12,
+        under: true,
+        inside: true,
+        whole: true,
+        picks: 1,
+      });
+      expect(by.A74, 'three answers of which one is long').toMatchObject({
+        count: 3,
+        under: true,
+        inside: true,
+        whole: true,
+      });
+      expect(by.A75, 'a single answer has no "My pick"').toMatchObject({ count: 1, picks: 0 });
+      expect(by.A71?.picks, 'side by side there is still one badge').toBe(1);
+      await run.shot(page, 'topic-decisions-long-1280-dark');
+      expect(run.errors).toEqual([]);
+    }),
+);
+
+// A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
+// name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
+for (const width of [390, 1280])
+  check(
+    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}`,
+    () =>
+      scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+        await run.goto('/?theme=watercolour-light&style=paint&item=3');
+        await page.waitForSelector('.fy-ask-choice');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const rect = (element: Element | null | undefined) => element?.getBoundingClientRect();
+          const segs = [...document.querySelectorAll('[data-seg]')];
+          const gaps = segs.slice(1).map((each, at) => {
+            const [before, after] = [rect(segs[at]), rect(each)];
+            return before !== undefined && after !== undefined && before.bottom <= after.top + 0.5
+              ? Math.round(after.top - before.bottom)
+              : -1;
+          });
+          const wanted = document.querySelector('[data-seg="wanted"]');
+          const text = wanted?.querySelector('.fy-ask-part__text');
+          const head = wanted?.querySelector('.fy-ask-part__head');
+          const prose = wanted?.querySelector('.fy-ask-part__prose');
+          const para = wanted?.querySelector('.fy-ask-part__prose p');
+          const lines = (() => {
+            if (para === null || para === undefined) return [] as DOMRect[];
+            const range = document.createRange();
+            range.selectNodeContents(para);
+            return [...range.getClientRects()].filter(each => each.width > 1);
+          })();
+          const box = rect(text);
+          const answers = rect(document.querySelector('.fy-ask-page__answers'));
+          return {
+            names: segs.map(each => each.getAttribute('data-seg')),
+            // Between the segments that touch one another (what you wanted / based on, context / where we are)
+            gapsAreEight: gaps.filter(each => each === 8).length >= 2 && gaps.every(each => each === 8 || each > 8),
+            column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
+            cut: text?.getAttribute('data-brief') === 'cut',
+            // the name is the first piece inside the (cut) box
+            nameFirst: text?.firstElementChild === head,
+            // a phone: the second line of the words begins at the left edge of the box, under the name
+            secondLineUnder: lines.length < 2 ? null : Math.abs((lines.at(1)?.left ?? 0) - (box?.left ?? 0)) <= 1,
+            firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
+            sideways: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(seen.names).toEqual(['wanted', 'based', 'around', 'where']);
+        expect(seen.gapsAreEight).toBe(true);
+        expect(seen.nameFirst).toBe(true);
+        expect(seen.cut).toBe(true);
+        expect(seen.firstScreen).toBe(true);
+        expect(seen.sideways).toBe(false);
+        if (width === 390) expect(seen.secondLineUnder).toBe(true);
+        else expect(seen.column).toBe(156);
         expect(run.errors).toEqual([]);
       }),
   );

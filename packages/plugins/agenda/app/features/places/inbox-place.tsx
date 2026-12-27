@@ -87,7 +87,7 @@ export function InboxPlace({
   readonly onOpenTopic: (topic: AskRow) => void;
   /** An answer was refused because the round changed: the row's button no longer stands for anything. */
   readonly onStale: (id: string) => void;
-  /** Tells the page which rows "Sort quickly" (in the head's menu) would open the deck over: Needs you and Updates only; Later and Done are not waiting. */
+  /** Tells the page which rows "Answer quickly" (the button in the head's line) would open the deck over: Needs you and Updates only; Later and Done are not waiting. */
   readonly onSortable: (rows: readonly AskRow[] | undefined) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.

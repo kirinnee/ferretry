@@ -15,6 +15,8 @@ export interface SegmentSpec {
   readonly id: SegmentId;
   /** The words of its heading. */
   readonly name: string;
+  /** What the part is called when its words are NOT the owner's wish (a merge question, a sign-in, a permission, a program's own item): "What this is about". */
+  readonly otherName?: string;
   /** What stands in place of the name when the ferret did this on its own ("The ferret's own idea"), where there is such a case. */
   readonly ownIdeaName?: string;
   /** The colour role token this segment is painted with. */
@@ -29,6 +31,7 @@ export const SEGMENTS: readonly SegmentSpec[] = [
   {
     id: 'wanted',
     name: 'What you wanted',
+    otherName: 'What this is about',
     ownIdeaName: 'The ferret’s own idea',
     token: '--seg-wanted',
     parts: ['about'],

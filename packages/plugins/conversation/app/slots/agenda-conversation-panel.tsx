@@ -26,6 +26,8 @@ export interface AgendaConversationProps {
   readonly onRestored?: () => void;
   readonly answerForm?: () => void;
   readonly formChanges?: number;
+  /** What the item's own fields hold: the arrow sends them with the words. */
+  readonly fields?: 'empty' | 'before' | 'filled';
   /** Told whether the box can take words now (not under a stopped, unread or moved ferret). */
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change. */
@@ -44,8 +46,20 @@ export function isAgendaConversationProps(props: unknown): props is AgendaConver
 
 export function AgendaConversationPanel(props: PanelProps): ReactNode {
   if (!isAgendaConversationProps(props) || props.ferret.trim() === '') return null;
-  const { ask, topic, onReplied, restore, onRestored, answerForm, formChanges, onUsable, onDraft, asked, answersGoTo } =
-    props;
+  const {
+    ask,
+    topic,
+    onReplied,
+    restore,
+    onRestored,
+    answerForm,
+    formChanges,
+    onUsable,
+    onDraft,
+    asked,
+    answersGoTo,
+    fields,
+  } = props;
   return (
     <ChatScreen
       ask={{
@@ -56,6 +70,7 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
         ...(typeof onRestored === 'function' ? { onRestored } : {}),
         ...(typeof answerForm === 'function' ? { answerForm } : {}),
         ...(typeof formChanges === 'number' ? { formChanges } : {}),
+        ...(fields === 'empty' || fields === 'before' || fields === 'filled' ? { fields } : {}),
         ...(typeof onUsable === 'function' ? { onUsable } : {}),
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
         ...(typeof asked === 'number' ? { asked } : {}),

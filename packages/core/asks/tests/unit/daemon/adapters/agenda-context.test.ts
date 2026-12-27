@@ -44,6 +44,23 @@ describe('M3 the agenda context Asks binds from agenda.context', () => {
     expect(await down.subFerrets.readable?.('child')).toBe(false);
   });
 
+  test('look: background and running as Ferrets says; an older record runs; none for a stranger; a failed read is not a word', async () => {
+    const ctx = of(
+      ferrets({
+        get: async id =>
+          id === 'job'
+            ? { id, mode: 'auto', updatedAt: '1', background: true, live: false }
+            : id === 'lead'
+              ? { id, mode: 'auto', updatedAt: '1' }
+              : undefined,
+      }),
+    );
+    expect(await ctx.look('job')).toEqual({ background: true, live: false });
+    expect(await ctx.look('lead')).toEqual({ background: false, live: true });
+    expect(await ctx.look('ghost')).toBeUndefined();
+    await expect(of().look('lead')).rejects.toThrow('the ferrets cannot be read');
+  });
+
   test('subFerrets.lineage reads Ferrets ONCE: readable and lead come from the same answer', async () => {
     let reads = 0;
     const counted = of(

@@ -181,7 +181,7 @@ describe('an item on the ask page', () => {
     const old = await open(saying(undefined, {}));
     const parts = order(old.root);
     expect(parts.indexOf('answers')).toBeLessThan(parts.indexOf('Where we are'));
-    expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
+    expect(parts.indexOf('Where we are')).toBeLessThan(parts.indexOf('Background'));
   });
 
   it('says nothing twice: a part that only repeats the title or a part over it is not drawn, and the title is then shown whole', async () => {

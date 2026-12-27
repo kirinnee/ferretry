@@ -14,7 +14,6 @@ import { boardOf } from '../../lib/ask-answer.ts';
 import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
 import { openRequest, topicAddress, useRequestCardAsks, useRouter } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
-import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
@@ -59,7 +58,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
-  /** The rows "Sort quickly" in the head's menu would sort (the Inbox says them), and whether the search box is open. */
+  /** The rows "Answer quickly" in the head's menu would sort (the Inbox says them), and whether the search box is open. */
   const [sortable, setSortable] = useState<readonly AskRow[] | undefined>();
   const [searchOpen, setSearchOpen] = useState(false);
   /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
@@ -76,7 +75,6 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
     setDeck({ rows, place: 'Inbox', filter: filter === 'updates' ? 'updates' : 'needs' });
   };
   const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
-  const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
   // The page's one read of the open asks: past its walk (more pages behind it) the counts are floors, and say so.
   const requests = useRequestsFeed(runtime);
   const cut = typeof open.list.next === 'string' || typeof requests.list.next === 'string';
@@ -124,13 +122,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
           counts={inboxCounts(open.list.rows, requests.rows, requests.parked)}
           cut={cut}
           filter={filter}
-          menu={
-            <ClearAgentsControl
-              port={runtime.clearPort}
-              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? []) }}
-              targets={[target]}
-            />
-          }
+          answerQuickly={{ rows: sortable?.length ?? 0, onPress: () => openDeck(sortable ?? []) }}
           onFilter={setFilter}
           onSearch={() => setSearchOpen(open => !open)}
           searching={searchOpen}

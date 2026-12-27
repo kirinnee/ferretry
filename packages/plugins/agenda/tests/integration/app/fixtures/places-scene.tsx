@@ -206,14 +206,50 @@ const RISKY = {
     rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
   },
 };
-const itemOf = (): typeof ITEM =>
-  new URLSearchParams(location.search).get('item') === '2' ? (RISKY as unknown as typeof ITEM) : ITEM;
+/** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+const PAGED = {
+  ...ITEM,
+  page: {
+    type: 'choice',
+    need: 'Pick the place for the table.',
+    basis: 'Forty neighbours said they will come, and the plan has room for one long table.',
+    around: 'Last year the table stood in the sun, and nobody sat there before five.',
+    leftOut: [],
+    tabs: [],
+  },
+  agenda: { ...ITEM.agenda, whereWeAre: 'The north side and the wall are free; the middle is not.', context: '' },
+};
+const itemOf = (): typeof ITEM => {
+  const which = new URLSearchParams(location.search).get('item');
+  return which === '2' ? (RISKY as unknown as typeof ITEM) : which === '3' ? (PAGED as unknown as typeof ITEM) : ITEM;
+};
 
 /** `?topic=1` (and `&panel=1`): a topic's Decisions tab and its "What changed" line, drawn by the real panel and the real shared control. */
 const topicScene = params.get('topic') === '1';
-const TOPIC_ROWS = [
+/** `&long=1` adds what a reader cannot take in: twelve answers of 120 characters, three of which one is long, and a single one. */
+const LONG_WORDS =
+  'where the long table of the garden party stands this year, so that nobody sits in the sun before five and the wind stays off the cake';
+const longAnswers = (count: number): { id: string; label: string }[] =>
+  Array.from({ length: count }, (_, at) => ({ id: `o${at}`, label: `Choice ${at + 1}: ${LONG_WORDS}`.slice(0, 120) }));
+const TOPIC_ROWS: { id: string; title: string; recommended: string; options?: { id: string; label: string }[] }[] = [
   { id: 'A71', title: 'Where shall the long table stand this year?', recommended: 'middle' },
   { id: 'A72', title: 'Paint the shed door', recommended: 'green' },
+  ...(params.get('long') === '1'
+    ? [
+        { id: 'A73', title: 'Twelve long answers', recommended: 'o0', options: longAnswers(12) },
+        {
+          id: 'A74',
+          title: 'Three answers, one long',
+          recommended: 'a',
+          options: [
+            { id: 'a', label: 'Yes' },
+            { id: 'b', label: 'No' },
+            { id: 'c', label: LONG_WORDS },
+          ],
+        },
+        { id: 'A75', title: 'One single answer', recommended: 'only', options: [{ id: 'only', label: 'Go ahead' }] },
+      ]
+    : []),
 ];
 const topicAnswerFor = (route: string, id: string | undefined): unknown => {
   const refuse = (status: number): never => {
@@ -245,7 +281,8 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
       action: {
         type: 'choice',
         options:
-          found.id === 'A71'
+          found.options ??
+          (found.id === 'A71'
             ? [
                 { id: 'north', label: 'On the north side, where the shade lasts until four' },
                 { id: 'middle', label: 'In the middle' },
@@ -254,7 +291,7 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
             : [
                 { id: 'green', label: 'Green' },
                 { id: 'blue', label: 'Blue' },
-              ],
+              ]),
         recommended: found.recommended,
         why: 'It is cheaper.',
       },
@@ -399,7 +436,7 @@ if (root !== null)
           </div>
         </div>
       </RouterProvider>
-    ) : params.get('item') === '1' || params.get('item') === '2' ? (
+    ) : params.get('item') === '1' || params.get('item') === '2' || params.get('item') === '3' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />

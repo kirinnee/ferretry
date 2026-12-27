@@ -9,9 +9,9 @@ import manifest from '../../manifest.ts';
 const AGENDA = readFileSync(new URL('../../instructions/agenda.md', import.meta.url), 'utf8');
 
 describe('the Agenda instructions', () => {
-  test('are for leads only, and stand before every other text', () => {
+  test('are for leads that may ask the owner (not one that works in the background), and stand before every other text', () => {
     expect(manifest.instructions).toEqual([
-      { id: 'agenda', text: 'instructions/agenda.md', when: { role: 'lead' }, order: 0 },
+      { id: 'agenda', text: 'instructions/agenda.md', when: { role: 'lead', background: false }, order: 0 },
     ]);
   });
 
