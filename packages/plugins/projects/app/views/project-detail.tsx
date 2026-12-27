@@ -1,7 +1,12 @@
 import { useRouter } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
-import { useMemo } from 'react';
-import { type ProjectInfo, ProjectInfoSchema, type ProjectsInsights } from '../../contract/index.ts';
+import { createElement, useCallback, useMemo, useState } from 'react';
+import {
+  type ProjectInfo,
+  ProjectInfoSchema,
+  type ProjectNeedReading,
+  type ProjectsInsights,
+} from '../../contract/index.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, projectFerrets } from '../lib/ferrets.ts';
 import { projectPath, projectsPath } from '../lib/paths.ts';
@@ -10,9 +15,8 @@ import { useFolderPresence } from '../features/move-folder/use-folder-present.ts
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
 import { type FerretsPhase, FerretsTab } from '../features/project-page/ferrets-tab.tsx';
 import { FilesTab } from '../features/project-page/files-tab.tsx';
-import { MoreTab } from '../features/project-page/more-tab.tsx';
-import { NeedsStrip } from '../features/project-page/needs-strip.tsx';
-import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
+import { SettingsTab } from '../features/project-page/settings-tab.tsx';
+import { OverviewTab } from '../features/project-page/overview-tab.tsx';
 import { PluginTab } from '../features/project-page/plugin-tab.tsx';
 import { ProjectHeader } from '../features/project-page/project-header.tsx';
 import { ProjectNotices } from '../features/project-page/project-notices.tsx';
@@ -49,7 +53,7 @@ function ProjectDetailView({
    */
   const offered = useOfferedTabs(daemon);
   // The roster is read when a tab that needs it opens (Ferrets, or Files for its link into a ferret), never for the others.
-  const read = useFerretRoster(client, offered.selected === 'ferrets' || offered.selected === 'files');
+  const read = useFerretRoster(client, ['ferrets', 'files', 'overview'].includes(offered.selected));
   const reading: FerretsPhase =
     read.ferrets === null ? (read.failure === null ? 'unread' : 'failed') : read.failure === null ? 'ready' : 'stale';
   const set = useMemo(
@@ -69,6 +73,11 @@ function ProjectDetailView({
       .refresh()
       .catch(() => {});
   };
+  const [prCount, setPrCount] = useState<number | undefined>(undefined);
+  const reportPrCount = useCallback((next: ProjectNeedReading) => {
+    if (next.state === 'ready') setPrCount(next.need.count);
+    else if (next.state === 'failed' && next.last !== undefined) setPrCount(next.last.count);
+  }, []);
   const panel = (provided: ProjectsInsights | undefined) =>
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
   return (
@@ -90,10 +99,19 @@ function ProjectDetailView({
           <ProjectTabList
             tabs={offered.tabs}
             selected={offered.selected}
+            prCount={prCount}
             onSelect={tab => onNavigate(tabHref(projectPath(daemon, project.id), tab))}
           />
         }
       />
+      {offered.prCount === undefined
+        ? null
+        : createElement(offered.prCount.source as never, {
+            key: 'pr-count',
+            project: project.id,
+            daemon,
+            report: reportPrCount,
+          })}
       <ProjectNotices
         client={client}
         daemon={daemon}
@@ -103,8 +121,10 @@ function ProjectDetailView({
         onChanged={onAccountsSaved}
         onNavigate={onNavigate}
       />
-      <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
       <ProjectTabPanel selected={offered.selected}>
+        {offered.selected === 'overview' && (
+          <OverviewTab daemon={daemon} project={project} phase={reading} active={active} onNavigate={onNavigate} />
+        )}
         {offered.selected === 'board' && panel(offered.board)}
         {offered.selected === 'prs' && panel(offered.prs)}
         {offered.selected === 'ferrets' && (
@@ -127,14 +147,16 @@ function ProjectDetailView({
             onNavigate={onNavigate}
           />
         )}
-        {offered.selected === 'runs' && panel(offered.runs)}
-        {offered.selected === 'more' && (
-          <MoreTab
+        {offered.selected === 'ci' && panel(offered.ci)}
+        {offered.selected === 'issues' && panel(offered.issues)}
+        {offered.selected === 'releases' && panel(offered.releases)}
+        {offered.selected === 'settings' && (
+          <SettingsTab
             client={client}
             daemon={daemon}
             project={project}
             boardOffered={offered.boardOffered}
-            prsOffered={offered.prs !== undefined}
+            phoneNews={offered.phoneNews}
             onAccountsSaved={onAccountsSaved}
             onNavigate={onNavigate}
           />

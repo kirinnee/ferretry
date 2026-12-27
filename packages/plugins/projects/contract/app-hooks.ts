@@ -79,6 +79,46 @@ export const isProjectsInsights = (value: unknown): value is ProjectsInsights =>
 export const PROJECTS_BOARD_HOOK = 'projects.board' as const;
 export const PROJECTS_RUNS_HOOK = 'projects.runs' as const;
 
+/**
+ * `projects.issues`, `projects.releases` and `projects.phone-news`: the Issues and Releases tabs, and the body of Settings' "News on your
+ * phone" card (which events notify the phone, then the webhook). Each has the shape of the insights hook. With no provider the
+ * tab, or the card's body, is not drawn.
+ */
+export const PROJECTS_ISSUES_HOOK = 'projects.issues' as const;
+export const PROJECTS_RELEASES_HOOK = 'projects.releases' as const;
+export const PROJECTS_PHONE_NEWS_HOOK = 'projects.phone-news' as const;
+
+/** `projects.pr-count`: the number beside PRs in the tab row (open PRs of this project, from the watch; no new GitHub question). */
+export const PROJECTS_PR_COUNT_HOOK = 'projects.pr-count' as const;
+
+/**
+ * `projects.overview-parts`: the parts of the Overview that read GitHub facts from the watch, drawn by PRs & CI so the Overview and the
+ * panel beside a chat show the SAME parts, only narrower (no second look). Projects offers the hook and draws the rest (needs you,
+ * ferrets). Every part takes the same props; `layout` is `wide` (the Overview's cards) or `narrow` (rows: the phone and the side
+ * panel). No provider = the page has no such parts.
+ */
+export const PROJECTS_OVERVIEW_PARTS_HOOK = 'projects.overview-parts' as const;
+
+export interface ProjectsOverviewPartProps {
+  readonly project: string;
+  readonly daemon: string;
+  readonly layout: 'wide' | 'narrow';
+  readonly onNavigate: (to: string) => void;
+}
+
+export interface ProjectsOverviewParts {
+  readonly repositories: (props: ProjectsOverviewPartProps) => unknown;
+  readonly openPulls: (props: ProjectsOverviewPartProps) => unknown;
+  readonly latest: (props: ProjectsOverviewPartProps) => unknown;
+}
+
+export const isProjectsOverviewParts = (value: unknown): value is ProjectsOverviewParts =>
+  typeof value === 'object' &&
+  value !== null &&
+  (['repositories', 'openPulls', 'latest'] as const).every(
+    key => typeof (value as Record<string, unknown>)[key] === 'function',
+  );
+
 /** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
 export interface ProjectNeed {
   readonly count: number;
@@ -128,6 +168,11 @@ export const PROJECTS_APP_HOOKS = {
   [PROJECTS_INSIGHTS_HOOK]: isProjectsInsights,
   [PROJECTS_BOARD_HOOK]: isProjectsInsights,
   [PROJECTS_RUNS_HOOK]: isProjectsInsights,
+  [PROJECTS_ISSUES_HOOK]: isProjectsInsights,
+  [PROJECTS_RELEASES_HOOK]: isProjectsInsights,
+  [PROJECTS_PHONE_NEWS_HOOK]: isProjectsInsights,
+  [PROJECTS_PR_COUNT_HOOK]: isProjectsNeedsSource,
+  [PROJECTS_OVERVIEW_PARTS_HOOK]: isProjectsOverviewParts,
   [PROJECTS_NEEDS_ASKS_HOOK]: isProjectsNeedsSource,
   [PROJECTS_NEEDS_CHECKS_HOOK]: isProjectsNeedsSource,
 } as const;

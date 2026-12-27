@@ -24,10 +24,7 @@ import {
   REPOS_OPEN,
 } from './model.ts';
 import type { PullsClient } from '../../lib/client.ts';
-import { IssuesSection } from '../issues/issues-section.tsx';
-import { ReleasesSection } from '../releases/releases-section.tsx';
 import { WatchControls } from './watch-controls.tsx';
-import { WebhookSwitches } from './webhook-switches.tsx';
 
 interface Shared {
   readonly daemon: string;
@@ -196,27 +193,8 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
             />
           );
         })}
-      {view.watch && (
-        <>
-          <ReleasesSection
-            client={client}
-            daemon={shared.daemon}
-            nowMs={shared.nowMs}
-            onOpen={shared.onOpen}
-            project={view.project}
-          />
-          <IssuesSection
-            client={client}
-            daemon={shared.daemon}
-            nowMs={shared.nowMs}
-            onOpen={shared.onOpen}
-            project={view.project}
-          />
-        </>
-      )}
       {/* At the foot: the PRs come first, the one quiet control after them (r11 S7). */}
       <WatchControls client={client} onChanged={onChanged} view={view} />
-      {view.watch && <WebhookSwitches client={client} project={view.project} />}
     </div>
   );
 }

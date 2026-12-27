@@ -2,7 +2,10 @@ import { useRouter } from '@ferretry/app';
 import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
 import type { PullsClient } from '../../lib/client.ts';
 import { PullsList } from './pulls-list.tsx';
-import { ProjectChecksSource, ProjectRuns } from './project-ci.tsx';
+import { ProjectChecksSource, ProjectPrCountSource, ProjectRuns } from './project-ci.tsx';
+import { OverviewLatest, OverviewOpenPulls, OverviewRepositories } from '../overview/overview-parts.tsx';
+import { ProjectPhoneNews } from './phone-news.tsx';
+import { ProjectIssues, ProjectReleases } from './project-parts.tsx';
 import { ProjectPulls, type ProjectPullsProps } from './project-section.tsx';
 
 /** The `pulls` screen: `pulls`. A daemon-less address is said so, never read. */
@@ -37,3 +40,21 @@ export function ProjectRunsInShell(props: Omit<Parameters<typeof ProjectRuns>[0]
 
 /** The strip's red-checks source, in the shell (it needs no router: the strip navigates). */
 export const ProjectChecksSourceInShell = ProjectChecksSource;
+
+/** The Issues and Releases tabs, in the shell: take the router from it. */
+export function ProjectIssuesInShell(props: Omit<Parameters<typeof ProjectIssues>[0], 'onNavigate'>) {
+  const { navigate } = useRouter();
+  return <ProjectIssues {...props} onNavigate={navigate} />;
+}
+
+export function ProjectReleasesInShell(props: Omit<Parameters<typeof ProjectReleases>[0], 'onNavigate'>) {
+  const { navigate } = useRouter();
+  return <ProjectReleases {...props} onNavigate={navigate} />;
+}
+
+/** The body of Settings' "News on your phone" card. */
+export const ProjectPhoneNewsInShell = ProjectPhoneNews;
+export const ProjectPrCountSourceInShell = ProjectPrCountSource;
+
+/** The Overview's three parts: the caller (Projects, or the panel beside a chat) hands in its own `onNavigate`. */
+export { OverviewLatest, OverviewOpenPulls, OverviewRepositories };

@@ -132,3 +132,22 @@ export function ProjectChecksSource({
   }, [report, told]);
   return null;
 }
+
+/** The number at PRs in the tab row: this project's open PRs as the watch holds them, passively (no GitHub call, no pace change). */
+export function ProjectPrCountSource({
+  client,
+  daemon,
+  project,
+  report,
+}: Props & { readonly report: (reading: ChecksReading) => void }) {
+  const { reading } = useStoredOverview(client, 'passive');
+  const view =
+    reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
+  const count = view === undefined ? 0 : view.repos.reduce((sum, repo) => sum + repo.pulls.length, 0);
+  const to = `${projectPagePath(daemon, project)}?tab=prs`;
+  const told = useMemo(() => checksReading(reading, { count, to }), [reading, count, to]);
+  useEffect(() => {
+    report(told);
+  }, [report, told]);
+  return null;
+}

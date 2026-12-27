@@ -57,6 +57,11 @@ const projectSection = (client: PullsClient) => {
 /** The Runs tab and the strip's red-checks source on a project's page (Projects' hooks, given by name). */
 const RUNS_HOOK = 'projects.runs';
 const CHECKS_HOOK = 'projects.needs-checks';
+const ISSUES_HOOK = 'projects.issues';
+const RELEASES_HOOK = 'projects.releases';
+const PHONE_NEWS_HOOK = 'projects.phone-news';
+const PR_COUNT_HOOK = 'projects.pr-count';
+const OVERVIEW_PARTS_HOOK = 'projects.overview-parts';
 
 const projectRuns = (client: PullsClient) => {
   const Runs = lazyComponent<SectionProps>(async () => {
@@ -66,6 +71,54 @@ const projectRuns = (client: PullsClient) => {
     return props => createElement(ProjectRunsInShell as never, { ...props, client });
   });
   return { title: 'Runs', panel: (props: SectionProps) => createElement(Runs as never, props) };
+};
+
+const projectPart = (
+  client: PullsClient,
+  title: string,
+  name: 'ProjectIssuesInShell' | 'ProjectReleasesInShell' | 'ProjectPhoneNewsInShell',
+) => {
+  const Part = lazyComponent<SectionProps>(async () => {
+    const loaded = (await loadList()) as unknown as Record<
+      string,
+      AppComponent<SectionProps & { client: PullsClient }>
+    >;
+    const Shell = loaded[name] as AppComponent<SectionProps & { client: PullsClient }>;
+    return props => createElement(Shell as never, { ...props, client });
+  });
+  return { title, panel: (props: SectionProps) => createElement(Part as never, props) };
+};
+
+const projectPrCount = (client: PullsClient) => {
+  const Source = lazyComponent<SectionProps & { report: unknown }>(async () => {
+    const { ProjectPrCountSourceInShell } = (await loadList()) as {
+      ProjectPrCountSourceInShell: AppComponent<SectionProps & { client: PullsClient; report: unknown }>;
+    };
+    return props => createElement(ProjectPrCountSourceInShell as never, { ...props, client });
+  });
+  return { source: (props: SectionProps & { report: unknown }) => createElement(Source as never, props) };
+};
+
+/** The three parts of the Overview and of the panel beside a chat (Projects' hook, given by name). */
+const overviewParts = (client: PullsClient) => {
+  interface PartProps extends SectionProps {
+    readonly layout: 'wide' | 'narrow';
+    readonly onNavigate: (to: string) => void;
+  }
+  const part = (name: 'OverviewRepositories' | 'OverviewOpenPulls' | 'OverviewLatest') => {
+    const Lazy = lazyComponent<PartProps>(async () => {
+      const Shell = ((await loadList()) as Record<string, unknown>)[name] as AppComponent<
+        PartProps & { client: PullsClient }
+      >;
+      return props => createElement(Shell as never, { ...props, client });
+    });
+    return (props: PartProps) => createElement(Lazy as never, props);
+  };
+  return {
+    repositories: part('OverviewRepositories'),
+    openPulls: part('OverviewOpenPulls'),
+    latest: part('OverviewLatest'),
+  };
 };
 
 const projectChecks = (client: PullsClient) => {
@@ -105,6 +158,11 @@ export default provideToShell(
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
       [RUNS_HOOK]: ({ client }) => projectRuns(client),
       [CHECKS_HOOK]: ({ client }) => projectChecks(client),
+      [OVERVIEW_PARTS_HOOK]: ({ client }) => overviewParts(client),
+      [PR_COUNT_HOOK]: ({ client }) => projectPrCount(client),
+      [ISSUES_HOOK]: ({ client }) => projectPart(client, 'Issues', 'ProjectIssuesInShell'),
+      [RELEASES_HOOK]: ({ client }) => projectPart(client, 'Releases', 'ProjectReleasesInShell'),
+      [PHONE_NEWS_HOOK]: ({ client }) => projectPart(client, 'News on your phone', 'ProjectPhoneNewsInShell'),
     },
   },
 );
