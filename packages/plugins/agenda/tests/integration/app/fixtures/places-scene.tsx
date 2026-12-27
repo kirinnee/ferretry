@@ -261,7 +261,7 @@ const TOPIC_ROWS: {
             { id: 'longer', label: LONG_WORDS.slice(0, 120) },
           ],
         },
-        { id: 'A75', title: 'One single answer', recommended: '', single: true },
+        { id: 'A75', title: 'One single answer', recommended: '', single: true as const },
       ]
     : []),
 ];
