@@ -522,6 +522,18 @@ describe('tabs', () => {
       expect(root.querySelector('[data-topic-tab="costs"]')).not.toBeNull();
     });
 
+    it('with every page in ONE group and no tab of its own, the pages stay flat: a row to press, no list', async () => {
+      const { root } = await draw(todoRound(), {
+        topicPages: ['plan', 'costs', 'dates'],
+        topicTabTitle: id => TITLES[id],
+      });
+      expect(names(root)).toEqual(['Plan', 'Plan / Costs', 'Plan / Dates']);
+      await click(root, '[data-item-tab="topic:costs"]');
+      await spin();
+      expect(root.querySelector('[data-topic-tab="costs"]')).not.toBeNull();
+      expect(root.querySelector('[data-pagelist]')).toBeNull();
+    });
+
     it('an arrow key along the tabs opens the page and not the list', async () => {
       const { root } = await drawGroup();
       const notes = root.querySelector('[data-item-tab="notes"]') as HTMLElement;

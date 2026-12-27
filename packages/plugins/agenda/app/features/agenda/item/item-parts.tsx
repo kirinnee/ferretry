@@ -250,35 +250,42 @@ export function ItemParts({
   const tab = tabs.find(each => each.id === shown) ?? tabs[0];
   const selected = tab === undefined ? '' : tab.id;
   // A topic page titled "Plan / Costs" lies under "Plan", as on the topic's own page: one tab for the group, its pages in a small list.
-  const topicTabs = tabs.flatMap(each =>
+  const allTopicTabs = tabs.flatMap(each =>
     each.kind === 'topic' ? [{ id: each.id, title: titleOf(each, topicTabTitle) }] : [],
   );
-  const placed = new Set<string>();
-  const entries = tabs.flatMap(each => {
-    const plain = {
-      key: each.id,
-      title: titleOf(each, topicTabTitle),
-      members: [each.id],
-      ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
-    };
-    if (each.kind !== 'topic') return [plain];
-    const group = groupOf(topicTabs, each.id);
-    if (group === undefined) return [plain];
-    if (placed.has(group.name.toLowerCase())) return [];
-    placed.add(group.name.toLowerCase());
-    const inside = groupMembers(group).some(member => member.id === selected);
-    const target = pageToOpen(group, inside ? selected : lastRead[group.name.toLowerCase()]);
-    return [
-      {
-        key: target.id,
-        title: groupTabLabel(group, inside ? selected : undefined),
-        spoken: groupSpoken(group, inside ? selected : undefined),
-        members: groupMembers(group).map(member => member.id),
-        mark: <TopicMark size={14} />,
-        badge: <GroupArrow />,
-      },
-    ];
-  });
+  const entriesOf = (topicTabs: readonly { readonly id: string; readonly title: string }[]) => {
+    const placed = new Set<string>();
+    return tabs.flatMap(each => {
+      const plain = {
+        key: each.id,
+        title: titleOf(each, topicTabTitle),
+        members: [each.id],
+        ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
+      };
+      if (each.kind !== 'topic') return [plain];
+      const group = groupOf(topicTabs, each.id);
+      if (group === undefined) return [plain];
+      if (placed.has(group.name.toLowerCase())) return [];
+      placed.add(group.name.toLowerCase());
+      const inside = groupMembers(group).some(member => member.id === selected);
+      const target = pageToOpen(group, inside ? selected : lastRead[group.name.toLowerCase()]);
+      return [
+        {
+          key: target.id,
+          title: groupTabLabel(group, inside ? selected : undefined),
+          spoken: groupSpoken(group, inside ? selected : undefined),
+          members: groupMembers(group).map(member => member.id),
+          mark: <TopicMark size={14} />,
+          badge: <GroupArrow />,
+        },
+      ];
+    });
+  };
+  // Grouping must leave a row to press: when every page lies in ONE group there would be a single tab and no row at all, so the pages stand flat.
+  const grouped = entriesOf(allTopicTabs);
+  const flat = grouped.length < 2;
+  const topicTabs = flat ? [] : allTopicTabs;
+  const entries = flat ? entriesOf([]) : grouped;
   const current = entries.find(entry => entry.members.includes(selected))?.key ?? selected;
   const listedGroup =
     listed === undefined
