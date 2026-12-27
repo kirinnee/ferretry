@@ -181,6 +181,8 @@ export const isProjectsNeedsSource = (value: unknown): value is ProjectsNeedsSou
 export const PROJECTS_FERRET_PR_HOOK = 'projects.ferret-pr' as const;
 export interface ProjectsFerretPr {
   readonly pr: (ferret: string) => Promise<string | undefined>;
+  /** Calls `listener` when the daemon says PRs changed, so a line read earlier is read again ("checks running" does not stay for ever). Returns how to stop. */
+  readonly subscribe?: (listener: () => void) => () => void;
 }
 export const isProjectsFerretPr = (value: unknown): value is ProjectsFerretPr =>
   typeof value === 'object' && value !== null && typeof (value as { pr?: unknown }).pr === 'function';

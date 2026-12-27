@@ -3,7 +3,7 @@
  * agreement): the PR the ferret's branch has and how its checks stand, in a few words. A ferret with no PR, or one whose PR could not
  * be read, has no line: nothing is guessed.
  */
-import type { FerretPull } from '../../../contract/index.ts';
+import { type FerretPull, PullsChanged } from '../../../contract/index.ts';
 import { type PullsClient, pullsApi } from '../../lib/client.ts';
 
 const CI_WORDS = {
@@ -27,4 +27,7 @@ export function ferretPrLine(answer: FerretPull | undefined): string | undefined
 export const ferretPrFor = (client: PullsClient) => ({
   pr: async (ferret: string): Promise<string | undefined> =>
     ferretPrLine(await pullsApi(client).forFerret({ params: { ferret }, quiet: true })),
+  // The strip in the chat reads again at `pulls.changed`; so does this line, once per change and never on a timer.
+  subscribe: (listener: () => void): (() => void) =>
+    client.subscribe?.(PullsChanged, () => listener()) ?? (() => undefined),
 });

@@ -138,7 +138,7 @@ function OverviewFerrets({
   const pr = isProjectsFerretPr(given) ? given : undefined;
   const ids = shown.map(each => each.ferret.id).join(' ');
   const lines = useLines(doing, readDoing, ids);
-  const prLines = useLines(pr, readPr, ids);
+  const prLines = useLines(pr, readPr, ids, pr?.subscribe);
   return (
     <section aria-label="Ferrets" className="grid min-w-0 gap-[8px]" data-overview-part="ferrets">
       <div className="flex h-[24px] min-w-0 items-center justify-between gap-sm">
@@ -224,9 +224,14 @@ function useLines<Provider>(
   provider: Provider | undefined,
   read: (provider: Provider, ferret: string) => Promise<string | undefined>,
   ids: string,
+  subscribe?: (listener: () => void) => () => void,
 ): ReadonlyMap<string, string> {
   const [lines, setLines] = useState<ReadonlyMap<string, string>>(new Map());
+  // A change the provider hears makes the same ferrets be asked once more (what is drawn stays until the answer comes).
+  const [round, setRound] = useState(0);
+  useEffect(() => subscribe?.(() => setRound(each => each + 1)), [subscribe]);
   useEffect(() => {
+    void round;
     if (provider === undefined || ids === '') return undefined;
     let stale = false;
     void Promise.all(
@@ -237,6 +242,6 @@ function useLines<Provider>(
     return () => {
       stale = true;
     };
-  }, [provider, read, ids]);
+  }, [provider, read, ids, round]);
   return lines;
 }

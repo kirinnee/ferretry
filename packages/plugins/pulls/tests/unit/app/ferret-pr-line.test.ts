@@ -55,4 +55,28 @@ describe('the line under a ferret on the Overview', () => {
       { route: 'GET /v1/pulls/for-ferret/:ferret', init: { params: { ferret: 'f1' }, quiet: true } },
     ]);
   });
+
+  it('hears the daemon say PRs changed, and stops when asked', () => {
+    const heard: Array<(change: { project: string }) => void> = [];
+    let stopped = 0;
+    const client = {
+      call: (async () => pull()) as PullsClient['call'],
+      subscribe: ((_event: unknown, listener: (change: { project: string }) => void) => {
+        heard.push(listener);
+        return () => {
+          stopped += 1;
+        };
+      }) as NonNullable<PullsClient['subscribe']>,
+    } satisfies PullsClient;
+    let calls = 0;
+    const stop = ferretPrFor(client).subscribe(() => {
+      calls += 1;
+    });
+    for (const listener of heard) listener({ project: PROJECT });
+    expect(calls).toBe(1);
+    stop();
+    expect(stopped).toBe(1);
+    // A client with no event feed has nothing to hear: no error, nothing to stop.
+    expect(ferretPrFor({ call: client.call }).subscribe(() => undefined)()).toBeUndefined();
+  });
 });

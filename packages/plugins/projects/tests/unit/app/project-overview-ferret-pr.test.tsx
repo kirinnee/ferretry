@@ -1,12 +1,15 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+import { type ReactNode, useState } from 'react';
 import { interact, mount, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { ferret, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
 
-// The Overview opens only when the address names no other tab, and an earlier file of the same process may have left one: start on the bare project address.
-beforeEach(() => {
-  window.history.replaceState(null, '', `/d/workstation/projects/${PROJECT.id}`);
-});
+// The Overview opens only when the address names no other tab, and an earlier file of the same process may have left one: the page
+// starts on the bare project address (set when it is drawn, when the DOM is there).
+function At({ children }: { readonly children: ReactNode }) {
+  useState(() => window.history.replaceState(null, '', `/d/workstation/projects/${PROJECT.id}`));
+  return children;
+}
 
 const page = (hooks: Record<string, unknown>) => {
   const client = scripted({
@@ -15,11 +18,13 @@ const page = (hooks: Record<string, unknown>) => {
     'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
   });
   return (
-    <WithAppHooks provided={hooks}>
-      <RouterProvider>
-        <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
-      </RouterProvider>
-    </WithAppHooks>
+    <At>
+      <WithAppHooks provided={hooks}>
+        <RouterProvider>
+          <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
+        </RouterProvider>
+      </WithAppHooks>
+    </At>
   );
 };
 
@@ -52,6 +57,37 @@ describe('a ferret on the Overview', () => {
     const mounted = await mount(page({}));
     await settleUntil(() => (mounted.container.textContent ?? '').includes('f1'), 'the ferret', interact);
     expect(mounted.container.querySelector('[data-overview-ferret-pr]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('reads the line again when the provider says PRs changed, so "checks running" does not stay when CI has failed since', async () => {
+    let now = 'PR #9 · checks running';
+    const listeners: Array<() => void> = [];
+    const mounted = await mount(
+      page({
+        'projects.ferret-pr': {
+          pr: async (id: string) => (id === 'f1' ? now : undefined),
+          subscribe: (listener: () => void) => {
+            listeners.push(listener);
+            return () => undefined;
+          },
+        },
+      }),
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-overview-ferret-pr="f1"]')?.textContent === now,
+      'the first line',
+      interact,
+    );
+    now = 'PR #9 · CI fails';
+    await interact(() => {
+      for (const listener of listeners) listener();
+    });
+    await settleUntil(
+      () => mounted.container.querySelector('[data-overview-ferret-pr="f1"]')?.textContent === 'PR #9 · CI fails',
+      'the new line',
+      interact,
+    );
     await mounted.unmount();
   });
 });
