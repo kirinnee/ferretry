@@ -67,3 +67,61 @@
 .kt-page-tabs[data-sideways] .kt-page-tabs__list::-webkit-scrollbar {
   display: none;
 }
+
+/* THE SMALL LIST UNDER A GROUP'S TAB: under the tab, never over the page; rows of 44px; ticks the open page; scrolls in itself past eight rows. */
+.kt-page-group__beside {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+}
+.kt-page-group {
+  position: fixed;
+  z-index: 30;
+  min-width: 13.75rem;
+  max-width: calc(100vw - 1rem);
+  max-height: min(60vh, 22rem);
+  overflow-y: auto;
+  /* A slide that reaches the end of the list stays in it: it does not go on into the page behind and close the list. */
+  overscroll-behavior: contain;
+  padding: var(--gap-xs);
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-popover, 0 8px 24px rgb(0 0 0 / 0.18));
+}
+.kt-page-group__row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 var(--gap-sm);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kt-page-group__row[aria-current='true'] {
+  background: var(--accent-soft);
+}
+.kt-page-group__row:hover {
+  background: var(--accent-soft);
+}
+.kt-page-group__tick {
+  width: 1rem;
+  flex: none;
+  color: var(--accent);
+}
+.kt-page-group__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The arrow after a group's tab name. */
+.kt-page-tab__arrow {
+  display: inline-flex;
+  margin-left: 2px;
+  vertical-align: middle;
+}
