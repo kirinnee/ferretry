@@ -341,17 +341,23 @@ describe('Choose from GitHub', () => {
   it('Cancel names the job and its own account, then shows the daemon words; a limit gets its time in the person own zone', async () => {
     const calls: Call[] = [];
     const CANCEL = 'DELETE /v1/git-accounts/:id/repositories/copy/:job';
+    const cancelledJob = {
+      ...job('cancelled', 'A part of the copy is left in /w/x/harbour. Nothing else was changed.'),
+      account: 'github-2',
+      login: 'bea',
+    };
+    let cancelled = false;
     const client = scripted(
       {
         [ACCOUNTS]: [],
-        [CANCEL]: {
-          ...job('cancelled', 'A part of the copy is left in /w/x/harbour. Nothing else was changed.'),
-          account: 'github-2',
-          login: 'bea',
+        [CANCEL]: () => {
+          cancelled = true;
+          return cancelledJob;
         },
-        [STATE]: {
+        // The computer keeps the order: once the copy is cancelled it answers the cancelled job (the first of its repository).
+        [STATE]: () => ({
           jobs: [
-            { ...job('copying', 'Copying.'), account: 'github-2', login: 'bea' },
+            cancelled ? cancelledJob : { ...job('copying', 'Copying.'), account: 'github-2', login: 'bea' },
             {
               ...job('not-copied', "GitHub's limit for @bea is used up, so the copies still waiting were not started."),
               id: '7a1f6b0e-0a37-4a53-9d8a-0d8f1cd3a222',
@@ -362,7 +368,7 @@ describe('Choose from GitHub', () => {
             },
           ],
           words: 'Nothing is running.',
-        },
+        }),
       },
       calls,
     );
