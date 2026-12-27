@@ -201,6 +201,22 @@ export const profileSummary = (profile: LayeredProfileView, harness?: HarnessKin
   return plural(stack === undefined ? 0 : stack.applied.length + stack.skipped.length, 'part');
 };
 
+/**
+ * The agents a login is OFFERED for when something new is made on it: the daemon's `offeredFor`, else every agent that can run it
+ * (`harnesses`). A runtime set up another way keeps running; this only decides what the Add page and the counts offer.
+ */
+export const offeredAgents = (login: Pick<PickableLogin, 'harnesses' | 'offeredFor'>): readonly HarnessKind[] =>
+  login.offeredFor ?? login.harnesses;
+
+/** The name a person gave a runtime, when it is not its CLI name; `undefined` otherwise. */
+export const calledOf = (runtime: {
+  readonly name: string;
+  readonly label?: string | undefined;
+}): string | undefined =>
+  runtime.label === undefined || runtime.label.trim() === '' || runtime.label === runtime.name
+    ? undefined
+    : runtime.label;
+
 /** Whether this runtime's harness is installed here (R5, E29). */
 export const harnessInstalled = (machine: MachineView | null, harness: HarnessKind): boolean =>
   machine === null || machine.tools.some(tool => tool.harness === harness && tool.installed);
@@ -211,6 +227,8 @@ export const harnessInstalled = (machine: MachineView | null, harness: HarnessKi
  */
 export interface PickableLogin extends WordsLogin {
   readonly harnesses: readonly HarnessKind[];
+  /** The agents the daemon offers this login for NEWLY (narrower than `harnesses`); absent: every one of `harnesses`. */
+  readonly offeredFor?: readonly HarnessKind[] | undefined;
   readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
   /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
   readonly machine?: { readonly label: string; readonly signedIn: string };
@@ -233,7 +251,7 @@ export const machineSignInLogins = (machine: MachineView | null): readonly Picka
       machine: {
         label: tool.label,
         // Ferretry cannot read whether the tool is signed in, so these words never say it is.
-        signedIn: `Signs in on this machine through ${(tool.command ?? tool.harness).split('/').at(-1)}`,
+        signedIn: 'Uses the sign-in this computer already has',
       },
     }));
 

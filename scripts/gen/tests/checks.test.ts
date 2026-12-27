@@ -32,7 +32,7 @@ import {
   readBaseSnapshot,
   routeSecurityFindings,
 } from '../../validate/route-security.ts';
-import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
+import { check as glossary, glossaryFindings, PLACE_EXCEPTIONS } from '../../validate/glossary.ts';
 import {
   check as guarantees,
   enforcerSymbols,
@@ -1177,6 +1177,15 @@ describe('words and glossary', () => {
     expect(found).toContain('verb card move: says "task"; the word is "card"');
     expect(found).toContain('instructions/cards.md:2');
     expect(found).not.toContain('cards.md:1');
+  });
+});
+
+describe('glossary place exceptions', () => {
+  const index = new Map([['status', 'sitrep']]);
+  test('only the label of the Status screen of Usage carries the banned word, and the word stays banned everywhere else', () => {
+    expect([...PLACE_EXCEPTIONS]).toEqual([['usage screen status', 'Status']]);
+    expect(glossaryFindings('usage screen insights', 'Status', index).length).toBe(1);
+    expect(glossaryFindings('ferrets verb x', "a ferret's whole status", index).length).toBe(1);
   });
 });
 

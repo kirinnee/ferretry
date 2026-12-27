@@ -409,6 +409,12 @@ export interface Runner {
    */
   look?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerLook | undefined>;
   /**
+   * Additive (the move gate, for an agent that keeps no log to read): whether the agent behind `handle` is at rest: no turn, no tool,
+   * no question to a person, no message held or being written, no extension call under way. `undefined`: nothing live behind the
+   * handle (or it is another ferret's). ABSENT: the runner cannot say, and a caller must read that as NOT at rest, never as free.
+   */
+  quiet?(handle: RunnerHandle, ferret: FerretId): Promise<'idle' | 'busy' | undefined>;
+  /**
    * Additive (send path, today's `TmuxSendTerminal.observe`): ONE read of what the ferret's pane shows for a send to
    * decide where a message may go (type it, queue it, revive first). Reads only: no key is typed. The runner reads
    * inside the pane's own binding and masks `blockingPrompt` before it leaves; `draft` is the person's OWN unsent text

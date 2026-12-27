@@ -151,18 +151,20 @@ const McpServerSchema = z.union([
   }),
 ]);
 
+/** The closed list of option names a start sets and a live change may set (`session/set_config_option` `configId`). */
+export const AcpConfigSchema = z.strictObject({
+  model: z.string().min(1).optional(),
+  reasoning_effort: z.string().min(1).optional(),
+  thought_level: z.string().min(1).optional(),
+  effortLevel: z.string().min(1).optional(),
+});
+export type AcpConfig = z.infer<typeof AcpConfigSchema>;
+
 export const AcpLaunchSchema = z.strictObject({
   mcpServers: z.array(McpServerSchema).max(64),
   resume: z.enum(['session/resume', 'session/load']),
   permissions: z.enum(['ask', 'allow-once']),
-  config: z
-    .strictObject({
-      model: z.string().min(1).optional(),
-      reasoning_effort: z.string().min(1).optional(),
-      thought_level: z.string().min(1).optional(),
-      effortLevel: z.string().min(1).optional(),
-    })
-    .optional(),
+  config: AcpConfigSchema.optional(),
 });
 
 // ─── the transcript: Ferretry's own record of what an ACP ferret said and did (`acp-v1`) ──────────────────────────
@@ -418,6 +420,28 @@ export interface RpcFailure {
 /** The extension methods a harness may call on its agent: `_ferretry/<name>`, the namespace the agent reserves for them. */
 export type AcpExtensionMethod = `_ferretry/${string}`;
 
+/** The most models, and the longest id or name, kept of what an agent says it can run: the agent is untrusted. */
+export const MAX_AGENT_MODELS = 200;
+export const MAX_AGENT_WORD = 200;
+
+/** What an agent says about its models after `session/new` or `session/load`: the one it runs and the ones it lists. Bounded, words cleaned. */
+export interface AcpModels {
+  readonly current?: string;
+  readonly available: readonly { readonly id: string; readonly name: string }[];
+}
+
+/**
+ * What one live change of options came to. `set`: the agent took the call, and `confirmed` holds ONLY what the agent itself
+ * returned as current afterwards (an option it did not report is absent, never filled in from the request). `refused`: the agent
+ * answered an error or does not know the method. `busy`: a turn is running or a prompt is waiting; nothing was sent.
+ * `unavailable`: no live agent for this ferret; nothing was sent.
+ */
+export type AcpSetOutcome =
+  | { readonly kind: 'set'; readonly confirmed: AcpConfig }
+  | { readonly kind: 'refused' }
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'unavailable' };
+
 export interface AcpApi {
   /** Registry harnesses are resolved here; approval is re-read by every launch. */
   harnesses?(): AcpHarnessDirectory | undefined;
@@ -473,6 +497,13 @@ export interface AcpApi {
     params: unknown,
     deadlineMs: number,
   ): Promise<Result<unknown, RpcFailure>>;
+  /**
+   * Sets options on the ferret's LIVE session (`session/set_config_option`, one call per option, only the names of
+   * {@link AcpConfigSchema}), between turns only. Optional: a runner without it reads as `unavailable`.
+   */
+  setOptions?(ferret: string, options: AcpConfig): Promise<AcpSetOutcome>;
+  /** The models the ferret's agent listed when its session opened, or `undefined` when it listed none or there is no live agent. */
+  agentModels?(ferret: string): AcpModels | undefined;
 }
 export const AcpPort = definePort<AcpApi>('acp');
 
@@ -493,3 +524,4 @@ export async function acpTailFile(
 export * from './transcript-reader.ts';
 export * from './harness-entry.ts';
 export * from './harness-quirks.ts';
+export * from './direct-switch.ts';

@@ -472,6 +472,12 @@ export const LoginViewSchema = z.strictObject({
   harness: HarnessKindSchema,
   /** Every harness it drives, Claude Code first: one for a sign-in, both for an environment login with a `claude-code:` and a `codex:` half. */
   harnesses: z.array(HarnessKeySchema).min(1).readonly(),
+  /**
+   * The agents this login is OFFERED for newly, when that is fewer than `harnesses` (a maker's own account or key is offered for the
+   * maker's own agent only: Anthropic for Claude Code, OpenAI for Codex, Google for Antigravity). Absent: every agent in `harnesses`.
+   * `harnesses` stays what a runtime is checked against, so nothing set up another way today is refused (`offered-for.ts`).
+   */
+  offeredFor: z.array(HarnessKeySchema).min(1).readonly().optional(),
   store: LoginStoreSchema,
   /** The login's email, when the harness recorded one. Display only. */
   email: NonEmptyStringSchema.optional(),

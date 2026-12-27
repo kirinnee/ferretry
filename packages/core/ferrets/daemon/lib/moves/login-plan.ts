@@ -39,6 +39,14 @@ export interface LoginPlanRequest {
   readonly state: SessionState;
   /** The model the request named, if any. */
   readonly requestedModel: string | undefined;
+  /** The effort the caller asked for (a model change that names one): it replaces the one the ferret carries, and is still dropped where the target's model takes no such level. */
+  readonly requestedEffort?: string;
+  /**
+   * The request is a person's choice of model in a running chat (Ferrets' own runtime control), a relaunch on the runtime the ferret is
+   * already on. Then a window nobody can name does not block the change (the agent holds its own context), and a smaller one blocks only
+   * when the chat's real use is not known to fit. Absent for every other move: those rules are unchanged.
+   */
+  readonly retuned?: boolean;
   /** The caller accepts a smaller window (part of the conversation may be cut off). */
   readonly allowContextDowngrade: boolean;
   /** What the runtime the ferret is on serves; `undefined` when it cannot say (its window then comes from the state alone). */
@@ -131,8 +139,10 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
   // The window is the NAMED model's own. A custom id the target lists nowhere has none: it never borrows the default's.
   const targetWindow = model === undefined ? defaultChoice(target)?.context : served(target, model)?.context;
   const window = currentWindow(request);
+  // What the chat really holds, where it is known: a model smaller than the present one still takes a chat that fits it.
+  const used = request.retuned === true ? state.contextTokens : undefined;
   if (window !== undefined && !request.allowContextDowngrade) {
-    if (targetWindow !== undefined && targetWindow < window)
+    if (targetWindow !== undefined && targetWindow < window && (used === undefined || used > targetWindow))
       return {
         kind: 'context_downgrade',
         reason:
@@ -143,7 +153,12 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
       };
     // A model that stays the model keeps its window; a CHANGED, NAMED one with no stated window might be smaller, and the
     // daemon cannot say. A runtime that names no model (the harness's own default) was never checked, and still is not.
-    if (targetWindow === undefined && model !== undefined && model !== currentModel(request))
+    if (
+      targetWindow === undefined &&
+      request.retuned !== true &&
+      model !== undefined &&
+      model !== currentModel(request)
+    )
       return {
         kind: 'context_downgrade',
         reason:
@@ -153,7 +168,7 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
   }
 
   // An effort goes only where the target's model is known to take it; a catalogue that lists none for the model says it takes none.
-  const carried = currentLaunchEffort(config, state);
+  const carried = request.requestedEffort ?? currentLaunchEffort(config, state);
   const effort = loginMoveEffort(
     carried,
     chosen === undefined

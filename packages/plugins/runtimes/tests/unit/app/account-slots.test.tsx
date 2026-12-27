@@ -151,7 +151,7 @@ describe('the new-ferret account slot, Usage on', () => {
       'claude',
     );
     expect(claude.textContent).toContain('Claude Code');
-    expect(claude.textContent).toContain('5 h 58% left');
+    expect(claude.textContent).toContain('58% left');
     // More than a quarter is left, so it does not say when it is full again.
     expect(claude.textContent).not.toContain('refills in');
     const codex = must(
@@ -529,9 +529,9 @@ describe('quota reaches a runtime through its login', () => {
     }
     // codex-default is on login codex-you: it shows that login's figures, as what is LEFT.
     expect(tile(view.container, 'codex-default').disabled).toBe(false);
-    // One number: the week leaves 80 and the five hours 90, so the week is the one said.
-    expect(tile(view.container, 'codex-default').textContent).toContain('Week 80% left');
-    expect(tile(view.container, 'codex-default').textContent).not.toContain('5 h');
+    // One number: the week leaves 80 and the five hours 90, so the tighter one (80) is the one said; it no longer names the window.
+    expect(tile(view.container, 'codex-default').textContent).toContain('80% left');
+    expect(tile(view.container, 'codex-default').textContent).not.toContain('90%');
     // The runtime that is only NAMED codex-you is on login codex-other, which has no row: no quota words, still pickable.
     expect(tile(view.container, 'codex-you').disabled).toBe(false);
     expect(tile(view.container, 'codex-you').textContent).not.toContain('%');

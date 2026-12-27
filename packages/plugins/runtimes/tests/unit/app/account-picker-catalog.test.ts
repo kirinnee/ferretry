@@ -249,6 +249,13 @@ describe('pickerAccount', () => {
       pickerAccount({ ...runtime, launch: { available: false, reason: 'Install OpenCode' } }).unavailableReason,
     ).toBe('Install OpenCode');
   });
+  it('carries the name its owner typed as called, and none for a blank one or one that is the CLI name', () => {
+    const base = runtimeView({ wrapper: 'claude-auto-a', name: 'Claude Atelier' });
+    expect(pickerAccount({ ...base, label: 'Studio laptop' }).called).toBe('Studio laptop');
+    expect(pickerAccount({ ...base, label: '   ' }).called).toBeUndefined();
+    expect(pickerAccount({ ...base, label: 'claude-auto-a' }).called).toBeUndefined();
+    expect(pickerAccount(base).called).toBeUndefined();
+  });
   it('reads a runtime’s id, wrapper, name, harness and login verbatim', () => {
     expect(pickerAccount(runtimeView({ wrapper: 'claude-auto-a', name: 'Claude Atelier' }))).toEqual({
       id: 'rt-claude-auto-a',
