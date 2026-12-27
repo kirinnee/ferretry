@@ -261,7 +261,7 @@ describe('a page that closed shows what was left by a reworded question, and an 
 });
 
 describe('the third piece: an answered item speaks in the past, earlier rounds show on a closed page, the title line is not said twice', () => {
-  it('a closed item with a page says what it NEEDED, and nothing of what follows; the open one says both, over its buttons', async () => {
+  it('a closed item with a page has no need card, and nothing of what follows; the open one says both, over its buttons', async () => {
     const withAfter = (state: 'open' | 'answered') => {
       const round = longRound(state, FIELDS(), SECTIONS());
       (round.agenda.rounds[0] as { after?: string }).after = 'The ferret starts on the gate.';
@@ -275,7 +275,8 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     expect(then.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     await mounted?.unmount();
     const closedRoot = await open(withAfter('answered'), 'answered');
-    expect(closedRoot.textContent).toContain('What I needed from you');
+    // A closed item has no need card at all (its answer stands first).
+    expect(closedRoot.textContent).not.toContain('What I needed from you');
     expect(closedRoot.textContent).not.toContain('What I need from you');
     expect(closedRoot.querySelector('[data-agenda-after]')).toBeNull();
   });

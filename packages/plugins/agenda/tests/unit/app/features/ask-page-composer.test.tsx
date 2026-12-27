@@ -808,9 +808,9 @@ describe('the composer under an open ask', () => {
     });
   });
 
-  it('still says what was asked once the ask is closed', async () => {
+  it('says no "What I need from you" once the ask is closed: its answer stands first (Kirin 10:06 PM, natalie’s drawing)', async () => {
     const { root } = await open({ type: 'reply', state: 'answered', howToResolve: 'What should it be called?' });
-    expect(root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('What should it be called?');
+    expect(root.querySelector('[data-ask-part="needed"]')).toBeNull();
   });
 
   it('never answers past a file in the box: it says so, and nothing is sent', async () => {

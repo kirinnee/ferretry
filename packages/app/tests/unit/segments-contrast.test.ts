@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 import { DEFAULT_STYLE, PALETTES } from '../../src/theme/catalog.ts';
 import { readPaletteCss, readStyleFile, readStylePackCss } from '../../src/testing/theme-css.ts';
-import { SEGMENTS } from '../../src/ui/segments.tsx';
+import { SEGMENTS, TOPIC_SEGMENTS } from '../../src/ui/segments.tsx';
 import { ratioOf, resolveColour, tokenMap, type ThemeMode } from '../support/theme-tokens.ts';
 
 const baseStyle = readStyleFile('tokens/base-style.css');
@@ -31,10 +31,30 @@ const mapOf = (mode: ThemeMode, id: string = palette): Map<string, string> =>
   );
 
 describe('the four segments', () => {
-  it('are four, each with its own name, role token and sign', () => {
-    expect(SEGMENTS.map(each => each.name)).toEqual(['What you wanted', 'Based on', 'Context', 'Where we are']);
-    expect(new Set(SEGMENTS.map(each => each.token)).size).toBe(4);
+  it('are seven in the one order of an item, each with its own name, role token and sign', () => {
+    expect(SEGMENTS.map(each => each.name)).toEqual([
+      'What I need from you',
+      'Your choices',
+      'What you wanted',
+      'Based on',
+      'Context',
+      'Where we are',
+      'What happens after your answer',
+    ]);
+    expect(new Set(SEGMENTS.map(each => each.token)).size).toBe(7);
+    expect(new Set(SEGMENTS.map(each => each.Sign)).size).toBe(7);
     for (const each of SEGMENTS) expect(basePalette).toContain(`${each.token}:`);
+  });
+
+  it('a topic page still draws its four, in their order (the cards take the look from the same table)', () => {
+    expect(TOPIC_SEGMENTS.map(each => each.name)).toEqual(['What you wanted', 'Based on', 'Context', 'Where we are']);
+  });
+
+  it('the need and its choices are the amber of a warning, what happens after is the green of ok; a closed item says "What happened after"', () => {
+    expect(basePalette).toMatch(/--seg-need: var\(--warn\)/u);
+    expect(basePalette).toMatch(/--seg-choices: var\(--warn\)/u);
+    expect(basePalette).toMatch(/--seg-after: var\(--ok\)/u);
+    expect(SEGMENTS.find(each => each.id === 'after')?.closedName).toBe('What happened after');
   });
 
   it('"Based on" is plum: #a8437f in the light mode and #d58ac0 in the dark one, never the patch tone that reads as an error', () => {

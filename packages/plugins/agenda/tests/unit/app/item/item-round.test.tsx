@@ -195,7 +195,8 @@ describe('an item on the ask page', () => {
     );
     expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
     expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
-    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
+    // The title and the need card (words that say what the title says: the card is there and says them): twice, never a third time.
+    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(3);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
     // The box of the answers keeps its heading, and the answers are there.
     expect(order(root).slice(0, 2)).toEqual(['What I need from you', 'answers']);
@@ -276,13 +277,12 @@ describe('an item on the ask page', () => {
     expect(headings(root, 'What I need from you')).toBe(1);
   });
 
-  it('has no "What I need from you" at all when need is left out', async () => {
+  it('never stands without "What I need from you" while open: with the need left out the title is the need', async () => {
     const todo = await open(agendaOf(todoPage({ leftOut: ['need'], need: undefined })));
-    expect(headings(todo.root, 'What I need from you')).toBe(0);
-    expect(todo.root.textContent).not.toContain('What I need from you');
+    expect(headings(todo.root, 'What I need from you')).toBe(1);
     await mounted?.unmount();
     const long = await open(agendaOf(longPage({ leftOut: ['need'], need: undefined }), LONG_FORM));
-    expect(headings(long.root, 'What I need from you')).toBe(0);
+    expect(headings(long.root, 'What I need from you')).toBe(1);
   });
 
   it('draws no about and no where for the parts the item leaves out', async () => {
