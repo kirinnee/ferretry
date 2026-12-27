@@ -12,10 +12,13 @@ export type BoardTaskOf = BoardModel['cards'][number];
 
 export const BOARD_VIEWS = ['kanban', 'list', 'tree', 'dependencies', 'archive'] as const;
 export type BoardViewId = (typeof BOARD_VIEWS)[number];
+/** The three views that are visits, not the way a device reads its board: they sit under "More views", quieter than Board | List. */
+export const OTHER_BOARD_VIEWS = ['tree', 'dependencies', 'archive'] as const;
+export type OtherBoardViewId = (typeof OTHER_BOARD_VIEWS)[number];
 
 export const BOARD_VIEW_LABEL: Readonly<Record<BoardViewId, string>> = {
-  kanban: 'Kanban',
-  list: 'Table',
+  kanban: 'Board',
+  list: 'List',
   tree: 'Tree',
   dependencies: 'Dependencies',
   archive: 'Archive',
@@ -24,14 +27,11 @@ export const BOARD_VIEW_LABEL: Readonly<Record<BoardViewId, string>> = {
 /** One plain line per view, said as the tab's tooltip: what the view is for, so no tab is a guess. */
 export const BOARD_VIEW_HINT: Readonly<Record<BoardViewId, string>> = {
   kanban: 'Each project is a row; its lanes are the steps a task moves through',
-  list: 'Every task in one table',
+  list: 'Every task in one list',
   tree: 'Tasks nested under the task they belong to',
   dependencies: 'Which task waits on which',
   archive: 'Closed and dropped tasks',
 };
-
-export const parseBoardView = (value: string | null): BoardViewId =>
-  BOARD_VIEWS.find(view => view === value) ?? 'kanban';
 
 // ---------------------------------------------------------------------------------------------------
 // List

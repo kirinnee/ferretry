@@ -8,7 +8,15 @@ import { useWayBack } from '../../../app/hooks/use-way-back.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { boardAnswer, boardTask, fakeEnvironment, fakePort, PROJECT, servedBoard } from './board-support.ts';
+import {
+  boardAnswer,
+  boardTask,
+  fakeEnvironment,
+  fakePort,
+  kanbanMemory,
+  PROJECT,
+  servedBoard,
+} from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -39,6 +47,7 @@ const draw = async (search: string, searches: string[], phone = false, empty = f
   );
   view = await mount(
     <BoardPage
+      viewMemory={kanbanMemory()}
       callsigns={new Map()}
       machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
       now={NOW}
