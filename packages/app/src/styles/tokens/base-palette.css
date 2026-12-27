@@ -72,6 +72,12 @@
   --tool-plan: #5b5bd6;
   --tool-wait: #696f7d;
   --tool-generic: #6e6e7c;
+  /* ---- the four segments of an item and of a topic: What you wanted, Based on, Around it, Where we are (ui/segments.tsx).
+     A colour ROLE each, so a theme may change it; never the only sign of a segment (its name and sign stand beside it). ---- */
+  --seg-wanted: var(--accent);
+  --seg-based: var(--tool-patch);
+  --seg-around: var(--muted);
+  --seg-where: var(--src-codex);
   /* ---- syntax (consumed by highlight.css) ---- */
   --syn-comment: #61616f;
   --syn-keyword: #b81466;

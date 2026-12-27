@@ -159,6 +159,7 @@ export function AgendaRoundRest({
   daemon,
   round,
   words,
+  allows = false,
 }: {
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
@@ -166,6 +167,8 @@ export function AgendaRoundRest({
   readonly round: AgendaRound;
   /** What is still to be said of it (`saidOnce`). */
   readonly words: PageWords;
+  /** A press under these parts ALLOWS something: none of them is folded (the page decides, `ask-page.tsx`). */
+  readonly allows?: boolean;
 }) {
   const { agenda } = round;
   const says = saysOf(round);
@@ -173,13 +176,21 @@ export function AgendaRoundRest({
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
       {words.where === undefined ? null : (
-        <AskSection docKey={`agenda:${id}:where`} label="Where we are" part="where" text={words.where} />
+        <AskSection
+          allows={allows}
+          docKey={`agenda:${id}:where`}
+          label="Where we are"
+          part="where"
+          text={words.where}
+        />
       )}
       {words.background === undefined ? null : (
         <div data-agenda-context="">
           <AskSection
+            allows={allows}
             docKey={`agenda:${id}:context`}
-            label={says === undefined ? 'Background' : `What ${displayCallsign(says.name)} says`}
+            label={says === undefined ? 'Around it' : `What ${displayCallsign(says.name)} says`}
+            ownName={says !== undefined}
             part="background"
             shut={says === undefined && isLong(words.background)}
             text={words.background}

@@ -658,3 +658,45 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+/* ---- THE FOUR SEGMENTS (ui/segments.tsx): a 3 px edge and a faint ground in the segment's own colour role, its sign and its name; the same in every item.
+   The name's ink is the colour mixed into the text colour, so it reads at 4.5 : 1 on its ground in both modes (tests/unit/app/segments-contrast.test.ts). */
+.fy-ask-part[data-seg] {
+  --seg: var(--seg-wanted);
+  padding: 8px 14px 10px 13px;
+  border-inline-start: 3px solid var(--seg);
+  border-radius: 6px 10px 10px 6px;
+  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+}
+.fy-ask-part[data-seg='wanted'] {
+  --seg: var(--seg-wanted);
+}
+.fy-ask-part[data-seg='based'] {
+  --seg: var(--seg-based);
+}
+.fy-ask-part[data-seg='around'] {
+  --seg: var(--seg-around);
+}
+.fy-ask-part[data-seg='where'] {
+  --seg: var(--seg-where);
+}
+.fy-ask-part[data-seg] .fy-ask-part__head {
+  min-height: 0;
+  margin-bottom: 2px;
+}
+.fy-ask-part[data-seg] .fy-ask-part__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+}
+.fy-ask-part__sign {
+  display: inline-flex;
+  flex: none;
+}
+.fy-ask-part__sign svg {
+  width: 15px;
+  height: 15px;
+}

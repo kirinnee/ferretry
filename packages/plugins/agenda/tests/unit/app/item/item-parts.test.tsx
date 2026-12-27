@@ -358,7 +358,7 @@ describe('the card of a task\u2019s result', () => {
   it('keeps the long background of any other item shut under its own name', async () => {
     mounted = await mountShell(<Rest round={resultRound([])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
-    expect(part?.getAttribute('aria-label')).toBe('Background');
+    expect(part?.getAttribute('aria-label')).toBe('Around it');
     expect(part?.querySelector('[aria-expanded="false"]')).not.toBeNull();
   });
 });

@@ -1,15 +1,24 @@
 /**
  * ONE PART OF AN OPEN ASK: its label (said to a screen reader alone where the place says it) and its words. A part may show only its first lines, with "More" under them, or start closed (a long background, the ferret's further tabs): the question stays near.
  * An agenda is a smaller view of a conversation: there is no text field here, only the way to the one below.
+ *
+ * FOUR PARTS ARE SEGMENTS (`ui/segments.tsx`: one table for the name, the sign and the colour role): what you wanted (`about`), what this is based on
+ * (`basis`), what is around it (`around`, and the context of an older item, `background`) and where we are (`where`). A segment shows its NAME and its SIGN,
+ * never the colour alone, the same in every item, and is not drawn at all when it has no words. A part that ALLOWS something with a press is never folded.
  */
 
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { isLong } from '../../lib/ask-view.ts';
-import { WorkProse } from '../../shell.ts';
+import { SegmentSign, segmentOfPart, WorkProse } from '../../shell.ts';
+
+/** "You asked:" and "Not asked by you:" begin what an older item wrote into `about`: the segment says it by its name, so those words are not drawn. */
+const ASKED = /^\s*(?:you asked|not asked by you)\s*:\s*/iu;
+const NOT_ASKED = /^\s*not asked by you\s*:/iu;
 
 export interface AskSectionProps {
-  /** Names the part (`about`, `background`, `where`): a test and the stylesheet read it. */
+  /** Names the part (`about`, `basis`, `around`, `background`, `where`): a test and the stylesheet read it. */
   readonly part: string;
+  /** The part's name for a part that is no segment (and for a segment whose `ownName` is set). A segment is named by its table. */
   readonly label: string;
   readonly text: string;
   readonly docKey: string;
@@ -21,6 +30,12 @@ export interface AskSectionProps {
   readonly brief?: boolean;
   /** Plugins that asked to change how this kind of text is drawn may (a notice's words only). */
   readonly postProcessing?: 'agenda-text' | undefined;
+  /** The ferret did this on its own: the first segment is then called "The ferret's own idea", not "What you wanted". */
+  readonly idea?: boolean | undefined;
+  /** A press under this part ALLOWS something: it is never folded or cut, he reads all of it first. */
+  readonly allows?: boolean | undefined;
+  /** The part keeps its own `label` as its name (the card of a task's result, "What Nova says"), not its segment's. */
+  readonly ownName?: boolean | undefined;
 }
 
 export function AskSection({
@@ -29,33 +44,56 @@ export function AskSection({
   text,
   docKey,
   unnamed = false,
-  shut = false,
-  brief = false,
+  shut: shutAsked = false,
+  brief: briefAsked = false,
   postProcessing,
+  idea = false,
+  allows = false,
+  ownName = false,
 }: AskSectionProps) {
+  const segment = ownName ? undefined : segmentOfPart(part);
+  const wanted = part === 'about';
+  const ownIdea = idea || (wanted && NOT_ASKED.test(text));
+  const words = wanted ? text.replace(ASKED, '') : text;
+  const shut = allows ? false : shutAsked;
+  const brief = allows ? false : briefAsked;
+  const name =
+    segment === undefined ? label : ownIdea && segment.ownIdeaName !== undefined ? segment.ownIdeaName : segment.name;
   const body = useId();
   const [open, setOpen] = useState(!shut);
   const [whole, setWhole] = useState(false);
-  const cut = brief && isLong(text) && !whole;
-  const words = useRef<HTMLDivElement>(null);
+  const cut = brief && isLong(words) && !whole;
+  const box = useRef<HTMLDivElement>(null);
   // On a wide page a "long" text may stand in the room it has: then there is nothing more to show.
   const [fits, setFits] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: other words, or the words shown whole, are measured again
   useLayoutEffect(() => {
-    const box = words.current;
-    if (!cut || box === null) return;
-    const measure = (): void => setFits(box.clientHeight > 0 && box.scrollHeight <= box.clientHeight + 1);
+    const element = box.current;
+    if (!cut || element === null) return;
+    const measure = (): void => setFits(element.clientHeight > 0 && element.scrollHeight <= element.clientHeight + 1);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    if (box.firstElementChild !== null) observer.observe(box.firstElementChild);
+    observer.observe(element);
+    if (element.firstElementChild !== null) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
-  }, [cut, text]);
+  }, [cut, words]);
+  // A segment with no words is not drawn: no name, no gap.
+  if (segment !== undefined && words.trim() === '') return null;
   return (
-    <section aria-label={label} className="fy-ask-part" data-ask-part={part}>
+    <section
+      aria-label={name}
+      className="fy-ask-part"
+      data-ask-part={part}
+      {...(segment === undefined ? {} : { 'data-seg': segment.id })}
+    >
       <div className={unnamed ? undefined : 'fy-ask-part__head'}>
         <h2 className={unnamed ? 'sr-only' : 'fy-ask-part__label'}>
+          {segment !== undefined && !unnamed ? (
+            <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign={segment.id}>
+              <SegmentSign segment={segment} />
+            </span>
+          ) : null}
           {shut ? (
             <button
               aria-controls={body}
@@ -64,19 +102,19 @@ export function AskSection({
               onClick={() => setOpen(!open)}
               type="button"
             >
-              {label}
+              {name}
             </button>
           ) : (
-            label
+            name
           )}
         </h2>
       </div>
       {open ? (
-        <div className="fy-ask-part__text" data-brief={cut ? (fits ? 'fits' : 'cut') : undefined} id={body} ref={words}>
-          <WorkProse docKey={docKey} text={text} {...(postProcessing === undefined ? {} : { postProcessing })} />
+        <div className="fy-ask-part__text" data-brief={cut ? (fits ? 'fits' : 'cut') : undefined} id={body} ref={box}>
+          <WorkProse docKey={docKey} text={words} {...(postProcessing === undefined ? {} : { postProcessing })} />
         </div>
       ) : null}
-      {open && brief && isLong(text) && !(cut && fits) ? (
+      {open && brief && isLong(words) && !(cut && fits) ? (
         <button
           aria-controls={body}
           aria-expanded={whole}
