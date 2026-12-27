@@ -181,7 +181,13 @@ describe('the five wakers leave a closed topic shut', () => {
         item.id as AskId,
         {
           etag: read.etag,
-          agenda: { ...read.agenda, rounds: [...read.agenda.rounds, { action: { type: 'got-it' }, after: 'More.' }] },
+          agenda: {
+            ...read.agenda,
+            rounds: [
+              ...read.agenda.rounds.map(({ action, after }) => ({ action, after })),
+              { action: { type: 'got-it' }, after: 'More.' },
+            ],
+          },
         } as never,
         meta('ferret-a'),
       ),
