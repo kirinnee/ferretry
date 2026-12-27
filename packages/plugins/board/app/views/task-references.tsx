@@ -11,10 +11,12 @@ import {
   FERRETS_FILE_OPEN_HOOK,
   FERRETS_PLUGIN,
   type FleetClient,
+  type FleetPorts,
   fleetOf,
   fleetReferenceFields,
   isFerretsFileOpen,
 } from '@ferretry/core-ferrets/contract';
+import { heldRead } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import { useTaskReferenceProof } from '../hooks/use-board.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -23,6 +25,12 @@ import { boardTaskPath } from '../lib/paths.ts';
 import { boardClientOf } from './runtime.ts';
 
 const NO_SUBSCRIBE = (): (() => void) => () => undefined;
+
+/** The list's held read and this app's clock, handed to Ferrets' fleet reader (a contract imports neither). */
+const fleetPortsOf = (client: object): FleetPorts => ({
+  read: route => heldRead(client as Parameters<typeof heldRead>[0], route, { quiet: true }),
+  now: () => Date.now(),
+});
 
 /**
  * WHAT A TASK'S WORDS MAY LINK TO. Syntax is not proof: `&F12` in a task's text links only when that task is one this
@@ -58,7 +66,7 @@ export function TaskReferences({
   // folder of this task's own ferret, and a press shows Files beside that ferret's chat.
   const client = boardClientOf(store);
   const fleetStore = useMemo(
-    () => (client === undefined ? undefined : fleetOf(client as unknown as FleetClient)),
+    () => (client === undefined ? undefined : fleetOf(client as unknown as FleetClient, fleetPortsOf(client))),
     [client],
   );
   const noFleet = useMemo(() => new Map(), []);

@@ -1,11 +1,13 @@
 import {
   type FleetClient,
+  type FleetPorts,
   FERRETS_FILE_OPEN_HOOK,
   FERRETS_PLUGIN,
   fleetOf,
   fleetReferenceFields,
   isFerretsFileOpen,
 } from '@ferretry/core-ferrets/contract';
+import { heldRead } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import {
   ReferenceSurfaceProvider,
@@ -18,6 +20,12 @@ import {
 } from '../shell.ts';
 
 const NO_SUBSCRIBE = (): (() => void) => () => undefined;
+
+/** The list's held read and this app's clock, handed to Ferrets' fleet reader (a contract imports neither). */
+const fleetPortsOf = (client: object): FleetPorts => ({
+  read: route => heldRead(client as Parameters<typeof heldRead>[0], route, { quiet: true }),
+  now: () => Date.now(),
+});
 
 /**
  * WHAT A TOPIC'S WORDS MAY LINK TO (D7: every reference can be pressed everywhere). A topic's tabs drew their words with no reader at all,
@@ -43,7 +51,10 @@ export function TopicReferences({
   const { navigate } = useRouter();
   const outer = useReferenceSurface();
   const proofs = useReferenceProofs(daemon, lead, navigate);
-  const fleetStore = useMemo(() => (client === undefined ? undefined : fleetOf(client as FleetClient)), [client]);
+  const fleetStore = useMemo(
+    () => (client === undefined ? undefined : fleetOf(client as FleetClient, fleetPortsOf(client))),
+    [client],
+  );
   const noFleet = useMemo(() => new Map(), []);
   const fleet = useSyncExternalStore(
     fleetStore?.subscribe ?? NO_SUBSCRIBE,
