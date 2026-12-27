@@ -3,7 +3,8 @@
  * A malformed or extra shape on the value path shows nothing to type into: it never falls through to a raw field.
  */
 import { describe, expect, it } from 'bun:test';
-import { isRequestOnScreen, openRequest, requestOpens } from '@ferretry/app';
+import { isRequestOnScreen, openRequest, requestOpens, useRequestOnScreenTitle } from '@ferretry/app';
+import { titleWords } from '../../../app/lib/input-card.ts';
 import { WithViewPlace } from '@ferretry/app/testing';
 import { InputCardHost, isAskRequest } from '../../../app/features/input/input-card-host.tsx';
 import { settle } from '../../support/app/dom-form.ts';
@@ -79,6 +80,21 @@ describe('the input card host: one card, never two', () => {
     expect(mounted.container.querySelector('[data-input-request]')).toBeNull();
     expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
     await mounted.unmount();
+  });
+
+  it('gives the ask’s page the words the card calls itself, once it has read the request', async () => {
+    const Probe = () => <span data-probe-title="">{useRequestOnScreenTitle('host-m', 'A7') ?? 'none'}</span>;
+    const probe = await mount(<Probe />);
+    expect(probe.container.querySelector('[data-probe-title]')?.textContent).toBe('none');
+    const { mounted } = await placed([terminalRequest()]);
+    await settle();
+    expect(probe.container.querySelector('[data-probe-title]')?.textContent).toBe(
+      titleWords(terminalRequest(), 'Hadi'),
+    );
+    await mounted.unmount();
+    await settle();
+    expect(probe.container.querySelector('[data-probe-title]')?.textContent).toBe('none');
+    await probe.unmount();
   });
 
   it('holds nothing when the request is gone, cannot be read here, or the read failed', async () => {
