@@ -212,7 +212,7 @@ const PAGED = {
     type: 'choice',
     need: 'Pick the place for the table.',
     basis: 'Forty neighbours said they will come, and the plan has room for one long table.',
-    around: 'Last year the table stood in the sun, and nobody sat there before five.',
+    around: '- Last year the table stood in the sun.\n- Nobody sat there before five.',
     leftOut: [],
     tabs: [],
   },

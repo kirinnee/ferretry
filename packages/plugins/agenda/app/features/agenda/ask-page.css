@@ -698,15 +698,18 @@
 .fy-ask-part__box .fy-ask-part__text {
   line-height: 25px;
 }
-/* The float is 25 px tall and the words' own line is a little shorter than that (the prose sets its own line height): the bottom margin takes the difference back, so the
-   second line is never held beside the name by a fraction of a pixel. */
+/* The floated name is one EM tall, its words stand out of it (overflow visible): one em is always less than a line of the words, at every text size, so the second line
+   goes under the name and is never held beside it by a fraction of a pixel. */
 .fy-ask-part__box .fy-ask-part__head {
   float: inline-start;
+  height: 1em;
   min-height: 0;
-  margin: 0 9px -6px 0;
+  margin: 0 9px 0 0;
+  overflow: visible;
 }
 .fy-ask-part__box > .fy-ask-part__head {
   float: none;
+  height: auto;
   margin: 0;
 }
 .fy-ask-part__box .fy-ask-part__label {
@@ -726,10 +729,11 @@
 .fy-ask-part__prose > [data-fy-work-prose] {
   display: block;
 }
-/* Words that begin with a list, a table or a heading start UNDER the name. */
-.fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
-  display: block;
-  clear: inline-start;
+/* Words that begin with a list, a table or a heading start UNDER the name: there the name does not float at all. */
+.fy-ask-part__text:has(.fy-ask-part__prose :is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child)
+.fy-ask-part__head {
+  float: none;
+  height: auto;
 }
 .fy-ask-part__sign {
   display: inline-flex;
@@ -752,6 +756,7 @@
   }
   .fy-ask-part__box .fy-ask-part__head {
     float: none;
+    height: auto;
     margin: 0;
   }
   .fy-ask-part__box .fy-ask-part__label {
