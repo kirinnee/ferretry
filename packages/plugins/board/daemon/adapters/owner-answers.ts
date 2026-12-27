@@ -15,6 +15,8 @@ type AskState = AskRow['state'];
 
 /** The newest items of a ferret, and of a task, that are looked at. */
 const MAX_ITEMS = 200;
+/** How many such pages of a ferret's own items are looked through for his presses: he may answer the oldest of them today. */
+const MAX_PAGES = 5;
 /** How many of them are read at one moment: Asks answers "busy" to a ferret's two hundred at once, every time. */
 const AT_ONCE = 4;
 /** How long a read that failed waits before it is tried once more. */
@@ -58,11 +60,17 @@ export class OwnerAnswers {
 
   /** The agendas this ferret raised, in any of these states. Only these hold rounds of his answers. */
   private async raisedBy(ferret: string, state: AskState[]): Promise<readonly AskRow[]> {
-    const page = await this.twice(
-      async () =>
-        await this.asks.find({ in: `ferret:${ferret}`, type: ['agenda'], state, sort: '-at', limit: MAX_ITEMS }),
-    );
-    return page.rows.filter(row => row.raiser === ferret);
+    const query = { in: `ferret:${ferret}` as const, type: ['agenda' as const], state, limit: MAX_ITEMS };
+    const rows: AskRow[] = [];
+    let next: { cursor?: string } = {};
+    for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+      const from = next;
+      const page = await this.twice(async () => await this.asks.find({ ...query, sort: '-at', ...from }));
+      rows.push(...page.rows.filter(row => row.raiser === ferret));
+      if (page.next == null) break;
+      next = { cursor: page.next };
+    }
+    return rows;
   }
 
   /** What `read` finds on each of the items, a few at a time, however many there are. */
