@@ -1,6 +1,6 @@
 import { useRouter } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { type ProjectInfo, ProjectInfoSchema, type ProjectsInsights } from '../../contract/index.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, projectFerrets } from '../lib/ferrets.ts';
@@ -12,6 +12,7 @@ import { type FerretsPhase, FerretsTab } from '../features/project-page/ferrets-
 import { FilesTab } from '../features/project-page/files-tab.tsx';
 import { MoreTab } from '../features/project-page/more-tab.tsx';
 import { EmptyProjectQuestion } from '../features/repository-pick/empty-project-question.tsx';
+import { useUnfinishedCopies } from '../features/repository-pick/use-unfinished-copies.ts';
 import { NeedsStrip } from '../features/project-page/needs-strip.tsx';
 import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
 import { PluginTab } from '../features/project-page/plugin-tab.tsx';
@@ -70,6 +71,13 @@ function ProjectDetailView({
       .refresh()
       .catch(() => {});
   };
+  // The daemon's copy jobs for this project, asked once on every load; the question's block lives on while any is not yet here.
+  const unfinished = useUnfinishedCopies(client, project.id);
+  const [copying, setCopying] = useState(false);
+  // Once the copies the daemon held on load are all here, the block has done its work.
+  const [resumedDone, setResumedDone] = useState(false);
+  const wasWorking = useRef(false);
+  const noRepository = (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0;
   const panel = (provided: ProjectsInsights | undefined) =>
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
   return (
@@ -106,8 +114,21 @@ function ProjectDetailView({
       />
       <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
       {/* A project with no repository opens on the question; More holds the same list for every other project. */}
-      {offered.selected !== 'more' && (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0 ? (
-        <EmptyProjectQuestion key={project.id} client={client} project={project} onChanged={onAccountsSaved} />
+      {offered.selected !== 'more' && (noRepository || copying || (unfinished !== null && !resumedDone)) ? (
+        <EmptyProjectQuestion
+          key={project.id}
+          client={client}
+          daemon={daemon}
+          project={project}
+          onChanged={onAccountsSaved}
+          onWorking={working => {
+            setCopying(working);
+            if (working) wasWorking.current = true;
+            else if (wasWorking.current && unfinished !== null) setResumedDone(true);
+          }}
+          onPasteLink={() => onNavigate(tabHref(projectPath(daemon, project.id), 'more'))}
+          resume={unfinished}
+        />
       ) : null}
       <ProjectTabPanel selected={offered.selected}>
         {offered.selected === 'board' && panel(offered.board)}

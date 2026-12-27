@@ -36,6 +36,9 @@ const PlacementSchema = z.looseObject({
 });
 export type Placed = z.infer<typeof PlacementSchema>;
 
+/** Reads a placement the daemon sent (the answer of the question, or the new one inside a 409). Throws when it does not fit. */
+export const parsePlaced = (value: unknown): Placed => PlacementSchema.parse(value);
+
 /** Where the repositories go: a project's own folder, or (in the setup) the folder for new projects. */
 export interface PlacementTarget {
   readonly project?: string;
