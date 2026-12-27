@@ -321,20 +321,31 @@ export const mayBeBehind = (facts: StopFacts): boolean =>
   facts.kind === 'needs-update' && facts.sameVersion !== undefined;
 
 /**
+ * What the full page says of the press. "One press updates it" only where there is something to press (or the door does not say): while the
+ * newer program is still being published it says so, and when the computer could not look at all it promises no button.
+ */
+const pressWords = (machine: string, behind: boolean | null | undefined): string =>
+  behind === false
+    ? `This app is newer than ${machine}. The new version is being made ready.`
+    : behind === null
+      ? `This app is newer than ${machine}.`
+      : `This app is newer than ${machine}. One press updates it.`;
+
+/**
  * The page once the machine's update door has said how it was installed. A machine that can be updated by a press shows only the button; its
  * command goes under "It did not work". A Mac gets its own way in place of the line, which is for Linux. Without a door the page stays.
  */
 export function waysOfDoor(
   stop: MachineStop,
   name: string | undefined,
-  door: { readonly can: string; readonly way: string } | undefined,
+  door: { readonly can: string; readonly way: string; readonly behind?: boolean | null } | undefined,
 ): MachineStop {
   if (door === undefined || stop.trouble === undefined) return stop;
   const { command: _command, next: _next, ...rest } = stop;
   if (door.can === 'press')
     return {
       ...rest,
-      why: `This app is newer than ${the(name)}. One press updates it.`,
+      why: pressWords(the(name), door.behind),
       trouble: {
         ways: [
           {
