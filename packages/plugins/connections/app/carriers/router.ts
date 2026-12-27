@@ -176,7 +176,7 @@ export const BETTER_WAY_ANSWERS_MS = 5_000;
  * Whether a way that answered one ping in `ms` is worth the move from a relay whose last round trip was `relayMs`: not when it
  * is clearly slower. Nothing known about the relay speaks for the move.
  */
-export const worthMoving = (ms: number, relayMs: number | undefined): boolean =>
+const worthMoving = (ms: number, relayMs: number | undefined): boolean =>
   relayMs === undefined || ms <= 1.5 * relayMs + 100;
 /** Sessions still on the relay this long after the page moved are asked once more to follow. */
 export const STRAGGLERS_MS = 30_000;
