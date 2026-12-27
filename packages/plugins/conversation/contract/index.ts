@@ -22,6 +22,7 @@ export * from './wire-draft.ts';
 export * from './wire-fork.ts';
 export * from './wire-link.ts';
 export * from './wire-media.ts';
+export * from './wire-uploads.ts';
 export * from './wire-prompt.ts';
 export * from './wire-question.ts';
 export * from './wire-app-marker.ts';

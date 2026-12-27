@@ -49,6 +49,13 @@ export interface FolderSteps {
    * closed on every path that does not hand it out. Held in its own right; the caller closes it. Additive.
    */
   openFile(leaf: string): Promise<HeldFile>;
+  /**
+   * The file `leaf`, opened to READ AND WRITE from THIS folder's descriptor (`O_RDWR | O_NOFOLLOW | O_NONBLOCK`, never `O_CREAT`:
+   * a part that is not there is `ENOENT`, never made), after proving the descriptor is still the folder it was opened on. The
+   * file of a piece-wise write (`RootHandle.pieces`): `writeAt` writes at a place and syncs. Optional, so a host that does not
+   * fill it has no pieces. Held in its own right; the caller closes it.
+   */
+  openPiece?(leaf: string): Promise<HeldPiece>;
   /** Makes the folder `leaf` in THIS folder with `mode` (`mkdirat`; the umask filters it): `false` when it was already there (`EEXIST`). */
   makeFolder(leaf: string, mode: number): Promise<boolean>;
   /**
@@ -81,6 +88,20 @@ export interface HeldFile {
   sync(): Promise<void>;
   /** `fchmod` of this descriptor. */
   chmod(mode: number): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** A file opened below a held folder to write in pieces, held in its own right (see {@link FolderSteps.openPiece}). */
+interface HeldPiece {
+  readonly identity: HeldIdentity;
+  /** Writes `bytes` at `position` (`pwrite`, through this descriptor, all of them) and syncs. */
+  writeAt(position: number, bytes: Uint8Array): Promise<void>;
+  /** Up to `length` bytes starting at `position`; fewer at the end of the file. */
+  readAt(position: number, length: number): Promise<Uint8Array>;
+  /** What this descriptor is now (`fstat`). */
+  stat(): Promise<HeldIdentity>;
+  /** `fsync` of this descriptor. */
+  sync(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -128,6 +149,8 @@ const PRESENT_BUT_NOT_OPENABLE: ReadonlySet<string> = new Set([
   'ETXTBSY',
   'EISDIR',
 ]);
+/** A part opened to write in pieces: read and write, never created here, never followed, never blocking. */
+const PIECE = constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_CLOEXEC;
 const CREATE =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_CLOEXEC;
 
@@ -295,6 +318,52 @@ async function openFileBelow(
   };
 }
 
+/** The part `leaf` of `folder`, opened to write in pieces from its descriptor (see {@link FolderSteps.openPiece}). */
+async function openPieceBelow(
+  calls: DescriptorCalls,
+  folder: HeldFolder,
+  identityOf: (fd: number) => Promise<HeldIdentity>,
+  leaf: string,
+): Promise<HeldPiece> {
+  plainName('open', leaf);
+  await proveHeld('open', folder);
+  const fd = calls.openat(folder.fd, leaf, PIECE, 0);
+  let identity: HeldIdentity;
+  try {
+    identity = await identityOf(fd);
+  } catch (error) {
+    await closeOf(fd).catch(() => undefined);
+    throw error;
+  }
+  return {
+    identity,
+    writeAt: async (position, bytes) => {
+      let done = 0;
+      while (done < bytes.byteLength) {
+        const count = await new Promise<number>((resolve, reject) => {
+          write(fd, bytes, done, bytes.byteLength - done, position + done, (error, written) =>
+            error === null ? resolve(written) : reject(error),
+          );
+        });
+        done += count;
+      }
+      await settle(finished => fsync(fd, finished));
+    },
+    readAt: async (position, length) => {
+      const buffer = new Uint8Array(length);
+      const count = await new Promise<number>((resolve, reject) => {
+        readFd(fd, buffer, 0, length, position, (error, bytesRead) =>
+          error === null ? resolve(bytesRead) : reject(error),
+        );
+      });
+      return buffer.subarray(0, count);
+    },
+    stat: async () => await identityOf(fd),
+    sync: async () => await settle(finished => fsync(fd, finished)),
+    close: closeOnce(fd),
+  };
+}
+
 /**
  * The steps on `folder`, filled with `identityOf` (the host's reading of an `fstat` answer on a descriptor). `support`:
  * the working-directory bracket and what a folder REMOVE needs of it; without it `removal` is `undefined`.
@@ -403,6 +472,7 @@ export function folderSteps(
     },
     openFolder: async leaf => await openChild(calls, folder, identityOf, support, leaf),
     openFile: async leaf => await openFileBelow(calls, folder, identityOf, leaf),
+    openPiece: async leaf => await openPieceBelow(calls, folder, identityOf, leaf),
     makeFolder: async (leaf, mode) => {
       plainName('make a folder', leaf);
       await proveHeld('make a folder', folder);

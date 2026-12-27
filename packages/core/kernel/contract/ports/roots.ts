@@ -209,6 +209,40 @@ export interface RootPublishOptions {
   readonly exclusive?: boolean;
 }
 
+/**
+ * A file written in PIECES (the large-file upload door; the sessions root ONLY, every other root refuses all five calls `read_only`, as it does a rename): a private temp file is made, written at offsets as pieces
+ * arrive, and at the end checked and moved onto its name, so neither side ever holds the whole file. The temp (`part`)
+ * and the name (`to`) are paths of this one root; every step goes through the fenced, descriptor-reached folder and no
+ * link is followed. Where a path reaches an open folder (Linux, `/proc/self/fd`) the part is opened through it; where none does
+ * (macOS) it is opened by the held folder's own `openat` (`O_RDWR`, never `O_CREAT`), proven first to be the folder it was opened
+ * on, exactly as `openFile` does. **The macOS way is tested on Linux with the descriptor path off and the descriptor calls on,
+ * as the other rows are; it has not been run on a Mac (none was available).** A host with neither refuses `no_descriptor_reach`.
+ */
+export interface RootPieces {
+  /** Makes the NEW private temp (`0600`, `O_EXCL | O_NOFOLLOW`; missing folders `0700`, synced). `exists` when the name is taken. */
+  begin(part: FencedPath): Promise<{ readonly outcome: 'begun' } | { readonly outcome: 'exists' }>;
+  /**
+   * `bytes` at `offset` of the temp, synced before the answer, and the size now. `offset` may not leave a gap
+   * (`offset` greater than the size is refused `changed`); a piece written again over the same place changes nothing.
+   */
+  write(part: FencedPath, offset: number, bytes: Uint8Array): Promise<{ readonly size: number }>;
+  /** What is held after a restart: the temp's size, or `undefined` when nothing is there. */
+  held(part: FencedPath): Promise<{ readonly size: number } | undefined>;
+  /**
+   * Syncs the temp, checks that it is a plain file with one name, `expect.size` long and hashing (SHA-256, lower-case
+   * hex) to `expect.sha256`, makes the folders of `to`, moves it onto `to` without replacing anything, and syncs both
+   * folders. `exists` when a file is already at `to` (the temp stays for `abandon`). A size or hash that does not match is
+   * refused `changed` and the temp stays.
+   */
+  finish(
+    part: FencedPath,
+    to: FencedPath,
+    expect: { readonly size: number; readonly sha256: string },
+  ): Promise<{ readonly outcome: 'published' } | { readonly outcome: 'exists' }>;
+  /** Gives up: removes the temp (the same name is never reached through a link). Nothing there is not an error. */
+  abandon(part: FencedPath): Promise<void>;
+}
+
 /** What a {@link RootHandle.publish} came to: the file the name now reaches, or that someone else's was there first. */
 export type RootPublished =
   | { readonly outcome: 'published'; readonly identity: RootIdentity }
@@ -345,6 +379,8 @@ export interface RootHandle {
    * placement is reached by a no-follow descriptor descent (today's Antigravity unified-session marker).
    */
   publish(path: FencedPath, bytes: Uint8Array, options?: RootPublishOptions): Promise<RootPublished>;
+  /** Writes a file in pieces ({@link RootPieces}): same fence rules as `publish`. Optional only so a test double of a root need not implement it: every root the kernel makes does. */
+  pieces?: RootPieces;
   /**
    * {@link publish} for a file that is ALREADY on the disk in this root (a program that a child unpacked into the plugin's own
    * private folder), so its bytes never pass through the daemon's memory. Only on `downloads`; any other root refuses `read_only`.

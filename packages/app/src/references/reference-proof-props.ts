@@ -20,6 +20,7 @@
 
 import { useMemo } from 'react';
 import { useAppHook } from '../shell/app-hooks.ts';
+import { useOpenBeside } from './open-beside.ts';
 import { createReferenceAnswers, type ReferenceAnswers, type ReferenceProofSet } from './reference-demand.ts';
 import {
   isReferenceProof,
@@ -57,6 +58,8 @@ export interface ReferenceProofPropsInput {
   readonly proofs: ReferenceProofSet;
   /** In-app navigation (no reload: a running call goes on). Without it a kind with an address falls back to the provider's `open`. */
   readonly onNavigate: ((to: string) => void) | undefined;
+  /** Runs what shows a tab in the way that gets it SEEN (`open-beside.ts`); absent: runs it as it is. */
+  readonly beside?: ((ask: () => void) => void) | undefined;
 }
 
 /** Whether an answer is a thing a reader may link: there, or there and archived. A closed one is never a link. */
@@ -65,7 +68,7 @@ const linkable = (state: 'open' | 'archived' | 'closed' | undefined): boolean =>
 
 /** The props the proofs in `input` make possible. A kind with no proof adds nothing, so its tokens stay text. */
 export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceProofProps {
-  const { daemonId, ferret, proofs, onNavigate } = input;
+  const { daemonId, ferret, proofs, onNavigate, beside = ask => ask() } = input;
   const scope = { ferret };
   const provedBy = (kind: ReferenceProofKind, key: string) => {
     const proof: ReferenceProof | undefined = proofs[kind];
@@ -80,7 +83,7 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
     if (proved === undefined || proved.proof.here?.(proved.key, scope, opener) === true) return;
     const to = proved.proof.href?.(proved.key, scope);
     if (to !== undefined && onNavigate !== undefined) onNavigate(to);
-    else proved.proof.open?.(proved.key, scope, opener);
+    else beside(() => proved.proof.open?.(proved.key, scope, opener));
   };
   const props: { -readonly [Key in keyof ReferenceProofProps]: ReferenceProofProps[Key] } = {};
 
@@ -127,20 +130,24 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
     props.skillReferenceResolver = name => provedBy('skill', name) !== undefined;
     props.onSkillOpen = (name, opener) => open('skill', name, opener);
   }
-  if (proofs.terminal !== undefined || proofs.browser !== undefined) {
+  if (proofs.terminal !== undefined || proofs.browser !== undefined || proofs.attachment !== undefined) {
     props.surfaceReferenceResolver = lookup => {
-      // Nothing lists a session's stored files, so an attachment is never proved and never proved closed.
-      if (lookup.surface !== 'terminal' && lookup.surface !== 'browser') return undefined;
       const proof = proofs[lookup.surface];
       const answer = proof?.prove(lookup.key, scope);
       if (answer === undefined || ferret === undefined) return undefined;
       return answer.state === 'closed'
         ? { state: 'closed' }
-        : { state: 'open', daemonId, sessionId: ferret, surface: lookup.surface, key: answer.key };
+        : {
+            state: 'open',
+            daemonId,
+            sessionId: ferret,
+            surface: lookup.surface,
+            key: answer.key,
+            // A stored file is shown by its own name; a terminal or page keeps the token it was written with.
+            ...(lookup.surface === 'attachment' && answer.title !== undefined ? { label: answer.title } : {}),
+          };
     };
-    props.onSurfaceOpen = (target, opener) => {
-      if (target.surface === 'terminal' || target.surface === 'browser') open(target.surface, target.key, opener);
-    };
+    props.onSurfaceOpen = (target, opener) => open(target.surface, target.key, opener);
   }
   return props;
 }
@@ -163,6 +170,7 @@ export function useReferenceProofs(
   ferret: string | undefined,
   onNavigate: ((to: string) => void) | undefined,
 ): ReferenceProofs {
+  const beside = useOpenBeside(daemon, ferret);
   const task = providedProof(useAppHook(daemon, referenceProofHookName('task')));
   const attention = providedProof(useAppHook(daemon, referenceProofHookName('attention')));
   const topic = providedProof(useAppHook(daemon, referenceProofHookName('topic')));
@@ -170,6 +178,7 @@ export function useReferenceProofs(
   const project = providedProof(useAppHook(daemon, referenceProofHookName('project')));
   const terminal = providedProof(useAppHook(daemon, referenceProofHookName('terminal')));
   const browser = providedProof(useAppHook(daemon, referenceProofHookName('browser')));
+  const attachment = providedProof(useAppHook(daemon, referenceProofHookName('attachment')));
   return useMemo(() => {
     const proofs: ReferenceProofSet = {
       ...(task === undefined ? {} : { task }),
@@ -179,10 +188,11 @@ export function useReferenceProofs(
       ...(project === undefined ? {} : { project }),
       ...(terminal === undefined ? {} : { terminal }),
       ...(browser === undefined ? {} : { browser }),
+      ...(attachment === undefined ? {} : { attachment }),
     };
     return {
-      props: referenceProofProps({ daemonId: daemon ?? '', ferret, proofs, onNavigate }),
+      props: referenceProofProps({ daemonId: daemon ?? '', ferret, proofs, onNavigate, beside }),
       answers: createReferenceAnswers(proofs, ferret),
     };
-  }, [daemon, ferret, onNavigate, task, attention, topic, skill, project, terminal, browser]);
+  }, [daemon, ferret, onNavigate, beside, task, attention, topic, skill, project, terminal, browser, attachment]);
 }
