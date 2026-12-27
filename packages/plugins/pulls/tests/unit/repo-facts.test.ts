@@ -102,6 +102,45 @@ describe('repoFacts', () => {
         .word,
     ).toBe('No CI');
   });
+  test('a CUT run list never says green for an older commit; a whole one may (run number 31 was the red one)', () => {
+    const b = { ...commit, sha: 'b'.repeat(40), line: 'Older', at: '2026-12-26T19:00:00.000Z' };
+    const runs = (edgeAt: string) => [
+      ...Array.from({ length: 29 }, (_, n) => ({
+        id: n + 10,
+        name: `w${n}`,
+        title: 't',
+        branch: 'main',
+        headSha: b.sha,
+        event: 'push',
+        ci: 'passing' as const,
+        startedAt: '2026-12-26T19:40:00.000Z',
+        updatedAt: '2026-12-26T19:45:00.000Z',
+      })),
+      {
+        id: 1,
+        name: 'other',
+        title: 't',
+        branch: 'x',
+        headSha: 'c'.repeat(40),
+        event: 'push',
+        ci: 'passing' as const,
+        startedAt: edgeAt,
+        updatedAt: edgeAt,
+      },
+    ];
+    const main = { branch: 'main', commits: [commit, b], ci: 'none' as const, lookedAt: AT };
+    // The list is full and its edge (19:30) is AFTER the older commit's own time (19:00): its red workflow may be #31.
+    const cut = repoFacts(repo({ main, runs: runs('2026-12-26T19:30:00.000Z'), runsAt: AT, runsFull: true }));
+    expect(cut.ci).toEqual({ code: 'not-read', word: CI_NOT_READ });
+    // The same list with the edge BEFORE the commit (18:00): everything of it is held, so the green is true.
+    const whole = repoFacts(repo({ main, runs: runs('2026-12-26T18:00:00.000Z'), runsAt: AT, runsFull: true }));
+    expect(whole.ci.word).toBe('CI passes, 1 commit ago');
+    // Not full (fewer than 30 came from GitHub): whole, whatever the times.
+    expect(repoFacts(repo({ main, runs: runs('2026-12-26T19:30:00.000Z'), runsAt: AT })).ci.code).toBe('passing');
+    // A red one may still be said of a cut commit.
+    const red = runs('2026-12-26T19:30:00.000Z').map((run, n) => (n === 3 ? { ...run, ci: 'failing' as const } : run));
+    expect(repoFacts(repo({ main, runs: red, runsAt: AT, runsFull: true })).ci.code).toBe('failing');
+  });
   test('should count a finished run in whole minutes, at least one', () => {
     expect(runMinutes({ startedAt: AT, updatedAt: '2026-12-26T20:14:10.000Z' })).toBe(4);
     expect(runMinutes({ startedAt: AT, updatedAt: AT })).toBe(1);

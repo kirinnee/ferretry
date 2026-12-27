@@ -106,6 +106,8 @@ export interface MainLook {
   readonly slowDue?: boolean;
 }
 
+/** While a commit's CI runs, its check pages are read at most this often. */
+const CHECKS_EVERY_MS = 60_000;
 const TERMINAL = new Set<string>(['passing', 'failing', 'cancelled', 'none']);
 const runsOfCommit = (runs: readonly WatchedRun[] | undefined, sha: string): string =>
   (runs ?? [])
@@ -121,6 +123,7 @@ export async function readMain(
   at: string,
   look: MainLook = {},
 ): Promise<Result<WatchedMain, ReadFailure>> {
+  const branchName = cut(branch, 255);
   const list = await github.get({
     project: scope.project,
     account: scope.account,
@@ -128,7 +131,7 @@ export async function readMain(
   });
   // GitHub answers 409 for a repository with no commit: looked, and there is none.
   if (!list.ok && list.error.status === 409)
-    return ok(WatchedMainSchema.parse({ branch: branch.slice(0, 255), commits: [], ci: 'none', lookedAt: at }));
+    return ok(WatchedMainSchema.parse({ branch: branchName, commits: [], ci: 'none', lookedAt: at }));
   if (!list.ok) return err(list.error);
   const commits: WatchedCommit[] = [];
   for (const raw of parseEach(Array.isArray(list.value.body) ? list.value.body : [], RawCommitSchema)) {
@@ -144,7 +147,7 @@ export async function readMain(
   }
   const newest = commits[0];
   if (newest === undefined)
-    return ok(WatchedMainSchema.parse({ branch: branch.slice(0, 255), commits: [], ci: 'none', lookedAt: at }));
+    return ok(WatchedMainSchema.parse({ branch: branchName, commits: [], ci: 'none', lookedAt: at }));
   const { held } = look;
   const sameNewest = held?.commits[0]?.sha === newest.sha;
   // Nothing moved: the same newest commit, a finished word, its workflow runs as they were, and no five-minute check due.
@@ -158,7 +161,17 @@ export async function readMain(
     look.runsNow !== undefined &&
     runsOfCommit(look.runsNow, newest.sha) === runsOfCommit(look.heldRuns, newest.sha)
   )
-    return ok(WatchedMainSchema.parse({ ...held, branch: branch.slice(0, 255), commits, lookedAt: at }));
+    return ok(WatchedMainSchema.parse({ ...held, branch: branchName, commits, lookedAt: at }));
+  // While it runs, its two check pages are read at most once a minute (the run list above already says when a workflow moved).
+  if (
+    sameNewest &&
+    held?.ci !== undefined &&
+    held.problem === undefined &&
+    !TERMINAL.has(held.ci) &&
+    held.checksAt !== undefined &&
+    Date.parse(at) - Date.parse(held.checksAt) < CHECKS_EVERY_MS
+  )
+    return ok(WatchedMainSchema.parse({ ...held, branch: branchName, commits, lookedAt: at }));
   const [checks, runs] = await Promise.all([
     bodyOf(github, scope, `${base(scope)}/commits/${newest.sha}/check-runs?per_page=100`),
     bodyOf(github, scope, `${base(scope)}/actions/runs?head_sha=${newest.sha}&per_page=50`),
@@ -170,12 +183,12 @@ export async function readMain(
   ];
   return ok(
     WatchedMainSchema.parse({
-      branch: branch.slice(0, 255),
+      branch: branchName,
       commits,
       // A check page that did not answer: the same newest commit keeps its word and its last GOOD look beside the problem;
       // another commit has no word, and its "since" is still the last good look.
       ...(missed === undefined
-        ? { ci: foldCi(signals), lookedAt: at }
+        ? { ci: foldCi(signals), lookedAt: at, checksAt: at }
         : {
             ...(sameNewest && held?.ci !== undefined ? { ci: held.ci } : {}),
             lookedAt: held?.lookedAt ?? at,
@@ -257,7 +270,11 @@ export async function readParts(
     else if (release !== undefined) release = { ...release, problem: slow.release.error.code.slice(0, 60) };
   }
   let main: WatchedMain | undefined = held.main;
-  if (branch !== undefined) {
+  // After a failed look the main part waits for the five-minute check; the PRs go on and the old commits stay.
+  const waiting = held.main?.problem !== undefined && !slowDue;
+  if (waiting) {
+    // keep what it held, still saying why
+  } else if (branch !== undefined) {
     const read = await readMain(github, scope, branch, at, {
       held: held.main,
       runsNow: runs.now,

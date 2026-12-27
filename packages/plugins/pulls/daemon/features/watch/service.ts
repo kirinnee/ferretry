@@ -69,7 +69,7 @@ interface Hold {
 /** A repository without the times of its looks: a look that found nothing new is not a move (and writes nothing, tells nobody). */
 const steady = ({ checkedAt: _at, runsAt: _runs, main, release, ...rest }: WatchedRepo) => ({
   ...rest,
-  ...(main === undefined ? {} : { main: { ...main, lookedAt: undefined } }),
+  ...(main === undefined ? {} : { main: { ...main, lookedAt: undefined, checksAt: undefined } }),
   ...(release === undefined ? {} : { release: { ...release, lookedAt: undefined } }),
 });
 const samePulls = (a: readonly WatchedRepo[], b: readonly WatchedRepo[]): boolean =>
@@ -392,6 +392,8 @@ export class WatchService {
             held: {
               runs: earlier?.runs,
               runsAt: earlier?.runsAt,
+              runsFull: earlier?.runsFull,
+              runsProblem: earlier?.runsProblem,
               activeRuns: earlier?.activeRuns,
               main: earlier?.main,
               release: earlier?.release,
@@ -420,6 +422,7 @@ export class WatchService {
         ...(seen.value.runs === undefined ? {} : { runs: [...seen.value.runs] }),
         ...(seen.value.runsAt === undefined ? {} : { runsAt: seen.value.runsAt }),
         ...(seen.value.runsProblem === undefined ? {} : { runsProblem: seen.value.runsProblem }),
+        ...(seen.value.runsFull === true ? { runsFull: true } : {}),
         ...(seen.value.main === undefined ? {} : { main: seen.value.main }),
         ...(seen.value.release === undefined ? {} : { release: seen.value.release }),
         checkedAt: now,

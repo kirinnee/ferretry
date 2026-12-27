@@ -61,6 +61,7 @@ export interface Observation {
   readonly runs?: readonly WatchedRun[];
   readonly runsAt?: string;
   readonly runsProblem?: string;
+  readonly runsFull?: boolean;
   readonly main?: WatchedMain;
   readonly release?: WatchedRelease;
 }
@@ -70,6 +71,8 @@ export interface LookContext {
   readonly held: {
     readonly runs?: readonly WatchedRun[] | undefined;
     readonly runsAt?: string | undefined;
+    readonly runsFull?: boolean | undefined;
+    readonly runsProblem?: string | undefined;
     readonly activeRuns?: number | undefined;
     readonly main?: WatchedMain | undefined;
     readonly release?: WatchedRelease | undefined;
@@ -232,16 +235,20 @@ async function resolveBranches(
   return ok({ pulls, ended });
 }
 
+type RunsLook = Result<
+  { readonly active: number; readonly runs: readonly WatchedRun[]; readonly full: boolean },
+  ReadFailure
+>;
+
 /** The newest runs of ANY branch, from ONE conditional read of the repository's latest runs: the count that keeps it hot and the rows the CI tab draws. */
-async function runsRead(
-  github: Reader,
-  target: WatchTarget,
-): Promise<Result<{ readonly active: number; readonly runs: readonly WatchedRun[] }, ReadFailure>> {
+async function runsRead(github: Reader, target: WatchTarget): Promise<RunsLook> {
   const read = await objectOf(github, target, `${base(target)}/actions/runs?per_page=${MAX_RUNS}`);
   if (!read.ok) return err(read.error);
   // The count reads only status and conclusion, so a run the rows below cannot draw still keeps the repository hot.
   const active = (WorkflowRunsSchema.safeParse(read.value).data?.workflow_runs ?? []).filter(isActiveSignal).length;
-  return ok({ active, runs: runsOf(rawRunsOf(read.value)) });
+  // Count what GitHub SENT, not what is kept: a full page means the oldest commit in it may have lost workflows over the edge.
+  const sent = (read.value as { workflow_runs?: unknown } | null)?.workflow_runs;
+  return ok({ active, runs: runsOf(rawRunsOf(read.value)), full: Array.isArray(sent) && sent.length >= MAX_RUNS });
 }
 
 /**
@@ -290,7 +297,14 @@ export async function observeRepo(
   pulls.push(...named.value.pulls);
   // CI where no PR is open: one conditional read of the latest runs, for every repository.
   // A failed read of it keeps the runs held before and says why: the PRs are never stopped by it.
-  const runsLook = await runsRead(github, target);
+  // After a failed read the runs wait for the five-minute check (the PRs go on); the old runs stay and say why.
+  const waiting = context?.held.runsProblem !== undefined && !context.slowDue;
+  const runsLook: RunsLook = waiting
+    ? err({
+        code: context?.held.runsProblem as ReadFailure['code'],
+        message: 'the runs wait for the next five-minute check',
+      })
+    : await runsRead(github, target);
 
   // An own PR that is no longer in the list: closed, merged, or only past the first page. Ask GitHub which.
   const open = new Set([...raws.map(raw => raw.number), ...named.value.pulls.map(pull => pull.number)]);
@@ -337,10 +351,15 @@ export async function observeRepo(
           held: context.held.runs,
         });
   const runsPart = runsLook.ok
-    ? { runs: runsLook.value.runs, ...(context === undefined ? {} : { runsAt: context.nowIso }) }
+    ? {
+        runs: runsLook.value.runs,
+        ...(context === undefined ? {} : { runsAt: context.nowIso }),
+        ...(runsLook.value.full ? { runsFull: true } : {}),
+      }
     : {
         ...(context?.held.runs === undefined ? {} : { runs: context.held.runs }),
         ...(context?.held.runsAt === undefined ? {} : { runsAt: context.held.runsAt }),
+        ...(context?.held.runsFull === true ? { runsFull: true } : {}),
         runsProblem: runsLook.error.code.slice(0, 60),
       };
   return ok({
