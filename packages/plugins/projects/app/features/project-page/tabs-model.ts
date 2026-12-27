@@ -51,7 +51,7 @@ const isTab = (value: string | null): value is ProjectTab =>
   value === SETTINGS_TAB || PROJECT_TABS.some(tab => tab === value);
 
 /** Older addresses: `?tab=runs` is CI, `?tab=more` is Settings, `?tab=prs&section=releases|issues` are their own tabs. */
-const legacyTab = (named: string | null, section: string | null): ProjectTab | undefined => {
+const tabOfOlderAddress = (named: string | null, section: string | null): ProjectTab | undefined => {
   if (named === 'runs') return 'ci';
   if (named === 'more') return SETTINGS_TAB;
   if (named === 'prs' && (section === 'releases' || section === 'issues')) return section;
@@ -66,7 +66,7 @@ const legacyTab = (named: string | null, section: string | null): ProjectTab | u
 export const selectedTab = (search: string, visible: readonly ProjectTab[]): ProjectTab => {
   const params = new URLSearchParams(search);
   const named = params.get('tab');
-  const wanted = legacyTab(named, params.get('section')) ?? (isTab(named) ? named : undefined);
+  const wanted = tabOfOlderAddress(named, params.get('section')) ?? (isTab(named) ? named : undefined);
   if (wanted !== undefined && (wanted === SETTINGS_TAB || visible.includes(wanted))) return wanted;
   if (named === null && seedQuery(search) !== '') return 'files';
   return visible[0] ?? SETTINGS_TAB;
