@@ -114,3 +114,78 @@
   color: var(--warn);
   font-weight: var(--weight-medium);
 }
+
+/* "..." on a card: its own press at the top right (never a button inside a button); the card keeps room for it. */
+.fy-topic-card__item {
+  position: relative;
+}
+.fy-topic-card__item .fy-topic-card {
+  padding-right: 3.5rem;
+}
+.fy-topic-card__more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-lg);
+  line-height: 1;
+  cursor: pointer;
+}
+.fy-topic-card__menu {
+  position: absolute;
+  top: 2.75rem;
+  right: var(--gap-sm);
+  z-index: 2;
+  min-width: 10rem;
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--gap-xs);
+}
+.fy-topic-card__menu-item {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 var(--gap-sm);
+  background: none;
+  border: 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-topic-card__menu-item:hover {
+  background: var(--accent-soft);
+}
+.fy-topic-closed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-topic-closed__item {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-topic-closed__head {
+  min-height: 2.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+/* A closed topic's row takes the room, and "Open again" stands at the end of it. */
+.fy-topic-closed__item > .fy-topics {
+  flex: 1;
+  min-width: 0;
+}
+.fy-topic-closed__item > .kt-btn {
+  flex: none;
+}

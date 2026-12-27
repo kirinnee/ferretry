@@ -47,6 +47,10 @@ const machine = (open: readonly unknown[], archived: readonly unknown[] = []) =>
       const earlier = init?.query?.state === 'archived';
       world.asked.push(earlier ? `${route} archived` : route);
       if (route === 'GET /v1/topics/:id') return topicRead({ id: init?.params?.id as never });
+      if (route === 'POST /v1/topics/:id/close') {
+        world.asked.push(`${route} ${init?.params?.id}`);
+        return { closed: true };
+      }
       if (route === 'GET /v1/topic-overview') {
         if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
         if (world.cards !== undefined) return world.cards;
@@ -374,5 +378,42 @@ describe('the cards of one ferret', () => {
     expect(root.querySelector('[data-topic-row]')).toBeNull();
     expect(cards[0]?.textContent).toContain('2 wait for you');
     expect(cards[0]?.textContent).not.toContain('zoe');
+  });
+
+  it('closes a topic from the "..." of its card and says what was done', async () => {
+    const { client, world } = machine([]);
+    world.cards = {
+      cards: [
+        {
+          id: 'A5',
+          title: 'Topic 5',
+          line: null,
+          waiting: 1,
+          decisions: 0,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: null,
+        },
+        {
+          id: 'A6',
+          title: 'Topic 6',
+          line: null,
+          waiting: 0,
+          decisions: 0,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: null,
+        },
+      ],
+      more: false,
+      total: 2,
+      asOf: '2026-01-02T12:00:00.000Z',
+    };
+    const root = await draw(client);
+    await click(root, '[data-topic-more="A5"]');
+    await click(root, '[data-topic-close="A5"]');
+    await spin();
+    expect(world.asked).toContain('POST /v1/topics/:id/close A5');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain(
+      '#T5 is closed. 1 question stays open in the Inbox.',
+    );
   });
 });
