@@ -1384,7 +1384,14 @@ export function Composer({
   const placeTools = (include: (panel: { readonly plugin: string; readonly id: string }) => boolean) => (
     <ComposerDraftProvider binding={draftBinding}>
       <ComposerAttachContext.Provider value={attachButton}>
-        <PanelSlot daemon={daemon.daemonId} include={include} slot="composer.tools" subject={ferretId} {...slotProps} />
+        <PanelSlot
+          daemon={daemon.daemonId}
+          include={include}
+          quietWhenOff
+          slot="composer.tools"
+          subject={ferretId}
+          {...slotProps}
+        />
       </ComposerAttachContext.Provider>
     </ComposerDraftProvider>
   );
