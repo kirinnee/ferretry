@@ -10,6 +10,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { ScriptedHost } from '../../support/browser-network.ts';
+import { KEEPALIVE_DEADLINE_MS, LIVENESS_CHECK_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
 import { ABSENT_BELIEVED_MS } from '../../../app/carriers/router.ts';
 import { reconnectDelayMs } from '../../../app/lib/connection-health.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
@@ -131,6 +132,20 @@ describe('R677 WebRTC through the dialer', () => {
     expect(choice?.ok === true ? choice.fallbackReason : undefined).toContain(
       'no carrier can introduce WebRTC to this machine',
     );
+    w.r.fx.layer.close();
+  });
+
+  test('a new guess about the line asks a held session for life with its own time, never with the short check', async () => {
+    const w = await webrtcWalk({ hosts: { [PEER_HOST]: { kind: 'carries', carrier: 'webrtc' } } });
+    await w.transport.request({ method: 'GET', path: '/v1/projects' });
+    const armed = (tell: () => void): readonly number[] => {
+      const before = w.r.timers.pending.length;
+      tell();
+      return w.r.timers.pending.slice(before).map(timer => timer.ms);
+    };
+
+    expect(armed(() => w.r.router.askForLife())).toEqual([KEEPALIVE_DEADLINE_MS]);
+    expect(armed(() => w.r.router.checkLiveness())).toEqual([LIVENESS_CHECK_DEADLINE_MS]);
     w.r.fx.layer.close();
   });
 

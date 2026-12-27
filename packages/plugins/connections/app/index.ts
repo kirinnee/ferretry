@@ -217,6 +217,7 @@ export function buildConnect(
     },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
+    askForLife: () => router.askForLife(),
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {
@@ -523,15 +524,12 @@ export function buildConnectionsApp(
  */
 export function carrierWriteBackView(
   writeBack: () => CarrierWriteBack | undefined,
-  /** What this half asks the machine through: its clients, and the tunnel switch that tells "reconnecting" from "gone". */
-  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch' | 'stats'> | undefined = () => undefined,
+  /** The tunnel switch that tells "reconnecting" from "gone", and the live figures the answers feed. */
+  asks: () => Pick<Connect, 'tunnelSwitch' | 'stats'> | undefined = () => undefined,
 ): (props: BackgroundViewProps) => null {
   return function CarrierWriteBackWatcher({ daemon, client }) {
     useEffect(() => {
       const held = asks();
-      // The router asks this machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is
-      // paired, also while this view is unmounted (`IntroducerRegistry.attach`).
-      held?.introducers.attach(daemon, client);
       const writer = writeBack();
       const stop = watchCarriers({
         client,
@@ -592,6 +590,8 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     ),
   },
   carriers: ports => [connectFor(ports).router.dialer()],
+  // The router asks a machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is paired.
+  introducer: ({ daemon, client }) => connect?.introducers.attach(daemon, client),
   pairing: ports => connectFor(ports).pairing,
   // What the one advertisement read said, for a screen with no daemon (first run): the same read the walks use.
   hostedRelay: ports => connectFor(ports).discovery.fallback,

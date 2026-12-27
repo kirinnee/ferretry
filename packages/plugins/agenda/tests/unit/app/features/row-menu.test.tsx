@@ -18,8 +18,10 @@ import {
   tableOf,
   typeInto,
 } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const own = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -84,6 +86,11 @@ describe('opening the menu of a row', () => {
     expect(dots.getAttribute('aria-expanded')).toBe('true');
     expect(keys()).toEqual(['open', 'answer', ...LATER, 'reference', 'link', 'not-needed']);
     expect(item('answer')?.textContent).toBe('Approve');
+    // Every entry has the place of a sign (an empty one where it has none), so the words stand on one line.
+    for (const key of keys())
+      expect(item(key ?? '')?.querySelector(':scope > span.shrink-0'), `the sign's place of ${key}`).not.toBeNull();
+    expect(item('open')?.querySelector('svg')).toBeNull();
+    expect(item('link')?.querySelector('svg')).not.toBeNull();
     expect(world.daemon.asked.length).toBe(before);
     await more(root, 'A1');
     expect(keys()).toEqual([]);

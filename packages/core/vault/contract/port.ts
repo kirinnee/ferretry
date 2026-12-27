@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { EveryTerminalOutcome } from './every-terminal.ts';
 import type { InputRaise, InputRequestId, InputRequestState } from './inputs.ts';
 import type { PhoneApprovalAgentView, PhoneApprovalAsk } from './phone.ts';
+import type { OpenSignIn } from './sign-in-run.ts';
 import type { ObserveResult, PushNumberRead } from './targets.ts';
 import type {
   AuthorizedOutcome,
@@ -228,6 +229,12 @@ export interface VaultApi {
    * Browsers alone is handed it. Additive: absent, nothing is told. Never throws: a report nobody takes is dropped.
    */
   pageNoticed?(report: unknown): Promise<void>;
+  /**
+   * ONE SIGN-IN ON A FERRET'S TAB, as one request (`sign-in-run.ts`): Browsers read a sign-in step there and drives the tab;
+   * the Vault asks the owner, holds what they typed for this sign-in alone, and types it. Refused with a sentence when no run
+   * can be opened (the caller then raises an ordinary request). Browsers alone is handed it. Additive: absent, no run is opened.
+   */
+  openSignIn?: OpenSignIn;
   /**
    * A page script is about to run, anywhere on the machine (today's `RuleSignInGrants.running`): until the returned
    * call, every page card counts as scripted. Memory only: a restart ends every script.

@@ -90,8 +90,10 @@ describe('the words of an ask', () => {
 
   it('knows a long part by its length or its lines', () => {
     expect(isLong('short')).toBe(false);
-    expect(isLong('x'.repeat(241))).toBe(true);
-    expect(isLong('a\n'.repeat(9))).toBe(true);
+    expect(isLong('x'.repeat(240))).toBe(false);
+    expect(isLong('a\n'.repeat(9))).toBe(false);
+    expect(isLong('x'.repeat(641))).toBe(true);
+    expect(isLong('a\n'.repeat(17))).toBe(true);
   });
 
   it('quotes a part with its label, and a long one cut at a word', () => {

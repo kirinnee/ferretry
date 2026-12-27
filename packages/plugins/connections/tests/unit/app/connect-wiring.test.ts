@@ -1,6 +1,6 @@
 /**
  * How Connections' app half wires the tunnel switch, the clients the router asks through and the WebRTC dialer
- * (`app/index.ts`): the background view hands the router its client for as long as a machine is paired and checks a
+ * (`app/index.ts`): the router keeps the client it was handed for as long as a machine is paired, the background view checks a
  * tunnel a refresh omitted with the machine itself (R635, R636), the Connection panel polls a WebRTC round trip only
  * while it is drawn (R686), and a new network drops the peer-to-peer paths (R685).
  */
@@ -145,6 +145,7 @@ describe('the background view and the clients the router asks through', () => {
     );
 
     expect(connect.introducers.request(DAEMON)).toBeUndefined();
+    connect.introducers.attach(DAEMON, fake.client);
     const mounted = render(createElement(View, { daemon: DAEMON, client: fake.client }));
     await settle();
     expect(connect.introducers.request(DAEMON)).toBeDefined();
@@ -156,6 +157,7 @@ describe('the background view and the clients the router asks through', () => {
     expect(connect.introducers.lock(DAEMON).held()).toBe(true);
     render(createElement(View, { daemon: DAEMON, client: fake.client }));
     await settle();
+    // Drawn again, with a client of its own: what the lock said is the router's to keep.
     expect(connect.introducers.lock(DAEMON).held()).toBe(true);
 
     for (const cache of caches) cache.clearDaemon(DAEMON);
@@ -168,6 +170,7 @@ describe('the background view and the clients the router asks through', () => {
     const list = storedList([DIRECT, TUNNEL]);
     const { connect } = connectWith(list);
     const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] }, 'GET /v1/tunnel': OFF });
+    connect.introducers.attach(DAEMON, fake.client);
     const View = carrierWriteBackView(
       () => connect.carrierSets,
       () => connect,
@@ -185,6 +188,7 @@ describe('the background view and the clients the router asks through', () => {
     const up = storedList([DIRECT, TUNNEL]);
     const upFake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] }, 'GET /v1/tunnel': UP });
     const upConnect = connectWith(up).connect;
+    upConnect.introducers.attach(DAEMON, upFake.client);
     render(
       createElement(
         carrierWriteBackView(
@@ -203,6 +207,7 @@ describe('the background view and the clients the router asks through', () => {
       'GET /v1/tunnel': { ...UP, state: 'connecting' },
     });
     const comingConnect = connectWith(coming).connect;
+    comingConnect.introducers.attach(DAEMON, comingFake.client);
     render(
       createElement(
         carrierWriteBackView(
@@ -353,6 +358,15 @@ describe('the new network and the Connection panel', () => {
     expect(log.networkChanges).toBe(2);
   });
 
+  test('a new guess about the line’s speed throws no peer-to-peer path away', () => {
+    const { stand, log } = dialer(undefined);
+    const wired = connectWith(storedList([DIRECT]), stand);
+
+    wired.signal('line-estimate');
+
+    expect(log.networkChanges).toBe(0);
+  });
+
   test('R686 the panel asks the peer connection for its round trip only while a WebRTC choice is drawn', async () => {
     const { stand, log } = dialer(31);
     const webrtc: ConnectionChoice = {
@@ -469,9 +483,10 @@ describe('the new network and the Connection panel', () => {
 });
 
 describe('a reconnecting machine and its outage sheet', () => {
-  /** A mounted background view: the router's client for this machine, so the reconnect loop has something to read through. */
+  /** The router's client for this machine, so the reconnect loop has something to read through, and a mounted background view. */
   async function held(wired: ReturnType<typeof connectWith>, answers: Record<string, unknown>) {
     const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] }, ...answers });
+    wired.connect.introducers.attach(DAEMON, fake.client);
     const View = carrierWriteBackView(
       () => wired.connect.carrierSets,
       () => wired.connect,

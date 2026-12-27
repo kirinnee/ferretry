@@ -20,9 +20,11 @@ import {
   OnboardingEndpoints,
   type OnboardingApi,
   type ToolId,
+  type ToolWay,
   type ToolsView,
 } from '../../contract/index.ts';
 import { ProgressDamaged } from '../lib/service.ts';
+import { withoutSignedIn } from '../lib/harnesses.ts';
 import { ToolsRefused, type ToolsActor } from '../lib/tools-install.ts';
 
 /** A damaged `progress.json` is answered as the kernel answers any damaged store (§9.3), never as an empty run. */
@@ -37,7 +39,7 @@ const restate = (error: unknown): unknown =>
 export interface ToolsRoutes {
   read(): Promise<ToolsView>;
   current(): InstallJob | undefined;
-  install(tools: readonly ToolId[], by: ToolsActor, password?: string): Promise<InstallJob>;
+  install(tools: readonly ToolId[], by: ToolsActor, password?: string, way?: ToolWay): Promise<InstallJob>;
 }
 
 /** Who the security log names for this caller, from the credential admission derived (the mapping Gate's own records use). */
@@ -90,7 +92,13 @@ export function onboardingRoutes(
   const served = serveEndpoints(
     OnboardingEndpoints,
     {
-      view: async () => await api.view(),
+      view: async ({ call }) => {
+        const view = await api.view();
+        // The sign-in look is for a person's page: a ferret that asks is told the rest, never whether a tool is signed in.
+        return isFerretCall(call) && view.harnesses !== undefined
+          ? { ...view, harnesses: [...withoutSignedIn(view.harnesses)] }
+          : view;
+      },
       // Nothing is started to find out; names and one-line fixes only.
       hostTools: async () => await hostTools(),
       // The same reading plus the job (running, or the last that finished). Nothing is started to find out.
@@ -99,7 +107,7 @@ export function onboardingRoutes(
         const job = tools.current();
         return job === undefined ? view : { ...view, job };
       },
-      toolsInstall: async ({ body, call }) => await tools.install(body.tools, actorOf(call), body.password),
+      toolsInstall: async ({ body, call }) => await tools.install(body.tools, actorOf(call), body.password, body.way),
       mcpScan: async () => await mcpScan(),
       answer: async ({ params, body }) => {
         const recorded = await api.answer(params.plugin, params.stepId, body);

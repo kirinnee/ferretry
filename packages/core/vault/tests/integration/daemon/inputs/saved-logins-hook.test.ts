@@ -370,3 +370,79 @@ describe('the hook’s adapter', () => {
     ]);
   });
 });
+
+describe('the way of a site, through the hook', () => {
+  const START = 'https://login.example.com';
+  const WAY = { start: START, steps: [{ origin: START, kind: 'login' as const }] };
+
+  it('should answer the way the provider keeps for exactly this start, and hand a way over to it', async () => {
+    const kept: unknown[] = [];
+    const hook = new SavedLoginsThroughHook(() =>
+      provider({ way: async () => WAY, keepWay: async way => void kept.push(way) }),
+    );
+
+    should(await hook.way(START)).eql(WAY);
+    await hook.keepWay(WAY);
+    should(kept).eql([WAY]);
+  });
+
+  it('should answer no way for a provider without one, a miss, another start, an unreadable answer or a refusal', async () => {
+    const answers: Array<(() => Promise<unknown>) | undefined> = [
+      undefined,
+      async () => undefined,
+      async () => ({ ...WAY, start: 'https://other.example.com' }),
+      async () => ({ start: START, steps: 'nope' }),
+      async () => {
+        throw new Error('the provider broke off');
+      },
+    ];
+    for (const way of answers) {
+      const hook = new SavedLoginsThroughHook(() => provider(way === undefined ? {} : { way }));
+      should(await hook.way(START)).equal(undefined);
+    }
+    should(await new SavedLoginsThroughHook(() => undefined).way(START)).equal(undefined);
+  });
+
+  it('should keep nothing, and say nothing, when the provider cannot keep a way or Accounts is off', async () => {
+    await new SavedLoginsThroughHook(() => provider()).keepWay(WAY);
+    await new SavedLoginsThroughHook(() => undefined).keepWay(WAY);
+  });
+});
+
+describe('a saved account of a run that worked, through the hook', () => {
+  const report = {
+    account: 'GITHUB' as never,
+    page: 'agent-pg-1',
+    lifetime: 'lifetime-1',
+    host: 'github.com',
+    at: '2026-12-27T10:00:00.000Z',
+  };
+
+  it('should hand Accounts one kind-tagged signed-in report, names and times only, beside the saved fill', async () => {
+    const reports: unknown[] = [];
+    await new SavedLoginsThroughHook(() => provider({ noticed: async each => void reports.push(each) })).signedIn(
+      report,
+    );
+
+    should(reports).eql([{ kind: 'signed-in', ...report }]);
+  });
+
+  it('should hand nothing when Accounts is off or has no such method, and pass on a refusal for the run to drop', async () => {
+    await new SavedLoginsThroughHook(() => undefined).signedIn(report);
+    await new SavedLoginsThroughHook(() => provider({})).signedIn(report);
+
+    let refused = false;
+    await new SavedLoginsThroughHook(() =>
+      provider({
+        noticed: async () => {
+          throw new Error('Accounts does not take it');
+        },
+      }),
+    )
+      .signedIn(report)
+      .catch(() => {
+        refused = true;
+      });
+    should(refused).equal(true);
+  });
+});

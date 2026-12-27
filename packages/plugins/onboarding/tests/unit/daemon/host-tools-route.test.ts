@@ -31,6 +31,6 @@ describe('POST /v1/onboarding/tools/install', () => {
   });
 
   test('the program the install runs is declared, and nothing broader than sh, sudo and id', () => {
-    expect(manifest.permissions?.spawn).toEqual(['xcode-select', 'id', 'sudo', 'sh']);
+    expect(manifest.permissions?.spawn).toEqual(['xcode-select', 'id', 'sudo', 'sh', 'uname']);
   });
 });

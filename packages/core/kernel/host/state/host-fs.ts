@@ -83,6 +83,15 @@ export interface HostFs {
    * crash) is cut off first. Answers where the line began and how many bytes it holds (its newline excluded).
    */
   appendLine(path: string, line: string, mode: number): Promise<{ readonly offset: number; readonly length: number }>;
+  /**
+   * {@link appendLine} for several lines in ONE write and one flush: `offset` is where the first began (after a closed or cut tail), `end`
+   * where the file now ends. No lines at all only closes or cuts the tail and says where the file ends, and writes nothing.
+   */
+  appendLines(
+    path: string,
+    lines: readonly string[],
+    mode: number,
+  ): Promise<{ readonly offset: number; readonly end: number }>;
   /** Flushes one existing regular file and its directories through `stateRoot`, with the file held open. Absent creates nothing. */
   makeDurable(path: string, stateRoot: string): Promise<void>;
   /**
@@ -343,6 +352,62 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
         if (created || newParents.length > 0)
           for (const directory of new Set([parent, ...newParents])) await files.syncDirectory(directory);
         return { offset: start + prefix.length, length: Buffer.byteLength(line, 'utf8') };
+      } finally {
+        await handle.close();
+      }
+    },
+    async appendLines(path, lines, mode) {
+      const parent = dirname(path);
+      const newParents: string[] = [];
+      for (let directory = parent; ; directory = dirname(directory)) {
+        try {
+          await lstat(directory);
+          break;
+        } catch (error) {
+          if (!isMissing(error)) throw error;
+          const above = dirname(directory);
+          if (above === directory) throw error;
+          newParents.push(above);
+        }
+      }
+      await files.ensureDirectory(parent, 0o700);
+      const flags = constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW;
+      let handle: FileHandle;
+      let created = false;
+      try {
+        handle = await open(path, flags | constants.O_CREAT | constants.O_EXCL, mode);
+        created = true;
+      } catch (error) {
+        if (typeof error !== 'object' || error === null || (error as { code?: string }).code !== 'EEXIST') throw error;
+        handle = await open(path, flags);
+      }
+      try {
+        const { size, mode: found } = await handle.stat();
+        if ((found & 0o777 & ~mode) !== 0) await handle.chmod(found & mode & 0o777);
+        let prefix = '';
+        let start = size;
+        if (size > 0) {
+          const last = new Uint8Array(1);
+          await handle.read(last, 0, 1, size - 1);
+          if (last[0] !== 0x0a) {
+            const lineStart = await startOfLastLine(handle, size);
+            const tail = new Uint8Array(size - lineStart);
+            await handle.read(tail, 0, tail.byteLength, lineStart);
+            if (isCompleteRecord(tail)) prefix = '\n';
+            else {
+              await handle.truncate(lineStart);
+              start = lineStart;
+            }
+          }
+        }
+        // ONE write for the whole step: a lone `write` call is how a step is either whole or (rarely, after a SIGKILL or a power cut)
+        // short, never interleaved with a second one.
+        const text = `${prefix}${lines.map(line => `${line}\n`).join('')}`;
+        if (text !== '') await handle.appendFile(text, 'utf8');
+        await handle.sync();
+        if (created || newParents.length > 0)
+          for (const directory of new Set([parent, ...newParents])) await files.syncDirectory(directory);
+        return { offset: start + prefix.length, end: start + Buffer.byteLength(text, 'utf8') };
       } finally {
         await handle.close();
       }

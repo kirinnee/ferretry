@@ -192,6 +192,7 @@ export function configService(
       heldMakers: () => heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs })),
       writer: () => service.writer(),
       status: () => service.status(),
+      acknowledge: (path, text) => service.acknowledge(path, text),
       reload: () => service.reload(),
       publishSchemas: () => service.publishSchemas(),
       startWatching: () =>

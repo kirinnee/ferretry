@@ -147,7 +147,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
 - **What was typed and never sent comes back in the next round** (the owner: "why do we need to quote that? the ferret should always rewrite the whole agenda"; `lib/carry-words.ts`). A field with the
   same id and kind holds it again, else the one field with the very same label and kind, with a quiet "from before"; a text also when the question's words changed, a pick only under the same question
-  and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out. Never beside a choice: its yes
+  and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out; the line stands there again after a reload, until he changes them. Never beside a choice: its yes
   may allow something, and words beside such a yes make it none; there they wait for the next round that is no choice. The device forgets them only once the box holds them.
 - With no message box to draw (the machine's own ask, a stopped ferret), an answer that needs words has a small box of its own. **A
   secret has no message box beside it**: a password typed there would go to the ferret as a message.
@@ -317,7 +317,9 @@ ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mo
 
 With it on, the chip above the composer says how many of the ferret's
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
-of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
+of the chip, over the dimmed messages and never over the message box. With exactly ONE open item, needing the owner, and nothing
+else in the list (not cut short, no new answer, nothing resting), the tap opens that item itself at once, over the chat: a list of one row is
+one press too many (lizzette, 2026-12-26: "one open item opens directly from the number"); the number's spoken name then ends "open it". The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog
 the chat itself shows is left out of the chip. A topic is no item ([topics.md](topics.md#topic)): it is never counted or listed there.
 The box "What I need from you" is drawn only when something stands in it.
@@ -1197,9 +1199,10 @@ ferret's raises (and one task's, and one topic's) go one at a time, so a lost re
 
 ### Headers are one short line
 
-An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
+An item's `about` and a topic's `premise` are **headers**: one short line saying what the thing is, never the news or the
 answer (the ferret's start text says so: `agenda.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
-(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
+(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` passes. A topic's `context` stands beside them, short as well but for somebody who knows nothing of it: 2 to 3
+sentences, at most 320 characters (`MAX_TOPIC_CONTEXT`), and it may be empty. Over the limit,
 `POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
 that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
 put the rest on a page (tabs)`; for `about`: `put the rest in where or a tab`), before anything is stored. `about` stays capped at 320 characters
@@ -1213,11 +1216,19 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
-**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Context**, `where` is
-**Where we are**. `basis` and `around` (1 to 320 characters, or `not-needed`) are optional: not written, there is no key in the store and nothing is
-drawn, so an item from before has the parts it has. In the store `about` stays `premise`; `basis`, `around` and `idea` are three optional keys of
-`page`, and the plain version carries the first two in its `context` under their headings. `--still-true` knows them by these names. `done --result`
-drops `basis` and `around` (the result is one line) and keeps `idea`.
+**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `context` is **Context**, `where` is
+**Where we are**. `basis` (1 to 320 characters, or `not-needed`) and `context` (1 to 600) are optional: not written, there is no key in the store and
+nothing is drawn, so an item from before has the parts it has. In the store `about` stays `premise` and `context` is `page.around` (a file may still
+say `around`; both at once are refused); `basis`, `around` and `idea` are three optional keys of `page`, and the plain version carries the first two in
+its `context` under their headings. `--still-true` knows them by the names a file has. `done --result` drops `basis` and `context` (the result is one
+line) and keeps `idea`.
+
+**An item that asks says its context** (the owner, 2026-12-26: "context should really give the person with NO CLUE what's happening what's happening
+here"). A choice, a form, a long form or a to-do that a FERRET writes, new or anew, without `context` (or with `not-needed`) is refused in one
+sentence that says what to write (`context-needed.ts`). A Got it may go without, and so may the question "Commit it". It is never held against the
+owner, nor against a part of the daemon that raises through the service (Board, Warden, Loops), and an item stored before still reads and is answered.
+The program sees only that context is missing. What a good one is, is taught: in the start text in short, and with pages and tabs in `fy agenda guide`
+(`packages/core/asks/cli/lib/guide.ts`), which a ferret reads when it writes one and never at its start.
 
 What `about` says is also fixed by the start text, not by the program: one short line, **the owner's wish** as it is (nothing before it: "You
 asked: …" is no longer taught, 26 December 2026). When it is the ferret's own idea the item says `idea: true`, a fact and never a way to begin a

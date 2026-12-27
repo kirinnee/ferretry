@@ -13,17 +13,15 @@ import {
 const RUNNABLE: readonly ToolManager[] = ['apt', 'dnf', 'brew'];
 
 describe('managerFor', () => {
-  test('apt first, then dnf; Homebrew only on a Mac; Nix only names a line; anything else is none', () => {
+  test('apt first, then dnf; Homebrew only on a Mac; Nix is a way beside them, not a manager; anything else is none', () => {
     expect(managerFor('linux', new Set(['apt-get', 'dnf']))).toBe('apt');
     expect(managerFor('linux', new Set(['dnf']))).toBe('dnf');
-    // NIX WINS: where Nix is there, apt, dnf and Homebrew are not used (Ubuntu with Nix, a Mac with Nix and brew)
-    expect(managerFor('linux', new Set(['apt-get', 'nix']))).toBe('nix');
-    expect(managerFor('linux', new Set(['dnf', 'nix']))).toBe('nix');
-    expect(managerFor('linux', new Set(['brew', 'nix']))).toBe('nix');
+    expect(managerFor('linux', new Set(['apt-get', 'nix']))).toBe('apt');
+    expect(managerFor('linux', new Set(['dnf', 'nix']))).toBe('dnf');
     expect(managerFor('linux', new Set())).toBe('none');
-    expect(managerFor('darwin', new Set(['brew', 'nix']))).toBe('nix');
+    expect(managerFor('darwin', new Set(['brew', 'nix']))).toBe('brew');
     expect(managerFor('darwin', new Set(['brew']))).toBe('brew');
-    expect(managerFor('darwin', new Set(['nix']))).toBe('nix');
+    expect(managerFor('darwin', new Set(['nix']))).toBe('none');
     expect(managerFor('other', new Set(['apt-get']))).toBe('none');
   });
   test('only apt and dnf need root', () => {
@@ -66,8 +64,10 @@ describe('the script that runs is the text the page shows', () => {
   for (const manager of RUNNABLE) {
     test(`${manager}: the package manager's output goes nowhere, so a closed pipe cannot end an install that outlives Ferretry`, () => {
       const script = scriptFor(manager, [...toolsFor(manager === 'brew' ? 'darwin' : 'linux')]) ?? '';
-      expect(script).toContain('one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then');
-      if (manager === 'apt') expect(script).toContain('$apt update >/dev/null 2>&1');
+      // under the root lock (apt, dnf) the children of the text do not hold the lock's handle (9); brew has no lock
+      const closes = manager === 'brew' ? '' : ' 9>&-';
+      expect(script).toContain(`one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1${closes}; then`);
+      if (manager === 'apt') expect(script).toContain('$apt update >/dev/null 2>&1 9>&-');
     });
   }
   test('a request cannot add to the text: only known ids are used and the same ids give the same text', () => {

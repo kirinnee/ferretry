@@ -21,14 +21,17 @@ import { CLONE_ADDRESS_UNUSABLE, CLONE_PATIENCE } from '../../lib/registration-m
 import { readRepos } from '../project-setup/read-repos.ts';
 import { type ScanProgress, scanLine } from '../project-setup/repos-model.ts';
 import { StepWait } from '../project-setup/step-wait.tsx';
+import { ChooseFromGithub } from '../repository-pick/choose-from-github.tsx';
 import { cloneRepo } from './clone-repo-api.ts';
 
 export function ProjectRepos({
   client,
+  daemon,
   project,
   onCloned,
 }: {
   readonly client: ProjectsClient;
+  readonly daemon: string;
   readonly project: ProjectInfo;
   /** Called after the daemon cloned or scanned and kept the repositories: the page reads the registry again. */
   readonly onCloned: () => void;
@@ -113,6 +116,7 @@ export function ProjectRepos({
           ))}
         </ul>
       )}
+      <ChooseFromGithub client={client} daemon={daemon} project={project} onCloned={onCloned} />
       <form className="grid gap-xs" onSubmit={submit} aria-label="Clone another repository into this project">
         <label className="grid min-w-0 gap-1 text-ui text-muted" htmlFor={urlId}>
           Clone another repository

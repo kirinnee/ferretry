@@ -178,6 +178,8 @@ export interface World {
   readonly started: () => readonly string[];
   /** The pids of every child the runner has started. */
   readonly pids: () => readonly number[];
+  /** The card ids the runner wrote a security-log line for: a yes nobody gave. */
+  readonly audits: () => readonly string[];
   /** Every pid a kill was asked of, one entry per `kill` call, in order. */
   readonly kills: () => readonly number[];
   readonly done: () => Promise<void>;
@@ -194,12 +196,15 @@ export async function world(
   maskerDown = false,
   /** A masker of the test's own in place of the stand-in that hides `vault` values (the sliced-scope tests). */
   masker?: Redaction,
+  /** Held agents: the pipes and journals the runner holds its agents with (see `held-pipes.ts`); absent, every agent is a child. */
+  held?: AcpDeps['held'],
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
   const spawned: string[] = [];
   const pids: number[] = [];
   const killed: number[] = [];
+  const audited: string[] = [];
   let scripts = 0;
   const log: Log = {
     debug: () => undefined,
@@ -250,7 +255,9 @@ export async function world(
     children: new ChildLedger(state, hostProcessGroups()),
     mcp: async (_ferret: unknown, servers: readonly AcpMcpServer[]) =>
       mcp === undefined ? ok(servers) : await mcp(servers),
+    audit: (event: { readonly requestId: string }) => void audited.push(event.requestId),
     ...(place === undefined ? {} : { place }),
+    ...(held === undefined ? {} : { held }),
   };
   const runner = new AcpRunner(deps);
   runner.trust(TRUSTED);
@@ -285,7 +292,13 @@ export async function world(
         cwd: fenced(agentDir),
         env: emptyChildEnvironment(),
         harness: 'fake-acp',
-        acp: { mcpServers: [], resume: 'session/resume', permissions: 'ask', ...launch },
+        acp: {
+          mcpServers: [],
+          resume: 'session/resume',
+          permissions: 'ask',
+          ...(held === undefined ? {} : { runsOn: true }),
+          ...launch,
+        },
       };
     },
     records: async ferret => await runner.records(ferret ?? FERRET, 200),
@@ -293,6 +306,7 @@ export async function world(
     restartedAfterHardKill: () => runnerOn(deps.children),
     started: () => spawned,
     pids: () => pids,
+    audits: () => audited,
     kills: () => killed,
     done: async () => await rm(dir, { recursive: true, force: true }),
   };

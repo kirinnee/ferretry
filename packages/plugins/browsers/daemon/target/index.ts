@@ -70,6 +70,7 @@ export function pageTarget(deps: PageTargetDeps): PageTargetHalf {
     ...(deps.vault === undefined ? {} : { vault: deps.vault }),
     ...(deps.approvals === undefined ? {} : { approvals: deps.approvals }),
     ...(deps.acts === undefined ? {} : { acts: deps.acts }),
+    ...(deps.signIn === undefined ? {} : { signIn: deps.signIn }),
   });
   return { adapter, tools, identities };
 }

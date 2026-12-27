@@ -21,8 +21,10 @@ import {
 } from '../../../../app/lib/change-words.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 /**
  * Puts HTMLElement.prototype.scrollIntoView back EXACTLY as it was, or removes it when HTMLElement had none of its own. In happy-dom the method
@@ -110,7 +112,7 @@ describe('Change on the Board’s plan and spec question', () => {
     };
     const table = setup('board', round({ page }));
     const root = await open(table);
-    expect(root.querySelector('[data-item-tab="plan"]')?.textContent).toBe('Plan');
+    expect(root.querySelector('[data-item-looked-up] h2')?.textContent).toBe('Plan');
     await click(root, '[data-answer="change"]');
     await typeInto(box(root) as HTMLTextAreaElement, 'Loop: yes, please.');
     await click(root, '[data-ask-change-send]');

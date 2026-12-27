@@ -24,6 +24,7 @@ import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
 import { type ReviewWords, reviewWordsOf } from '../work/review-words.ts';
 import type { ReviewMarks } from '../work/review-marks.ts';
+import { wentBackOf } from '../work/step-back.ts';
 import { workViewFacts } from '../work/view-facts.ts';
 
 export interface DerivationInputs {
@@ -110,11 +111,13 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     visibility: taskVisibility(task),
     humanParent: humanParentOf(task, inputs.index, ancestor => taskOrigin(ancestor, origins)),
     ...(activity.loopNow === undefined ? {} : { loopNow: activity.loopNow }),
+    ...wentBackOf(task),
     ...workViewFacts(task, {
       index: inputs.index,
       blockedBy: blocked,
       dangling: danglingBy(task, inputs.index).length > 0,
       openAsks: [...asks.open],
+      ...(asks.ownerWaits === undefined ? {} : { ownerWaits: asks.ownerWaits }),
       review: inputs.review?.get(task.id),
       onRounds: inputs.rounds?.has(task.id) === true,
     }),

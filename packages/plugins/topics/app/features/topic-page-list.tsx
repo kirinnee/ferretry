@@ -1,0 +1,113 @@
+/**
+ * THE SMALL LIST UNDER A GROUP'S TAB ("Plan" with pages below it): the group's own page first, then its pages, the open one ticked. It stands
+ * under the tab (never a sheet that covers the page), and ONE press away closes it: a press beside it (which does nothing else on the page),
+ * Escape, or beginning to scroll. A choice opens the page and closes the list. Words and tokens only; at most eight rows high, then it scrolls
+ * in itself.
+ */
+import type { GroupableTab, TabGroup } from '@ferretry/core-asks/contract/v2';
+import { groupMembers } from '@ferretry/core-asks/contract/v2';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+type Group<T extends GroupableTab> = Extract<TabGroup<T>, { readonly kind: 'group' }>;
+
+/** What a page of the group is called in the list: its own page by the group's name, the others by the part after the slash. */
+const nameIn = <T extends GroupableTab>(group: Group<T>, tab: T): string =>
+  group.own?.id === tab.id ? group.name : (group.pages.find(page => page.tab.id === tab.id)?.name ?? tab.title);
+
+export function TopicPageList<T extends GroupableTab>({
+  group,
+  openId,
+  anchorId,
+  onChoose,
+  onClose,
+}: {
+  readonly group: Group<T>;
+  /** The page that is open now, if it is one of the group. */
+  readonly openId: string | undefined;
+  /** The id of the tab the list hangs under: looked up here, once the tab is in the page (a tab behind "More" is drawn a moment later). */
+  readonly anchorId: string | undefined;
+  readonly onChoose: (id: string) => void;
+  readonly onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ readonly left: number; readonly top: number }>({ left: 0, top: 0 });
+  // Under the tab, its left edge, pushed in when it would leave the page. The tab is looked up HERE: while the page is drawn a tab that
+  // stands behind "More" is not in it yet, so it is asked for again on the next frames until it is.
+  useLayoutEffect(() => {
+    let frame = 0;
+    let tries = 0;
+    const put = (): void => {
+      const at = anchorId === undefined ? null : document.getElementById(anchorId);
+      if (at === null) {
+        tries += 1;
+        if (tries < 8) frame = requestAnimationFrame(put);
+        return;
+      }
+      const width = box.current?.offsetWidth ?? 220;
+      const edge = at.getBoundingClientRect();
+      setPlace({ left: Math.max(8, Math.min(edge.left, window.innerWidth - width - 8)), top: edge.bottom + 6 });
+    };
+    put();
+    return () => cancelAnimationFrame(frame);
+  }, [anchorId]);
+  useEffect(() => {
+    const keys = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      onClose();
+      // The focus goes back to the tab it came from, not lost with the list.
+      if (anchorId !== undefined) document.getElementById(anchorId)?.focus();
+    };
+    // Beginning to scroll the page closes it (a touch that moves, the wheel, a scroll of the page).
+    // A scroll or a slide INSIDE the list is the list's own (a long group is reached by it): only the page beside it closes it.
+    const away = (event: Event): void => {
+      if (event.target instanceof Node && box.current?.contains(event.target)) return;
+      onClose();
+    };
+    document.addEventListener('keydown', keys);
+    window.addEventListener('scroll', away, { passive: true, capture: true });
+    window.addEventListener('touchmove', away, { passive: true });
+    return () => {
+      document.removeEventListener('keydown', keys);
+      window.removeEventListener('scroll', away, { capture: true });
+      window.removeEventListener('touchmove', away);
+    };
+  }, [onClose, anchorId]);
+  useEffect(() => {
+    // The open page first, else the first row.
+    (
+      box.current?.querySelector<HTMLElement>('[aria-current="true"]') ??
+      box.current?.querySelector<HTMLElement>('button')
+    )?.focus();
+  }, []);
+  return (
+    <>
+      {/* A press beside the list closes it and lands on nothing below. */}
+      <div aria-hidden="true" className="fy-topic-pagelist__beside" data-pagelist-beside="" onClick={onClose} />
+      <div
+        aria-label={`Pages of ${group.name}`}
+        className="fy-topic-pagelist"
+        data-pagelist={group.name}
+        ref={box}
+        role="menu"
+        style={{ left: place.left, top: place.top }}
+      >
+        {groupMembers(group).map(tab => (
+          <button
+            aria-current={tab.id === openId ? 'true' : undefined}
+            className="fy-topic-pagelist__row"
+            data-pagelist-page={tab.id}
+            key={tab.id}
+            onClick={() => onChoose(tab.id)}
+            role="menuitem"
+            type="button"
+          >
+            <span aria-hidden="true" className="fy-topic-pagelist__tick">
+              {tab.id === openId ? '✓' : ''}
+            </span>
+            <span className="fy-topic-pagelist__name">{nameIn(group, tab)}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}

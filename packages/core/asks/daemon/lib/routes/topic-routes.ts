@@ -22,6 +22,7 @@ import {
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
+  TopicCloseSchema,
   TOPIC_OWNER_WRITE_HEADER,
   TOPIC_ROUTE_KEYS,
   type TopicRouteKey,
@@ -33,6 +34,7 @@ import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { contextProblem } from '../topics/context-needed.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -97,6 +99,13 @@ export function topicRoutes(
     if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
   };
 
+  /** An item that asks says what it is about, held for a FERRET's own write as the headers are. */
+  const contextHeld = (by: string, item: ItemCreate['item']): void => {
+    if (!checks || isOwner(by)) return;
+    const problem = contextProblem(item);
+    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+  };
+
   /**
    * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
    * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
@@ -108,6 +117,7 @@ export function topicRoutes(
       await refuseWhileOff(agendaOn, by);
     }
     headersHeld(by, { about: body.item.about });
+    contextHeld(by, body.item);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     return await service.createItem(
@@ -141,6 +151,10 @@ export function topicRoutes(
         }),
       );
     }),
+    'GET /v1/topic-overview': guarded(async call => {
+      const ferret = queryValue(call.request, 'ferret');
+      return jsonResponse(await service.topicCards('asks', ferret === undefined ? {} : { ferret }));
+    }),
     'GET /v1/topics/:id': guarded(async call => {
       const read = await service.readTopic(pathId(call) as never, { existing: existing(call) });
       return read === undefined ? notThere() : jsonResponse(read);
@@ -149,6 +163,14 @@ export function topicRoutes(
       const read = await service.previousTopic(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    // The owner closes a topic (it is archived, a ferret's new work on it is refused) and opens it again; nobody else may.
+    'POST /v1/topics/:id/close': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.closeTopic(actorId(call), pathId(call) as never, body.why));
+    }),
+    'POST /v1/topics/:id/open': guarded(async call =>
+      jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
+    ),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
@@ -240,6 +262,7 @@ export function topicRoutes(
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
         headersHeld(meta.by, { about: either.body.item.about });
+        contextHeld(meta.by, either.body.item);
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
             ferret: checks && !isOwner(meta.by),

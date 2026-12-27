@@ -149,11 +149,10 @@ describe('what the app draws for a change of structure', () => {
       {
         label: 'Links',
         groups: [
-          { kind: 'same', blocks: 1 },
           {
             kind: 'moved',
-            removed: ['Link 1 title: "Plan (revision 2"', 'Link 1 ref: "docs/new.md"'],
-            added: ['Link 1 title: "Plan"', 'Link 1 ref: "revision 2 (docs/new.md"'],
+            removed: ['Plan (revision 2 — docs/new.md'],
+            added: ['Plan — revision 2 (docs/new.md'],
           },
         ],
       },

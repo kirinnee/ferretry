@@ -1160,9 +1160,10 @@ test('On a phone an item opened over the chat covers the whole page and is modal
   await sleep(1_500);
   await closeBanners();
   await page.locator('.fy-agenda-number').first().click();
+  // With ONE open item of this ferret the number opens that item at once; with more it opens the list first and the row opens it.
   const row = page.locator('[data-ask]', { hasText: 'Which road for the Friday delivery van' }).first();
-  await row.waitFor({ timeout: 30_000 });
-  await row.click();
+  await page.locator('[data-overlay-screen], [data-ask]').first().waitFor({ timeout: 30_000 });
+  if (await row.isVisible()) await row.click();
   await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
   await sleep(800);
   const o = await page.evaluate(() => {

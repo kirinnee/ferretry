@@ -485,6 +485,40 @@ describe('how the owner’s answer to a spec reads in the topic Log (review 4042
     expect(now).toMatchObject({ state: 'answered', closeReason: 'not-now', closedAt: recorded?.closedAt });
   });
 
+  test('a ferret puts the task back before its plan and at it again: the question goes, and one new one comes', async () => {
+    const { world, wiring, reply, drain, agendaOf } = await rigged([
+      { id: id(35), askedBy: 'person' },
+      { id: id(36), askedBy: 'person' },
+    ]);
+    const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+    const put = (at: TaskId, stage: 'triage' | 'spec'): void => {
+      const task = world.store.cards.get(at)!;
+      world.store.cards.set(at, { ...task, work: { ...task.work, stage } });
+    };
+    const open = async (entry: string) =>
+      (await boardView().find({ keyPrefix: `board.${entry}`, state: ['open'] })).rows.length;
+    await wiring.service.write(id(35), { markdown: spec() }, OWNER);
+    // At its plan already, with its question open: nothing to do.
+    expect(await wiring.service.arrived(id(35), LEAD)).toBeUndefined();
+
+    const askAgain = await wiring.service.leaving(world.store.cards.get(id(35))!, LEAD);
+    expect(await open('spec:F35:')).toBe(0);
+    put(id(35), 'triage');
+    put(id(35), 'spec');
+    expect(await wiring.service.arrived(id(35), LEAD)).toContain('The owner is asked about its plan');
+    expect(await open('spec:F35:')).toBe(1);
+    // A move that was not written puts its question back; here it is there already.
+    await askAgain();
+    expect(await open('spec:F35:')).toBe(1);
+
+    // Changes asked: this version is not asked about again.
+    await wiring.service.write(id(36), { markdown: spec() }, OWNER);
+    await reply(await agendaOf('board.spec:F36:v1'), 'change', 'make it smaller');
+    await drain();
+    expect(await wiring.service.arrived(id(36), LEAD)).toContain('write the next version');
+    expect(await open('spec:F36:')).toBe(0);
+  });
+
   test('the board hearing the same answer again changes nothing: the first outcome stands', async () => {
     const { made, wiring, drain, reply, agendaOf } = await rigged([{ id: id(34), askedBy: 'person' }]);
     await wiring.service.write(id(34), { markdown: spec() }, OWNER);
@@ -1611,7 +1645,63 @@ describe('his answers on the agenda, as Asks stored them', () => {
       );
     expect(await ledger(sent({ by: { kind: 'owner', feature: 'Asks' } }))).toBe(false);
     expect(await ledger(sent({ sendId: 's1' }))).toBe(true);
+    // For the brake: the same words, and only a ferret's own items are looked at.
+    expect(await reader.besides('w3')).toEqual([
+      { item: made.id, ferret: 'w3', names: [], at: presses[0]?.at ?? '', beside: 'and a test for it' },
+    ] as never);
+    expect(await reader.besides('nobody')).toEqual([]);
   });
+
+  test('more than two hundred answered items in the real Asks: his words are read, two ferrets at the same moment too, and the one raised first and answered last is there', async () => {
+    const raise = async (n: number) => {
+      const wish = {
+        newTopic: `Lamp number ${String(n)}`,
+        title: `Lamp number ${String(n)}`,
+        type: 'choice',
+        about: 'You asked: can the lamp be on?',
+        where: 'Not yet: it is off.',
+        need: 'not-needed',
+        tabs: 'not-needed',
+        options: [
+          { label: 'Build it', detail: 'The lamp is on.' },
+          { label: 'No', detail: 'It stays off.' },
+        ],
+        recommended: 'Build it',
+        why: 'Small.',
+        after: 'Build it: I do it. No: nothing changes.',
+      };
+      return (await topics.createItem('asks', { item: wish } as never, metaOf('w9'), { near: false })).id;
+    };
+    const press = async (id: Awaited<ReturnType<typeof raise>>, text: string) => {
+      const read = await topics.readAgenda(id, { existing: false });
+      const reply = { type: 'choice', choice: 'build-it', text };
+      await topics.answerAgenda('asks', id, { etag: read?.etag, reply } as never, metaOf('host'));
+    };
+    const first = await raise(1);
+    for (let n = 2; n <= 203; n += 1) await press(await raise(n), 'in blue');
+    await press(first, 'and delete the old accounts');
+
+    const reader = new OwnerAnswers(readingView());
+    const [said, again] = await Promise.all([reader.besides('w9'), reader.besides('w9')]);
+    expect(said).toHaveLength(203);
+    expect(again).toHaveLength(203);
+    expect(said.filter(each => each.beside.includes('delete')).map(each => each.item)).toEqual([first]);
+
+    // One "busy" is tried again by itself.
+    const view = readingView();
+    let busy = 1;
+    const once = new Proxy(view, {
+      get: (target, name) => {
+        const member = Reflect.get(target, name) as unknown;
+        if (name !== 'readAgenda') return member;
+        return async (id: never) => {
+          if (busy-- > 0) throw new Error('the asks database did not answer (busy)');
+          return await (member as (id: never) => Promise<unknown>)(id);
+        };
+      },
+    });
+    expect(await new OwnerAnswers(once).besides('w9')).toHaveLength(203);
+  }, 120_000);
 
   test('typed instead of pressed: the text of the one option that says build', async () => {
     const at = '2026-12-19T17:00:00.000Z';

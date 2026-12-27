@@ -6,6 +6,8 @@ import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
 import * as ownAgendaParts from './own-agendas.ts';
+import * as cards from './cards.ts';
+import * as closing from './closing.ts';
 import * as reads from './reads.ts';
 import * as topicWrites from './topic-writes.ts';
 
@@ -141,6 +143,18 @@ export class TopicsService {
 
   topics(...args: Rest<typeof reads.topics>) {
     return reads.topics(this.#ctx, ...args);
+  }
+
+  closeTopic(...args: Rest<typeof closing.closeTopic>) {
+    return closing.closeTopic(this.#ctx, ...args);
+  }
+
+  openTopic(...args: Rest<typeof closing.openTopic>) {
+    return closing.openTopic(this.#ctx, ...args);
+  }
+
+  topicCards(...args: Rest<typeof cards.topicCards>) {
+    return cards.topicCards(this.#ctx, ...args);
   }
 
   dueTopics(...args: Rest<typeof lifecycle.dueTopics>) {

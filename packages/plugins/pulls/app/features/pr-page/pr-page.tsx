@@ -1,7 +1,8 @@
-import { Loading, UnderlineTabs } from '@ferretry/app/ui';
+import type { DaemonFerretScope } from '@ferretry/app';
+import { Loading, RouteLink, UnderlineTabs } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { useRead } from '@ferretry/app';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
 import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
 import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
@@ -9,12 +10,15 @@ import { changesThisPull } from '../../lib/live.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { useEnqueueSend } from '../../lib/enqueue-send.ts';
 import { ComposeDock, ReviewButton } from '../compose/index.ts';
+import { keptKey } from '../compose/kept-words.ts';
 import { CiTab } from './ci-tab.tsx';
 import { Conversation } from './conversation.tsx';
+import { NarrowFrame } from '../diff/use-wide.ts';
 import { FilesTab } from './files-tab.tsx';
 import { localTime } from './format.ts';
-import { PullHeader } from './header.tsx';
+import { PullHeader, PullHeaderCompact } from './header.tsx';
 import { MergeBar } from '../merge/merge-bar.tsx';
+import { canOfferMerge } from '../merge/merge-model.ts';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -85,7 +89,15 @@ function Body({
   refresh,
   changes,
   tab: openTab,
+  chat,
+  side,
+  refreshing,
+  foot,
 }: {
+  readonly foot?: HTMLElement | null | undefined;
+  readonly chat?: DaemonFerretScope | undefined;
+  readonly side?: { readonly onBack: () => void; readonly whole: string } | undefined;
+  readonly refreshing: boolean;
   readonly tab: PullTab;
   readonly page: PullPage;
   readonly client: PullsClient;
@@ -97,19 +109,57 @@ function Body({
   const [tab, setTab] = useState<TabId>(openTab);
   const { pull } = page;
   const enqueueSend = useEnqueueSend(daemon);
+  // Beside a chat the merge bar (method, branches, the amber sentences) is behind a press on Merge: its rule is the same bar.
+  const [mergeOpen, setMergeOpen] = useState(false);
   return (
     <ComposeDock
       address={address}
       author={pull.author.login}
       client={client}
       enqueueSend={enqueueSend}
+      chat={chat}
+      foot={foot}
+      key={keptKey(daemon, address)}
+      keepKey={keptKey(daemon, address)}
       headSha={pull.headSha}
       onChanged={refresh}
       pullUrl={pull.url}
     >
-      <PullHeader pull={pull} />
-      <ReviewButton open={pull.state === 'open'} />
-      <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
+      {side === undefined ? (
+        <>
+          <PullHeader pull={pull} />
+          <ReviewButton open={pull.state === 'open'} />
+          <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
+        </>
+      ) : (
+        <>
+          <PullHeaderCompact
+            actions={
+              <>
+                {canOfferMerge(pull) && (
+                  <button
+                    aria-expanded={mergeOpen}
+                    className="kt-btn kt-btn--sm"
+                    data-merge-toggle=""
+                    onClick={() => setMergeOpen(open => !open)}
+                    type="button"
+                  >
+                    Merge
+                  </button>
+                )}
+                <ReviewButton inline open={pull.state === 'open'} />
+              </>
+            }
+            now={Date.now()}
+            onBack={side.onBack}
+            onRefresh={refresh}
+            refreshing={refreshing}
+            whole={side.whole}
+            pull={pull}
+          />
+          {mergeOpen && <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />}
+        </>
+      )}
       <UnderlineTabs
         current={tab}
         label="Pull request"
@@ -145,7 +195,13 @@ export function PullPageView({
   address,
   onNavigate,
   tab = 'conversation',
+  side,
 }: {
+  /**
+   * Beside a ferret's chat: the same page, narrow, `Quote` goes into THAT chat's message box, and the way back goes to the
+   * list the panel came from instead of the project page. `whole` is the address of the whole page.
+   */
+  readonly side?: { readonly chat: DaemonFerretScope; readonly onBack: () => void; readonly whole: string } | undefined;
   readonly tab?: PullTab;
   readonly client: PullsClient;
   readonly daemon: string;
@@ -154,26 +210,60 @@ export function PullPageView({
 }) {
   const { reading, refresh, changes } = useReading(client, address);
   const page = reading.status === 'ready' ? reading.page : reading.status === 'paused' ? reading.page : undefined;
-  return (
-    <main
-      className="h-full min-h-0 overflow-y-auto p-panel"
+  // The foot of the sheet (beside a chat): the dock puts "In the message box" there, outside what scrolls.
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
+  const frame = (node: ReactNode) =>
+    side === undefined ? (
+      node
+    ) : (
+      <NarrowFrame>
+        <div className="flex h-full min-h-0 flex-col">
+          {node}
+          <div
+            className="shrink-0 border-t border-border-soft bg-bg px-xs empty:hidden"
+            data-pull-foot=""
+            ref={setFoot}
+          />
+        </div>
+      </NarrowFrame>
+    );
+  const Page = side === undefined ? 'main' : 'section';
+  return frame(
+    <Page
+      className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel' : 'flex-1 p-xs'}`}
       data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
+      data-pull-side={side === undefined ? undefined : ''}
     >
       <div
-        className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+        className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
       >
-        <div className="flex items-center justify-between gap-md">
-          <button
-            className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
-            type="button"
-            onClick={() => onNavigate(projectPagePath(daemon, address.project))}
-          >
-            <ArrowLeft size={14} aria-hidden="true" /> Back to project
-          </button>
-          <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
-            Refresh
-          </button>
-        </div>
+        {(side === undefined || page === undefined) && (
+          <div className="flex items-center justify-between gap-md">
+            <button
+              className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
+              type="button"
+              data-pull-back={side === undefined ? 'project' : 'list'}
+              onClick={() =>
+                side === undefined ? onNavigate(projectPagePath(daemon, address.project)) : side.onBack()
+              }
+            >
+              <ArrowLeft size={14} aria-hidden="true" /> {side === undefined ? 'Back to project' : 'Pull requests'}
+            </button>
+            {side !== undefined && (
+              <RouteLink className="text-meta text-muted hover:text-fg" data-pull-whole="" to={side.whole}>
+                Open the whole page
+              </RouteLink>
+            )}
+            <button
+              className="kt-btn kt-btn--sm"
+              disabled={reading.status === 'loading'}
+              onClick={refresh}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
+        )}
         {reading.status === 'loading' && <Loading kind="panel" label="Loading this pull request…" />}
         {reading.status === 'failed' && (
           <p className="kt-panel m-0 p-panel text-meta text-warn" data-pull-failed="" role="alert">
@@ -195,9 +285,13 @@ export function PullPageView({
             page={page}
             refresh={refresh}
             tab={tab}
+            chat={side?.chat}
+            refreshing={reading.status === 'loading'}
+            side={side === undefined ? undefined : { onBack: side.onBack, whole: side.whole }}
+            foot={foot}
           />
         )}
       </div>
-    </main>
+    </Page>,
   );
 }

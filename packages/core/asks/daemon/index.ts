@@ -53,7 +53,8 @@ import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { raiseRefusal } from './lib/background-raise.ts';
-import { isAncestorOf } from './lib/sub-ferret/index.ts';
+import { isAncestorOf, isSubFerret } from './lib/sub-ferret/index.ts';
+import { markOf, type OpenTaskLink } from '../contract/v2/task-link.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
@@ -153,6 +154,18 @@ export default implementDaemon(manifest, {
       // A topic or agenda write marks its ask for the search index: `v2.changed` announces it AND starts the index job.
       publish: { changed: payload => v2.changed(payload) },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
+      mask: async texts =>
+        await kernel.redaction.read(async scope =>
+          Promise.all(
+            texts.map(async text => (scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text))),
+          ),
+        ),
+      isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
+      // The lead of a topic the owner closed is told once, quietly: held, so a stopped ferret is not started by it.
+      tell: async (ferret, text, sendId) => {
+        const masked = await kernel.redaction.read(async scope => scope.text(text));
+        await v2.tell('asks', ferret, masked, sendId, { hold: true });
+      },
     });
     // Requests: agendas that block work. They expire in the SAME job that wakes snoozes (no second timer).
     const requests = new RequestsService({
@@ -304,7 +317,7 @@ export default implementDaemon(manifest, {
           )),
       },
     });
-    // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
+    // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
       topicRoutes(
@@ -367,6 +380,31 @@ export default implementDaemon(manifest, {
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
+          openTaskLinks: async (after, limit) => {
+            const page = await v2.openTaskLinks(after, limit);
+            // Whether a raiser is a helper (it has a lead) is asked once for each ferret on the page, never for each pair.
+            const helpers = new Map<string, boolean>();
+            const helper = async (ferret: string | null): Promise<boolean> => {
+              if (ferret === null) return false;
+              const known = helpers.get(ferret);
+              if (known !== undefined) return known;
+              const found = await isSubFerret(context.subFerrets, ferret);
+              helpers.set(ferret, found);
+              return found;
+            };
+            const links: OpenTaskLink[] = [];
+            for (const row of page.rows) {
+              const mark = markOf({
+                waiting: row.waiting,
+                raisedByHelper: row.byAgent && (await helper(row.from)),
+                told: row.told,
+              });
+              // A thing that only tells is no question: it gives no pair.
+              if (mark !== null)
+                links.push({ ask: `A${String(row.id)}`, from: row.from ?? undefined, task: row.task, mark });
+            }
+            return { links, next: page.next };
+          },
           decisionOf: ref =>
             decisionOf(
               { readAgenda: id => topics.readAgenda(id, { existing: false }), ferretsOf: context.ferretsOf },

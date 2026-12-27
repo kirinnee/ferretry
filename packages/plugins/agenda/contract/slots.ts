@@ -64,6 +64,8 @@ export interface AgendaConversationSlotProps {
    * the plugin's). Absent: the ask has no button to press. The panel says no more than this of a ferret that has ended.
    */
   readonly answersGoTo?: 'ferret' | 'plugin';
+  /** The ask is closed: nothing is answered any more, so the box says "Reply to <ferret>" and not "Answer this item". Absent: the ask is open. */
+  readonly closed?: true;
 }
 
 /** A narrowing for a contributing panel: the props are untyped at the shell, so the panel checks what it reads. */

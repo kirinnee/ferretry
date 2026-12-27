@@ -121,6 +121,23 @@ interface PageActs {
   acted(ferret: FerretId, script: boolean): ActNote | undefined;
 }
 
+/**
+ * THE FIRST DOOR INTO A SIGN-IN RUN: asked after the page is resolved and before a card is raised. `offer` answers a run's request
+ * and the sentence for the ferret, or nothing (then the call is today's request). `holds` says a run holds that tab now. The ferret
+ * never decides that a page is a sign-in: the daemon's reader does.
+ */
+interface PageSignIn {
+  offer(ask: {
+    readonly ferret: FerretId;
+    readonly page: ResolvedPage;
+    readonly boxes: readonly (
+      | { readonly kind: 'selector'; readonly selector: string }
+      | { readonly kind: 'ref'; readonly ref: string }
+    )[];
+  }): Promise<{ readonly request: string; readonly sentence: string } | undefined>;
+  holds(pageId: string): boolean;
+}
+
 /** What the page tools are built from. */
 export interface PageToolDeps {
   readonly kernel: Pick<KernelPorts, 'act' | 'redaction'>;
@@ -131,6 +148,8 @@ export interface PageToolDeps {
   readonly approvals?: PageApprovals;
   /** Told of every page act a ferret makes, before it runs (the Vault's sign-in lock, I99 and I100). */
   readonly acts?: PageActs;
+  /** A sign-in the machine takes to its end instead of a card (docs/input-requests.md, "A sign-in is one request"). Absent: every call is today's. */
+  readonly signIn?: PageSignIn;
 }
 
 /** A page tool's refusal or failure, already worded for whoever called. */
@@ -223,14 +242,26 @@ export function pageInputTools(deps: PageToolDeps): {
     const reference = surfaceReference(page);
     let outcome: PageInputOutcome = {};
     try {
-      await actOnPage(kernel.act, { id: page.id, reference }, op, audience, async () => {
-        outcome = await host.act(caller, page, action);
-        return { status: 'done' };
-      });
+      await actOnPage(
+        kernel.act,
+        { id: page.id, reference, signIn: deps.signIn?.holds(page.id) === true },
+        op,
+        audience,
+        async () => {
+          outcome = await host.act(caller, page, action);
+          return { status: 'done' };
+        },
+      );
     } catch (error) {
       // An act that failed partway may still have moved the page or typed into it.
       deps.identities?.cleared(caller.ferret, page.id);
-      throw await heldOrMasked(kernel, { id: page.id, reference }, op, audience, error);
+      throw await heldOrMasked(
+        kernel,
+        { id: page.id, reference, signIn: deps.signIn?.holds(page.id) === true },
+        op,
+        audience,
+        error,
+      );
     }
     const next = identityAfter(action, outcome, caller.kind === 'agent');
     if (next === 'clear') deps.identities?.cleared(caller.ferret, page.id);
@@ -285,6 +316,17 @@ export function pageInputTools(deps: PageToolDeps): {
     if (caller.kind !== 'agent')
       throw new PageToolError('Only an agent asks its owner for values; you already have the page.');
     if (deps.vault === undefined) throw new PageToolError('Input requests are not available on this machine.');
+    const offered = await deps.signIn?.offer({
+      ferret: caller.ferret,
+      page,
+      boxes: request.fields.map(field =>
+        field.ref === undefined
+          ? { kind: 'selector' as const, selector: field.selector ?? '' }
+          : { kind: 'ref' as const, ref: field.ref },
+      ),
+    });
+    if (offered !== undefined)
+      return { text: `${offered.sentence} (${offered.request}) for ${reference}.`, data: { request: offered.request } };
     const raise: InputRaise = {
       target: { kind: 'page', key: page.name ?? page.id },
       prompt: request.prompt,

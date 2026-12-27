@@ -32,9 +32,10 @@ import { PASSKEY_TAKERS, type PasskeyPorts, type PasskeyProvision } from '../pas
  *
  * Only those two may: like the kernel's `session.modes` and `carriers` hooks they mirror (§3.5 takers), a claim from
  * any plugin but Access and a carrier from any plugin but Connections is ignored ({@link CLAIM_TAKERS},
- * {@link CARRIER_TAKERS}). Neither ever receives a daemon client or a transport: a provider hands the shell a key
- * handle or a socket and the shell's session and guard do the rest, so the bootstrap read (§9.6) still comes first
- * and the hash guard still sits in front of every call. They are the session layer's parts, which is why they are
+ * {@link CARRIER_TAKERS}). Neither factory receives a daemon client or a transport: a provider hands the shell a key
+ * handle or a socket and the shell's session and guard do the rest, so the hash guard still sits in front of every call,
+ * and the bootstrap read (§9.6) comes before every call but one: the call that INTRODUCES a carrier, over the client
+ * Connections is handed for it ({@link ShellProvides.introducer}). They are the session layer's parts, which is why they are
  * built before any daemon is contacted — the one exception to "no plugin code starts before the bootstrap read".
  */
 
@@ -385,6 +386,13 @@ export interface ShellProvides {
   readonly claims?: (ports: ConnectPorts) => DeviceClaims;
   /** Connections only. */
   readonly carriers?: (ports: ConnectPorts) => readonly CarrierDialer[];
+  /**
+   * Connections only: told of its own background client on a machine the moment the machine has one, BEFORE its plugin list is
+   * read. A carrier that has to be introduced (WebRTC) is asked for through it, and the list may be waiting for that very
+   * carrier: a background view would come too late, since it is drawn only once a list allows its plugin. The client holds
+   * every other call back until the list is read (`PluginClient.call`'s `introduces`). Called once per connection.
+   */
+  readonly introducer?: (context: Pick<AppHookContext, 'client' | 'daemon'>) => void;
   /** Connections only: the carriers a pairing walks. */
   readonly pairing?: (ports: ConnectPorts) => PairingCarriers;
   /** Connections only: the carriers a member session walks to a publisher this browser is not paired with. */
@@ -671,6 +679,16 @@ export function registeredRefuseds(
   return surfaces.flatMap(entry => {
     const refused = shellProvidesOf(entry)?.refused;
     return refused === undefined ? [] : [{ plugin: entry.id, refused }];
+  });
+}
+
+/** Connections' `introducer` hook; the same hook of any other plugin is ignored, and a skeleton half provides none. */
+export function registeredIntroducers(
+  surfaces: readonly SurfaceEntry[],
+): readonly { readonly plugin: string; readonly introducer: NonNullable<ShellProvides['introducer']> }[] {
+  return surfaces.flatMap(entry => {
+    const introducer = CARRIER_TAKERS.includes(entry.id) ? shellProvidesOf(entry)?.introducer : undefined;
+    return introducer === undefined ? [] : [{ plugin: entry.id, introducer }];
   });
 }
 

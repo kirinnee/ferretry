@@ -8,6 +8,8 @@ import {
   InputTargetSchema,
   OrdinaryTargetSchema,
   secretRowsProblem,
+  SetTargetSchema,
+  SignInRunTargetSchema,
 } from './targets.ts';
 
 /**
@@ -181,8 +183,26 @@ export const OrdinaryRaiseSchema = raiseShape(OrdinaryTargetSchema).superRefine(
   for (const problem of ordinaryProblems(raise)) context.addIssue({ code: 'custom', ...problem });
 });
 
-/** What a ferret may say when it raises ANY request: the ordinary one, or a card of many secrets. */
+/** What a ferret may say when it raises ANY request: the ordinary one, a card of many secrets, or a sign-in. */
 export const InputRaiseSchema = raiseShape(InputTargetSchema).superRefine((raise, context) => {
+  refineRaise(raise, context);
+});
+export type InputRaise = z.infer<typeof InputRaiseSchema>;
+
+/** The raise of a many-secrets card's folder: the rules of {@link InputRaiseSchema} over the targets that folder always held. */
+const SetRaiseSchema = raiseShape(SetTargetSchema).superRefine((raise, context) => {
+  refineRaise(raise, context);
+});
+
+/** The raise of a sign-in's own folder: one target, and the ordinary rules for what it names. */
+const SignInRaiseSchema = raiseShape(SignInRunTargetSchema).superRefine((raise, context) => {
+  refineRaise(raise, context);
+});
+
+function refineRaise(
+  raise: z.infer<ReturnType<typeof raiseShape<typeof InputTargetSchema>>>,
+  context: z.RefinementCtx,
+): void {
   if (raise.target.kind === 'secrets') {
     // The rows ARE the fields of a many-secrets card: nothing else names a value, a sensitivity or a paste.
     if (raise.sensitivity !== undefined || raise.fields !== undefined || raise.source !== undefined)
@@ -195,8 +215,7 @@ export const InputRaiseSchema = raiseShape(InputTargetSchema).superRefine((raise
     return;
   }
   for (const problem of ordinaryProblems(raise)) context.addIssue({ code: 'custom', ...problem });
-});
-export type InputRaise = z.infer<typeof InputRaiseSchema>;
+}
 
 /**
  * `state/vault/input-requests/<id>.json`: an ORDINARY request without any value (values are RAM only). FORMAT 1, exactly as
@@ -232,7 +251,7 @@ export const InputSetRecordSchema = z.strictObject({
   format: z.literal(1),
   id: InputRequestIdSchema,
   ferret: z.string().min(1).max(128),
-  raise: InputRaiseSchema,
+  raise: SetRaiseSchema,
   state: InputRequestStateSchema,
   reason: InputReasonSchema.optional(),
   results: z.array(SecretRowResultSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
@@ -248,8 +267,32 @@ export const InputSetRecordSchema = z.strictObject({
     })
     .optional(),
 });
-/** A stored request of either kind (the ordinary record is one of these). */
-export type InputRequestRecord = z.infer<typeof InputSetRecordSchema>;
+/**
+ * `state/vault/input-sign-in-requests/<id>.json`: the record of a sign-in (the run is ONE request, `sign-in-run.ts`): the
+ * ordinary record's keys, a raise that names the sign-in target, and no value (values are RAM only, in the holder).
+ */
+export const InputSignInRecordSchema = z.strictObject({
+  format: z.literal(1),
+  id: InputRequestIdSchema,
+  ferret: z.string().min(1).max(128),
+  raise: SignInRaiseSchema,
+  state: InputRequestStateSchema,
+  reason: InputReasonSchema.optional(),
+  raisedAt: InstantSchema,
+  expiresAt: InstantSchema,
+  card: z
+    .strictObject({
+      id: z.string().regex(/^A[1-9][0-9]*$/u),
+      generation: z.number().int().min(0).max(15),
+      title: z.string(),
+      ask: z.string(),
+      blocking: z.boolean(),
+    })
+    .optional(),
+});
+
+/** A stored request of any kind (the ordinary record and the sign-in record are of this shape). */
+export type InputRequestRecord = Omit<z.infer<typeof InputSetRecordSchema>, 'raise'> & { readonly raise: InputRaise };
 
 export const InputRequestFiles = defineState({
   name: 'input-requests',
@@ -273,6 +316,22 @@ export const InputSetFiles = defineState({
   format: 1,
   maxBytes: 256 * 1024,
   schema: InputSetRecordSchema,
+  mode: 0o600,
+});
+
+/**
+ * `state/vault/input-sign-in-requests/<id>.json`: the records of sign-ins, KEPT APART from both older folders. A release that
+ * does not know the `sign-in` target reads only `input-requests/` and `input-set-requests/`, and either one fails closed on a
+ * file it cannot read (the whole Vault damaged), so a sign-in's record can never be written into them. A step back to such a
+ * release leaves this folder unread and every password card it did know intact.
+ */
+export const InputSignInFiles = defineState({
+  name: 'input-sign-in-requests',
+  path: 'input-sign-in-requests/*.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 256 * 1024,
+  schema: InputSignInRecordSchema,
   mode: 0o600,
 });
 

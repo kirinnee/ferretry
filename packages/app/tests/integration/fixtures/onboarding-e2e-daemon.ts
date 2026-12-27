@@ -71,7 +71,8 @@ const COMMON: readonly FakeStep[] = [
   },
   { plugin: 'lessons', id: 'lessons', title: 'Lessons', order: 70, asked: false },
   { plugin: 'shells', id: 'nix', title: 'Shells', order: 80, group: 'Shells', asked: false },
-  { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 91, side: 'client', asked: false },
+  // A real page of the run, before the first ferret (the real manifest: order 89, asked).
+  { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 89, side: 'client' },
 ];
 
 export interface FakeMachine {

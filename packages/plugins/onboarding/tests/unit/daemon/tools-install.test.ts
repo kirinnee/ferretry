@@ -126,6 +126,15 @@ describe('the install job', () => {
     expect(JSON.stringify(audits)).toContain('"tools":"tmux,git"');
   });
 
+  test('another install holds the computer: every tool says so, not "stopped before it got to this one"', async () => {
+    const { installer } = setup({ script: () => ['@@begin\n', '@@busy\n', '@@end\n'] });
+    const job = await finished(installer, await installer.start(['chrome', 'git'], BY));
+    expect(job.tools.map(tool => tool.why)).toEqual([
+      'Another install is running on this computer. Nothing was changed.',
+      'Another install is running on this computer. Nothing was changed.',
+    ]);
+  });
+
   test('already root: the script runs by itself, no sudo', async () => {
     const { installer, runs } = setup({ privilege: 'root', script: () => ['@@begin\n', '@@end\n'] });
     await finished(installer, await installer.start(['tmux'], BY));
@@ -138,7 +147,7 @@ describe('the install job', () => {
     const job = await finished(installer, await installer.start(['chrome'], BY));
     expect(states(job)).toEqual({ chrome: 'failed' });
     // the machine does not say why, so the row does not either: it only has the line for the own terminal
-    expect(job.tools[0]?.why).toBeUndefined();
+    expect(job.tools[0]?.why).toContain('still not on the computer');
     expect(job.tools[0]?.byHand).toContain('google-chrome-stable');
   });
 

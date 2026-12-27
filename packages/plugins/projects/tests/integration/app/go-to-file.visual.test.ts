@@ -1,7 +1,7 @@
 /**
  * F6061 U7's "Go to file" in the command bar, in a real browser (desktop, light), over FAKE data: the REAL `CommandBar` with
- * Projects' own source on a project page. Enter on `src/entry-ts` goes to THAT file in the file view of the ferret working in the
- * project (`/d/<daemon>/ferrets/<id>/chat?file=src%2Fentry-ts`), with no console error. One test: the other widths, the option ids,
+ * Projects' own source on a project page. Enter on `src/entry-ts` goes to THAT file in the project's own Files tab, whatever ferret works in the
+ * project (`/d/<daemon>/projects/<id>?tab=files&file=src%2Fentry-ts`), with no console error. One test: the other widths, the option ids,
  * the refused searches and the no-ferret page were deleted (visual-cut-1).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -103,7 +103,7 @@ describe('Go to file in the command bar', () => {
       await tab.keyboard.press('Enter');
       await tab.waitForFunction(() => document.body.hasAttribute('data-went'), undefined, { timeout: 8_000 });
       expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toBe(
-        '/d/fake/ferrets/f-1/chat?file=src%2Fentry-ts',
+        '/d/fake/projects/00000000-0000-4000-8000-000000000001?tab=files&file=src%2Fentry-ts',
       );
       expect(errors, 'no console error').toEqual([]);
     } finally {

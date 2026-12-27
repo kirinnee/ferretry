@@ -31,6 +31,7 @@ describe('projects manifest', () => {
       'PUT /v1/projects/:id/settings-proposal',
       'DELETE /v1/projects/:id/settings-proposal',
       'GET /v1/projects/:id/files',
+      'GET /v1/projects/:id/files/content',
       'GET /v1/projects/:id/files/status',
       'POST /v1/projects/:id/files/rescan',
     ]);
@@ -63,13 +64,18 @@ describe('projects manifest', () => {
 });
 
 describe('projects first-run steps', () => {
-  test('the first ferret is followed by Connect GitHub: two device pages in one "Projects" segment', () => {
+  test('Connect GitHub comes BEFORE the first ferret: two device pages in one "Projects" segment', () => {
     expect(manifest.onboarding.map(step => [step.id, step.order, step.side, step.group, step.stepHost])).toEqual([
       ['first-ferret', 90, 'client', 'Projects', true],
-      ['github', 91, 'client', 'Projects', true],
+      ['github', 89, 'client', 'Projects', true],
     ]);
     const slots = manifest.ui.panels.filter(panel => panel.slot === 'onboarding.step').map(panel => panel.id);
     expect(slots).toEqual(['onboarding-step', 'github-step']);
+    expect(manifest.ui.panels.find(panel => panel.id === 'github-step')?.order).toBe(89);
+    // The flow draws a step only when it is ASKED (`asked: false` leaves it to the closing page's default): the page must be drawn.
+    const entries = [...manifest.onboarding].sort((a, b) => a.order - b.order);
+    expect(entries.map(entry => entry.id)).toEqual(['github', 'first-ferret']);
+    expect(entries.some(entry => 'asked' in entry)).toBe(false);
   });
 });
 

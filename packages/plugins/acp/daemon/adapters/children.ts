@@ -43,10 +43,12 @@ export class ChildLedger {
   }
 
   /** Ends every recorded child that is still the process that was recorded, and answers the ferrets whose agent that was. */
-  async reap(): Promise<readonly FerretId[]> {
+  async reap(keep: ReadonlySet<string> = new Set()): Promise<readonly FerretId[]> {
     const names = await this.state.list(ACP_CHILDREN).catch(() => [] as readonly string[]);
     const ended: FerretId[] = [];
     for (const name of names) {
+      // A held agent with a run file is joined by the new daemon (or ended by that join, proved): never killed here.
+      if (keep.has(name)) continue;
       const read = await this.state.read(ACP_CHILDREN, name).catch(() => undefined);
       if (read !== undefined && read.ok && read.value !== undefined) {
         const start = await this.groups.startOf(read.value.pid).catch(() => undefined);

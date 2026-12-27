@@ -67,6 +67,8 @@ export interface Forge {
   knownHosts(): string;
   /** The commit address the host counts as the account's own. */
   noreplyEmail(account: GitAccount): string;
+  /** The ssh address of a repository, built from owner and name alone (never taken from a page): both are GitHub's allowed letters. */
+  sshAddress(owner: string, name: string): string;
   /** A git `url.<ssh>.insteadOf` pair: reaching `https` addresses of this host over SSH. */
   readonly insteadOf: { readonly ssh: string; readonly https: string };
 }

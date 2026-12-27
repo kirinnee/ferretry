@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import type { InputTargetFacts, SavedLoginsProvider } from '../../../contract/index.ts';
+import {
+  type InputTargetFacts,
+  type SavedLoginsProvider,
+  type SignInWay,
+  SignInWaySchema,
+} from '../../../contract/index.ts';
 import {
   AccountListSchema,
   type AccountId,
@@ -57,6 +62,32 @@ export class SavedLoginsThroughHook implements InputLoginPort, InputChoicePort, 
       host: origin.host.toLowerCase(),
       at: new Date(nowMs).toISOString(),
     });
+  }
+
+  /** A saved account of a run that worked: Accounts learns the page is signed in there (kind-tagged, never through `pageNoticed`). */
+  async signedIn(report: {
+    readonly account: LoginEntryId;
+    readonly page: string;
+    readonly lifetime: string;
+    readonly host: string;
+    readonly at: string;
+  }): Promise<void> {
+    await this.provider()?.noticed?.({ kind: 'signed-in', ...report });
+  }
+
+  /** The way Accounts kept for this exact start, parsed here; a provider without it, a miss or a broken answer is no way. */
+  async way(start: string): Promise<SignInWay | undefined> {
+    try {
+      const parsed = SignInWaySchema.safeParse(await this.provider()?.way?.(start));
+      return parsed.success && parsed.data.start === start ? parsed.data : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Hands Accounts the way (names only, parsed against the Vault's own schema first); a provider without it keeps none. */
+  async keepWay(way: SignInWay): Promise<void> {
+    await this.provider()?.keepWay?.(SignInWaySchema.parse(way));
   }
 
   async listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> {

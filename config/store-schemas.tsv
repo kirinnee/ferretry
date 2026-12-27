@@ -13,10 +13,12 @@ accounts:accounts.json	json	1	0	967339e7592940d5dfc011828ec85522f30bec0ae7af6e0f
 accounts:copy-rules.json	json	1	0	69502b5f006e96defbc863f5dbdee6963eafae27827f7a15f36499eaad5a9d2f	initial
 accounts:identity-links.json	json	1	0	bc75674e8ff9916eee04aa8e0f5c313a7d8073239da7267bab920c683097e358	initial
 accounts:sign-in-rules.json	json	1	0	511356a937a0e5e58975eafda5934e3f4a7939f2467c6078117ad4ea6393dedb	initial
+accounts:sign-in-ways.json	json	1	0	dce7fe33a0fc20c88f5efe17d3b205883f20d3be84416ff308cefc5e302d191b	initial
 acp:children/*.json	json	1	0	bd41bef5474a3a586624097adc614374afdfea6022bd46a6e1ea61879813e1e4	initial
 acp:harness-entries.json	json	1	0	8449ac32590283b9af59895306c45a8271e9ebced606921034c4543eadf0bc09	initial
 acp:highseq/*.json	json	1	0	22ceedc081ed8380c09bebb354a30eaae6a666b4a52f21ab4a2369e5a9d95944	initial
 acp:pending/*.json	json	1	0	3e719f1be5bde58d7ac656236c4bd1d3774f4e6f1412aaa77eea653f6e648350	initial
+acp:runs/*.json	json	1	0	53edb279bbfd4937afe7c076fae6a380592c37c9bc2083bbcfa16fe83852bae6	initial
 acp:tool-ids/*.json	json	1	0	ddf50fb452218619d62df361e406e96179d8b08bb4b0ccfb1389de55ebafffa1	initial
 acp:transcripts/*.jsonl	jsonl	1	0	b1a0930f784288eb5f9b7e8426c7dbb27508117824ab465e3164e6181c77176e	initial
 agenda:buzzes.jsonl	jsonl	1	0	54ad4100dce68434ccddead8a8814cc85e4ce5c326f4009b6a94f500d880ab8d	initial
@@ -94,6 +96,7 @@ ferrets:*/launch-basis.json	json	1	0	716f327034f51bbb6e480ffd2e429d2634ce2399eb1
 ferrets:*/launch-environment.json	json	1	0	39d54044f09b688c8008aa2acff76411b8815103de0fef929e17f4508c21803d	initial
 ferrets:*/launch-record.json	json	1	0	d0f1e11061bfab4cc923de1f7b23ef81c78f25bdd1a696213dcb1539a57fb884	initial
 ferrets:*/launch-references.json	json	1	0	e1685309752b1099b4ef7360133bb9ffb7d3c2faf816df3b53020c09509bf0d6	initial
+ferrets:*/over-asked.json	json	1	0	cc50a191ffa0d96c5e93c86d3e6ac6a38a523c1bbe3ab3a4e82ae636cf3bffbf	initial
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
 ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
@@ -167,6 +170,7 @@ mcp:oauth.json	json	1	0	aac2b75e88e458809d877a5f81c76cccd4b3ec991a03caa62848e0c1
 mcp:sign-in-asks.json	json	1	0	6cd2f81497c82f3eac38e0a4cd5a0a9bd1aa86ff12682c56d450c8663de42719	initial
 mcp:token-bindings.json	json	2	0	35910316e4e11c4e450ac897efaadb83df74b84def840a2931d1ce1fc20e4f0c	initial
 mcp:wrapper-grants.json	json	1	0	9c3ae554567328e6c67310386c7370f07bd4bc691d156bda6bd7fba957f17e78	initial
+onboarding:nix.json	json	1	0	719d2695ec768650f5039d902379a23b69fa945eabc84417ac63a8a233467fe8	initial
 onboarding:progress.json	json	1	0	54df39950b26f4ffea5bdcd1ff0a842ddd0533862baef182aae31ab1019dd892	initial
 opencode:bindings/*.json	json	1	0	3305f3fc810c7c0d757f8eea53adce62d14191372251c19a2de0859e152ecc0a	initial
 packs:replaced.json	json	1	0	7f67225443d67cff1d960cfa69b5b20742a3d9b22806e39c1b21cc581d85f3e3	initial
@@ -179,7 +183,7 @@ projects:settings-proposals.json	json	1	0	fee3c9b70a3fd97a3052f312ef455d47af1f20
 projects:suggestions.json	json	1	0	0509e55f7c55e625d87c66c2df46def1503c0a112fa2580ab84fd1ddd6194515	initial
 proxies:filings.json	json	1	0	d151adeb57b1f3892ba0ceee36999a0446405682289b27fad02b6062dbb1edd2	initial
 proxies:forwarder.json	json	1	0	04e948fb635bbf19a23f9adaa179d71dd78d0ce63efd3abbb8fd0082b30fec15	initial
-pulls:watch/*.json	json	1	0	f46ad845e1a1d646f3b5cbe02bd62809cd0f7120f3b4ec5e3f3c06249478231d	initial
+pulls:watch/*.json	json	2	0	f03b91ada3ff90d07430a40f110905350436bede7934c95f5bfe6e9099bb753c	step 1→2
 pulls:webhooks.json	json	1	0	194f3798ac2e4c9662abdb6773d9357b79f87c00987caad4ef4861fff1a6b4aa	initial
 registry-mcp:cache-head.json	json	1	0	1a0efa385304629dbdb3565297f30a4c3699f5e2173c27685bfaaf0e994d03a6	initial
 registry-mcp:cache/*.json	json	1	0	d2ccab417e2e9a579aadecf7add29a9ca863b138ae11806b11a7ece66b2af666	initial
@@ -220,6 +224,7 @@ vault:every-terminal.json	json	1	0	8338d22dfe775a98d973a3bbd4473977aafe2d20eee74
 vault:input-answers-cursor.json	json	1	0	daaa2d040b1ccdd4064f458a007a8aed5e1453b51b90dda77b5f0a4e81bce561	initial
 vault:input-requests/*.json	json	1	0	f33096476d94a3053e3d56924ec65ea5273553ff1c00cd7c965b71a9b815d418	initial
 vault:input-set-requests/*.json	json	1	0	cc3da0f5eef9e14f68eb24cd5a11bf6b0b912e5cec00a0e3049f2b80b82ee516	initial
+vault:input-sign-in-requests/*.json	json	1	0	4ec0f751241435364836f9a281bcab249bd47933ed436ce8171d153ff6e6eb79	initial
 vault:mints.json	json	1	0	c037274a2e07c0fabd742382ad7e3c5ea98400ff97f251125d19d5026d380ef0	initial
 vault:script-record.json	json	1	0	2819f4bd2f0e95aeb8b6714c4ae7a8ccfa8959cc2d132b029b4bf175a9d4fa42	initial
 voice:reply-spend.json	json	1	0	9b8d33669899d83bb69f3666db338397b2a6db2063fce42c78e5acc22b66c776	initial

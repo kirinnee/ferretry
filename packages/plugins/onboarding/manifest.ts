@@ -1,6 +1,7 @@
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   ONBOARDING_AUDIT,
+  ONBOARDING_NIX,
   ONBOARDING_PROGRESS,
   ONBOARDING_READ_MODELS,
   ONBOARDING_WORDS,
@@ -166,6 +167,12 @@ export default definePlugin({
     app: [
       appAction('first-run.passkey', { on: 'daemon', label: 'Add a passkey', calls: 'POST /v1/passkeys' }),
       appAction('first-run.ferret', { on: 'daemon', label: 'New ferret', calls: 'POST /v1/ferrets' }),
+      // The closing page's small "Connect GitHub" card asks, quietly, whether a GitHub account is connected (Git accounts' route, read loosely: a refusal means unknown).
+      appAction('setup.github-accounts', {
+        on: 'daemon',
+        label: 'See whether a GitHub account is connected',
+        calls: 'GET /v1/git-accounts',
+      }),
       appAction('first-run.project', { on: 'daemon', label: 'Create a project', calls: 'POST /v1/projects' }),
       // Express files the one key it is given, by NAME (no route returns a value), and takes it away again when the person goes back.
       appAction('express.key-names', { on: 'daemon', label: 'Find a free name for the key', calls: 'GET /v1/secrets' }),
@@ -252,7 +259,7 @@ export default definePlugin({
   ],
 
   data: {
-    state: [ONBOARDING_PROGRESS],
+    state: [ONBOARDING_PROGRESS, ONBOARDING_NIX],
     readModels: ONBOARDING_READ_MODELS,
     publishes: [OnboardingChanged],
   },
@@ -262,12 +269,13 @@ export default definePlugin({
 
   permissions: {
     roots: [],
-    network: [],
+    // releases.nixos.org: the pinned Nix installer, downloaded as the person; root checks its own copy of it.
+    network: ['releases.nixos.org'],
     // `xcode-select -p`: whether a Mac has the Command Line Tools, asked BEFORE `git` (whose stub opens an install dialog).
     // `id -u` and `sudo -n -k true` say whether an install could run without a password; the install is ONE child, `sh -c` of the fixed text
     // of tool-recipes.ts (directly when already root or on Homebrew, else under `sudo -n`): nothing of a request becomes part of it.
     // `sh -c` of a second fixed text only looks whether a Linux machine has a font (adapters/tools-system.ts).
-    spawn: ['xcode-select', 'id', 'sudo', 'sh'],
+    spawn: ['xcode-select', 'id', 'sudo', 'sh', 'uname'],
     secrets: [],
     // A command's place on the daemon's search path (nothing is run), the Mac app folders Chrome lives in, the platform name.
     which: true,

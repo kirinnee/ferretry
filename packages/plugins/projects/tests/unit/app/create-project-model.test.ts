@@ -88,5 +88,18 @@ describe('create-project model', () => {
     for (const step of CREATE_STEPS) expect(nextLine(step, 'folder').length).toBeGreaterThan(10);
     expect(nextLine('name', 'folder')).toContain('Nothing in the folder changes');
     expect(nextLine('name', 'clone', '/work/p')).toContain('clones the repo into /work/p');
+    // The Repos page promises what the GitHub page really does: pick or connect an account, or skip.
+    expect(nextLine('repos', 'folder')).toContain('connect one');
+    expect(nextLine('repos', 'clone')).toBe(nextLine('repos', 'folder'));
+    expect(nextLine('github', 'folder')).toContain('defaults');
+  });
+});
+
+describe('the clone half says what its account is for', () => {
+  it('names the computer’s own git setup and the pick for pushes', async () => {
+    const { CLONE_NOTE } = await import('../../../app/features/create-project/clone-note.tsx');
+    expect(CLONE_NOTE).toBe(
+      "Uses this computer's own git setup. The GitHub account you pick next is for your ferrets' pushes.",
+    );
   });
 });

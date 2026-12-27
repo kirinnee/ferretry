@@ -28,7 +28,7 @@ import { leaveNote } from './lib/work/owner-go.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
-import { type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.ts';
+import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
@@ -149,7 +149,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   const service = new BuiltFirstService({
     ferret: ferretOf,
     pointsAt: async (ferret, opener, prefix) => await ledger.pointsAt(ferret, opener, prefix),
-    ownerOn: async (ferret, task) => await ledger.ownerOn(ferret, task),
+    ownerOn: async (ferret, task, since) => await ledger.ownerOn(ferret, task, since),
     hisPress: async (ferret, task) =>
       task.work.triage === undefined || smallAndSafe(task) ? await hisPress(task, ferret) : undefined,
     boardOn: needs.boardOn,
@@ -286,9 +286,13 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     ledger,
     /** His "Build it" that is the yes to a plan of this task already: `fy task spec` looks for it (`his-press.ts`). */
     hisPress,
-    /** What he wrote beside that press, to be careful with: it counts also when he wrote to the ferret after it. */
-    beside: async (task: Task): Promise<string | undefined> =>
-      (await pressOn(task, task.assignee ?? task.owner))?.beside,
+    /** What he wrote beside any "Build it" that may be about this task, to be careful with: on the items of who works on it and of who owns it. */
+    beside: async (task: Task, since?: string): Promise<string | undefined> => {
+      const who = [...new Set([task.assignee ?? task.owner, task.owner])];
+      const said: SaidBeside[] = [];
+      for (const ferret of who) said.push(...(await answers.besides(ferret)));
+      return said.length === 0 ? undefined : besideWarning(task, said, (await needs.store.read('all')).cards, since);
+    },
     /**
      * Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word.
      * Then it answers what is left to do once the move is written: his sentence goes into the task's history,

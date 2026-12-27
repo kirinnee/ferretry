@@ -6,9 +6,9 @@
  * resolves and ends the way a refused socket does when it rejects — with the sentence the dial gave, which the walk
  * shows beside the carrier it fell back to.
  *
- * Closing it BEFORE the channel exists abandons the negotiation (the leg's deadline, an unpair, a new preference), and
- * only then: once there is a channel, closing ends that channel and never the peer connection under it, which other
- * sessions to the same machine are using.
+ * Closing it BEFORE the channel exists abandons this dial (the leg's deadline, a chat that is left); once there is a
+ * channel, closing ends that channel. Neither ends the peer connection under it, which other sessions to the same machine
+ * are using.
  */
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 

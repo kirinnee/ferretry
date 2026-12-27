@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { reportHarnessPromptCard } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -249,8 +250,20 @@ describe('the agenda number in the row under the message box (T3)', () => {
     const topic = row(5, { type: 'topic', title: 'The garden', from: 'ferret-1', waiting: 'ferret' });
     expect(line((await chipOf([topic])).root)).toBeNull();
     await mounted?.unmount();
-    const { root } = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you');
+    const one = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
+    // The topic does not count: ONE item needs the owner, so a press opens that item at once (no list).
+    expect(line(one.root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you, open it');
+    await click(one.root, '[data-agenda-line]');
+    expect(sheet(one.root), 'one item: no list').toBeNull();
+    expect(window.location.pathname).toMatch(/\/agenda\/ferret-1\/A1$/u);
+    await mounted?.unmount();
+    goTo('/');
+    const { root } = await chipOf([
+      topic,
+      row(1, { title: 'Pick a colour', from: 'ferret-1' }),
+      row(2, { title: 'Pick a size', from: 'ferret-1' }),
+    ]);
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you');
     await click(root, '[data-agenda-line]');
     expect(sheet(root)?.textContent).toContain('Pick a colour');
     expect(sheet(root)?.textContent).not.toContain('The garden');
@@ -335,7 +348,10 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('draws the Inbox’s own row in the list: no badge, no kind and no ferret’s name', async () => {
-    const { root } = await chipOf([row(1, { title: 'Pick a colour', summary: 'Red or blue', from: 'ferret-1' })]);
+    const { root } = await chipOf([
+      row(1, { title: 'Pick a colour', summary: 'Red or blue', from: 'ferret-1' }),
+      row(2, { title: 'Pick a size', from: 'ferret-1' }),
+    ]);
     await click(root, '[data-agenda-line]');
     expect(quietRow(sheet(root) as HTMLElement, 'A1')).toEqual({
       title: 'Pick a colour',
@@ -359,7 +375,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('closes by its X, by Escape and by a press above the message box, never by a press on the message box', async () => {
-    const { root } = await chipOf([MIXED[0] as never]);
+    const { root } = await chipOf([MIXED[0] as never, MIXED[1] as never]);
     const press = (clientY: number) =>
       interact(() => {
         const event = new Event('pointerdown', { bubbles: true });
@@ -384,6 +400,51 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(sheet(root)).not.toBeNull();
     await press(-1);
     expect(sheet(root)).toBeNull();
+  });
+
+  it('dims the messages by a layer of its own: no selector reaches from the chat into the list, and the dim stands only while the list does', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[1] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <div className="kt-chat-surface">
+        <div className="fy-chat-log" />
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>
+      </div>,
+    );
+    const dim = () => root.querySelector('.fy-agenda-layer > [data-agenda-dim]');
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim(), 'drawn by the layer, under the sheet').not.toBeNull();
+    expect(dim()?.nextElementSibling?.hasAttribute('data-agenda-drawer')).toBe(true);
+    expect(dim()?.getAttribute('aria-hidden')).toBe('true');
+    // Not a rule that restyles the chat while a list is open: the stylesheet names no :has() at all.
+    const sheetText = readFileSync(new URL('../../../app/features/agenda/agenda-chip.css', import.meta.url), 'utf8');
+    expect(sheetText).not.toContain(':has(');
+    await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).not.toBeNull();
+    // A press ON the dim closes the list (it lies in the layer, but it is the messages' place, not the sheet's).
+    await interact(() => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.assign(event, { clientY: -1 });
+      dim()?.dispatchEvent(event);
+    });
+    expect(dim()).toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).not.toBeNull();
+    // A press inside the sheet leaves it open.
+    await interact(() => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.assign(event, { clientY: -1 });
+      root.querySelector('[data-agenda-drawer] h2')?.dispatchEvent(event);
+    });
+    expect(dim()).not.toBeNull();
+    await click(root, '[data-agenda-line]');
+    expect(dim()).toBeNull();
   });
 
   it('leads to the whole Agenda when more items wait than it lists, and says nothing of it otherwise', async () => {
@@ -432,7 +493,8 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('starts closed on another ferret, and does not spring open again after its last item was done', async () => {
-    const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
+    // Two waits that the same card shows (one card, one prompt id): two rows, so the number opens the LIST, and both go when the card shows.
+    const table = tableOf(askWorld({ '': page([DIALOG, row(7, { ...DIALOG, title: 'Derron asked again' })]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(

@@ -52,7 +52,12 @@ const SignedInSchema = z.strictObject({
 });
 
 /** Waiting on the owner: the Request the owner answers in the app. */
-const WaitingSchema = z.strictObject({ status: z.literal('waiting'), request: z.string().min(1).max(64) });
+const WaitingSchema = z.strictObject({
+  status: z.literal('waiting'),
+  request: z.string().min(1).max(64),
+  /** The request is the machine's own window (no saved account): the page is signed in when it ends, so the ferret opens the site and does not call sign_in again. */
+  window: z.literal('machine').optional(),
+});
 
 /** Where a sign-in stopped, so a ferret and the owner can both act on it. */
 export const SIGN_IN_STOP_STEPS = ['call', 'limit', 'account', 'switch', 'chain', 'request', 'run'] as const;

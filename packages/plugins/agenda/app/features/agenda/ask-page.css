@@ -206,7 +206,8 @@
 
 /* The first lines of a long part, and "More": what stands under it is in the first screen. A key's focus in the hidden lines shows them. */
 .fy-ask-part__text[data-brief] {
-  max-height: 7.5em;
+  /* 16 lines at the words' line height of 1.5: only longer words fold. */
+  max-height: 24em;
   overflow: hidden;
 }
 .fy-ask-part__text[data-brief='cut'] {
@@ -609,25 +610,61 @@
   font-size: var(--text-sm);
 }
 
-/* ---- THE FOUR SEGMENTS (ui/segments.tsx): a 3 px edge and a faint ground in the segment's own colour role, its sign and its name; the same in every item.
-   The name's ink is the colour mixed into the text colour, so it reads at 4.5 : 1 on its ground in both modes (packages/app/tests/unit/segments-contrast.test.ts).
-   The name runs INTO the first line (it floats at the start and the words go on beside and under it) while the segment is narrow, and stands in a column of its own
-   when it is wide: a container query on the segment itself, since an item also stands in a side panel. 8 px between two segments, always. ---- */
+/* ---- THE CARDS (ui/segments.tsx, natalie's drawing, Kirin Dec 26 10:06 PM: "colored card with the field of the card"): every part of an item is a named card with its
+   OWN GROUND in its colour role, a border all round (corner 14 px) and NO stripe at the left; the same in every item, old form or new, and on the topic page (topic-page.css
+   uses the same numbers). The name (the sign and the words, in the role mixed 70 % into the text colour) stands on a line of its own over the words on a phone, and in a column of 248 px
+   from 640 px of the CARD'S own width (a container, since an item also stands in a side panel). "What I need from you" is the strongest: a 2 px border and larger words.
+   DARK: the role 14 % in the surface (need 17 %, choices 8 %). LIGHT, where the same percents look muddy: 9 % (need: the warning 8 % in --warn-bg; choices: --warn-bg 45 % in the surface). ---- */
 .fy-ask-parts,
 [data-ask-why] {
-  gap: 8px;
+  gap: 12px;
+}
+/* Between two cards: 12 px on a phone, 10 px from 640 px of the page (natalie's drawing). */
+@container ask-page (min-width: 640px) {
+  .fy-ask-parts,
+  [data-ask-why] {
+    gap: 10px;
+  }
 }
 [data-ask-why] {
   display: flex;
   flex-direction: column;
 }
-.fy-ask-part[data-seg] {
+.fy-ask-part[data-seg],
+.fy-ask-need[data-seg] {
   --seg: var(--seg-wanted);
+  --card-ground: color-mix(in srgb, var(--seg) 14%, var(--surface));
+  --card-edge: color-mix(in srgb, var(--seg) 38%, var(--surface));
   container-type: inline-size;
-  padding: 0 14px 0 13px;
-  border-inline-start: 3px solid var(--seg);
-  border-radius: 6px 10px 10px 6px;
-  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  border: 1px solid var(--card-edge);
+  border-radius: 14px;
+  background: var(--card-ground);
+}
+:root[data-mode='light'] .fy-ask-part[data-seg],
+:root[data-mode='light'] .fy-ask-need[data-seg] {
+  --card-ground: color-mix(in srgb, var(--seg) 9%, var(--surface));
+}
+.fy-ask-part[data-seg='need'],
+.fy-ask-need[data-seg='need'] {
+  --seg: var(--seg-need);
+  --card-ground: color-mix(in srgb, var(--seg) 17%, var(--surface));
+  border-width: 2px;
+  border-color: color-mix(in srgb, var(--seg) 70%, transparent);
+}
+:root[data-mode='light'] .fy-ask-part[data-seg='need'],
+:root[data-mode='light'] .fy-ask-need[data-seg='need'] {
+  --card-ground: color-mix(in srgb, var(--seg) 8%, var(--warn-bg));
+}
+.fy-ask-part[data-seg='choices'] {
+  --seg: var(--seg-choices);
+  --card-ground: color-mix(in srgb, var(--seg) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--seg) 28%, var(--surface));
+}
+:root[data-mode='light'] .fy-ask-part[data-seg='choices'] {
+  --card-ground: color-mix(in srgb, var(--warn-bg) 45%, var(--surface));
 }
 .fy-ask-part[data-seg='wanted'] {
   --seg: var(--seg-wanted);
@@ -641,88 +678,348 @@
 .fy-ask-part[data-seg='where'] {
   --seg: var(--seg-where);
 }
+.fy-ask-part[data-seg='after'] {
+  --seg: var(--seg-after);
+}
+/* Inside a card: 12 px over, 13 under, 14 at the sides (18 from 640 px). */
 .fy-ask-part__box {
-  padding: 8px 0 10px;
+  padding: 12px 14px 13px;
 }
-/* The name is the first floating piece INSIDE the text box (which may be cut), so the words flow under it and a cut never leaves a column beside it. */
 .fy-ask-part__box .fy-ask-part__text {
-  line-height: 25px;
+  display: block;
+  font-size: 16px;
+  line-height: 1.5;
 }
-/* The floated name is one EM tall, its words stand out of it (overflow visible): one em is always less than a line of the words, at every text size, so the second line
-   goes under the name and is never held beside it by a fraction of a pixel. */
 .fy-ask-part__box .fy-ask-part__head {
-  float: inline-start;
-  height: 1em;
-  min-height: 0;
-  margin: 0 9px 0 0;
-  overflow: visible;
-}
-.fy-ask-part__box > .fy-ask-part__head {
-  float: none;
-  height: auto;
-  margin: 0;
+  margin: 0 0 5px;
 }
 .fy-ask-part__box .fy-ask-part__label {
   display: flex;
   align-items: center;
   gap: 6px;
-  white-space: nowrap;
   font-size: 13px;
-  line-height: 25px;
-  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+  font-weight: 650;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--seg) 70%, var(--fg));
 }
 .fy-ask-part__prose {
-  display: contents;
-}
-/* The prose's own box is a block formatting context (`flow-root`), which nothing flows round a float outside it: while the part is narrow its words must flow
-   under the name, so that box is a plain block here. */
-.fy-ask-part__prose > [data-fy-work-prose] {
   display: block;
-}
-/* Words that begin with a list, a table or a heading start UNDER the name: there the name does not float at all. */
-.fy-ask-part__text:has(.fy-ask-part__prose :is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child)
-.fy-ask-part__head {
-  float: none;
-  height: auto;
+  min-width: 0;
 }
 .fy-ask-part__sign {
   display: inline-flex;
   flex: none;
 }
 .fy-ask-part__sign svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
+}
+/* What I need from you: the first line of its words is larger and stronger. */
+.fy-ask-need__words {
+  font-size: 18px;
+}
+.fy-ask-need__words :is(p, h1, h2, h3, h4):first-child {
+  font-weight: 650;
+}
+.fy-ask-need__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-width: 0;
 }
 @container (min-width: 640px) {
   .fy-ask-part__box {
-    padding-block: 7px;
+    padding: 12px 18px;
   }
-  /* A wide box: the name in a column of its own, one fixed width for every part (so the words stand below each other) that holds the longest name, "The ferret's own idea",
-     with room to spare; the "More" button of a folded part stands in line with the words. */
-  .fy-ask-part__box {
-    --seg-column: 184px;
-  }
+  /* The name in a column of 248 px on the first line of its words; a long name wraps inside it. */
   .fy-ask-part__box .fy-ask-part__text {
     display: grid;
-    grid-template-columns: var(--seg-column) minmax(0, 1fr);
+    grid-template-columns: 248px minmax(0, 1fr);
+    column-gap: 18px;
     font-size: 15px;
-    line-height: 23px;
   }
   .fy-ask-part__box .fy-ask-part__head {
-    float: none;
-    height: auto;
     margin: 0;
-  }
-  .fy-ask-part__box .fy-ask-part__label {
-    font-size: 14px;
-    line-height: 23px;
-  }
-  .fy-ask-part__prose,
-  .fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
-    display: block;
+    align-self: start;
     min-width: 0;
   }
-  .fy-ask-part__box > .fy-ask-part__more {
-    margin-inline-start: var(--seg-column);
+  .fy-ask-part__box .fy-ask-part__label {
+    align-items: flex-start;
+    min-width: 0;
+    font-size: 14px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
+  .fy-ask-need__words {
+    font-size: 17px;
+  }
+  .fy-ask-part__box > .fy-ask-part__more {
+    margin-inline-start: calc(248px + 18px);
+  }
+}
+/* What a program wrote about its question (the command, folder, repository and number) stands in the need's card over the buttons, whole, broken into lines, never cut. */
+.fy-ask-need__facts {
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.fy-ask-need__facts :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* "Your answer": the first card of a closed item, in the accent (natalie's drawing, 2026-12-26). */
+.fy-your-answer {
+  --seg: var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--surface));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+:root[data-mode='light'] .fy-your-answer {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+.fy-your-answer__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fy-your-answer__head .fy-ask-part__label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--accent) 70%, var(--fg));
+}
+.fy-your-answer__time {
+  color: var(--muted);
+  font-size: 13px;
+}
+.fy-your-answer__question {
+  color: var(--muted);
+  font-size: 14px;
+  min-width: 0;
+}
+.fy-your-answer__facts {
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.fy-your-answer__facts :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fy-your-answer__text {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@container ask-page (min-width: 640px) {
+  .fy-your-answer {
+    padding: 12px 18px;
+  }
+  .fy-your-answer__text {
+    font-size: 17px;
+  }
+}
+/* Words of an answer that run long are read in the ordinary size, not as a bold wall. */
+.fy-your-answer__text[data-long] {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.fy-your-answer__lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* Form answers: each field's name 14 px muted, its answer under it 16 px 600, 10 px between; words beside the form come last, 12 px below, ordinary size. */
+.fy-your-answer__when {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.fy-your-answer__line[data-form-field] + .fy-your-answer__line[data-form-field] {
+  margin-top: 2px;
+}
+.fy-your-answer__line[data-form-field] .fy-given__ask {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.fy-your-answer__line[data-form-field] .fy-your-answer__text {
+  font-size: 16px;
+  font-weight: 600;
+}
+.fy-your-answer__line[data-form-words] {
+  margin-top: 4px;
+}
+.fy-your-answer__line[data-form-words] .fy-your-answer__text {
+  font-size: 16px;
+  font-weight: 400;
+}
+@container ask-page (min-width: 640px) {
+  .fy-your-answer__text[data-long],
+  .fy-your-answer__line[data-form-field] .fy-your-answer__text,
+  .fy-your-answer__line[data-form-words] .fy-your-answer__text {
+    font-size: 15px;
+  }
+}
+/* LINKS and TASKS the item is about: one quiet row of 14 px, no card and no heading seen (the name stays for a screen reader). */
+.fy-ask-part[data-ask-part='links'] > .fy-ask-part__head,
+[data-agenda-tasks] > .fy-ask-part__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.fy-ask-part[data-ask-part='links'] .fy-ask-part__text,
+.fy-ask-part[data-ask-part='links'] .fy-ask-part__text p,
+[data-agenda-tasks] {
+  font-size: 14px;
+  color: var(--muted);
+}
+.fy-ask-part[data-ask-part='links'] .fy-ask-part__text {
+  line-height: 1.5;
+}
+
+/* ---- AIR AND INK INSIDE THE CARDS (natalie, josey: Dec 27) ---- */
+/* The words bring their paragraph margins along: the first child of a card's words starts at the top, the last one ends at the bottom, two paragraphs are 8 px apart. */
+.fy-ask-page
+  :is(
+    .fy-ask-part__prose,
+    .fy-ask-need__words,
+    .fy-ask-need__facts,
+    .fy-your-answer__question,
+    .fy-your-answer__facts,
+    .fy-ask-need__body
+  )
+  :is(p, ul, ol, dl, table, pre, blockquote, h1, h2, h3, h4, h5, h6):first-child {
+  margin-block-start: 0;
+}
+.fy-ask-page
+  :is(
+    .fy-ask-part__prose,
+    .fy-ask-need__words,
+    .fy-ask-need__facts,
+    .fy-your-answer__question,
+    .fy-your-answer__facts,
+    .fy-ask-need__body
+  )
+  :is(p, ul, ol, dl, table, pre, blockquote, h1, h2, h3, h4, h5, h6):last-child {
+  margin-block-end: 0;
+}
+.fy-ask-page
+  :is(.fy-ask-part__prose, .fy-ask-need__words, .fy-ask-need__facts, .fy-your-answer__question, .fy-your-answer__facts)
+  p
+  + p {
+  margin-block-start: 8px;
+}
+/* ONE gap between a name and its words in every card: 5 px on the phone (the head's own minimum height is for a part that folds). */
+.fy-ask-part__box .fy-ask-part__head {
+  min-height: 0;
+}
+/* Before the first card 18 px (22 wide): Kirin's own "more space on top". */
+.fy-ask-sheet > .fy-ask-parts {
+  padding-top: 18px;
+}
+@container ask-page (min-width: 640px) {
+  .fy-ask-sheet > .fy-ask-parts {
+    padding-top: 22px;
+  }
+}
+/* What happens after: the words in the full text colour and the size of the other cards. */
+.fy-ask-part[data-ask-part='after'] .fy-ask-page__line,
+.fy-ask-part[data-ask-part='after'] [data-agenda-after] {
+  color: var(--fg);
+  font-size: inherit;
+}
+/* One baseline at 1280: the name and the first line of its words; the name's sign stands in the middle of the name. */
+@container (min-width: 640px) {
+  .fy-ask-part__box .fy-ask-part__text {
+    align-items: baseline;
+  }
+  .fy-ask-part__box .fy-ask-part__head {
+    align-self: baseline;
+  }
+  .fy-ask-part__box .fy-ask-part__label {
+    align-items: center;
+    line-height: 1.5;
+  }
+  .fy-ask-part__box .fy-ask-part__sign {
+    height: auto;
+  }
+}
+/* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
+.fy-your-answer__text[data-note] {
+  font-size: 16px;
+  font-weight: 400;
+}
+/* Closed at a program's question: the facts it wrote (price, tool, project, command, repository) are clear, the question around them is the quiet line. */
+.fy-your-answer[data-program] .fy-your-answer__facts {
+  color: var(--fg);
+  font-size: 16px;
+}
+@container ask-page (min-width: 640px) {
+  .fy-your-answer[data-program] .fy-your-answer__facts {
+    font-size: 15px;
+  }
+}
+
+/* A notice's Got it at the end of its first card: a little room under the words. */
+.fy-ask-part__box > .fy-ask-need {
+  margin-top: 12px;
+}
+
+/* "Said before, 3": one quiet line, closed; a press opens the earlier answers in place. */
+.fy-said-before {
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fy-said-before__toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  min-height: 44px;
+  font: inherit;
+  color: var(--muted, inherit);
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* An arrow after the line that turns when the list is open, so a press is seen to have done something. */
+.fy-said-before__toggle::after {
+  content: '';
+  display: inline-block;
+  margin-left: 8px;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.fy-said-before__toggle[aria-expanded='true']::after {
+  transform: rotate(45deg);
+}
+.fy-said-before__list > :first-child {
+  scroll-margin-top: 12px;
+}
+.fy-said-before__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }

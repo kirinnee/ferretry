@@ -80,3 +80,9 @@ export const openCursor = (agendas: readonly AgendaSummaryRead[], topic: string)
       (lowest, agenda) => (lowest === undefined || numberOf(agenda.id) < numberOf(lowest.id) ? agenda : lowest),
       undefined,
     )?.id;
+
+/** "Changed 12 min ago": when a topic last changed. Empty when it does not parse. */
+export const changedAgo = (at: string, now: number): string => {
+  const changed = Date.parse(at);
+  return Number.isNaN(changed) ? '' : `Changed ${ago(Math.max(0, now - changed))}`;
+};

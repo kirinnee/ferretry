@@ -3,8 +3,10 @@
  * the foot line while they install, the row of the working page and the lines of the end page. It reads one `ToolsView` (the machine's read
  * carries the running job, so a reload finds it again) and decides nothing about screens: `express-flow.tsx` and `pages.tsx` draw it.
  */
-import type { InstallJob, ToolId, ToolsView } from '../../../contract/index.ts';
-import { initialTicks, sentenceNames } from '../host-tools/tools-model.ts';
+import type { InstallJob, ToolId, ToolsView, ToolWay } from '../../../contract/index.ts';
+import { halfWords, nixFootWords, nixRow, passwordInstallLine } from '../host-tools/nix-words.ts';
+import type { Task } from './express-model.ts';
+import { defaultWay, initialTicks, needsPassword, sentenceNames } from '../host-tools/tools-model.ts';
 
 /** "tmux, git and Chrome": a list in running text. */
 function andList(names: readonly string[]): string {
@@ -26,7 +28,13 @@ export interface ToolsPlan {
   /** Every name too, for the card when sudo asks nothing: the press IS the consent, so the card says all of it. */
   readonly every: readonly string[];
   /** How this system gets them, in one word for a person ("apt", "dnf", "Homebrew"); nothing when it is not one of those. */
-  readonly way: string | undefined;
+  readonly manager: string | undefined;
+  /** The way the press takes: Nix first where it fits (or is there), else the system's own manager. */
+  readonly via: ToolWay;
+  /** Nix is there already: the card says "with the Nix on this computer". */
+  readonly nixThere: boolean;
+  /** A /nix is there but no Nix answers: the card says it is left alone. */
+  readonly halfNix: { readonly began: boolean } | undefined;
   readonly chrome: boolean;
   /** sudo asks for a password. */
   readonly asks: boolean;
@@ -53,9 +61,12 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
     all: ids.map(id => label(view, id)),
     head: (loud.length === 0 ? ids : loud).map(id => named(view, id)),
     every: ids.map(id => named(view, id)),
-    way: WAYS[view.manager],
+    manager: WAYS[view.manager],
+    via: defaultWay(view) ?? 'system',
+    nixThere: view.nix?.there === true,
+    halfNix: view.nix?.half,
     chrome: ids.includes('chrome'),
-    asks: view.password !== undefined,
+    asks: needsPassword(view, ids, defaultWay(view)),
   };
 }
 
@@ -65,12 +76,23 @@ export function installLine(plan: ToolsPlan | undefined): string | undefined {
   const time = plan.chrome ? 'A few minutes, 1.5 GB' : 'A minute or two';
   // Where sudo asks, the short names stay and the password page names the rest; where it asks nothing the press is the consent: all of it.
   const names = plan.asks ? plan.head : plan.every;
-  return `Installs ${andList(names)}${plan.way === undefined ? '' : ` with ${plan.way}`}. ${time}${plan.asks ? ', your computer’s password once' : ''}.`;
+  const pass = plan.asks ? ', your computer’s password once' : '';
+  if (plan.via === 'nix') {
+    // Nix is there: nothing to install but the programs, with the Nix of this computer; else Nix comes first, named.
+    if (plan.nixThere) return `Installs ${andList(names)} with the Nix on this computer.`;
+    return `Installs ${andList(['Nix', ...names])}. ${time}${pass}.`;
+  }
+  const system = `Installs ${andList(names)}${plan.manager === undefined ? '' : ` with ${plan.manager}`}. ${time}${pass}.`;
+  return plan.halfNix !== undefined
+    ? `${system} ${halfWords(plan.manager ?? 'the system', plan.halfNix.began)}`
+    : system;
 }
 
 /** The sentence under the password page's title. */
 export const passwordWords = (computer: string, plan: ToolsPlan): string =>
-  `To install on ${computer}: ${sentenceNames(plan.all)}.`;
+  plan.via === 'nix' && !plan.nixThere
+    ? passwordInstallLine(computer)
+    : `To install on ${computer}: ${sentenceNames(plan.all)}.`;
 
 const WORKING: readonly InstallJob['tools'][number]['state'][] = ['waiting', 'installing'];
 
@@ -86,6 +108,9 @@ const verbOf = (ids: readonly ToolId[]): 'is' | 'are' => (ids.length === 1 && id
 
 /** The foot line of the pages while the programs install; nothing when nothing installs. */
 export function footNote(view: ToolsView | undefined): string | undefined {
+  // Nix comes first: its line stands until it is ready, then the programs through it.
+  const nix = view?.job?.state === 'running' ? view.job.nix?.state : undefined;
+  if (nix === 'waiting' || nix === 'installing') return nixFootWords();
   const working = workingIds(view);
   // Only the names of the card (tmux, git, Chrome); the sign-in window and the fonts are named only when nothing else is left.
   const loud = working.filter(id => !QUIET.includes(id));
@@ -110,11 +135,26 @@ export function tmuxOf(view: ToolsView | undefined): TmuxState {
 /** What goes on BEHIND the first answer: the sign-in window, the fonts and Chrome. The first ferret waits for tmux (and git) only. */
 const BEHIND: readonly ToolId[] = ['x11', 'fonts', 'chrome'];
 
-/** The row of the working page ("Installing tmux and git"); nothing when only what goes on behind installs. */
-export function installingRow(view: ToolsView | undefined): string | undefined {
+/** The rows of the working page: Nix ("Nix is ready", or "Nix was left out" with its reason) and "Installing tmux and git". */
+export function installRows(view: ToolsView | undefined): readonly Task[] {
+  if (view === undefined) return [];
+  const job = view.job;
+  const nix = job?.nix;
+  const manager = WAYS[view.manager];
+  const rows: Task[] = [];
+  if (nix !== undefined) {
+    const row = nixRow(nix.state, manager);
+    rows.push({
+      id: 'nix',
+      words: row.words,
+      state: nix.state === 'ready' ? 'done' : nix.state === 'left-out' ? 'left-out' : 'now',
+      ...(nix.state === 'left-out' && nix.why !== undefined ? { reason: nix.why } : {}),
+    });
+  }
   const ids = workingIds(view).filter(id => !BEHIND.includes(id));
-  if (view === undefined || ids.length === 0) return undefined;
-  return `Installing ${andList(ids.map(id => named(view, id)))}`;
+  if (ids.length > 0)
+    rows.push({ id: 'tools', words: `Installing ${andList(ids.map(id => named(view, id)))}`, state: 'now' });
+  return rows;
 }
 
 /** The end page: what still installs behind the first answer. */

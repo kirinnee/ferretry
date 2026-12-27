@@ -661,6 +661,8 @@ const TaskViewShape = {
   activity: CardActivitySchema,
   /** Where the task's loop is now, in words with no ids ("Round 2 of 6. Nova reviews"); absent when Loops told nothing about it. */
   loopNow: z.string().min(1).max(300).optional(),
+  /** It was built or done and went back, and is not built again yet: who said so, and why ("Moved back by Nova: the wrong folder"). */
+  wentBack: z.string().min(1).max(300).optional(),
   rollup: RollupSchema,
   /** The open asks about this task: its gate entry's ask, or an ask that names it. */
   openAsks: z.array(AskRefSchema),

@@ -133,6 +133,8 @@ export interface AskReply {
    * plugin that raised the item. Absent: it has no button to press.
    */
   readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
+  /** The item is closed: the box says "Reply to <ferret>", not "Answer this item". */
+  readonly closed?: true | undefined;
 }
 
 export interface SessionChatPageProps {
@@ -727,7 +729,11 @@ export function SessionChatPage({
                     ? aboutAsk
                       ? {
                           placeholder:
-                            ask?.fields === undefined || !forForm ? 'Answer this item' : 'Add words, or just send',
+                            ask?.closed === true
+                              ? `Reply to ${agentName}…`
+                              : ask?.fields === undefined || !forForm
+                                ? 'Answer this item'
+                                : 'Add words, or just send',
                           answering: ask?.topic ?? 'this item',
                         }
                       : { placeholder: `Reply to ${agentName}…` }

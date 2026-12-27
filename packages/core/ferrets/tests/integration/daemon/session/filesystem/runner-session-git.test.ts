@@ -179,6 +179,27 @@ exit 0
   });
 });
 
+describe('RunnerSessionGit.ignoredPaths of a repository below', () => {
+  it('should THROW, and say whose repository it is, when Git refuses one of another user', async () => {
+    // Arrange
+    const stubbed = await gitOnPath(`#!/bin/sh
+echo "fatal: detected dubious ownership in repository at '/x/shop'" >&2
+exit 128
+`);
+    const plain = await tempDirectory('ignore-other-user');
+
+    // Act
+    const failure = await stubbed.ignoredPaths(plain, ['a'], { below: 'shop' }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert
+    should(failure).be.instanceof(Error);
+    should((failure as Error).message).equal('the repository there belongs to another user of this computer');
+  });
+});
+
 describe('RunnerSessionGit.ignoreRule', () => {
   it('should name the ignore file, line and pattern that covers a path', async () => {
     // Arrange

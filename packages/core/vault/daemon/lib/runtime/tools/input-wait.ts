@@ -19,6 +19,9 @@ import {
 } from '../../../../contract/index.ts';
 import { ASK_REFERENCE_SIGIL, askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 
+/** A request's own number (32 hex digits): what the raising tools hand back, so a ferret can wait on what it was told. */
+const REQUEST_NUMBER = /^[0-9a-f]{32}$/u;
+
 /** Today's agent-tool wait bounds (`AGENT_TOOL_DEFAULT_WAIT_MS`, `AGENT_TOOL_MAX_WAIT_MS`). */
 const INPUT_WAIT_DEFAULT_MS = 10_000;
 const INPUT_WAIT_MAX_MS = 25_000;
@@ -32,7 +35,7 @@ const InputWaitInputSchema = z.strictObject({
     .string()
     .trim()
     .transform(stripAskReferenceSigil)
-    .pipe(z.union([AgendaIdSchema, z.string().regex(PHONE_APPROVAL_ID_PATTERN)])),
+    .pipe(z.union([AgendaIdSchema, z.string().regex(PHONE_APPROVAL_ID_PATTERN), z.string().regex(REQUEST_NUMBER)])),
   timeoutMs: z.number().int().min(100).max(INPUT_WAIT_MAX_MS).optional(),
 });
 
@@ -61,9 +64,29 @@ function approvalSummary(view: PhoneApprovalAgentView): string {
   }
 }
 
+/**
+ * A sign-in run's words: the run's own fixed sentences stand in the view's note, and a typed value or a page's text is in none
+ * of them. Done is the one end that is the ferret's good news; every other end is its sentence, as the run said it.
+ */
+function signInSummary(view: InputAgentView, card: string): string {
+  const note = view.note === undefined ? '' : ` ${view.note}`;
+  switch (view.state) {
+    case 'pending':
+    case 'delivering':
+      return `${card}:${note} Wait again with input_wait.`;
+    case 'delivered':
+      return `${card}: the sign-in is done and this browser profile is signed in. Read your page of the site, or open it with browser_open.`;
+    default:
+      return `${card}:${note === '' ? ` the sign-in ended (${view.state}).` : note}`;
+  }
+}
+
 /** Today's `inputSummary`, word for word: where the card stands, never the value. */
 function inputSummary(view: InputAgentView): string {
   const card = `${ASK_REFERENCE_SIGIL}${view.id}`;
+  if (view.kind === 'sign-in') return signInSummary(view, card);
+  // A page request says "the page": the owner typed into a page, there is no terminal to read.
+  const surface = view.kind === 'page' ? 'page' : 'terminal';
   switch (view.state) {
     case 'pending':
       if (view.results !== undefined)
@@ -74,10 +97,10 @@ function inputSummary(view: InputAgentView): string {
     case 'delivered':
       if (view.results !== undefined) return view.note ?? `${card} was answered.`;
       if (view.source === 'sealed')
-        return `${card}: the secure copy was pasted${view.submitted === true ? ' and Enter pressed' : ''}. Read the terminal at once.`;
-      return `${card}: the owner typed the value${view.submitted === true ? ' and pressed Enter' : ''}. Read the terminal to see what happened.`;
+        return `${card}: the secure copy was pasted${view.submitted === true ? ' and Enter pressed' : ''}. Read the ${surface} at once.`;
+      return `${card}: the owner typed the value${view.submitted === true ? ' and pressed Enter' : ''}. Read the ${surface} to see what happened.`;
     case 'refused':
-      return `${card} was refused${view.reason === undefined ? '' : ` (${view.reason})`}: the value was not typed. Look at the terminal, then raise a new request if it is still needed.`;
+      return `${card} was refused${view.reason === undefined ? '' : ` (${view.reason})`}: the value was not typed. Look at the ${surface}, then raise a new request if it is still needed.`;
     case 'expired':
       return `${card} expired without an answer.`;
     case 'cancelled':
@@ -135,7 +158,9 @@ export function inputTools(
         return refusal('input_wait is a ferret’s own call: it waits on an input that ferret raised');
       const parsed = InputWaitInputSchema.safeParse(input);
       if (!parsed.success)
-        return refusal(`input_wait takes an input id like ${askReference('A7')} and an optional timeoutMs`);
+        return refusal(
+          `input_wait takes an input id like ${askReference('A7')} (or its request number) and an optional timeoutMs`,
+        );
       const waitMs = parsed.data.timeoutMs ?? INPUT_WAIT_DEFAULT_MS;
       if (PHONE_APPROVAL_ID_PATTERN.test(parsed.data.id)) {
         // A phone approval is Accounts': its own service answers, and only for the ferret that raised it.
@@ -146,7 +171,8 @@ export function inputTools(
         return { text: approvalSummary(waited.value), data: waited.value };
       }
       try {
-        const view = await service.agentView(ferret, AgendaIdSchema.parse(parsed.data.id), waitMs);
+        // The ^A id, or the request's own number: found among THIS ferret's requests only, so another ferret's answers as unknown.
+        const view = await service.agentView(ferret, parsed.data.id, waitMs);
         const { observed: _unbound, ...unbound } = view;
         return { text: inputSummary(view), data: unbound };
       } catch (error) {

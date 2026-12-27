@@ -9,7 +9,7 @@ import {
   BackupSwitchAnswerSchema,
   BackupSwitchRequestSchema,
 } from './backup.ts';
-import { GhRunAnswerSchema, GhRunRequestSchema, MAX_GH_ARG_LENGTH, MAX_GH_ARGS } from './gh.ts';
+import { GhRunAnswerSchema, GhRunRequestSchema, MAX_GH_REQUEST_BYTES } from './gh.ts';
 import { MergeConsentStatusSchema, MergeGrantsAnswerSchema } from './merge.ts';
 import {
   GitSshAnswerSchema,
@@ -101,7 +101,7 @@ export const GitMergeGrantEndpoints = endpoints({
 export const GitGhEndpoints = endpoints({
   run: endpoint('POST /v1/git-accounts/gh/run', {
     request: GhRunRequestSchema,
-    maxBytes: MAX_GH_ARGS * MAX_GH_ARG_LENGTH + 8 * 1024,
+    maxBytes: MAX_GH_REQUEST_BYTES,
     response: GhRunAnswerSchema,
   }),
 });

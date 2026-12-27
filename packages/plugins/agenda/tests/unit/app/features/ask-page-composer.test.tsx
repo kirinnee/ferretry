@@ -16,8 +16,10 @@ import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, page, row, tabsPage } from '../../../support/app/ask-world.ts';
 import { waitFor } from '../../../support/app/learning-dom.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 interface Box {
   draft: string;
@@ -176,7 +178,7 @@ describe('one to three answers stand on the message box', () => {
     ]);
     expect(inItem(root)).toBe(0);
     const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
-    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickit is free.']);
+    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickBecause it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
@@ -262,7 +264,20 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
-  it('puts the words in one order: about, what I need, then where we are, background, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
+  it('tells the composer an answered item is closed, so its box says "Reply to", and an open one is not', async () => {
+    const closed = async (over: Parameters<typeof full>[1]): Promise<unknown> => {
+      const { box } = await open(over);
+      const said = box.props.closed;
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return said;
+    };
+    expect(await closed(CHOICE)).toBeUndefined();
+    expect(await closed({ ...CHOICE, state: 'answered' })).toBe(true);
+  });
+
+  it('puts the cards in one order: what I need, about, context, where we are, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
@@ -270,10 +285,11 @@ describe('the composer under an open ask', () => {
     ]);
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'about',
       'need',
-      'where',
+      'choices',
+      'about',
       'background',
+      'where',
       'links',
       'tab',
       'option',
@@ -322,11 +338,13 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('[data-ask-answer]')?.textContent).toContain('My pick: Carrots first');
   });
 
-  it('a choice says "What I need from you" to a screen reader alone, has no Ask beside its parts, and keeps its Skip', async () => {
+  it('a choice has its "What I need from you" card with a visible name, has no Ask beside its parts, and keeps its Skip', async () => {
     const { root } = await open(CHOICE);
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
-    for (const words of ['What this is about', 'What I need from you'])
-      expect([...root.querySelectorAll('h2')].find(each => each.textContent === words)?.className).toBe('sr-only');
+    for (const words of [/^What (you wanted|this is about)$/u, /^What I need from you$/u])
+      expect([...root.querySelectorAll('h2')].find(each => words.test(each.textContent ?? ''))?.className).toBe(
+        'fy-ask-part__label',
+      );
     expect([...root.querySelectorAll('button')].filter(each => each.textContent === 'Ask')).toEqual([]);
     await click(root, '[data-ask-more]');
     const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
@@ -811,6 +829,43 @@ describe('the composer under an open ask', () => {
   it('still says what was asked once the ask is closed', async () => {
     const { root } = await open({ type: 'reply', state: 'answered', howToResolve: 'What should it be called?' });
     expect(root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('What should it be called?');
+  });
+
+  it('a closed choice, and a closed item with a short title and a long question, still say what was asked (until "Your answer" says it)', async () => {
+    const choice = await open({ ...CHOICE, state: 'answered' });
+    expect(choice.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Pick one place.');
+    await mounted?.unmount();
+    const long = await open({
+      type: 'reply',
+      state: 'answered',
+      title: 'Naming',
+      howToResolve:
+        'Which of the three names should the garden app wear in the store, and who decides the final spelling?',
+    });
+    expect(long.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Which of the three names');
+  });
+
+  it('a closed permission and a closed merge question still show the command, or the repository and the number, that the Yes was for', async () => {
+    const permission = await open({
+      type: 'permission',
+      state: 'answered',
+      title: 'Run a command',
+      howToResolve: 'Allow: git push origin release/5.0 in /work/garden',
+    });
+    expect(permission.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain(
+      'git push origin release/5.0 in /work/garden',
+    );
+    await mounted?.unmount();
+    const merge = await open({
+      type: 'choice',
+      state: 'answered',
+      title: 'Merge it?',
+      howToResolve: 'Merge pull request 41 of kirinnee/garden into main?',
+      options: [{ label: 'Merge' }, { label: 'Not now' }],
+    });
+    expect(merge.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain(
+      'pull request 41 of kirinnee/garden into main',
+    );
   });
 
   it('never answers past a file in the box: it says so, and nothing is sent', async () => {

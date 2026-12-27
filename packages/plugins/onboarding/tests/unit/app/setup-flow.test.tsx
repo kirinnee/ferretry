@@ -34,6 +34,7 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
+import { unfinishedProjectSetup } from '../../../app/features/setup-flow/project-resume.ts';
 import { endFinishing, finishingOf } from '../../../app/features/setup-flow/finishing.ts';
 import { EndPage } from '../../../app/features/setup-flow/end-page.tsx';
 import { leaveNotSaved, readNotSaved } from '../../../app/features/setup-flow/not-saved.ts';
@@ -436,6 +437,8 @@ function setup(options: {
     /** Whether the runtime can start (default true). */
     readonly available?: boolean;
   }[];
+  /** What `GET /v1/git-accounts` answers: the connected accounts, or `passkey` (the step-up refusal a machine gives a read it did not ask for). Default: nothing answers. */
+  readonly gitAccounts?: readonly { readonly id: string; readonly login: string }[] | 'passkey' | 'hang';
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
   readonly configFiles?: Record<string, string | null>;
   /** What the machine says about its tools (`GET /v1/onboarding/host-tools`): rows, or `fails` when the read is refused. */
@@ -505,6 +508,14 @@ function setup(options: {
           return options.installProgress?.() ?? { running: false, items: [] };
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
+        if (route === 'GET /v1/git-accounts') {
+          // Nothing answers by default: the closing page's read is quiet and is never an answer of the flow.
+          if (options.gitAccounts === undefined) return null;
+          if (options.gitAccounts === 'hang') return new Promise(() => undefined);
+          if (options.gitAccounts === 'passkey')
+            throw Object.assign(new Error('passkey first'), { status: 403, code: 'grant_step_up_required' });
+          return options.gitAccounts;
+        }
         if (route === 'GET /v1/runtimes')
           return {
             runtimes: (options.runtimes ?? []).map(({ available, ...runtime }) => ({
@@ -3307,15 +3318,15 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     stepHost: true as const,
     state: 'pending' as const,
   });
-  /** A machine whose own setup is finished, upgraded to carry Projects' two device pages (the second is new). */
+  /** A machine whose own setup is finished, upgraded to carry Projects' two device pages, in the order the manifest gives them: Connect GitHub (89) BEFORE Your first ferret (90). */
   const upgraded = (): Machine => {
     const machine = fakeDaemon(A, 'Studio', { withFake: false });
     return {
       ...machine,
       steps: [
         ...machine.steps.map(step => ({ ...step, state: 'done' as const })),
+        clientStep('github', 'Connect GitHub', 89),
         clientStep('first-ferret', 'Your first ferret', 90),
-        clientStep('github', 'Connect GitHub', 91),
       ],
     };
   };
@@ -3450,32 +3461,81 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     expect(ended()).toBe(true);
   });
 
-  it('and so does one whose machine already has a project (the project page passes itself over, then so does Connect GitHub)', async () => {
+  it('and so does one whose machine already has a project and whose first ferret was answered (nothing is drawn before Connect GitHub, so it passes itself over)', async () => {
     machineHasProject.value = true;
     view = await mount(
-      setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') }).tree,
+      setup({
+        machines: [upgraded()],
+        search: GUIDED_REPAIR,
+        storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
+      }).tree,
     );
     await settle();
     expect(ended()).toBe(true);
     expect(row('client:projects.github')).toBeNull();
   });
 
-  it('a run that DID draw a page offers it: project setup, then Connect GitHub, then the end', async () => {
+  it('a run that DID draw a page offers it, in the manifest order: Connect GitHub (89), then project setup (90), then the end', async () => {
     view = await mount(setup({ machines: [upgraded()], search: GUIDED_REPAIR }).tree);
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
-    // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on GitHub.
+    expect(pageKey()).toBe('projects.github');
+    // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on the first ferret.
     expect(progressText()).toStartWith('Step 2 of 3 · Projects');
     await next();
     await settle();
-    expect(pageKey()).toBe('projects.github');
+    expect(pageKey()).toBe('projects.first-ferret');
     expect(progressText()).toStartWith('Step 3 of 3 · Projects');
     await press('[data-step-back]');
     await settle();
     expect(progressText()).toStartWith('Step 2 of 3 · Projects');
+  });
+
+  describe('the mark the pages leave must never reopen setup at every start (second device, machine with projects)', () => {
+    const asStorage = (store: Map<string, string>) => ({
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    });
+
+    it('closed on the GitHub page: setup comes back (the mark is open)', async () => {
+      machineHasProject.value = true;
+      const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR });
+      view = await mount(run.tree);
+      await settle();
+      await next(); // appearance
+      await settle();
+      expect(pageKey()).toBe('projects.github');
+      expect(unfinishedProjectSetup(asStorage(run.store))).toBe(A);
+    });
+
+    it('walked to the end (Next, or Skip for now, then the first ferret answered or passed): no mark stays', async () => {
+      machineHasProject.value = true;
+      const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR });
+      view = await mount(run.tree);
+      await settle();
+      for (let pages = 0; pages < 6 && !ended(); pages += 1) {
+        await next();
+        await settle();
+      }
+      expect(ended()).toBe(true);
+      expect(unfinishedProjectSetup(asStorage(run.store))).toBeUndefined();
+    });
+
+    it('a finished setup (the first ferret answered) opens no mark and is not reopened', async () => {
+      machineHasProject.value = true;
+      const run = setup({
+        machines: [upgraded()],
+        search: GUIDED_REPAIR,
+        storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
+      });
+      view = await mount(run.tree);
+      await settle();
+      expect(ended()).toBe(true);
+      expect(unfinishedProjectSetup(asStorage(run.store))).toBeUndefined();
+    });
   });
 
   it('Skip for now on project setup forgets the folder draft at once, before the next page (E-257 MUST 3)', async () => {
@@ -3484,10 +3544,13 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     run.store.set(draft, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
     view = await mount(run.tree);
     await settle();
+    expect(pageKey()).toBe('projects.github');
+    // Skip for now on Connect GitHub leads straight to the first ferret; skipping THAT forgets the folder draft at once.
+    await click('Skip for now');
+    await settle();
     expect(pageKey()).toBe('projects.first-ferret');
     await click('Skip for now');
     await settle();
-    expect(pageKey()).toBe('projects.github');
     expect(run.store.has(draft)).toBe(false);
   });
 
@@ -3500,22 +3563,22 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     expect(pageKey()).toBe('projects.github');
   });
 
-  it('Back from Connect GitHub lands on project setup and STAYS there, even when it was the first page and made a project', async () => {
+  it('Back from project setup lands on Connect GitHub and STAYS there, even when the machine has a project by then', async () => {
     machineHasProject.value = true; // the machine has one by the time the person is back here: the run made it
     const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') });
     machineHasProject.value = false;
     view = await mount(run.tree);
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
-    await next(); // registers the project
-    await settle();
     expect(pageKey()).toBe('projects.github');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
     machineHasProject.value = true;
     await press('[data-step-back]');
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
+    expect(pageKey()).toBe('projects.github');
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
+    expect(pageKey()).toBe('projects.github');
   });
 
   it('Skip for now on Connect GitHub ends, remembers it for later, and "Finish later" opens the GitHub accounts page', async () => {
@@ -3529,10 +3592,13 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     view = await mount(run.tree);
     await settle();
     await next(); // appearance
-    await next(); // folders
     await settle();
     expect(pageKey()).toBe('projects.github');
     await click('Skip for now');
+    await settle();
+    // Skip for now leads straight to the first ferret, never to a second question about GitHub.
+    expect(pageKey()).toBe('projects.first-ferret');
+    await next();
     await settle();
     expect(ended()).toBe(true);
     const later = JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object };
@@ -3575,7 +3641,7 @@ describe('steps the setup never asks (asked: false)', () => {
       { ...must(welcome, 'a welcome step'), state },
       { ...unasked('voice', 'speedups', 'Speed-ups', 6), state },
       { ...unasked('warden', 'warden', 'Let the Warden watch your ferrets?', 60), state },
-      unasked('projects', 'github', 'Connect GitHub', 91, 'client'),
+      unasked('projects', 'github', 'Connect GitHub', 89, 'client'),
     ],
   });
   const settleAll = async (): Promise<void> => {
@@ -3675,6 +3741,33 @@ describe('steps the setup never asks (asked: false)', () => {
     );
     expect(rowKeys()).not.toContain('projects.github');
     expect(run.store.get(CLIENT_LEDGER_KEY) ?? '').not.toContain('projects.github');
+  });
+
+  it('the small card goes when a GitHub account is already there, and stays when none is or the list wants the passkey', async () => {
+    for (const [accounts, shown] of [
+      [[{ id: 'github-1', login: 'anna' }], false],
+      [[], true],
+      ['passkey', true],
+    ] as const) {
+      reset();
+      const run = setup({ machines: [machine()], gitAccounts: accounts });
+      await reachEnd(run);
+      await settleAll();
+      expect(view?.container.querySelector('[data-flow-end-offer="github"]') !== null, JSON.stringify(accounts)).toBe(
+        shown,
+      );
+      await view?.unmount();
+      view = undefined;
+    }
+  });
+
+  it('draws no card while the account read is still out (it would show and go), and the card comes with a "none"', async () => {
+    reset();
+    const run = setup({ machines: [machine()], gitAccounts: 'hang' });
+    await reachEnd(run);
+    await settleAll();
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-flow-end-offer="github"]')).toBeNull();
   });
 
   it('a page that is never drawn and remembers "unfinished" (Lessons headless) is set, not left: the heading reads "You\'re set."', async () => {
