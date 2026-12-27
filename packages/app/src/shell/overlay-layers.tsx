@@ -291,7 +291,8 @@ export function OverlayFrame({
         return;
       }
       // No width at all: the chat is not drawn (the side column was given the whole row): the item goes with it, hidden, not over the panel.
-      if (box.width <= 0) {
+      // (With no layout at all, as in a unit test's fake document, the row has no width either: that is not "hidden", the frame is just zero.)
+      if (box.width <= 0 && (chat.closest('.fy-ferret-row')?.getBoundingClientRect().width ?? 0) > 0) {
         setChatRect(null);
         setColumnHidden(true);
         return;

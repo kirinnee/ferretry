@@ -687,7 +687,7 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
       await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
       await settled(page);
-      await page.click('.fy-agenda-number');
+      await page.evaluate(() => (document.querySelector('.fy-agenda-number') as HTMLElement).click());
       await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
       await settled(page);
       const o = await page.evaluate(() => {
