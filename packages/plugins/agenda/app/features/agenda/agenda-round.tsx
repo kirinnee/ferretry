@@ -127,6 +127,9 @@ export const roundWords = (round: AgendaRound, need: string | undefined): PageWo
   const page = itemPageOf(round);
   return {
     about: partShown(page, 'about') ? agenda.premise : undefined,
+    basis: page?.basis,
+    around: page?.around,
+    idea: page?.idea,
     need: page === undefined ? need : partShown(page, 'need') ? page.need : undefined,
     where: partShown(page, 'where') ? agenda.whereWeAre : undefined,
     background: page === undefined ? (saysOf(round)?.words ?? agenda.context) : undefined,
@@ -149,6 +152,7 @@ const papersOf = ({ agenda }: AgendaRound): string =>
 /** Whether {@link AgendaRoundRest} has nothing to draw. */
 export const nothingToLookUp = (round: AgendaRound, words: PageWords): boolean =>
   words.where === undefined &&
+  words.around === undefined &&
   words.background === undefined &&
   round.agenda.links.tasks.length === 0 &&
   papersOf(round) === '';
@@ -175,6 +179,29 @@ export function AgendaRoundRest({
   const papers = papersOf(round);
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
+      {words.around === undefined ? null : (
+        <AskSection
+          allows={allows}
+          docKey={`agenda:${id}:around`}
+          label="Context"
+          part="around"
+          shut={isLong(words.around)}
+          text={words.around}
+        />
+      )}
+      {words.background === undefined ? null : (
+        <div data-agenda-context="">
+          <AskSection
+            allows={allows}
+            docKey={`agenda:${id}:context`}
+            label={says === undefined ? 'Context' : `What ${displayCallsign(says.name)} says`}
+            ownName={says !== undefined}
+            part="background"
+            shut={says === undefined && isLong(words.background)}
+            text={words.background}
+          />
+        </div>
+      )}
       {words.where === undefined ? null : (
         <AskSection
           allows={allows}
@@ -183,19 +210,6 @@ export function AgendaRoundRest({
           part="where"
           text={words.where}
         />
-      )}
-      {words.background === undefined ? null : (
-        <div data-agenda-context="">
-          <AskSection
-            allows={allows}
-            docKey={`agenda:${id}:context`}
-            label={says === undefined ? 'Around it' : `What ${displayCallsign(says.name)} says`}
-            ownName={says !== undefined}
-            part="background"
-            shut={says === undefined && isLong(words.background)}
-            text={words.background}
-          />
-        </div>
       )}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
       {papers === '' ? null : <AskSection docKey={`agenda:${id}:links`} label="Links" part="links" text={papers} />}

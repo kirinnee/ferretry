@@ -1576,9 +1576,9 @@ export class AsksService {
     return action?.type === 'choice' ? action.options?.find(option => option.id === answer.choice)?.label : undefined;
   }
 
-  /** The fields of the form an agenda's current round asked, for the words a ferret is told; none for any other reply. */
+  /** The fields of the form an agenda's current round asked, for the words a ferret is told: a form filled in, or answered in words alone. */
   async #formFields(row: AskDb, answer: AnswerInput): Promise<readonly AgendaFormField[] | undefined> {
-    if (row.kind !== 'agenda' || answer.values === undefined) return undefined;
+    if (row.kind !== 'agenda' || (answer.values === undefined && answer.effect !== 'clarify')) return undefined;
     const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
     if (object === undefined || object === null) return undefined;
     const rounds = (JSON.parse(object.body_json) as { rounds?: { action?: { type?: string; fields?: unknown } }[] })

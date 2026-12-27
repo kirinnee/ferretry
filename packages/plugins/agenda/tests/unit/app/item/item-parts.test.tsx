@@ -322,17 +322,45 @@ describe('parts left out', () => {
     expect(root.textContent).not.toContain('Two chores are left.');
   });
 
-  it('the round words of an agenda with NO page are where and then background; the about part is not among them', async () => {
+  it('the round words of an agenda with NO page are context (background) and then where; the about part is not among them', async () => {
     const read = roundOf({}, { type: 'got-it' });
     (read as { page?: unknown }).page = undefined;
     (read.agenda as { context: string }).context = 'Some background.';
     mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
     expect([...root.querySelectorAll('[data-ask-part]')].map(each => each.getAttribute('data-ask-part'))).toEqual([
-      'where',
       'background',
+      'where',
     ]);
     expect(roundWords(read, undefined).about).toBe('The garden needs a few chores.');
+  });
+});
+
+describe('the segments an item with a page draws', () => {
+  const withPage = (page: Record<string, unknown>) => {
+    const read = roundOf(page, { type: 'got-it' });
+    (read.agenda as { whereWeAre: string }).whereWeAre = 'Two chores are left.';
+    return read;
+  };
+  it('draws Context, then Where we are, from the new optional parts; one that is not written is not drawn', async () => {
+    mounted = await mountShell(
+      <Rest round={withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.' })} />,
+    );
+    const order = [...mounted.container.querySelectorAll('[data-seg]')].map(each => each.getAttribute('data-seg'));
+    expect(order).toEqual(['around', 'where']);
+    expect(mounted.container.querySelector('[data-ask-part="around"]')?.textContent).toContain(
+      'The shed is next door.',
+    );
+  });
+
+  it('reads basis, around and idea from the page, and none of them from an item without them', () => {
+    const words = roundWords(
+      withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
+      undefined,
+    );
+    expect([words.basis, words.around, words.idea]).toEqual(['A note.', 'Beside.', true]);
+    const old = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [] }), undefined);
+    expect([old.basis, old.around, old.idea]).toEqual([undefined, undefined, undefined]);
   });
 });
 
@@ -358,7 +386,7 @@ describe('the card of a task\u2019s result', () => {
   it('keeps the long background of any other item shut under its own name', async () => {
     mounted = await mountShell(<Rest round={resultRound([])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
-    expect(part?.getAttribute('aria-label')).toBe('Around it');
+    expect(part?.getAttribute('aria-label')).toBe('Context');
     expect(part?.querySelector('[aria-expanded="false"]')).not.toBeNull();
   });
 });
