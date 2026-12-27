@@ -1224,7 +1224,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     not hard to undo; a find-out that goes to `done`; a task a ferret made that nobody triaged, which begins as tiny. **For a deed** (an `act`, or a task about sign-in, money, deleting or going live)
     **each of them serves once**: after it was built or done, going back means back to `spec`, the yes comes off, and the owner is asked anew. An older press or older words do not count a second time.
   - **After a step back from built or done** (`daemon/lib/work/step-back.ts`) only what is younger counts: a review, a merge, a yes to a deed. `parked` and `stalled` count as the stage they left.
-    The card says "Moved back by <name>: why" until the task is built again, and each open task that waits on it hears it in its story.
+    On the board the task says "Moved back by <name>: why" until the task is built again, and each open task that waits on it hears it in its story.
   - **Held for the owner stays held.** A step back of a task the rounds stopped is parked with the hold and goes on at that stage after the owner's answer; nothing goes forward before it.
   - **The question about its plan goes with it.** Back before `spec` it is taken back (while the owner is just answering, nothing moves); at `spec` again it is asked again, never about a version
     the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
