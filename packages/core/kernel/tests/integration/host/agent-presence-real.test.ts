@@ -55,9 +55,6 @@ test('a real process named agy with HOME inside the asked home is found, by prog
     const mine = '/made/up/agent-homes/real-a';
     const agy = await run('agy', `${mine}/home`);
     const found = await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] });
-    console.log(
-      `TABLE|scan|${JSON.stringify(found)} pid=${agy.pid} listed=${(await procTable.pids()).includes(agy.pid)} look=${JSON.stringify(await procTable.look(agy.pid, mine))}`,
-    );
     expect(found).toEqual({ kind: 'running', program: 'agy', pid: agy.pid });
     const other = await agentMayRun({ table: procTable, uid, home: '/made/up/agent-homes/real-b', programs: ['agy'] });
     expect(other).toEqual({ kind: 'clear' });
