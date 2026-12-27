@@ -83,6 +83,8 @@ interface Taken {
   readonly argv: readonly string[];
   readonly words: readonly string[];
   readonly value: (flag: string) => string | undefined;
+  /** Where the flag itself stands in the command: found by the walk, so a value that looks like a flag is never taken for one. */
+  readonly at: (flag: string) => number | undefined;
   readonly has: (flag: string) => boolean;
 }
 
@@ -102,28 +104,35 @@ const longOf = (flag: string): string => LONG[flag] ?? flag;
 function take(argv: readonly string[]): Taken {
   const known = commandFlags(`${argv[0]} ${argv[1]}`);
   const values = new Map<string, string>();
+  const places = new Map<string, number>();
   for (let at = 2; at < argv.length; at++) {
     const arg = argv[at] as string;
     if (!arg.startsWith('-')) continue;
+    const place = at;
     const [name, inline] = arg.split(/=(.*)/su, 2) as [string, string?];
+    // `gh` reads 0, f, F, False and more as off: the question would say one thing and GitHub get another.
+    if (known?.boolean.has(name) === true && inline !== undefined && inline !== 'true' && inline !== 'false')
+      return refuse(`${name} is a switch: write it alone, or with =true or =false.`);
     const value = known?.value.has(name) === true ? (inline ?? argv[++at] ?? '') : (inline ?? 'true');
     if (name === '-f' || name === '--raw-field') continue;
     const flag = longOf(name);
     if (values.has(flag)) return refuse(`${flag} stands twice in this command. Name it once.`);
     values.set(flag, value);
+    places.set(flag, place);
   }
   return {
     argv,
     words: positionals(argv) ?? [],
     value: flag => values.get(flag),
+    at: flag => places.get(flag),
     has: flag => values.has(flag) && values.get(flag) !== 'false',
   };
 }
 
 /** The same command with this flag at this value. */
-function withFlag(argv: readonly string[], flag: string, value: string): readonly string[] {
-  const at = argv.findIndex(arg => longOf(arg.split('=', 1)[0] as string) === flag);
-  if (at < 0) return [...argv, flag, value];
+function withFlag({ argv, at: placeOf }: Taken, flag: string, value: string): readonly string[] {
+  const at = placeOf(flag);
+  if (at === undefined) return [...argv, flag, value];
   return (argv[at] as string).includes('=')
     ? [...argv.slice(0, at), `${flag}=${value}`, ...argv.slice(at + 1)]
     : [...argv.slice(0, at), argv[at] as string, value, ...argv.slice(at + 2)];
@@ -196,7 +205,7 @@ const PLANS: Readonly<Record<string, Make>> = {
       ),
     );
     return {
-      argv: withFlag(command.argv, '--ref', ref),
+      argv: withFlag(command, '--ref', ref),
       deed: `start workflow ${name}`,
       facts: [
         flow.line,
@@ -229,7 +238,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     const { branch, seenBy } = await github.repository();
     const at = await tagPlan(tag, command.value('--target') ?? branch, github);
     return {
-      argv: at.there ? command.argv : withFlag(command.argv, '--target', at.sha),
+      argv: at.there ? command.argv : withFlag(command, '--target', at.sha),
       deed: `make release ${tag}`,
       facts: [
         at.line,
@@ -249,7 +258,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     const sha = target === undefined ? undefined : await github.named(target);
     const pinned = moved === undefined ? sha : moved.there ? undefined : moved.sha;
     return {
-      argv: pinned === undefined ? command.argv : withFlag(command.argv, '--target', pinned),
+      argv: pinned === undefined ? command.argv : withFlag(command, '--target', pinned),
       deed: `change release ${tag}`,
       facts: [now.line, ...(moved === undefined ? [] : [moved.line]), `- Seen by ${seenBy}`],
       seen: [now.seen, moved?.sha ?? null, sha ?? null, seenBy],

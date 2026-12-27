@@ -131,6 +131,18 @@ describe('a yes lets exactly the command through that was shown, once', () => {
     expect(w.sent).toHaveLength(1);
   });
 
+  test('two ferrets with the same command at once: a question each, and the yes to one lets nothing of the other through', async () => {
+    const w = world();
+    await Promise.all([w.gh(RELEASE), w.gh(RELEASE, 'maple')]);
+    const asks = [...w.store.asks.values()].map(each => each.full);
+    expect(asks.map(each => each.about.ref).sort()).toEqual(['maple', 'willow']);
+    await w.answer(asks.find(each => each.about.ref === 'maple')?.id as string, ALLOW);
+    const [willow, maple] = await Promise.all([w.gh(RELEASE), w.gh(RELEASE, 'maple')]);
+    expect(willow).toEqual({ refused: expect.stringContaining('Still waiting') });
+    expect(maple).toMatchObject({ exitCode: 0 });
+    expect(w.sent).toHaveLength(1);
+  });
+
   test('a send that failed is not sent again by the same yes', async () => {
     const w = world();
     await w.gh(RELEASE);
@@ -340,6 +352,40 @@ describe('who is not asked', () => {
     expect(w.store.asks.size + w.sent.length).toBe(0);
   });
 
+  test('a switch is written alone, with =true or with =false: any other word is refused, for GitHub might read it as off', async () => {
+    const SWITCHES: readonly (readonly [readonly string[], readonly string[]])[] = [
+      [RELEASE, ['--draft', '-d', '--prerelease', '-p', '--generate-notes', '--latest', '--verify-tag']],
+      [
+        ['release', 'edit', 'v1'],
+        ['--draft', '--prerelease', '--latest', '--verify-tag'],
+      ],
+      [
+        ['release', 'delete', 'v1'],
+        ['--yes', '-y', '--cleanup-tag'],
+      ],
+      [
+        ['release', 'delete-asset', 'v1', 'app.zip'],
+        ['--yes', '-y'],
+      ],
+      [['label', 'delete', 'bug'], ['--yes']],
+      [['issue', 'delete', '12'], ['--yes']],
+    ];
+    for (const [argv, switches] of SWITCHES)
+      for (const flag of switches)
+        for (const word of ['0', 'F', 'f', 'False', 'FALSE', '1', 'T', 'no', '']) {
+          const w = world();
+          const said = [...argv, `${flag}=${word}`];
+          expect(await w.gh(said), said.join(' ')).toEqual({ refused: expect.stringContaining('is a switch') });
+          expect(w.store.asks.size + w.sent.length).toBe(0);
+        }
+    const on = world();
+    await on.gh([...RELEASE, '--draft=true']);
+    expect(on.last()?.why).toContain('A draft: only who may write here sees it');
+    const off = world();
+    await off.gh([...RELEASE, '--draft=false']);
+    expect(off.last()?.why).toContain('Seen by everybody, at once');
+  });
+
   test('what GitHub does not have, or does not say, is no question either', async () => {
     const w = world();
     for (const argv of [
@@ -422,6 +468,16 @@ describe('what the person sees', () => {
     w.github['/repos/acme/app/commits/tags/v1.2'] = { sha: NEXT };
     await w.gh(['release', 'edit', 'v1', '--tag', 'v1.2']);
     expect(w.last()?.why).toContain(`- Tag: \`v1.2\`, which stands at commit \`${NEXT}\``);
+  });
+
+  test('a text that looks like a flag is never taken for it: the real target is the one that is pinned', async () => {
+    const w = world();
+    await w.gh(['release', 'create', 'v2', '--notes', '--target=main', '--target', 'next']);
+    await w.answer(w.last()?.id as string, ALLOW);
+    await w.gh(['release', 'create', 'v2', '--notes', '--target=main', '--target', 'next']);
+    expect(w.sent).toEqual([
+      ['release', 'create', '-R', 'acme/app', 'v2', '--notes', '--target=main', '--target', NEXT],
+    ]);
   });
 
   test('a workflow on another branch says when that branch has another version of it', async () => {
