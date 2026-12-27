@@ -126,6 +126,9 @@ exec </dev/null
 trap '' PIPE
 echo '@@begin'
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+install -d -m 0700 /var/lib/ferretry && chmod 0700 /var/lib/ferretry
+exec 9>>/var/lib/ferretry/tools.lock
+flock -n 9 || { echo '@@busy'; echo '@@end'; exit 0; }
 apt="apt-get -o DPkg::Lock::Timeout=300"
 $apt update >/dev/null 2>&1
 one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }
@@ -175,6 +178,9 @@ exec </dev/null
 trap '' PIPE
 echo '@@begin'
 export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+install -d -m 0700 /var/lib/ferretry && chmod 0700 /var/lib/ferretry
+exec 9>>/var/lib/ferretry/tools.lock
+flock -n 9 || { echo '@@busy'; echo '@@end'; exit 0; }
 one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }
 FY_TOOLS_EOF
 }
@@ -353,6 +359,7 @@ tools_progress() {
     "@@start "*) echo "   installing ${progress_line#@@start } ..." ;;
     "@@ok "*) echo "   ✅ ${progress_line#@@ok }" ;;
     "@@failed "*) echo "   ❌ ${progress_line#@@failed } did not install" ;;
+    "@@busy"*) echo "   Another install of these tools runs on this computer right now, so nothing was changed. Try again in a few minutes." ;;
     esac
   done
 }

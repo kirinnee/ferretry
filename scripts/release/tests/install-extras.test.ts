@@ -234,4 +234,14 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.out).toContain('Install git, Google Chrome now?');
     expect(extrasLog(result.home)).toBe(scriptFor('brew', ['git', 'chrome']) ?? 'NO-SCRIPT');
   });
+
+  test('another root install of these tools runs (the text says @@busy): the line says so plainly and that nothing was changed, never "done"', async () => {
+    const busy = ["echo '@@begin'", "echo '@@busy'", "echo '@@end'"].join('\n');
+    const result = await run({ stubs: { ...root, 'stub-sh': busy }, answers: 'y\n', env: EXTRAS });
+    expect(result.out).toContain(
+      'Another install of these tools runs on this computer right now, so nothing was changed. Try again in a few minutes.',
+    );
+    expect(result.out).not.toContain('✅');
+    expect(result.out).not.toContain('did not install');
+  });
 });
