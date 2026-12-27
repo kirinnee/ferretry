@@ -1,0 +1,36 @@
+/* "GOT IT" AS THE ANSWER (Kirin, 2026-12-26: the answers must look like proper buttons; natalie's drawing, lizzette's yes): where an item's ONE
+   answer is "Got it" the button is filled like the answers on the box: the accent ground with its own text colour, PLAIN (no brush marks of the
+   look, no textured edge, no inner shade), 12px corners, 44px high, the words 15px, the focus ring left alone. A phone keeps the width it had; from a
+   wide screen it stands at the start, 160 to 240px, not a bar across the page. No "My pick": there is nothing to pick between. Every other answer,
+   above all one that ALLOWS something (a permission, a merge, a push, a sign-in), is drawn exactly as before. */
+.kt-btn.fy-ask-choice[data-got-it] {
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  background-image: none;
+  color: var(--accent-fg);
+  clip-path: none;
+  border-image: none;
+  font-size: 15px;
+  font-weight: 700;
+}
+.kt-btn.fy-ask-choice[data-got-it]:not(:focus-visible) {
+  box-shadow: none;
+}
+.kt-btn.fy-ask-choice[data-got-it]::before,
+.kt-btn.fy-ask-choice[data-got-it]::after {
+  content: none;
+  display: none;
+}
+@media (min-width: 640px) {
+  .fy-ask-page__answers:has(> .fy-ask-choice[data-got-it]) {
+    justify-content: flex-start;
+  }
+  .kt-btn.fy-ask-choice[data-got-it] {
+    flex: 0 1 auto;
+    width: 100%;
+    min-width: 160px;
+    max-width: 240px;
+  }
+}
