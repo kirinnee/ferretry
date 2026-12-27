@@ -277,7 +277,11 @@ describe('a press', () => {
     expect(shown.rows[0]?.words).toBe('This project is itself a repository, so nothing is copied into it.');
     expect(shown.rows.every(row => row.path === undefined)).toBe(true);
     const answer = await w.press([1, 2]);
-    expect(answer.jobs).toEqual([]);
+    // each row ends as "not copied" with the sentence; nothing is linked, no key is made, nothing runs
+    expect(answer.jobs.map(job => job.state)).toEqual(['not-copied', 'not-copied']);
+    expect(
+      answer.jobs.every(job => job.words === 'This project is itself a repository, so nothing is copied into it.'),
+    ).toBe(true);
     expect(w.linked).toEqual([]);
     expect(w.keyCalls).toEqual([]);
     expect(w.ran).toEqual([]);
