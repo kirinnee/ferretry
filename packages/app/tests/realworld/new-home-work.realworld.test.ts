@@ -61,7 +61,7 @@ describe.skipIf(!on)('a new home shows Agenda, Board and Topics', () => {
             }),
           );
         const switchOf = (all: readonly { words: string; on: boolean }[], word: string) =>
-          all.find(entry => new RegExp(`\\b${word}\\b`, 'u').test(entry.words));
+          all.find(entry => entry.words.startsWith(word));
         await sleep(1500);
         const seen = await readSwitches();
         await page.screenshot({ path: join(out, `new-home-${vp}.png`) });
