@@ -1,7 +1,7 @@
 # Claude Code through any Anthropic-compatible gateway.
 label: Custom gateway
 harness: claude
-summary: Any gateway that speaks the Anthropic Messages API. Fill in its address and the model it serves.
+summary: Any gateway that speaks the Anthropic Messages API.
 group: self-hosted
 docs: https://code.claude.com/docs/en/llm-gateway
 verified: '2026-10-16'

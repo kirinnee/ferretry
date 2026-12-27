@@ -538,19 +538,59 @@ const mountBoth = async (calls: Call[], added: string[]) => {
 };
 
 describe('a preset that drives several CLIs', () => {
-  it('asks which CLI, and with the 2nd one makes a Codex login that carries only Codex’s variables', async () => {
+  it('with no tool chosen asks nothing about tools: ONE login with every half, every variable, no halves sent', async () => {
     const calls: Call[] = [];
     const added: string[] = [];
     const view = await mountBoth(calls, added);
     const c = view.container;
-    const radios = Array.from(c.querySelectorAll<HTMLInputElement>('[data-quick-key-harness] input[type="radio"]'));
-    expect(radios.map(radio => radio.value)).toEqual(['claude-code', 'codex']);
-    expect(radios.find(radio => radio.checked)?.value).toBe('claude-code');
-    await interact(() => must(radios[1] ?? null, 'the Codex card').click());
+    expect(c.querySelector('[data-quick-key-harness]')).toBeNull();
+    expect(c.querySelector('input[type="radio"]')).toBeNull();
     await type(view, KEY);
     await press(c.querySelector('[data-change-submit]'), 'Add');
     await until(() => added.length > 0, 'the login to be added');
+    expect(calls.find(call => call.route === STAGE)?.body).toEqual({
+      kind: 'login.add',
+      id: 'claude-both-cli',
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'both-cli',
+      env: {
+        ANTHROPIC_BASE_URL: 'https://both.test/anthropic',
+        OPENAI_BASE_URL: 'https://both.test/v1',
+        BOTH_API_KEY: `\${secret:BOTH_KEY}`,
+      },
+    });
+    await view.unmount();
+  });
 
+  it('locked to Codex makes a Codex login that carries only Codex’s variables and its own half', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'BOTH_KEY' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const view = await mount(
+      <QuickKeyForm
+        client={client}
+        preset={BOTH}
+        variable={must(keyOf(BOTH), 'the key variable')}
+        lock="codex"
+        onAdded={id => added.push(id)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+      />,
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => added.length > 0, 'the login to be added');
     expect(calls.find(call => call.route === STAGE)?.body).toEqual({
       kind: 'login.add',
       id: 'codex-both-cli',
@@ -559,26 +599,6 @@ describe('a preset that drives several CLIs', () => {
       store: 'environment',
       preset: 'both-cli',
       env: { OPENAI_BASE_URL: 'https://both.test/v1', BOTH_API_KEY: `\${secret:BOTH_KEY}` },
-    });
-    await view.unmount();
-  });
-
-  it('makes a Claude Code login with only Claude Code’s variables when the first CLI is left chosen', async () => {
-    const calls: Call[] = [];
-    const added: string[] = [];
-    const view = await mountBoth(calls, added);
-    await type(view, KEY);
-    await press(view.container.querySelector('[data-change-submit]'), 'Add');
-    await until(() => added.length > 0, 'the login to be added');
-
-    expect(calls.find(call => call.route === STAGE)?.body).toEqual({
-      kind: 'login.add',
-      id: 'claude-both-cli',
-      harness: 'claude-code',
-      halves: ['claude-code'],
-      store: 'environment',
-      preset: 'both-cli',
-      env: { ANTHROPIC_BASE_URL: 'https://both.test/anthropic', BOTH_API_KEY: `\${secret:BOTH_KEY}` },
     });
     await view.unmount();
   });

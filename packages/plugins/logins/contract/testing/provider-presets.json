@@ -816,7 +816,7 @@
       "id": "qwen-coding-plan",
       "label": "Qwen (Alibaba Coding Plan)",
       "harness": "claude-code",
-      "summary": "Your Model Studio Coding Plan key. A Token Plan or pay-as-you-go key uses a different base URL — change it here.",
+      "summary": "Your Model Studio Coding Plan key. Another address? Under More fields.",
       "docs": "https://www.alibabacloud.com/help/en/model-studio/claude-code",
       "origin": "built-in",
       "variables": [
@@ -1102,7 +1102,7 @@
       "id": "custom-gateway",
       "label": "Custom gateway",
       "harness": "claude-code",
-      "summary": "Any gateway that speaks the Anthropic Messages API. Fill in its address and the model it serves.",
+      "summary": "Any gateway that speaks the Anthropic Messages API.",
       "group": "self-hosted",
       "docs": "https://code.claude.com/docs/en/llm-gateway",
       "origin": "built-in",
