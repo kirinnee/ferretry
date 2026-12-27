@@ -1,0 +1,151 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
+import { platformRootPinner } from '../../../../../../kernel/host/adapters/pinned/index.ts';
+import { PinRegistry } from '../../../../../../kernel/host/pins.ts';
+import { projectFileReader } from '../../../../../daemon/adapters/session/filesystem/index.ts';
+import { FakeSessionGit } from '../../../../unit/daemon/session/filesystem/support.ts';
+
+/**
+ * Projects' file reader over the REAL kernel `imports` root and a real disk (the safety rows of &F14336): what a person may
+ * read below a registered project folder, and what the file browser's own service refuses there. Only Git's answers and the
+ * vault are stand-ins; the pin, the descriptor walk, the link and hard-link checks and the path policy are the real ones.
+ */
+const parents: string[] = [];
+afterEach(async () => {
+  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+});
+
+const scope: RedactionScope = { text: text => text, cells: grid => grid, lines: lines => lines };
+const redaction: Pick<Redaction, 'read'> = { read: async fn => await fn(scope) };
+
+async function world() {
+  const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-project-read-`));
+  parents.push(parent);
+  const home = join(parent, 'home');
+  const project = join(home, 'work', 'shop');
+  const stateHome = join(parent, 'fy-home');
+  const outside = join(parent, 'outside');
+  await mkdir(join(project, 'src'), { recursive: true });
+  await mkdir(join(stateHome, 'state'), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(project, 'src', 'a.txt'), 'hello');
+  await writeFile(join(project, 'README.md'), 'readme');
+  await writeFile(join(outside, 'x.txt'), 'outside');
+  await writeFile(join(stateHome, 'api-token'), 'fy_admin_fixture');
+  const roots = rootsPortFor(
+    nodeFs(() => crypto.randomUUID()),
+    { home: stateHome, plugin: 'ferrets', worktrees: `${stateHome}-w` },
+    ['imports'],
+    () => undefined,
+    { pins: new PinRegistry(() => platformRootPinner()) },
+  );
+  const read = projectFileReader({
+    roots,
+    git: new FakeSessionGit({}),
+    redaction,
+    nowMs: () => Date.now(),
+    home: () => home,
+  });
+  /** What a read came to: the served body, or the refusal's status and code. */
+  const attempt = async (folder: string, path: string, byFerret?: boolean) => {
+    try {
+      return { served: (await read(folder, path, byFerret)) as Record<string, unknown> };
+    } catch (error) {
+      const failure = error as { status?: number; code?: string; message: string };
+      return { refused: [failure.status, failure.code] as const };
+    }
+  };
+  return { parent, home, project, stateHome, outside, attempt };
+}
+
+describe('a person reads one file below a project folder, over a real disk', () => {
+  test('a plain file is served as text with no version and no edit offer', async () => {
+    const w = await world();
+    const got = await w.attempt(w.project, 'src/a.txt');
+    expect(got.served).toBeDefined();
+    expect(got.served?.content).toBe('hello');
+    expect(got.served?.version).toBeUndefined();
+    expect(got.served?.readOnly).toBeUndefined();
+  });
+
+  test('a call that a ferret made is refused before anything is opened', async () => {
+    const w = await world();
+    expect(await w.attempt(w.project, 'src/a.txt', true)).toEqual({ refused: [403, 'person_only'] });
+  });
+
+  test('a link that leads out of the folder is refused, whether the leaf or a folder on the way is the link', async () => {
+    const w = await world();
+    await symlink(join(w.outside, 'x.txt'), join(w.project, 'leak.txt'));
+    await symlink(w.outside, join(w.project, 'leakdir'));
+    expect((await w.attempt(w.project, 'leak.txt')).served).toBeUndefined();
+    expect((await w.attempt(w.project, 'leakdir/x.txt')).served).toBeUndefined();
+  });
+
+  test('a folder swapped for a link between the look and the read is refused, and nothing is read', async () => {
+    const w = await world();
+    expect((await w.attempt(w.project, 'src/a.txt')).served).toBeDefined();
+    await rename(w.project, `${w.project}-moved`);
+    await symlink(w.outside, w.project);
+    await writeFile(join(w.outside, 'a.txt'), 'planted');
+    await mkdir(join(w.outside, 'src'));
+    await writeFile(join(w.outside, 'src', 'a.txt'), 'planted');
+    const got = await w.attempt(w.project, 'src/a.txt');
+    expect(got.served).toBeUndefined();
+  });
+
+  test('a project that holds Ferretry’s own home: its files give no bytes, and a second name of a state file is refused', async () => {
+    const w = await world();
+    const inside = join(w.project, 'fy-home');
+    await rename(w.stateHome, inside);
+    const roots = rootsPortFor(
+      nodeFs(() => crypto.randomUUID()),
+      { home: inside, plugin: 'ferrets', worktrees: `${inside}-w` },
+      ['imports'],
+      () => undefined,
+      { pins: new PinRegistry(() => platformRootPinner()) },
+    );
+    const read = projectFileReader({
+      roots,
+      git: new FakeSessionGit({}),
+      redaction,
+      nowMs: () => Date.now(),
+      home: () => w.home,
+    });
+    await link(join(inside, 'api-token'), join(w.project, 'second-name'));
+    const state = await read(w.project, 'fy-home/api-token').then(
+      body => ({ served: body }),
+      (error: unknown) => ({ refused: (error as { code?: string }).code }),
+    );
+    const second = await read(w.project, 'second-name').then(
+      body => ({ served: body }),
+      (error: unknown) => ({ refused: (error as { code?: string }).code }),
+    );
+    expect(state).not.toHaveProperty('served');
+    expect(second).not.toHaveProperty('served');
+  });
+
+  test('the denied names (.git, .env) and a path that climbs give no bytes', async () => {
+    const w = await world();
+    await mkdir(join(w.project, '.git'));
+    await writeFile(join(w.project, '.git', 'config'), '[core]');
+    await writeFile(join(w.project, '.env'), 'TOKEN=abc');
+    for (const path of ['.git/config', '.env', '../outside/x.txt', 'src/../../outside/x.txt']) {
+      const got = await w.attempt(w.project, path);
+      expect([path, got.served?.content]).toEqual([path, undefined]);
+    }
+  });
+
+  test('a folder, a missing file and a trailing slash are plain refusals, not a crash', async () => {
+    const w = await world();
+    for (const path of ['src', 'src/', 'nope.txt']) {
+      const got = await w.attempt(w.project, path);
+      expect(got.served?.content).toBeUndefined();
+      expect(got.refused?.[0]).toBeGreaterThanOrEqual(400);
+      expect(got.refused?.[0]).toBeLessThan(500);
+    }
+  });
+});
