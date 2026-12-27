@@ -169,6 +169,18 @@
   font-size: 12px;
   white-space: nowrap;
 }
+/* A phone's row has no room for words behind the rings (natalie: a login without usage data stopped the frame at 390 and 344; a 430 px phone is too narrow
+   for them too, so this holds for EVERY phone width). The quiet ones ("no usage data", the money of a credit login) are in the sheet and in the spoken name. */
+.fy-composer[data-composer-layout='phone'] .fy-ring__quiet {
+  display: none;
+}
+/* A login that needs the person, or stands at its limit, says it in words also on a phone: the two windows give their place to the words, the context ring
+   stays and opens the sheet. */
+.fy-composer[data-composer-layout='phone']
+  .fy-rings:has(.fy-ring__alert)
+  .fy-ring:is([data-ring='5h'], [data-ring='week']) {
+  display: none;
+}
 /* The harness is compacting: the ring turns instead of reporting a size that is about to be wrong (same motion rule as the old context ring). */
 .fy-ring__mark[data-compacting] {
   animation: fy-ring-spin 1.1s linear infinite;
