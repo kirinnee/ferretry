@@ -180,7 +180,7 @@ function ReadyTopic({
     asked.kind === 'built-in' && !tabs.includes(asked.id) ? { kind: 'built-in', id: 'now' } : asked;
   const builtIn = key.kind === 'built-in' ? key.id : null;
   const page = key.kind === 'page' ? pages.find(each => each.id === key.id) : undefined;
-  const place: TopicTabPlaceProps = { daemon, id, read: topic, open, stamp, reload };
+  const place: TopicTabPlaceProps = { daemon, client, id, read: topic, open, stamp, reload };
   const Body = builtIn === null ? undefined : TOPIC_TAB_PLACES[builtIn].Body;
   const current = tabAddress(key);
   const row = heldTabs({ tabs, open: builtIn, read: topic, agendas: open.agendas, more: open.more, holds });
@@ -228,7 +228,15 @@ function ReadyTopic({
       >
         {page === undefined ? null : (
           <div className="fy-topic__page" data-page-open={page.id}>
-            <TopicTabBody docKey={`topic:${topic.id}`} key={page.id} tab={page} tabs={pages} />
+            <TopicTabBody
+              client={runtime.client}
+              daemon={daemon}
+              docKey={`topic:${topic.id}`}
+              key={page.id}
+              lead={topic.lead}
+              tab={page}
+              tabs={pages}
+            />
           </div>
         )}
         {Body === undefined ? null : <Body key={builtIn} {...place} />}

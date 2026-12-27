@@ -150,7 +150,7 @@ export function FerretListBody({
   // instance banner, the scrim), and an empty drawer reads as "no ferrets" (owner, OB-S2). The loader keeps the one 300 ms gate.
   const lockedLine = (
     <div className="fy-sbar__empty" data-sbar-link="locked" role="status">
-      <p className="m-0">Locked. Unlock to update.</p>
+      <p className="m-0">Locked. Unlock to see your ferrets.</p>
       <button className="kt-btn mt-2" data-sbar-unlock="" onClick={unlock} type="button">
         Unlock
       </button>

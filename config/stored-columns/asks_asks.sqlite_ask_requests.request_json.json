@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "cause": {
+      "default": "other",
+      "enum": ["code", "daemon-down", "disk-full", "unknown-device", "other"],
+      "type": "string"
+    },
+    "default": {
+      "pattern": "^(deny|park|wait-for-reset|fail|use-option:[a-z][a-z0-9-]{0,39})$",
+      "type": "string"
+    },
+    "ended": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["at", "reason"],
+      "type": "object"
+    },
+    "expired": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "type": "string"
+        },
+        "default": {
+          "pattern": "^(deny|park|wait-for-reset|fail|use-option:[a-z][a-z0-9-]{0,39})$",
+          "type": "string"
+        }
+      },
+      "required": ["at", "default"],
+      "type": "object"
+    },
+    "expiresAt": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "type": "string"
+        },
+        {
+          "const": "never",
+          "type": "string"
+        }
+      ]
+    },
+    "kind": {
+      "enum": ["loosened-limit", "spec-approval", "stopped-task", "chain-merge", "warden-retry"],
+      "type": "string"
+    },
+    "login": {
+      "maxLength": 120,
+      "minLength": 1,
+      "pattern": "^[^\\r\\n]*$",
+      "type": "string"
+    },
+    "match": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]*$",
+          "type": "string"
+        },
+        "yes": {
+          "pattern": "^[a-z][a-z0-9-]{0,39}$",
+          "type": "string"
+        }
+      },
+      "required": ["yes", "text"],
+      "type": "object"
+    },
+    "place": {
+      "default": "inbox",
+      "enum": ["request", "inbox", "log"],
+      "type": "string"
+    },
+    "problemKey": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:_./@-]{0,191}$",
+      "type": "string"
+    },
+    "promotedBy": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "undo": {
+      "maxLength": 240,
+      "minLength": 1,
+      "pattern": "^[^\\r\\n]*$",
+      "type": "string"
+    },
+    "unlocks": {
+      "maxLength": 240,
+      "minLength": 1,
+      "pattern": "^[^\\r\\n]*$",
+      "type": "string"
+    },
+    "waiting": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "type": "array"
+    },
+    "yes": {
+      "items": {
+        "pattern": "^[a-z][a-z0-9-]{0,39}$",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": ["expiresAt", "default", "problemKey", "waiting"],
+  "type": "object"
+}

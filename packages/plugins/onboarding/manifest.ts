@@ -216,6 +216,8 @@ export default definePlugin({
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
       // The MCP servers this machine already declares: pick, add, sign in and test (the page skips itself when none).
       panel('onboarding.step', { id: 'mcp-step', order: 55 }),
+      // A computer's first page ("Needs you"): one line while tmux is missing, because no ferret can start without it.
+      panel('home.needs', { id: 'tools-line', order: 24 }),
     ],
   },
 

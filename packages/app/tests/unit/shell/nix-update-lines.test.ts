@@ -28,13 +28,13 @@ const SCRIPT_LINE =
 const ALLOWED: readonly { readonly file: string; readonly contains: string; readonly reason: string }[] = [
   {
     file: 'packages/plugins/updates/contract/install.ts',
-    contains: 'steps: [{ command: `nix profile upgrade ${method.element}` }, restart]',
+    contains: 'steps: [{ command: nixLine(`profile upgrade ${method.element}`) }, restart]',
     reason:
       'the nix-profile plan is `kind: self` data: never run (the updater runs its own upgrade) and no screen lists its steps, but `fy update check --json` and `fy daemon update --check --json` print it',
   },
   {
     file: 'packages/cli/src/lib/update/updater.ts',
-    contains: 'failedCommand(`nix profile upgrade ${method.element}`',
+    contains: 'failedCommand(nixLine(`profile upgrade ${method.element}`)',
     reason:
       'the report of the command the updater itself ran and that failed, with its error: a sentence about what happened, not a line to paste',
   },
@@ -44,6 +44,9 @@ const ALLOWED: readonly { readonly file: string; readonly contains: string; read
     reason: 'prose naming what `fy daemon update` runs for a Nix install, not a line to paste',
   },
 ];
+
+/** A shown upgrade: the bare words, or the one helper that writes the long form (`nixLine('profile upgrade ...')`). */
+const UPGRADE = /nix\s+profile\s+upgrade|nixLine\(\s*[`'"]profile\s+upgrade/u;
 
 const TEXT = /\.(ts|tsx|css|html|sh|md|json|ya?ml|txt)$/u;
 
@@ -58,16 +61,13 @@ const files = (directory: string): string[] =>
 type Hit = { readonly file: string; readonly line: number; readonly text: string };
 
 const hitsIn = (file: string, content: string): Hit[] =>
-  content
-    .split('\n')
-    .flatMap((text, index) => (/nix\s+profile\s+upgrade/u.test(text) ? [{ file, line: index + 1, text }] : []));
+  content.split('\n').flatMap((text, index) => (UPGRADE.test(text) ? [{ file, line: index + 1, text }] : []));
 
 /** Why a hit is NOT allowed, or `null` when it is. Pure: the same rule judges the real sources and the bad samples below. */
 const problemWith = (hit: Hit): string | null => {
   const text = hit.text;
   if (/^\s*(\/\/|\*|\/\*|#|<!--)/u.test(text)) return null;
-  if (text.includes('copy the folder') && text.indexOf('copy the folder') < text.indexOf('nix profile upgrade'))
-    return null;
+  if (text.includes('copy the folder') && text.indexOf('copy the folder') < text.search(UPGRADE)) return null;
   if (ALLOWED.some(entry => entry.file === hit.file && text.includes(entry.contains))) return null;
   return `${hit.file}:${hit.line}: a shown nix profile upgrade with no copy before it: ${text.trim()}`;
 };
@@ -146,7 +146,7 @@ test('the check turns red on the bad forms: every entry, a variable, --all, a re
 test('the nix-profile step of the update plan stays the one exception, in a self plan', () => {
   const file = 'packages/plugins/updates/contract/install.ts';
   const lines = readFileSync(join(repository, file), 'utf8').split('\n');
-  const steps = lines.flatMap((text, index) => (/command: `nix profile upgrade \$\{/u.test(text) ? [index] : []));
+  const steps = lines.flatMap((text, index) => (/command: nixLine\(`profile upgrade \$\{/u.test(text) ? [index] : []));
   expect(steps).toHaveLength(1);
   const at = steps[0] ?? 0;
   const around = lines.slice(Math.max(0, at - 3), at + 1).join('\n');

@@ -66,7 +66,9 @@ export function InboxHead({
             type="button"
           >
             {INBOX_FILTER_LABELS[each]}
-            {each !== 'done' && counts[each] > 0 ? ` ${countLabel(counts[each], cut)}` : ''}
+            {each !== 'done' && counts[each] > 0 ? (
+              <span className="fy-inbox-head__n"> {countLabel(counts[each], cut)}</span>
+            ) : null}
           </button>
         ))}
       </fieldset>

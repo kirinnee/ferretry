@@ -162,7 +162,8 @@ describe('the Sign-ins tab', () => {
       'Sign in',
     );
     await until(() => view.container.querySelector('[data-claude-login="awaiting-code"]') !== null, 'the code step');
-    expect(view.container.textContent).toContain(CLAUDE_URL);
+    expect(view.container.querySelector('[data-sign-in-open]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain(CLAUDE_URL);
     const field = must(
       view.container.querySelector('input[type="password"]') as HTMLInputElement | null,
       'the code field',
@@ -172,9 +173,7 @@ describe('the Sign-ins tab', () => {
       setter?.call(field, 'the-pasted-code');
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await interact(() => {
-      field.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
+    await click(view.container.querySelector('[data-sign-in-check]'), 'Check');
     await until(() => calls.some(call => call.route === SUBMIT), 'the submission');
     expect(calls.find(call => call.route === START)?.body).toEqual({ loginId: 'claude-you' });
     expect(calls.find(call => call.route === SUBMIT)?.body).toEqual({ code: 'the-pasted-code' });

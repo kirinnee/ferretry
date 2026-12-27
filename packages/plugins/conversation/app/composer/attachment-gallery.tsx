@@ -50,6 +50,11 @@ import {
   textExtractionFailureCopy,
 } from './attachments.ts';
 import { useOptionalConversationClient } from '../client.ts';
+import { LargeFileCard } from '../files/large-file-card.tsx';
+import type { StoredFile } from '../../contract/index.ts';
+import { openFileViewer } from '../files/file-viewer-store.ts';
+import { sharedFileList, useStoredFileOf } from '../files/stored-file-lookup.ts';
+import { storedFileOf } from '../files/stored-files.ts';
 import { type ConversationCaller, type DaemonConnection, daemonFerretScope } from './seam.ts';
 import {
   loadTranscriptImageBlob,
@@ -225,8 +230,30 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
     };
   }, [attachment.attachmentId, attachment.ferretId, cache, daemon, load, visible]);
 
-  const type = attachmentTypeLabel(attachment.mime);
-  const metadata = [attachment.mime, formatAttachmentSize(attachment.size)].filter(Boolean).join(' · ');
+  // The person's own message often has no size in its record: the chat's list knows it.
+  const listed = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
+  const size = attachment.size ?? (listed.state === 'ready' ? listed.file?.size : undefined);
+  // The kind in words, then the size: the raw type only when nothing better is known, and never twice.
+  const metadata = [attachmentTypeLabel(attachment.mime), formatAttachmentSize(size)].filter(Boolean).join(' · ');
+  const client = useOptionalConversationClient();
+  const [unreadable, setUnreadable] = useState(false);
+  // The press waits for the chat's own list (it has the size: a message of the person's own often has none in its record). Only when
+  // that cannot be read are the card's own facts used, and never with no size: an empty file would be shown.
+  const openStored = async (): Promise<void> => {
+    setUnreadable(false);
+    const show = (file: StoredFile) => openFileViewer({ daemon: daemon.daemonId, ferret: attachment.ferretId, file });
+    try {
+      if (client === null) throw new Error('no client');
+      const listed = (await sharedFileList(client, attachment.ferretId)).find(
+        file => file.id === attachment.attachmentId,
+      );
+      if (listed !== undefined) return show(listed);
+    } catch {
+      // fall through to what the card itself knows
+    }
+    if (attachment.size === undefined || attachment.size <= 0) return setUnreadable(true);
+    show(storedFileOf(attachment));
+  };
   return (
     <div
       ref={host}
@@ -238,8 +265,7 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
           {attachment.filename}
         </span>
         <span className="block truncate text-faint" title={metadata}>
-          {type}
-          {metadata ? ` · ${metadata}` : ''}
+          {metadata}
         </span>
         {attachment.textExtraction && (
           <span className="block text-faint">
@@ -261,6 +287,25 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
               </span>
             )}
             <span className="mt-1 flex flex-wrap gap-1">
+              {/* A kind the browser does not open itself (a clip, a song, a text) is shown beside the chat. */}
+              {!isBrowserOpenableAttachment(attachment.mime) && (
+                <button
+                  type="button"
+                  className={ACTION_CLASS}
+                  aria-label={`Open ${attachment.filename}`}
+                  onClick={() => void openStored()}
+                >
+                  <ExternalLink size={14} aria-hidden="true" /> Open
+                </button>
+              )}
+              {unreadable && (
+                <span className="flex flex-wrap items-center gap-1 text-warn" role="alert">
+                  This file could not be read.
+                  <button type="button" className={ACTION_CLASS} onClick={() => void openStored()}>
+                    Try again
+                  </button>
+                </span>
+              )}
               {isBrowserOpenableAttachment(attachment.mime) &&
                 (src ? (
                   <ExternalAnchor href={src} className={ACTION_CLASS} aria-label={`Open ${attachment.filename}`}>
@@ -540,6 +585,23 @@ const galleryKeys = (images: readonly TranscriptImage[]): string[] => {
   });
 };
 
+/** A stored file that is large (above 32 MiB) is drawn as its own card and loads nothing; any other is drawn as it always was. */
+const LargeOrSmall = ({
+  daemon,
+  attachment,
+  children,
+}: {
+  daemon: DaemonConnection;
+  attachment: StoredTranscriptAttachment;
+  children: ReactNode;
+}) => {
+  const found = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
+  // While the list is not read the card is drawn as today (one small 404 for a large file does no harm); a picture never waits for it.
+  if (found.state === 'ready' && found.file?.large === true)
+    return <LargeFileCard attachment={attachment} daemon={daemon} file={found.file} />;
+  return <>{children}</>;
+};
+
 export const TranscriptAttachmentGallery = ({
   daemon,
   images,
@@ -563,19 +625,29 @@ export const TranscriptAttachmentGallery = ({
       <div className={cn('min-w-0 space-y-1.5', className)}>
         <div className="flex min-w-0 flex-wrap items-start gap-2">
           {/* Each its own: when the link turns slow, one that is drawn stays and one far down the message waits for a tap. */}
-          {visible.map((image, index) => (
-            <TapToLoad
-              key={keys[index]}
-              what={isImageAttachment(image) ? 'image' : 'attachment'}
-              {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
-            >
-              {image.kind === 'attachment' && !isImageAttachment(image) ? (
-                <AttachmentDocumentCard daemon={daemon} attachment={image} />
-              ) : (
-                <AttachmentThumbnail daemon={daemon} image={image} onOpen={() => setOpenKey(keys[index] ?? null)} />
-              )}
-            </TapToLoad>
-          ))}
+          {visible.map((image, index) => {
+            const drawn = (
+              <TapToLoad
+                key={keys[index]}
+                what={isImageAttachment(image) ? 'image' : 'attachment'}
+                {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
+              >
+                {image.kind === 'attachment' && !isImageAttachment(image) ? (
+                  <AttachmentDocumentCard daemon={daemon} attachment={image} />
+                ) : (
+                  <AttachmentThumbnail daemon={daemon} image={image} onOpen={() => setOpenKey(keys[index] ?? null)} />
+                )}
+              </TapToLoad>
+            );
+            // A stored file may be a large one: only the list of the chat's files knows, and the old route has no such file.
+            return image.kind === 'attachment' ? (
+              <LargeOrSmall attachment={image} daemon={daemon} key={keys[index]}>
+                {drawn}
+              </LargeOrSmall>
+            ) : (
+              drawn
+            );
+          })}
         </div>
         {hidden > 0 && (
           <button

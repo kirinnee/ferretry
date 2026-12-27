@@ -546,6 +546,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return record === undefined ? undefined : { record, details: registry.detailsOf(record.id) };
     },
     log,
+    diskFreeBytes: async folder => await kernel.hostFacts.diskFreeBytes(folder),
   } satisfies SessionFilesDeps;
   const sessionFiles = new SessionFiles(sessionFilesDeps);
   // Every held ferret gets its session document once the records and the store's archive are loaded, before any start
@@ -749,6 +750,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     harness: harnessOf,
     harnessKeys: () => [...harnessKeysFrom(hooks)],
     runner: runnerOf,
+    // A NEW ferret has no record yet: its runner is asked for by the key it will be stamped with.
+    runnerFor: key => {
+      const found = hooks.provider(Runners, key);
+      return found === 'unavailable' ? undefined : found;
+    },
     decide: async input => {
       relocations.assert(input.ferret, input.realFolder ?? input.folder);
       // RULING #43: today's pack.admit was mandatory for a child start, and Packs owns that answer on start.decide. A

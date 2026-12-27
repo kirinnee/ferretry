@@ -69,3 +69,6 @@ export const needsSetup = (settings: ProjectSettings): boolean => settings.setup
 
 /** The banner on a project that has not been through the steps. */
 export const bannerLine = (name: string): string => `Finish setting up ${name}`;
+
+/** The same line on a phone, where the name is already in the title bar. */
+export const bannerLinePhone = 'Setup is not finished';

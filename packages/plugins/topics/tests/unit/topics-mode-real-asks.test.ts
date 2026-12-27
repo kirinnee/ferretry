@@ -77,7 +77,7 @@ describe('one ferret\u2019s Topics switch, through the real Asks', () => {
     await port.answer(
       asked,
       { effect: 'choose', choice: 'Keep going on its own' },
-      { requestId: 'own-answer', by: 'host' },
+      { requestId: 'own-answer', by: 'device:phone' },
     );
     const answerId = (await port.answers({ ask: asked })).rows[0]?.answerId ?? '';
     await port.setTopicAutonomy?.(topic, 'own', { answerId }, { requestId: 'own-apply' });

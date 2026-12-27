@@ -3,6 +3,7 @@
  * how a spoken answer becomes the response an ask accepts — or why it cannot. Pure, over what `FleetGateway` reads.
  */
 import { type AgendaItem, type AgendaKind, type AgendaResponse, agendaWakeAt } from '@ferretry/core-asks/contract';
+import { ANSWER_IN_APP } from '@ferretry/core-asks/contract/v2';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { clip, oneLine } from '../format.ts';
 import { type OpenAgendaItem, ToolFailure } from '../gateway.ts';
@@ -82,7 +83,11 @@ export async function attentionLine(
 ): Promise<string> {
   const options = optionsOf(item);
   const choices = options.length === 0 ? '' : ` Options: ${options.join(', ')}.`;
-  const appOnly = needsTheApp(item) ? ' Only the Ferretry app can answer this one.' : '';
+  const appOnly = needsTheApp(item)
+    ? ' Only the Ferretry app can answer this one.'
+    : yesGivesRight(item)
+      ? ' A yes to this one is taken only in the Ferretry app.'
+      : '';
   const revised =
     (item.askVersion ?? 1) > 1 ? ` (revised: say version ${String(item.askVersion)} when you answer)` : '';
   return `^${item.id}${revised} — from ${askerOf(item, byId)} — ${await itemName(env, item, 80)} — ${await shortClean(env, item.why, 240)}${choices}${appOnly}`;
@@ -148,6 +153,12 @@ export function needsTheApp(item: AgendaItem): boolean {
   return OWNER_ONLY_FIELDS.some(field => item[field] !== undefined);
 }
 
+/**
+ * A yes-or-no THE DAEMON asks (may this ferret merge, may it push to the default branch): its yes gives a right, so the daemon takes it from a paired
+ * device alone and refuses the connector's (`right-questions.ts` in Asks, the first defence). Said here before, so nobody hears a promise.
+ */
+const yesGivesRight = (item: AgendaItem): boolean => item.kind === 'yesno' && item.raisedBy === 'daemon';
+
 /** How a spoken answer becomes the response this item's ask accepts — or why it cannot. Pure. */
 export function shapeAnswer(item: AgendaItem, answer: string): AnswerShape {
   if (item.kind === 'input')
@@ -157,6 +168,8 @@ export function shapeAnswer(item: AgendaItem, answer: string): AnswerShape {
       refused: true,
     };
   if (needsTheApp(item)) return { kind: 'refuse', sentence: OWNER_ONLY_SENTENCE, refused: true };
+  if (yesGivesRight(item) && !NO.includes(bare(answer)))
+    return { kind: 'refuse', sentence: ANSWER_IN_APP, refused: true };
   const ask = item.ask;
   if (ask === undefined || ask.kind === 'task') return { kind: 'done' };
   switch (ask.kind) {

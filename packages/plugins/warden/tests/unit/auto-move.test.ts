@@ -340,6 +340,25 @@ describe('chooseMoveTarget', () => {
     });
   });
 
+  it("should never take a second runtime on the computer's own sign-in as a way out of the first: the sign-in is one login for both", () => {
+    // Arrange: two runtimes of one machine sign-in (no login record, the credential id is the harness's own key)
+    const own = { id: 'claude-host', store: 'host' } as const;
+    const known = facts({
+      runtimes: [runtime('claude-a', { credential: own }), runtime('claude-a2', { credential: own })],
+      credentials: [],
+      tools: [claudeTool],
+    });
+
+    // Act
+    const choice = chooseMoveTarget({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(choice).deepEqual({
+      kind: 'none',
+      tried: [{ runtime: 'claude-a2', why: 'it shares the login claude-host, the one that ran out' }],
+    });
+  });
+
   it("should follow the owner's list in order, crossing provider only for a login it names", () => {
     // Arrange
     const known = facts({

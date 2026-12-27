@@ -123,6 +123,11 @@ const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),
   'POST /v1/ferrets/:ferretId/attachments': GAP('fleet.use (an attachment is part of a send)'),
+  // The upload in pieces (files of any size) has exactly the rights of the one-request upload above: the same actions, the same audit record.
+  'POST /v1/ferrets/:ferretId/attachments/uploads': GAP('fleet.use (the same rights as the one-request upload)'),
+  'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces': GAP('fleet.use (a step of an upload)'),
+  'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/finish': GAP('fleet.use (the end of an upload)'),
+  'DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId': GAP('fleet.use (cancel an upload)'),
   'POST /v1/ferrets/:ferretId/attachments/:attachmentId/unlock': GAP('fleet.use'),
   'DELETE /v1/ferrets/:ferretId/attachments/:attachmentId/unlock': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/lessons': GAP('fleet.use'),

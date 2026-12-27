@@ -1874,6 +1874,97 @@ describe('Next saves the choice (contract rule 8, r11 O1)', () => {
   });
 });
 
+describe('the Google and Kiro tiles of "What do you have?"', () => {
+  const machine = (): Machine =>
+    ({
+      id: A,
+      name: 'Studio',
+      harnesses: [
+        { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+        { key: 'antigravity', label: 'Antigravity', install: { found: true, version: '1.0.0' } },
+        { key: 'kiro', label: 'Kiro', install: { found: true, version: '1.0.0' } },
+      ],
+      steps: [['onboarding', 'agents', 2]].map(([plugin, id, order]) => ({
+        plugin: String(plugin),
+        id: String(id),
+        title: String(id),
+        order: Number(order),
+        side: 'daemon' as const,
+        group: String(plugin),
+        stepHost: true,
+        state: 'pending' as const,
+      })),
+    }) as unknown as Machine;
+  const box = (name: string): HTMLInputElement | null | undefined =>
+    view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`);
+  const onHave = async () => {
+    sessionStorage.setItem(`fy:onboarding:express:${A}`, JSON.stringify({ at: 'have' }));
+    view = await mount(setup({ machines: [machine()] }).tree);
+    await later(40);
+  };
+  const back = () => press('[data-step-back]');
+  // The place is kept in the tab for the whole file: the next test starts at the first question again.
+  afterEach(() => sessionStorage.removeItem(`fy:onboarding:express:${A}`));
+
+  it.each([
+    ['google', 'antigravity', 'claude-code'],
+    ['kiro', 'kiro', 'antigravity'],
+  ])(
+    'the %s tile opens the agents page with %s ticked, and Back is "What do you have?" with the place kept',
+    async (tile, agent, other) => {
+      await onHave();
+      await press(`[data-express-go="${tile}"]`);
+      await later(20);
+      expect(pageKey()).toBe('onboarding.agents');
+      expect(box(agent)?.checked).toBe(true);
+      expect(box(other)?.checked).toBe(false);
+      await back();
+      await later(20);
+      expect(view?.container.textContent).toContain('What do you have?');
+      expect(JSON.parse(sessionStorage.getItem(`fy:onboarding:express:${A}`) ?? '{}')).toEqual({ at: 'have' });
+    },
+  );
+
+  it('a second tile adds its agent: what the first one ticked stays', async () => {
+    await onHave();
+    await press('[data-express-go="google"]');
+    await later(20);
+    await back();
+    await later(20);
+    await press('[data-express-go="kiro"]');
+    await later(20);
+    expect(box('antigravity')?.checked).toBe(true);
+    expect(box('kiro')?.checked).toBe(true);
+  });
+
+  it('"Something else" adds nothing by itself: with nothing decided the ticks are the list\'s own (all three installed ones), and it names its tools', async () => {
+    await onHave();
+    expect(view?.container.querySelector('[data-express-go="else"]')?.textContent).toContain(
+      'OpenCode, Ferretry Free, Ferretry Strict, Ollama, Copilot and more',
+    );
+    await press('[data-express-go="else"]');
+    await later(20);
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(box('claude-code')?.checked).toBe(true);
+    expect(box('antigravity')?.checked).toBe(true);
+    expect(box('kiro')?.checked).toBe(true);
+  });
+
+  it('after the Google tile, Back and "Something else": only antigravity stays ticked', async () => {
+    await onHave();
+    await press('[data-express-go="google"]');
+    await later(20);
+    await back();
+    await later(20);
+    await press('[data-express-go="else"]');
+    await later(20);
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(box('antigravity')?.checked).toBe(true);
+    expect(box('claude-code')?.checked).toBe(false);
+    expect(box('kiro')?.checked).toBe(false);
+  });
+});
+
 describe('"Which AI tools should your ferrets use?" decides which harness segments the run walks', () => {
   /** The machine's steps; `states` names the ones the machine already recorded an answer for (by `<plugin>.<id>`). */
   const machine = (states: Readonly<Record<string, 'done' | 'found'>> = {}): Machine => ({
@@ -2006,9 +2097,16 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
         (view?.container.querySelector(COMMIT_ERROR) ?? view?.container.querySelector('[data-install-retry-error]'))
           ?.textContent ?? '';
       expect(pageKey()).toBe('onboarding.agents');
-      // The daemon's own sentence for any refusal that is not "another install"; the page's words for that one.
-      expect(words.length).toBeGreaterThan(0);
-      if (code !== 'fleet_setup_busy') expect(words).toContain(message.slice(0, 20));
+      // The daemon's own sentence for any refusal that is not "another install". CHANGED ROW: for that one nothing is said above Next any more:
+      // the row says Waiting and the page starts the install again by itself when the other one has ended.
+      if (code === 'fleet_setup_busy')
+        expect(view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent).toBe(
+          'Waiting',
+        );
+      else {
+        expect(words.length).toBeGreaterThan(0);
+        expect(words).toContain(message.slice(0, 20));
+      }
     });
   }
 
@@ -2085,13 +2183,15 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     await later(300);
     const nextButton = (): HTMLButtonElement | null | undefined =>
       view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
-    expect(nextButton()?.disabled).not.toBe(true);
+    // CHANGED ROW (the installing page): Next is not lit while a failed row has no answer; the failure is said on its row only.
+    expect(nextButton()?.disabled).toBe(true);
     expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull(); // the failed install is said on its card only
     await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
     await later(100);
     expect(nextButton()?.disabled, 'Next is off while the Retry runs').toBe(true);
     end?.();
     await later(300);
+    // A Retry that could not even start (the connection) leaves no failed row: the page says why and Next is on again.
     expect(nextButton()?.disabled, 'Next is on again after the Retry failed').not.toBe(true);
     expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull();
     await next();

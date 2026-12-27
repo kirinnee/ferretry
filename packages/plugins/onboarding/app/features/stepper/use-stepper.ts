@@ -26,6 +26,7 @@ import {
   deriveSteps,
   hasKnownOpenStep,
   hasOpenStep,
+  holdsPage,
   type StepperFacts,
   type StepperStep,
   UNKNOWN_FACTS,
@@ -39,8 +40,8 @@ export interface StepperReading {
   /** Whether the stepper should be on screen at all. */
   readonly visible: boolean;
   readonly dismiss: () => void;
-  /** Whether setup is still to do and on screen: the machine's page then shows only the rail (the setup hold). */
-  readonly open: boolean;
+  /** Whether the steps hold the machine's page ALONE (the setup hold): only while Setup itself is open and on screen. */
+  readonly holds: boolean;
   /** "Skip for now": puts the rail away on this device, and lets the rest of the machine's page show. */
   readonly skip: () => void;
 }
@@ -115,5 +116,5 @@ export function useStepper(
   const dismiss = useCallback(() => setDismissed(true), []);
   const skip = useCallback(() => setSkipped(true), []);
   const visible = !skipped && steps !== undefined && (open || (allDone(steps) && seenOpen && !dismissed));
-  return { steps, visible, dismiss, open: visible && open, skip };
+  return { steps, visible, dismiss, holds: visible && steps !== undefined && holdsPage(steps), skip };
 }

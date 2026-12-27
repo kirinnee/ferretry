@@ -17,11 +17,14 @@ export function ProjectMore({
   project,
   boardOffered,
   onNavigate,
+  target,
 }: {
   readonly daemon: string;
   readonly project: ProjectInfo;
   readonly boardOffered: boolean;
   readonly onNavigate: (to: string) => void;
+  /** The button's height and width in px: the same as Start's beside it. */
+  readonly target: number;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -50,9 +53,10 @@ export function ProjectMore({
         aria-controls={panelId}
         aria-expanded={open}
         aria-label="More about this project"
-        className="kt-btn kt-btn--sm min-h-[44px] min-w-[44px] justify-center sm:min-h-0 sm:min-w-0"
+        className="kt-btn kt-btn--sm justify-center"
         data-project-more=""
         ref={trigger}
+        style={{ height: target, minWidth: target }}
         type="button"
         onClick={() => setOpen(value => !value)}
       >

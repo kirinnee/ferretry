@@ -359,9 +359,13 @@ describe('the rest of what updating takes', () => {
 
   it('upgrades a nix profile element, refreshing it, and rolls the profile back', () => {
     const recipe = run({ kind: 'nix-profile', element: 'codex' }, undefined);
-    should(recipe.run.map(harnessCommandLine)).eql(['nix profile upgrade --refresh codex']);
+    should(recipe.run.map(harnessCommandLine)).eql([
+      'nix --extra-experimental-features "nix-command flakes" profile upgrade --refresh codex',
+    ]);
     should(recipe.pinsVersion).be.false();
-    should(recipe.rollback?.('0.140.0').map(harnessCommandLine)).eql(['nix profile rollback']);
+    should(recipe.rollback?.('0.140.0').map(harnessCommandLine)).eql([
+      'nix --extra-experimental-features "nix-command flakes" profile rollback',
+    ]);
   });
 
   it('names the one switch command for each flavour of module, and where the flake is', () => {
