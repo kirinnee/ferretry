@@ -1,3 +1,4 @@
+import { usageReadAgo } from '@ferretry/plugin-logins/contract';
 import { type RingSpec, RingsGroup, useComposerRings } from '@ferretry/app';
 import type { ResolvedQuota } from '../lib/usage.ts';
 import { quotaMoneyText } from './quota-readout.tsx';
@@ -100,7 +101,8 @@ export function ComposerQuota({ quota, pending = false, login, now = Date.now() 
         ? (money ?? undefined)
         : undefined;
   const alert = authFailed ? 'login needs you' : quota?.atLimit === true ? 'at limit' : undefined;
-  const note = [login, money].filter((part): part is string => part !== undefined && part !== null).join(' · ');
+  const age = usageReadAgo(quota?.readAt, now);
+  const note = [login, money, age].filter((part): part is string => part !== undefined && part !== null).join(' · ');
   const all = context === undefined ? windows : [...windows, context];
   return (
     <span

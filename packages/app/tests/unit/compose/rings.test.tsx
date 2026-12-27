@@ -80,3 +80,23 @@ describe('rings: compacting', () => {
     expect(ring.props['data-compacting']).toBe('');
   });
 });
+
+describe('rings: the sheet’s middle column', () => {
+  test('stays empty for a window nobody measured, and says unknown for a measured one with no time', async () => {
+    const mounted = await mount(
+      <RingsGroup
+        rings={[
+          { key: '5h', word: '5 h', short: '5h' },
+          { key: 'week', word: 'week', short: 'wk', percent: 40 },
+        ]}
+      />,
+    );
+    await interact(() => (mounted.container.querySelector('button') as HTMLButtonElement).click());
+    const line = (key: string) => mounted.container.querySelector(`.fy-rings-sheet__line[data-ring="${key}"]`);
+    expect(line('5h')?.querySelector('.fy-rings-sheet__free')?.textContent).toBe('');
+    expect(line('5h')?.querySelector('.fy-rings-sheet__number')?.textContent).toBe('unknown');
+    expect(line('week')?.querySelector('.fy-rings-sheet__free')?.textContent).toBe('unknown');
+    expect(line('week')?.querySelector('.fy-rings-sheet__number')?.textContent).toBe('40%');
+    await mounted.unmount();
+  });
+});
