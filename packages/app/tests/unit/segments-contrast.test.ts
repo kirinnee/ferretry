@@ -46,8 +46,11 @@ describe('the four segments', () => {
     expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*float: inline-start/u);
     expect(css).toMatch(/@container \(min-width: 640px\) \{[^@]*grid-template-columns: 156px minmax\(0, 1fr\)/u);
     expect(css).toMatch(/\.fy-ask-part\[data-seg\] \{[^}]*container-type: inline-size/u);
-    // Words that begin with a list, a table or a heading start under the name.
-    expect(css).toMatch(/:has\(:is\(ul, ol, table, pre, h1[^)]*\):first-child\) \{[^}]*clear: inline-start/u);
+    // The name is one em tall (the second line goes under it at every text size); where the words begin with a list, a table or a heading it does not float at all.
+    expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*height: 1em/u);
+    expect(css).toMatch(
+      /:has\(\.fy-ask-part__prose :is\(ul, ol, table, pre, h1[^)]*\):first-child\)\s*\.fy-ask-part__head \{\s*float: none/u,
+    );
     expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 8px/u);
   });
 
