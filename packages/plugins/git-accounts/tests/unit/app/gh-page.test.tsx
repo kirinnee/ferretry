@@ -98,9 +98,9 @@ describe('the page', () => {
     expect(off.querySelector('[data-gh-risk]')).toBeNull();
     const on = await open(world({ rows: { ...startRows(), release: 'on', gist: 'on' } }));
     expect([...on.querySelectorAll('[data-gh-risk]')].map(each => each.getAttribute('data-gh-risk')).sort()).toEqual([
-      'gist',
       'release',
     ]);
+    // A gist On does nothing yet, so no amber line says somebody can see it.
   });
 
   it('shows a word the page does not offer, as it stands', async () => {
