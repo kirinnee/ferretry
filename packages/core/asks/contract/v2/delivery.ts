@@ -42,6 +42,8 @@ export interface AskSendOptions {
    * somebody stopped it on purpose after the answer, and a stop stays stopped. Absent (a `tell`, an act not found): only `mayStart` decides.
    */
   readonly answeredAt?: string;
+  /** The ferret whose own message it is: it arrives as one ferret's message to another, never as the owner's or Ferretry's words. */
+  readonly from?: string;
 }
 
 /** What a ferret's composer holds: nothing (a dim ghost suggestion is nothing), text, or no reading. */
