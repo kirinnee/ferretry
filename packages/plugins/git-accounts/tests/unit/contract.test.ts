@@ -144,7 +144,10 @@ describe('git-accounts contract', () => {
   });
 
   test('the config default names the GitHub app under providers.github; a changed client id is held for the owner', () => {
-    expect(GitAccountsConfigSchema.parse({})).toEqual({ providers: { github: { clientId: GITHUB_DEVICE_CLIENT_ID } } });
+    expect(GitAccountsConfigSchema.parse({})).toEqual({
+      providers: { github: { clientId: GITHUB_DEVICE_CLIENT_ID } },
+      acts: {},
+    });
     const changed = GitAccountsConfigSchema.parse({ providers: { github: { clientId: 'Ov23other' } } });
     expect(gitAccountsLoosens(undefined, changed)).toHaveLength(1);
     expect(gitAccountsLoosens(undefined, GitAccountsConfigSchema.parse({}))).toEqual([]);
