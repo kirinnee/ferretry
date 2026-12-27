@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { MOVED_SETTINGS_TABS, resolveSettingsTab } from '../../../src/shell/settings-tab.ts';
 
 /** The tabs a machine lists: the kernel's own Plugins tab, and another plugin's tab of the same name. */
-const tabs = [
+const tabs: readonly { readonly plugin: string; readonly id: string }[] = [
   { plugin: 'kernel', id: 'name' },
   { plugin: 'kernel', id: 'plugins' },
   { plugin: 'accounts', id: 'plugins' },
-] as const;
+];
 
 describe('a settings tab that moved opens the tab that took its place', () => {
   test('the old Machine › Plugins address opens the kernel\u2019s one Plugins tab', () => {
