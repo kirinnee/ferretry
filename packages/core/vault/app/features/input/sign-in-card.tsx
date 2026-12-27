@@ -344,6 +344,8 @@ export function SignInCard({
   };
 
   const stop = async (): Promise<void> => {
+    // What was typed and not sent is thrown away now: Stop asks nothing and keeps nothing.
+    clear();
     setSending(true);
     try {
       await cancelInput(client, request);
@@ -565,8 +567,7 @@ export function SignInCard({
             ))}
             {hasCode ? (
               <li className="flex items-center gap-2 text-ui text-fg" data-sign-in-use="code">
-                <span className="font-semibold">Code:</span>
-                <span className="text-muted">{CODE_ASKED_EACH_TIME}</span>
+                <span className="font-semibold">Code:</span> <span className="text-muted">{CODE_ASKED_EACH_TIME}</span>
               </li>
             ) : null}
           </ul>

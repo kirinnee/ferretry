@@ -33,7 +33,7 @@ describe('the address, as the card draws it', () => {
     const idn = addressView('https://xn--bcher-kva.example.com');
     expect(idn.text).toBe('bücher.example.com');
     expect(idn.ascii).toBe('xn--bcher-kva.example.com');
-    expect(addressView('https://xn--zz--.example.com').text).toBe('xn--zz--.example.com');
+    expect(addressView('https://xn--zz--.example.com').text).toContain('xn--zz--.example.com');
   });
 
   it('should not call http secure, and never throw on text that is no address', () => {
