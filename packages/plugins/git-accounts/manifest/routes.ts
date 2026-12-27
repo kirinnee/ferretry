@@ -132,6 +132,43 @@ export const GIT_ACCOUNT_ROUTES = [
     guard: GIT_ACCOUNT_REPOSITORY_GUARD,
     naturallyIdempotent: 'it only reads: the same words ask the same question and nothing is changed anywhere',
   }),
+  // Copy the ticked repositories into a project (A2): where they will lie, the press, what runs, and Cancel. A PERSON's routes.
+  route('POST /v1/git-accounts/:id/repositories/placement', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.copyRead,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: 'it only reads: the same ids ask the same question and nothing is changed anywhere',
+  }),
+  route('POST /v1/git-accounts/:id/repositories/copy', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: filesystemConfigure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.repositoriesCopy),
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent:
+      "a repeated press finds the first press's folders taken: the placement then differs and it is refused with 409, so nothing is copied twice",
+  }),
+  route('GET /v1/git-accounts/:id/repositories/copy-state/:project', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.copyRead,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+  }),
+  route('DELETE /v1/git-accounts/:id/repositories/copy/:job', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.repositoriesCopyCancelled),
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: GONE,
+  }),
   route('POST /v1/git-accounts/:id/keys', {
     minimum: 'operator',
     caller: 'person',

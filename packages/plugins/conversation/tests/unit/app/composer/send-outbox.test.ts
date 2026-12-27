@@ -48,6 +48,9 @@ const machine = (options: { up?: boolean; failWith?: () => unknown; uploadFailWi
   return { state, received, uploaded, sender };
 };
 
+/** No outbox here gets a real retry timer: one whose message still waits would arm it for ever, in later files too. */
+const noTimer = { setTimer: () => undefined, clearTimer: () => undefined };
+
 const outboxOver = (
   backend: OutboxBackend,
   host: ReturnType<typeof machine>,
@@ -61,7 +64,7 @@ const outboxOver = (
     now: () => (clock += 1000),
     resolve: async () => (extra.reachable?.() === false ? null : host.sender),
     ...(extra.timers === undefined
-      ? {}
+      ? noTimer
       : { setTimer: (run: () => void) => extra.timers?.push(run), clearTimer: () => undefined }),
   });
 };
@@ -191,6 +194,7 @@ describe('SendOutbox', () => {
       },
     };
     const outbox = new SendOutbox({
+      ...noTimer,
       backend: new MemoryOutboxBackend(),
       mintId: () => 'm1',
       resolve: async () => slow,
@@ -344,6 +348,7 @@ describe('SendOutbox', () => {
       },
     };
     const outbox = new SendOutbox({
+      ...noTimer,
       backend: new MemoryOutboxBackend(),
       mintId: () => 'm1',
       resolve: async () => flaky,
@@ -368,6 +373,7 @@ describe('SendOutbox', () => {
 
   test('a resolver that throws is a machine that cannot be reached', async () => {
     const outbox = new SendOutbox({
+      ...noTimer,
       backend: new MemoryOutboxBackend(),
       mintId: () => 'm1',
       resolve: async () => {

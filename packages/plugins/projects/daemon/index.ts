@@ -20,6 +20,7 @@ import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
+import { copyPort } from './features/copy-port/index.ts';
 import { machineScan, reposRoutes } from './features/repos/index.ts';
 import { folderReposRoute } from './features/folder-repos/routes.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
@@ -180,6 +181,7 @@ export const implementProjects = (
             kernel.config,
             folder => machine.gitCommonDirectory(folder),
             () => machine.home(),
+            copyPort(kernel, registry, machine, repoScan, id => files.refresh.registered(id)),
           ),
         },
       };

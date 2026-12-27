@@ -50,6 +50,22 @@ export interface ProjectsApi {
   settings(id: ProjectId): Promise<ProjectSettings | undefined>;
   /** Replaces the git accounts a project links (ids, in order). A link only; nothing asks whether the account exists. */
   setAccounts(id: ProjectId, accounts: readonly string[]): Promise<Result<ProjectInfo, ProjectRefusal>>;
+  /**
+   * The folder explorer's gate for one request (Git accounts' copy reads the NAMES in a folder through it, and holds a folder
+   * for a write only after its `verdict` accepts it). `outsideHome` is the caller's own decision for a place outside the home
+   * (`outsideHomeGate`), asked once before anything outside is touched. Optional: a daemon without a machine has none.
+   */
+  folderGate?(outsideHome?: () => Promise<void>): Promise<FolderGate>;
+  /**
+   * A repository was copied into the project's folder at `path` (relative, `.` = the folder itself): the folder is scanned once, as
+   * a person's scan would, so the repository is a row of the project; `account` (an id) is pinned on that row ONLY when given.
+   * Answers a refusal when the project is gone or the scan did not find the repository at `path`.
+   */
+  adoptCopy?(
+    id: ProjectId,
+    copied: { readonly path: string; readonly account?: string },
+    outsideHome?: () => Promise<void>,
+  ): Promise<Result<ProjectInfo, ProjectRefusal>>;
 }
 
 export const ProjectsPort = definePort<ProjectsApi>('projects');
@@ -70,4 +86,37 @@ export const ProjectAccountsChanged = defineEvent('projects.accounts-changed', z
 export interface ProjectInsightsSource {
   /** Free-form, source-defined facts about one project; the shape is that phase's to decide. */
   insights(project: ProjectInfo): Promise<unknown>;
+}
+
+/**
+ * A folder held open for READING NAMES (the folder explorer's own object, as another plugin may see it): what is in it, what is at
+ * one name (a link never followed), which disk it is on. A held folder keeps its descriptor, so nothing is read by its name twice.
+ */
+export interface FolderNamesView {
+  /** The real path of the object held (links resolved). */
+  readonly real: string;
+  entries(limit: number): Promise<
+    | {
+        readonly entries: readonly { readonly name: string; readonly kind: 'file' | 'directory' }[];
+        readonly more: boolean;
+      }
+    | undefined
+  >;
+  lookup(name: string): Promise<'missing' | 'link' | 'present'>;
+  device(rel: string): Promise<string | undefined>;
+  close(): Promise<void>;
+}
+
+/** The explorer's verdict on a real folder path (`undefined` accepts it). Asked on the real path, never on a spelling. */
+export type FolderGateVerdict = (real: string) => Promise<'outside' | 'private' | undefined>;
+
+/** The folder explorer's gate for ONE request: the verdict, and a folder held open only when the verdict accepts it. */
+export interface FolderGate {
+  readonly verdict: FolderGateVerdict;
+  open(
+    path: string,
+  ): Promise<
+    | { readonly ok: true; readonly folder: FolderNamesView }
+    | { readonly ok: false; readonly reason: 'refused' | 'not_folder' | 'outside' | 'private' }
+  >;
 }

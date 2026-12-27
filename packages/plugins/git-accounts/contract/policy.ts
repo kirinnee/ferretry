@@ -33,6 +33,9 @@ export const GIT_ACCOUNT_AUDIT = {
   backupOff: 'git-account.backup-off',
   /** Projects were brought back from a backup (the account id, the owner, how many). */
   backupRestored: 'git-account.backup-restored',
+  /** A person pressed "copy these repositories" into a project (the account id, the project id, how many). Never a repository name. */
+  repositoriesCopy: 'git-account.repositories-copy',
+  repositoriesCopyCancelled: 'git-account.repositories-copy-cancelled',
 } as const;
 
 export const GIT_ACCOUNT_AUDIT_SKIP = {
@@ -45,6 +48,9 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
     skip: 'the route records git-account.added itself, once, with the account id after the token is stored; a refusal files nothing',
   },
   backupRead: { skip: 'a read of owner names, switches and project names; no token, no file content' },
+  copyRead: {
+    skip: 'a read of folder names in a project and of where a copy would lie; nothing is written; a repository name is only in the answer',
+  },
   repositories: {
     skip: "a read of the repositories an account may see: names, owners and flags in the answer only, no token; a private repository's name is never written to a record",
   },
