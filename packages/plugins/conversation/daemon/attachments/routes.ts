@@ -95,20 +95,24 @@ const reraise = (error: unknown): never => {
   throw error;
 };
 
+/** Counts what crossed the relay in one request and holds the answer a little for the pace (see `countAndHold`). */
+export type CountRequest = (request: Call['request'], bytes: number) => Promise<void>;
+
 export const uploadRoute =
-  (subsystem: AttachmentSubsystem): RouteHandler =>
+  (subsystem: AttachmentSubsystem, count?: CountRequest): RouteHandler =>
   async (call): Promise<ApiResponse> => {
     const request = await parseBody(call.request, AttachmentUploadRequestSchema);
-    return jsonResponse(
-      await subsystem.upload(ferretId(call), { ...request, bytes: bytes(request.base64) }).catch(reraise),
-      201,
-    );
+    const raw = bytes(request.base64);
+    const view = await subsystem.upload(ferretId(call), { ...request, bytes: raw }).catch(reraise);
+    await count?.(call.request, raw.byteLength);
+    return jsonResponse(view, 201);
   };
 
 export const downloadRoute =
-  (subsystem: AttachmentSubsystem): RouteHandler =>
+  (subsystem: AttachmentSubsystem, count?: CountRequest): RouteHandler =>
   async (call): Promise<ApiResponse> => {
     const result = await subsystem.download(ferretId(call), attachmentId(call)).catch(reraise);
+    await count?.(call.request, result.bytes.byteLength);
     return {
       status: 200,
       headers: new Map([['content-type', 'application/json; charset=utf-8']]),

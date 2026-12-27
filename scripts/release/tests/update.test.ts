@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
+import { largeFileRows, type Ran } from './large-files.ts';
 
 // The script refuses every other system before it does anything.
 const describe = describeAnywhere.skipIf(process.platform !== 'linux');
@@ -204,7 +205,9 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     const said = `${ran.stdout.toString()}${ran.stderr.toString()}`;
     const calls = readFileSync(log, 'utf8')
       .split('\n')
-      .filter(call => /^fy daemon (stop|restart)|^installer|^tar -C \S+ --warning|kill-server$/u.test(call))
+      .filter(call =>
+        /^fy daemon (stop|restart)|^installer|^tar -C \S+ (?:--anchored|--warning)|kill-server$/u.test(call),
+      )
       .map(call => call.replace(/^tar .*/u, 'copy').replace(/^tmux .*/u, 'end the ferrets'));
     return { code: ran.exitCode, said, last: said.trim().split('\n').at(-1) ?? '', calls };
   };
@@ -237,6 +240,16 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     named: () => readFileSync(join(root, 'named'), 'utf8').trim(),
     copied: (name: string) => readFileSync(join(real, '..', name, 'data'), 'utf8'),
     run: (env: Readonly<Record<string, string>> = {}) => start([], env, ''),
+    failMove: (word: string): void =>
+      program(
+        join(bin, 'mv'),
+        'mv',
+        `case "$*" in *${word}*) exit 1 ;; esac; exec '${Bun.which('mv') ?? '/bin/mv'}' "$@"`,
+      ),
+    restoreMove: (): void => {
+      rmSync(join(bin, 'mv'), { force: true });
+      symlinkSync(Bun.which('mv') ?? '/usr/bin/mv', join(bin, 'mv'));
+    },
   };
 };
 /** The time of the commit the release here was built from, as `preview.txt` names it. */
@@ -716,4 +729,22 @@ test('a download cut at any line does nothing and says so', () => {
   }
   expect(it.running()).toBe(true);
   expect(it.beside()).toEqual([]);
+});
+
+largeFileRows(describe, test, options => {
+  const it = machine({ ferrets: {}, ...(options?.freeKb === undefined ? {} : { freeKb: options.freeKb }) });
+  const ranOf = (ran: { readonly code: number | null; readonly said: string; readonly last: string }): Ran => ({
+    code: ran.code ?? -1,
+    text: ran.said,
+    last: ran.last,
+  });
+  return {
+    home: it.home,
+    // The 3 GB the installer asks for on top of twice the data.
+    roomBase: 3_145_728,
+    update: () => ranOf(it.run()),
+    back: () => ranOf(it.back()),
+    failMove: it.failMove,
+    restoreMove: it.restoreMove,
+  };
 });

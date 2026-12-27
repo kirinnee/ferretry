@@ -40,7 +40,7 @@ export interface UploadedFile {
 const SEP = '[\\\\/]';
 const LIST_ALONE = /^\s*Attached files — open them from these paths:\n/u;
 const STORED_TAIL = new RegExp(
-  `${SEP}sessions${SEP}([^\\\\/]+)${SEP}attachments${SEP}([^\\\\/]+)${SEP}([^\\\\/]+)$`,
+  `${SEP}sessions${SEP}([^\\\\/]+)${SEP}attachments${SEP}(?:large${SEP})?([^\\\\/]+)${SEP}([^\\\\/]+)$`,
   'u',
 );
 
@@ -84,8 +84,15 @@ const readListed = (
     const [filename = path, folder] = path.split(/[\\/]/u).toReversed();
     if (whose.attachmentIds !== undefined && whose.attachmentIds.length > 0) {
       const attachmentId = whose.attachmentIds.find(id => id === folder);
-      if (attachmentId === undefined) return null;
-      attachments.push({ filename, mime, attachmentId });
+      if (attachmentId !== undefined) {
+        attachments.push({ filename, mime, attachmentId });
+        continue;
+      }
+      // A path the record does not name: a file only NAMED by a token in the words, which the send handed over beside the attached
+      // ones. It is drawn when it is this ferret's own stored file, and the words stay whole otherwise.
+      const own = STORED_TAIL.exec(path);
+      if (own === null || own[1] !== whose.ferretId) return null;
+      attachments.push({ filename, mime, attachmentId: own[2] as string });
       continue;
     }
     const tail = STORED_TAIL.exec(path);

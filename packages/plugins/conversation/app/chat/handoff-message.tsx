@@ -25,6 +25,7 @@ import { RowBodySlot } from './row-slots.tsx';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { Markdown } from '@ferretry/app';
+import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import { readOwnMessageFiles, showsStoredPicture } from './own-message-files.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
@@ -347,7 +348,14 @@ function HandoffText({
   if (peer) return <Markdown className="fy-handoff-text" text={text} />;
   // A typed message keeps the literal words it has without a file, and is offered to the panels as its own row.
   if (own !== undefined)
-    return <RowBodySlot fallback={<p>{stripFraming(text).body}</p>} id={own.id} onItsWay={own.onItsWay} text={text} />;
+    return (
+      <RowBodySlot
+        fallback={<OwnText body={stripFraming(text).body} />}
+        id={own.id}
+        onItsWay={own.onItsWay}
+        text={text}
+      />
+    );
   return (
     <RowBodySlot
       fallback={<Markdown className="fy-handoff-text" text={text} />}

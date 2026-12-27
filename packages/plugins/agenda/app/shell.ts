@@ -68,6 +68,8 @@ export {
   useAnswersSince,
   useReferenceSurface,
   useProjectReferences,
+  useAttachmentReferences,
+  composeAttachmentReferences,
   useHarnessPromptCards,
   topicAddress,
   TopicMark,
