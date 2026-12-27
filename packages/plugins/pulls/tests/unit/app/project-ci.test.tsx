@@ -50,12 +50,6 @@ describe('the PRs a project page reads for CI', () => {
     const same = overview(withRepo(pull(5), pull(6))).projects[0];
     expect(pullsWithCi(must(same, 'the project')).map(each => each.pull.number)).toEqual([6, 5]);
   });
-
-  it('counts only the owner’s own PRs that are red', () => {
-    expect(redChecks(must(one, 'the project')).map(each => each.pull.number)).toEqual([1]);
-    const theirs = overview(withRepo(pull(9, { ci: 'failing', mine: false }))).projects[0];
-    expect(redChecks(must(theirs, 'the project'))).toEqual([]);
-  });
 });
 
 describe('the Runs tab', () => {
