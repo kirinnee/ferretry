@@ -232,11 +232,14 @@ export class AgentChild implements AgentPeer {
                 : err({ kind: 'error', code: failed.code }),
             );
           } else if (kind === 'request') {
-            this.events.request(
-              (value as { id: string | number }).id,
-              (value as { method: string }).method,
-              (value as { params?: unknown }).params,
-            );
+            // An answer that was not written (the agent has just ended) rejects here: the agent is gone, there is nothing to read again.
+            void Promise.resolve(
+              this.events.request(
+                (value as { id: string | number }).id,
+                (value as { method: string }).method,
+                (value as { params?: unknown }).params,
+              ),
+            ).catch(() => undefined);
           } else {
             this.events.notification((value as { method: string }).method, (value as { params?: unknown }).params);
           }

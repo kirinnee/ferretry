@@ -135,7 +135,6 @@ export class HeldAgentChild implements AgentPeer {
   #ended = false;
   #stopped = false;
   #stopping = false;
-  #unanswered = false;
   #after: ((line: HeldLine) => Promise<void>) | undefined;
   #begin: ((line: HeldLine) => void) | undefined;
   /** The line being handled now (read, not yet settled), if any. */
@@ -240,20 +239,11 @@ export class HeldAgentChild implements AgentPeer {
   }
 
   respond(id: string | number, result: unknown): boolean {
-    return this.#answered(this.#write(encodeResult(id, result)));
+    return this.#write(encodeResult(id, result));
   }
 
   respondError(id: string | number, code: number, message: string): boolean {
-    return this.#answered(this.#write(encodeError(id, code, message)));
-  }
-
-  /**
-   * An answer that was not written was never given: the reader does not go on past the line that asked (its place stays before it, so
-   * the next life reads the question again; an agent that is not being let go of is ended and resumed, never left waiting).
-   */
-  #answered(written: boolean): boolean {
-    if (!written) this.#unanswered = true;
-    return written;
+    return this.#write(encodeError(id, code, message));
   }
 
   /**
@@ -344,7 +334,6 @@ export class HeldAgentChild implements AgentPeer {
         // A question of the agent is handled (and its card saved) BEFORE the place moves behind its line: a crash between the two
         // finds the line again and the same card (never a second one), where the other order would lose the question.
         await wait;
-        if (this.#unanswered) throw new Error('an answer was not written');
         this.#dispatchedEnd = record.offset;
         await this.#after?.(line);
         this.current = undefined;
