@@ -392,9 +392,8 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
     expect(shown(root)).toEqual(['F1']);
     const labels = [...root.querySelectorAll('button')].map(button => button.textContent);
-    // The number still to read is said: 60 in the stage, 1 read; 300 in Done, none read.
+    // The number still to read is said: 60 in the stage, 1 read. (Done starts folded, so it has no button yet.)
     expect(labels).toContain('Show 59 more');
-    expect(labels).toContain('Show 300 more');
     // Folded, the number is the same.
     await interact(() => must(root.querySelector<HTMLElement>('[data-fold="doing"]'), 'fold').click());
     expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
