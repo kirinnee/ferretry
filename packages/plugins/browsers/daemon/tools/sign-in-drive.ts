@@ -350,8 +350,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
   const stepAnswer = async (
     at: SignInPageStep,
     from: RecoverySnapshot,
-  ): Promise<'typed' | 'moved' | 'over' | 'page-moved' | 'ferret-worked'> => {
-    let answer: 'typed' | 'moved' | 'over' | undefined;
+  ): Promise<'typed' | 'moved' | 'by_hand' | 'over' | 'page-moved' | 'ferret-worked'> => {
+    let answer: 'typed' | 'moved' | 'by_hand' | 'over' | undefined;
     let landed: () => void = () => undefined;
     const signal = new Promise<void>(resolve => {
       landed = resolve;
@@ -426,226 +426,237 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
     return await end('worked', Object.keys(detail).length === 0 ? undefined : detail);
   };
 
+  /** A person's step: told to the Vault, the tab handed over, and read again when it comes back. `stop`: the run is over. */
+  const toPerson = async (look: RecoverySnapshot, origin: string): Promise<'go-on' | 'stop'> => {
+    personCalls += 1;
+    if (personCalls > PERSON_MAX) {
+      await end('unclear', { why: DRIVE_WORDS.notSure });
+      return 'stop';
+    }
+    if ((await run.person({ kind: 'person', origin }).catch(() => 'over' as const)) === 'over') return 'stop';
+    const handed = await tab.handOver(look).catch(() => undefined);
+    if (over) return 'stop';
+    if (typeof handed !== 'object' || handed === null || !('handedBack' in handed)) {
+      await end('unclear', { why: DRIVE_WORDS.notSure });
+      return 'stop';
+    }
+    const outcome = await handed.handedBack.catch(() => 'timeout' as const);
+    if (over) return 'stop';
+    if (outcome !== 'answered') {
+      await end('unclear', { why: DRIVE_WORDS.notSure });
+      return 'stop';
+    }
+    // The owner's own step, asked for and given back, is fine: the looks start from the hand-back.
+    markNow();
+    afterPerson = typedAny;
+    return 'go-on';
+  };
+
   const mainLoop = async (): Promise<void> => {
-  try {
-    for (;;) {
-      if (over) return;
-      if (!ports.turn()) {
-        await end('stopped', { why: DRIVE_WORDS.turnLost });
-        return;
-      }
-      if (ports.nowMs() - startedAt > WHOLE_MS) {
-        await end('unclear', { why: DRIVE_WORDS.tooLong });
-        return;
-      }
-      const look = await read();
-      if (over) return;
-      if (look === undefined) {
-        if (tab.lifetimeId === undefined) {
-          await end('stopped', { why: DRIVE_WORDS.tabGone });
+    try {
+      for (;;) {
+        if (over) return;
+        if (!ports.turn()) {
+          await end('stopped', { why: DRIVE_WORDS.turnLost });
           return;
         }
-        unreadable += 1;
-        if (unreadable >= UNREADABLE_MAX) {
-          await end('unclear', { why: DRIVE_WORDS.unreadable });
-          return;
-        }
-        await ports.sleep(POLL_MS);
-        continue;
-      }
-      unreadable = 0;
-      const ferretWorked = absorb(look);
-      // The ferret has the tab and went on with its own work there: the run ends at once so that work goes on.
-      if (ferretHas && ferretWorked) {
-        await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
-        return;
-      }
-      const key = keyOf(look);
-      if (key !== lastKey) {
-        lastKey = key;
-        changedAt = ports.nowMs();
-      }
-      const before: Context = { prevWasStep };
-      const here = classify(look, before);
-      // A lone code box follows a typed step through presses and a person's step, but not through a page of the site itself.
-      if (here.kind === 'clear') prevWasStep = false;
-      if (here.kind !== 'refused') lastOrigin = here.origin;
-      // Only the pages a step was typed on, and the two the run began for, are this run's own addresses.
-      if (here.kind === 'step') runOrigins.add(here.origin);
-      // The owner took the tab over and may have finished by hand: nothing is typed or kept.
-      if (typedAny && spoiled === DRIVE_WORDS.ownerTook) {
-        await end('unclear', { why: spoiled });
-        return;
-      }
-
-      if (here.kind === 'refused') {
-        // Not safe to type into: if a value was already typed this is just an unreadable stretch, else it ends the run now.
-        await end(typedAny ? 'unclear' : 'stopped', { why: here.why });
-        return;
-      }
-
-      if (here.kind === 'step') {
-        // After a value, a step in the SAME document counts as asked again only after 6 quiet seconds (the page may still be
-        // working); a new document counts at once, once it stood still.
-        if (typedAny) {
-          const quiet =
-            ports.nowMs() - (look.document === baseline?.document ? Math.max(changedAt, typedAt) : changedAt);
-          if (quiet < (look.document === baseline?.document ? AGAIN_AFTER_MS : SETTLED_MS)) {
-            await ports.sleep(POLL_MS);
-            continue;
-          }
-        }
-        // A press between the password and a code ("Text me a code") is the ferret's fair work; a password box AFTER one is not.
-        if (pressedAfterTyped && (here.step.kind === 'password' || here.step.kind === 'login'))
-          spoiled ??= DRIVE_WORDS.tainted;
-        // A password box after a person's step the machine asked for is the site asking again: not certain.
-        if (afterPerson && (here.step.kind === 'password' || here.step.kind === 'login'))
-          spoiled ??= DRIVE_WORDS.notSure;
-        if (stepCalls >= STEP_CALLS_MAX) {
-          await end('unclear', { why: DRIVE_WORDS.tooMany });
-          return;
-        }
-        // A ferret's act on this tab is still running: it may move the page, so nothing is typed until it is over.
-        if (ports.busy?.() === true) {
-          await ports.sleep(POLL_MS);
-          continue;
-        }
-        stepCalls += 1;
-        ferretHas = false;
-        const answer = await stepAnswer(here.step, look);
-        if (answer === 'over' || over) return;
-        if (answer === 'ferret-worked') {
-          await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
-          return;
-        }
-        if (answer === 'moved' || answer === 'page-moved') {
-          // A page that is still loading must not burn the steps: this call is not counted, but a page that never settles is given up.
-          stepCalls -= 1;
-          movedRow += 1;
-          if (movedRow >= MOVED_MAX) {
-            await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooMany });
-            return;
-          }
-          await ports.sleep(MOVED_WAIT_MS);
-          continue;
-        }
-        movedRow = 0;
-        typedAny = true;
-        afterPerson = false;
-        prevWasStep = true;
-        // From this value on, only the Vault has acted: what was done before it does not count.
-        baseline = { document: look.document, url: look.facts.url };
-        typedAt = ports.nowMs();
-        // The press stays named while a code follows; a password typed after it is a new beginning.
-        if (here.step.kind === 'password' || here.step.kind === 'login') {
-          pressedAfterTyped = false;
-          pressedLabel = undefined;
-        }
-        clearSince = undefined;
-        markNow();
-        await untilChanged(look);
-        continue;
-      }
-
-      if (here.kind === 'clear') {
-        const done = await landing(look, here.origin);
-        if (done !== undefined) return;
-        clearSince ??= ports.nowMs();
-        if (ports.nowMs() - clearSince > CLEAR_WAIT_MS) {
-          await end('unclear', { why: DRIVE_WORDS.notSure });
-          return;
-        }
-        await ports.sleep(POLL_MS);
-        continue;
-      }
-
-      // A provider's "approve on your phone" view has no box, so it reads as nothing a step is: the phone reader is asked before
-      // the page is given to the owner or to the ferret.
-      const phone = ports.phone === undefined ? undefined : await ports.phone(look).catch(() => undefined);
-      if (phone !== undefined) {
-        // The sign-in's own card shows the number: no separate phone card is raised, and the drive goes on when the tab moves on.
-        if (phoneSince === undefined) {
-          phoneSince = ports.nowMs();
-          const said = {
-            kind: 'phone' as const,
-            origin: here.origin,
-            ...(phone.number === undefined ? {} : { number: phone.number }),
-          };
-          if ((await run.person(said).catch(() => 'over' as const)) === 'over') return;
-        }
-        if (ports.nowMs() - phoneSince > PHONE_WAIT_MS) {
+        if (ports.nowMs() - startedAt > WHOLE_MS) {
           await end('unclear', { why: DRIVE_WORDS.tooLong });
           return;
         }
-        await ports.sleep(YOURS_POLL_MS);
-        continue;
-      }
-      phoneSince = undefined;
+        const look = await read();
+        if (over) return;
+        if (look === undefined) {
+          if (tab.lifetimeId === undefined) {
+            await end('stopped', { why: DRIVE_WORDS.tabGone });
+            return;
+          }
+          unreadable += 1;
+          if (unreadable >= UNREADABLE_MAX) {
+            await end('unclear', { why: DRIVE_WORDS.unreadable });
+            return;
+          }
+          await ports.sleep(POLL_MS);
+          continue;
+        }
+        unreadable = 0;
+        const ferretWorked = absorb(look);
+        // The ferret has the tab and went on with its own work there: the run ends at once so that work goes on.
+        if (ferretHas && ferretWorked) {
+          await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
+          return;
+        }
+        const key = keyOf(look);
+        if (key !== lastKey) {
+          lastKey = key;
+          changedAt = ports.nowMs();
+        }
+        const before: Context = { prevWasStep };
+        const here = classify(look, before);
+        // A lone code box follows a typed step through presses and a person's step, but not through a page of the site itself.
+        if (here.kind === 'clear') prevWasStep = false;
+        if (here.kind !== 'refused') lastOrigin = here.origin;
+        // Only the pages a step was typed on, and the two the run began for, are this run's own addresses.
+        if (here.kind === 'step') runOrigins.add(here.origin);
+        // The owner took the tab over and may have finished by hand: nothing is typed or kept.
+        if (typedAny && spoiled === DRIVE_WORDS.ownerTook) {
+          await end('unclear', { why: spoiled });
+          return;
+        }
 
-      // The machine's own window has no ferret to give a press page to: before a value it is not a sign-in page the machine can start on;
-      // after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is not lost.
-      const machinePress = here.kind === 'press' && !ports.ferretTab;
-      if (machinePress && !typedAny) {
-        await end('stopped', { why: DRIVE_WORDS.notAStep });
-        return;
-      }
-      if (here.kind === 'person' || machinePress) {
-        personCalls += 1;
-        if (personCalls > PERSON_MAX) {
-          await end('unclear', { why: DRIVE_WORDS.notSure });
+        if (here.kind === 'refused') {
+          // Not safe to type into: if a value was already typed this is just an unreadable stretch, else it ends the run now.
+          await end(typedAny ? 'unclear' : 'stopped', { why: here.why });
           return;
         }
-        if ((await run.person({ kind: 'person', origin: here.origin }).catch(() => 'over' as const)) === 'over') return;
-        const handed = await tab.handOver(look).catch(() => undefined);
+
+        if (here.kind === 'step') {
+          // After a value, a step in the SAME document counts as asked again only after 6 quiet seconds (the page may still be
+          // working); a new document counts at once, once it stood still.
+          if (typedAny) {
+            const quiet =
+              ports.nowMs() - (look.document === baseline?.document ? Math.max(changedAt, typedAt) : changedAt);
+            if (quiet < (look.document === baseline?.document ? AGAIN_AFTER_MS : SETTLED_MS)) {
+              await ports.sleep(POLL_MS);
+              continue;
+            }
+          }
+          // A press between the password and a code ("Text me a code") is the ferret's fair work; a password box AFTER one is not.
+          if (pressedAfterTyped && (here.step.kind === 'password' || here.step.kind === 'login'))
+            spoiled ??= DRIVE_WORDS.tainted;
+          // A password box after a person's step the machine asked for is the site asking again: not certain.
+          if (afterPerson && (here.step.kind === 'password' || here.step.kind === 'login'))
+            spoiled ??= DRIVE_WORDS.notSure;
+          if (stepCalls >= STEP_CALLS_MAX) {
+            await end('unclear', { why: DRIVE_WORDS.tooMany });
+            return;
+          }
+          // A ferret's act on this tab is still running: it may move the page, so nothing is typed until it is over.
+          if (ports.busy?.() === true) {
+            await ports.sleep(POLL_MS);
+            continue;
+          }
+          stepCalls += 1;
+          ferretHas = false;
+          const answer = await stepAnswer(here.step, look);
+          if (answer === 'over' || over) return;
+          if (answer === 'ferret-worked') {
+            await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
+            return;
+          }
+          if (answer === 'moved' || answer === 'page-moved') {
+            // A page that is still loading must not burn the steps: this call is not counted, but a page that never settles is given up.
+            stepCalls -= 1;
+            movedRow += 1;
+            if (movedRow >= MOVED_MAX) {
+              await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooMany });
+              return;
+            }
+            await ports.sleep(MOVED_WAIT_MS);
+            continue;
+          }
+          movedRow = 0;
+          // The Vault will not type here (a captcha, a box it cannot tell): the owner's, by hand, as a person's step.
+          if (answer === 'by_hand') {
+            if ((await toPerson(look, here.origin)) === 'stop') return;
+            continue;
+          }
+          typedAny = true;
+          afterPerson = false;
+          prevWasStep = true;
+          // From this value on, only the Vault has acted: what was done before it does not count.
+          baseline = { document: look.document, url: look.facts.url };
+          typedAt = ports.nowMs();
+          // The press stays named while a code follows; a password typed after it is a new beginning.
+          if (here.step.kind === 'password' || here.step.kind === 'login') {
+            pressedAfterTyped = false;
+            pressedLabel = undefined;
+          }
+          clearSince = undefined;
+          markNow();
+          await untilChanged(look);
+          continue;
+        }
+
+        if (here.kind === 'clear') {
+          const done = await landing(look, here.origin);
+          if (done !== undefined) return;
+          clearSince ??= ports.nowMs();
+          if (ports.nowMs() - clearSince > CLEAR_WAIT_MS) {
+            await end('unclear', { why: DRIVE_WORDS.notSure });
+            return;
+          }
+          await ports.sleep(POLL_MS);
+          continue;
+        }
+
+        // A provider's "approve on your phone" view has no box, so it reads as nothing a step is: the phone reader is asked before
+        // the page is given to the owner or to the ferret.
+        const phone = ports.phone === undefined ? undefined : await ports.phone(look).catch(() => undefined);
+        if (phone !== undefined) {
+          // The sign-in's own card shows the number: no separate phone card is raised, and the drive goes on when the tab moves on.
+          if (phoneSince === undefined) {
+            phoneSince = ports.nowMs();
+            const said = {
+              kind: 'phone' as const,
+              origin: here.origin,
+              ...(phone.number === undefined ? {} : { number: phone.number }),
+            };
+            if ((await run.person(said).catch(() => 'over' as const)) === 'over') return;
+          }
+          if (ports.nowMs() - phoneSince > PHONE_WAIT_MS) {
+            await end('unclear', { why: DRIVE_WORDS.tooLong });
+            return;
+          }
+          await ports.sleep(YOURS_POLL_MS);
+          continue;
+        }
+        phoneSince = undefined;
+
+        // The machine's own window has no ferret to give a press page to: before a value it is not a sign-in page the machine can start on;
+        // after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is not lost.
+        const machinePress = here.kind === 'press' && !ports.ferretTab;
+        if (machinePress && !typedAny) {
+          await end('stopped', { why: DRIVE_WORDS.notAStep });
+          return;
+        }
+        if (here.kind === 'person' || machinePress) {
+          if ((await toPerson(look, here.origin)) === 'stop') return;
+          continue;
+        }
+
+        // here.kind === 'press': a chooser, an error, "Continue with ...", "Stay signed in?": the ferret's to look at or press.
+        if (ferretHas) {
+          if (ports.nowMs() - openSince > YOURS_WAIT_MS) {
+            await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooLong });
+            return;
+          }
+          await ports.sleep(YOURS_POLL_MS);
+          continue;
+        }
+        // Let the page settle first: a page that is only slow is not one that needs a press.
+        await ports.sleep(POLL_MS);
+        const again = await read();
         if (over) return;
-        if (typeof handed !== 'object' || handed === null || !('handedBack' in handed)) {
-          await end('unclear', { why: DRIVE_WORDS.notSure });
-          return;
+        if (again !== undefined && classify(again, before).kind !== 'press') continue;
+        const given = await run.yours(DRIVE_WORDS.needsPress).catch(() => 'over' as const);
+        if (given === 'over' || over) return;
+        if (given === 'closed') {
+          closed += 1;
+          if (closed >= 2) {
+            await end('unclear', { why: DRIVE_WORDS.notSure });
+            return;
+          }
+          await ports.sleep(YOURS_POLL_MS);
+          continue;
         }
-        const outcome = await handed.handedBack.catch(() => 'timeout' as const);
-        if (over) return;
-        if (outcome !== 'answered') {
-          await end('unclear', { why: DRIVE_WORDS.notSure });
-          return;
-        }
-        // The owner's own step, asked for and given back, is fine: the looks start from the hand-back.
+        ferretHas = true;
+        openSince = ports.nowMs();
         markNow();
-        afterPerson = typedAny;
-        continue;
       }
-
-      // here.kind === 'press': a chooser, an error, "Continue with ...", "Stay signed in?": the ferret's to look at or press.
-      if (ferretHas) {
-        if (ports.nowMs() - openSince > YOURS_WAIT_MS) {
-          await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooLong });
-          return;
-        }
-        await ports.sleep(YOURS_POLL_MS);
-        continue;
-      }
-      // Let the page settle first: a page that is only slow is not one that needs a press.
-      await ports.sleep(POLL_MS);
-      const again = await read();
-      if (over) return;
-      if (again !== undefined && classify(again, before).kind !== 'press') continue;
-      const given = await run.yours(DRIVE_WORDS.needsPress).catch(() => 'over' as const);
-      if (given === 'over' || over) return;
-      if (given === 'closed') {
-        closed += 1;
-        if (closed >= 2) {
-          await end('unclear', { why: DRIVE_WORDS.notSure });
-          return;
-        }
-        await ports.sleep(YOURS_POLL_MS);
-        continue;
-      }
-      ferretHas = true;
-      openSince = ports.nowMs();
-      markNow();
+    } catch {
+      await end('stopped', { why: DRIVE_WORDS.failed });
     }
-  } catch {
-    await end('stopped', { why: DRIVE_WORDS.failed });
-  }
   };
   await mainLoop();
   return { typed: typedAny };

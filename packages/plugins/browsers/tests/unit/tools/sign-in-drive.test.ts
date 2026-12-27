@@ -618,4 +618,75 @@ describe('the drive of a sign-in run', () => {
     should(world.run.persons).eql([{ kind: 'phone' }]);
     should(world.run.result).equal('worked');
   });
+  it('should wait 500 ms after moved, not count it among the 24 steps, and give up on a page that keeps moving after 40 in a row', async () => {
+    const loading = driveWorld([snapshot('password', { doc: 'same' })]);
+    loading.run.onStep = (_at, count) => (count <= 30 ? 'moved' : 'over');
+    await driveSignIn(loading.ports);
+    // 30 moved answers are no steps: the 31st call still goes out, where 24 counted calls would have stopped it.
+    should(loading.run.steps).have.length(31);
+    should(loading.clock.t).be.aboveOrEqual(30 * 500);
+    const stuck = driveWorld([snapshot('password', { doc: 'same' })]);
+    stuck.run.onStep = () => 'moved';
+    await driveSignIn(stuck.ports);
+    should(stuck.run.steps).have.length(40);
+    should(stuck.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.tooMany);
+  });
+
+  it("should hand a step the Vault will not type to the owner, as a person's step, and read again when it comes back", async () => {
+    const world = driveWorld([snapshot('password', { doc: 'a' }), snapshot('home', { doc: 'b' })]);
+    world.run.onStep = (_at, count) => (count === 1 ? 'by_hand' : 'typed');
+    world.tab.handOverWork = async () => {
+      world.tab.at = 1;
+      return 'answered';
+    };
+    await driveSignIn(world.ports);
+    should(world.run.persons).eql([{ kind: 'person' }]);
+    should(world.tab.handed).have.length(1);
+    should(kinds(world)).eql(['password']);
+  });
+
+  it("should make no step while a ferret's act is still running on the tab", async () => {
+    let running = true;
+    const world = driveWorld(flow('password', 'home'), { busy: () => running });
+    let stepAt = -1;
+    world.run.onStep = () => {
+      stepAt = world.clock.t;
+      world.tab.at = 1;
+      return 'typed';
+    };
+    world.clock.onSleep = now => {
+      if (now >= 3_000) running = false;
+    };
+    await driveSignIn(world.ports);
+    should(stepAt).be.aboveOrEqual(3_000);
+    should(world.run.result).equal('worked');
+  });
+
+  it("should end the run at once when the ferret does something that is no press while the owner's step waits", async () => {
+    const world = driveWorld([snapshot('password', { doc: 'a' })]);
+    world.run.onStep = () => 'wait';
+    world.clock.onSleep = now => {
+      if (now >= 4_000 && world.acts.length === 0) world.acts.push({ by: 'ferret', what: 'other' });
+    };
+    await driveSignIn(world.ports);
+    should(world.run.ended).eql([{ how: 'stopped', detail: { why: DRIVE_WORDS.ferretWorking } }]);
+  });
+
+  it("should leave the Vault's 15 minutes after the first value alone: the drive does not end a run at 16 minutes", async () => {
+    const world = driveWorld([snapshot('password', { doc: 'a' })]);
+    world.run.onStep = () => 'wait';
+    world.clock.onSleep = now => {
+      if (now >= 25 * 60_000) world.run.finish();
+    };
+    await driveSignIn(world.ports);
+    should(world.run.ended).eql([]);
+  });
+
+  it('should say that a run which typed nothing typed nothing, and that one which typed did', async () => {
+    const none = driveWorld([snapshot('home')]);
+    should(await driveSignIn(none.ports)).eql({ typed: false });
+    const some = driveWorld(flow('password', 'home'));
+    walk(some);
+    should(await driveSignIn(some.ports)).eql({ typed: true });
+  });
 });

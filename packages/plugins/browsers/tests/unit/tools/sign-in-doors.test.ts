@@ -91,7 +91,17 @@ describe("door 1: browser_request_input on a ferret's page", () => {
     const w = world();
     const answer = await w.doors.offer(ask());
     should(answer).eql({ request: 'req_fake', sentence: OFFER_WORDS });
-    should(w.log.opened).eql([{ page: 'page1', start: 'https://login.example.com' }]);
+    should(w.log.opened).eql([
+      {
+        page: 'page1',
+        start: 'https://login.example.com',
+        first: {
+          kind: 'password',
+          origin: 'https://login.example.com',
+          fields: [{ role: 'password', selector: '#password' }],
+        },
+      },
+    ]);
     await w.done;
     should(w.log.released).equal(1);
     should(w.doors.holds('page1')).equal(false);
@@ -250,12 +260,33 @@ describe('an act that is still running on a tab', () => {
     should(busy()).equal(true);
   });
 
-  it('should keep an act that began, ended or was taken back, in the order the run reads them', () => {
+  it('should list an act only when it ENDS, and never shrink or shift the list when one the hold refused is taken back', () => {
     const acts = new TabActs();
     const read = acts.since('f1', 'p1');
     const first = acts.begin('f1', 'p1', { by: 'ferret', what: 'click', selector: '#a' });
-    acts.begin('f1', 'p1', { by: 'ferret', what: 'other' }).cancel();
+    should(read()).eql([]);
     first.end();
     should(read()).eql([{ by: 'ferret', what: 'click', selector: '#a' }]);
+    // A run has seen one act; a refused one comes and goes; the next real one is still the second.
+    acts.begin('f1', 'p1', { by: 'ferret', what: 'other' }).cancel();
+    should(read()).have.length(1);
+    acts.begin('f1', 'p1', { by: 'ferret', what: 'other' }).end();
+    should(read()).eql([
+      { by: 'ferret', what: 'click', selector: '#a' },
+      { by: 'ferret', what: 'other' },
+    ]);
+  });
+});
+
+describe('a run that ended before any value was typed', () => {
+  it('should offer no second run on the same document (Stop too), and offer one on a new document', async () => {
+    const w = world();
+    should(await w.doors.offer(ask())).not.equal(undefined);
+    await w.done;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(await w.doors.offer(ask())).equal(undefined);
+    should(w.log.opened).have.length(1);
+    w.tab.pages[0] = snapshot('password', { doc: 'other' });
+    should(await w.doors.offer(ask())).not.equal(undefined);
   });
 });

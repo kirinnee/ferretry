@@ -193,7 +193,13 @@ describe('a made-up site of three pages, signed in to through both doors', () =>
     expect(run.steps.map(step => step.kind)).toEqual(['username', 'password', 'code']);
     expect(received).toEqual(['/login:username:right', '/password:password:right', '/code:code:right']);
     expect(ended(run)).toEqual([{ how: 'worked' }]);
-    expect(log.opened).toEqual([{ page: 'page1', start: ORIGIN }]);
+    expect(log.opened).toEqual([
+      {
+        page: 'page1',
+        start: ORIGIN,
+        first: { kind: 'username', origin: ORIGIN, fields: [{ role: 'username', selector: '#u' }] },
+      },
+    ]);
     expect(world.holds('page1')).toBe(false);
     expect(log.released).toBe(1);
   });

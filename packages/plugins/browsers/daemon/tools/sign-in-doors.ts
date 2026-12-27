@@ -67,7 +67,11 @@ export class TabActs {
     readonly act: TabAct;
   }[] = [];
   /** The acts that are running now. */
-  private readonly flying = new Set<{ readonly ferret: string; readonly page: string | undefined; readonly act: TabAct }>();
+  private readonly flying = new Set<{
+    readonly ferret: string;
+    readonly page: string | undefined;
+    readonly act: TabAct;
+  }>();
   private next = 0;
   private static readonly MAX = 4_096;
 
@@ -189,7 +193,7 @@ export class SignInDoors {
       const lease = await guide.beginSignIn({ ferret, page: page.id }).catch(() => undefined);
       if (lease === undefined || 'refused' in lease) return undefined;
       const opened = await vault
-        .openSignIn(ferret as FerretId, { page: page.id, start: read.origin })
+        .openSignIn(ferret as FerretId, { page: page.id, start: read.origin, first: read.step })
         .catch(() => undefined);
       if (opened === undefined || !opened.ok) {
         lease.release();
@@ -260,7 +264,7 @@ export class SignInDoors {
         return stopped(lease === undefined ? FRESH_OFF : lease.refused || FRESH_BUSY);
       }
       const opened = await vault
-        .openSignIn(ferret as FerretId, { page: pageId, start: read.origin })
+        .openSignIn(ferret as FerretId, { page: pageId, start: read.origin, first: read.step })
         .catch(() => undefined);
       if (opened === undefined || !opened.ok) {
         lease.release();

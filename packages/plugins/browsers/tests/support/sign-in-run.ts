@@ -20,9 +20,9 @@ export class FakeRun implements SignInRun {
   readonly yoursSaid: string[] = [];
   readonly ended: { readonly how: SignInEnd; readonly detail?: SignInEndDetail }[] = [];
   /** What each step answers; the default types it. Called after the step was recorded. */
-  onStep: (at: SignInPageStep, count: number) => 'typed' | 'moved' | 'over' | 'wait' = () => 'typed';
+  onStep: (at: SignInPageStep, count: number) => 'typed' | 'moved' | 'by_hand' | 'over' | 'wait' = () => 'typed';
   /** The call that waits for the owner (`wait`): answered by a test, or `moved` when a later call takes its place. */
-  waiting: ((answer: 'typed' | 'moved' | 'over') => void) | undefined;
+  waiting: ((answer: 'typed' | 'moved' | 'by_hand' | 'over') => void) | undefined;
   onPerson: () => 'noted' | 'over' = () => 'noted';
   yoursAnswers: ('open' | 'closed' | 'over')[] = [];
   readonly over: Promise<void>;
@@ -39,7 +39,7 @@ export class FakeRun implements SignInRun {
     this.settle();
   }
 
-  async step(at: SignInPageStep): Promise<'typed' | 'moved' | 'over'> {
+  async step(at: SignInPageStep): Promise<'typed' | 'moved' | 'by_hand' | 'over'> {
     this.steps.push(at);
     this.waiting?.('moved');
     this.waiting = undefined;
