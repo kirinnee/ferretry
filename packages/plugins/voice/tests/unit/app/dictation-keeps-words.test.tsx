@@ -186,3 +186,29 @@ describe('what still throws words away, and what keeps nothing twice', () => {
     expect(made.kept).toEqual([]);
   });
 });
+
+describe('the page goes to the background mid-take (a phone locked, another app)', () => {
+  it('the take is finished with what was heard, as Stop would: the microphone closes, the words stand in the box, nothing listens again', async () => {
+    const { drafts, kept, rec, view } = await begun({ afterDictation: 'insert' });
+    await interact(() => rec.speak('said before the lock'));
+    await interact(() => rec.hide());
+    await later(20);
+    expect(rec.recognition.stops).toBe(1);
+    expect(rec.recognition.aborts).toBe(0);
+    expect(drafts.text).toBe('typed before said before the lock');
+    expect(rec.created).toBe(1);
+    expect(kept).toEqual([]);
+    expect(view.container.querySelector('[data-dictation-panel]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('with the review box on, the words wait there to be read, and the take is over', async () => {
+    const { rec, view } = await begun();
+    await interact(() => rec.speak('words for review'));
+    await interact(() => rec.hide());
+    await later(20);
+    expect(rec.recognition.stops).toBe(1);
+    expect(view.container.querySelector('textarea[aria-label^="Dictated text"]')).not.toBeNull();
+    await view.unmount();
+  });
+});

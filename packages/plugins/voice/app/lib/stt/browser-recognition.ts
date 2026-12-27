@@ -309,6 +309,11 @@ export interface BrowserRecognitionSessionOptions {
   onAbort(): void;
   onLimit(): void;
   /**
+   * The page went to the background (a phone locked, another app) while the take ran. A host that gives this finishes the take with what was
+   * heard, as Stop would; without it the session cancels itself and says `onAbort`, as before.
+   */
+  onHidden?(): void;
+  /**
    * The microphone's level tap, once the microphone is open, and `null` when it closes. Optional and
    * visual only: a session that cannot offer one simply never calls it.
    */
@@ -452,6 +457,7 @@ export class BrowserRecognitionSession implements BrowserRecognitionSessionLike 
   start(): void {
     this.#unwatchHidden = this.#provider.watchHidden(() => {
       if (this.#state !== 'active' && this.#state !== 'finishing') return;
+      if (this.#state === 'active' && this.#options.onHidden !== undefined) return this.#options.onHidden();
       this.cancel();
       this.#options.onAbort();
     });
