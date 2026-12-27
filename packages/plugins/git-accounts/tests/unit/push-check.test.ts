@@ -86,11 +86,15 @@ test('git options keep protocol/port and cannot replace the pinned identity or r
 
 test('the caller’s project fences pushes; fetches and LFS downloads stay open', async () => {
   for (const command of [
+    // The name GitHub is asked for counts, owner and all: a fork of the same name is another repository.
+    "git-receive-pack 'octo/app'",
     "git-receive-pack 'acme/other'",
     'git-lfs-authenticate acme/other upload',
     'git-lfs-transfer acme/other upload',
   ])
-    expect(await check().check('mine', { argv: ['git@github.com', command] })).toEqual({ refused });
+    expect(await check().check('mine', { argv: ['git@github.com', command] })).toEqual({
+      refused: command.includes('octo') ? refused.replace('acme/other', 'octo/app') : refused,
+    });
   for (const command of [
     "git-upload-pack 'acme/other'",
     "git-upload-archive 'acme/other'",
