@@ -117,8 +117,8 @@ export const CODEX_PACK_ENV = 'FY_PACK';
  * `collab_tools_enabled` turns into no tools) and MEASURED with `codex debug prompt-input` on codex-cli 0.174.0 (the
  * release Ferretry installs on a new computer) AND 0.170.0 (the tests' pin): `spawn_agent`, `wait_agent`, `followup_task`,
  * `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone, `exec` stays. The features
- * `multi_agent` and `multi_agent_v2` do NOT do it (the tools stay on both versions), so they are not used. An older
- * release: 0.145.0, 0.156.1 and 0.166.0 start with it and lose the tools; 0.140.0 REFUSES to read its settings with it (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while it starts without (owner decision: no version gate, one docs line).
+ * `multi_agent` and `multi_agent_v2` do NOT do it alone (the tools stay on both versions); `multi_agent_v2` is given only together with `agents.enabled`. An older
+ * release: 0.145.0, 0.156.1 and 0.166.0 start with it and lose the tools; 0.140.0 REFUSES to read its settings with it (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while it starts without (no version gate: a Codex that old is updated; docs/pack-mode.md says so).
  */
 export const CODEX_HELPERS_OFF_OVERRIDE = 'agents.enabled=false';
 
