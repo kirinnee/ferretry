@@ -15,6 +15,7 @@ import { ProjectPulls } from '../list/project-section.tsx';
 import { PullPageView } from '../pr-page/pr-page.tsx';
 import { escapeClosesPr } from './escape.ts';
 import { usePanelShown } from './panel-shown.ts';
+import { useFerretProject } from './use-ferret-project.ts';
 import { addressOfLink, setOpenPull } from './open-pr.ts';
 import { useOpenPull } from './use-open-pr.ts';
 
@@ -25,6 +26,8 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
     const { navigate } = useRouter();
     const hrefOf = useScreenHref();
     const answer = useFerretPull(client, subject);
+    // The ferret's PR names its project only when its folder is one repository on a branch; the folder above the repositories has the project too.
+    const placed = useFerretProject(client, subject);
     const { address: open, byPress } = useOpenPull(daemon, subject);
 
     const close = useCallback(() => {
@@ -71,11 +74,16 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
         </div>
       );
     }
-    const project = answer !== undefined && answer.outcome !== 'unavailable' ? answer.project : undefined;
+    const project =
+      answer !== undefined && answer.outcome !== 'unavailable'
+        ? answer.project
+        : placed?.outcome === 'project'
+          ? placed.project
+          : undefined;
     if (project === undefined)
       return (
         <p className="m-panel text-meta text-muted" data-project-side="none" role="status">
-          {answer?.outcome === 'unavailable' ? answer.message : 'Reading this ferret’s project…'}
+          {placed?.outcome === 'unavailable' ? placed.message : 'Reading this ferret’s project…'}
         </p>
       );
     return (
