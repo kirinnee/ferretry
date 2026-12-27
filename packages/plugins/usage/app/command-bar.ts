@@ -5,6 +5,13 @@ import { type DestinationDecl, destinationCommands } from '@ferretry/app';
  */
 export const usageCommands = destinationCommands('usage', [
   {
+    screen: 'status',
+    label: 'Status',
+    description: 'What is left on every login: one total, a bar for each plan',
+    keywords: ['left', 'quota', 'remaining', 'limit', 'logins', 'plan', 'usage'],
+    order: 49,
+  },
+  {
     screen: 'insights',
     label: 'Insights',
     description: 'Query all ferrets and graph daily usage',

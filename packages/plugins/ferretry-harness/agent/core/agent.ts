@@ -170,7 +170,13 @@ export class AcpAgent implements RpcHandlers {
           if (set.configId === 'model') live.model = set.value;
           else if (set.configId === 'reasoning_effort') live.effort = set.value;
         }
-        return {};
+        // What this session runs now, as the protocol's answer to a set: the caller counts only what is reported here.
+        return {
+          configOptions: [
+            ...(live.model === undefined ? [] : [{ id: 'model', currentValue: live.model }]),
+            ...(live.effort === undefined ? [] : [{ id: 'reasoning_effort', currentValue: live.effort }]),
+          ],
+        };
       }
       case APP_CALL_METHOD:
         return await this.#appCall(params);

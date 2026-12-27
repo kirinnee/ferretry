@@ -10,7 +10,7 @@
  * fresh read must not show 12 → 0 → 12). The Requests that wait are in the number too (they stand first in the Inbox), from a read of their own, each once. The badge reads only once the shell subscribes; the last unsubscribe stops it.
  */
 
-import { AsksChangedV2, withoutTwins } from '@ferretry/core-asks/contract/v2';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { browserListRefreshEnvironment, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
 import { daemonOfClient } from '../shell.ts';
 import type { RuntimeClient } from './agenda-runtime.ts';
@@ -57,7 +57,7 @@ export const inboxBadgeOf = (
     }
     const asked = store?.list(connection.daemonId, ME_REQUESTS_QUERY);
     if (asked !== undefined && !asked.held && asked.next !== undefined && !asked.failed) {
-      requests = withoutTwins(asked.rows.filter(row => row.request !== undefined)).length;
+      requests = asked.rows.filter(row => row.request !== undefined).length;
       requestsFloor = requests > 0 && asked.next !== null;
     }
   };

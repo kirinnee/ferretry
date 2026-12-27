@@ -1,3 +1,4 @@
+import { DaemonCallError } from '../../../../app/composer/seam.ts';
 import { describe, expect, test } from 'bun:test';
 import {
   attachmentErrorCopy,
@@ -12,7 +13,7 @@ import {
   isTextExtraction,
   isTextExtractionFailure,
   isTransientUploadFailure,
-  MAX_ATTACHMENT_BYTES,
+  DEVICE_WAIT_BYTES,
   normalizeAttachmentMime,
   SIGNED_OUT_COPY,
   textExtractionFailureCopy,
@@ -36,17 +37,22 @@ describe('attachments', () => {
     );
     for (const audio of ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/webm', 'audio/ogg'])
       expect(attachmentTypeLabel(audio)).toBe('Audio recording');
-    expect(attachmentTypeLabel('video/mp4')).toBe('video/mp4');
+    expect(attachmentTypeLabel('video/mp4')).toBe('Video');
+    expect(attachmentTypeLabel('video/webm')).toBe('Video');
+    expect(attachmentTypeLabel('application/x-nobody')).toBe('application/x-nobody');
     expect(attachmentTypeLabel(undefined)).toBe('File');
     expect(isBrowserOpenableAttachment('text/x-markdown')).toBe(true);
     expect(isBrowserOpenableAttachment('application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe(
       false,
     );
     expect(validateAttachmentFile({ size: 0, type: 'image/png' })).toBe('empty_attachment');
-    expect(validateAttachmentFile({ size: MAX_ATTACHMENT_BYTES + 1, type: 'image/png' })).toBe('attachment_too_large');
+    // No size limit and no list of kinds: only an empty file is refused.
+    expect(validateAttachmentFile({ size: DEVICE_WAIT_BYTES + 1, type: 'image/png' })).toBeNull();
+    expect(validateAttachmentFile({ size: 40 * 1024 ** 3, type: 'video/quicktime' })).toBeNull();
     expect(validateAttachmentFile({ size: 4, type: 'application/octet-stream' })).toBeNull();
     expect(validateAttachmentFile({ size: 4, type: ' image/jpg ' })).toBeNull();
-    expect(validateAttachmentFile({ size: 4, type: 'application/zip' })).toBe('unsupported_mime');
+    expect(validateAttachmentFile({ size: 4, type: 'application/zip' })).toBeNull();
+    expect(validateAttachmentFile({ size: 4, type: 'application/x-nobody-knows' })).toBeNull();
   });
 
   test('accepts only well-formed extraction and encryption metadata', () => {
@@ -123,7 +129,9 @@ describe('why an upload failed, when the daemon said nothing', () => {
       'The machine could not store the file (HTTP 503) — try again',
     );
     expect(attachmentErrorMessage({ status: 429, message: '' })).toContain('too busy');
-    expect(attachmentErrorMessage({ status: 413, message: '' })).toBe('Files must be 20 MiB or smaller');
+    expect(attachmentErrorMessage({ status: 413, message: '' })).toBe(
+      'This file is too big for one request. Send it again.',
+    );
     expect(attachmentErrorMessage(named('NotReadableError'))).toContain('could not read the file');
     expect(attachmentErrorMessage(named('RangeError'))).toContain('too large');
     expect(attachmentErrorMessage(named('DeviceNotAcceptedError'))).toContain('no longer paired');
@@ -131,7 +139,40 @@ describe('why an upload failed, when the daemon said nothing', () => {
     // The relay's own 32 MiB refusal still reads as a size, not a dropped connection.
     expect(
       attachmentErrorMessage(named('RelaySessionError', 'this request body is over the 33554432-byte limit')),
-    ).toBe('Files must be 20 MiB or smaller');
+    ).toBe('This file is too big for one request. Send it again.');
+  });
+
+  test('a connection lost on the way (the real carrier outage, status 0) is a moment, not a final no', () => {
+    expect(
+      isTransientUploadFailure(
+        new DaemonCallError(
+          0,
+          'carrier_outage',
+          'The connection to this machine was lost before it answered.',
+          undefined,
+          true,
+        ),
+      ),
+    ).toBe(true);
+    // An answer of the daemon with status 0 and no carrier mark is still no.
+    expect(isTransientUploadFailure(new DaemonCallError(0, 'x', 'odd'))).toBe(false);
+  });
+
+  test('a refusal the daemon wrote in words is final: a full disk (507 upload_no_room) is not "try again"; the relay pause is waited out', () => {
+    const noRoom = new DaemonCallError(
+      507,
+      'upload_no_room',
+      'This file needs 12 GB. Only 9 GB are free, and Ferretry keeps 5 GB free.',
+    );
+    expect(isTransientUploadFailure(noRoom)).toBe(false);
+    expect(attachmentErrorMessage(noRoom)).toBe(
+      'This file needs 12 GB. Only 9 GB are free, and Ferretry keeps 5 GB free.',
+    );
+    expect(
+      isTransientUploadFailure(new DaemonCallError(429, 'upload_paused', 'The relay is nearly full for today.')),
+    ).toBe(true);
+    // A plain 503 with no words of ours is still a busy machine.
+    expect(isTransientUploadFailure(new DaemonCallError(503, 'busy', 'busy'))).toBe(true);
   });
 
   test('retries only what a moment can change', () => {

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "items": {
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "maxLength": 24,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+        "type": "string"
+      },
+      "label": {
+        "maxLength": 600,
+        "minLength": 1,
+        "type": "string"
+      },
+      "name": {
+        "maxLength": 40,
+        "minLength": 1,
+        "pattern": "^[^\\r\\n]*$",
+        "type": "string"
+      },
+      "options": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "maxLength": 240,
+              "minLength": 1,
+              "pattern": "^[^\\r\\n]*$",
+              "type": "string"
+            },
+            "label": {
+              "maxLength": 120,
+              "minLength": 1,
+              "pattern": "^[^\\r\\n]*$",
+              "type": "string"
+            }
+          },
+          "required": ["label"],
+          "type": "object"
+        },
+        "maxItems": 12,
+        "minItems": 2,
+        "type": "array"
+      },
+      "recommended": {
+        "items": {
+          "maxLength": 120,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]*$",
+          "type": "string"
+        },
+        "maxItems": 12,
+        "minItems": 1,
+        "type": "array"
+      },
+      "required": {
+        "type": "boolean"
+      },
+      "type": {
+        "enum": ["one", "many", "yesno", "text"],
+        "type": "string"
+      }
+    },
+    "required": ["id", "type", "label"],
+    "type": "object"
+  },
+  "minItems": 1,
+  "type": "array"
+}

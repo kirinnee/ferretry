@@ -24,8 +24,14 @@ export interface BoardRuntime {
   readonly ferrets: () => Promise<readonly FerretRow[]>;
 }
 
+const CLIENTS = new WeakMap<DaemonBoardStore, PluginClient>();
+
+/** The client a store was built over (the fleet reader of a task's words asks the machine through it); none for a store a test made by hand. */
+export const boardClientOf = (store: DaemonBoardStore): PluginClient | undefined => CLIENTS.get(store);
+
 const createBoardRuntime = (client: PluginClient): BoardRuntime => {
   const store = new DaemonBoardStore(clientBoardPort(client));
+  CLIENTS.set(store, client);
   const changed = new Set<() => void>();
   client.subscribe(BoardChanged, payload => {
     store.noteEvent(THIS_MACHINE.daemonId, payload);

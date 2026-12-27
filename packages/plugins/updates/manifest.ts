@@ -72,7 +72,7 @@ export default definePlugin({
         capability: PRESS_UPDATE,
         unlockExempt: true,
         noStore: true,
-        audit: { record: AUDIT.securityChanged },
+        audit: { record: AUDIT.updateStarted },
         guard: GUARD_NONE,
       }),
       // Restart the daemon (the plugin switch's "Restart now"): admitted and recorded as an update is, because it too

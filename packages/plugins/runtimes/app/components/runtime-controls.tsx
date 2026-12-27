@@ -58,7 +58,7 @@ import {
   pageLines,
   Spinner,
 } from '@ferretry/app/ui';
-import { harnessWords, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
+import { harnessWords } from '../../contract/harness-words.ts';
 import { callFailure } from '../lib/client.ts';
 import type { RuntimeControlApi, RuntimeControlCommand } from '../lib/runtime-switch.ts';
 import {
@@ -276,12 +276,13 @@ export function RuntimeModelControls({
   const terminal = TERMINAL_STATUSES.has(state.status);
   const promptRefused = isPromptKnownBusy(state);
   // The picker is the harness's own: a harness Runtimes has no behaviour for has none, and is never given Claude's.
-  const picker = harnessWords(config.harness)?.picker;
+  // An agent with no row of its own takes the direct way: the list its runtime serves, one press, the daemon changes it live or restarts it.
+  const picker = harnessWords(config.harness)?.picker ?? 'direct';
   const twoStep = picker === 'two-step';
   const { catalog, error: catalogError } = useRuntimeModelCatalog(
     catalogs,
     config.id,
-    open && canControl && !terminal && picker !== undefined,
+    open && canControl && !terminal,
     config.harness,
   );
   const [selectedCodexModel, setSelectedCodexModel] = useState<RuntimeModelChoice | null>(null);
@@ -334,7 +335,11 @@ export function RuntimeModelControls({
         );
       } else {
         if (model) onModelSent?.(model, effort);
-        line.answer('Model command sent. The bar names it as sent; Claude does not echo the model back.');
+        line.answer(
+          picker === 'direct'
+            ? `${(model === undefined ? undefined : catalog?.choices.find(choice => choice.value === model)?.label) ?? model ?? 'The model'} is now set.`
+            : 'Model command sent. The bar names it as sent; Claude does not echo the model back.',
+        );
       }
     } catch (cause) {
       if (targeted) onSwitchFailed?.();
@@ -345,7 +350,6 @@ export function RuntimeModelControls({
   }
 
   const title = 'Switch model in place';
-  if (picker === undefined) return <UnusableHarness harness={config.harness} title={title} />;
   if (terminal) {
     return (
       <div className="border-border-soft border-t pt-3">
@@ -381,8 +385,9 @@ export function RuntimeModelControls({
       )}
       {promptRefused ? (
         <p className="mt-2 text-meta text-warn leading-base">
-          Wait for an idle prompt before switching model. The daemon refuses a busy pane instead of queueing this
-          command.
+          {picker === 'direct'
+            ? 'The agent is in the middle of a turn. Choose again when this turn has ended.'
+            : 'Wait for an idle prompt before switching model. The daemon refuses a busy pane instead of queueing this command.'}
         </p>
       ) : null}
 
@@ -427,18 +432,6 @@ export function RuntimeModelControls({
           submitting={submitting}
         />
       ) : null}
-    </div>
-  );
-}
-
-/** What a running ferret on a harness Runtimes has no behaviour for shows in place of a picker: the one sentence, no controls. */
-function UnusableHarness({ harness, title }: { readonly harness: string; readonly title: string }) {
-  return (
-    <div className="border-border-soft border-t pt-3" data-harness-unusable={harness}>
-      <h3 className="m-0 font-semibold text-fg text-ui">{title}</h3>
-      <p className="mt-1 text-meta text-muted leading-base" role="status">
-        {unsupportedHarnessSentence(harness)}
-      </p>
     </div>
   );
 }
@@ -723,7 +716,7 @@ export function RuntimeModelChoices({
             ? 'Live choices from this account’s Codex model catalog. Choose a model, then one of its advertised reasoning levels.'
             : picker === 'allowlist'
               ? 'Only this account’s advertised Claude choices are shown. The model chip updates when Claude confirms a switch.'
-              : unsupportedHarnessSentence(harness)}
+              : 'The models this agent offers. If it cannot change model while it runs, Ferretry restarts it and the chat goes on.'}
         </p>
       )}
       <RuntimeChoiceMenu
@@ -1015,11 +1008,11 @@ export function RuntimeEffortControls({
   const [submitting, setSubmitting] = useState(false);
   const [codexSubmittingEffort, setCodexSubmittingEffort] = useState<string | null>(null);
   const line = switchLine(client, config.id, 'effort');
-  const picker = harnessWords(config.harness)?.picker;
+  const picker = harnessWords(config.harness)?.picker ?? 'direct';
   const { catalog, error: catalogError } = useRuntimeModelCatalog(
     catalogs,
     config.id,
-    canControl && !terminal && picker !== undefined,
+    canControl && !terminal,
     config.harness,
   );
 
@@ -1064,9 +1057,18 @@ export function RuntimeEffortControls({
     onSwitchSubmitted?.();
     onModelChosen?.(model.value, effort);
     try {
-      await api.runtime(config.id, { action: 'model', model: model.value, effort }, newRequestId());
+      // An agent with no pane takes the level alone: its daemon judges it against the model it runs.
+      await api.runtime(
+        config.id,
+        picker === 'direct' ? { action: 'effort', effort } : { action: 'model', model: model.value, effort },
+        newRequestId(),
+      );
       onModelSent?.(model.value, effort);
-      line.answer(`Codex confirmed ${model.value} · ${effort} from its runtime settings.`);
+      line.answer(
+        picker === 'direct'
+          ? `Thinking level is now ${effort}.`
+          : `Codex confirmed ${model.value} · ${effort} from its runtime settings.`,
+      );
     } catch (cause) {
       onSwitchFailed?.();
       line.refused(cause);
@@ -1122,16 +1124,13 @@ export function RuntimeEffortControls({
       {popover ? null : <h3 className="m-0 font-semibold text-fg text-ui">{title}</h3>}
       {promptRefused ? (
         <p className="mt-2 text-meta text-warn leading-base">
-          Wait for an idle prompt before changing the reasoning level. The daemon refuses a busy pane instead of
-          queueing this command.
+          {picker === 'direct'
+            ? 'The agent is in the middle of a turn. Choose again when this turn has ended.'
+            : 'Wait for an idle prompt before changing the reasoning level. The daemon refuses a busy pane instead of queueing this command.'}
         </p>
       ) : null}
 
-      {picker === undefined ? (
-        <p className="m-0 text-meta text-muted leading-base" data-harness-unusable={config.harness} role="status">
-          {unsupportedHarnessSentence(config.harness)}
-        </p>
-      ) : picker === 'allowlist' ? (
+      {picker === 'allowlist' ? (
         <ClaudeEffortChoices
           current={claudeEffort}
           disabled={submitting || promptRefused}
@@ -1170,8 +1169,9 @@ export function RuntimeEffortControls({
               className="m-0 rounded-panel border border-err-border bg-surface-2 p-panel text-err text-ui"
               role="alert"
             >
-              The running model ({runningModel ?? 'unknown'}) is not in this account’s current Codex catalog. Refresh
-              the session or use the native Terminal picker.
+              {picker === 'direct'
+                ? `This agent's list does not name the model it runs (${runningModel ?? 'unknown'}), so its thinking level cannot be changed here.`
+                : `The running model (${runningModel ?? 'unknown'}) is not in this account’s current Codex catalog. Refresh the session or use the native Terminal picker.`}
             </p>
           )}
           {codexPickerFallback ? (
@@ -1260,12 +1260,8 @@ export function RuntimeSpeedControls({
   const lead = popover
     ? 'm-0 px-cell-x py-1 text-meta text-muted leading-base'
     : 'mt-3 text-meta text-muted leading-base';
-  if (!usable)
-    return (
-      <p className={lead} data-harness-unusable={config.harness} role="status">
-        {unsupportedHarnessSentence(config.harness)}
-      </p>
-    );
+  // No sentence: an agent with no speed control simply has none.
+  if (!usable) return null;
   if (terminal)
     return <p className={lead}>Changing the speed requires a running session. Resume this session first.</p>;
   if (!canControl)

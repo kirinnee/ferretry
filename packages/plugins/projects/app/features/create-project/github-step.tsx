@@ -50,13 +50,24 @@ export function GithubStep({
   const reading = accounts.accounts === null && !readFailed;
   const finished = setup.nothingToDo || nothingFound || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
+  const listed = accounts.accounts !== null && accounts.accounts.length > 0;
+  const done = setup.nothingToDo || setup.link.phase === 'done';
+  // What is left to do, said under the button it speaks of (as on the MCP page): never over Next, never as a box.
+  const todo =
+    done || reading || readFailed
+      ? null
+      : !listed
+        ? 'Connect an account, or skip for now.'
+        : setup.chosen === undefined
+          ? 'Pick an account, or skip for now.'
+          : 'Press Use this account, or skip for now.';
   return (
     <StepPageFrame
       title="Which GitHub account?"
       line={nextLine('github', 'folder')}
       progress={progress}
       next={{ label: 'Next', disabled: !finished, onClick: onNext }}
-      {...(finished ? {} : { quiet: { label: 'Skip for now', disabled: busy, onClick: onNext } })}
+      {...(done ? {} : { quiet: { label: 'Skip for now', disabled: busy, onClick: onNext } })}
       {...(setup.link.phase === 'failed'
         ? {
             note: (
@@ -66,13 +77,11 @@ export function GithubStep({
               </span>
             ),
           }
-        : finished || reading
-          ? {}
-          : { note: <span data-github-missing="">Link an account first.</span> })}
+        : {})}
     >
       <div data-create-step="github">
         <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} />
-        {finished || accounts.accounts === null || accounts.accounts.length === 0 ? null : (
+        {done || !listed ? null : (
           <div className="mt-md">
             <Button
               type="button"
@@ -86,6 +95,11 @@ export function GithubStep({
               Use this account
             </Button>
           </div>
+        )}
+        {todo === null ? null : (
+          <p className="m-0 mt-md text-meta leading-base text-muted" data-github-missing="">
+            {todo}
+          </p>
         )}
       </div>
     </StepPageFrame>

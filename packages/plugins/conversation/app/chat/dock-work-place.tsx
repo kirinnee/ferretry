@@ -1,0 +1,15 @@
+/**
+ * THE WORK PLACE: the first of the dock's four places (work line, answers, box, row; `docs` in the owner's dock brief), the one
+ * line that says the ferret is at work. It stands over the box, under every notice (a permission card, an error), and touches the
+ * box when no answers stand between. A place with nothing in it has no height, no margin and no line (`.fy-dock-work:empty`), so a
+ * ferret at rest costs the messages nothing.
+ */
+import type { ReactNode } from 'react';
+
+export function DockWorkPlace({ children }: { readonly children?: ReactNode }) {
+  return (
+    <div className="fy-dock-work" data-dock-place="work">
+      {children}
+    </div>
+  );
+}

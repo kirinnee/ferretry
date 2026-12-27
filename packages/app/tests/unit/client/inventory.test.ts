@@ -138,14 +138,14 @@ describe('sentences', () => {
     const titleOf = (id: string) => (id === 'board' ? 'Board' : id);
     expect(blockedLine('Board', { state: 'allowed' }, 'reload-app', titleOf)).toBeUndefined();
     expect(blockedLine('Board', { state: 'blocked', reason: 'different' }, 'update-daemon', titleOf)).toBe(
-      'Update this daemon to use Board: `fy update`.',
+      'Update this daemon to use Board: run fy update on that computer.',
     );
     expect(blockedLine('Board', { state: 'blocked', reason: 'different' }, 'reload-app', titleOf)).toBe(
       'Reload the app to use Board.',
     );
     expect(
       blockedLine('Agenda', { state: 'blocked', reason: 'different', via: 'board' }, 'update-daemon', titleOf),
-    ).toBe('Agenda needs Board, which needs an update: `fy update`.');
+    ).toBe('Agenda needs Board, which needs an update: run fy update on that computer.');
     expect(blockedLine('Board', { state: 'blocked', reason: 'core' }, 'reload-app', titleOf)).toBe(
       wholeDaemonSentence('reload-app'),
     );
@@ -154,7 +154,7 @@ describe('sentences', () => {
   test('a plugin an OLDER daemon does not list says to update it, with the command; otherwise it is plainly not available', () => {
     const titleOf = (id: string) => id;
     expect(blockedLine('Connector', { state: 'blocked', reason: 'missing' }, 'update-daemon', titleOf)).toBe(
-      'Connector is not on this daemon, which is older than this app: run `fy update` on that machine.',
+      'Connector is not on this daemon, which is older than this app: run fy update on that computer.',
     );
     expect(blockedLine('Connector', { state: 'blocked', reason: 'missing' }, 'reload-app', titleOf)).toBe(
       'Connector is not available to this device on this daemon.',

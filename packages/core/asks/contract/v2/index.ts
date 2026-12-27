@@ -18,6 +18,7 @@ export * from './page.ts';
 export * from './item-page.ts';
 export * from './links.ts';
 export * from './receipts.ts';
+export * from './right-questions.ts';
 export { ferretInTitle, idInWords, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from './notice-words.ts';
 export * from './search.ts';
 export * from './sources.ts';
@@ -65,6 +66,8 @@ export {
   AgendaModes,
   type AgendaModesSource,
   TopicsLive,
+  TopicsModes,
+  type TopicsModesSource,
   type TopicsLiveSource,
   type TopicActivitySource,
   type WatchActivitySource,

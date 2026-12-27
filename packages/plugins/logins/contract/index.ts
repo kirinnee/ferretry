@@ -54,10 +54,12 @@ import {
   LOGIN_NAME,
 } from './wire.ts';
 
+export * from './email-door.ts';
 export * from './login-names.ts';
 export * from './offered-for.ts';
 export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './read-ago.ts';
 export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';

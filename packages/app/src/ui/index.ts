@@ -72,12 +72,11 @@ export * from './context-list.tsx';
 export * from './side-pane-search.tsx';
 export * from './hooks/use-settled-busy.ts';
 export * from './hooks/use-touch-affected.ts';
-export * from './hooks/use-together-check.ts';
 export * from './change-apply-panel.tsx';
 export * from './change-authority.ts';
 export * from './login-usage.tsx';
 export * from './agent-row.tsx';
-export * from './quota-together.tsx';
+export * from './status-view.tsx';
 export * from './metric-chart.tsx';
 export * from './dialog.tsx';
 export * from './model-select.tsx';
@@ -115,3 +114,4 @@ export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './on
 export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';
+export { InTitleBar } from './in-title-bar.tsx';

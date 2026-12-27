@@ -184,6 +184,28 @@ const ITEM = {
   },
 };
 
+/** `?item=2`: the same item, but its yes needs a typed word (the typed-yes look: one warning edge, locked and awake). */
+const RISKY_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'allow', label: 'Overwrite the plan' },
+    { id: 'deny', label: 'Keep the plan' },
+  ],
+  recommended: 'deny',
+};
+const RISKY_REQUEST = { yes: ['allow'], match: { yes: 'allow', text: 'garden-plan' } };
+const RISKY = {
+  ...ITEM,
+  action: RISKY_ACTION,
+  request: RISKY_REQUEST,
+  agenda: {
+    ...ITEM.agenda,
+    rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
+  },
+};
+const itemOf = (): typeof ITEM =>
+  new URLSearchParams(location.search).get('item') === '2' ? (RISKY as unknown as typeof ITEM) : ITEM;
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
@@ -193,7 +215,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       version: 1,
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
-  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return ITEM;
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
   if (route === 'GET /v1/ferrets')
     return answered || notices
       ? [
@@ -300,7 +322,7 @@ if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceContro
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    params.get('item') === '1' ? (
+    params.get('item') === '1' || params.get('item') === '2' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />

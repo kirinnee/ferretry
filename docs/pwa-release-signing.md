@@ -554,7 +554,7 @@ What a release run does, in this order:
    is not this commit, a tag that no longer names it).
 5. `served-app` compares every served file with the signed list.
 6. `outcome` runs last, whatever happened, with no checkout, no secret and no permission. It is **red** unless the gate said "nothing to
-   deploy", or `deploy` and `served-app` (a preview push also `publish-build`) succeeded; a failed, cancelled or silent gate is red too. So a
+   deploy", or `deploy` and `served-app` and `publish-build` (unless a newer release overtook this one) succeeded; a failed, cancelled or silent gate is red too. So a
    green run of the tag means the app is live and checked.
 
 Facts that hold in both:
@@ -566,7 +566,8 @@ Facts that hold in both:
 - The major (`5`) is held in one place: `env.FY_APP_MAJOR` of the workflow.
 - On a release the build gets `FY_RELEASE_TAG=<tag>`, which `packages/app/vite.config.ts` reads for the install lines; on a preview
   push it gets nothing, so a preview app never offers a release that does not exist yet.
-- `public-build` and `publish-build` (the rolling test build's files) run for the preview only, never for a tag.
+- `public-build` (it finds the rolling test build's files) runs for the preview only. For a tag `publish-build` puts the files of the GitHub release on
+  the page `v5-preview`, so a computer that follows the preview takes the release with the button it knows ([Updating](updating.md#from-the-preview-to-the-release)).
 - The concurrency group `pwa-pages-v5` is on the `deploy` job alone. A group around the whole run would hold every preview
   push behind a release run that waits.
 - The owner runs `scripts/local/setup-pwa-release-v5.sh --rules-only` once so both environments also allow the tags `v*.*.*`.

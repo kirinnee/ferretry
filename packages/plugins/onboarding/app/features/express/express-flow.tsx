@@ -69,7 +69,7 @@ import {
   tmuxOf,
   workingIds,
 } from './express-tools.ts';
-import { AskPage, LinePage } from './tools-pages.tsx';
+import { AskPage, LinePage, LookingPage } from './tools-pages.tsx';
 import { type ExpressTools, useExpressTools } from './use-express-tools.ts';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
@@ -135,7 +135,8 @@ export interface ExpressFlowProps {
   readonly client: PluginClient;
   /** The machine's name, for "Connected to". */
   readonly machine: string | undefined;
-  readonly onAdvanced: () => void;
+  /** The Advanced way; with an agent, that agent is already picked on its first page. */
+  readonly onAdvanced: (agent?: string) => void;
   /** "Skip for now" on the first question: nothing is answered and the setup is left. */
   readonly onSkip: () => void;
   /** Express is over: this ferret answered; go to this address. */
@@ -257,7 +258,7 @@ function Pages({
           toolsLine={looking ? 'Looking at this computer…' : installLine(planOf(tools.view))}
           refused={refused}
           onExpress={express}
-          onAdvanced={onAdvanced}
+          onAdvanced={() => onAdvanced()}
           onSkip={onSkip}
         />
       );
@@ -278,7 +279,14 @@ function Pages({
         />
       );
     if (place.at === 'have' || have === undefined)
-      return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} onElse={onAdvanced} />;
+      return (
+        <HavePage
+          onBack={() => go(START)}
+          onPick={picked => go(placeFor(picked))}
+          onAgent={onAdvanced}
+          onElse={() => onAdvanced()}
+        />
+      );
     if (place.at === 'plan')
       return <Plan key={have.id} client={client} daemon={daemon} place={place} go={go} back={back} tidy={tidy} />;
     if (place.at === 'key')
@@ -347,6 +355,8 @@ function Ask({
   if (planned !== undefined) kept.current = planned;
   const plan = planned ?? kept.current;
   const [asking, setAsking] = useState(false);
+  /** One more read was asked from the page that says the computer did not answer. */
+  const [trying, setTrying] = useState(false);
   /** The id of the job the accepted press started. The machine keeps its LAST job until the next one: only this one is sudo's answer. */
   const [pressed, setPressed] = useState<string | undefined>();
   /** Jobs whose "refused" is old news: the machine said the pause is over. */
@@ -391,7 +401,17 @@ function Ask({
   useEffect(() => {
     if (view !== undefined && plan === undefined && !asking) acts.current.go(acts.current.onward);
   }, [view, plan, asking]);
-  if (view === undefined || plan === undefined) return null;
+  if (view === undefined || plan === undefined)
+    return (
+      <LookingPage
+        onBack={back}
+        failed={tools.settled && view === undefined && !trying}
+        onTry={() => {
+          setTrying(true);
+          void refresh().finally(() => setTrying(false));
+        }}
+      />
+    );
   const shown =
     job !== undefined && over.includes(job.id)
       ? (() => {
@@ -638,8 +658,17 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
         if (state.kind !== 'open' || code === '') return;
         setProblem(undefined);
         setState({ kind: 'checking', url: state.url, expiresAt: state.expiresAt });
+        const mine = attempt.current;
         try {
-          show(await finishSignIn(client, flow.current, code));
+          const answer = await finishSignIn(client, flow.current, code);
+          if (answer.kind === 'refused') {
+            // Refused, and the sign-in still waits: the field is empty, the link is the same, the sentence stands once under it. Nothing ends.
+            if (live.current && attempt.current === mine)
+              setState({ kind: 'open', url: state.url, opened: true, rejected: false, expiresAt: state.expiresAt });
+            if (live.current && attempt.current === mine) setProblem(answer.words);
+            return;
+          }
+          show(answer);
         } catch (cause) {
           failed(cause);
         }

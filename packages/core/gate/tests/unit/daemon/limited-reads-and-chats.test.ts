@@ -34,8 +34,11 @@ const ANSWER_DOORS = [
   // A look at a notice that only tells, and one Got it for the older ones: both end or put away what waits for the owner.
   'POST /v1/agenda/notices',
   'POST /v1/lessons/proposals/:id',
-  // Whether a ferret's questions come to the agenda at all.
+  // Whether a ferret's questions come to the agenda at all, and whether it makes tasks and topics of its own.
+  // Topics ON is a person's alone on top of this grant: the route itself refuses every other caller (`mode-switch.test.ts`).
   'PATCH /v1/ferrets/:ferretId/agenda-mode',
+  'PATCH /v1/ferrets/:ferretId/work-mode',
+  'PATCH /v1/ferrets/:ferretId/topics-mode',
 ] as const;
 
 /** Of these, the doors a ferret uses with its own credential: it must be let in at each, as before (one row each below). */
@@ -51,7 +54,7 @@ const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 /** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
 const UPDATE_PRESS = 'POST /v1/update-door';
 
-test('exactly the seventeen answer doors and "Update now" say grantOnly, and no other route does', async () => {
+test('exactly the nineteen answer doors and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)
@@ -104,6 +107,18 @@ for (const key of ANSWER_DOORS) {
       expect(answered.decision.standing.claimFreshStepUp?.() ?? false).toBe(false);
   });
 }
+
+test('"Update now": a --limited device is refused in words that say to UPDATE elsewhere, not to answer, and the refusal is the same one', async () => {
+  const route = await declaredRoute(UPDATE_PRESS);
+  const w = world();
+  w.enrol('limited', LIMITED_DEVICE_GRANTS);
+  const refused = admit(w, route, { device: 'limited' });
+  expect(refused.outcome).toBe('403 grant_device_not_granted');
+  if (refused.decision.outcome !== 'refused') throw new Error('the limited device was admitted');
+  const body = String(refused.decision.response.body);
+  expect(body).toContain('This device can read and chat. Update from another one, or at the computer.');
+  expect(body).not.toContain(LIMITED_DEVICE_WORDS);
+});
 
 for (const key of FERRET_DOORS)
   test(`${key}: a ferret with its own credential is let in as before, also with fleet.configure turned off for every device`, async () => {

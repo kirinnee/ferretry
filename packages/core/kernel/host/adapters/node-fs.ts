@@ -89,6 +89,22 @@ export interface OpenedFile {
   close(): Promise<void>;
 }
 
+/**
+ * A file opened once to be written in pieces (`O_RDWR | O_NOFOLLOW | O_NONBLOCK`, never created here): every call goes
+ * through THIS descriptor, so a name swapped for a link afterwards carries nothing out of the folder.
+ */
+export interface OpenedPiece {
+  readonly identity: FileIdentity;
+  /** `bytes` at `offset`, written whole and synced before the answer: what was answered is on the disk. */
+  writeAt(offset: number, bytes: Uint8Array): Promise<void>;
+  /** At most `length` bytes from `offset`, through this descriptor. */
+  readAt(offset: number, length: number): Promise<Uint8Array>;
+  /** What THIS descriptor is now (`fstat`). */
+  stat(): Promise<FileIdentity>;
+  sync(): Promise<void>;
+  close(): Promise<void>;
+}
+
 /** A folder opened (`O_DIRECTORY | O_NOFOLLOW`) so its entries are reached THROUGH it. */
 export interface OpenedDirectory {
   readonly identity: FileIdentity;
@@ -124,6 +140,14 @@ export interface OpenedDirectory {
    * throws `ENOSYS`. The caller closes the returned file. Additive.
    */
   openFile(leaf: string): Promise<OpenedFile>;
+  /**
+   * The file `leaf` BELOW this folder, opened to write at an offset from this folder's descriptor, never created and
+   * never through a link (`O_RDWR | O_NOFOLLOW | O_NONBLOCK`, after the folder is proven to still be the one it was
+   * opened on). Throws the errno's `code` (`ELOOP` for a link, `ENOENT` for nothing). `undefined` where a path reaches
+   * no open folder (macOS today): the caller refuses `no_descriptor_reach` and never writes by a path a link could
+   * redirect. Additive.
+   */
+  readonly openPiece?: (leaf: string) => Promise<OpenedPiece>;
   /**
    * Moves `leaf` of THIS folder to `toLeaf` of `into` (another folder this host opened) with
    * `renameat2(RENAME_NOREPLACE)` on the two held descriptors, after proving both are still the folders they were
@@ -232,6 +256,7 @@ const unsupportedDirectorySync = (error: unknown): boolean =>
 const READ_FILE = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const NEW_FILE =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const WRITE_PIECE = constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const READ_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const READ_CHUNK_BYTES = 64 * 1024;
 
@@ -447,6 +472,29 @@ export function nodeFs(
       close: async () => await handle.close(),
     };
   };
+  /** A file opened to write in pieces by a path that reaches an open folder: every call goes through its own descriptor. */
+  const openPieceAt = async (path: string): Promise<OpenedPiece> => {
+    const [handle, identity] = await opened(path, WRITE_PIECE);
+    return {
+      identity,
+      writeAt: async (offset, bytes) => {
+        let done = 0;
+        while (done < bytes.length) {
+          const { bytesWritten } = await handle.write(bytes, done, bytes.length - done, offset + done);
+          done += bytesWritten;
+        }
+        await handle.sync();
+      },
+      readAt: async (offset, length) => {
+        const buffer = new Uint8Array(length);
+        const { bytesRead } = length === 0 ? { bytesRead: 0 } : await handle.read(buffer, 0, length, offset);
+        return buffer.subarray(0, bytesRead);
+      },
+      stat: async () => fileIdentityOf(await handle.stat({ bigint: true })),
+      sync: async () => await handle.sync(),
+      close: async () => await handle.close(),
+    };
+  };
   /** A file opened by `steps` (no path reaches it): the same `OpenedFile` over its own descriptor. */
   const heldFile = (file: HeldFile): OpenedFile => ({
     identity: file.identity,
@@ -556,6 +604,32 @@ export function nodeFs(
           });
         return await openReadAt(`${descriptorFolder}/${String(handle.fd)}/${leaf}`);
       },
+      openPiece: !reached
+        ? at?.openPiece === undefined
+          ? undefined
+          : async leaf => {
+              if (!isSingleName(leaf))
+                throw Object.assign(new Error('EINVAL: that is not one plain name'), { code: 'EINVAL' });
+              const held = await (at.openPiece as NonNullable<typeof at.openPiece>)(leaf);
+              return {
+                identity: held.identity,
+                writeAt: async (offset: number, bytes: Uint8Array) => await held.writeAt(offset, bytes),
+                readAt: async (offset: number, length: number) => await held.readAt(offset, length),
+                stat: async () => await held.stat(),
+                sync: async () => await held.sync(),
+                close: async () => await held.close(),
+              };
+            }
+        : async leaf => {
+            if (!isSingleName(leaf))
+              throw Object.assign(new Error('EINVAL: that is not one plain name'), { code: 'EINVAL' });
+            const now = await handle.stat({ bigint: true });
+            if (now.dev !== identity.device || now.ino !== identity.inode)
+              throw Object.assign(new Error('EBADF: a held folder is no longer the one it was opened on'), {
+                code: 'EBADF',
+              });
+            return await openPieceAt(`${descriptorFolder}/${String(handle.fd)}/${leaf}`);
+          },
       renameNoReplace:
         noReplaceCall === undefined
           ? undefined

@@ -19,11 +19,14 @@ import {
   type TopicReadView,
 } from '../../contract/index.ts';
 import { TOPIC_TABS, type TopicTabId } from '../lib/topic-model.ts';
+import { TopicReferences } from './topic-references.tsx';
 import { PanelSlot, usePluginOff, useSlotHasUsablePanels, WorkProse } from '../shell.ts';
 
 /** What a tab of a topic is given: the topic as it was read, the items open on it, and the one thing a body may ask the page to do. */
 export interface TopicTabPlaceProps {
   readonly daemon: string;
+  /** The topics half's client (the fleet reader of `:ferret` and `@file` reads through it). */
+  readonly client?: object | undefined;
   /** The topic's ask id. */
   readonly id: string;
   readonly read: TopicReadView;
@@ -67,21 +70,24 @@ function SlotTab({
   );
 }
 
-function NowBody({ read }: TopicTabPlaceProps) {
+function NowBody({ daemon, client, read }: TopicTabPlaceProps) {
   const { topic } = read;
+  // The tab every topic opens on: its words get the chat's readers too, scoped to the topic's lead (the same wrapper as a page tab).
   return (
-    <div className="fy-topic__now" data-now="">
-      <section className="fy-topic__section">
-        <h2 className="fy-topic__label">What is wanted</h2>
-        <WorkProse docKey={`topic:${read.id}:premise`} text={topic.premise} />
-      </section>
-      {topic.context === '' ? null : (
+    <TopicReferences client={client} daemon={daemon} lead={read.lead}>
+      <div className="fy-topic__now" data-now="">
         <section className="fy-topic__section">
-          <h2 className="fy-topic__label">Context</h2>
-          <WorkProse docKey={`topic:${read.id}:context`} text={topic.context} />
+          <h2 className="fy-topic__label">What is wanted</h2>
+          <WorkProse docKey={`topic:${read.id}:premise`} text={topic.premise} />
         </section>
-      )}
-    </div>
+        {topic.context === '' ? null : (
+          <section className="fy-topic__section">
+            <h2 className="fy-topic__label">Context</h2>
+            <WorkProse docKey={`topic:${read.id}:context`} text={topic.context} />
+          </section>
+        )}
+      </div>
+    </TopicReferences>
   );
 }
 

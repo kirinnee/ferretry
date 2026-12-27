@@ -7,10 +7,38 @@
 import type { PageTab } from '../../contract/index.ts';
 import { isDataTab, splitViews } from '../lib/topic-pages.ts';
 import { WorkProse } from '../shell.ts';
+import { TopicReferences } from './topic-references.tsx';
 import { DataPage, TopicDataView } from './topic-data-view.tsx';
 
 /** One whole tab of a topic. A data page draws its views; any other page is words, with `:::view <id>` lines drawn in place. */
 export function TopicTabBody({
+  tabs,
+  tab,
+  docKey,
+  daemon,
+  lead,
+  client,
+}: {
+  readonly tabs: readonly PageTab[];
+  readonly tab: PageTab;
+  readonly docKey: string;
+  /** The machine and the leading ferret the words are proved against; without a machine the words stay as they were. */
+  readonly daemon?: string | undefined;
+  readonly lead?: string | undefined;
+  /** The topics half's client, for the fleet reader of `:ferret` and `@file`. */
+  readonly client?: object | undefined;
+}) {
+  const body = <TopicTabContent docKey={docKey} tab={tab} tabs={tabs} />;
+  return daemon === undefined ? (
+    body
+  ) : (
+    <TopicReferences client={client} daemon={daemon} lead={lead}>
+      {body}
+    </TopicReferences>
+  );
+}
+
+function TopicTabContent({
   tabs,
   tab,
   docKey,

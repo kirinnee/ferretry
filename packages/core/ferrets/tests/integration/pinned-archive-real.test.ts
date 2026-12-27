@@ -94,6 +94,22 @@ describe('the pinned-archive install against real tar and the production downloa
     expect(await readFile(w.path, 'utf8')).toBe('real program');
   });
 
+  test('an install through the disk tells onBytes how far the download is, and the total is the size the pin names', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const w = await world(archive);
+    const told: [number, number][] = [];
+    expect(
+      await installPinnedArchive(w.kernel, {
+        ...(await w.options()),
+        onBytes: (received, total) => void told.push([received, total]),
+      }),
+    ).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.every(([, total]) => total === archive.byteLength)).toBe(true);
+    expect(told.at(-1)).toEqual([archive.byteLength, archive.byteLength]);
+  });
+
   test('a member that is a DIRECTORY (hash-matched) is refused: its child file is never published over the install', async () => {
     const archive = await archiveOf(async root => {
       await mkdir(join(root, MEMBER), { recursive: true });

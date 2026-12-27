@@ -99,7 +99,9 @@ export async function moveToLogin(
     config,
     state,
     requestedModel: request.model,
+    ...(request.effort === undefined ? {} : { requestedEffort: request.effort }),
     allowContextDowngrade: request.allowContextDowngrade,
+    ...(request.retune === true ? { retuned: true } : {}),
     source: sourceCatalog,
     target: targetCatalog,
   });
@@ -151,6 +153,7 @@ export async function moveToLogin(
   return await relaunchInPlace(ctx, id, request, config, {
     from,
     to: target,
+    ...(request.retune === true ? { retune: true as const } : {}),
     ...(plan.model === undefined ? {} : { model: plan.model }),
     handle: record.handle,
     conversation: wanted === undefined ? { kind: 'fresh' } : { kind: 'resume' },

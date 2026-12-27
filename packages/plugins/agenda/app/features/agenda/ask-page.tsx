@@ -87,7 +87,11 @@ import {
   useEnterPause,
   useFerretWorkspace,
   useOverlayOwnChat,
-  useProjectReferences,
+  useReferenceProofs,
+  useOpenBeside,
+  requestSidePanel,
+  composeAttachmentReferences,
+  useAttachmentReferences,
   useReferenceSurface,
   useRouter,
   useSlotHasUsablePanels,
@@ -172,29 +176,36 @@ function AskReferences({
 }) {
   const { navigate } = useRouter();
   const workspace = useFerretWorkspace();
+  const daemon = runtime.connection.daemonId;
+  // A file (no address) is shown by its ferret's workspace, which is the page UNDER an item laid over a chat: `useOpenBeside` takes the item away.
+  const beside = useOpenBeside(daemon, ferret);
   const subject = useMemo(
     () =>
       ferret === undefined
         ? undefined
         : {
             id: ferret,
-            showFiles: () => {
-              if (workspace?.ferret === ferret) workspace.showPanel('files');
-            },
+            showFiles: () =>
+              beside(() => {
+                if (workspace?.ferret === ferret) workspace.showPanel('files');
+                else requestSidePanel({ daemon, ferret, panelId: 'files' });
+              }),
           },
-    [ferret, workspace],
+    [ferret, workspace, beside, daemon],
   );
   const facts = useAgendaReferenceFacts(runtime, navigate, subject);
   const outer = useReferenceSurface();
-  // `+project`: proved by the owner of the project list on THIS machine, unless the surface the ask sits in already proves it.
-  const projects = useProjectReferences(facts.daemonId, ferret, navigate);
-  const surface = useMemo(
-    () => ({
-      ...(outer.projectReferenceResolver === undefined ? projects : {}),
-      ...agendaReferenceSurface(outer, facts),
-    }),
-    [outer, facts, projects],
-  );
+  // The chat's own readers, once: task, item, topic, project, skill, terminal and page are proved by their owners on THIS machine, and a
+  // surface the ask sits in that already proves a kind keeps its own (it comes last).
+  const proofs = useReferenceProofs(daemon, ferret, navigate);
+  // `%attachment:`: a file of the ferret the ITEM is from, proved by Conversation's own list, over the chat of another ferret too.
+  const files = useAttachmentReferences(daemon, ferret);
+  const surface = useMemo(() => {
+    const base = { ...proofs.props, referenceAnswers: proofs.answers, ...agendaReferenceSurface(outer, facts) };
+    // Last, or `outer`'s own resolver would win: the item's own ferret decides for its files. Every other kind goes to `base`, never
+    // to `outer` alone: on the Agenda page there is no surface around the item, and a terminal or a page would be asked of nobody.
+    return { ...base, ...composeAttachmentReferences(files, base) };
+  }, [outer, facts, proofs, files]);
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }
 
