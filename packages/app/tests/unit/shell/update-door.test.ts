@@ -226,7 +226,7 @@ describe('one press on a machine that is behind', () => {
     expect(updateNowWords(store.view())).toStartWith('This computer has the newest version.');
     // On the full page of a computer this app is newer than, the same state is "not published yet", never "the newest".
     expect(updateNowWords(store.view(), true)).toBe(
-      'The new version is being made ready. The button comes here within two minutes.',
+      'The new version is being made ready. The button shows here in a few minutes.',
     );
     world.answer = door();
     await look(30_000);
@@ -250,6 +250,16 @@ describe('the ways on the page of a machine that is behind', () => {
     expect(page.trouble).toEqual({
       ways: [{ id: 'here', heading: 'Update in a terminal', note: 'The same on office itself:', command: 'fy update' }],
     });
+  });
+
+  test('no button yet: "One press updates it" is not said, and no time is promised; with the button it stands', () => {
+    const waiting = waysOfDoor(stop, 'office', { can: 'press', way: 'nix', behind: false });
+    expect(waiting.why).toBe('This app is newer than office. The new version is being made ready.');
+    expect(waiting.why).not.toContain('One press');
+    for (const behind of [true, null, undefined])
+      expect(waysOfDoor(stop, 'office', { can: 'press', way: 'nix', behind }).why).toBe(
+        'This app is newer than office. One press updates it.',
+      );
   });
 
   test('a Mac: its own line, and with Nix the steps in words, because the one line is for Linux', () => {
