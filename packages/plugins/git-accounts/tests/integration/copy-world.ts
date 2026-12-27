@@ -185,7 +185,7 @@ export async function copyWorld(
     name: 'home-manager',
     job: crypto.randomUUID(),
     address: ADDRESS,
-    env: { GIT_ALLOW_PROTOCOL: 'ssh:file' }, // the test transport is a local path; the daemon's own is ssh alone (environment.ts)
+    env: { ...NO_MACHINE_SETTINGS, GIT_ALLOW_PROTOCOL: 'ssh:file' }, // the test transport is a local path; the daemon's own is ssh alone (environment.ts)
     verdict,
     gate,
     signal: new AbortController().signal,
