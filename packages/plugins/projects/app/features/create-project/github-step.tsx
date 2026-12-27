@@ -61,7 +61,7 @@ export function GithubStep({
       line={nextLine('github', 'folder')}
       progress={progress}
       next={{
-        label: 'Next',
+        label: busy ? 'Linking account…' : 'Next',
         disabled: !finished,
         busy,
         // With no account the one strong button is Connect: Next is an ordinary button then.
