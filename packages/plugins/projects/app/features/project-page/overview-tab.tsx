@@ -74,7 +74,7 @@ export function OverviewTab({
   const draw = (part: ((p: typeof props) => unknown) | undefined, key: string) =>
     part === undefined ? null : createElement(part as never, { key, ...props });
   return (
-    <div className="grid min-w-0 content-start gap-[22px] px-[16px] md:px-0" data-project-overview="">
+    <div className="grid min-w-0 content-start gap-[22px]" data-project-overview="">
       <NeedsStrip extra={asking} key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
       {parts === undefined ? <OverviewRepositoriesStandIn /> : draw(parts.repositories, 'repositories')}
       <div className="grid min-w-0 gap-[22px] lg:grid-cols-5">

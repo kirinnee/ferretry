@@ -124,8 +124,9 @@ export function ProjectRuns({
                 </button>
               ))}
             </div>
-            <div className="ml-auto flex min-w-0 flex-wrap gap-xs">
+            <div className="grid w-full min-w-0 grid-cols-2 gap-xs md:ml-auto md:flex md:w-auto md:flex-wrap">
               <SelectBox
+                className="w-full min-w-0 md:w-auto"
                 label="Repository"
                 onChange={repo =>
                   onNavigate(withCiScope(pathname, search, { repo: repo === '' ? undefined : repo, branch: undefined }))
@@ -137,6 +138,7 @@ export function ProjectRuns({
                 value={scope.repo ?? ''}
               />
               <SelectBox
+                className="w-full min-w-0 md:w-auto"
                 label="Branch"
                 onChange={branch =>
                   onNavigate(withCiScope(pathname, search, { branch: branch === '' ? undefined : branch }))

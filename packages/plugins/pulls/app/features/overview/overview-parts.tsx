@@ -42,9 +42,14 @@ export interface OverviewPartProps {
   readonly nowMs?: number;
 }
 
-/** One reading of this project's watch, or the sentence that stands in its place. */
-function useProjectView(client: PullsClient, project: string) {
+/**
+ * One reading of this project's watch, or the sentence that stands in its place. Only ONE part speaks (the repositories): a read that
+ * failed, is not here yet or names no such project is said once, never three times; the others draw nothing in its place.
+ */
+function useProjectView(client: PullsClient, project: string, speaks: boolean) {
   const { reading } = useStoredOverview(client, 'passive');
+  if (!speaks && (reading.status !== 'ready' || !reading.overview.projects.some(each => each.project === project)))
+    return { sentence: null } as const;
   if (reading.status === 'loading') return { sentence: <Loading kind="bar" label="Reading…" /> } as const;
   if (reading.status === 'failed')
     return {
@@ -245,7 +250,7 @@ function RepoEntry({
 }
 
 export function OverviewRepositories({ client, daemon, project, layout, onNavigate, nowMs }: OverviewPartProps) {
-  const read = useProjectView(client, project);
+  const read = useProjectView(client, project, true);
   const now = useNow(nowMs);
   const [expanded, setExpanded] = useState(false);
   if ('sentence' in read) return <>{read.sentence}</>;
@@ -371,7 +376,7 @@ function PullLine({
 }
 
 export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate, nowMs }: OverviewPartProps) {
-  const read = useProjectView(client, project);
+  const read = useProjectView(client, project, false);
   const now = useNow(nowMs);
   if ('sentence' in read) return <>{read.sentence}</>;
   const all = openPullsOf(read.view);
@@ -418,7 +423,7 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
 }
 
 export function OverviewLatest({ client, daemon, project, onNavigate, nowMs }: OverviewPartProps) {
-  const read = useProjectView(client, project);
+  const read = useProjectView(client, project, false);
   const now = useNow(nowMs);
   if ('sentence' in read) return <>{read.sentence}</>;
   const items = latestOf(read.view.repos);

@@ -79,6 +79,10 @@ export const filesHref = (projectHref: string, find: string): string =>
 /** The project's address with one tab named. */
 export const tabHref = (projectHref: string, tab: ProjectTab): string => `${projectHref}?tab=${tab}`;
 
+/** Settings with one card open at once (`?tab=settings&card=repositories`): where "Paste a link" goes. */
+export const settingsCardHref = (projectHref: string, card: string): string =>
+  `${tabHref(projectHref, 'settings')}&card=${card}`;
+
 /** The number at PRs: whole up to 99, then "99+". Zero says nothing. */
 export const prCountWord = (count: number, more = false): string | undefined =>
   count <= 0 ? undefined : count > 99 ? '99+' : more ? `${count}+` : String(count);

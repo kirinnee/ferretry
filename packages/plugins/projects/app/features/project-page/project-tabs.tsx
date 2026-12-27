@@ -96,7 +96,7 @@ export function ProjectTabPanel({
   return (
     <div
       aria-labelledby={`project-tab-${selected}`}
-      className="grid min-w-0 content-start gap-panel"
+      className="grid min-w-0 content-start gap-panel px-[16px] md:px-0"
       data-project-tabpanel={selected}
       id="project-tabpanel"
       role="tabpanel"
