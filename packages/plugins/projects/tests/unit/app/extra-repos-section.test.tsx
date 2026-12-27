@@ -110,7 +110,7 @@ describe('ExtraReposSection', () => {
       {
         [LIST]: (call: Call) => {
           if (call.query?.path === '/etc')
-            throw refusal(403, 'that folder is not there, or cannot be listed', 'folder_refused');
+            throw refusal(403, 'that folder is not there, or cannot be read', 'folder_refused');
           return { path: '/srv/lib', crumbs: [{ name: 'lib', path: '/srv/lib' }], entries: [], truncated: false };
         },
         [ADD]: project([]),
