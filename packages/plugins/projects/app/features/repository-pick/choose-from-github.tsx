@@ -128,7 +128,10 @@ export function ChooseFromGithub({
         const answer = await readCopyState(client, accountId, project.id);
         setLost(false);
         absorb(answer);
+        const before = jobs.filter(job => job.state === 'here').length;
         jobs = latestPerRepository(answer.jobs);
+        // A copy that just ended is a repository the project now has (and the account it linked): the page reads the project again.
+        if (jobs.filter(job => job.state === 'here').length > before) onCloned();
       } catch {
         setLost(true);
         await wait(LOST_MS);

@@ -77,6 +77,8 @@ function ProjectDetailView({
   // Once the copies the daemon held on load are all here, the block has done its work.
   const [resumedDone, setResumedDone] = useState(false);
   const wasWorking = useRef(false);
+  // A press was made on this visit (of this project): the block, with its rows, stays until the page is left.
+  const [pressedFor, setPressedFor] = useState<string | null>(null);
   const noRepository = (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0;
   const panel = (provided: ProjectsInsights | undefined) =>
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
@@ -114,7 +116,8 @@ function ProjectDetailView({
       />
       <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
       {/* A project with no repository opens on the question; More holds the same list for every other project. */}
-      {offered.selected !== 'more' && (noRepository || copying || (unfinished !== null && !resumedDone)) ? (
+      {offered.selected !== 'more' &&
+      (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone)) ? (
         <EmptyProjectQuestion
           key={`question-${project.id}`}
           client={client}
@@ -123,8 +126,10 @@ function ProjectDetailView({
           onChanged={onAccountsSaved}
           onWorking={working => {
             setCopying(working);
-            if (working) wasWorking.current = true;
-            else if (wasWorking.current && unfinished !== null) setResumedDone(true);
+            if (working) {
+              wasWorking.current = true;
+              setPressedFor(project.id);
+            } else if (wasWorking.current && unfinished !== null) setResumedDone(true);
           }}
           onPasteLink={() => onNavigate(tabHref(projectPath(daemon, project.id), 'more'))}
           resume={unfinished}

@@ -36,6 +36,12 @@ export function EmptyProjectQuestion({
   readonly resume: UnfinishedCopies | null;
 }) {
   const hasRepository = (project.repos ?? []).length > 0 || (project.extraRepos ?? []).length > 0;
+  // A press was made on this visit and its copies have ended (all here): the block says it is done, with its rows, until the page is left.
+  const [phase, setPhase] = useState<'idle' | 'working' | 'added'>('idle');
+  const track = (working: boolean): void => {
+    setPhase(now => (working ? 'working' : now === 'working' ? 'added' : now));
+    onWorking(working);
+  };
   // Looked at once, and only while the project has no repository yet.
   const [looked, setLooked] = useState(hasRepository);
   const kept = useRef(onChanged);
@@ -67,7 +73,11 @@ export function EmptyProjectQuestion({
       data-project-question={hasRepository ? 'adding' : 'empty'}
     >
       <h2 className="m-0 text-title font-semibold text-fg">
-        {hasRepository ? 'Adding repositories' : 'Which repositories belong here?'}
+        {phase === 'added'
+          ? 'Repositories added'
+          : hasRepository
+            ? 'Adding repositories'
+            : 'Which repositories belong here?'}
       </h2>
       <ChooseFromGithub
         client={client}
@@ -76,7 +86,7 @@ export function EmptyProjectQuestion({
         onCloned={onChanged}
         initiallyOpen={!hasRepository}
         resume={resume}
-        onWorking={onWorking}
+        onWorking={track}
         onPasteLink={onPasteLink}
       />
     </section>
