@@ -318,6 +318,32 @@ describe('Auto on a line that becomes very slow after the move', () => {
     p.r.fx.layer.close();
   });
 
+  test('an upload under way is answered where it was sent, once, and only then the connection is let go', async () => {
+    const p = await moved();
+    p.terminal.socket.close();
+    const answer = Promise.withResolvers<void>();
+    const { route } = p.r.fx;
+    p.r.fx.route = async request => {
+      if (request.path === '/v1/send') await answer.promise;
+      return await route(request);
+    };
+    const uploading = p.ask('/v1/send', 'POST');
+    await settle();
+    const released = p.script.released.length;
+    await p.round(3_000);
+    await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    expect(p.script.released).toHaveLength(released);
+
+    answer.resolve();
+    expect(await uploading).toBe(200);
+    await settle();
+    expect(p.script.released).toHaveLength(released + 1);
+    expect(carriedOver(p.r.fx).filter(line => line.startsWith('/v1/send'))).toEqual(['/v1/send webrtc']);
+    p.r.fx.layer.close();
+  });
+
   test('where the relay does not answer nothing changes, and it is asked again half a minute later', async () => {
     const p = await moved();
     p.hosts[RELAY_HOST] = { kind: 'dead' };
