@@ -151,7 +151,7 @@ type BackupFileSet = ReadonlyMap<string, string>;
 export type BackupBuild = { readonly ok: true; readonly files: BackupFileSet; readonly left: BackupLeftOut };
 
 /** The projects one build could not write: each one only stops itself, never the others. */
-export interface BackupLeftOut {
+interface BackupLeftOut {
   readonly large: readonly string[];
   readonly secret: readonly string[];
 }
