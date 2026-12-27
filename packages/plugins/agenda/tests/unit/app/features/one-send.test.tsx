@@ -167,9 +167,17 @@ describe('one send takes everything', () => {
     const table = tableOf(askWorld());
     table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda' });
     table.world.daemon.agendas.A1 = formRound();
+    // What the message box of a stopped or a finished ferret says (`session-chat-page.tsx` of Conversation: `onUsable(false)`).
     const opened = await openWithBox(table, false);
     page = opened;
-    expect(opened.root.querySelector('[data-form-send]')).not.toBeNull();
+    const send = opened.root.querySelector<HTMLButtonElement>('[data-form-send]');
+    expect(send?.disabled).toBe(true);
+    await pick(opened.root, 'South');
+    expect(send?.disabled).toBe(false);
+    await click(opened.root, '[data-form-send]');
+    expect(opened.posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'form', values: { region: 'South' } } },
+    ]);
   });
 });
 
