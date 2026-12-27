@@ -124,7 +124,7 @@ describe('FolderExplorer', () => {
       must(mounted.container.querySelector('[data-explorer-view-choice]'), 'the view button').getAttribute(
         'aria-label',
       ),
-    ).toBe('Show as cards');
+    ).toBe('Show as a grid');
     expect(listbox(mounted).getAttribute('data-explorer-view')).toBe('list');
     expect(explorerViewPreference.read()).toBe('list');
     await mounted.unmount();
@@ -686,7 +686,14 @@ describe('FolderExplorer bar', () => {
     await settle();
     expect(chosen).toEqual([]);
     expect(mounted.container.querySelector('[data-explorer-broad]')).not.toBeNull();
-    await press(button(mounted, 'Use this folder'));
+    // The press right after the opening is held (a double click); the next one, a moment later, goes on.
+    const realNow = Date.now;
+    Date.now = () => realNow() + 1_000;
+    try {
+      await press(button(mounted, 'Use this folder'));
+    } finally {
+      Date.now = realNow;
+    }
     await settle();
     expect(chosen.length).toBe(1);
     await mounted.unmount();

@@ -293,8 +293,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
             <ToolToggle
               on={false}
               icon={view === 'card' ? List : LayoutGrid}
-              label={view === 'card' ? 'Show as list' : 'Show as cards'}
-              title={view === 'card' ? 'Show as list' : 'Show as cards'}
+              label={view === 'card' ? 'Show as list' : 'Show as a grid'}
+              title={view === 'card' ? 'Show as list' : 'Show as a grid'}
               data-explorer-view-choice={view === 'card' ? 'list' : 'card'}
               onPress={() => onViewChange(view === 'card' ? 'list' : 'card')}
             />
