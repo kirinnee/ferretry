@@ -7,9 +7,7 @@
 import { agendaAnswerPreimage, answerIdFromDigest, deliverySendId } from '@ferretry/core-asks/contract/v2';
 
 /** What the page can hash with; a test hands its own, a page hands none. */
-export interface Digester {
-  readonly digest: (algorithm: 'SHA-256', data: Uint8Array) => Promise<ArrayBuffer>;
-}
+export type Digester = Pick<SubtleCrypto, 'digest'>;
 
 const hex = (bytes: ArrayBuffer): string =>
   [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
