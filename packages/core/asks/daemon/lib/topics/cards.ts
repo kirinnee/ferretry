@@ -18,11 +18,12 @@ import { idNumber, waitingOf } from '../store/rows.ts';
 import { clipAtWord } from './clip-at-word.ts';
 import type { TopicsContext } from './context.ts';
 
-interface OpenItemDb {
+/** The open items of one topic, counted by what decides whose turn it is: a handful of rows per topic, never a row per item (a read answers at most 1 MiB). */
+interface OpenGroupDb {
   readonly topic: number;
-  readonly state: string;
   readonly waiting: 'owner' | 'ferret';
-  readonly snoozed_until: string | null;
+  readonly snoozed: number;
+  readonly n: number;
   readonly changed_at: string;
 }
 interface DecisionDb {
@@ -43,13 +44,18 @@ interface LineDb {
   readonly status: string | null;
 }
 
-/** The open items of every open topic: columns only. The owner's turn is the daemon's one rule for it ({@link waitingOf}) and nothing else. */
-const OPEN_ITEMS: Plan = {
-  sql: `SELECT o.topic_id AS topic, a.state, a.waiting, a.snoozed_until, o.updated_at AS changed_at
+/**
+ * The open items of every open topic, in groups: columns only. WHOSE TURN a group is stays the daemon's one rule ({@link waitingOf}), applied
+ * to the group's columns; SQL only counts.
+ */
+const openItems = (now: string): Plan => ({
+  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed,
+          count(*) AS n, max(o.updated_at) AS changed_at
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
-        WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'`,
-  params: [],
-};
+        WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'
+        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?)`,
+  params: [now, now],
+});
 /** The items the OWNER's answer closed, counted by topic: not dismissed, not a Got it, not a notice read. */
 const DECISIONS: Plan = {
   sql: `SELECT o.topic_id AS topic, count(*) AS decisions, max(a.closed_at) AS last_closed
@@ -64,9 +70,11 @@ const VERSIONS: Plan = {
   sql: `SELECT t.id AS id, t.version AS version, o.updated_at AS updated_at FROM asks t JOIN ask_objects o ON o.ask_id = t.id WHERE t.kind = 'topic' AND t.state = 'open'`,
   params: [],
 };
+/** How much of a status tab is read for its first sentence: a topic's tabs may weigh 400,000 characters and a read answers at most 1 MiB. */
+const SCAN = 4 * TOPIC_CARD_LINE;
 const linesOf = (ids: readonly number[]): Plan => ({
   sql: `SELECT o.ask_id AS id, t.why AS premise,
-          (SELECT json_extract(j.value, '$.body') FROM json_each(o.body_json, '$.tabs') j WHERE json_extract(j.value, '$.type') = 'status' LIMIT 1) AS status
+          (SELECT substr(json_extract(j.value, '$.body'), 1, ${String(SCAN)}) FROM json_each(o.body_json, '$.tabs') j WHERE json_extract(j.value, '$.type') = 'status' LIMIT 1) AS status
         FROM ask_objects o JOIN asks t ON t.id = o.ask_id WHERE o.ask_id IN (${ids.map(() => '?').join(',')})`,
   params: [...ids],
 });
@@ -113,8 +121,8 @@ export async function topicCards(
   const seen = (await openTopics(ctx, caller)).filter(
     row => query.ferret === undefined || row.from === query.ferret || row.raiser === query.ferret,
   );
-  const [items, decided, versions] = (await ctx.deps.store.together([OPEN_ITEMS, DECISIONS, VERSIONS])) as [
-    readonly OpenItemDb[],
+  const [items, decided, versions] = (await ctx.deps.store.together([openItems(now), DECISIONS, VERSIONS])) as [
+    readonly OpenGroupDb[],
     readonly DecisionDb[],
     readonly VersionDb[],
   ];
@@ -141,8 +149,12 @@ export async function topicCards(
     if (at > (changed.get(topic) ?? '')) changed.set(topic, at);
   };
   for (const each of items) {
-    if (waitingOf({ state: 'open', waiting: each.waiting, snoozed_until: each.snoozed_until }, now) === 'owner')
-      waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + 1);
+    // A snoozed group: its time lies ahead, so `waitingOf` reads it as nobody's turn.
+    const turn = waitingOf(
+      { state: 'open', waiting: each.waiting, snoozed_until: each.snoozed === 1 ? '9999' : null },
+      now,
+    );
+    if (turn === 'owner') waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + each.n);
     note(each.topic, each.changed_at);
   }
   const decisions = new Map(decided.map(each => [each.topic, each.decisions] as const));
