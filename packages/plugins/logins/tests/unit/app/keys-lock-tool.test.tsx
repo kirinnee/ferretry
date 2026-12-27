@@ -12,6 +12,7 @@ import type { ProviderPresetCatalog } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
+import { typeInto } from './support/typing.ts';
 
 const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
 const settle = async (): Promise<void> => {
@@ -144,6 +145,92 @@ describe('the keys-only panel for the Ferretry harness', () => {
     const view = await mount(<AddLoginPanel client={client} harness="ferretry-free" keysOnly />);
     await settle();
     expect(view.container.querySelector('[role="alert"]')).not.toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('the makers a tool with halves of its own is offered (keys:kiro, keys:copilot, keys:opencode)', () => {
+  const TOOLS = catalog([
+    { key: 'kiro', label: 'Kiro', accepts: ['api-key'] },
+    { key: 'copilot', label: 'GitHub Copilot', accepts: ['api-key'] },
+    { key: 'opencode', label: 'OpenCode', accepts: ['api-key', 'proxy', 'endpoint'] },
+    { key: 'ferretry-free', label: 'Ferretry', accepts: ['api-key', 'proxy', 'endpoint'] },
+    { key: 'kiro-host', label: 'Kiro on the machine', accepts: [] },
+  ]);
+  const ids = (key: string) => presetsSpentBy(TOOLS, key).map(preset => preset.id);
+
+  it('keys:kiro is the Kiro key, and nothing else', () => {
+    expect(ids('kiro')).toEqual(['kiro-api-key']);
+  });
+
+  it('keys:copilot is GitHub’s token first, then every maker with a Copilot half', () => {
+    const withHalf = SPEC.presets
+      .filter(preset => preset.id !== 'github-copilot-api-key')
+      .filter(preset => preset.halves.some(half => half.harness === 'copilot' && half.offered.available))
+      .map(preset => preset.id);
+    expect(ids('copilot')).toEqual(['github-copilot-api-key', ...withHalf]);
+    expect(withHalf).toContain('zai-glm');
+  });
+
+  it('keys:opencode lists only makers that have an opencode half', () => {
+    const listed = presetsSpentBy(TOOLS, 'opencode');
+    expect(listed.length).toBeGreaterThan(0);
+    for (const preset of listed)
+      expect(
+        preset.halves.map(half => half.harness),
+        preset.id,
+      ).toContain('opencode');
+    expect(ids('opencode')).not.toContain('minimax');
+    expect(ids('opencode')).not.toContain('deepseek');
+    expect(ids('opencode')).not.toContain('kiro-api-key');
+  });
+
+  it('Ferretry Free and Strict list the makers a CLI half is written for, as before', () => {
+    expect(ids('ferretry-free')).toContain('minimax');
+    expect(ids('ferretry-free')).not.toContain('kiro-api-key');
+    expect(ids('ferretry-free')).not.toContain('github-copilot-api-key');
+    expect(ids('kiro-host')).toEqual([]);
+  });
+
+  it('a login made on the Kiro page gives the Kiro key to Kiro: the Kiro preset, a reference to its key', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        'GET /v1/logins/presets': TOOLS,
+        'GET /v1/logins': loginList(login()),
+        'GET /v1/grants': OPEN,
+        'GET /v1/secrets': { v: 1, health: 'ready', secrets: [], references: [] },
+        'POST /v1/secrets': { name: 'KIRO_API_KEY' },
+        'POST /v1/logins/changes': {
+          id: 'chg1',
+          change: { kind: 'login.add', id: 'x', harness: 'codex' },
+          summary: 'Add x.',
+          consequences: [],
+          expiresAt: '2026-11-17T00:10:00.000Z',
+          state: 'pending',
+        },
+        'POST /v1/logins/changes/:changeId/apply': { outcome: 'applied' },
+      },
+      calls,
+    );
+    const view = await mount(<AddLoginPanel client={client} harness="kiro" keysOnly />);
+    await settle();
+    const tiles = Array.from(view.container.querySelectorAll('[data-provider-tile]:not([data-provider-tile="paste"])'));
+    expect(tiles.map(tile => tile.getAttribute('data-provider-tile'))).toEqual(['kiro-api-key']);
+    await interact(() => (tiles[0] as HTMLElement).click());
+    await settle();
+    const field = must(view.container.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field');
+    expect(view.container.querySelectorAll('input')).toHaveLength(1);
+    await typeInto(field, 'made-up-kiro-key');
+    await interact(() => (view.container.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await settle();
+    const staged = calls.find(call => call.route === 'POST /v1/logins/changes')?.body as {
+      preset: string;
+      env: Record<string, string>;
+    };
+    expect(staged.preset).toBe('kiro-api-key');
+    expect(staged.env).toEqual({ KIRO_API_KEY: `\${secret:KIRO_API_KEY}` });
+    expect(JSON.stringify(calls.filter(call => call.route !== 'POST /v1/secrets'))).not.toContain('made-up-kiro-key');
     await view.unmount();
   });
 });
