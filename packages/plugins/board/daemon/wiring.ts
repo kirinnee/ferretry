@@ -17,6 +17,7 @@ import {
   type BoardProjectId,
   type BoardFileSchema,
   BoardChanged,
+  type Task,
   type TaskId,
   type TaskView,
   type RoundRolesSource,
@@ -420,6 +421,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     rounds,
     loops,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
+    beside: async (task: Task) => await builtFirst.beside(task),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {

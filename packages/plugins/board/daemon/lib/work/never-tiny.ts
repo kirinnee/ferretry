@@ -9,11 +9,16 @@ import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { type NeverTiny, neverTinyIn } from './never-small.ts';
 import { isHisAsk } from './triage-first.ts';
 
-type Wish = Pick<Task, 'title' | 'ask' | 'askedBy'>;
+type Wish = Pick<Task, 'title' | 'ask' | 'askedBy'> & {
+  /** What the owner wrote beside the "Build it" that made this task go (`his-press.ts`): always their own words. */
+  readonly beside?: string | undefined;
+};
 
-/** What the task speaks of: its title, and its ask when the owner said it (a brief one ferret wrote for another names much it does not touch). */
+/** What the task speaks of: its title, its ask when the owner said it (a brief one ferret wrote for another names much it does not touch), and their words beside the press. */
 export const neverTiny = (task: Wish): ReturnType<typeof neverTinyIn> =>
-  neverTinyIn(task.title) ?? (isHisAsk(task) ? neverTinyIn(task.ask.text) : undefined);
+  neverTinyIn(task.title) ??
+  (isHisAsk(task) ? neverTinyIn(task.ask.text) : undefined) ??
+  neverTinyIn(task.beside ?? '');
 
 /** A plan says the sign-in like this too; read in its Risk part alone, a wish may mean a door. */
 const WHO_GETS_IN = /\bwho (?:gets|can get) in\b/iu;

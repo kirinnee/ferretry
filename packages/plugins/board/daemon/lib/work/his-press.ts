@@ -19,7 +19,7 @@ import {
   type Task,
 } from '../../../contract/index.ts';
 import { clip } from '../board/signal-done.ts';
-import { lineNeverSmall, pathNeverSmall, speaksOfMoney } from './never-small.ts';
+import { lineNeverSmall, neverTinyIn, pathNeverSmall, speaksOfMoney } from './never-small.ts';
 import { finished } from './no-rounds.ts';
 import { isStandingTopic } from './topic-word-rule.ts';
 
@@ -32,6 +32,8 @@ export interface HisPress {
   readonly raisedAt: string;
   /** His words: the label he pressed, or what he typed. */
   readonly words: string;
+  /** What he wrote BESIDE the press, whole: part of the order, never a condition that needs a second yes. */
+  readonly beside?: string;
   readonly at: string;
   /** What stood there about the work when he pressed: the text of that option, and the item's own body while nobody rewrote it since. */
   readonly shown: string;
@@ -82,7 +84,7 @@ export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {
 
 /** Going live, money, stored data and no way back as a sentence says them; the words for files and lines of code are in `never-small.ts`. */
 const IN_PROSE =
-  /\b(?:go(?:es|ing)? live|online|production|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|irreversibl[ey]|permanently|hard to undo|no way back|(?:cannot|can['’]t) be (?:undone|reversed))\b/iu;
+  /\b(?:go(?:es|ing)? live|(?:put|puts|putting|bring|brings|get|gets|make|makes) (?:it|this|that|them|everything|all) live|online|production|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|irreversibl[ey]|permanently|hard to undo|no way back|(?:cannot|can['’]t) be (?:undone|reversed))\b/iu;
 /**
  * More words for a decision he has not seen, besides the ones that hold for the whole plan: money, what is kept or written over, going
  * live, who may do what, the code of others, and what is sent out or watched. No list catches all; risk and size are the other guards.
@@ -111,7 +113,7 @@ const FILES = /[\w@.-]{0,200}(?:\/[\w@.-]+)+|\b[\w-]+\.[a-z][a-z0-9]{0,5}\b/giu;
  * does not, and a word too many costs him one more yes. MONEY is looked for in the WHOLE plan: a price may stand only under Approach.
  * A plan that is not there to read speaks of all of it.
  */
-const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'option'>): boolean => {
+const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'option' | 'beside'>): boolean => {
   const plan = task.work.spec?.markdown;
   if (plan === undefined) return true;
   // The whole of Decisions, whatever a row is marked: a mark is the ferret's word.
@@ -121,7 +123,11 @@ const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'opti
   // The files are looked at on their own: a sentence that names a test is no test, and says what it says.
   const speaks = (line: string): boolean =>
     lineNeverSmall(line) || pathNeverSmall(`${line.replace(FILES, ' ')} `) || IN_PROSE.test(line);
+  // His own words beside the press get a closer look: "and drop the old table" makes a small plan a big one.
+  const beside = (press.beside ?? '').split('\n');
   return (
+    neverTinyIn(press.beside ?? '') !== undefined ||
+    beside.some(line => speaks(line) || speaksOfMoney(line) || (TAKES_AWAY.test(line) && KEPT.test(line))) ||
     said.some(speaks) ||
     plan.split('\n').some(speaksOfMoney) ||
     [...plan.matchAll(FILES)].some(([file]) => pathNeverSmall(file))
@@ -151,7 +157,7 @@ export const takesHisPress = (
   task: Task,
   version: number,
   reasons: readonly { readonly code: string }[],
-  press: Pick<HisPress, 'option'>,
+  press: Pick<HisPress, 'option' | 'beside'>,
 ): boolean =>
   version === 1 &&
   task.parent === null &&
@@ -208,13 +214,32 @@ export const hisPressFor = (
   return sentencesIn(press.option) >= 1 && sentencesIn(press.shown) >= MIN_SENTENCES ? press : undefined;
 };
 
+/** How much of his words beside the press a line holds; all of them stand in the plan ({@link missingFrom}). */
+const BESIDE_IN_A_LINE = 1200;
+const inALine = (words: string): string => `"${clip(words.replace(/\s+/gu, ' ').trim(), BESIDE_IN_A_LINE)}"`;
+
+/** What he wrote beside his press, for a sentence about it; nothing when he only pressed. */
+export const wroteBeside = (press: Pick<HisPress, 'beside'>): string | undefined =>
+  press.beside === undefined ? undefined : inALine(press.beside);
+
+/**
+ * The sentence a ferret reads when its plan leaves out what he wrote beside the press, or `undefined` when the plan holds it. The plan is
+ * the one text every builder reads, whoever asked him: his words have to stand in it, whole, in any order of marks and spaces around them.
+ */
+export const missingFrom = (plan: string, press: Pick<HisPress, 'item' | 'words' | 'beside'>): string | undefined => {
+  const words = plain(press.beside ?? '');
+  if (words === '' || ` ${plain(plan)} `.includes(` ${words} `)) return undefined;
+  const cut = (press.beside ?? '').length > BESIDE_IN_A_LINE ? ` (all of it: \`fy agenda show ${press.item}\`)` : '';
+  return `the owner pressed "${press.words}" on ^${press.item} and wrote beside it: ${inALine(press.beside ?? '')}${cut}. That is part of the order: put his words whole into the plan, as a line under Decisions that ends in (owner), make the plan do what they say, and write it again. If they go against the plan, or you are not sure what they mean, ask him on ^${press.item} and do not guess`;
+};
+
 const onTheWay = (decided: readonly string[]): string =>
   decided.length === 0 ? '' : ` Decided on the way: ${decided.join('; ')}.`;
 
 /** The line in the task's history: whose yes it is, where he gave it, and what was decided since. Whose yes comes first: {@link usedBy} reads it. */
 export const pressNote = (press: HisPress, decided: readonly string[] = []): string =>
   clip(
-    `${YES}"${press.words}" on ^${press.item}, so he is not asked a second time${decided.length === 0 ? '' : `.${onTheWay(decided).slice(0, -1)}`}${press.option === '' ? '' : `. What he pressed: ${press.option}`}`,
+    `${YES}"${press.words}" on ^${press.item}, so he is not asked a second time${press.beside === undefined ? '' : `. He wrote beside it: ${inALine(press.beside)}`}${decided.length === 0 ? '' : `.${onTheWay(decided).slice(0, -1)}`}${press.option === '' ? '' : `. What he pressed: ${press.option}`}`,
     MAX_TASK_NOTE_LENGTH,
   );
 
@@ -229,6 +254,6 @@ export const pressReason = (
   const where = decided.length === 0 ? 'Being built.' : JSON.stringify(`Being built.${onTheWay(decided)}`);
   return {
     code: 'his-press',
-    text: `the owner said "${press.words}" on ^${press.item}. Show him the plan there: \`fy agenda show ${press.item} --yaml > ${file}\`, set \`type: got-it\`, \`where: ${where}\` and \`tabs: [{id: plan, from-work: spec, task: ${task.id}}]\`, take out options, recommended and why, then \`fy agenda put ${press.item} --file ${file}\`. Then go on with ${formatTaskRef(task)}`,
+    text: `the owner said "${press.words}" on ^${press.item}${press.beside === undefined ? '' : ` and wrote beside it: ${inALine(press.beside)} (part of the order)`}. Show him the plan there: \`fy agenda show ${press.item} --yaml > ${file}\`, set \`type: got-it\`, \`where: ${where}\` and \`tabs: [{id: plan, from-work: spec, task: ${task.id}}]\`, take out options, recommended and why, then \`fy agenda put ${press.item} --file ${file}\`. Then go on with ${formatTaskRef(task)}`,
   };
 };
