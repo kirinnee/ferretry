@@ -280,7 +280,8 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
         title: each.title,
         state: 'open',
         waiting: 'owner',
-        action: 'choice',
+        // The list and the item say the same kind: a card draws no answers while they differ (the round moved on).
+        action: each.single === true ? 'got-it' : 'choice',
         urgency: 1,
         at: ago(30),
       })),
