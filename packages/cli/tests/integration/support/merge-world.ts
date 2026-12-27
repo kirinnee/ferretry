@@ -8,10 +8,10 @@ import type { RealDaemon } from './real-daemon.ts';
 
 /** WHAT A REAL DAEMON HOLDS WHEN A LEAD MAY MERGE A PULL REQUEST, made with the real `fy` and the real routes. Made-up names only; no `gh` is ever run. */
 const PULL = `https://github.com/${REPO}/pull/${String(NUMBER)}`;
+const FITS = { '## Fits with the open work': 'nothing fits: apples of their own' };
 const PLAN: Readonly<Record<string, string>> = {
   '## Done when': '- G1: the apples are sorted',
   '## Built check': '- run: true (proves G1)',
-  '## Fits with the open work': 'nothing fits: apples of their own',
 };
 const ITEM = (topic: string): string => `type: got-it
 topic: ${topic}
@@ -28,7 +28,7 @@ export const LEAD = { id: 'fx-lead', mode: 'auto', folder: 'user-home/orchard' }
 export const checkoutOf = (daemon: RealDaemon): string => join(dirname(daemon.home), LEAD.folder);
 
 /** Runs `fy` and fails the test with its words when it did not do it. */
-const ran = async (daemon: RealDaemon, who: string, args: readonly string[]) => {
+export const ran = async (daemon: RealDaemon, who: string, args: readonly string[]) => {
   const done = await daemon.fy(who, args);
   expect(done.code, `fy ${args.join(' ')} (as ${who}): ${done.err}${done.out}`).toBe(0);
   return done;
@@ -69,13 +69,20 @@ export async function connectedProject(daemon: RealDaemon): Promise<void> {
  * THE JUDGE'S PASS, as Loops keeps it when a run ends `passed` (`judged.ts`): the run, its closed round on this head, and the recorded decision.
  * Written into Loops' own tables, because the rounds that write it start real agents. A column that goes or is renamed fails here, loudly.
  */
-function recordThePass(daemon: RealDaemon, task: string, lead: string, spec: string): void {
+export async function recordThePass(daemon: RealDaemon, task: string, head: string): Promise<void> {
+  const lead = LEAD.id;
+  const shown = (await ran(daemon, 'owner', ['task', 'show', task, '--json'])).json as {
+    task: { work: { spec: { version: number; markdown: string } } };
+  };
+  // The approved spec as the judge named it (`boardAdapter`): its version and its text.
+  const { version, markdown } = shown.task.work.spec;
+  const spec = `${String(version)}:${createHash('sha256').update(markdown).digest('hex')}`;
   const at = Date.now();
   const db = new Database(join(daemon.home, 'state/loops/loops.sqlite'));
   try {
     db.run('PRAGMA busy_timeout = 5000');
     const config = { folder: checkoutOf(daemon), runtimes: { builder: 'build', reviewers: ['check'] } };
-    const pass = { type: 'pass', sha: HEAD, spec, unverified: 0, pr: PULL };
+    const pass = { type: 'pass', sha: head, spec, unverified: 0, pr: PULL };
     db.transaction(() => {
       db.run(
         `INSERT INTO round_runs (task, project, lead, state, config, started_at, ended_at, generation) VALUES (?, 'orchard', ?, 'passed', ?, ?, ?, 1)`,
@@ -83,7 +90,7 @@ function recordThePass(daemon: RealDaemon, task: string, lead: string, spec: str
       );
       db.run(
         `INSERT INTO rounds (task, n, head_sha, state, started_at, ended_at, generation, spec_digest) VALUES (?, 1, ?, 'closed', ?, ?, 1, ?)`,
-        [task, HEAD, at, at, spec],
+        [task, head, at, at, spec],
       );
       db.run(
         `INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, noted, sent, done, created_at) VALUES (?, 1, 1, 1, 'pass', 1, ?, ?, 1, 1, 1, ?)`,
@@ -95,10 +102,12 @@ function recordThePass(daemon: RealDaemon, task: string, lead: string, spec: str
   }
 }
 
-/** The lead's own topic, a task on it with the owner's yes to its plan, the pull request linked, the judge's pass on its head. Answers the topic (`T1`). */
-export async function readyToMerge(daemon: RealDaemon): Promise<string> {
+/** The lead's own topic, and a task on it with the owner's yes to its plan. `said`: what its spec says, by heading. */
+export async function approvedTask(
+  daemon: RealDaemon,
+  said: Readonly<Record<string, string>>,
+): Promise<{ readonly topic: string; readonly task: string }> {
   const lead = LEAD.id;
-  await connectedProject(daemon);
   const file = async (name: string, text: string): Promise<string> => {
     const path = join(dirname(daemon.home), name);
     await writeFile(path, text);
@@ -117,21 +126,24 @@ export async function readyToMerge(daemon: RealDaemon): Promise<string> {
   await ran(daemon, lead, ['task', 'triage', task, ...sized]);
   await ran(daemon, 'owner', ['task', 'stage', task, 'spec', '--reason', 'triaged']);
   const template = (await ran(daemon, lead, ['task', 'spec', '--template', 'make'])).out.split('\n');
-  const plan = template.flatMap(line => (line.startsWith('## ') ? [line, PLAN[line] ?? 'said', ''] : [line]));
+  const plan = template.flatMap(line =>
+    line.startsWith('## ') ? [line, { ...FITS, ...said }[line] ?? 'said', ''] : [line],
+  );
   await ran(daemon, lead, ['task', 'spec', task, '--file', await file('plan.md', plan.join('\n'))]);
   await ran(daemon, 'owner', ['task', 'approve', task]);
+  return { topic, task };
+}
+
+/** Such a task with the pull request linked and the judge's pass on its head. Answers the topic (`T1`). */
+export async function readyToMerge(daemon: RealDaemon): Promise<string> {
+  const lead = LEAD.id;
+  await connectedProject(daemon);
+  const { topic, task } = await approvedTask(daemon, PLAN);
   await ran(daemon, lead, ['task', 'link', task, '--pr', PULL]);
   const shown = (await ran(daemon, 'owner', ['task', 'show', task, '--json'])).json as {
-    task: { work: { topic: { id: string }; spec: { version: number; markdown: string } } };
+    task: { work: { topic: { id: string } } };
   };
-  const { spec, topic: on } = shown.task.work;
-  expect(on.id).toBe(topic.replace('T', 'A'));
-  // The approved spec as the judge named it (`boardAdapter`): its version and its text.
-  recordThePass(
-    daemon,
-    task,
-    lead,
-    `${String(spec.version)}:${createHash('sha256').update(spec.markdown).digest('hex')}`,
-  );
+  expect(shown.task.work.topic.id).toBe(topic.replace('T', 'A'));
+  await recordThePass(daemon, task, HEAD);
   return topic;
 }

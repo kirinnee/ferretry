@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { REPO } from './support/merge-names.ts';
 import { checkoutOf, connectedProject, LEAD } from './support/merge-world.ts';
@@ -30,8 +30,6 @@ describe('the settings that close a push to a linked repository', () => {
       join(dirname(daemon.home), 'user-home/.gitconfig'),
       `[url "https://someone:${token}@github.com/"]\n\tinsteadOf = https://github.com/\n`,
     );
-    // As the kernel makes it: a folder others can change holds nothing for a ferret, and this rig's umask makes one.
-    chmodSync(join(daemon.home, 'state'), 0o700);
     await connectedProject(daemon);
     const read = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
     for (const until = Date.now() + 20_000; !read().includes(REPO) && Date.now() < until; ) await Bun.sleep(100);
