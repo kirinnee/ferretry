@@ -2535,7 +2535,7 @@ request carries `signIn`; its words and the reading of addresses are a file of t
   never what was typed. Past `save.until` it says "Too late: nothing was saved." and offers neither. Save and Not now are
   `POST …/input-requests/:requestId/save` (`SignInSaveBodySchema` → `SignInSaveResultSchema`); the request shows the sentence it returns.
 - On a phone the box and its button are brought into view when a box takes the focus and when the keyboard changes the visible
-  area; a box that wakes up takes the focus only when the owner was already in THIS sign-in card (a box or a button of it had the focus) and types nowhere else; another sign-in in the same place starts with no focus taken. A password typed but not sent is emptied when the sign-in moves on to a step at another address.
+  area; a box that wakes up takes the focus only when the owner was already in THIS sign-in (a box or a button of it had the focus) and types nowhere else; another sign-in in the same place starts with no focus taken. A password typed but not sent is emptied when the sign-in moves on to a step at another address.
 
 The saved-account request ("all fields", "Use automatically") is not this one.
 
