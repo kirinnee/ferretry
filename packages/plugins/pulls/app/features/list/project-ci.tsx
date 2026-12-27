@@ -280,7 +280,7 @@ function MainRow({
 }) {
   const { facts, repo, row } = card;
   const unread = facts.unread;
-  const code = facts.ci.code === 'not-read' ? 'none' : facts.ci.code;
+  const code = unread !== undefined || facts.ci.code === 'not-read' ? 'none' : facts.ci.code;
   const ago =
     facts.ci.commitsAgo === undefined
       ? ''

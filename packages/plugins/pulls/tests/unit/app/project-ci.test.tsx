@@ -162,6 +162,8 @@ describe('the CI tab', () => {
     expect(text).toContain('Not read since');
     expect(text).toContain('Fix cart');
     expect(text).not.toContain('CI passes');
+    // The sign beside "Not read since" is neutral: never the green of the word it had.
+    expect(mounted.container.querySelector('[data-ci-main] [data-run-ci]')?.getAttribute('data-run-ci')).toBe('none');
     await mounted.unmount();
   });
 
@@ -252,6 +254,33 @@ describe('the CI tab model', () => {
       }),
     ).projects[0];
     expect(ciTab(must(nightly, 'the project')).rows[0]?.minutes).toBe(4);
+  });
+
+  it('a full run list leaves the commit at its edge out unless it is red or going (it may have lost workflows)', () => {
+    const edge = overview(
+      withCi({
+        runs: [
+          run(1, { headSha: 'b'.repeat(40), ci: 'passing', startedAt: '2026-02-03T11:00:00Z' }),
+          run(2, { headSha: 'c'.repeat(40), ci: 'passing', startedAt: '2026-02-03T11:30:00Z' }),
+        ],
+        runsAt: AT,
+        runsFull: true,
+        main: mainOf('passing'),
+      }),
+    ).projects[0];
+    expect(ciTab(must(edge, 'the project')).rows.map(each => each.sha?.slice(0, 1))).toEqual(['c']);
+    const red = overview(
+      withCi({
+        runs: [
+          run(1, { headSha: 'b'.repeat(40), ci: 'failing', startedAt: '2026-02-03T11:00:00Z' }),
+          run(2, { headSha: 'c'.repeat(40) }),
+        ],
+        runsAt: AT,
+        runsFull: true,
+        main: mainOf('passing'),
+      }),
+    ).projects[0];
+    expect(ciTab(must(red, 'the project')).rows.length).toBe(2);
   });
 
   it('the chips narrow to running and failed, with counts', () => {

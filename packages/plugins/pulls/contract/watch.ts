@@ -181,6 +181,8 @@ export const WatchedMainSchema = z.strictObject({
   ci: z.enum(CI_STATES).optional(),
   /** The last GOOD look at this part. */
   lookedAt: z.iso.datetime(),
+  /** When the newest commit's two check pages were last read (they are read at most once a minute while it runs). */
+  checksAt: z.iso.datetime().optional(),
   /** Why the latest look did not answer; the commits above are then the last good ones. A code of ours. */
   problem: z.string().max(60).optional(),
 });
@@ -212,6 +214,8 @@ export const WatchedRepoSchema = z.strictObject({
   /** When `runs` was last read well, and why the latest read did not answer (a code of ours; `runs` then stays as it was). */
   runsAt: z.iso.datetime().optional(),
   runsProblem: z.string().max(60).optional(),
+  /** GitHub sent a FULL page of runs (30): the oldest commit in `runs` may have lost workflows over the edge. */
+  runsFull: z.boolean().optional(),
   /** More open PRs than the `pulls` held (a look reads the newest 30): the Link header said there is a next page. */
   morePulls: z.boolean().optional(),
   main: WatchedMainSchema.optional(),
