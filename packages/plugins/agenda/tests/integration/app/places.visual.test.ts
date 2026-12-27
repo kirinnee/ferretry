@@ -553,7 +553,13 @@ for (const [width, panel, gap, padding, stacked] of [
     () =>
       scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
         await run.goto(`/?${topicQuery}${panel}`);
-        await page.waitForSelector('.fy-topic__decision .fy-topic__answers .kt-btn');
+        await page
+          .waitForSelector('.fy-topic__decision .fy-topic__answers .kt-btn', { timeout: 15_000 })
+          .catch(async () => {
+            throw new Error(
+              `the topic drew no answers: ${(await page.textContent('body'))?.slice(0, 500)} ${run.errors.join(' | ')}`,
+            );
+          });
         await page.waitForSelector('[data-what-changed] button');
         await settled(page);
         const look = await topicLook(page);
