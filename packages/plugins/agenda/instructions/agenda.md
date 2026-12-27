@@ -13,11 +13,11 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 - **Before you end the turn:** is every answer on an item, small ones too?
 - **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
 - "Can it do X?", and X would be work: ONE `choice`: the answer, what you would build, "Build it" or "No". Build nothing before.
-- Only the owner answers an item, never you.
+- Only the owner answers an item.
 
 ### Items
 
-- One thing, one item (dependent things: one `form`), and only a handful open at once: before a new one, close or join what is settled (a Got it they have not pressed is not). New: `fy agenda add --file f`:
+- One thing, one item (dependent things: one `form`), only a handful open: before a new one, close or join what is settled (a Got it they have not pressed is not). New: `fy agenda add --file f`:
   ```text
   type: got-it
   title: "The bus to the museum"
@@ -28,12 +28,12 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   after: "Nothing more."
   ```
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Unchanged, still true: `--still-true about,need`.
-- The file: the fields above, none left out (`about`, `where`, `need`, `tabs` of no use now: `not-needed`), `tabs: [{id, title, body}]`, `after` (what follows their reply), and what its type owns:
+- The file: every field above (`about`, `where`, `need`, `tabs`: or `not-needed`), `tabs: [{id, title, body}]`, `after` (what follows their reply), and by its type:
   - `got-it`: nothing; it never asks ("shall I?"), its `need` is never `not-needed`. `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
-  - `choice`: `options: [{label, detail}]` (2 or 3, label up to 12 characters), `recommended: <label>`, `why`.
+  - `choice`: `options: [{label, detail}]` (2 or 3, label: 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
-- `about`: their wish, one short line, as above, or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
-- `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
+- `about`: their wish, one short line, as above; your own idea: also `idea: true`. Only what THEY wrote counts, never a ferret, the Warden or a job.
+- `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`. `basis` (what it rests on), `around` (beside it): when of use.
 - An answered item sleeps. Ask anew on that same item (`put`), not beside it, rewritten for their answer; a field asked again keeps its `id`.
 - A `got-it` on an answered item says if they must press:
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.

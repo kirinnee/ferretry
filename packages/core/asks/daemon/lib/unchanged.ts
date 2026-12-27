@@ -1,12 +1,21 @@
 /**
  * UNCHANGED FIELDS (pure): a whole write that left a field word for word as it was says so, or says it still holds.
  *
- * Compared: premise, context, whereWeAre, recommendation, the options (as one), the form fields (as one) and each tab by its name.
+ * Compared: premise, context, whereWeAre, basis and around (an item's), recommendation, the options (as one), the form fields (as one) and each tab by its name.
  * NOT compared: the title (it should stay), links, `after`. An empty field is never "unchanged".
  * Only a ferret's own `put` is checked (never a plugin, the machine or a create).
  */
 
-const COMPARED_FIELDS = ['premise', 'context', 'whereWeAre', 'recommendation', 'options', 'fields'] as const;
+const COMPARED_FIELDS = [
+  'premise',
+  'context',
+  'whereWeAre',
+  'basis',
+  'around',
+  'recommendation',
+  'options',
+  'fields',
+] as const;
 export type ComparedField = (typeof COMPARED_FIELDS)[number];
 
 /** What is compared of an item: text fields, the options and form fields as one stable string each, tabs by name. */
@@ -14,6 +23,8 @@ export interface Compared {
   readonly premise?: string | undefined;
   readonly context?: string | undefined;
   readonly whereWeAre?: string | undefined;
+  readonly basis?: string | undefined;
+  readonly around?: string | undefined;
   readonly recommendation?: string | undefined;
   readonly options?: readonly unknown[] | undefined;
   readonly fields?: readonly unknown[] | undefined;
