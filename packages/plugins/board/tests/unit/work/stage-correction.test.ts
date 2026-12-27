@@ -222,7 +222,8 @@ const STARTS: readonly (readonly [string, Partial<WorkBlock>, Partial<Task>?])[]
   ...(['triage', 'spec'] as const).flatMap(resumeTo =>
     (['parked', 'stalled'] as const).map(stage => [`${stage} from ${resumeTo}`, { stage, resumeTo }] as const),
   ),
-  ['failed at work', { stage: 'failed' }],
+  ['failed', { stage: 'failed' }],
+  ['failed at work', { stage: 'failed', resumeTo: 'work' }],
 ];
 
 describe('no yes that counts: refused from every stage, and the nearest true one is named', () => {
