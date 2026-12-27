@@ -158,8 +158,11 @@ describe('the order, the cut and one ferret', () => {
   });
   test('more than 200 open topics: 200 are shown, "more" says so, and what waits is never the part that is cut', async () => {
     const before = (await cards()).cards.length;
-    // TEN of them full size (a status tab of 390,000 characters), the rest small.
-    const big = [{ id: 's', title: 'Status', type: 'status', body: `Big one. ${'x'.repeat(390_000)}` }];
+    // TEN of them full size (tabs of 390,000 characters together), the rest small.
+    const big = [
+      { id: 's', title: 'Status', type: 'status', body: `Big one. ${'x'.repeat(190_000)}` },
+      { id: 'n', title: 'Notes', type: 'summary', body: 'y'.repeat(200_000) },
+    ];
     for (let made = before; made < TOPIC_CARDS_LIMIT + 5; made += 1)
       await topic(`Filler ${String(made)}`, made - before < 10 ? big : []);
     tick += 1;
