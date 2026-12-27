@@ -16,11 +16,20 @@ export interface ProjectPullsProps {
   readonly project: string;
   readonly onNavigate: (to: string) => void;
   readonly nowMs?: number;
+  /** `passive`: the list is drawn but not on show (a hidden panel): the watch is not told a screen is open. */
+  readonly reading?: 'active' | 'passive';
 }
 
-export function ProjectPulls({ client, daemon, project, onNavigate, nowMs }: ProjectPullsProps) {
+export function ProjectPulls({
+  client,
+  daemon,
+  project,
+  onNavigate,
+  nowMs,
+  reading: mode = 'active',
+}: ProjectPullsProps) {
   // The page's PRs tab: the one kept overview of this daemon (its last good rows survive a tab change), an active screen.
-  const { reading, refresh } = useStoredOverview(client, 'active');
+  const { reading, refresh } = useStoredOverview(client, mode);
   const now = useNow(nowMs);
   // The filter is the address's `?filter=` (the red count's link arrives with `failing`), read afresh on every draw.
   useOptionalRouter();

@@ -38,8 +38,8 @@ export const whereText = (range: DiffRange): string =>
     range.side === 'left' ? ' (old side)' : ''
   }`;
 
-/** A quote as Markdown: every line behind `> `, a diff selection headed by where it is. */
-export function quoteOf(selected: string, range?: DiffRange): string {
+/** A quote as Markdown: every line behind `> `, headed by where it is from (`from`: the PR; and the diff lines, when a diff selection). */
+export function quoteOf(selected: string, range?: DiffRange, from?: string): string {
   let text = cleanText(selected.slice(0, MAX_READ_CHARS)).trim();
   if (text === '') return '';
   const cut = text.length > MAX_QUOTE_CHARS;
@@ -47,8 +47,15 @@ export function quoteOf(selected: string, range?: DiffRange): string {
   // A pair cut in the middle would leave half a character.
   if (/[\ud800-\udbff]$/u.test(text)) text = text.slice(0, -1);
   const lines = text.split('\n').map(line => (line === '' ? '>' : `> ${line}`));
-  const head = range === undefined ? [] : [`> \`${whereText(range)}\``, '>'];
-  return [...head, ...lines, ...(cut ? ['>', '> …(quote shortened)'] : [])].join('\n');
+  const where = [from === undefined ? '' : pathText(from), range === undefined ? '' : whereText(range)].filter(
+    part => part !== '',
+  );
+  const place = `> \`${where.join(' · ')}\``;
+  // A PR's own words (`from`) put where they are from UNDER the quoted lines, so it stays beside the person's words in a small box;
+  // a quote that names only diff lines keeps the line above it, as before.
+  const head = where.length === 0 || from !== undefined ? [] : [place, '>'];
+  const foot = where.length === 0 || from === undefined ? [] : ['>', place];
+  return [...head, ...lines, ...(cut ? ['>', '> …(quote shortened)'] : []), ...foot].join('\n');
 }
 
 /** A quote added to a draft: after what is there, with a blank line between, and the cursor's line left empty. */
