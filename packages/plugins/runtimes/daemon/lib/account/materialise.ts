@@ -49,7 +49,7 @@ import {
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
 import { lastCatalog } from '../models/last-row.ts';
 import { ownModelsOf, type RuntimeModels, runtimeModels } from '../models/runtime.ts';
-import { catalogHalf, fableFollowsOpus } from '../models/schema.ts';
+import { catalogHalf, fableFollowsOpus, fableOfAHandMadeLogin, FABLE_VARIABLE } from '../models/schema.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
@@ -486,6 +486,9 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       ...profileEnv,
       ...adapted.launchEnv,
     };
+    // A login with no list that does it for it (made by hand): another address and an opus value give `fable` that value too.
+    const handMade = fableOfAHandMadeLogin(env, known?.catalog?.id);
+    if (handMade !== undefined) env[FABLE_VARIABLE] = handMade;
     for (const [variable, reason] of Object.entries(REFUSED_LAUNCH_VARIABLES)) {
       if (variable in env) problems.push({ runtime: name, message: `it may not set ${variable}: ${reason}` });
     }

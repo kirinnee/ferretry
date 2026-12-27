@@ -1153,6 +1153,43 @@ describe('materialiseFleet', () => {
         should(text ?? '').not.containEql('lit');
       });
 
+      it('should give a hand-made login with another address and an opus value a fable slot of the same model', () => {
+        const exported = (env: Record<string, string>, claudeEnv: Record<string, string>) =>
+          wrapperExports(
+            wrapperOf(plan(login(agent, { ANTHROPIC_AUTH_TOKEN: SECRET_VALUE, ...env }, claudeEnv)), 'claude-loge'),
+          );
+        const maker = { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' };
+        // another address + opus value: fable follows it
+        should(exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' })).containEql({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'glm-5.4',
+        });
+        // another address, no opus value: as today
+        should(exported(maker, {})).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        // the person’s own fable stays
+        should(
+          exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4', ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine' }),
+        ).containEql({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine',
+        });
+        // Claude’s own address, and no address: as today
+        should(
+          exported(
+            { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' },
+            { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6' },
+          ),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        should(exported({}, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'kimi-k3' })).not.have.property(
+          'ANTHROPIC_DEFAULT_FABLE_MODEL',
+        );
+        // a cloud (Foundry: no address, the person’s own deployments): as today
+        should(
+          exported({ CLAUDE_CODE_USE_FOUNDRY: '1' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'my-deployment' }),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        should(
+          exported({ ...maker, CLAUDE_CODE_USE_FOUNDRY: '1' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'my-deployment' }),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+      });
+
       it('should leave the catalog’s tier slots (model pins) in the process environment only', () => {
         // Act
         const result = plan(

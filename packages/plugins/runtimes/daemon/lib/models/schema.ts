@@ -125,6 +125,33 @@ export function fableFollowsOpus(
   return value === undefined ? rest : { ...rest, [FABLE_VARIABLE]: value };
 }
 
+const ADDRESS_VARIABLE = 'ANTHROPIC_BASE_URL';
+const CLOUD_SWITCH = /^CLAUDE_CODE_USE_/u;
+const SWITCHED_OFF: ReadonlySet<string> = new Set(['', '0', 'false', 'no', 'off']);
+
+/**
+ * The `fable` slot of a login that sends Claude Code to another company's address and pins the opus slot, but has no catalog that
+ * does it for it (made by hand, or a gateway preset with no list): it takes the opus model, so `fable` does not leave under
+ * Claude's own name there either. `undefined` when nothing is to be written: no other address (Claude's own, none, one kept in the
+ * secret store), a cloud (its names are the person's own deployments), Claude's own catalogs, no opus value, or a `fable` that is
+ * already set.
+ */
+export function fableOfAHandMadeLogin(
+  env: Readonly<Record<string, string>>,
+  catalogId: string | undefined,
+): string | undefined {
+  if (FABLE_VARIABLE in env || (catalogId !== undefined && CLAUDE_OWN_CATALOGS.has(catalogId))) return undefined;
+  if (Object.entries(env).some(([name, value]) => CLOUD_SWITCH.test(name) && !SWITCHED_OFF.has(value.toLowerCase())))
+    return undefined;
+  const opus = env[CLAUDE_TIER_VARIABLES.opus];
+  // A model name kept in the secret store is not copied: its slot stays as the person wrote it.
+  if (opus === undefined || opus === '' || /\$\{secret:/u.test(opus)) return undefined;
+  const address = env[ADDRESS_VARIABLE];
+  if (address === undefined || !URL.canParse(address)) return undefined;
+  const host = new URL(address).hostname.toLowerCase();
+  return host === 'anthropic.com' || host.endsWith('.anthropic.com') ? undefined : opus;
+}
+
 /** The value a CLI is handed this model as: its id with its context suffix, when it has one. */
 export const catalogModelValue = (model: Pick<CatalogModel, 'id' | 'suffix'>): string =>
   `${model.id}${model.suffix ?? ''}`;
