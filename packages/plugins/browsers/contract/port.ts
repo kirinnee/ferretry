@@ -158,6 +158,11 @@ export interface BrowserLoginFacts {
   readonly chooser: boolean;
   /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
   readonly step?: BrowserStepReading;
+  /**
+   * The same reading without the page's words (W1-16 `verify`): present only when the words said "verify" (a passkey link beside
+   * the boxes). A sign-in run counts a confident step here whatever the words beside it say; a saved-account recovery keeps `step`.
+   */
+  readonly boxesStep?: BrowserStepReading;
   /** W4-1b: the page is a change-password form, read by the stated purpose of its boxes. Absent on any other page. */
   readonly change?: BrowserChangeReading;
   /** Exact visible account names (positions in the reader's names); no raw page text. */
@@ -388,6 +393,17 @@ export interface BrowsersMachineSignIn {
     readonly host: string;
     /** What the owner cleared, by id only: the sign-in to run and the sign-ins (it and its providers) the run may raise. Anything else stops. */
     readonly cleared: BrowserClearedSignIn;
+  }): Promise<BrowserMachineSignInAnswer>;
+  /**
+   * `sign_in` with NO saved account: the machine's own window opens `url` (https only, its path kept) in `profile`, reads it, and takes
+   * one sign-in to its end as the Vault's one request (docs/input-requests.md, "A sign-in is one request"). `waiting` carries that
+   * request; `stopped` says in a fixed sentence why none was opened (for a page with no sign-in step: ask for the login page's
+   * address). The window closes when the run ends and the profile stays signed in. Optional: absent, the call stays `stopped`.
+   */
+  fresh?(ask: {
+    readonly ferret: FerretId;
+    readonly profile: string;
+    readonly url: string;
   }): Promise<BrowserMachineSignInAnswer>;
   /**
    * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`; the site's `/.well-known/change-password`, which a browser follows to the real page) in `profile`, reads it as a change-password form and

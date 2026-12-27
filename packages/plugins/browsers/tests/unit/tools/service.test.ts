@@ -242,6 +242,8 @@ async function harness(
     readonly journal?: readonly RecordedSurfaceEvent[];
     /** The clock the tools sleep on (a wait's slices). */
     readonly clock?: DrivenClock;
+    /** What a sign-in run watching the tabs is told (`tabActs`). */
+    readonly tabActs?: BrowserToolPorts['tabActs'];
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'ferretry-browser-tools-'));
@@ -280,6 +282,7 @@ async function harness(
         : agentControlPolicy(options.control),
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
+    ...(options.tabActs === undefined ? {} : { tabActs: options.tabActs }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
@@ -1607,4 +1610,71 @@ describe('the browser tools — a page read is masked by the sliced door (CORE-4
       should(asked.sliced).eql([words]);
       should(asked.sync.some(text => text.includes(SECRET))).be.false();
     });
+});
+
+describe('the browser tools — what a ferret did to a tab, told to a sign-in run watching it', () => {
+  /** A watcher that writes down when each act began and ended, and what the browser had been asked by then. */
+  function watcher(browser: FakeBrowser) {
+    const log: { event: string; page?: string | undefined; act?: unknown; browserSaw?: number }[] = [];
+    return {
+      log,
+      ports: {
+        record: () => undefined,
+        begin: (_ferret: string, page: string | undefined, act: unknown) => {
+          log.push({ event: 'begin', page, act, browserSaw: browser.acts.length });
+          return {
+            end: () => void log.push({ event: 'end', browserSaw: browser.acts.length }),
+            cancel: () => void log.push({ event: 'cancel' }),
+          };
+        },
+      } as unknown as BrowserToolPorts['tabActs'],
+    };
+  }
+
+  it('should tell the run an act began before the browser was asked, naming the box it pressed, and that it ended after', async () => {
+    const browser = new FakeBrowser();
+    const seen = watcher(browser);
+    const { tools } = await harness({ browser, tabActs: seen.ports });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://login.example.com/step' });
+    seen.log.length = 0;
+    await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#later' });
+    should(seen.log.map(entry => entry.event)).eql(['begin', 'end']);
+    should(seen.log[0]).match({ page: 'p1', act: { by: 'ferret', what: 'click', selector: '#later' }, browserSaw: 0 });
+    should(seen.log[1]?.browserSaw).equal(1);
+  });
+
+  it('should keep counting an act that failed, since it may have moved the page', async () => {
+    const browser = new FakeBrowser();
+    const seen = watcher(browser);
+    const { tools } = await harness({ browser, tabActs: seen.ports });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://login.example.com/step' });
+    seen.log.length = 0;
+    browser.failOn.set('click', () => new Error('the page went away'));
+    await failure(tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#later' }));
+    should(seen.log.map(entry => entry.event)).eql(['begin', 'end']);
+  });
+
+  it('should take back an act the hold refused, which touched nothing', async () => {
+    const browser = new FakeBrowser();
+    const seen = watcher(browser);
+    const { kernel, tools } = await harness({ browser, tabActs: seen.ports });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://login.example.com/step' });
+    seen.log.length = 0;
+    kernel.hold(pageTarget((browser.pages[0] as FakePage).id), 'held', ['press']);
+    await failure(tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#later' }));
+    should(seen.log.map(entry => entry.event)).eql(['begin', 'cancel', 'end']);
+    should(browser.acts).not.containEql('click');
+  });
+
+  it('should tell the run a page the ferret opened by its address, on no tab of its own', async () => {
+    const browser = new FakeBrowser();
+    const seen = watcher(browser);
+    const { tools } = await harness({ browser, tabActs: seen.ports });
+    await tools.call(agent, { tool: 'browser.open', name: 'other', url: 'https://elsewhere.example.net/news' });
+    should(seen.log[0]).match({
+      event: 'begin',
+      page: undefined,
+      act: { by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' },
+    });
+  });
 });

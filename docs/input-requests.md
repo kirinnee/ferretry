@@ -2091,7 +2091,7 @@ as a call error, never ignored), and the answer is one of three, holding names a
 - **Which account.** The owner's remembered pick (project, folder, site line: `chosenSignIn`) always wins; a ferret's words never
   override it. The switch comes first: Never is not "on", so words cannot reach it, and a remembered pick that names a Never account
   STOPS the call at `switch`. Words choose only among the accounts that are on, by their **label and handle, never their username**
-  (so words cannot probe usernames); filler ("my", "account") is ignored; two matches or none stops at `account` with a sentence.
+  (so words cannot probe usernames); filler ("my", "account") is ignored; two matches stops at `account` with a sentence. **No saved account at all** is no longer a stop: with the site's address the machine opens its own window and runs the sign-in as one request ([A sign-in is one request](#a-sign-in-is-one-request)); a bare tool name (`sudo`) with none still stops at `account`.
 - **Which profile.** The ferret's project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the machine's default profile
   `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
   site as ANOTHER account stops at `chain`.
@@ -2110,8 +2110,7 @@ as a call error, never ignored), and the answer is one of three, holding names a
   (`terminal_request_input`). **A tool with `terminal`** is a [device code](#device-codes-for-any-terminal-program) (aws, gcloud, az, gh),
   taken by its own request, not by this `run`.
 - **Audit and redaction.** Each call is one `agent.tool` line (the tool and ids, never a value); every sentence goes through the vault redactor.
-- **GAP: the always-on agent instruction names `sign_in` but a terminal sign-in is not built.** The fixed prompt says "To sign in to a site, call sign_in;
-  never type a password"; it says nothing of tools, because `sign_in { tool }` is always `stopped`.
+- **GAP: the always-on agent instruction names `sign_in` but a terminal sign-in is not built.** The fixed prompt says "To sign in to a site, call sign_in first, also when no account is saved (give the address of its login page); never type a password"; it says nothing of tools, because `sign_in { tool }` is always `stopped`.
 - **GAP: the saved-login fill still goes through the existing rules engine.** The machine's window raises the Vault's ordinary input request, so a
   just-in-time yes does not itself type the password: with no standing rule the owner's input request is the `waiting` answer. The two meet when
   the standing rules are removed (W1-12).
@@ -2337,6 +2336,113 @@ makes the input stricter.
 - **A ferret that can already run sudo without a password is root.** Nothing here holds against it.
 - **The proof is as old as the last look.** The write still only ENQUEUES ([honest limits](#honest-limits)); a process
   that joins the group, or execs, between the final look and the program's read is not seen.
+
+## A sign-in is one request
+
+A site's sign-in used to be as many requests as the site had pages: one card for the username, another for the password, another for
+the code, and a ferret that had to guess each time what to wait for. Now a sign-in the machine can read is **one request**: the ferret
+waits on one id, the owner answers one card that changes what it asks, and the machine takes the sign-in to its end. This chapter has
+a part for each hand that built it: Browsers and Accounts (here) and the Vault (the holder, the card and the Save question).
+
+<!-- Browsers and Accounts: what reads the page, drives it and keeps the way. The Vault's paragraphs follow under their own headings. -->
+
+### Browsers: what reads and drives it
+
+Browsers **reads the tab, drives it and decides whether it worked**; it holds no value and never asks for one. The drive
+(`daemon/tools/sign-in-drive.ts`) is one loop over the Vault's `SignInRun`, built on the same page reader as a sign-back-in
+(`RecoveryPage`: its guard, its page lifetime and its document check, so a read of a page that changed under it fails instead of
+being believed):
+
+| The page is at                                                                     | The drive                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a username, password, login (both) or code step the reader is sure of              | `run.step(...)` with the boxes the reader proved; the Vault types and submits. Then it waits up to 20 seconds for the page to change. The same step again: `step` again.       |
+| "is it you", a consent screen, a box it cannot tell, an app access, a phone number | the owner's: `run.person(...)` and the tab is handed over as `browser_ask_owner` does; when it comes back the page is read again. Nothing is pressed or typed.                 |
+| a provider's "approve on your phone" view                                          | `run.person({ kind: 'phone', number })` with the number the push reader found (1 to 3 digits). The sign-in's own card shows it; **no separate phone card is raised** in a run. |
+| an account chooser, an error, "Continue with ...", "Stay signed in?"               | the ferret's: after the page settles, `run.yours(...)` gives the tab back, only once no typed secret stands in it. The next readable step takes it again.                      |
+| an address a value may not go to, a page it can't read                             | nothing is typed; the run ends (`stopped` before a value, `unclear` after).                                                                                                    |
+
+What the ferret is told when it has the tab back: "This page needs a press. If it asks to stay signed in or to trust this browser,
+choose No or Not now unless the owner said otherwise. Then wait again with `input_wait`." If the Vault says `closed` twice (a typed
+secret may still stand there) the run ends `unclear`.
+
+**What counts as a step** is the reader's boxes, judged by the drive: a passkey link beside the boxes ("Sign in with a passkey") does not turn a
+confident step into a verification (`boxesStep`; the saved-account recovery keeps its own reading); an email box counts as a sign-in only with
+evidence of one (a sign-in button, a password form, a chooser or a sign-in address), else the page is just the site (a newsletter box); a
+lone code box only on a sign-in address or when it follows a step the drive typed, through presses and a person's step but not through a page
+of the site. A **frame from another site** (a captcha, a tag manager) does not stop a run: the reader looks at the boxes of the main frame and
+the Vault compares the frame of the very box before it types. The same step in the **same document** counts as asked again only after 6
+quiet seconds (the page may still be working); a new document counts at once, once it stood still.
+
+**A person's step may take minutes**, and the page may move meanwhile: while `run.step` waits the drive reads the page every 2 seconds, and a
+page that settled on something else (two looks) takes the place of the waiting call (`moved`: read again, no refusal). After `moved` the page gets 500 ms and the call is not counted among the 24 steps (40 in a row end the run); a ferret's act that is no press, made while the step waits, ends the run too. `by_hand` (the Vault will not type there: a captcha, a box it cannot tell) goes the way of a person's step. The whole drive is 31 minutes (the Vault allows 15 to the first value and 15 after it). A run that ended before any value was typed, Stop included, offers no second run on the same document: the next `browser_request_input` there is today's request. The door tells the Vault the step it read (`first`).
+
+**The ferret is never held up.** The tab it is given back ends the run at once at its first act that is no press (`unclear`, or `stopped` before a
+value), and after 3 minutes; the sentence ends "If you are signed in already, go on with your work; this ends by itself." A phone page is asked of
+the push reader before it is given to the ferret or to the owner, and counts with or without the number it shows. The machine's own window has
+no ferret: a page that needs a press after a value is the owner's there, as a person's step.
+
+**The drive reads through its own act runner** (`sign-in-reader.ts`), not `kernel.act`: the kernel stamps what runs outside a call as the
+ferret's, and the Vault's lock refuses the ferret on the tab from the first typed value. The drive's runner allows a `read` and refuses every other
+op, so "it presses and types nothing" is true by construction. A person's live view of the page asks no act runner for its frames, for the
+same reason.
+
+### The five facts of "it worked"
+
+The drive ends a run `worked` **only with all five**, and one missing is `unclear` (no Save question, no way kept):
+
+1. The Vault typed and submitted the last step.
+2. A new document or a new address after it (a single-page site that only changes its address counts; a page that changes in place does not).
+3. Two looks, 2 seconds apart, with no sign-in step, no account chooser, no verification, no password form and not a sign-in address (`loginAddress`).
+4. The tab is on the address the run began for, the one the tab came from (a provider's sign-in), or another page of **the same site** (`daemon/tools/same-site.ts`: `https` only, http only on this machine; one registrable name by the repo's one list of public endings, `tldts` with private domains, the same list Browsers' challenge reader uses, so `co.uk` takes three parts and `a.pages.dev` and `b.pages.dev` are two sites; a numeric address, `localhost` or a name without a dot only the very same address; another port is another site). When it is not the address it began for, the end says where it landed (`landed`).
+5. Nobody but the Vault acted on the tab since the **last typed value**. A press or a person's step **before** it is fine. The owner taking the tab over and finishing by hand is not (no Save question). A ferret's act is **in flight** from its start (the landing waits and no step is made while one runs) and joins the list when it **ends**, also when it failed (a failed act may have moved the page); one the hold refused touched nothing and is never listed, so the list only grows and the drive's place in it holds. A page the ferret opened on another site is its own work, not this tab's.
+
+One exception is allowed after the last value: a ferret that **only pressed buttons** (`click`, nothing else: no key, fill, navigation,
+script, upload or second tab of its own) on this run's own addresses, as told ("Stay signed in?" → Not now; "Text me a code" before the code). The two looks then count
+from its last press, and the end carries what it pressed (`pressed`): the button's own words as the page says them (found from the selector it
+pressed in what the drive read before; a claim, so cut to 40 characters and shown as plain text), or "a button" when it has none. A press between the
+password and a code stays named when the code works; a password box asked for again after such a press, or any other act, is `unclear`, never `worked`.
+A person's step the machine ASKED for (`run.person`, the tab handed over and given back) is fine too: the looks start from the hand-back, and a
+password box after it is the site asking again, so not certain.
+
+**The limit.** "It worked" is what the **browser saw**, never what the ferret said. A false page that takes any password and then
+shows a quiet page on the same address looks the same, so a Save question can be shown for it. The save is bound to its exact address,
+so it opens nothing on the real site; a false page is the owner's to notice (the Save question names the address and the username).
+
+### The two doors
+
+Both ends in the same drive; **the ferret never decides that a page is a sign-in**: the daemon's reader does.
+
+1. **`browser_request_input` on a ferret's own page** (`daemon/tools/sign-in-doors.ts`, `SignInDoors.offer`). After the page is resolved
+   and before a card is raised, the reader reads the step. A run opens only if **all** hold: the reader is sure of the step; the page is
+   in the shared profile (not incognito, not a secure ferret); the ferret's boxes are exactly the boxes the reader proved (a box named
+   by `ref` cannot be proved, so it is today's call); the profile's login turn is free; and the Vault opens the run (it refuses a site
+   where a page script ever ran, and one a saved account signs in to). The answer to the ferret carries the run's request id and one
+   sentence: the machine takes this sign-in to its end, wait with `input_wait`, the tab is closed to you until it ends. Otherwise the call
+   is exactly today's request.
+2. **`sign_in { site }` with no saved account.** The call used to stop at `account`. Now the machine opens its own window at the address
+   the ferret gave (`fresh-url.ts`: a URL keeps its path, `https` only; a bare host opens its front page) and runs the drive there. The
+   answer is `waiting` on the one request. A page with no sign-in step is `stopped`, with one sentence that asks for the address of the
+   login page itself. The window closes at the end and the profile stays signed in. A page that needs a press has no ferret to give it to
+   in this window: before a value it ends `stopped`; after one ("Stay signed in?") it is the owner's, as a person's step, so the Save is kept.
+
+While a run holds a tab, a ferret's call on it is refused at once with "The owner is signing in on this tab (…); it is closed to you until
+the sign-in ends", from the first typed value until the end. The profile's sign-in turn (`beginSignIn`) is taken as for a recovery; if it
+is lost the run ends `stopped`. There is never more than one drive per tab.
+
+### Accounts keeps the way
+
+`state/accounts/sign-in-ways.json` (mode `0600`, `format: 1`, read through the kernel's state store like Accounts' other files) holds **one
+way per exact start origin**: the steps as origins and kinds (and where a code came from), with `learnedAt` and `workedAt`. At most 200;
+the one that worked longest ago goes out. It holds no path, query, username or page text, and no ferret tool or route reads or writes it
+in part 1 (the Vault's `way`, `keepWay` and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a
+refused sign-in, and it is **never written over**: `keepWay` and `forgetWay` raise and the Vault drops the lesson, as for the other
+Accounts files. `account_hint` does not say that a way exists.
+
+### Terminals keep today's cards
+
+A terminal sign-in is not one request. A terminal has no page for the daemon to read twice and no address to compare, so none of the five
+facts can be seen; its password prompt, its device code and its `sudo` stay today's cards, exactly. The later step that could change this
+is the person's own "It worked" in place of the proof.
 
 ## Honest limits
 

@@ -343,6 +343,19 @@ describe('readStep: a redraw mid-step', () => {
 });
 
 describe('what the page answered (recogniseLogin)', () => {
+  it("should keep the saved-account reading as it was, and give a sign-in run the boxes' own reading when passkey words sit beside them", () => {
+    const read = {
+      url: 'https://example.com/login',
+      host: 'example.com',
+      inputs: [PASSWORD],
+      text: 'Sign in with a passkey',
+    };
+    const facts = recogniseLogin(read);
+    should(facts?.step).eql({ kind: 'unknown', why: 'verify' });
+    should(facts?.boxesStep).eql({ kind: 'password', fields: [{ selector: PASSWORD.selector, role: 'password' }] });
+    should(recogniseLogin({ ...read, text: 'Enter your password' })?.boxesStep).equal(undefined);
+  });
+
   it('should carry the page’s bounded rules summary, and never the attribute text', () => {
     const facts = recogniseLogin({
       url: 'https://example.com/login',

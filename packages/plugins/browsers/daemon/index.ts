@@ -51,9 +51,12 @@ import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
 import { LoginRecovery } from './tools/recovery.ts';
+import { RecoveryPage } from './tools/recovery-page.ts';
 import { changePageOf } from './tools/change-page.ts';
 import { machineChange, type MachineChangePorts, machineVerify } from './tools/machine-change.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
+import { SignInDoors, TabActs } from './tools/sign-in-doors.ts';
+import { signInReader } from './tools/sign-in-reader.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
@@ -572,6 +575,36 @@ export function buildBrowsers(
     control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
     recovery,
   };
+  // ONE SIGN-IN AS ONE REQUEST: the two doors into the Vault's run (a ferret's `browser_request_input` on a page the reader proves is a
+  // sign-in step, and `sign_in` with no saved account), the drive behind both, and what is done to a tab meanwhile.
+  const tabActs = new TabActs();
+  const signInDoors = new SignInDoors({
+    vault: () => vault,
+    guide: () => identityGuide,
+    profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
+    secure: async ferret => {
+      const found = await ctx.uses.ferrets.current()?.get(ferret as FerretId);
+      return found === undefined || found.secureBrowser === true;
+    },
+    acts: tabActs,
+    tabOf: ({ ferret, page, identity }) =>
+      new RecoveryPage(
+        pages,
+        signInReader,
+        { sessionId: ferret, page, identity, from: '', origin: '' },
+        tools.machineControl(ferret, page, pages.pageLifetime(page)),
+      ),
+    phone: async (ferret, page) => {
+      // A provider's "approve on your phone" view is a phone page with or without the number it shows (1 to 3 digits).
+      const read = (await target.adapter.pushNumber(ferret as FerretId, page))?.read;
+      if (read?.provider === undefined) return undefined;
+      const number = read.number?.value;
+      return number !== undefined && /^\d{1,3}$/u.test(number) ? { number } : {};
+    },
+    sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    nowMs: () => kernel.clock.nowMs(),
+    window: machineWindow,
+  });
   // The change-password window (W4-1b) is the machine's own page too: opened `local`, read through the guarded recovery reader and
   // written only through the page input target. A second window (incognito) proves the new password with a fresh sign-in.
   const machineChangeWindow: MachineChangePorts = {
@@ -629,6 +662,8 @@ export function buildBrowsers(
     sealed: gate,
     // A takeover ends a secure paste still waiting for that page (the Vault refuses it now, P2-5).
     takeovers: { landed: async (sessionId, keys) => await vault.pageTakenOver?.(sessionId as FerretId, keys) },
+    tabActs,
+    signInHolds: signInDoors.tabs,
   });
   // A ferret on its whole-browser routes and the viewer socket passes the one rule its page tools pass (a refusal keeps its
   // code), and is shown only its own pages.
@@ -655,6 +690,7 @@ export function buildBrowsers(
     // Approve on your phone: the raise is the Vault's, answered by Accounts (docs/input-requests.md).
     approvals: new VaultPageApprovals(() => vault),
     acts: { acted: (ferret, script) => vault.pageActed?.(ferret, script) },
+    signIn: signInDoors,
   });
 
   // ── handing a link to this computer's own browser (G27) ──────────────────────────────────────────────────────
@@ -751,6 +787,7 @@ export function buildBrowsers(
                 profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
                 signIn: {
                   run: async ask => await machineSignIn(machineWindow, ask),
+                  fresh: async ask => await signInDoors.fresh(ask),
                   change: async ask => await machineChange(machineChangeWindow, ask),
                   verify: async ask => await machineVerify(machineChangeWindow, ask),
                 },
