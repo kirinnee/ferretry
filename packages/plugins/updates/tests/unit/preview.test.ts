@@ -261,6 +261,58 @@ describe('the door of a computer on the preview', () => {
     expect(fourth.world.launched).toBe(1);
   });
 
+  test('a start that ended in a good update does not count: after three good updates in an hour the fourth press goes', async () => {
+    let last = updates();
+    for (let i = 0; i < 4; i += 1) {
+      // Each update ends the daemon: a new one, which knows only the disk and the report the update left.
+      last = updates({ disk: { starts: last.world.starts } });
+      last.world.now = T0 + i * 5 * 60_000;
+      if (i > 0) last.world.report = report('succeeded', new Date(T0 + (i - 1) * 5 * 60_000 + 60_000).toISOString());
+      await last.it.start();
+      expect(last.world.launched).toBe(1);
+    }
+    // Only the press that runs now is on the disk: the three that ended well are not.
+    expect(last.world.starts).toEqual([T0 + 15 * 60_000]);
+  });
+
+  test('a failed or rolled-back start still counts: three of them in an hour, the fourth press is refused with its sentence', async () => {
+    let last = updates();
+    const outcomes = ['failed', 'rolled-back', 'failed'] as const;
+    for (let i = 0; i < 4; i += 1) {
+      last = updates({ disk: { starts: last.world.starts } });
+      last.world.now = T0 + i * 5 * 60_000;
+      if (i > 0)
+        last.world.report = report(
+          outcomes[i - 1] ?? 'failed',
+          new Date(T0 + (i - 1) * 5 * 60_000 + 60_000).toISOString(),
+        );
+      if (i < 3) {
+        await last.it.start();
+        expect(last.world.launched).toBe(1);
+      } else {
+        await expect(last.it.start()).rejects.toMatchObject({
+          code: 'update_too_often',
+          message: 'tried 3 times in the last hour. Try again in 45 minutes, or run fy update on the computer',
+        });
+        expect(last.world.launched).toBe(0);
+      }
+    }
+  });
+
+  test('one good update frees ONE start, never two: the report of an update is used once', async () => {
+    const full = updates({ disk: { starts: [T0, T0 + 60_000, T0 + 120_000] } });
+    full.world.now = T0 + 6 * 60_000;
+    // The update the third start began ended well.
+    full.world.report = report('succeeded', new Date(T0 + 3 * 60_000).toISOString());
+    await full.it.start();
+    expect(full.world.launched).toBe(1);
+    expect(full.world.starts).toEqual([T0, T0 + 60_000, T0 + 6 * 60_000]);
+    const again = updates({ disk: { starts: full.world.starts } });
+    again.world.now = T0 + 7 * 60_000;
+    await expect(again.it.start()).rejects.toMatchObject({ code: 'update_too_often' });
+    expect(again.world.launched).toBe(0);
+  });
+
   test('a count from the future is of now: the hour is full, and it ends', async () => {
     const { it, world } = updates({ disk: { starts: [T0 + 9e9, T0 + 9e9, T0 + 9e9] } });
     await expect(it.start()).rejects.toMatchObject({ message: expect.stringContaining('in 60 minutes') });
