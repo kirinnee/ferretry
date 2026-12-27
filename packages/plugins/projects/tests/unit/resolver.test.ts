@@ -96,7 +96,7 @@ describe('which project a folder is in, the same way on every surface', () => {
 describe('the ownership decision table: one row per line, each in both list orders', () => {
   test('the table covers every line of the rule', () => {
     const lines = new Set(OWNERSHIP_TABLE.map(row => row.line.split(' ')[0]));
-    expect([...lines].toSorted()).toEqual(['1', '1x', '2', '3', '4', '5', '6', '6c', '6t', '7', '8', '9']);
+    expect([...lines].toSorted()).toEqual(['1', '1x', '2', '3', '4', '5', '6', '6c', '6t', '7', '8', '8a', '8b', '9']);
   });
 
   for (const row of OWNERSHIP_TABLE)
@@ -111,8 +111,8 @@ describe('the ownership decision table: one row per line, each in both list orde
         expect(decided.project?.id).toBe(row.owner as never);
         expect(decided.via).toBe(row.via);
         const account =
-          decided.account.kind === 'unlisted'
-            ? { kind: 'unlisted', project: decided.account.project.id }
+          decided.account.kind === 'unlisted' || decided.account.kind === 'several'
+            ? { kind: decided.account.kind, project: decided.account.project.id }
             : decided.account;
         expect(account as unknown).toEqual(row.account);
         if (row.claimants !== undefined)
