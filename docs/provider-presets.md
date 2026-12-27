@@ -172,6 +172,15 @@ opencode: # what OpenCode is given
   a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
   none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
   never disagree. To give a login its own key, add the `opencode:` half to it.
+  **At its maker's own address.** OpenCode's half carries no address, it always talks to the maker's own. A login is offered OpenCode, is
+  mapped to its key, and gets an `opencode:` half from a preset only while EVERY plain address it holds — each `*_BASE_URL` of its
+  environment and its Claude, Codex and Copilot halves, and the base of its Codex provider (inside the Codex half, or at the top of a
+  login made for Codex alone) — is absent or the same whole origin (scheme, host and port; case and a trailing slash do not count) as the
+  maker's own, each asked by itself, one pure function (`standsAtPresetAddress`); an address that cannot be read is another address. The
+  launch, the model list, the environment and the key rule read one answer (`opencodeKeyAnswer`: key / no key / other address), and a
+  launch on another address says "OpenCode uses ‹maker›'s own address, this login uses another one. To use OpenCode anyway, give its part
+  a key of its own." At another address an `opencode:` half counts only when it names a secret the login does NOT send to its other tools
+  (a half a preset wrote carries the same one); the same key stored under two names therefore looks like such a choice.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.
@@ -242,6 +251,7 @@ opencode: # what OpenCode is given
   a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
   none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
   never disagree. To give a login its own key, add the `opencode:` half to it.
+  **At its maker's own address.** The same rule as above applies here.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.

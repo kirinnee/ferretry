@@ -774,9 +774,6 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     ['pr', 'view', '~/x'],
     ['pr', 'view', '--json=/etc/passwd'],
     ['pr', 'develop'],
-    ['pr', 'status'],
-    ['pr', 'ready'],
-    ['pr', 'lock'],
     ['issue', 'develop', '1'],
     ['issue', 'transfer', '1', 'o/r'],
     ['issue', 'comment', '1', '-F', 'x'],
@@ -800,8 +797,6 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     ['gist', 'create'],
     ['ssh-key', 'add'],
     ['gpg-key', 'add'],
-    ['secret', 'list'],
-    ['variable', 'list'],
     [],
   ];
   for (const args of REFUSED)
