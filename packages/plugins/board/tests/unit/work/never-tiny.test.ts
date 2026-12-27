@@ -509,7 +509,13 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
           wish({
             ...{ title: 'Say tomatoes', ask: { text: 'It says tomatos.', source: 'session:lead' }, askedBy: 'agent' },
             work: { kind: 'make', stage: 'triage', triage: record },
-            history: [{ seq: 1, at: TRIAGED, actor: { kind: 'daemon' }, type: 'triaged' }] as never,
+            history: [
+              ...wish().history,
+              {
+                ...{ seq: 2, at: TRIAGED, actor: { kind: 'daemon' }, type: 'triaged' },
+                ...{ kind: 'make', size: 'tiny', risk: 'low', route: 'spec', made: [], lane: 'new' },
+              },
+            ] as Task['history'],
             ...over,
           }),
         ],
@@ -541,7 +547,8 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
         () => 'moved',
         (error: unknown) => String(error),
       );
-      // Whatever else a move asks for, it is not his words.
+      // The table of moves wants its plan then; that is another sentence, and not about his words.
+      expect(moved).toContain('cannot move to work');
       expect(moved).not.toContain('always gets a plan first');
     }
     // One that was at work, was parked and goes on: it began before those words, and a triage is not taken there.
