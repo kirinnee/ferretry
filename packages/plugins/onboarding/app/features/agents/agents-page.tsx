@@ -728,9 +728,12 @@ export function AgentsPage({
           .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'waiting' }))
       : []),
     // Between the daemon's answer and the next read of the registry's list nothing lists these tools: they are done, and the page says so.
+    // A failed tool the person left out is not done: it stays off this page.
     ...(afterRead
       ? asked
-          .filter(key => !progressItems.some(item => item.harness === key) && !watch.own.has(key))
+          .filter(
+            key => !progressItems.some(item => item.harness === key) && !watch.own.has(key) && !left.includes(key),
+          )
           .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'done' }))
       : []),
   ];

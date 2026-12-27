@@ -192,5 +192,5 @@ export function RowSlot({ slot, entry }: { readonly slot: ConversationSlot; read
   );
   if (place === null || offered === null) return null;
   const props: ConversationRowProps = { entry: offered };
-  return <PanelSlot daemon={place.daemon} props={{ ...props }} slot={slot} subject={place.ferret} />;
+  return <PanelSlot daemon={place.daemon} props={{ ...props }} quietWhenOff slot={slot} subject={place.ferret} />;
 }

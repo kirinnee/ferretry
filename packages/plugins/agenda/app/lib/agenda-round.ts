@@ -38,13 +38,19 @@ export const readAgendaRound = async (client: AgendaCall, id: string): Promise<A
 
 /** What the owner says to the current round: a pick (`text`: the words that go with it, at most 2,048 characters), `got-it`, `later` (the daemon sets the return time), or a filled form. */
 export type AgendaRoundReply =
-  | { readonly type: 'got-it' }
+  | { readonly type: 'got-it'; readonly text?: string }
   /** The owner's own words instead of a press ({@link takesWords}). */
   | { readonly type: 'words'; readonly text: string }
   | { readonly type: 'later'; readonly until?: string }
   /** `match`: the word the owner typed to confirm a risky yes ({@link roundMatch}); sent once, never kept as an answer. */
   | { readonly type: 'choice'; readonly choice: string; readonly match?: string; readonly text?: string }
-  | { readonly type: 'form'; readonly values: Readonly<Record<string, string | readonly string[]>> };
+  /** `text`: the words beside the fields; `fromBefore`: the fields an earlier round filled in and he did not touch now. */
+  | {
+      readonly type: 'form';
+      readonly values: Readonly<Record<string, string | readonly string[]>>;
+      readonly text?: string;
+      readonly fromBefore?: readonly string[];
+    };
 
 /**
  * Whether typed words ANSWER this item: one a ferret raised for itself, open now. A part of the machine (a plan, a sign-in, a Request)

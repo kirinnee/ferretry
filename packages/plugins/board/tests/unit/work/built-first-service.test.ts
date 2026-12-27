@@ -184,6 +184,15 @@ describe('when it is sent back', () => {
     expect(pressed.heard.told[0]).toContain('He said "Build it" on ^A9');
     expect(pressed.heard.told[0]).toContain('If the answer says approved, go on at once');
 
+    const more = world();
+    more.now.press = { ...PRESS, beside: 'and bold' };
+    await more.service.turnEnded('f1');
+    // Before the first step: a tiny task skips the steps, never his words.
+    expect(more.heard.told[0]?.indexOf('wrote beside it: "and bold". That is part of the order')).toBeLessThan(
+      more.heard.told[0]?.indexOf('1. ') ?? -1,
+    );
+    expect(more.heard.told[0]).toContain('wrote beside it: "and bold"');
+
     const unread = world();
     unread.now.press = PRESS;
     unread.now.pressFails = true;

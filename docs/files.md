@@ -30,7 +30,8 @@ talking about").
   one sentence and tries again by itself. A restart in the middle starts the check again.
 - **Up to 4 MiB a file goes in one request; above it, in pieces.** A one-request upload or download over the relay is counted
   by the daemon, which holds its answer for the wait (at most 5 s). A file up to 20 MiB may wait on the device for a connection
-  and is put aside after 2 breaks in a row; a larger one waits in the page and fails only after 8.
+  and is put aside after 2 breaks in a row; a larger one waits in the page and fails only after 8. The wait after a break
+  ends as soon as the page's live feed is back.
 - **Leaving the chat changes nothing.** The files of a chat sit on a **shelf** outside the message box (`composer/attachment-shelf.ts`,
   one per chat): the upload goes on while the app is open, and coming back shows the chip with its progress, also for a file that was
   ready but not sent. Only these forget: a send that was taken (that chat's shelf), a press on Cancel (that file; the computer is told

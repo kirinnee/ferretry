@@ -281,3 +281,6 @@ const answered = (result: unknown, requestId?: string): SendEnd => {
     ...(typeof sent?.disposition === 'string' ? { disposition: sent.disposition } : {}),
   };
 };
+
+/** The box on screen for a scope, if any: where words that arrive for it are put. */
+export const shownBoxFor = (scope: DaemonFerretScope): LiveBox | undefined => boxes.get(holdKey(scope));

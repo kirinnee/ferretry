@@ -129,7 +129,7 @@ const PLANS = HAVES.filter(have => have.plan !== undefined);
 export const KEYS = HAVES.filter(have => have.plan === undefined);
 
 /** One quiet line under "Or a key from": the coding agents Express really runs a key in, named from the same rows it installs by. */
-export const KEYS_RUN_LINE = `Runs in ${TOOLS.map(tool => tool.name).join(' or ')}. We pick one that fits.`;
+export const KEYS_RUN_LINE = `Runs in ${TOOLS.map(tool => tool.name).join(' or ')}.`;
 
 /**
  * A tile of "What do you have?": FOUR, equal, in the one tool order. A plan Express signs in to itself (`have`), or an account of a coding

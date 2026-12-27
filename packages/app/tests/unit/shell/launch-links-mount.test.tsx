@@ -49,6 +49,11 @@ async function settle(turns = 20): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
 }
 
+/** Turns the app until `there()`, at most 300 turns: how long a screen takes to load is the machine's; the row then says what is missing. */
+async function until(there: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 300 && !there(); turn += 1) await settle(1);
+}
+
 async function boot(inbox: LaunchInbox | undefined) {
   const storage = memoryStore();
   const registered = registeredDaemonless([registries], {} as DaemonlessPorts);
@@ -86,7 +91,7 @@ describe('a tapped link reaches the running app', () => {
     const logs = [spyOn(console, 'log'), spyOn(console, 'warn'), spyOn(console, 'error')];
     try {
       await interact(async () => inbox.receive({ targetURL: `${window.location.origin}/join${CODE}` }));
-      await settle();
+      await until(() => drewJoin(mounted.container.textContent ?? ''));
       expect(window.location.pathname).toBe('/join');
       expect(window.location.hash).toBe('');
       expect(window.history.length).toBe(lengthBefore + 1);
@@ -104,7 +109,7 @@ describe('a tapped link reaches the running app', () => {
     const inbox = new LaunchInbox(window.location.origin);
     inbox.receive({ targetURL: `${window.location.origin}/join${CODE}` });
     const mounted = await boot(inbox);
-    await settle();
+    await until(() => drewJoin(mounted.container.textContent ?? ''));
     expect(window.location.pathname).toBe('/join');
     expect(window.location.hash).toBe('');
     expect(drewJoin(mounted.container.textContent ?? '')).toBe(true);

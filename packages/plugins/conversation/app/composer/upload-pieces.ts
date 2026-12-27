@@ -9,6 +9,7 @@
  * Nothing here knows a size limit or a list of kinds: an unknown kind goes as `application/octet-stream`.
  */
 
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   type AttachmentView,
   type UploadBeginRequest,
@@ -45,6 +46,9 @@ export interface UploadReport {
 
 /** The reason of an abort that is the person's own Cancel: only this one tells the computer to forget the upload. Leaving the chat aborts without it. */
 export const UPLOAD_CANCEL = 'cancel';
+
+/** The calls, and the machine's live feed where the client has one: it says when the machine answers again after a break. */
+export type UploadCaller = ConversationCaller & Pick<PluginClient, 'feed'>;
 
 export interface UploadHooks {
   readonly signal?: AbortSignal;
@@ -107,7 +111,7 @@ export function sizeAndRoomLine(size: number, freeBytes: number | undefined): st
 }
 
 export async function uploadInPieces(
-  client: ConversationCaller,
+  client: UploadCaller,
   scope: DaemonFerretScope,
   file: PieceFile,
   hooks: UploadHooks = {},
@@ -148,6 +152,15 @@ export async function uploadInPieces(
     return answer;
   };
 
+  let answersAgain = (): void => {};
+  /** The wait after a break, which ends early when the machine answers again. */
+  const waitAfterBreak = async (milliseconds: number): Promise<void> => {
+    const back = new Promise<void>(done => {
+      answersAgain = done;
+    });
+    await Promise.race([wait(milliseconds), back]);
+  };
+
   /** One call, tried again after a break; a daemon that forgot the upload is begun again (it finds it, or starts a new one). */
   const ask = async (run: () => Promise<UploadProgress>): Promise<UploadProgress> => {
     for (;;) {
@@ -166,7 +179,7 @@ export async function uploadInPieces(
         }
         breaks += 1;
         if (!transient(error) || breaks >= mostBreaks) throw error;
-        await wait(RETRY_DELAYS_MS[Math.min(breaks, RETRY_DELAYS_MS.length) - 1] ?? 30_000);
+        await waitAfterBreak(RETRY_DELAYS_MS[Math.min(breaks, RETRY_DELAYS_MS.length) - 1] ?? 30_000);
         // After a break nobody knows how far the daemon got: begin finds the same upload and says.
         if (run !== begin && uploadId !== '') {
           const where = await ask(begin).catch(() => undefined);
@@ -187,6 +200,11 @@ export async function uploadInPieces(
     });
   };
 
+  // Heard once for the whole upload, never once per wait: a feed may tell a new listener "live" at once, and a piece that can
+  // never go would then be sent again without a pause. For the same reason the breaks are not counted anew.
+  const stopHearing = client.feed?.subscribeLive(live => {
+    if (live) answersAgain();
+  });
   try {
     let progress = await ask(begin);
     const line = [
@@ -242,5 +260,7 @@ export async function uploadInPieces(
         .call('DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId', { params: { ...params, uploadId } })
         .catch(() => undefined);
     throw error;
+  } finally {
+    stopHearing?.();
   }
 }

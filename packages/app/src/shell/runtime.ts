@@ -456,12 +456,7 @@ export class ShellRuntime {
   listedSurfaces(daemon?: string): readonly SurfaceEntry[] {
     const ids = daemon === undefined ? this.daemons.snapshot().daemons.map(paired => paired.daemon) : [daemon];
     if (ids.length === 0) return this.surfaces;
-    const off = (machine: string, id: string): boolean => {
-      const connection = this.#connections.get(machine);
-      if (connection?.kind !== 'connected') return false;
-      const standing = connection.client.standing(id);
-      return standing.state === 'blocked' && standing.reason === 'off';
-    };
+    const off = (machine: string, id: string): boolean => this.pluginOff(machine, id);
     const hidden = (machine: string, entry: SurfaceEntry): boolean => {
       const connection = this.#connections.get(machine);
       return connection?.kind === 'connected' && hidesUi(entry, connection.client.inventory);
@@ -469,6 +464,17 @@ export class ShellRuntime {
     return this.surfaces
       .filter(entry => ids.some(machine => !off(machine, entry.id)))
       .map(entry => (ids.every(machine => hidden(machine, entry)) ? withoutUi(entry) : entry));
+  }
+
+  /**
+   * Whether `daemon` POSITIVELY says `packageId` is off (it answered, and the plugin list names it off). A machine that is only quiet (lost
+   * signal, reconnecting, not yet read) is not off: nothing is taken out for it.
+   */
+  pluginOff(daemon: string, packageId: string): boolean {
+    const connection = this.#connections.get(daemon);
+    if (connection?.kind !== 'connected') return false;
+    const standing = connection.client.standing(packageId);
+    return standing.state === 'blocked' && standing.reason === 'off';
   }
 
   /** Whether `daemon` says it runs in simple mode and `packageId` asked to show none of its UI there (`hidesUi`): a deep link does not bring it back. */
