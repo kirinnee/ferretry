@@ -100,11 +100,6 @@ export class RunSteps {
     return done;
   }
 
-  /** Every commit made so far is settled (on the disk, or failed). */
-  idle(): Promise<void> {
-    return this.#tail;
-  }
-
   #schedule(): void {
     if (this.#journal === undefined || this.#scheduled || this.#gathering) return;
     this.#scheduled = true;
@@ -160,14 +155,6 @@ export class HeldAgentChild implements AgentPeer {
 
   get pid(): number {
     return this.pipe.pid;
-  }
-
-  get start(): number {
-    return this.pipe.start;
-  }
-
-  get generation(): string {
-    return this.pipe.generation;
   }
 
   /** Where the next line to read begins: the end of the last one the runner has seen. */
