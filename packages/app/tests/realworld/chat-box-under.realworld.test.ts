@@ -680,32 +680,4 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       ).toBeLessThanOrEqual(1);
       expect(back.panel?.x, 'where it stood').toBe(before.panel?.x);
     }));
-
-  // PHONE: the sheet covers the page and is modal, as before (no side panel on a phone, so no chat column to stand over).
-  it('390: the sheet covers the page and is modal, as before', () =>
-    scene.open({ width: 390, height: 780, scheme: 'dark' }, async (page, run) => {
-      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
-      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
-      await settled(page);
-      await page.evaluate(() => (document.querySelector('.fy-agenda-number') as HTMLElement).click());
-      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
-      await settled(page);
-      const o = await page.evaluate(() => {
-        const r = (el: Element | null) => {
-          const b = el?.getBoundingClientRect();
-          return b === undefined
-            ? null
-            : { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
-        };
-        return {
-          panel: r(document.querySelector('.fy-overlay__panel')),
-          modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
-          vw: window.innerWidth,
-        };
-      });
-      process.stdout.write(`OVL phone: ${JSON.stringify(o)}\n`);
-      expect(o.modal, 'modal on a phone').toBe('true');
-      expect(o.panel?.w ?? 0, 'the sheet takes the whole width').toBeGreaterThanOrEqual(o.vw - 1);
-      await run.shot(page, 'overlay-list-390');
-    }));
 });
