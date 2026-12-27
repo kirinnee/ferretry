@@ -82,6 +82,8 @@ export interface PlacementFacts {
   readonly more: boolean;
   /** Folder names the queued and running copies of ANY account will use in this base: taken before they are on the disk. */
   readonly reserved?: readonly string[];
+  /** Repository ids whose straight-in copy of this project stopped half way in this daemon run: "Try again" goes on writing what is missing. */
+  readonly resumable?: ReadonlySet<number>;
 }
 
 /** Opens the folder through the explorer's gate and reads its names; every refusal is a sentence, never a path. */
@@ -125,16 +127,25 @@ export async function placementOf(
 
   const ticked = request.ids.slice(0, GIT_COPY_MAX_QUEUED).map(id => byId.get(id));
   const emptyHere = isEmptyFolder(facts.names) && !facts.names.includes('.git');
-  const basenameOfFolder = basename(facts.folder.real);
-  const straightIn =
+  // A straight-in copy that stopped after the move leaves `.git` and some files: the same single repository goes on there, writing only what is missing.
+  const resuming =
     project !== undefined &&
     deps.platform === 'linux' &&
-    emptyHere &&
     request.ids.length + (request.alsoTicked ?? 0) === 1 &&
-    ticked[0] !== undefined &&
-    ticked[0].name === basenameOfFolder &&
-    !inProject.includes(ticked[0].id) &&
-    !onComputer.some(pair => same(pair, ticked[0] as GitRepository));
+    request.ids[0] !== undefined &&
+    facts.resumable?.has(request.ids[0]) === true &&
+    facts.names.includes('.git');
+  const basenameOfFolder = basename(facts.folder.real);
+  const straightIn =
+    resuming ||
+    (project !== undefined &&
+      deps.platform === 'linux' &&
+      emptyHere &&
+      request.ids.length + (request.alsoTicked ?? 0) === 1 &&
+      ticked[0] !== undefined &&
+      ticked[0].name === basenameOfFolder &&
+      !inProject.includes(ticked[0].id) &&
+      !onComputer.some(pair => same(pair, ticked[0] as GitRepository)));
 
   const free = await deps.freeKb(base);
   let spent = 0;
@@ -144,6 +155,10 @@ export async function placementOf(
     const row = byId.get(id);
     if (row === undefined) {
       rows.push({ id, why: 'gone', words: 'This account cannot see that repository any more.' });
+      continue;
+    }
+    if (resuming) {
+      rows.push({ id, path: base, words: 'It will go on writing the files that are missing.' });
       continue;
     }
     if (inProject.includes(id)) {

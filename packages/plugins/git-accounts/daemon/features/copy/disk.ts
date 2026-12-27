@@ -380,6 +380,38 @@ export class CopyDisk {
     }
   }
 
+  /** TRY AGAIN of a straight-in copy that stopped after the move: `.git` is there, so only what is missing is written (`checkout-index -a -u`, never `-f`). */
+  async resume(run: CopyRun): Promise<CopyEnd> {
+    let base: HeldRoot | undefined;
+    try {
+      base = await this.hold(run.base, run.verdict);
+      if (base === undefined)
+        return {
+          kind: 'failed',
+          words: 'The folder is not there any more, or is not allowed, so nothing was written.',
+        };
+      if ((await this.identity(base, '.git')) === undefined)
+        return { kind: 'failed', words: 'The repository in the folder is not there any more, so nothing was written.' };
+      const lock = await this.lookup(run, '.git/index.lock').catch(() => undefined);
+      if (lock === 'present')
+        return {
+          kind: 'incomplete',
+          path: run.base,
+          words: `${GIT_COPY_WORDS.incomplete} A lock file of git is left in .git; it is not removed after a restart.`,
+        };
+      const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
+      if (head.code !== 0) return { kind: 'here', path: run.base, words: `${GIT_COPY_WORDS.here} It is empty.` };
+      const read = await this.git(base, ['read-tree', 'HEAD'], run);
+      if (read.code !== 0 || run.signal.aborted) return await this.settle(base, run, run.base, 1, run.signal.aborted);
+      const wrote = await this.git(base, ['checkout-index', '-a', '-u'], run);
+      return await this.settle(base, run, run.base, wrote.code, run.signal.aborted);
+    } catch {
+      return { kind: 'failed', words: 'The copy could not be done.' };
+    } finally {
+      await base?.close().catch(() => undefined);
+    }
+  }
+
   /** After the write: `git status` is the verdict, never the exit code alone. Nothing is deleted whatever it says. */
   private async settle(
     base: HeldRoot,

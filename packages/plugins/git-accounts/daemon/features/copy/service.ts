@@ -30,7 +30,7 @@ import {
 } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import type { CopyDisk, CopyRun } from './disk.ts';
+import type { CopyDisk, CopyEnd, CopyRun } from './disk.ts';
 import { copyEnvironment } from './environment.ts';
 import { PART_PREFIX, type PlacementDeps, PlacementRefused, placementOf, readNames } from './placement.ts';
 
@@ -97,6 +97,8 @@ export class CopyService {
   readonly #tails = new Map<string, Promise<void>>();
   readonly #swept = new Set<string>();
   readonly #notes = new Map<string, string>();
+  /** project -> repository ids whose straight-in copy stopped half way (this daemon run only; after a restart it is only named). */
+  readonly #resumable = new Map<string, Set<number>>();
 
   constructor(private readonly deps: CopyDeps) {}
 
@@ -167,6 +169,7 @@ export class CopyService {
       const placement = await placementOf(this.#placementDeps(), account, request, facts.folder.real, project, {
         ...facts,
         reserved: this.#reserved(facts.folder.real),
+        resumable: this.#resumable.get(project.id) ?? new Set<number>(),
       });
       return { placement, project, close: async () => await facts.folder.close() };
     } catch (error) {
@@ -339,7 +342,13 @@ export class CopyService {
       moveT: this.deps.platform === 'linux',
       login,
     };
-    const end = job.mode === 'straight-in' ? await this.deps.disk.straightIn(run) : await this.deps.disk.ownFolder(run);
+    const resuming = job.mode === 'straight-in' && this.#resumable.get(job.project)?.has(job.repositoryId) === true;
+    const end = resuming
+      ? await this.deps.disk.resume(run)
+      : job.mode === 'straight-in'
+        ? await this.deps.disk.straightIn(run)
+        : await this.deps.disk.ownFolder(run);
+    this.#resumed(job, end.kind);
     if (end.kind === 'here' || end.kind === 'incomplete') {
       const relative = job.mode === 'straight-in' ? '.' : (job.folderName ?? '.');
       const first = press.project.accounts?.[0];
@@ -361,6 +370,15 @@ export class CopyService {
     }
     this.#end(job, end.kind === 'failed' ? 'not-copied' : end.kind, end.words, 'path' in end ? end.path : undefined);
     return end.kind === 'failed' && end.keyRefused === true;
+  }
+
+  /** A straight-in copy that stopped after the move may be tried again in place; one that ended any other way may not. */
+  #resumed(job: Job, kind: CopyEnd['kind']): void {
+    if (job.mode !== 'straight-in') return;
+    const set = this.#resumable.get(job.project) ?? new Set<number>();
+    if (kind === 'incomplete') set.add(job.repositoryId);
+    else set.delete(job.repositoryId);
+    this.#resumable.set(job.project, set);
   }
 
   /** Nothing to say when GitHub still names it as seen, else the sentence to end the job with (and whether the account is refused). */
