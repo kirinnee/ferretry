@@ -52,7 +52,9 @@ export const FerretStartQueueFile = defineState({
   name: 'start-queue',
   path: '*/start-queue.json',
   store: 'json',
-  format: 1,
+  // 2: the start options a queued request keeps may now name `modes` (New ferret's ticks). An optional member: an old file reads as it was, so the step changes nothing.
+  format: 2,
+  upgrade: { from: 1, run: old => old },
   schema: QueuedStartSchema,
   mode: 0o600,
   // One request: the brief, the start options and at most the opening attachments (the attachment owner bounds those).
