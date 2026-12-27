@@ -23,6 +23,7 @@
 
 import type { ReactNode } from 'react';
 import type { AskFull, AskRow } from '../../../contract/index.ts';
+import { ferretOf } from '../../lib/ask-answer.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { RendererView } from '../../shell.ts';
 
@@ -85,15 +86,12 @@ export interface AskFrom {
   readonly projectId?: string | undefined;
 }
 
-/**
- * Who an ask is from: the ferret it names in `from`, else the one it is ABOUT (Vault raises every input ask about a ferret and
- * names no `from`: the answer board and the renderer must read the same ferret as `boardOf` does).
- */
+/** Who an ask is from, by id and by name (`ferretOf`: the answer board and the renderer read the same ferret). */
 export const askFromOf = (
   ask: Pick<AskRow, 'from' | 'about'>,
   names: ReadonlyMap<string, FerretName>,
 ): AskFrom | undefined => {
-  const ferret = ask.from ?? (ask.about.kind === 'ferret' ? ask.about.ref : undefined);
+  const ferret = ferretOf(ask);
   return ferret === undefined ? undefined : { ferret, ferretName: ferretLabel(names, ferret) ?? '' };
 };
 

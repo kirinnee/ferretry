@@ -24,6 +24,7 @@ export * from './sources.ts';
 export * from './state.ts';
 export * from './requests.ts';
 export * from './request-rows.ts';
+export * from './told-rows.ts';
 export * from './changes.ts';
 export * from './topics.ts';
 export * from './topic-read.ts';
@@ -48,14 +49,21 @@ export * from './document.ts';
 export {
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
+  askIdOfTopicReference,
   askReference,
+  requireTopicId,
   stripAskReferenceSigil,
+  TOPIC_REFERENCE_BODY,
+  TOPIC_REFERENCE_SIGIL,
+  topicReference,
 } from '../snapshot/ask-reference.ts';
 export {
   type AgendaBoardContext,
   AgendaContext,
   TOPIC_ACTIVITY_KEYS,
   TopicActivity,
+  AgendaModes,
+  type AgendaModesSource,
   TopicsLive,
   type TopicsLiveSource,
   type TopicActivitySource,

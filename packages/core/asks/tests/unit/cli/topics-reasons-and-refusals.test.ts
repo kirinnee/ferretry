@@ -3,8 +3,8 @@ import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/
 import cli from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
 
-const AGENDA_FILE = `agenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n`;
-const ITEM_FILE = `topic: A12
+const AGENDA_FILE = `agenda:\n  title: A\n  topic: T1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n`;
+const ITEM_FILE = `topic: T12
 title: Three jobs on the frame
 type: got-it
 about: The frame needs three jobs.

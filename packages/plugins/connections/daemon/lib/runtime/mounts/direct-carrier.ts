@@ -12,7 +12,7 @@
  * - **per peer:** {@link DIRECT_UPGRADES_PER_PEER} ADMITTED upgrades a minute from one address, so
  *   one host on the network cannot loop handshakes — and a refused upgrade spends none of it, so an
  *   honest peer retrying during an attack does not lock itself out; and at most
- *   {@link MAX_DIRECT_UNPROVEN_PER_PEER} unproven sockets per remote address;
+ *   {@link maxUnprovenPerPeer} unproven sockets per remote address (more on the tunnel, where a household is one address);
  * - **unproven:** at most {@link MAX_DIRECT_UNPROVEN_SESSIONS} sockets that have not proved a device.
  *   When they are all taken the OLDEST is evicted rather than the newcomer refused, so squatting needs
  *   to out-race honest arrivals, which prove themselves in milliseconds;
@@ -53,8 +53,8 @@ import {
   EVICTED_REASON,
   MAX_DIRECT_GUESTS_PER_PEER,
   MAX_DIRECT_SESSIONS,
-  MAX_DIRECT_UNPROVEN_PER_PEER,
   MAX_DIRECT_UNPROVEN_SESSIONS,
+  maxUnprovenPerPeer,
 } from '../../relay/direct-carrier.ts';
 import { SESSION_CLOSE_CODES } from '@ferretry/kernel/wire';
 import { ipNetwork } from '@ferretry/std';
@@ -284,7 +284,7 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
       // exemption; that deployment is declared DoS-exposed in zero-trust.md A3.
       const bounded = !(request.arrival.kind === 'local' && request.arrival.privileged);
       const now = deps.clock.now();
-      if (bounded && (unprovenByPeer.get(peer) ?? 0) >= MAX_DIRECT_UNPROVEN_PER_PEER)
+      if (bounded && (unprovenByPeer.get(peer) ?? 0) >= maxUnprovenPerPeer(carrier))
         throw new ApiError(429, 'this address already has sessions waiting to prove a device', 'rendezvous_busy');
       if (live >= MAX_DIRECT_SESSIONS && unproven.length === 0)
         throw new ApiError(429, 'this daemon is carrying as many direct sessions as it allows', 'rendezvous_busy');

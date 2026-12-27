@@ -1,15 +1,18 @@
+import { AGENDA_NOTES } from '@ferretry/plugin-conversation/contract';
+
 /**
  * AGENDA MODE, PER FERRET: whether a ferret keeps an agenda of what only the owner can do or decide (docs/agenda.md).
  * `GET` and `PATCH /v1/ferrets/:ferretId/agenda-mode`. ON for a new ferret unless the machine default is off.
  *
- * The switch changes what a ferret is TOLD. A running ferret is never re-instructed — a change of instructions is not
- * worth one of its turns — so the change waits for the next launch and the answer says so.
+ * The switch holds AT ONCE. A running ferret hears it with its next message, in one line that starts no turn (`modeLine`); from the press on its
+ * new items are refused with the way out (Asks reads the switch through `agenda.modes`). One that is started with it off is told so at the end of
+ * its instructions. What stands open stays, and a password, a code or an approval is never part of it.
  */
 
 /** What the switch needs to know about one ferret. */
 export interface AgendaModeFacts {
   readonly enabled: boolean;
-  /** Whether a process is running, so a change waits for its next launch. */
+  /** Whether a process is running: it hears a change with its next message, a stopped one when it starts. */
   readonly running: boolean;
 }
 
@@ -19,7 +22,12 @@ export interface AgendaModePorts {
   /** Records the switch, stamped with `at`. */
   write(ferret: string, enabled: boolean, at: string): Promise<void>;
   now(): string;
+  /** Leaves the line for the ferret's next message, running or not; whether it was kept. */
+  tell(ferret: string, line: string, at: string): Promise<boolean>;
 }
+
+/** What a ferret reads of its switch: under its next message, and at the end of its instructions when it starts with the agenda off. */
+export const modeLine = (enabled: boolean): string => (enabled ? AGENDA_NOTES.on : AGENDA_NOTES.off);
 
 /** A refusal in this domain's own words; the route restates it in HTTP. */
 export class AgendaModeError extends Error {
@@ -43,12 +51,13 @@ export interface AgendaModeReading extends AgendaModeOutcome {
 }
 
 /** The answer's sentence, said as what the ferret will be told and when. */
-export function agendaModeNote(enabled: boolean, changed: boolean, running: boolean): string {
+export function agendaModeNote(enabled: boolean, changed: boolean, running: boolean, told = true): string {
   const state = enabled ? 'on' : 'off';
   if (!changed) return `Agenda mode was already ${state}.`;
-  return running
-    ? `Agenda mode is ${state}. This ferret is running, so it takes effect when the ferret restarts.`
-    : `Agenda mode is ${state}; this ferret is not running, so it takes effect at its next launch.`;
+  if (!running) return `Agenda mode is ${state}. This ferret is not running: it reads that when it starts.`;
+  return told
+    ? `Agenda mode is ${state}, from your next message on.`
+    : `Agenda mode is ${state}. The ferret could not be told: it reads that when it restarts.`;
 }
 
 export class AgendaModeService {
@@ -65,12 +74,14 @@ export class AgendaModeService {
 
   async set(ferret: string, enabled: boolean): Promise<AgendaModeOutcome> {
     const facts = await this.require(ferret);
-    await this.ports.write(ferret, enabled, this.ports.now());
+    const at = this.ports.now();
+    await this.ports.write(ferret, enabled, at);
     const changed = facts.enabled !== enabled;
-    return {
-      restartRequired: changed && facts.running,
-      note: agendaModeNote(enabled, changed, facts.running),
-    };
+    // Pressed twice at once, the last line must say how the switch stands: it is read again right before the line is left. A stopped ferret is
+    // left one too, though it reads the switch when it starts: a line that waits from before the stop would else be told as the newest.
+    const told =
+      !changed || (await this.ports.tell(ferret, modeLine((await this.ports.facts(ferret))?.enabled ?? enabled), at));
+    return { restartRequired: facts.running && !told, note: agendaModeNote(enabled, changed, facts.running, told) };
   }
 
   private async require(ferret: string): Promise<AgendaModeFacts> {
