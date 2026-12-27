@@ -1,4 +1,4 @@
-import { composerQuoteTarget, type DaemonFerretScope } from '@ferretry/app';
+import { composerQuoteTarget, type DaemonFerretScope, requestSidePanel } from '@ferretry/app';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import type { PendingComment } from '../../../contract/index.ts';
 import type { ConversationEnqueueSend } from '@ferretry/plugin-conversation/contract';
@@ -236,9 +236,16 @@ export function ComposeDock({
                 className="kt-btn kt-btn--sm"
                 data-quote-chat-go=""
                 onClick={() => {
-                  // Taken at the press: the box of the ferret this panel stands beside NOW.
-                  const target = chat === undefined ? null : composerQuoteTarget(chat);
-                  target?.replaceDraft(target.draft());
+                  if (chat === undefined) return;
+                  // The chat first (a phone shows it behind a tab, wide may have the column widened), then the focus once it is on
+                  // screen: a hidden box takes none. Taken at the press: the box of the ferret this panel stands beside NOW.
+                  requestSidePanel({ daemon: chat.daemonId, ferret: chat.ferretId, panelId: 'chat' });
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => {
+                      const target = composerQuoteTarget(chat);
+                      target?.replaceDraft(target.draft());
+                    }),
+                  );
                 }}
                 type="button"
               >

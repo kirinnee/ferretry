@@ -361,6 +361,11 @@ function PhoneWorkspace({
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
     (asked: string): void => {
+      // The chat is not a panel: asking for it (a panel's "Go there") chooses the Chat tab, whose box is hidden behind any other.
+      if (asked === CHAT_TAB) {
+        setChosen(CHAT_TAB);
+        return;
+      }
       const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel !== undefined) setChosen(panelKey(panel));

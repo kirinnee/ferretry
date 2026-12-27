@@ -1,5 +1,5 @@
 import type { DaemonFerretScope } from '@ferretry/app';
-import { Loading, UnderlineTabs } from '@ferretry/app/ui';
+import { Loading, RouteLink, UnderlineTabs } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { useRead } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -185,9 +185,9 @@ export function PullPageView({
             <ArrowLeft size={14} aria-hidden="true" /> {side === undefined ? 'Back to project' : 'Pull requests'}
           </button>
           {side !== undefined && (
-            <a className="text-meta text-muted hover:text-fg" data-pull-whole="" href={side.whole}>
+            <RouteLink className="text-meta text-muted hover:text-fg" data-pull-whole="" to={side.whole}>
               Open the whole page
-            </a>
+            </RouteLink>
           )}
           <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
             Refresh

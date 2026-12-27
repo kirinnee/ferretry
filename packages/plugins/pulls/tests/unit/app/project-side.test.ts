@@ -41,3 +41,28 @@ describe('a quote with where it is from', () => {
     expect(quote.endsWith('> …(quote shortened)')).toBe(true);
   });
 });
+
+describe('Back and a restored PR', () => {
+  it('a press of this visit may be closed by Back; a PR restored from the store never adds a step', async () => {
+    const { setOpenPull, useOpenPull } = await import('../../../app/features/project-side/open-pr.ts');
+    const { mount } = await import('@ferretry/app/testing');
+    const { createElement } = await import('react');
+    const address = { project: PROJECT, owner: 'octo', name: 'demo', number: 9 };
+    const seen: boolean[] = [];
+    const Probe = () => {
+      seen.push(useOpenPull('studio', 'f1').byPress);
+      return null;
+    };
+    // a stored one from "before the reload": in the store, never pressed in this visit
+    window.localStorage.setItem(openPrKey('studio', 'f1'), JSON.stringify(address));
+    const first = await mount(createElement(Probe));
+    expect(seen.at(-1)).toBe(false);
+    await first.unmount();
+    setOpenPull('studio', 'f1', address, { byPress: true });
+    const second = await mount(createElement(Probe));
+    expect(seen.at(-1)).toBe(true);
+    await second.unmount();
+    setOpenPull('studio', 'f1', undefined);
+    expect(window.localStorage.getItem(openPrKey('studio', 'f1'))).toBeNull();
+  });
+});

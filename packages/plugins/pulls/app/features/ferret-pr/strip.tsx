@@ -76,12 +76,17 @@ export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripPro
   const openBeside = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (daemon === undefined || ferret === undefined || !hasSidePanelListener(daemon, ferret)) return;
     event.preventDefault();
-    setOpenPull(daemon, ferret, {
-      project: pull.project,
-      owner: pull.repo.owner,
-      name: pull.repo.name,
-      number: pull.number,
-    });
+    setOpenPull(
+      daemon,
+      ferret,
+      {
+        project: pull.project,
+        owner: pull.repo.owner,
+        name: pull.repo.name,
+        number: pull.number,
+      },
+      { byPress: true },
+    );
     requestSidePanel({ daemon, ferret, panelId: 'project-side' });
   };
   const label = (

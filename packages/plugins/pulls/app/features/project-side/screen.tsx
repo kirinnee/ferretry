@@ -5,17 +5,15 @@
  * anything in it goes into THIS ferret's message box. Loaded only when the panel is first drawn.
  */
 import { useRouter, useScreenHref, useViewPlace } from '@ferretry/app';
+import { useBackDismiss } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { useCallback, useEffect, useRef } from 'react';
+import { type KeyboardEvent, useCallback } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { useFerretPull } from '../ferret-pr/use-ferret-pull.ts';
 import { ProjectPulls } from '../list/project-section.tsx';
 import { PullPageView } from '../pr-page/pr-page.tsx';
 import { addressOfLink, setOpenPull, useOpenPull } from './open-pr.ts';
-
-/** The history entry a press on a PR adds, so Back closes the PR before it leaves the chat. */
-const BACK_MARK = 'fyProjectSidePr';
 
 export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
   function ProjectSidePanel({ subject }: PanelProps) {
@@ -24,47 +22,23 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
     const { navigate } = useRouter();
     const hrefOf = useScreenHref();
     const answer = useFerretPull(client, subject);
-    const open = useOpenPull(daemon, subject);
-    const pushed = useRef(false);
+    const { address: open, byPress } = useOpenPull(daemon, subject);
 
     const close = useCallback(() => {
       if (daemon === undefined || subject === undefined) return;
       setOpenPull(daemon, subject, undefined);
     }, [daemon, subject]);
 
-    // Back closes the open PR first; Escape does the same (outside a text box, where it keeps its own meaning).
-    const isOpen = open !== undefined;
-    useEffect(() => {
-      if (!isOpen) {
-        if (pushed.current && (window.history.state as Record<string, unknown> | null)?.[BACK_MARK] === true) {
-          pushed.current = false;
-          window.history.back();
-        }
-        pushed.current = false;
-        return undefined;
-      }
-      if (!pushed.current) {
-        window.history.pushState({ ...(window.history.state as object | null), [BACK_MARK]: true }, '');
-        pushed.current = true;
-      }
-      const onPop = (): void => {
-        if (!pushed.current) return;
-        pushed.current = false;
-        close();
-      };
-      const onKey = (event: KeyboardEvent): void => {
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
-        const target = event.target instanceof HTMLElement ? event.target : null;
-        if (target !== null && (target.isContentEditable || /^(input|textarea|select)$/iu.test(target.tagName))) return;
-        close();
-      };
-      window.addEventListener('popstate', onPop);
-      window.addEventListener('keydown', onKey);
-      return () => {
-        window.removeEventListener('popstate', onPop);
-        window.removeEventListener('keydown', onKey);
-      };
-    }, [isOpen, close]);
+    // Back closes a PR a press opened in this visit (one step, taken away again when the panel goes); one restored after a reload
+    // adds none. Escape is heard only where the focus stands in the panel, and is marked used so nothing else takes it too.
+    useBackDismiss(open !== undefined && byPress, close);
+    const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || open === undefined) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target !== null && (target.isContentEditable || /^(input|textarea|select)$/iu.test(target.tagName))) return;
+      event.preventDefault();
+      close();
+    };
 
     if (daemon === undefined || subject === undefined)
       return (
@@ -79,15 +53,18 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
         number: String(open.number),
       });
       return (
-        <PullPageView
-          address={open}
-          client={client}
-          daemon={daemon}
-          key={`${subject}:${open.project}:${open.owner}/${open.name}#${String(open.number)}`}
-          onNavigate={navigate}
-          // The ferret is read at the moment of the press: this closure is rebuilt with every ferret.
-          side={{ chat: { daemonId: daemon, ferretId: subject }, onBack: close, whole: whole ?? '' }}
-        />
+        // biome-ignore lint/a11y/noStaticElementInteractions: Escape bubbles up from the panel's own controls; this wrapper adds no control
+        <div className="h-full min-h-0 min-w-0" onKeyDown={onKeyDown}>
+          <PullPageView
+            address={open}
+            client={client}
+            daemon={daemon}
+            key={`${subject}:${open.project}:${open.owner}/${open.name}#${String(open.number)}`}
+            onNavigate={navigate}
+            // The ferret is read at the moment of the press: this closure is rebuilt with every ferret.
+            side={{ chat: { daemonId: daemon, ferretId: subject }, onBack: close, whole: whole ?? '' }}
+          />
+        </div>
       );
     }
     const project = answer !== undefined && answer.outcome !== 'unavailable' ? answer.project : undefined;
@@ -105,7 +82,7 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
           onNavigate={to => {
             const address = addressOfLink(to);
             if (address === undefined) navigate(to);
-            else setOpenPull(daemon, subject, address);
+            else setOpenPull(daemon, subject, address, { byPress: true });
           }}
           project={project}
         />

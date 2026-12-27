@@ -53,9 +53,22 @@ const read = (key: string): string | null => {
   }
 };
 
-/** Keeps (or, with `undefined`, forgets) the open pull request of a ferret. A store that refuses leaves the panel working for this visit. */
-export function setOpenPull(daemon: string, ferret: string, address: PullAddress | undefined): void {
+/** The ferrets whose open PR was opened by a press in THIS visit (not one restored from the store after a reload). */
+const pressed = new Set<string>();
+
+/**
+ * Keeps (or, with `undefined`, forgets) the open pull request of a ferret. A store that refuses leaves the panel working for
+ * this visit. `byPress`: a person pressed to open it just now (Back may then close it); a restored one is never that.
+ */
+export function setOpenPull(
+  daemon: string,
+  ferret: string,
+  address: PullAddress | undefined,
+  { byPress = false }: { readonly byPress?: boolean } = {},
+): void {
   const key = openPrKey(daemon, ferret);
+  if (address !== undefined && byPress) pressed.add(key);
+  else pressed.delete(key);
   try {
     if (address === undefined) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, JSON.stringify(address));
@@ -71,8 +84,11 @@ const memory = new Map<string, PullAddress | undefined>();
 
 const current = (key: string): string | null => (memory.has(key) ? JSON.stringify(memory.get(key) ?? null) : read(key));
 
-/** The open pull request of this ferret on this machine, and `undefined` when none. */
-export function useOpenPull(daemon: string | undefined, ferret: string | undefined): PullAddress | undefined {
+/** The open pull request of this ferret on this machine (`undefined` when none), and whether a press of this visit opened it. */
+export function useOpenPull(
+  daemon: string | undefined,
+  ferret: string | undefined,
+): { readonly address: PullAddress | undefined; readonly byPress: boolean } {
   const key = daemon === undefined || ferret === undefined ? undefined : openPrKey(daemon, ferret);
   const text = useSyncExternalStore(
     notify => {
@@ -86,5 +102,6 @@ export function useOpenPull(daemon: string | undefined, ferret: string | undefin
     () => (key === undefined ? null : current(key)),
     () => null,
   );
-  return parseAddress(text === 'null' ? null : text);
+  const address = parseAddress(text === 'null' ? null : text);
+  return { address, byPress: address !== undefined && key !== undefined && pressed.has(key) };
 }
