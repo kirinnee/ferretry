@@ -704,13 +704,19 @@ check(
 
 // A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
 // name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
-for (const width of [390, 1280])
+for (const [width, big] of [
+  [390, false],
+  [344, false],
+  [390, true],
+  [1280, false],
+] as const)
   check(
-    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}`,
+    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
     () =>
       scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
         await run.goto('/?theme=watercolour-light&style=paint&item=3');
         await page.waitForSelector('.fy-ask-choice');
+        if (big) await page.evaluate(() => document.documentElement.style.setProperty('font-size', '22px'));
         await settled(page);
         const seen = await page.evaluate(() => {
           const rect = (element: Element | null | undefined) => element?.getBoundingClientRect();
@@ -744,6 +750,12 @@ for (const width of [390, 1280])
             nameFirst: text?.firstElementChild === head,
             // a phone: the second line of the words begins at the left edge of the box, under the name
             secondLineUnder: lines.length < 2 ? null : Math.abs((lines.at(1)?.left ?? 0) - (box?.left ?? 0)) <= 1,
+            // words that begin with a list: the first point stands UNDER the name, not touching it
+            listUnder: (() => {
+              const part = document.querySelector('[data-seg="around"]');
+              const [name, point] = [rect(part?.querySelector('.fy-ask-part__head')), rect(part?.querySelector('li'))];
+              return name === undefined || point === undefined ? null : point.top >= name.bottom;
+            })(),
             firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
@@ -756,7 +768,9 @@ for (const width of [390, 1280])
           cut: seen.cut,
           firstScreen: seen.firstScreen,
           sideways: seen.sideways,
-          ...(width === 390 ? { secondLineUnder: seen.secondLineUnder } : { column: seen.column }),
+          ...(width < 640
+            ? { secondLineUnder: seen.secondLineUnder, listUnder: seen.listUnder }
+            : { column: seen.column }),
         }).toEqual({
           names: ['wanted', 'based', 'around', 'where'],
           gapsAreEight: true,
@@ -764,7 +778,7 @@ for (const width of [390, 1280])
           cut: true,
           firstScreen: true,
           sideways: false,
-          ...(width === 390 ? { secondLineUnder: true } : { column: 156 }),
+          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 156 }),
         });
         expect(run.errors).toEqual([]);
       }),
