@@ -5,7 +5,7 @@
  *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `#topic`  `~loop`  `+project`  `%surface:key`
  *   `/skill` or `$skill`
  *
- * `^A3` is the attention sigil; the old `!A3` is still READ (an alias) and never written.
+ * `^A3` is the attention sigil; `!A3` and `?A3` are no reference (plain words).
  * `#T12` names a topic. Topics are numbered with the asks, so its id is `A12`; `^A12` is an item's sign and names no topic.
  * `~L12` names a loop. It is lexical until the Loops plugin supplies a `loop` resolver: with none it is plain prose.
  *
