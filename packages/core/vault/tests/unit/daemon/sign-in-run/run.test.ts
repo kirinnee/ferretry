@@ -148,7 +148,7 @@ async function answerStep(
   t: ReturnType<typeof build>,
   at: SignInPageStep,
   texts: Record<string, string>,
-): Promise<'typed' | 'over' | 'moved'> {
+): Promise<'typed' | 'over' | 'moved' | 'by_hand'> {
   const pending = t.run.step(at);
   await flush();
   should(t.run.answer(new Map(Object.entries(texts)))).equal('taken');

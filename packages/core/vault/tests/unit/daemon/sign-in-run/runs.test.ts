@@ -75,7 +75,7 @@ describe('SignInRuns: opening', () => {
 
   it('should refuse a start that is not an exact origin', async () => {
     const t = build();
-    const opened = await t.service.signIns.open(FERRET, { page: 'page-1', start: `${ORIGIN}/login?next=/` });
+    const opened = await t.service.signIns.open(FERRET, { ...ASK, start: `${ORIGIN}/login?next=/` });
 
     should(opened.ok ? '' : opened.error).equal(OPEN_REFUSALS.badAddress);
   });
@@ -84,7 +84,7 @@ describe('SignInRuns: opening', () => {
     const t = build();
     await open(t);
     const second = await t.service.signIns.open(FERRET, ASK);
-    const other = await t.service.signIns.open(OTHER, { page: 'page-2', start: ORIGIN });
+    const other = await t.service.signIns.open(OTHER, { ...ASK, page: 'page-2' });
 
     should(second.ok ? '' : second.error).equal(OPEN_REFUSALS.runOpen);
     should(other.ok).equal(true);
@@ -257,7 +257,7 @@ describe('SignInRuns: the owner and the ferret', () => {
   it('should hold two ferrets apart: each run sees only its own request and tab', async () => {
     const t = build();
     const first = await open(t, FERRET);
-    const second = await t.service.signIns.open(OTHER, { page: 'page-2', start: ORIGIN });
+    const second = await t.service.signIns.open(OTHER, { ...ASK, page: 'page-2' });
     should(second.ok).equal(true);
     t.world.facts = pageFacts(['username', 'password'], 'page-1');
     const pending = first.step(step('login'));

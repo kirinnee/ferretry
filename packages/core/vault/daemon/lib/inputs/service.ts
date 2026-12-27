@@ -1863,7 +1863,11 @@ export class InputRequestService {
         `this session has raised ${INPUT_MAX_RAISES_PER_HOUR} input requests in the last hour; try again later`,
         INPUT_ERROR_CODES.rateLimited,
       );
-    if (open.some(h => h.request.target.kind === target.kind && h.request.target.key === target.key))
+    // A sign-in's one run per ferret is the run's own rule (an ended run with only its Save question open does not count).
+    if (
+      target.kind !== 'sign-in' &&
+      open.some(h => h.request.target.kind === target.kind && h.request.target.key === target.key)
+    )
       throw new InputRequestError('conflict', `an input request is already waiting on ${target.key}`);
   }
 
