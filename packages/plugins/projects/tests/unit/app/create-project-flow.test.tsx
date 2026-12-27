@@ -631,6 +631,7 @@ describe('"Make this folder a project?" and the account on the way', () => {
     expect(
       [...mounted.container.querySelectorAll('button')].some(node => (node.textContent ?? '').trim() === 'Back'),
     ).toBe(false);
+    await press(button(mounted, 'Change'));
     const select = must(
       mounted.container.querySelector<HTMLSelectElement>('select[aria-label="Account for this project"]'),
       'the account list',
