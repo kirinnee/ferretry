@@ -17,6 +17,13 @@
  * - {@link isPrivateFolder} / {@link isSecretFolderName} — is this FOLDER one that holds keys (`.ssh`, `.config/gh`)?
  */
 
+/** ASCII has no compatibility form, no mark and no invisible code point the fold would drop, so only its case is folded: a
+ * project's list folds hundreds of thousands of such names. */
+const isAscii = (name: string): boolean => {
+  for (let at = 0; at < name.length; at += 1) if (name.charCodeAt(at) > 0x7f) return false;
+  return true;
+};
+
 /**
  * One name as a filesystem would compare it: Unicode-compatibility-normalized (macOS stores names decomposed, and `ﬁ`
  * or a full-width letter can read as the plain one), marks and invisible code points dropped (an HFS+ volume ignores
@@ -24,10 +31,12 @@
  * refusing it costs nothing and a private folder that slips through on a case-insensitive disk costs everything.
  */
 export const foldName = (name: string): string =>
-  name
-    .normalize('NFKD')
-    .replace(/[\p{M}\p{Default_Ignorable_Code_Point}]/gu, '')
-    .toLowerCase();
+  isAscii(name)
+    ? name.toLowerCase()
+    : name
+        .normalize('NFKD')
+        .replace(/[\p{M}\p{Default_Ignorable_Code_Point}]/gu, '')
+        .toLowerCase();
 
 /**
  * Sign-in files: a folder that directly holds one of these is a sign-in or key folder wherever it sits, and a file with

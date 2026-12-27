@@ -101,7 +101,7 @@ describe('FileFinder', () => {
     const banner = must(mounted.container.querySelector('[data-finder-banner]'), 'the banner');
     expect(banner.getAttribute('data-finder-banner')).toBe('cap');
     const text = banner.textContent ?? '';
-    expect(text).toContain('Showing 50,000 of more than 50,000 files — the rest were not looked at.');
+    expect(text).toContain('Showing 100,000 of more than 100,000 files — the rest were not looked at.');
     expect(text).toContain('Most files: data/ (31,200), packages/ (12,400), docs/ (3,100).');
     expect(text).toContain('Skipped: 3 nested worktrees, 41 secret-looking names.');
     expect(text).toContain('Tip: add big generated folders to .gitignore.');

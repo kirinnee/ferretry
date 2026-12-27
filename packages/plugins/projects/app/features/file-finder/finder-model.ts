@@ -62,7 +62,7 @@ export const skippedLine = (summary: ProjectIndexSummary): string | null => {
 /**
  * The coverage block of one index, or `null` when it was complete and left nothing worth saying.
  *
- * `indexed` is how many files are held. When a bound bit it is the cap, so "Showing 50,000 of more than 50,000" is that
+ * `indexed` is how many files are held. When a bound bit it is the cap, so "Showing 100,000 of more than 100,000" is that
  * one number twice on purpose: the daemon cannot know the total it did not reach, only that there is more.
  */
 export const coverageBanner = (summary: ProjectIndexSummary): CoverageBanner | null => {
