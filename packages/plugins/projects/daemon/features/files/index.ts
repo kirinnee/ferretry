@@ -3,7 +3,12 @@ import type { KernelPorts, RouteHandler } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { kernelBrowser } from '../folders/adapter.ts';
-import { buildProjectIndex, type ProjectIndex } from './build.ts';
+import {
+  buildProjectIndex,
+  DEFAULT_PROJECT_INDEX_LIMITS,
+  PATIENT_PROJECT_INDEX_LIMITS,
+  type ProjectIndex,
+} from './build.ts';
 import { ProjectIndexCache } from './cache.ts';
 import { kernelGit, kernelPins, placeOf } from './pins.ts';
 import { FilesRefresh } from './refresh.ts';
@@ -14,7 +19,7 @@ const CONTENT_LOOK_MS = 5_000;
 
 /** What a test replaces: how one project folder becomes an index. The real one reads through the kernel's `imports` root. */
 export interface FileIndexDeps {
-  readonly build: (path: string, holdSlot: (work: Promise<unknown>) => void) => Promise<ProjectIndex>;
+  readonly build: (path: string, holdSlot: (work: Promise<unknown>) => void, patient: boolean) => Promise<ProjectIndex>;
   /** Where a registered path really is (its home, what it resolves to); a test with no disk names its own. The real one asks the kernel. */
   readonly place?: FilePlace;
 }
@@ -43,9 +48,10 @@ export function filesRoutes(
 } {
   const build =
     deps?.build ??
-    ((path: string, holdSlot: (work: Promise<unknown>) => void) =>
+    ((path: string, holdSlot: (work: Promise<unknown>) => void, patient: boolean) =>
       buildProjectIndex(path, {
         holdSlot,
+        limits: patient ? PATIENT_PROJECT_INDEX_LIMITS : DEFAULT_PROJECT_INDEX_LIMITS,
         pins: kernelPins(kernel, kernelBrowser(kernel)),
         git: kernelGit(kernel),
         nowMs: () => kernel.clock.nowMs(),

@@ -153,6 +153,7 @@ class ProcfsPinnedTarget implements PinnedTarget {
     const own = procPath(this.handle.fd);
     const kept: PinnedDirectoryEntry[] = [];
     let truncated = false;
+    let omitted = false;
     const dir = await opendir(own);
     try {
       for await (const dirent of dir) {
@@ -167,7 +168,10 @@ class ProcfsPinnedTarget implements PinnedTarget {
           break;
         }
         const type = direntType(dirent);
-        if (type === undefined) continue;
+        if (type === undefined) {
+          omitted = true;
+          continue;
+        }
         kept.push(await this.classify(own, dirent.name, type));
       }
     } finally {
@@ -179,7 +183,7 @@ class ProcfsPinnedTarget implements PinnedTarget {
         // already closed by the iterator
       }
     }
-    return { entries: kept, truncated };
+    return { entries: kept, truncated, ...(omitted ? { omitted } : {}) };
   }
 
   async close(): Promise<void> {
