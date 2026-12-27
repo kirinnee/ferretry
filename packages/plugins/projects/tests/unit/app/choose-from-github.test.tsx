@@ -790,7 +790,7 @@ describe('Choose from GitHub', () => {
       />,
     );
     expect(one.container.querySelector('[data-project-is-repository]')?.textContent).toContain(
-      'This project is itself a repository.',
+      "This project is itself a repository, so no other goes into it. Make a project for the other one, or add its folder in this project's settings, under Repos from elsewhere.",
     );
     expect(one.container.querySelector('[data-project-choose-github]')).toBeNull();
     expect(one.container.querySelector('[data-project-choose-open]')).toBeNull();
