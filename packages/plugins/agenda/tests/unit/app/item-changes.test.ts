@@ -261,3 +261,73 @@ describe('what changed on an item: every kind of part', () => {
     expect(text).toContain('The task list of F13 is shown here');
   });
 });
+
+describe('what changed on an item: the corners of the answers, the tabs and the sections', () => {
+  const pg = (extra: Record<string, unknown> = {}) => ({
+    type: 'todo',
+    leftOut: [],
+    tabs: [],
+    ticks: { round: 1, done: {} },
+    ...extra,
+  });
+  it('says no answers for an action of a kind it does not know', () => {
+    expect(itemChanges(doc({ type: 'mystery' }), doc({ type: 'later' }))[0]?.after).toBe('**Later**');
+    expect(itemChanges(doc({ type: 'mystery' }), doc({ type: 'other' }))).toEqual([]);
+  });
+
+  it('says no pick when the picked answer is none of the options', () => {
+    const choice = (labels: string[]) => ({
+      type: 'choice',
+      recommended: 'nope',
+      options: labels.map(label => ({ id: label.toLowerCase(), label })),
+    });
+    const text = JSON.stringify(itemChanges(doc(choice(['A'])), doc(choice(['A', 'B']))));
+    expect(text).toContain('**B**');
+    expect(text).not.toContain('My pick');
+  });
+
+  it('says a form question that has no choices, its label changed', () => {
+    const form = (label: string) => ({ type: 'form', fields: [{ id: 'note', label }] });
+    expect(itemChanges(doc(form('Why?')), doc(form('Why not?')))[0]).toMatchObject({
+      before: '**Why?**',
+      after: '**Why not?**',
+    });
+  });
+
+  it('says a tab of a kind this app does not know, by its title, and one with no title by its id', () => {
+    const tabs = (...list: object[]) => doc({ type: 'got-it' }, {}, pg({ tabs: list }));
+    const changes = itemChanges(
+      tabs({ id: 'x', title: 'Odd' }),
+      tabs({ id: 'x', title: 'Odder' }, { id: 'y', fromWork: 'nothing', task: 'F1' }),
+    );
+    expect(changes.map(change => change.label)).toEqual(['Tab: Odder, was: Odd', 'Tab: y']);
+  });
+
+  it('says steps with and without a detail', () => {
+    const steps = (detail?: string) =>
+      doc(
+        { type: 'got-it' },
+        {},
+        pg({ steps: [{ id: 's', text: 'Run it', ...(detail === undefined ? {} : { detail }) }] }),
+      );
+    expect(itemChanges(steps(), steps('twice'))[0]).toMatchObject({
+      label: 'Steps',
+      before: '- Run it',
+      after: '- Run it — twice',
+    });
+  });
+
+  it('says a section that changed, one that came and one that went, each under its own title', () => {
+    const sections = (...list: { id: string; title: string; body: string }[]) =>
+      doc({ type: 'got-it' }, {}, pg({ sections: list }));
+    const changes = itemChanges(
+      sections({ id: 'a', title: 'Cost', body: 'Low.' }, { id: 'b', title: 'Risk', body: 'None.' }),
+      sections({ id: 'a', title: 'Cost', body: 'High.' }, { id: 'c', title: 'Time', body: 'Soon.' }),
+    );
+    expect(changes).toEqual([
+      { key: 'section:a', label: 'Cost', before: 'Low.', after: 'High.' },
+      { key: 'section:b', label: 'Risk', before: 'None.' },
+      { key: 'section:c', label: 'Time', after: 'Soon.' },
+    ]);
+  });
+});
