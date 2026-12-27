@@ -689,4 +689,27 @@ describe('the drive of a sign-in run', () => {
     walk(some);
     should(await driveSignIn(some.ports)).eql({ typed: true });
   });
+  it('should take a waiting step back when the page moved, and go on as after typed when its write had begun (a slow site)', async () => {
+    const world = driveWorld([snapshot('password', { doc: 'a' }), snapshot('home', { doc: 'b' })]);
+    world.run.onStep = () => 'wait';
+    // The Vault's write takes 8 seconds; the site is on its welcome page after 2.
+    world.run.onWithdraw = () => 'typed';
+    world.clock.onSleep = now => {
+      if (now >= 2_000) world.tab.at = 1;
+    };
+    await driveSignIn(world.ports);
+    should(world.run.withdrawn).equal(1);
+    should(world.run.result).equal('worked');
+  });
+
+  it('should read a taken-back step that was never written as moved, and ask again', async () => {
+    const world = driveWorld([snapshot('password', { doc: 'a' }), snapshot('login', { doc: 'b' })]);
+    world.run.onStep = (_at, count) => (count === 1 ? 'wait' : 'over');
+    world.clock.onSleep = now => {
+      if (now >= 2_000) world.tab.at = 1;
+    };
+    await driveSignIn(world.ports);
+    should(world.run.withdrawn).equal(1);
+    should(world.run.steps).have.length(2);
+  });
 });

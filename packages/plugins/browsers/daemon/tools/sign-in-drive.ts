@@ -70,8 +70,11 @@ export interface SignInDrivePorts {
   readonly ferretTab: boolean;
   /** The account names the reader marks on a chooser; none for a sign-in without a saved account. */
   readonly names: readonly string[];
-  /** Everything done to the tab by anyone but the Vault since the run began, in order; only ever grows. A ferret's act counts from its START. */
-  readonly acts: () => readonly TabAct[];
+  /**
+   * What was done to the tab by anyone but the Vault AFTER act number `after` (numbers only grow, so nothing slips when the daemon
+   * trims its list), in order, and the newest number there is (of any tab: the next call asks after it). `Infinity` asks for the newest only.
+   */
+  readonly acts: (after: number) => { readonly list: readonly TabAct[]; readonly newest: number };
   /** A ferret's act on this tab is still running: the landing waits for it. */
   readonly busy?: () => boolean;
   /** The profile's login turn is still this run's. */
@@ -258,7 +261,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
 
   const startedAt = ports.nowMs();
   const runOrigins = new Set<string>([ports.began, ports.opener]);
-  let seen = ports.acts().length;
+  let seen = ports.acts(Number.POSITIVE_INFINITY).newest;
   let typedAny = false;
   /** The page as it was when the last value went in: what "a new document or a new address" is measured against. */
   let baseline: { readonly document: string; readonly url: string } | undefined;
@@ -287,7 +290,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
   const buttonLabels = new Map<string, string>();
 
   const markNow = (): void => {
-    seen = ports.acts().length;
+    seen = ports.acts(Number.POSITIVE_INFINITY).newest;
   };
 
   /**
@@ -295,9 +298,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
    * went in; and whatever the ferret did that is no press is told to the caller at once (it ends a run the ferret was given).
    */
   const absorb = (look: RecoverySnapshot): boolean => {
-    const all = ports.acts();
-    const fresh = all.slice(seen);
-    seen = all.length;
+    const { list: fresh, newest } = ports.acts(seen);
+    seen = newest;
     const origin = originOf(look);
     let ferretWorked = false;
     for (const act of fresh) {
@@ -350,7 +352,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
   const stepAnswer = async (
     at: SignInPageStep,
     from: RecoverySnapshot,
-  ): Promise<'typed' | 'moved' | 'by_hand' | 'over' | 'page-moved' | 'ferret-worked'> => {
+  ): Promise<'typed' | 'moved' | 'by_hand' | 'over' | 'ferret-worked'> => {
     let answer: 'typed' | 'moved' | 'by_hand' | 'over' | undefined;
     let landed: () => void = () => undefined;
     const signal = new Promise<void>(resolve => {
@@ -382,8 +384,12 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
       if (absorb(now)) return 'ferret-worked';
       const here = keyOf(now);
       if (here === key) candidate = undefined;
-      else if (here === candidate) return 'page-moved';
-      else candidate = here;
+      else if (here === candidate) {
+        // The page moved on while the step still waits. Take the call back and read ITS answer: a write that had begun is typed.
+        await run.withdraw().catch(() => undefined);
+        for (let turn = 0; turn < 10 && answer === undefined; turn += 1) await Promise.resolve();
+        return answer ?? 'moved';
+      } else candidate = here;
     }
   };
 
@@ -544,7 +550,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
             await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
             return;
           }
-          if (answer === 'moved' || answer === 'page-moved') {
+          if (answer === 'moved') {
             // A page that is still loading must not burn the steps: this call is not counted, but a page that never settles is given up.
             stepCalls -= 1;
             movedRow += 1;

@@ -56,6 +56,7 @@ import { changePageOf } from './tools/change-page.ts';
 import { machineChange, type MachineChangePorts, machineVerify } from './tools/machine-change.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
 import { SignInDoors, TabActs } from './tools/sign-in-doors.ts';
+import { machineActOf, withCountedActs } from './tools/counted-act.ts';
 import { signInReader } from './tools/sign-in-reader.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
@@ -136,7 +137,9 @@ export function buildBrowsers(
   // ONE address rule at the kernel seam (./address-rule.ts): every piece below reads and writes under this kernel, so
   // no address, title, snapshot, error message, log line or event it returns can carry a pairing-shaped fragment.
   // A delegating view, not a copy: every other port stays the kernel's own, read live.
-  const kernel = withAddressRuleKernel(ctx.kernel);
+  // What was done to each tab, and the ONE gate that counts every write that passes the act runner (tools/counted-act.ts).
+  const tabActs = new TabActs();
+  const kernel = withCountedActs(withAddressRuleKernel(ctx.kernel), tabActs);
   const vault = ctx.needs.vault;
   const host = processHost();
   const config = (): BrowsersConfig | undefined =>
@@ -427,7 +430,12 @@ export function buildBrowsers(
           timeoutMs: BROWSER_IDLE_TIMEOUT_MS,
           after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }),
         },
-        identities,
+        // Who a page signs in, and a person's own input in the live picture (one act of the owner, on the list a sign-in run is judged on).
+        {
+          cleared: (sessionId, pageId) => identities.cleared(sessionId, pageId),
+          forget: sessionId => identities.forget(sessionId),
+          ownerActed: (_sessionId, pageId) => tabActs.record(pageId, { by: 'owner' }),
+        },
         // A page closed, however it closed (a tool, the viewer, the toolbar, the session's end, the browser stopping): what a
         // person held on it ends, and the workspace is woken.
         closedPages,
@@ -534,7 +542,7 @@ export function buildBrowsers(
     guide: () => identityGuide,
     secure: async sessionId => (await ctx.uses.ferrets.current()?.get(sessionId as FerretId))?.secureBrowser === true,
     browser: pages,
-    act: kernel.act,
+    act: machineActOf(kernel.act),
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
     nowMs: () => kernel.clock.nowMs(),
     profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
@@ -577,7 +585,6 @@ export function buildBrowsers(
   };
   // ONE SIGN-IN AS ONE REQUEST: the two doors into the Vault's run (a ferret's `browser_request_input` on a page the reader proves is a
   // sign-in step, and `sign_in` with no saved account), the drive behind both, and what is done to a tab meanwhile.
-  const tabActs = new TabActs();
   const signInDoors = new SignInDoors({
     vault: () => vault,
     guide: () => identityGuide,
@@ -621,7 +628,8 @@ export function buildBrowsers(
     },
     close: machineWindow.close,
     control: machineWindow.control,
-    pageOf: (ask, control) => changePageOf({ browser: pages, act: kernel.act, adapter: target.adapter })(ask, control),
+    pageOf: (ask, control) =>
+      changePageOf({ browser: pages, act: machineActOf(kernel.act), adapter: target.adapter })(ask, control),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   };
   // The owner's question when a ferret finds no Chrome: the SAME look a launch makes, read when asked and never kept.
