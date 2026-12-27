@@ -33,11 +33,10 @@ printf 'Fake Claude ready\n> '
 n=0
 while :; do
   # One typed line with whatever ended it; the "." keeps that ending, and stands alone once the input has closed.
-  typed="$(
-    dd bs=65536 count=1 2>/dev/null
-    printf '.'
-  )"
-  [ "${typed}" != "." ] || break
+  # THROWAWAY CHANGE (point 89 run): the shell's own read, so no child process (no `dd`) stands in the pane to be taken for work
+  # that a move must not cut; a line still ends at Enter.
+  IFS= read -r typed_line || break
+  typed="${typed_line}."
   # The chord leaves the cursor on its line; Enter has moved it already.
   case "${typed}" in *"$(printf '\023')".) printf '\n' ;; esac
   line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030')"
