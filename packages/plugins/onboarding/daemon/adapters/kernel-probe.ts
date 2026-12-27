@@ -7,6 +7,7 @@ import type { PathsPort, SelfCountersPort, SpawnPort } from '@ferretry/kernel/co
 import { seconds } from '@ferretry/std';
 import type { HostPlatform } from '../../contract/index.ts';
 import type { CommandLineTools, HostProbe } from '../lib/host-tools.ts';
+import { nixBinDirs, whichWithNix } from '../lib/nix-path.ts';
 
 /** The variable the tunnel carrier reads for the operator's own `cloudflared` (Connections declares the same one). */
 const CLOUDFLARED_OVERRIDE = 'FY_CLOUDFLARED';
@@ -18,12 +19,22 @@ export interface KernelProbeDeps {
   readonly paths: Pick<PathsPort, 'which' | 'locate' | 'checkDirectory' | 'home'>;
   readonly spawn: Pick<SpawnPort, 'run'>;
   readonly counters: Pick<SelfCountersPort, 'platform'>;
+  /** Ferretry's own home folder: its Nix profile link is looked in at the END of the search, when the folder exists. */
+  readonly dataHome?: () => Promise<string | undefined>;
 }
 
 export function kernelProbe(deps: KernelProbeDeps): HostProbe {
   return {
     platform: platformOf(deps.counters.platform),
-    which: async name => await deps.paths.which(name),
+    // The Nix folders come AFTER the daemon's own search and only when they exist, asked again at every read.
+    which: async name =>
+      await whichWithNix(
+        name,
+        async (what, directories) =>
+          await deps.paths.which(what, directories === undefined ? undefined : { directories }),
+        nixBinDirs(await deps.dataHome?.(), deps.paths.home()),
+        async path => (await deps.paths.checkDirectory(path)).ok,
+      ),
     cloudflared: async () => {
       const found = await deps.paths.locate('cloudflared', { override: CLOUDFLARED_OVERRIDE });
       return found.kind === 'found' ? { path: found.path } : found.kind === 'absent' ? 'absent' : 'unusable';
