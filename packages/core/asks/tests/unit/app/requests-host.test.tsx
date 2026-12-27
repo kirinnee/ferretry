@@ -139,6 +139,11 @@ const click = async (element: Element | null): Promise<void> => {
 };
 const shown = (): string | null =>
   document.body.querySelector('[data-requests-modal-card]')?.getAttribute('data-requests-modal-card') ?? null;
+/** The quiet bar's Open: the window opens only when a person presses for it. */
+const openBar = async (): Promise<void> => {
+  await interact(() => (document.body.querySelector('[data-requests-bar-open]') as HTMLElement | null)?.click());
+  await settle();
+};
 const notNow = (): Element | null => document.body.querySelector('[aria-label="Not now"]');
 const dialogs = (): number => document.body.querySelectorAll('[role="dialog"]').length;
 
@@ -181,6 +186,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('2 more waiting');
@@ -216,6 +222,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       await interact(() => clock.advance(10_000));
       expect(shown()).toBe('a'); // nothing was decided: it never leaves
       await click(document.body.querySelector('[data-fake-done]'));
@@ -238,6 +245,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       await click(document.body.querySelector('[data-fake-done]'));
       world.drop('a');
       await settle();
@@ -263,6 +271,7 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
+        await openBar();
         expect(shown()).toBe('a');
         await click(document.body.querySelector('[data-fake-done]'));
         await settle();
@@ -281,6 +290,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
       world.replace('a', card('a', { pending: false }));
       await settle();
@@ -295,6 +305,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBeNull();
       await interact(() => world.raise(card('a')));
       await settle();
@@ -309,6 +320,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await interact(() => tappedAsks.want('m', 'A1'));
       await settle();
@@ -422,6 +434,7 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
+        await openBar();
         expect(shown()).toBeNull();
         await interact(() => settleRequestComing('m', 'A1'));
         await settle();
@@ -437,6 +450,7 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
+        await openBar();
         await interact(() => clock.advance(COMING_MS - 100));
         await settle();
         expect(shown()).toBeNull();
@@ -455,6 +469,7 @@ describe('the Requests modal', () => {
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
+        await openBar();
         // B (A2) is coming on this machine, so the window opens nothing by itself for A (A1) meanwhile; A1 drawn on
         // ANOTHER machine holds nothing back here.
         expect(shown()).toBeNull();
@@ -499,6 +514,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
     } finally {
@@ -682,6 +698,7 @@ describe('the Requests modal', () => {
       let release: (() => void) | undefined;
       try {
         await settle();
+        await openBar();
         const up = shown();
         expect(up).not.toBeNull();
         const other = up === 'a' ? 'A2' : 'A1';
@@ -700,6 +717,7 @@ describe('the Requests modal', () => {
       let release: (() => void) | undefined;
       try {
         await settle();
+        await openBar();
         const up = shown();
         const others = ['a', 'b', 'c'].filter(key => key !== up);
         // The page draws one of the two that wait; the window keeps the one it shows.
@@ -734,6 +752,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
       expect(shown()).toBe('a');
@@ -760,6 +779,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       // The newest (b, fresh) is shown first: nothing is observed.
       expect(shown()).toBe('b');
       expect(observed).toEqual([]);
@@ -786,6 +806,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
@@ -809,6 +830,7 @@ describe('the Requests modal', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await click(notNow());
       await settle();
@@ -907,6 +929,7 @@ describe('one modal at a time, app-wide', () => {
     );
     try {
       await settle();
+      await openBar();
       // Both lists resolved together: ONE dialog, and nothing in it is inert (each dialog used to mark the other inert).
       expect(dialogs()).toBe(1);
       expect(document.body.querySelectorAll('[data-requests-modal]')).toHaveLength(1);
@@ -1058,6 +1081,7 @@ describe('a locked machine', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
       const note = document.body.querySelector('[data-requests-locked]')?.textContent ?? '';
       expect(note).toContain('locked');
@@ -1179,6 +1203,7 @@ describe('a kind that registers after the modal has mounted', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await interact(() => tappedAsks.want('m', 'A1'));
       await settle();
@@ -1199,6 +1224,7 @@ describe('a kind that registers after the modal has mounted', () => {
     const vault = await mount(<Registrar daemon="m" id="v" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
@@ -1226,6 +1252,7 @@ describe('a kind that registers after the modal has mounted', () => {
     const two = await mount(<Registrar daemon="m" id="stalled" kind={stalled.kind} />);
     try {
       await settle();
+      await openBar();
       await click(notNow());
       await interact(() => tappedAsks.want('m', 'A99'));
       await settle();
@@ -1259,6 +1286,7 @@ describe('each kind on its own', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
     } finally {
       await mounted.unmount();
@@ -1277,6 +1305,7 @@ describe('each kind on its own', () => {
     );
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
       // Vault cannot be read now, and the sibling gains a card: the code is still the one in hand, nothing is dropped.
@@ -1339,6 +1368,7 @@ describe('the read model, kind by kind (round 2)', () => {
     const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       // Every registered kind has listed and none had A99, yet the app cannot know the kinds are all registered.
       expect(shown()).toBeNull();
       await wait(150);
@@ -1355,6 +1385,7 @@ describe('the read model, kind by kind (round 2)', () => {
     const vault = await mount(<Registrar daemon="m" id="vault" kind={world.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('a');
       expect(dialogs()).toBe(1);
       await vault.unmount();
@@ -1374,6 +1405,7 @@ describe('the read model, kind by kind (round 2)', () => {
     const one = await mount(<Registrar daemon="m" id="gone" kind={gone.kind} />);
     try {
       await settle();
+      await openBar();
       expect(shown()).toBe('c');
       loading.state.hang = true;
       const two = await mount(<Registrar daemon="m" id="loading" kind={loading.kind} />);
