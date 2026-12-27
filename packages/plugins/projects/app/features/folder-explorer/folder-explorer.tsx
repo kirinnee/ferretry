@@ -152,7 +152,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
           const said = answer.sentence.replace(/[.!?]?\s*$/u, '.');
           setCommitRefusal(
             mode === 'choose'
-              ? `${said} Nothing was chosen: fix the path, or press the x to go back to ${openSpelled}.`
+              ? `${said} Nothing was chosen: fix the path, or press the x to keep ${openSpelled}.`
               : answer.sentence,
           );
           return answer;
@@ -304,7 +304,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
 
       {up === null && (
         <p className="m-0 text-meta text-faint" data-explorer-fence="">
-          Ferretry can only open folders inside <span className="mono break-all text-muted">{home}</span>.
+          Folders outside <span className="mono break-all text-muted">{home}</span> open only for the owner, or for a
+          device that may change files here.
         </p>
       )}
 

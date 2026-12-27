@@ -295,7 +295,7 @@ describe('FolderExplorer', () => {
     const mounted = await open();
     expect(mounted.container.querySelector('[data-explorer-up]')).toBeNull();
     expect(must(mounted.container.querySelector('[data-explorer-fence]'), 'the fence line').textContent).toBe(
-      'Ferretry can only open folders inside /home/k.',
+      'Folders outside /home/k open only for the owner, or for a device that may change files here.',
     );
 
     await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
