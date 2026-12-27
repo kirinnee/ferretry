@@ -506,3 +506,88 @@ describe('a commit made from outside the line in hand', () => {
     expect(said(journals).filter(words => words === 'more words')).toHaveLength(1);
   });
 });
+
+/** The first ferret's run file opens only when the test lets it, once `hold()` was called. */
+class GatedJournals extends MemoryRunJournals {
+  #gate: PromiseWithResolvers<void> | undefined;
+  hold(): void {
+    this.#gate = Promise.withResolvers<void>();
+  }
+  release(): void {
+    this.#gate?.resolve();
+  }
+  override async open(ferret: FerretId) {
+    if (ferret === FERRET) await this.#gate?.promise;
+    return await super.open(ferret);
+  }
+}
+
+describe('a change of the model on a held agent, and a restart', () => {
+  const echo = { setAnswer: 'echo' as const, setDelayMs: 200 };
+  const usersOf = (journals: MemoryRunJournals) =>
+    (journals.chat.get(FERRET) ?? []).flatMap(record => (record.kind === 'user' ? [record.text] : []));
+
+  test('a message held during a change that is cut by a restart is in the run file and goes out once', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, { ...echo, prompts: [[{ update: text('ok') }], []] });
+    const changing = w.runner.setOptions(FERRET, { model: 'm2' });
+    expect(await w.runner.queue?.(handle, 'held while the model changes')).toBe('held');
+    expect(runOf(journals).queue).toEqual(['held while the model changes']);
+    await w.runner.shutdown();
+    await changing.catch(() => undefined);
+    const next = w.restarted();
+    next.boot();
+    await until(() => usersOf(journals).length === 1);
+    await until(async () => (await next.look(handle, FERRET))?.atPrompt === true);
+    expect(usersOf(journals)).toEqual(['held while the model changes']);
+    expect(runOf(journals).queue).toEqual([]);
+  });
+
+  test('a message held during a change that ends first starts by the prompt\'s own step: a restart then sends it no second time', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, { ...echo, prompts: [[{ update: text('ok') }], []] });
+    const changing = w.runner.setOptions(FERRET, { model: 'm2' });
+    expect(await w.runner.queue?.(handle, 'held while the model changes')).toBe('held');
+    expect(await changing).toMatchObject({ kind: 'set' });
+    await until(() => usersOf(journals).length === 1);
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    expect(runOf(journals).queue).toEqual([]);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    await until(async () => (await next.look(handle, FERRET))?.atPrompt === true);
+    expect(usersOf(journals)).toEqual(['held while the model changes']);
+  });
+
+  test('a change right after a restart waits for the join: it is not "unavailable" for an agent that is alive', async () => {
+    const slow = new GatedJournals();
+    const { w } = await open(slow);
+    const handle = await started(w, echo);
+    await w.runner.shutdown();
+    slow.hold();
+    const next = w.restarted();
+    next.boot();
+    let outcome: unknown;
+    const asked = next.setOptions(FERRET, { model: 'm2' }).then(result => {
+      outcome = result;
+    });
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(outcome).toBeUndefined();
+    slow.release();
+    await asked;
+    expect(outcome).toMatchObject({ kind: 'set' });
+    expect(await next.alive(handle, FERRET)).toBe(true);
+  });
+
+  test('a question open is busy: nothing is sent to the agent', async () => {
+    const { w } = await open();
+    const handle = await started(w, {
+      ...echo,
+      prompts: [[{ permission: asking('t1'), proceed: true }, { wait: 5_000 }, { end: 'end_turn' }]],
+    });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    expect(await w.runner.setOptions(FERRET, { model: 'm2' })).toEqual({ kind: 'busy' });
+    expect(await w.methods()).not.toContain('session/set_config_option');
+  });
+});

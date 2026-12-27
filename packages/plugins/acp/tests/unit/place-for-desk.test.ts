@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Live } from '../../daemon/runner.ts';
-import { placeForDesk } from '../../daemon/held-runs.ts';
+import { placeForDesk, placeNotBack } from '../../daemon/held-runs.ts';
 
 /** A made-up agent in hand: only what `placeForDesk` reads. */
 const live = (parts: {
@@ -45,5 +45,11 @@ describe('the place a desk commit carries', () => {
 
   test('no agent held: no place', () => {
     expect(placeForDesk({ view: {}, keeper: undefined } as unknown as Live, true)).toBeUndefined();
+  });
+
+  test('the place saved never goes back: a later one wins, an earlier one is dropped, none keeps the saved one', () => {
+    expect(placeNotBack(160, 100)).toBe(160);
+    expect(placeNotBack(100, 160)).toBe(160);
+    expect(placeNotBack(160, undefined)).toBe(160);
   });
 });

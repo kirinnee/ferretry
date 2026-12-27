@@ -828,11 +828,7 @@ export class AcpRunner implements Runner, AcpApi {
         // The place goes with the commit by what the line in hand is (see `placeForDesk`), never behind a question with no card yet, and it
         // never goes back (a tap chained behind a question's own commit runs before the reader has moved on).
         const place = placeForDesk(now, own === true);
-        now.steps.change(run => ({
-          ...run,
-          asks: line.all(),
-          ...(place === undefined ? {} : { place: Math.max(run.place, place) }),
-        }));
+        now.steps.change(run => ({ ...run, asks: line.all(), place: placeNotBack(run.place, place) }));
         await now.steps.commit();
       },
       respond: (rpcId, result) => live().child?.respond(rpcId, result) ?? false,

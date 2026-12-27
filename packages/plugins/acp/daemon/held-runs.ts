@@ -242,6 +242,10 @@ export function giveBack(live: Live, erased: WeakMap<Live, number>): void {
     .catch(() => erased.set(live, from));
 }
 
+/** The place saved with a desk commit never goes back: a tap chained behind a question's own commit runs before the reader has moved on. */
+export const placeNotBack = (saved: number, place: number | undefined): number =>
+  place === undefined ? saved : Math.max(saved, place);
+
 /**
  * The place a commit of the question desk carries. By what the line in hand is, not by who commits: a commit made for the line itself
  * (`own`: the request, a word of its tool) goes with the place behind it; a commit from outside (a tap, a Stop) while a QUESTION is in
