@@ -32,7 +32,7 @@ import {
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
 import { OPENCODE_TOOL } from './shared/opencode-half.ts';
-import { isOpencodeProviderVariable, opencodeNativeEnv } from '../../contract/opencode-provider.ts';
+import { isOpencodeProviderVariable, opencodeKeyAnswer, opencodeNativeEnv } from '../../contract/opencode-provider.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -354,9 +354,11 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       // reference, and nothing of the other halves. A login without that half keeps the shared variables it always had.
       if (harness === OPENCODE_TOOL && file.opencode !== undefined) {
         const own: Record<string, string> = {};
-        for (const [name, value] of Object.entries(file.opencode.env)) {
-          if (isOpencodeProviderVariable(name) && !looksLikeRawSecret(name, value)) own[name] = value;
-        }
+        // The one answer decides: a login at another address than its preset's gives the half out only when it is a key of its own.
+        if (opencodeKeyAnswer(file).kind === 'key')
+          for (const [name, value] of Object.entries(file.opencode.env)) {
+            if (isOpencodeProviderVariable(name) && !looksLikeRawSecret(name, value)) own[name] = value;
+          }
         return own;
       }
       // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
