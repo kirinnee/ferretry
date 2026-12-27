@@ -3,7 +3,7 @@
  * repository by its address one after the other; each row goes copying then here, or failed with Try again; no Cancel is offered.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { ChooseFromGithub } from '../../../app/features/repository-pick/choose-from-github.tsx';
 import { ProjectInfoSchema } from '../../../contract/index.ts';
 import { type Call, clickEvent, PROJECT, scripted } from './support/client.ts';
@@ -45,6 +45,7 @@ const job = (state: string, words = 'The repository is here.') => ({
 
 const open = async (routes: Record<string, unknown>, extra?: Record<string, unknown>, memory?: unknown) => {
   // The ticks are kept in the tab's session memory: one test's tick must not reach the next.
+  ensureDom();
   window.sessionStorage.clear();
   if (memory !== undefined) window.sessionStorage.setItem(`fy.repopick.project-${PROJECT.id}`, JSON.stringify(memory));
   const calls: Call[] = [];
@@ -352,11 +353,12 @@ describe('Choose from GitHub', () => {
           jobs: [
             { ...job('copying', 'Copying.'), account: 'github-2', login: 'bea' },
             {
-              ...job('not-copied', 'x'),
+              ...job('not-copied', "GitHub's limit for @bea is used up, so the copies still waiting were not started."),
               id: '7a1f6b0e-0a37-4a53-9d8a-0d8f1cd3a222',
               repositoryId: 2,
               account: 'github-2',
               login: 'bea',
+              until: '2026-12-27T20:30:00.000Z',
             },
           ],
           words: 'Nothing is running.',
@@ -662,6 +664,7 @@ describe('Choose from GitHub', () => {
   it('a row that was copying and is no longer among the computer jobs ends: cut short, with its words and Try again', async () => {
     const client = scripted({
       [ACCOUNTS]: [],
+      'GET /v1/projects': [PROJECT],
       [STATE]: { project: PROJECT.id, jobs: [], words: 'Half copied in /w/x/.fy-copy-1. Try again starts new.' },
     });
     const resume = {

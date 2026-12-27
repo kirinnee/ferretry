@@ -3,7 +3,7 @@
  * ("Here, in <folder>") and the heading "Repositories added", until the page is left; a page opened again has none.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
@@ -79,6 +79,7 @@ const client = (copied: { done: boolean }): ProjectsClient => {
 
 describe('the empty project question after a press', () => {
   it('stays with its rows and says "Repositories added" once the one repository is here', async () => {
+    ensureDom();
     window.sessionStorage.clear();
     // The picker's search pause is a real timer the unit guard refuses: here it fires at once.
     const realTimeout = window.setTimeout;
