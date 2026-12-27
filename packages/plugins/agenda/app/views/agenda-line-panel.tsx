@@ -85,19 +85,33 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const count = chipCount(groups, cut);
   const lead = count.shown[0];
   const answers = count.parts.find(part => part.id === 'answers');
-  // ONE gentle movement when the number of items that need the owner (or whose answer is new) GROWS: only a rise from a number already drawn
-  // here (a first drawing, a reload, a reconnect or another chat starts from nothing and moves nothing), never a fall.
+  // ONE gentle movement when the number of items that need the owner (or whose answer is new) GROWS: only a rise from a number already KNOWN
+  // here (a list read and empty is 0, so the first item that arrives calls; a chat opened with 3 moves nothing, a reload, a reconnect or another
+  // chat starts from nothing), never a fall. The movement is taken away when it ends (and at the latest after a second, with reduced motion
+  // it never plays), so the button that comes back (an item opened and closed) does not play it again without a new item.
   const waiting = groups
     .filter(group => group.id === 'needs-you' || group.id === 'answers')
     .reduce((sum, group) => sum + group.rows.length, 0);
-  const drawnWaiting = drawn ? waiting : null;
+  const knownWaiting = read && !list.held && place !== null ? waiting : null;
   const lastWaiting = useRef<number | null>(null);
-  const [grew, setGrew] = useState(0);
+  const risen = useRef(0);
+  const [moving, setMoving] = useState<'a' | 'b' | null>(null);
   useEffect(() => {
     const before = lastWaiting.current;
-    lastWaiting.current = drawnWaiting;
-    if (before !== null && drawnWaiting !== null && drawnWaiting > before) setGrew(step => step + 1);
-  }, [drawnWaiting]);
+    lastWaiting.current = knownWaiting;
+    if (before !== null && knownWaiting !== null && knownWaiting > before) {
+      risen.current += 1;
+      setMoving(risen.current % 2 === 1 ? 'a' : 'b');
+    }
+  }, [knownWaiting]);
+  useEffect(() => {
+    if (moving === null) return undefined;
+    const done = setTimeout(() => setMoving(null), 1000);
+    return () => clearTimeout(done);
+  }, [moving]);
+  useEffect(() => {
+    if (!drawn) setMoving(null);
+  }, [drawn]);
   return (
     <>
       <span aria-hidden="true" data-dock-anchor="" hidden ref={anchor} />
@@ -134,7 +148,8 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
               className="fy-agenda-number"
               data-agenda-line=""
               // Two names for one movement, so a second rise replays it without drawing the button again (which would take its focus).
-              data-grew={grew === 0 ? undefined : grew % 2 === 1 ? 'a' : 'b'}
+              data-grew={moving ?? undefined}
+              onAnimationEnd={() => setMoving(null)}
               data-tone={count.tone}
               onClick={event => {
                 // Safari does not focus a pressed button; the list gives the focus back to whatever had it.

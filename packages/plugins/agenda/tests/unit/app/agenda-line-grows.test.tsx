@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
@@ -66,5 +66,45 @@ describe('the agenda number when something waits', () => {
     world.changed();
     await spin();
     expect(key()?.getAttribute('data-grew'), 'a second rise plays it again under the other name').toBe('b');
+  });
+
+  it('moves for the FIRST item that arrives in a chat whose list was read and empty (none to one), and is taken away when the movement ends', async () => {
+    const world = askWorld({ '': page([]) });
+    const table = tableOf(world, DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    await spin();
+    expect(root.querySelector('[data-agenda-line]'), 'no open item: not drawn').toBeNull();
+    world.daemon.pages[''] = page([mine(1)]);
+    world.changed();
+    await spin();
+    const key = () => root.querySelector('[data-agenda-line]');
+    expect(key()?.getAttribute('data-grew'), 'none to one calls').toBe('a');
+    await interact(() => {
+      key()?.dispatchEvent(new Event('animationend', { bubbles: true }));
+    });
+    expect(
+      key()?.hasAttribute('data-grew'),
+      'the movement is taken away when it ends: a button that comes back plays nothing',
+    ).toBe(false);
+  });
+
+  it('a chat opened with three items moves nothing', async () => {
+    const world = askWorld({ '': page([mine(1), mine(2), mine(3)]) });
+    const table = tableOf(world, DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    await spin();
+    expect(root.querySelector('[data-agenda-line]')?.hasAttribute('data-grew')).toBe(false);
   });
 });
