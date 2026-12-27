@@ -123,6 +123,21 @@ const openClosedStatement = (row: Pick<AskDb, 'id' | 'version'>, at: string): St
   expectChanges: 1,
 });
 
+/**
+ * The ferret that leads the topic learns, at its next turn and as one quiet line, that the owner closed it: else it goes on working for a
+ * topic nobody reads. The line is held (it wakes nobody), is the same sentence a write onto the closed topic is refused with, and a failure
+ * to tell never undoes the close: it has happened and stays.
+ */
+async function tellLead(ctx: TopicsContext, row: Pick<AskDb, 'id' | 'from_ferret'>, fact: ClosedFact): Promise<void> {
+  const lead = row.from_ferret;
+  if (ctx.deps.tell === undefined || lead === null || lead === '' || isOwner(lead)) return;
+  try {
+    await ctx.deps.tell(lead, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`);
+  } catch {
+    // A ferret that cannot be told learns it from the refusal of its next write: the close is the owner's and stays.
+  }
+}
+
 /** Closes the topic `ref` for the owner. An already closed or archived topic is left as it is. */
 export async function closeTopic(
   ctx: TopicsContext,
@@ -154,7 +169,10 @@ export async function closeTopic(
   });
   if (!done.ok && done.error.kind === 'stale')
     throw new AskRefusedError(`${ref} changed while it was closed: read it again`, 'stale');
-  if (!unwrap(done).replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
+  if (!unwrap(done).replayed) {
+    ctx.deps.publish.changed({ ask: idText(row.id) });
+    await tellLead(ctx, row, fact);
+  }
   return { closed: true };
 }
 

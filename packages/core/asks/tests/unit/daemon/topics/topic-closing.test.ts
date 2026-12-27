@@ -626,3 +626,70 @@ describe('an older build', () => {
     expect(await stateOf(topic.id)).toBe('open');
   });
 });
+
+describe('the lead is told that the owner closed its topic', () => {
+  const told: { to: string; text: string; sendId: string }[] = [];
+  let refuse = false;
+  let telling: TopicsService;
+  beforeAll(() => {
+    telling = new TopicsService({
+      store: rig.store(),
+      asks: rig.service(),
+      clock,
+      publish: { changed: () => undefined },
+      activity: ((key: string) =>
+        key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] }) as never,
+      tell: async (to, text, sendId) => {
+        if (refuse) throw new Error('nobody there');
+        told.push({ to, text, sendId });
+      },
+    });
+  });
+
+  test('one line goes to the ferret that leads it, with who closed it and why, once', async () => {
+    told.length = 0;
+    const topic = await made();
+    tick += 1;
+    await telling.closeTopic('host', topic.id, 'the harbour is done');
+    expect(told).toHaveLength(1);
+    expect(told[0]?.to).toBe('ferret-a');
+    expect(told[0]?.text).toContain(`The owner closed #T${topic.id.slice(1)}`);
+    expect(told[0]?.text).toContain('the harbour is done');
+    expect(told[0]?.sendId).toContain(`topic-closed:${topic.id.slice(1)}:`);
+    // Closing again says nothing more: it was already closed.
+    await telling.closeTopic('host', topic.id, 'again');
+    expect(told).toHaveLength(1);
+  });
+
+  test('a ferret that cannot be told never undoes the close', async () => {
+    told.length = 0;
+    refuse = true;
+    try {
+      const topic = await made();
+      tick += 1;
+      expect(await telling.closeTopic('host', topic.id, undefined)).toEqual({ closed: true });
+      expect(await stateOf(topic.id)).toBe('archived');
+      expect(told).toHaveLength(0);
+    } finally {
+      refuse = false;
+    }
+  });
+
+  test('a topic with no lead, or one led by the owner, tells nobody', async () => {
+    told.length = 0;
+    const own = await telling.createTopic(
+      'asks',
+      { topic: { title: 'The owner wrote this one', premise: 'Owner words', tabs: [] } },
+      meta('host'),
+    );
+    tick += 1;
+    await telling.closeTopic('host', own.id, undefined);
+    expect(told).toHaveLength(0);
+  });
+
+  test('a service with nobody to tell closes as before', async () => {
+    const topic = await made();
+    tick += 1;
+    expect(await topics.closeTopic('host', topic.id, undefined)).toEqual({ closed: true });
+  });
+});
