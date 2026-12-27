@@ -1,5 +1,5 @@
 /** THE PAGE LAST READ UNDER EACH GROUP, per topic and device: kept in the browser, and never a reason for a page to fail. */
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom } from '@ferretry/app/testing';
 import { pagesReadOf } from '../../../app/lib/topic-page-reads.ts';
 
@@ -34,15 +34,22 @@ describe('the page last read under a group', () => {
   });
 
   it('keeps a read for this visit when the browser refuses to store it', () => {
-    const refuse = spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('full');
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('full');
+        },
+      },
     });
     try {
       const read = pagesReadOf('d1', 'A1');
       read.set('Plan', 'dates');
       expect(read.get('Plan')).toBe('dates');
     } finally {
-      refuse.mockRestore();
+      if (real !== undefined) Object.defineProperty(globalThis, 'localStorage', real);
     }
   });
 });
