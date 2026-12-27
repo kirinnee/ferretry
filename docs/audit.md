@@ -289,4 +289,4 @@ the device performing the act is excluded. No plaintext enters the notification 
 
 ## The mode switches
 
-A press on one ferret's **Agenda**, **Work** or **Topics** switch is recorded as `agenda.mode-changed`, `work.mode-changed` or `topics.mode-changed`, with who pressed it and which ferret (names and ids only, never a word of anything the ferret holds). The Topics press matters most: it opens and shuts the right to merge on a stored `own`. Only the owner turns Topics on; a refused press (a ferret asking for on) writes nothing and changes nothing.
+A press on one ferret's **Agenda**, **Work** or **Topics** switch is recorded as `agenda.mode-changed`, `work.mode-changed` or `topics.mode-changed`, with who pressed it and which ferret (names and ids only, never a word of anything the ferret holds). The Topics press matters most: it opens and shuts the right to merge on a stored `own`. Only the owner turns Topics on; a refused press (a ferret asking for on) is recorded with its outcome, and changes nothing.

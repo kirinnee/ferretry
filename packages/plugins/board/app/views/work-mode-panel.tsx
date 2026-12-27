@@ -21,14 +21,15 @@ export function createWorkModePanel(runtime: BoardRuntime) {
       runtime
         .ferrets()
         .then(rows => setHelper(rows.find(row => row.id === subject)?.parent !== undefined))
-        .catch(() => undefined);
+        // The list failed: a helper is not known, so the switch is drawn (the daemon refuses what a helper may not do anyway).
+        .catch(() => setHelper(false));
     }, [subject]);
     useEffect(() => {
       if (subject === undefined) return;
       runtime.client
         .call('GET /v1/ferrets/:ferretId/work-mode', { params: { ferretId: subject } })
         .then(read => setOn(ModeReadingSchema.parse(read).enabled))
-        .catch(() => setHelper(false));
+        .catch(() => undefined);
     }, [subject]);
     const flip = useCallback(
       (next: boolean): void => {
