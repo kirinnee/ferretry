@@ -123,6 +123,8 @@ const record = async () => {
 
 describe('a project of 60 GitHub repositories, through the real daemon', () => {
   test('the scan keeps all 60, and every list of repositories answers 200 and says what it left out', async () => {
+    // A started daemon is still settling (its first minutes allocate and release): the baseline is read after it did.
+    await Bun.sleep(5_000);
     const before = await rssKb(child?.pid ?? 0);
     const started = await asHost('POST', `/v1/projects/${projectId}/repos/scan`);
     expect(started.status).toBe(202);
@@ -157,6 +159,7 @@ describe('a project of 60 GitHub repositories, through the real daemon', () => {
     expect(
       (answers.watch as { projects: { waiting?: number }[] }).projects.find(each => each.waiting !== undefined),
     ).toBeUndefined();
+    await Bun.sleep(2_000);
     const after = await rssKb(child?.pid ?? 0);
     console.info(
       `DAEMON60 scan_ms=${scanMs} rss_before_mb=${Math.round(before / 1024)} rss_after_mb=${Math.round(after / 1024)}`,

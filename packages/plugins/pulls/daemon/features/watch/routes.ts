@@ -1,7 +1,7 @@
 import { ApiError, type CallContext, errorResponse, jsonResponse } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import type { GitAccount } from '@ferretry/plugin-git-accounts/contract';
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import { ProjectIdSchema, type ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
   PULLS_CODES,
   settingsOf,
@@ -30,7 +30,7 @@ const readOptions = (call: CallContext): { readonly passive: boolean; readonly p
   const project = query.get('project');
   if (passive !== undefined && (passive.length !== 1 || passive[0] !== '1')) return refuse();
   if (project !== undefined && project.length !== 1) return refuse();
-  const named = project === undefined ? undefined : WatchProjectIdSchema.safeParse(project[0]);
+  const named = project === undefined ? undefined : ProjectIdSchema.safeParse(project[0]);
   if (named !== undefined && !named.success) return refuse();
   return { passive: passive !== undefined, ...(named?.success ? { project: named.data } : {}) };
 };

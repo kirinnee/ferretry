@@ -141,8 +141,8 @@ describe('the secret-shape scan', () => {
   test('a project of 500 repositories and 500 from elsewhere is one file under the size line; one over it is left out as too large, the others are built', () => {
     const many = (count: number, tail: string) =>
       Array.from({ length: count }, (_, n) => ({
-        path: `g${String(n % 25)}/r${String(n)}`,
-        remote: `https://github.com/octo/r${String(n)}${tail}`,
+        path: `group-${String(n % 25)}/a-repository-with-a-fairly-long-folder-name-${String(n)}`,
+        remote: `https://github.com/an-organisation-with-a-long-name/a-repository-with-a-fairly-long-name-${String(n)}${tail}`,
         provider: 'github' as const,
       }));
     const big = project({
