@@ -9,6 +9,7 @@
 import { BottomSheet, Button, Dialog, useLayoutMode } from '@ferretry/app/ui';
 import { FolderPlus } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { newFolderProblem } from './folders-api.ts';
 
 export interface NewFolderDialogProps {
@@ -36,7 +37,8 @@ export function NewFolderDialog({ open, parent, onMake, onClose }: NewFolderDial
     />
   );
   if (phone) {
-    return (
+    // Drawn in the body: inside "Choose a folder" (a sheet moved by a transform) "fixed" would mean that sheet, not the screen.
+    return createPortal(
       <BottomSheet
         id="explorer-new-folder"
         open={open}
@@ -51,7 +53,8 @@ export function NewFolderDialog({ open, parent, onMake, onClose }: NewFolderDial
           </h2>
           {open && form}
         </div>
-      </BottomSheet>
+      </BottomSheet>,
+      document.body,
     );
   }
   return (
