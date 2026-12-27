@@ -1,12 +1,13 @@
-import { type BurnLogin, BURN_KEEP_MS, weightedRises } from '../../../contract/quota-burn.ts';
+import { type BurnLogin, weightedRises } from '../../../contract/quota-burn.ts';
+import { byHarness, type HarnessKind, supportedKindOfKey } from '../shared/harness.ts';
 import { CLAUDE_PLAN_SIZES } from '../../../contract/quota-together.ts';
 import type { LoginBurn, QuotaHistoryState } from '../../../contract/wire.ts';
 
 /** Readings of one login are kept this long, and at most this many (the schema's own bound). */
 const KEEP_MS = 60 * 24 * 60 * 60 * 1000;
 const KEEP_COUNT = 6000;
-/** Codex has no size table: each Codex login's week counts as one week of its own. */
-const CODEX_WEEK_SIZE = 10;
+/** A maker with no size table: each login's week counts as one week of its own (an Ultra week is the unit, so 10). */
+const OWN_WEEK_SIZE = 10;
 /** An Ultra week is 10 times a Pro week: what `size` is measured against (`quota-burn.ts`). */
 const ULTRA_SIZE = 10;
 
@@ -58,9 +59,9 @@ export function recordWeeks(
 /** What the Status page draws its bars from: the climbs of each maker's logins, weighed, and the logins whose size is not known. */
 export function burnOf(history: QuotaHistoryState, rows: readonly WeekRow[], now: number): LoginBurn {
   const makers: LoginBurn['makers'][number][] = [];
-  for (const kind of ['claude', 'codex'] as const) {
-    const mine = rows.filter(row => row.harness === (kind === 'claude' ? 'claude-code' : 'codex'));
-    if (mine.length === 0) continue;
+  const kinds = [...new Set(rows.flatMap(row => supportedKindOfKey(row.harness) ?? []))].sort();
+  for (const kind of kinds) {
+    const mine = rows.filter(row => supportedKindOfKey(row.harness) === kind);
     const logins: BurnLogin[] = mine.map(row => ({
       id: row.id,
       ...sizeOf(kind, row),
@@ -72,21 +73,20 @@ export function burnOf(history: QuotaHistoryState, rows: readonly WeekRow[], now
     }));
     const { rises, unknownSize } = weightedRises(logins, now);
     const held = logins.reduce((sum, login) => sum + (login.size === undefined ? 0 : login.size / ULTRA_SIZE), 0);
-    makers.push({
-      kind,
-      rises: rises.filter(rise => rise.at > now - BURN_KEEP_MS).map(rise => ({ at: rise.at, points: rise.points })),
-      unknownSize,
-      held,
-    });
+    makers.push({ kind, rises: rises.map(rise => ({ at: rise.at, points: rise.points })), unknownSize, held });
   }
   return { format: 1, makers };
 }
 
-const sizeOf = (kind: 'claude' | 'codex', row: WeekRow): { readonly size?: number } => {
-  if (kind === 'codex') return { size: CODEX_WEEK_SIZE };
-  const size =
-    row.planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, row.planType)
-      ? CLAUDE_PLAN_SIZES[row.planType]
-      : undefined;
-  return size === undefined ? {} : { size };
-};
+/** Claude's size is its plan's (unknown where the plan is not); a maker with no plan table counts each login's week as one week of its own. */
+const sizeOf = (kind: HarnessKind, row: WeekRow): { readonly size?: number } =>
+  byHarness(kind, {
+    claude: () => {
+      const size =
+        row.planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, row.planType)
+          ? CLAUDE_PLAN_SIZES[row.planType]
+          : undefined;
+      return size === undefined ? {} : { size };
+    },
+    codex: () => ({ size: OWN_WEEK_SIZE }),
+  });

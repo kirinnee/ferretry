@@ -1676,7 +1676,8 @@ export const LoginBurnSchema = z.strictObject({
   makers: z
     .array(
       z.strictObject({
-        kind: z.enum(['claude', 'codex']),
+        /** The maker's word (the harness kind Logins serves), the page's key for its block. */
+        kind: NonEmpty,
         rises: z
           .array(z.strictObject({ at: z.number().int().nonnegative(), points: z.number().positive() }))
           .max(20_000)
