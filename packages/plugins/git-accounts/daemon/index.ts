@@ -267,6 +267,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
         mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
         help: args => service.help(args),
+        holdsSecret: async text => await kernel.redaction.read(async scope => scope.text(text) !== text),
         audit: async draft => await needs.gate.audit(draft),
       });
       const ssh = new GitSshCheck({

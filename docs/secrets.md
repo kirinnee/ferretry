@@ -3313,9 +3313,8 @@ secret ("Per-session scoping" above), and a GitHub token is too strong for that.
   file is out of the seam: ferrets clone and push with `git` and the account's SSH key, never through `gh`.
   - the argv must pass a strict **allow-list of subcommand + flags**, not a deny-list: - `api` (REST or GraphQL on `api.github.com` only; one endpoint) takes only `-X/--method`, `-H/--header`,
     `-f/--raw-field key=value` and `--paginate`. `-F/--field`, `--input`, any argument starting with `@` or
-    containing `=@`, and an endpoint that is not an `api.github.com` path are refused; - `pr` (`list view diff checks comment review create edit close reopen merge`), `issue` (`list view create comment edit
-close reopen`), `run` (`list view watch cancel rerun`), `workflow` (`list view`), `repo view`, `release`
-    (`list view`) and `search` (`repos issues prs code commits`) take no flag that names a file or directory
+    containing `=@`, and an endpoint that is not an `api.github.com` path are refused; - every other command is one the table names and holds open
+    (`packages/plugins/git-accounts/contract/gh-acts.ts`, "Ferretry's `gh`" below), and takes no flag that names a file or directory
     (`--body-file`, `-F`, `--notes-file`, `--input`) and no `--hostname`;
   - **`--jq`/`-q` runs only in a separate tokenless formatter**, never in the child holding the token. The daemon strips
     the filter, runs the bound `gh` with `--json` fields (the `api` command already returns JSON), then sends only its
@@ -3803,8 +3802,7 @@ account's token"). The token is never in the ferret's environment, never in a re
   accounts, and `gh` works inside one or with `-R`. `gh pr create` needs `--head <branch>` (the client fills it), and a folder the project has not scanned
   needs `-R`.
 
-**The policy** (`gh-policy.ts`, pure) is an allow-list of commands and subcommands in front of the seam, and it says what
-to do instead:
+**The policy** (`gh-policy.ts`, pure) stands in front of the seam and says what to do instead:
 
 | Form                                                                                                                                                                      | Answer points to                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -3813,16 +3811,16 @@ to do instead:
 | `--version`, `help`, `--help` anywhere                                                                                                                                    | bound gh runs without a token or linked account, with empty config   |
 | `config` (any)                                                                                                                                                            | nothing to configure                                                 |
 | `extension`/`ext`, `alias`, `codespace`/`cs`, an unknown top-level name                                                                                                   | not available                                                        |
-| `pr checkout`/`co`, `repo clone`/`sync`, `repo fork --clone`, `repo create --source/--push`, `gist clone`, `issue develop --checkout`, `run download`, `release download` | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
+| `pr checkout`/`co`, `repo clone`/`sync`, `gist clone`, `run download`, `release download`                                                                                 | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
 | `--hostname` (any)                                                                                                                                                        | github.com only                                                      |
-| `--body-file`, `-F`, `--notes-file`, `--input`                                                                                                                            | pass the text itself                                                 |
+| `--body-file`, `-F` with `pr` and `issue`                                                                                                                                 | read on the ferret’s side and sent as text                           |
+| any other `--body-file`, `-F`, `--notes-file`, `--input`                                                                                                                  | pass the text itself                                                 |
 | `--jq`/`-q` (including `--jq=…`, `-q…`)                                                                                                                                   | separate bound jq/gojq; empty environment; JSON stdin only           |
 | `--template`/`-T`                                                                                                                                                         | use --jq instead                                                     |
 | `pr create` without `--head`, or with `--fill`                                                                                                                            | give `--head`, `--title`, `--body`                                   |
 
-**The seam stays the authority.** `GitAccountsApi.run` (B1) has its own, narrower allow-list, reviewed on its own, and
-every call that passes here must pass there too, so **the effective surface is the intersection**. Its sentence is passed
-on when it refuses. B9 widens nothing under it; widening it needs a lead decision and a security review of its own.
+**The seam stays the authority.** `GitAccountsApi.run` (B1) checks every call again, the commands by the same table and the flags by its own
+rule; its sentence is passed on when it refuses. Opening a row needs a security review of its own.
 
 Bounds: 120 s per stage (gh and any tokenless formatter; a followed run, `run watch` or `pr checks --watch`, gets the seam's 300 s ceiling); at most 4 runs at
 once per ferret (including help/version, even with no linked account); **4 MiB per stream, enforced where the output is read**: the seam runs `gh` through the kernel's
@@ -3867,11 +3865,21 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
   gets that project's account for its own folder. Ferretry does not claim a ferret cannot use another project's
   account: it claims a ferret cannot pick one by naming a path other than its own work folder's.
 
-**GAP — what the plan wanted and the seam still refuses.** No stdin and no file slots (`--body-file`, `-F`, `--input`,
-`release upload`, `gist create` from files); no `repo create|edit|fork`, `secret`, `variable`, `label`, `cache`, `ruleset`,
-`gist`, `project`, `org`, `browse`, `status`, `pr ready|status`, `workflow run|enable|disable`, `release create|edit|delete`,
-`issue delete|lock|pin|transfer|develop`: they pass the policy above and are then refused by the seam with its
-sentence. Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
+**One table says what a ferret may do on GitHub** (`packages/plugins/git-accounts/contract/gh-acts.ts`): every command and every REST write has a
+row, and the sentences, the seam and the project fence ask the same table, so `gh api` follows the row of the command, reading and writing. A
+GraphQL query can ask for everything at once, so it needs every row that looks. Of headers a ferret sends `Accept`, `X-GitHub-Api-Version` and
+`If-None-Match` only. **What no row names is
+refused**: a command a later `gh` adds, an unknown path, a GraphQL mutation, commit statuses and check results. Open by itself: pull requests, issues
+and CI as before, marking a draft as ready, updating a branch, labels, pin and lock, and all reading (variables, the NAMES of secrets, workflows, rules,
+caches, gists and projects too). Closed until the person can choose (Off, Ask me, On): starting a workflow, releases, a new repository, setting a variable or a
+secret, deleting, gists and GitHub projects; the refusal names the row. Never: the token, `gh`'s config, extensions, aliases.
+**Updating a branch** writes the pull request's own branch, so it is read right before: a branch in another repository is refused, and one that is its
+repository's default branch is a push to it, which only the person lets through; GitHub gets the commit that was read and updates no other. **A text from a file** (`--body-file`, or `-` for standard input, up
+to 65,536 characters) is read by the ferret's own process with its own rights and sent as text; the daemon opens no file a ferret names. A command
+that holds a value of the Vault is refused, wherever in it the value stands. **GAP:** `gh pr close --delete-branch` deletes a branch and is open, as a
+`git push --delete` is.
+
+Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
 whose remote changed since reads the old one until Projects rescans.
 
 ### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
@@ -4065,9 +4073,9 @@ the pane. It prints the variable's NAME and never a value.
   and no token, so it can do nothing as the account; it can still use the _host's_ `gh` sign-in if the host's `gh` reads
   a token from somewhere Ferretry does not set (`GH_TOKEN` exported by a login or a shell rc). Ferretry cannot stop a
   process of the same user from reading the user's own files; `fy gh-doctor` says when it happens.
-- **GAP: no stdin and no files.** `fy gh` sends the argument list and the folder only. B9's seam refuses every flag that
-  reads a local file, so there is nothing to send them to (`--body-file`, `-F`, `--input`, `-` for stdin): pass the text
-  itself.
+- **Files.** `fy gh` sends the argument list and the folder only. The text of a `--body-file` is read by `fy gh` itself, from the checkout the
+  ferret stands in or the temp folder (links followed) or standard input, and sent as an argument: a guard against a slip, not a wall. Every
+  other flag that reads a local file is refused.
 - **The client must be discoverable in a trusted install.** Discovery runs no client and excludes
   state-home folders. The installed client is pinned to its real path and rechecked before exec. A missing or
   untrusted client refuses linked launches; the next launch tries again. **GAP:** the shim itself remains a same-user file,

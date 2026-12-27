@@ -67,6 +67,7 @@ async function boot(
     /** Checkouts no project names, by folder. */
     trees?: Record<string, string>;
     standing?: () => CallStanding;
+    secrets?: readonly string[];
     spawn?: (call: Call) => SpawnResult | Promise<SpawnResult>;
     bindProgram?: PathsPort['bindProgram'];
     /** The daemon's PATH, the executables the kernel finds, and what it says is in the state home (default: a plain /usr/bin/gh). */
@@ -86,6 +87,7 @@ async function boot(
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
     ),
     ...(options.bindProgram === undefined ? {} : { bindProgram: options.bindProgram }),
+    ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ...(options.where?.held === undefined ? {} : { stateHomeHolding: options.where.held }),
     gate: new StandInAdmission(() => (connecting ? ownerStanding() : (options.standing ?? (() => ownerStanding()))())),
     fakes: { sealed, gate },
@@ -597,18 +599,21 @@ describe('what is refused is answered with a sentence, audited as refused, and n
     expect(everything(world)).not.toContain(FAKE_TOKEN);
   });
 
-  test('GAP made visible: what the plan wanted but the B1 seam still refuses is passed on as its sentence, nothing is run', async () => {
+  test('a closed row, a Vault value and a branch nobody could read are refused as sentences; an open row runs', async () => {
     const { root } = projectFolder();
-    const world = await boot({ projects: [linked(root)] });
-    for (const argv of [
-      ['repo', 'create', 'new-thing'],
-      ['secret', 'list'],
-      ['pr', 'ready', '3'],
-    ]) {
-      const refused = (await world.gh(argv, root)).json<{ refused: string }>();
-      expect(refused.refused).toContain('gh is not run that way');
-    }
+    const world = await boot({
+      projects: [linked(root)],
+      ferretFolders: { mine: root },
+      standing: () => ferretStanding('mine' as never),
+      secrets: ['kept-in-the-vault'],
+    });
+    const said = async (...argv: string[]) => (await world.gh(argv, root)).json<{ refused?: string }>();
+    expect((await said('pr', 'comment', '3', '--body', 'x kept-in-the-vault')).refused).toContain('keeps secret');
+    expect((await said('repo', 'create', 'new-thing')).refused).toContain('"Make a repository" is not open');
+    expect((await said('pr', 'update-branch', '3')).refused).toContain('was not updated');
     expect(world.calls).toHaveLength(0);
+    expect((await said('pr', 'ready', '3')).refused).toBeUndefined();
+    expect(world.calls.at(-1)?.args).toEqual(['pr', 'ready', '-R', 'acme/app', '3']);
   });
 });
 
