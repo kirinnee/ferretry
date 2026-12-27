@@ -1,7 +1,7 @@
 import type { VaultApi } from '@ferretry/core-vault/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { BrowserIdentityGuide, BrowserMachineSignInAnswer } from '../../contract/port.ts';
-import { MACHINE_WINDOW, type MachineWindowPorts } from './machine-window.ts';
+import type { MachineWindowPorts } from './machine-window.ts';
 import type { RecoverySnapshot } from './recovery-page.ts';
 import {
   DRIVE_WORDS,
