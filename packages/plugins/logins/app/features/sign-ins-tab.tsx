@@ -11,7 +11,7 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { keyRefused, LOGIN_METER_SLOT, type LoginView, planWarnings, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
@@ -445,6 +445,19 @@ type CardAct = 'sign-in' | 'disable' | 'remove';
  * name, and under it Remove and, for a login that needs one, its sign-in. Each opens under the card; the page keeps
  * the same acts for a login you are already looking at.
  */
+/**
+ * A name that is an e-mail address wraps after the "@" or a ".", never in the middle of a word ("werkvorm.exam / ple"); a long
+ * word with no such place still breaks by the span's own `break-words`.
+ */
+export function breakAfterAt(name: string): ReactNode {
+  let offset = 0;
+  return name.split(/(?<=[@.])/u).map(part => {
+    const key = offset;
+    offset += part.length;
+    return key === 0 ? part : [<wbr key={key} />, part];
+  });
+}
+
 function LoginRow({
   login,
   name,
@@ -502,7 +515,7 @@ function LoginRow({
           <AccountStatus {...status} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="block min-h-9 break-words pr-40 text-row font-semibold text-fg" data-login-name="">
-              {name}
+              {breakAfterAt(name)}
             </span>
             <LoginIds login={login} />
             <LoginBadges login={login} card />
