@@ -345,9 +345,14 @@ describe('the Requests modal', () => {
       second();
       await settle();
       expect(shown()).toBeNull();
-      // The last page goes: the ask is the window's again.
+      // The last page goes (its request was sent, or the owner went on): the other ask opens no window by itself.
       release();
       release = undefined;
+      await settle();
+      expect(shown()).toBeNull();
+      expect(dialogs()).toBe(0);
+      // It opens for the person's own press.
+      await interact(() => openRequest({ daemon: 'm', ask: other === 'a' ? 'A1' : 'A2' }));
       await settle();
       expect(shown()).toBe(other);
     } finally {
@@ -475,11 +480,13 @@ describe('the Requests modal', () => {
       // while the page draws one.
       expect(shown()).toBeNull();
       expect(dialogs()).toBe(0);
-      // The page goes: both are ordinary waiting cards again, one on screen and one behind it.
+      // The page goes: both wait in Needs you, and no window opens by itself.
       release();
       await settle();
+      expect(dialogs()).toBe(0);
+      await interact(() => openRequest({ daemon: 'm', ask: 'A2' }));
+      await settle();
       expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
-      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
     } finally {
       release();
       await mounted.unmount();
@@ -576,10 +583,8 @@ describe('the Requests modal', () => {
         await interact(() => clock.advance(8_000));
         // The window says what happened to the first and shows nothing of the second.
         expect(shown()).toBe('a');
-        await interact(() => must(document.body.querySelector('[data-requests-next]'), 'Close').click());
-        await settle();
-        expect(dialogs()).toBe(0);
-        await interact(() => openRequest({ daemon: 'm', ask: 'A2' }));
+        // The person's own press (Next) opens the second.
+        await interact(() => must(document.body.querySelector('[data-requests-next]'), 'Next').click());
         await settle();
         expect(shown()).toBe('b');
       } finally {
