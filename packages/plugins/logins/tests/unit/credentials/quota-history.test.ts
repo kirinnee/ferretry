@@ -2,7 +2,7 @@
  * What the daemon keeps of each login's week and what it answers (`quota-history.ts`). Every name and number is invented.
  */
 import { describe, expect, it } from 'bun:test';
-import { QuotaHistoryStateSchema } from '../../../contract/index.ts';
+import { type QuotaHistoryState, QuotaHistoryStateSchema } from '../../../contract/index.ts';
 import { burnOf, recordWeeks, type WeekRow } from '../../../daemon/lib/credentials/quota-history.ts';
 
 const NOW = Date.parse('2026-12-10T12:00:00Z');
@@ -111,7 +111,7 @@ describe('recordWeeks', () => {
     expect(next?.logins.a?.at(-1)?.[1]).toBe(100);
   });
   it('twenty logins at their most, 16 days of a change at every look, stay under a state document’s 4 MB and under the schema', () => {
-    let history: typeof empty | NonNullable<ReturnType<typeof recordWeeks>> = empty;
+    let history: QuotaHistoryState = empty;
     const ids = Array.from({ length: 20 }, (_, i) => `login-${String(i)}`);
     const start = NOW - 16 * DAY;
     for (let at = start; at <= NOW; at += 5 * MINUTE) {
