@@ -81,7 +81,8 @@ export function AskFerretMenu({
     <span className="relative" data-ask-ferret="">
       <button
         type="button"
-        className="kt-btn kt-btn--sm"
+        className="kt-btn kt-btn--sm shrink-0"
+        aria-label="Ask a ferret about this"
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         ref={trigger}
@@ -93,7 +94,7 @@ export function AskFerretMenu({
         }}
       >
         <MessageSquareQuote size={13} aria-hidden="true" />
-        Ask a ferret about this
+        Ask a ferret
       </button>
       <ContextMenu
         open={anchor !== null}
