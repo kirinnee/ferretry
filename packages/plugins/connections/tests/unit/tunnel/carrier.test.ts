@@ -816,4 +816,48 @@ describe('Ferretry’s own copy of the program', () => {
     should([world.listener.opened, world.listener.closed]).deepEqual([1, 1]);
     should(world.notices.all).containEql(CLOUDFLARED_CHANGED);
   });
+
+  it('should stay off when a renewal that was already on its way answers after the refused restart', async () => {
+    // Arrange — running from our copy; the renewal's answer is held back by the case.
+    let changed = false;
+    const subject = await started({
+      cloudflared: {
+        locate: async (): Promise<CloudflaredLocation> =>
+          changed
+            ? { kind: 'absent', reason: CLOUDFLARED_CHANGED }
+            : { kind: 'found', path: '/own/cloudflared', via: 'ferretry' },
+      },
+    });
+    await settle();
+    world.processes.latest.say(registered(0));
+    let answer: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    world.provisioner.provisionAnswers.push(async () => {
+      await held;
+      return { kind: 'ok', value: provisionOf() };
+    });
+    const turn = async () => await new Promise<void>(resolve => setTimeout(resolve, 5));
+    world.scheduler.fire();
+    await turn();
+    should(world.provisioner.provisions.length).equal(2);
+
+    // Act — the copy is changed, the connector ends, its restart is refused, and only then the renewal answers.
+    changed = true;
+    world.processes.latest.exit(1);
+    await turn();
+    world.scheduler.fire();
+    await turn();
+    answer();
+    await subject.idle();
+    await turn();
+
+    // Assert
+    should(subject.status.state).equal('unavailable');
+    should(subject.status.reason).containEql(CLOUDFLARED_CHANGED);
+    should([world.listener.opened, world.listener.closed]).deepEqual([1, 1]);
+    should(world.scheduler.armed).deepEqual([]);
+    should(world.processes.spawned.length).equal(1);
+  });
 });

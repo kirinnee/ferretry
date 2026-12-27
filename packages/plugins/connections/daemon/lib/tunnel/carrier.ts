@@ -123,6 +123,8 @@ const TURN_ON = 'turn on with `fy tunnel on`';
 
 export class TunnelCarrier {
   #stopped = false;
+  /** Taken down for good: an answer still on its way from the service changes nothing any more. */
+  #down = false;
   #work: Promise<void> = Promise.resolve();
   #decided: Promise<void> = Promise.resolve();
   #client: TunnelProvisioningClient | undefined;
@@ -285,7 +287,7 @@ export class TunnelCarrier {
     const client = this.#client as TunnelProvisioningClient;
     const listener = this.#listener as TunnelListenerHandle;
     const outcome = await client.provision(listener.port);
-    if (this.#stopped) return;
+    if (this.#stopped || this.#down) return;
     if (outcome.kind === 'done') {
       await this.#provisioned(outcome.value);
       return;
@@ -303,6 +305,7 @@ export class TunnelCarrier {
 
   /** Off for good, with its reason: no connector, no address, no listener and no renewal. */
   async #takeDown(reason: string): Promise<void> {
+    this.#down = true;
     this.#cancelTimer();
     this.#unavailable(reason);
     await this.#supervisor?.stop();
@@ -315,7 +318,7 @@ export class TunnelCarrier {
     this.#attempts = 0;
     // `#origin` was set beside the client this answer came through.
     await this.deps.holding.record({ origin: this.#origin as string, tunnelUrl: provision.tunnelUrl });
-    if (this.#stopped) return;
+    if (this.#stopped || this.#down) return;
     if (!this.#announced || this.#tunnelUrl !== provision.tunnelUrl)
       this.deps.notices.step(
         'tunnel provisioned',

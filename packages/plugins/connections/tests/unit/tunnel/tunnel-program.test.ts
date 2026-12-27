@@ -4,14 +4,18 @@ import { TunnelProgramPort, type TunnelStatusView } from '../../../contract/inde
 import type { FerretryCloudflared } from '../../../daemon/adapters/tunnel/ferretry-cloudflared.ts';
 import { tunnelProgramApi } from '../../../daemon/compose-b.ts';
 import {
+  cloudflaredRemedy,
   CLOUDFLARED_CHANGED,
   CLOUDFLARED_NOT_ON_PATH,
   type CloudflaredLocation,
 } from '../../../daemon/lib/tunnel/connector.ts';
 
 const RELEASE = { version: '9.9.9', url: 'https://github.com/x', sizeMb: 40 };
-const status = (enabled: boolean, state: TunnelStatusView['state']) => () =>
-  ({ enabled, state, sentence: 'x' }) as unknown as TunnelStatusView;
+const status =
+  (enabled: boolean, state: TunnelStatusView['state'], reason = 'x') =>
+  () =>
+    ({ enabled, state, sentence: `Tunnel: on, but unavailable — ${reason}` }) as unknown as TunnelStatusView;
+const WANTS_IT = cloudflaredRemedy('cloudflared is not here');
 
 const api = (
   found: CloudflaredLocation,
@@ -61,11 +65,23 @@ describe('the tunnel program, as its one taker is told it', () => {
       version: '1.0.0',
       update: RELEASE,
     });
-    expect(await api(found, { release: RELEASE, version: '9.9.9' }).read()).not.toHaveProperty('update');
+    // The same release, or a newer copy after a way back to an older Ferretry: no update.
+    for (const version of ['9.9.9', '9.10.0', '10.1.1'])
+      expect(await api(found, { release: RELEASE, version }).read(), version).not.toHaveProperty('update');
+    expect(await api(found, { release: { ...RELEASE, version: '9.10.0' }, version: '9.9.9' }).read()).toHaveProperty(
+      'update',
+    );
+  });
+
+  test('"waiting" is only for want of this program: a service that does not answer is another matter', async () => {
+    const found = { kind: 'found', path: '/usr/bin/cloudflared', via: 'path' } as const;
+    const read = async (reason: string) => await api(found, undefined, status(true, 'unavailable', reason)).read();
+    expect((await read(WANTS_IT)).waiting).toBe(true);
+    expect((await read('the hosted service did not answer')).waiting).toBe(false);
   });
 
   test('missing: what would be loaded, whether the tunnel waits for it, and whether our copy was changed', async () => {
-    expect(await api(CLOUDFLARED_NOT_ON_PATH, undefined, status(true, 'unavailable')).read()).toMatchObject({
+    expect(await api(CLOUDFLARED_NOT_ON_PATH, undefined, status(true, 'unavailable', WANTS_IT)).read()).toMatchObject({
       state: 'missing',
       waiting: true,
       release: RELEASE,

@@ -35,7 +35,7 @@ import {
 import manifest from '../manifest.ts';
 import { createConnectionB, verifiedWebRtcDevice } from './connection-b.ts';
 import type { OtherConnections } from './index.ts';
-import { CLOUDFLARED_CHANGED, type CloudflaredLocatorPort } from './lib/tunnel/connector.ts';
+import { CLOUDFLARED_CHANGED, lacksProgram, type CloudflaredLocatorPort } from './lib/tunnel/connector.ts';
 import { tunnelPeer } from './lib/tunnel/listener.ts';
 import { tunnelServiceOrigin } from './lib/tunnel/service.ts';
 import { writeTunnelSetting } from './tunnel-setting.ts';
@@ -61,13 +61,20 @@ export function kernelTunnelHost(
   return { cloudflared: new KernelCloudflaredLocator(kernel.paths, async () => await own.copy()), own };
 }
 
+/** Cloudflare counts year.month.patch. After a way back this Ferretry may carry an OLDER release than the copy: that is no update. */
+function isNewer(offered: string, there: string): boolean {
+  const [a, b] = [offered, there].map(version => version.split('.').map(Number)) as [number[], number[]];
+  const at = a.findIndex((part, index) => part !== b[index]);
+  return at >= 0 && (a[at] ?? 0) > (b[at] ?? 0);
+}
+
 /** The program as Onboarding is told it: the same search the carrier makes, and what an install would load. */
 export function tunnelProgramApi(host: TunnelHostPort, status: () => TunnelStatusView): TunnelProgramApi {
   return {
     read: async (): Promise<TunnelProgramView> => {
       const found = await host.cloudflared.locate();
       const now = status();
-      const waiting = now.enabled && now.state === 'unavailable';
+      const waiting = now.enabled && now.state === 'unavailable' && lacksProgram(now.sentence);
       const release = await host.own?.release();
       if (found.kind === 'found') {
         if (found.via !== 'ferretry')
@@ -80,7 +87,9 @@ export function tunnelProgramApi(host: TunnelHostPort, status: () => TunnelStatu
           path: found.path,
           source: 'ferretry',
           ...(version === undefined ? {} : { version }),
-          ...(release === undefined || version === release.version ? {} : { update: release }),
+          ...(release === undefined || version === undefined || !isNewer(release.version, version)
+            ? {}
+            : { update: release }),
         };
       }
       if (found.named !== undefined) return { state: 'unusable', waiting, path: found.named };

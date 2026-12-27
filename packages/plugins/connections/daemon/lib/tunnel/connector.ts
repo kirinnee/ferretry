@@ -65,14 +65,19 @@ export const CLOUDFLARED_NOT_ON_PATH: CloudflaredLocation = Object.freeze({
 /** The sentence for Ferretry's own copy that is no longer the file it put there: it is not started, and nothing is guessed. */
 export const CLOUDFLARED_CHANGED = TUNNEL_PROGRAM_CHANGED;
 
+const NO_CARRIER = ', so this daemon has no tunnel carrier';
+
 /** The remedy, in one line: the consequence, then what to do. Nothing is loaded until a person presses Install. */
 export function cloudflaredRemedy(reason: string): string {
   return (
-    `${reason}, so this daemon has no tunnel carrier — install it in the app (Settings › Connection, or Computer ` +
+    `${reason}${NO_CARRIER} — install it in the app (Settings › Connection, or Computer ` +
     `tools), with Homebrew (brew install cloudflared) or with your package manager, or set ` +
     `${CLOUDFLARED_OVERRIDE_VARIABLE} to its path and restart; then turn the tunnel on again.`
   );
 }
+
+/** Whether the carrier's sentence says it is off for want of the program (the remedy above), and not for another reason. */
+export const lacksProgram = (sentence: string): boolean => sentence.includes(NO_CARRIER);
 
 /**
  * What `cloudflared` inherits from the daemon's environment: where to find programs, whose home it is,

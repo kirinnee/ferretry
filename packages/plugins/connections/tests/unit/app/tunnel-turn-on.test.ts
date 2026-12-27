@@ -14,7 +14,7 @@ import {
   WithSlotPanels,
 } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { createElement } from 'react';
+import { createElement, type FunctionComponent } from 'react';
 import {
   CarrierPreferenceSelector,
   tunnelSwitchOffer,
@@ -113,13 +113,18 @@ test('a machine without cloudflared says what is missing and how to get it, and 
   await mounted.unmount();
 });
 
+/** The testing wrapper, whose children come as createElement's own argument here. */
+const SlotPanels = WithSlotPanels as unknown as FunctionComponent<{
+  readonly slots: Readonly<Record<string, readonly object[]>>;
+}>;
+
 test('the card offers the press where it is placed, and an install tries the tunnel again once', async () => {
   let turnedOn = 0;
   let answer: 'applied' | 'held' = 'applied';
   let handed: { onInstalled?: () => void } = {};
   const card = (daemon: string | undefined) =>
     createElement(
-      WithSlotPanels,
+      SlotPanels,
       {
         slots: {
           [TUNNEL_PROGRAM_SLOT]: [
@@ -133,7 +138,7 @@ test('the card offers the press where it is placed, and an install tries the tun
             },
           ],
         },
-      } as Parameters<typeof WithSlotPanels>[0],
+      },
       createElement(CarrierPreferenceSelector, {
         legend: 'Connection preference',
         value: 'default',

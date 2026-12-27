@@ -3778,8 +3778,11 @@ partial one. The operator runbook is
   passkey, one job, security log): one release file at a fixed address, its size and SHA-256 compiled
   into this Ferretry and judged on the closed file before it may run, into the plugin's own folder as
   the person, never as root. The download may go through one redirect, to the exact hosts named beside
-  the pin. Before **each start** the copy's kind, owner, mode and size are looked at. The whole sum is
-  taken once, when it is put there: a program that runs as the same user could rewrite the file between any look and the start. A copy that was changed is not started. An
+  the pin. Before **each start** Ferretry looks at the
+  copy: a plain file with one name, the size that was written down, not writable by others, in folders
+  that are the person's own. It does not look at the file's own owner. The whole sum is taken once, when
+  the file is put there: a program that runs as the same user could rewrite the file between any look
+  and the start. A copy that was changed is not started. An
   install never starts the tunnel. Without a `cloudflared` the carrier is off, and
   `fyd --check` and the boot trail say so with the remedy, in one line. The service is asked only
   when there is a `cloudflared` to run, so a daemon without one makes no tunnel request at all.
