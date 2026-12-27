@@ -331,6 +331,43 @@ export const neverTinyIn = (wish: string): { readonly what: NeverTiny; readonly 
   return undefined;
 };
 
+const KEPT_THINGS =
+  '(?:tables?|databases?|accounts?|entries|records?|rows?|data|trash|bin|archives?|backups?|notes?|photos?|pictures?|files?|folders?|users?|guests?|members?|history|logs?)';
+const LOOK_OF_IT =
+  '(?:buttons?|links?|icons?|labels?|headers?|headings?|titles?|names?|columns?|views?|pages?|tabs?|menus?|colou?rs?|lines?|borders?|shadows?|frames?|here|into|onto|in|on)';
+/** More ways to say deleting and paying: "drop the old table", "get rid of the old accounts", "empty the trash", "buy the domain". */
+const BESIDE_ONLY: readonly { readonly what: NeverTiny; readonly deed: RegExp }[] = [
+  {
+    what: 'deleting something',
+    deed: new RegExp(
+      `\\b(?:drop|get rid of|clear out|clean out|empty(?: out)?)\\b (?:(?:the|all|my|our|every|old|unused|whole|of|these|those) ){1,4}(?:[\\w-]+ )?${KEPT_THINGS}\\b(?! ${LOOK_OF_IT}\\b)`,
+      'iu',
+    ),
+  },
+  {
+    what: 'money',
+    deed: new RegExp(
+      `(?:^|[.!?,] ?|\\b(?:please|then|and|also) )(?:buy|purchase|subscribe to)\\b(?! ${LOOK_OF_IT}\\b)`,
+      'iu',
+    ),
+  },
+];
+
+/**
+ * {@link neverTinyIn} for the few words he writes beside "Build it", with more ways to say it. Not for a whole wish: that list was measured on
+ * many wishes, and these forms were not. One word too many costs him one plan here.
+ */
+export const neverTinyBeside = (words: string): ReturnType<typeof neverTinyIn> => {
+  const known = neverTinyIn(words);
+  if (known !== undefined) return known;
+  const said = asSaid(words);
+  for (const { what, deed } of BESIDE_ONLY) {
+    const found = deed.exec(said)?.[0];
+    if (found !== undefined) return { what, words: found.replace(/^[.!?, ]+/u, '') };
+  }
+  return undefined;
+};
+
 /** Whether a line of a plan speaks of money, code spans (`$1`) left out: read in EVERY part of it, where the other words would say too much. */
 export const speaksOfMoney = (line: string): boolean => {
   const said = line.replace(/`[^`\n]*`/gu, ' ');
