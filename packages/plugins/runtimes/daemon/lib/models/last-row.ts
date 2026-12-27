@@ -82,8 +82,8 @@ export function lastCatalog(
   const wanted = modelSet?.source === 'model-set' ? modelSet.declaredDefault : undefined;
   if (
     wanted !== undefined &&
-    catalogModelFor(last, wanted) === undefined &&
-    catalogModelFor(half, wanted) !== undefined
+    catalogModelFor(last, wanted, catalog.id) === undefined &&
+    catalogModelFor(half, wanted, catalog.id) !== undefined
   )
     return catalog;
   return { ...catalog, label: named.label, customIds: named.customIds, [harness]: last };

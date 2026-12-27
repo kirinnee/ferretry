@@ -16,6 +16,7 @@
         "kind": "claude"
         "launchEnv":
           "ANTHROPIC_BASE_URL": "https://llm.example.test"
+          "ANTHROPIC_DEFAULT_FABLE_MODEL": "golden-large"
           "ANTHROPIC_DEFAULT_HAIKU_MODEL": "golden-small"
           "ANTHROPIC_DEFAULT_OPUS_MODEL": "golden-large"
           "ANTHROPIC_DEFAULT_SONNET_MODEL": "golden-large"
@@ -318,6 +319,7 @@
 
           export CLAUDE_CONFIG_DIR='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'
           export ANTHROPIC_BASE_URL='https://llm.example.test'
+          export ANTHROPIC_DEFAULT_FABLE_MODEL='golden-large'
           export ANTHROPIC_DEFAULT_HAIKU_MODEL='golden-small'
           export ANTHROPIC_DEFAULT_OPUS_MODEL='golden-large'
           export ANTHROPIC_DEFAULT_SONNET_MODEL='golden-large'

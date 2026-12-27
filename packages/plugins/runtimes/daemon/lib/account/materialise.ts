@@ -49,7 +49,7 @@ import {
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
 import { lastCatalog } from '../models/last-row.ts';
 import { ownModelsOf, type RuntimeModels, runtimeModels } from '../models/runtime.ts';
-import { catalogHalf } from '../models/schema.ts';
+import { catalogHalf, fableFollowsOpus } from '../models/schema.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
@@ -477,9 +477,12 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const profileEnv = Object.fromEntries(
       Object.entries(resolved.env).map(([variable, { value }]) => [variable, value]),
     );
+    const credentialEnv = credentialLaunchEnvironment(store, input.kits);
+    // The `fable` slot follows the `opus` one as it stands after every layer, a person's own value included.
+    const derivedEnv = fableFollowsOpus(derived.env, credentialEnv, { ...profileEnv, ...adapted.launchEnv });
     const env: Record<string, string> = {
-      ...credentialLaunchEnvironment(store, input.kits),
-      ...derived.env,
+      ...credentialEnv,
+      ...derivedEnv,
       ...profileEnv,
       ...adapted.launchEnv,
     };
@@ -490,7 +493,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // credential's (a token, a key) or a value that looks like one is never published, whether or not it names a secret.
     const plainLaunchEnv: Record<string, string> = Object.fromEntries(
       // The login's OWN variables (an environment login's), not Ferretry's credential-store plumbing.
-      Object.entries({ ...(store.store === 'environment' ? store.env : {}), ...derived.env, ...profileEnv }).filter(
+      Object.entries({ ...(store.store === 'environment' ? store.env : {}), ...derivedEnv, ...profileEnv }).filter(
         ([variable, value]) =>
           secretReferencesIn(value).length === 0 && !namesCredential(variable) && !looksSecret(variable, value),
       ),

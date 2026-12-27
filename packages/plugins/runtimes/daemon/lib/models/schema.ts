@@ -29,6 +29,24 @@ export const CLAUDE_TIER_VARIABLES = {
 } as const;
 type ClaudeTierSlot = keyof typeof CLAUDE_TIER_VARIABLES;
 
+/**
+ * Claude Code's `fable` slot. It is no tier a catalog names: where a catalog pins Claude Code's slots, `fable` takes the
+ * model of the `opus` slot (else the `sonnet` one), so that `fable` never leaves for a login that is not Claude's under
+ * Claude's own name. A catalog that pins neither writes nothing.
+ */
+export const FABLE_VARIABLE = 'ANTHROPIC_DEFAULT_FABLE_MODEL';
+
+/**
+ * The catalogs whose models ARE Claude's own names (Claude's own key and the three clouds that serve it): `fable` there is
+ * Claude's real Fable, so no slot is written for it and a launch is byte for byte what it was.
+ */
+export const CLAUDE_OWN_CATALOGS: ReadonlySet<string> = new Set([
+  'anthropic',
+  'amazon-bedrock',
+  'bedrock-mantle',
+  'google-vertex',
+]);
+
 /** A slot's value without its context suffix: the catalog id it names. */
 export const slotModelId = (value: string): string => value.replace(/\[[^\]]*\]$/u, '');
 
@@ -46,28 +64,65 @@ export const catalogHalf = (catalog: ModelCatalogFile, harness: HarnessKind): Ca
 export const catalogDefault = (half: CatalogHalf): CatalogModel =>
   half.models.find(model => model.default) as CatalogModel;
 
+/** Whether `fable` is pinned for a catalog: only one that is named and is not Claude's own. */
+export const fableIsPinned = (catalogId: string | undefined): boolean =>
+  catalogId !== undefined && !CLAUDE_OWN_CATALOGS.has(catalogId);
+
+const fableEntry = (half: CatalogHalf): readonly (readonly [string, string])[] => {
+  const value = half.tiers?.opus ?? half.tiers?.sonnet;
+  return value === undefined ? [] : [[FABLE_VARIABLE, value]];
+};
+
 /**
  * The variables a Claude Code half pins its tier slots with, each set to the slot's model. Empty for a
  * half that pins none (Claude Code's own aliases then decide).
  */
 export function catalogTierEnvironment(half: CatalogHalf): Readonly<Record<string, string>> {
-  return Object.fromEntries(
-    Object.entries(half.tiers ?? {}).flatMap(([slot, value]) =>
+  return Object.fromEntries([
+    ...Object.entries(half.tiers ?? {}).flatMap(([slot, value]) =>
       value === undefined ? [] : [[CLAUDE_TIER_VARIABLES[slot as ClaudeTierSlot], value]],
     ),
-  );
+    ...fableEntry(half),
+  ]);
 }
 
 /**
  * The catalog model a model id or Claude Code alias names in this half: the id itself, or the model a
  * tier slot (`opus`) is pinned to. `undefined` when it names none of them.
  */
-export function catalogModelFor(half: CatalogHalf, id: string): CatalogModel | undefined {
+export function catalogModelFor(half: CatalogHalf, id: string, catalogId?: string): CatalogModel | undefined {
   const bare = slotModelId(id);
   const exact = half.models.find(model => model.id === bare);
   if (exact !== undefined) return exact;
-  const pinned = half.tiers?.[bare as ClaudeTierSlot];
+  // On a catalog that names itself and is not Claude's own, `fable` is no slot of its own: it names the model `opus` (else `sonnet`) is pinned to.
+  const pinned =
+    half.tiers?.[bare as ClaudeTierSlot] ??
+    (bare === 'fable' && fableIsPinned(catalogId) ? (half.tiers?.opus ?? half.tiers?.sonnet) : undefined);
   return pinned === undefined ? undefined : half.models.find(model => model.id === slotModelId(pinned));
+}
+
+/**
+ * `derived` (the slots a catalog pins) with its `fable` slot following the `opus` slot as the launch really has it, else the
+ * `sonnet` one: the launch is `below` (the login's own variables) under `derived`, under `above` (the profile's and the person's
+ * own variables), so a person's own opus value counts and a stale copy in the login does not. A `fable` value a person set, on
+ * either side, stays as it is, and a catalog that pinned no `fable` (a cloud, Claude's own, no list) gets none.
+ */
+export function fableFollowsOpus(
+  derived: Readonly<Record<string, string>>,
+  below: Readonly<Record<string, string>>,
+  above: Readonly<Record<string, string>> = {},
+): Readonly<Record<string, string>> {
+  if (!(FABLE_VARIABLE in derived)) return derived;
+  const { [FABLE_VARIABLE]: _pinned, ...rest } = derived;
+  // The person's own value is theirs: the catalog's is not laid over it.
+  if (FABLE_VARIABLE in below || FABLE_VARIABLE in above) return rest;
+  const launch = { ...below, ...derived, ...above };
+  const slot = (name: 'opus' | 'sonnet'): string | undefined => {
+    const value = launch[CLAUDE_TIER_VARIABLES[name]];
+    return value === undefined || value === '' ? undefined : value;
+  };
+  const value = slot('opus') ?? slot('sonnet');
+  return value === undefined ? rest : { ...rest, [FABLE_VARIABLE]: value };
 }
 
 /** The value a CLI is handed this model as: its id with its context suffix, when it has one. */

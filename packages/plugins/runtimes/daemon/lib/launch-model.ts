@@ -20,7 +20,7 @@ import { type HarnessKind, signInCatalogOf } from './harness-kind.ts';
 import { loginModelCatalog, type ModelCatalogSources } from './models/catalog.ts';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { FleetManifestAccount } from './manifest.ts';
-import { CLAUDE_TIER_VARIABLES } from './models/schema.ts';
+import { CLAUDE_OWN_CATALOGS, CLAUDE_TIER_VARIABLES, FABLE_VARIABLE } from './models/schema.ts';
 
 /** The variable that names Claude Code's model when no flag does. */
 export const CLAUDE_MODEL = 'ANTHROPIC_MODEL';
@@ -28,7 +28,7 @@ const ADDRESS = 'ANTHROPIC_BASE_URL';
 /** A `[1m]`-style selector, which a company leaves out of the model it reports. */
 const SELECTOR = /\[[^\]]*\]$/u;
 const bare = (id: string): string => id.replace(SELECTOR, '');
-const TIERS: readonly string[] = Object.values(CLAUDE_TIER_VARIABLES);
+const TIERS: readonly string[] = [...Object.values(CLAUDE_TIER_VARIABLES), FABLE_VARIABLE];
 
 /**
  * The preset of a key that sends Claude Code to another address, from what Logins says of it (names only, and also while its file
@@ -67,7 +67,13 @@ export function launchModelEnvironment(
     models.some(listed => listed.available && bare(listed.id) === bare(id));
   // A runtime may serve fewer models than its company has: a slot that names another one names the runtime's default instead
   // (never the owner's main model: that one need not be on the list).
-  const slots = Object.entries(launchEnv).flatMap(([name, value]) => {
+  // A row an older version published has the `opus` slot and no `fable` one: it gets the model of `opus` at once, never a person's own.
+  const opus = launchEnv[CLAUDE_TIER_VARIABLES.opus];
+  const fabled =
+    FABLE_VARIABLE in launchEnv || FABLE_VARIABLE in secretEnv || !opus || CLAUDE_OWN_CATALOGS.has(modelCatalog.id)
+      ? launchEnv
+      : { ...launchEnv, [FABLE_VARIABLE]: opus };
+  const slots = Object.entries(fabled).flatMap(([name, value]) => {
     if (!TIERS.includes(name) || value === '') return [];
     const named = serves(value) ? value : defaultModel;
     return named === null ? [] : [[name, named] as const];

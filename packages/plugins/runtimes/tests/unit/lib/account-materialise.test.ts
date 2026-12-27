@@ -1414,6 +1414,15 @@ describe('materialiseFleet', () => {
         },
       });
 
+    it('should keep a fable model the person wrote on the login to the letter', () => {
+      const wrapper = wrapperOf(
+        plan(glmModel({ ANTHROPIC_DEFAULT_FABLE_MODEL: 'my-fable' }), { modelCatalogs: sources }),
+        'claude-default',
+      );
+      should(wrapper).containEql("export ANTHROPIC_DEFAULT_FABLE_MODEL='my-fable'");
+      should(wrapper).not.containEql("ANTHROPIC_DEFAULT_FABLE_MODEL='glm-5.3'");
+    });
+
     it("should offer the login's catalog, launch on its default and pin the tier slots over a stale copy", () => {
       // Act — the login file still holds the tier pin an older preset copied into it
       const result = plan(glmModel({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-4.6' }), { modelCatalogs: sources });
@@ -1422,6 +1431,8 @@ describe('materialiseFleet', () => {
       const wrapper = wrapperOf(result, 'claude-default');
       should(wrapper).containEql("export ANTHROPIC_DEFAULT_OPUS_MODEL='glm-5.3'");
       should(wrapper).containEql("export ANTHROPIC_DEFAULT_HAIKU_MODEL='glm-5.3-flash'");
+      // `fable` follows `opus`, so it never leaves for this login under Claude's own name.
+      should(wrapper).containEql("export ANTHROPIC_DEFAULT_FABLE_MODEL='glm-5.3'");
       should(wrapper).not.containEql('glm-4.6');
       should(wrapper).containEql("'--model' 'glm-5.3'");
       const account = result.manifest.accounts[0];
