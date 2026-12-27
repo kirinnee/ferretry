@@ -228,6 +228,8 @@ export function antigravityHarness(
         return config().binary ?? 'agy';
       },
       signIn: 'machine',
+      // No look for now: only Runtimes and Logins may open a file of the person's own home (harnessFileGrant), so the page cannot tell and says so.
+      signedIn: async () => 'unknown',
       homeEnv: ANTIGRAVITY_HOME_ENV,
       detect: discover,
       // No package manager here, on purpose: setup downloads the pinned tarball and runs nothing from it. It never signs in:

@@ -33,6 +33,7 @@ in `resolveChannel` (the current daemon wiring assumes on; see the declared gap 
     the new-runtime form says "A and B will both use this account and share its limits"; limits and budgets count on the one login id);
     **Way back:** a build from before several runtimes were allowed (cfb055d8a6) refuses every runtime of this sign-in but the one whose NAME comes first in the alphabet, with its sentence ("use runtime X instead"), and loses or rewrites nothing (`antigravity-way-back.test.ts`). A hand-made second runtime named before the old one is therefore the one that goes on after a way back; `antigravity-2` sorts after `antigravity` and is safe;
   - the runtime row says "this computer's sign-in", status "checking" (Ferretry cannot read the keyring);
+  - the onboarding sign-in page asks Antigravity for no look for now (`signedIn` is always `unknown`): only Runtimes and Logins may open a file of the person's own home, so the page says it cannot see whether it is signed in, on every OS. A look through Logins is later.
   - a start that names a Ferretry login is refused. Logins mints opaque kernel capabilities for the host's sign-in files;
     the harness receives them only at launch, with no file contents or caller-selected host path.
 - Per-ferret **state** isolation uses a private `HOME` (`<agent-home>/home`) and `TMPDIR`. This keeps each ferret's
