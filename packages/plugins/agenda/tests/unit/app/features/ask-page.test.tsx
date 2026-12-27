@@ -681,6 +681,30 @@ describe('an input ask', () => {
     expect([held?.title, held?.summary]).toEqual([INPUT_LIST_SUBJECT, INPUT_LIST_WHY]);
   });
 
+  it('says only what is true once a secure entry is closed, and keeps the waiting words while it is open', async () => {
+    const asEntry = (state: 'open' | 'closed') => {
+      const world = askWorld();
+      world.daemon.asks.A1 = full(1, {
+        type: 'input',
+        title: INPUT_LIST_SUBJECT,
+        why: INPUT_LIST_WHY,
+        state,
+        raiser: 'vault',
+        from: undefined,
+        about: { kind: 'ferret', ref: 'f1' },
+        raiseKey: `vault.input:${'a'.repeat(32)}`,
+      } as never);
+      return tableOf(world);
+    };
+    const closed = await open(asEntry('closed'));
+    expect(closed.querySelector('h1')?.textContent).toBe('Secure entry');
+    expect(closed.textContent).not.toContain('is waiting');
+    expect(closed.textContent).not.toContain('open it to fill it in');
+    expect(closed.textContent).not.toContain('What it is for');
+    const stillOpen = await open(asEntry('open'));
+    expect(stillOpen.querySelector('h1')?.textContent).toBe(INPUT_LIST_SUBJECT);
+  });
+
   it('with Vault absent offers no text box and no Send, only Skip and where to answer, and stores nothing', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, VAULT_ASK as never);
