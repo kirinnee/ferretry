@@ -300,6 +300,7 @@ class PosixPinnedTarget implements PinnedTarget {
       const dir = this.directory.fs.opendir('.');
       const entries: PinnedDirectoryEntry[] = [];
       let truncated = false;
+      let omitted = false;
       try {
         while (true) {
           const dirent = dir.readSync();
@@ -315,13 +316,16 @@ class PosixPinnedTarget implements PinnedTarget {
             break;
           }
           const type = direntType(dirent);
-          if (type === undefined) continue;
+          if (type === undefined) {
+            omitted = true;
+            continue;
+          }
           entries.push(this.classify(here, { name: dirent.name, type }));
         }
       } finally {
         dir.closeSync();
       }
-      return { entries, truncated };
+      return { entries, truncated, ...(omitted ? { omitted } : {}) };
     });
   }
 
