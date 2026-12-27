@@ -273,6 +273,76 @@ describe('a file above 20 MiB goes in pieces', () => {
     expect(waits.length).toBeGreaterThanOrEqual(3);
   });
 
+  /** The machine's live feed as the app hears it: `say` is the feed dropping or coming live again. */
+  function liveFeed() {
+    const listeners = new Set<(live: boolean) => void>();
+    const heard = { times: 0 };
+    return {
+      listeners,
+      heard,
+      say: (live: boolean) => {
+        for (const listener of [...listeners]) listener(live);
+      },
+      feed: {
+        isLive: () => false,
+        subscribeLive: (listener: (live: boolean) => void) => {
+          heard.times += 1;
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    };
+  }
+
+  test('after a break it goes on when the machine answers again, not at the end of the wait', async () => {
+    const file = cuttableFile(2 * MIB);
+    let lost = 1;
+    const { client, held } = daemon(file, {
+      beforePiece: () => {
+        if (lost === 0) return;
+        lost -= 1;
+        throw new DaemonCallError(0, 'carrier_outage', 'The connection to this machine was lost.', undefined, true);
+      },
+    });
+    const live = liveFeed();
+    const waiting = Promise.withResolvers<void>();
+    const upload = uploadInPieces({ ...client, feed: live.feed }, scope, file, {
+      wait: async () => {
+        waiting.resolve();
+        await new Promise<never>(() => {});
+      },
+    });
+    await waiting.promise;
+    live.say(false);
+    await Bun.sleep(5);
+    expect(held.next).toBe(0);
+    live.say(true);
+    expect((await upload) as unknown).toEqual(view);
+    expect(held.next).toBe(file.size);
+    expect(live.listeners.size).toBe(0);
+  });
+
+  test('a machine that keeps coming back does not keep a piece that can never go trying for ever', async () => {
+    const file = cuttableFile(2 * MIB);
+    const client = fakeClient({
+      'POST /v1/ferrets/:ferretId/attachments/uploads': () => progress({ size: file.size }),
+      'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces': () => {
+        throw new DaemonCallError(0, 'carrier_outage', 'The connection to this machine was lost.', undefined, true);
+      },
+    });
+    const live = liveFeed();
+    const upload = uploadInPieces({ ...client, feed: live.feed }, scope, file, {
+      wait: async () => {
+        setTimeout(() => live.say(true), 0);
+        await new Promise<never>(() => {});
+      },
+    });
+    await expect(upload).rejects.toMatchObject({ code: 'carrier_outage' });
+    expect(client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces')).toHaveLength(8);
+    expect(live.heard.times).toBe(1);
+    expect(live.listeners.size).toBe(0);
+  });
+
   test('a file the device may wait for puts itself aside after 2 breaks', async () => {
     const file = cuttableFile(2 * MIB);
     const client = fakeClient({
