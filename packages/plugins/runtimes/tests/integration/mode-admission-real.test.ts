@@ -153,7 +153,7 @@ esac
   child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
     env: {
-      // A short PATH: a test daemon refuses a launch whose PATH it cannot search to the end, and the kernel searches 64 folders at most. The dev shell,
+      // A short PATH: a test daemon refuses a launch whose PATH it cannot search to the end, and the kernel searches 256 folders at most. The dev shell,
       // the pinned Chrome and the Nix folders the daemon adds are more, so nothing would start here for a reason that is not the row's.
       PATH: `${root}/bin:${dirname(process.execPath)}:/usr/bin:/bin`,
       HOME: join(root, 'user-home'),

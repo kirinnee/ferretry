@@ -102,33 +102,6 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
   });
 }
 
-/** The form a start was sent from, read back out of its body; `undefined` when it is no body this build knows. */
-export function draftOfAttempt(attempt: StartAttempt): NewFerretDraft | undefined {
-  let sent: unknown;
-  try {
-    sent = JSON.parse(attempt.payload);
-  } catch {
-    return undefined;
-  }
-  const body = StartBodySchema.safeParse(sent);
-  if (!body.success) return undefined;
-  const { runtime, folder, model, mode, fast, remoteControl, title, prompt } = body.data;
-  const { harnessConversation, conversationSource, harness } = body.data;
-  return {
-    runtime,
-    folder,
-    model: model ?? '',
-    mode: mode === 'interactive' ? 'interactive' : 'auto',
-    fast: fast === true,
-    remoteControl: remoteControl === true,
-    title: title ?? '',
-    prompt: prompt ?? '',
-    ...(harnessConversation === undefined ? {} : { harnessConversation }),
-    ...(conversationSource === undefined ? {} : { conversationSource }),
-    ...(harness === undefined ? {} : { harness }),
-  };
-}
-
 const StartedSchema = z.object({ id: z.string().min(1), notice: z.string().min(1).optional() });
 
 /** A started ferret: its id, and the daemon's one sentence when it went on without something the start asked for. */
