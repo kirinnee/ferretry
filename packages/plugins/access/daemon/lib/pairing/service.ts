@@ -1,3 +1,4 @@
+import type { PairingMintBlock } from './mint-block.ts';
 import type { HostEnroller } from '@ferretry/core-gate/contract';
 import { hostNameFits, pairHost } from './host-grant.ts';
 import {
@@ -560,6 +561,32 @@ export class PairingService {
    * device already paired. The code itself is single-use and
    * short-lived, so there is no machine-level precondition left for this method to check.
    */
+  /**
+   * Whether a code made now could never be redeemed, so the person making it is told BEFORE it is made. A redeemer is
+   * always refused with the one answer a wrong code gets (a stranger learns nothing); only the person who may make
+   * codes reads this. The hourly limit blocks only when EVERY carrier is full, since a device can still come in over
+   * the other one.
+   */
+  mintBlock(): PairingMintBlock | undefined {
+    const known = this.options.credentials.all();
+    if (known.length >= PAIRING_MAX_DEVICES) {
+      const idle = [...known].sort((left, right) => this.#lastSeenMs(left) - this.#lastSeenMs(right))[0];
+      return {
+        kind: 'devices',
+        most: PAIRING_MAX_DEVICES,
+        ...(idle === undefined ? {} : { unusedLongest: idle.name }),
+      };
+    }
+    const now = this.options.clock.now();
+    const waits: number[] = [];
+    for (const carrier of ['direct', 'relay'] as const) {
+      const recent = this.#grantedAt[carrier].filter(at => at > now - HOUR_MS);
+      if (recent.length < PAIRING_GRANTS_PER_HOUR) return undefined;
+      waits.push(Math.min(...recent) + HOUR_MS - now);
+    }
+    return { kind: 'hour', most: PAIRING_GRANTS_PER_HOUR, retryInMs: Math.min(...waits) };
+  }
+
   mint(
     grants: PairingGrantSet = 'full',
     form: DeviceForm = DEFAULT_DEVICE_FORM,
