@@ -33,12 +33,13 @@ test('a file elsewhere is not, nor a link in the checkout that leads there, nor 
     expect(await isOwnFile(join(root, path), join(root, 'app')), path).toBe(false);
 });
 
-test('in no checkout the folder itself counts, and nothing above it', async () => {
-  await rm(join(root, 'app/.git'), { recursive: true });
+test('in no checkout only the temp folder counts: a ferret in the home folder sends no key by a slip', async () => {
   // This file's own checkout is above, more than eight folders up from here.
   const cwd = join(root, 'home/a/b/c/d/e/f/g/h');
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'here.md'), 'x');
-  expect(await isOwnFile(join(cwd, 'here.md'), cwd)).toBe(true);
-  expect(await isOwnFile(join(root, 'home/key'), cwd)).toBe(false);
+  expect(await isOwnFile(join(cwd, 'here.md'), cwd)).toBe(false);
+  expect(await isOwnFile(join(root, 'temp/draft.md'), cwd)).toBe(true);
+  // Nor in a home folder that is a checkout itself.
+  expect(await isOwnFile(join(root, 'app/notes.md'), join(root, 'app/deep'), join(root, 'app'))).toBe(false);
 });

@@ -46,7 +46,29 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'run cancel': flags('--force'),
 };
 
+/** The flags whose value is a person's own words. */
+const TEXTS: ReadonlySet<string> = new Set(['--body', '-b', '--title', '--comment', '-c', '--description', '-d']);
 export const commandFlags = (command: string): Flags | undefined => COMMAND_FLAGS[command];
+
+/**
+ * Where in the command a text stands, walked as `gh` walks it: a flag that takes a value takes the next word WHATEVER it is, so in
+ * `--milestone --body --body-file=x` the last word is a flag and no text. After a flag nobody listed the walk may be out of step, so
+ * nothing after it counts as a text. (`--comment` is a text for `pr close` and a plain switch for `pr review`.)
+ */
+export function textsIn(argv: readonly string[]): ReadonlySet<number> {
+  const known = commandFlags(`${argv[0]} ${argv[1]}`);
+  const found = new Set<number>();
+  for (let at = 2; at < argv.length; at++) {
+    const arg = argv[at] as string;
+    if (!arg.startsWith('-')) continue;
+    const name = arg.split('=', 1)[0] as string;
+    if (known?.boolean.has(name) === true) continue;
+    if (known?.value.has(name) !== true) break;
+    if (!arg.includes('=')) at += 1;
+    if (TEXTS.has(name)) found.add(at);
+  }
+  return found;
+}
 
 /** What stands in a command beside its flags and their values (`gh pr ready 12 --undo` is `12`); `undefined` with a flag nobody listed. */
 export function positionals(argv: readonly string[]): readonly string[] | undefined {

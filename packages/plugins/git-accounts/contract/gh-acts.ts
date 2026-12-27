@@ -131,7 +131,7 @@ const REST = WRITES.map(([row, method, path]) => ({ row, method, path: new RegEx
 const LOOKS: readonly (readonly [GhRow, RegExp])[] = [
   ['secrets', /^(?:actions|dependabot|codespaces|environments\/[^/]+)\/(?:organization-)?secrets(?:\/|$)/iu],
   ['variables', /^(?:actions|environments\/[^/]+)\/(?:organization-)?variables(?:\/|$)/iu],
-  ['settings', /^(?:actions\/(?:workflows|caches?)|rulesets|rules|branches\/[^/]+\/protection)(?:\/|$)/iu],
+  ['settings', /^(?:actions\/(?:workflows|caches?)|rulesets|rules|branches\/.+\/protection)(?:\/|$)/iu],
   ['lists', /^(?:gists|projects|projectsv2)(?:\/|$)/iu],
 ];
 const lookRow = (resource: string): GhRow => {
@@ -191,7 +191,9 @@ export function apiCall(argv: readonly string[]): ApiCall | undefined {
 export function ghRows(argv: readonly string[]): readonly GhRow[] | undefined {
   if (argv[0] === 'api') {
     const call = apiCall(argv);
-    if (call === undefined) return undefined;
+    // `actions/./secrets` is `actions/secrets` to GitHub and something else to a pattern: such a path has no row.
+    if (call === undefined || call.resource.split('/').some(part => part === '' || part === '.' || part === '..'))
+      return undefined;
     if (/^graphql$/iu.test(call.resource)) return argv.some(arg => /\bmutation\b/u.test(arg)) ? undefined : LOOKING;
     if (call.method === 'GET') return [lookRow(call.resource)];
     const path = /^repos\/[^/]+\/[^/]+\/(.+)$/iu.exec(call.resource)?.[1];
@@ -214,6 +216,9 @@ export function ghRows(argv: readonly string[]): readonly GhRow[] | undefined {
 export const onlyLooks = (rows: readonly GhRow[]): boolean =>
   rows.every(row => (LOOKING as readonly GhRow[]).includes(row));
 
+/** What somebody chose for a row; one they never touched stands at its start value. */
+export type RowSettings = Readonly<Partial<Record<GhRow, ActSetting>>>;
+
 /** The first row that does not let the command go by itself. A merge goes on: its own gate asks the person. */
-export const closedRow = (rows: readonly GhRow[]): GhRow | undefined =>
-  rows.find(row => row !== 'merge' && GH_ROWS[row].start !== 'on');
+export const closedRow = (rows: readonly GhRow[], settings: RowSettings = {}): GhRow | undefined =>
+  rows.find(row => row !== 'merge' && (settings[row] ?? GH_ROWS[row].start) !== 'on');

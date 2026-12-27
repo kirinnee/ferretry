@@ -34,9 +34,10 @@ describe('gh pr update-branch', () => {
       ['pr', 'update-branch', 'apples'],
     ])
       expect(await updateBranch(argv, 'acme/app', ports(answers)), argv.join(' ')).toEqual(run);
-    expect(await updateBranch(['pr', 'update-branch', '12', '--rebase'], 'acme/app', ports(answers))).toEqual({
-      refused: expect.stringContaining('For a rebase use git'),
-    });
+    for (const rebase of ['--rebase', '--rebase=true'])
+      expect(await updateBranch(['pr', 'update-branch', '12', rebase], 'acme/app', ports(answers))).toEqual({
+        refused: expect.stringContaining('For a rebase use git'),
+      });
     // The address asked for counts, not another one that stands in the command.
     const api = [
       'api',
