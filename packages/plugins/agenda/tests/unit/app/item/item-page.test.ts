@@ -51,6 +51,13 @@ describe('itemPageOf', () => {
     expect([...(page?.done ?? [])]).toEqual(['water']);
   });
 
+  it('reads what the item is based on, what is around it and that it is the ferret’s own idea; an older item has none', () => {
+    const page = itemPageOf(read({ ...todo, basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }));
+    expect([page?.basis, page?.around, page?.idea]).toEqual(['Dry soil.', 'Rain on Monday.', true]);
+    const older = itemPageOf(read(todo));
+    expect([older?.basis, older?.around, older?.idea]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('ignores a key it does not know (an older page, a newer daemon) instead of refusing the page', () => {
     const page = itemPageOf(
       read({ ...todo, future: { a: 1 }, tabs: [{ id: 'n', title: 'N', body: 'b', colour: 'red' }] }),

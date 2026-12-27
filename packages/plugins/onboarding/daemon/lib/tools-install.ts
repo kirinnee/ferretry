@@ -14,9 +14,22 @@
  * This commit takes no password: a machine whose sudo would ask for one gets the tool's line for the person's own terminal
  * (`getFor` in tools-read.ts) and Ferretry runs nothing there.
  */
-import type { InstallJob, JobTool, ToolId, ToolsView } from '../../contract/index.ts';
+import type { InstallJob, JobNix, JobTool, ToolId, ToolsView, ToolWay } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
 import { addDuration, epochMs, type Instant, isBefore, minutes } from '@ferretry/std';
+import type { NixInstaller } from './nix-pin.ts';
+import {
+  isPlainPath,
+  NIX_LEFT_OUT_WORDS,
+  HOME_ELSEWHERE,
+  NIX_BY_HAND,
+  HALF_BY_HAND,
+  ODD_HOME,
+  type NixLeftOutWord,
+  nixIdsOf,
+  personScriptFor,
+  rootScriptFor,
+} from './nix-recipes.ts';
 import { byHandOf, commandOf, needsRoot, scriptFor } from './tool-recipes.ts';
 import { type Privilege, SUDO_FILE } from './tools-read.ts';
 
@@ -43,6 +56,25 @@ export interface ToolsInstallDeps {
   now(): Instant;
   /** For tests only: the file started as sudo (default the fixed `/usr/bin/sudo`; never a setting or a variable). */
   sudo?: string;
+  /** The Nix way (absent: the system manager only). Everything a press needs to go by Nix, each a fixed act of ours. */
+  readonly nix?: {
+    /** Downloads the pinned installer AS THE PERSON; the path of the file, or `undefined` when it could not (releases.nixos.org not reached). */
+    download(): Promise<{ readonly path: string; readonly installer: NixInstaller } | undefined>;
+    /** The downloaded installer is taken away when the root run is over. */
+    cleanup(): Promise<void>;
+    /** Switches `~/.local/share/ferretry/nix/now` to this pin's profile (a new link beside it, then a plain rename); false when it could not. */
+    switchLink(): Promise<'moved' | 'lost' | 'failed'>;
+    /** Links the fonts of the profile into the person's own fonts folder, through `now`. */
+    fontsLink(): Promise<void>;
+    /** Our own note: began (before the installer) or done (after the programs are in). Words for the page only. */
+    note(state: 'began' | 'done'): Promise<void>;
+    /** The way the person pressed with (the tick box), stored so a reload shows it again. Optional: a failure here never stops a press. */
+    choose?(way: ToolWay): Promise<void>;
+    /** Our own folders are there or can be made the safe way (the person's, 700, no link): asked right before the press. */
+    folderOk?(): Promise<boolean>;
+    /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
+    dataHome(): Promise<string | undefined>;
+  };
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
   privilege(): Promise<Privilege>;
@@ -74,6 +106,28 @@ const PAUSED = (until: Instant, now: Instant): string =>
 const NOT_A_GUESS_SAID = /not in the sudoers file|I'm sorry .*I'm afraid I can't do that|not allowed to/i;
 const SUDO_REFUSED = 'The system did not let the install start. Nothing was changed.';
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
+const BUSY = 'Another install is running on this computer. Nothing was changed.';
+const NO_WAY = 'The page did not say which way to install, so the system’s own packages are used.';
+const MAC_NIX = 'Ferretry does not install Nix on a Mac yet, so Homebrew is used.';
+const DOWNLOAD = 'This computer could not reach releases.nixos.org.';
+/** One fixed sentence per reason word: no text of the machine is ever in one. */
+const LEFT_OUT: Readonly<Record<NixLeftOutWord, string>> = {
+  there:
+    'Nix appeared on this computer just now, so it was not installed again and the system’s own packages are used.',
+  nixos: 'This is NixOS, which has its own Nix, so the system’s own packages are used.',
+  systemd: 'Nix needs systemd, which this computer does not run, so the system’s own packages are used.',
+  sha: 'The Nix download was not the file we expect, so it was not run.',
+  installer: 'The Nix installer stopped, so the system’s own packages are used.',
+  half: 'Nix is half installed on this computer, so the system’s own packages are used.',
+  folder: 'Ferretry could not make its own folder for Nix safely here, so nothing was installed through Nix.',
+};
+const isLeftOutWord = (word: string | undefined): word is NixLeftOutWord =>
+  NIX_LEFT_OUT_WORDS.some(known => known === word);
+const LINK_LOST =
+  'The new set lacks a program the old one had, so the link was not moved and nothing on the search path changed.';
+const STILL_MISSING = 'The install ran, but this program is still not on the computer. The line below is yours to run.';
+const TIMED_OUT = 'The programs could not be fetched from cache.nixos.org. Try again in a minute.';
+const NOT_ANSWERED = 'It did not answer when asked, so it was not put on the search path.';
 
 const lines = async (stream: ReadableStream<Uint8Array>, each: (line: string) => void): Promise<void> => {
   const reader = stream.getReader();
@@ -113,6 +167,8 @@ type RunningJob = {
   tools: Mutable[];
   refused?: 'wrong-password' | 'paused';
   triesLeft?: number;
+  way?: ToolWay;
+  nix?: JobNix;
 };
 
 export class ToolsInstaller {
@@ -150,6 +206,10 @@ export class ToolsInstaller {
       state: job.state,
       ...(job.refused === undefined ? {} : { refused: job.refused }),
       ...(job.triesLeft === undefined ? {} : { triesLeft: job.triesLeft }),
+      ...(job.way === undefined ? {} : { way: job.way }),
+      ...(job.nix === undefined
+        ? {}
+        : { nix: { state: job.nix.state, ...(job.nix.why === undefined ? {} : { why: job.nix.why }) } }),
       tools: job.tools.map(tool => ({
         id: tool.id,
         state: tool.state,
@@ -159,34 +219,96 @@ export class ToolsInstaller {
     };
   }
 
-  /** Starts the job for these tool ids, or answers the one that is running. */
-  async start(ids: readonly ToolId[], by: ToolsActor, password?: string): Promise<InstallJob> {
+  /** Starts the job for these tool ids by this way, or answers the one that is running. */
+  async start(ids: readonly ToolId[], by: ToolsActor, password?: string, way?: ToolWay): Promise<InstallJob> {
     if (this.job?.state === 'running') return this.snapshot(this.job);
     if (this.starting !== undefined) return await this.starting;
-    const begun = this.begin(ids, by, password).finally(() => {
+    const begun = this.begin(ids, by, password, way).finally(() => {
       this.starting = undefined;
     });
     this.starting = begun;
     return await begun;
   }
 
-  private async begin(ids: readonly ToolId[], by: ToolsActor, password?: string): Promise<InstallJob> {
+  private async begin(ids: readonly ToolId[], by: ToolsActor, password?: string, asked?: ToolWay): Promise<InstallJob> {
     const until = this.pausedUntil();
     if (password !== undefined && until !== undefined) throw new ToolsRefused(PAUSED(until, this.now()));
     const view = await this.deps.read();
     const wanted = TOOL_IDS.filter(id => ids.includes(id));
     const offered = wanted.filter(id => view.tools.some(row => row.id === id));
     if (offered.length === 0) throw new ToolsRefused('None of those tools is offered on this computer.');
-    const privilege = needsRoot(view.manager) ? await this.deps.privilege().catch((): Privilege => 'unknown') : 'root';
+    const missing = offered.filter(id => view.tools.find(row => row.id === id)?.state === 'missing');
+    // THE WAY THE PAGE SHOWED. Absent, or Nix does not fit any more: the system's own way, and the job SAYS so. Never a change to root
+    // work the page did not name.
+    const look = view.nix;
+    const nixGear = this.deps.nix;
+    if (asked !== undefined) await nixGear?.choose?.(asked).catch(() => undefined);
+    let nixState: JobNix | undefined;
+    let useNix = false;
+    if (asked === 'nix') {
+      const carried = nixIdsOf(missing);
+      if (carried.length === 0) {
+        // Nothing Nix carries is missing: no Nix at all.
+      } else if (nixGear === undefined || look === undefined) nixState = { state: 'left-out', why: NO_WAY };
+      else if ((await nixGear.dataHome().catch(() => undefined)) === undefined)
+        nixState = { state: 'left-out', why: HOME_ELSEWHERE };
+      else if (!isPlainPath((await nixGear.dataHome().catch(() => undefined)) ?? ''))
+        nixState = { state: 'left-out', why: ODD_HOME };
+      else if (nixGear.folderOk !== undefined && !(await nixGear.folderOk().catch(() => false)))
+        nixState = { state: 'left-out', why: LEFT_OUT.folder };
+      else if (look.there) {
+        // Nix was there before us: nothing says "Nix is installing", so the job has no Nix part.
+        useNix = true;
+      } else if (!look.fits || look.half !== undefined) {
+        nixState = { state: 'left-out', why: look.reason ?? LEFT_OUT.half };
+      } else if (view.manager !== 'apt' && view.manager !== 'dnf') nixState = { state: 'left-out', why: MAC_NIX };
+      else {
+        useNix = true;
+        nixState = { state: 'waiting' };
+      }
+    } else if (asked === undefined && nixGear !== undefined && nixIdsOf(missing).length > 0) {
+      nixState = { state: 'left-out', why: NO_WAY };
+    }
+    // A half /nix that is not ours: nothing is pressed for any tool, whatever way the request names; the system's line is by hand.
+    const halfByHand = look?.half !== undefined && !look.half.began;
+    const carried = useNix ? nixIdsOf(missing) : [];
+    // Nix there, but this home cannot use it: what Nix carries is never pressed and never goes to apt/dnf; only the Nix line by hand.
+    const homeFound = await nixGear?.dataHome().catch(() => undefined);
+    const homeUsable = homeFound !== undefined && isPlainPath(homeFound);
+    const byHandNix: readonly ToolId[] =
+      look?.there === true && !useNix && (nixGear === undefined || !homeUsable || nixState?.state === 'left-out')
+        ? nixIdsOf(missing)
+        : [];
+    // What root gets: the tools the system manager carries (everything when Nix is left out), and Nix itself when it must be installed.
+    const needsInstall = useNix && look?.there !== true;
+    const rootIds = missing.filter(
+      id =>
+        !halfByHand && !carried.includes(id) && !byHandNix.includes(id) && commandOf(view.manager, id) !== undefined,
+    );
+    const rootWork = needsInstall || rootIds.length > 0;
+    const privilege =
+      rootWork && needsRoot(view.manager) ? await this.deps.privilege().catch((): Privilege => 'unknown') : 'root';
     // A password is used ONLY where sudo asks for one: where it asks nothing, or we are root, it is not read at all.
-    const usePassword = password !== undefined && needsRoot(view.manager) && privilege === 'asks';
+    const usePassword = password !== undefined && rootWork && needsRoot(view.manager) && privilege === 'asks';
+    const canRoot = privilege === 'root' || privilege === 'free' || usePassword;
     const job: RunningJob = {
       id: `tools-${this.nextNumber()}`,
       state: 'running',
+      ...(asked === undefined ? {} : { way: asked }),
+      ...(nixState === undefined ? {} : { nix: nixState }),
       tools: offered.map((id): Mutable => {
         const row = view.tools.find(entry => entry.id === id);
         if (row?.state === 'present') return { id, state: 'here' };
         if (row?.state !== 'missing') return { id, state: 'failed', why: COULD_NOT_TELL };
+        if (halfByHand) return { id, state: 'failed', why: HALF_BY_HAND, byHand: byHandOf(view.manager, id) };
+        if (byHandNix.includes(id)) return { id, state: 'failed', why: NIX_BY_HAND, byHand: byHandOf('nix', id) };
+        if (carried.includes(id)) {
+          // Through Nix as the person, no root: unless Nix itself still has to be installed (root, so the password).
+          const runs = !needsInstall || canRoot;
+          return runs
+            ? { id, state: 'waiting' }
+            : { id, state: 'failed', why: NEEDS_PASSWORD, byHand: byHandOf(view.manager, id) };
+        }
         const hasRecipe = commandOf(view.manager, id) !== undefined;
         const runs = hasRecipe && (privilege === 'root' || privilege === 'free' || usePassword);
         if (runs) return { id, state: 'waiting' };
@@ -199,10 +321,10 @@ export class ToolsInstaller {
       }),
     };
     this.job = job;
+    if (needsInstall && !canRoot) job.nix = { state: 'left-out', why: NEEDS_PASSWORD };
     const runnable = job.tools.filter(tool => tool.state === 'waiting').map(tool => tool.id);
-    const script = scriptFor(view.manager, runnable);
     await this.record(by, 'succeeded', { step: 'started', tools: offered.join(','), runnable: runnable.length });
-    if (script === undefined || runnable.length === 0) {
+    if (runnable.length === 0) {
       job.state = 'finished';
       await this.record(by, 'succeeded', {
         step: 'finished',
@@ -212,36 +334,211 @@ export class ToolsInstaller {
       });
       return this.snapshot(job);
     }
-    // Already root, or Homebrew (runs as the person): the script runs as it is. Otherwise `sudo -n` (no password asked: it said yes).
-    const direct = !needsRoot(view.manager) || privilege === 'root';
-    // With a password: ONE `sudo -k -S -p ''` (nothing remembered, the password read once from stdin, no prompt text); the script's own
-    // first line closes the commands' stdin, so none of them can read what is left.
-    const args = direct
-      ? ['-c', script]
-      : usePassword
-        ? ['-k', '-S', '-p', '', '--', '/bin/sh', '-c', script]
-        : ['-n', '-k', '--', '/bin/sh', '-c', script];
-    const stdin = usePassword && password !== undefined ? new TextEncoder().encode(`${password}\n`) : undefined;
-    void this.run(job, view.manager, runnable, direct ? '/bin/sh' : (this.deps.sudo ?? SUDO_FILE), args, by, stdin);
+    const rootRun = runnable.filter(id => !carried.includes(id));
+    const runNix = runnable.filter(id => carried.includes(id));
+    const manager = view.manager;
+    const plan = { manager, rootRun, runNix, needsInstall: needsInstall && canRoot, privilege, usePassword };
+    void this.go(job, plan, by, password).catch(() => {
+      // Whatever the press could not finish is said, never left "waiting" or "installing" behind a finished job.
+      if (job.nix?.state === 'installing' || job.nix?.state === 'waiting')
+        job.nix = { state: 'left-out', why: LEFT_OUT.installer };
+      for (const tool of job.tools) {
+        if (tool.state === 'waiting' || tool.state === 'installing') {
+          tool.state = 'failed';
+          tool.why = COULD_NOT_TELL;
+          tool.byHand = byHandOf(plan.manager, tool.id);
+        }
+      }
+      job.state = 'finished';
+    });
     return this.snapshot(job);
   }
 
-  private async run(
+  /** The press, start to end: the root run (when there is root work), then the person's own programs through Nix. */
+  private async go(
+    job: RunningJob,
+    plan: {
+      readonly manager: ToolsView['manager'];
+      readonly rootRun: readonly ToolId[];
+      readonly runNix: readonly ToolId[];
+      readonly needsInstall: boolean;
+      readonly privilege: Privilege;
+      readonly usePassword: boolean;
+    },
+    by: ToolsActor,
+    password?: string,
+  ): Promise<void> {
+    const gear = this.deps.nix;
+    const { manager, privilege, usePassword } = plan;
+    let nixReady = !plan.needsInstall && plan.runNix.length > 0;
+    let busy = false;
+    let began = false;
+    // Root: Nix itself (when it is not there) and/or the system manager's tools. The installer is downloaded AS THE PERSON first.
+    if (plan.needsInstall || plan.rootRun.length > 0) {
+      let downloaded: { readonly path: string; readonly installer: NixInstaller } | undefined;
+      let script: string | undefined;
+      if (plan.needsInstall && gear !== undefined && (manager === 'apt' || manager === 'dnf')) {
+        downloaded = await gear.download().catch(() => undefined);
+        if (downloaded === undefined) job.nix = { state: 'left-out', why: DOWNLOAD };
+        else {
+          await gear.note('began').catch(() => undefined);
+          job.nix = { state: 'installing' };
+        }
+      }
+      const tryNix = downloaded !== undefined && (manager === 'apt' || manager === 'dnf');
+      const rootIds = tryNix
+        ? [...plan.rootRun, ...plan.runNix]
+        : [...plan.rootRun, ...(plan.needsInstall ? plan.runNix : [])];
+      if (tryNix && (manager === 'apt' || manager === 'dnf') && downloaded !== undefined) {
+        script = rootScriptFor({
+          manager,
+          ids: rootIds,
+          nix: true,
+          downloaded: downloaded.path,
+          installer: downloaded.installer,
+        });
+      } else {
+        script = scriptFor(manager, rootIds);
+      }
+      if (script !== undefined) {
+        // Already root, or Homebrew (runs as the person): the script runs as it is. Otherwise `sudo -n` (no password asked: it said yes).
+        const direct = !needsRoot(manager) || privilege === 'root';
+        const args = direct
+          ? ['-c', script]
+          : usePassword
+            ? ['-k', '-S', '-p', '', '--', '/bin/sh', '-c', script]
+            : ['-n', '-k', '--', '/bin/sh', '-c', script];
+        const stdin = usePassword && password !== undefined ? new TextEncoder().encode(`${password}\n`) : undefined;
+        const outcome = await this.step(
+          job,
+          manager,
+          rootIds,
+          direct ? '/bin/sh' : (this.deps.sudo ?? SUDO_FILE),
+          args,
+          stdin,
+          plan.runNix,
+        );
+        began = outcome.began;
+        busy = outcome.busy;
+        if (outcome.nix?.state === 'ready') nixReady = true;
+        if (outcome.nix !== undefined) job.nix = outcome.nix;
+        else if (job.nix?.state === 'installing') job.nix = { state: 'left-out', why: LEFT_OUT.installer };
+        // A run that never reached sudo's yes says nothing of Nix: it did not run.
+        if (!outcome.began && outcome.nix === undefined) delete job.nix;
+        if (nixReady) await gear?.note('done').catch(() => undefined);
+        // The file is kept when the run never began (a wrong password): the next try does not download it again.
+        if (downloaded !== undefined && outcome.began) await gear?.cleanup().catch(() => undefined);
+      }
+    }
+    if (busy) {
+      for (const tool of job.tools) {
+        if (tool.state === 'waiting' || tool.state === 'installing') {
+          tool.state = 'failed';
+          tool.why = BUSY;
+          tool.byHand = byHandOf(manager, tool.id);
+        }
+      }
+      delete job.nix;
+    } else if (nixReady && gear !== undefined && plan.runNix.length > 0) {
+      await this.personStep(job, gear, plan.runNix, manager);
+    }
+    // Whatever is still unsettled is read once more, at the end.
+    await this.settleAll(job, manager, began);
+    job.state = 'finished';
+    const here = job.tools.filter(tool => tool.state === 'here').map(tool => tool.id);
+    const failed = job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
+    await this.record(by, failed.length === 0 ? 'succeeded' : 'failed', {
+      step: 'finished',
+      here: here.join(','),
+      failed: failed.join(','),
+    });
+  }
+
+  /** The person's own programs through Nix: no root. The link is switched ONLY when every program answered. */
+  private async personStep(
+    job: RunningJob,
+    gear: NonNullable<ToolsInstallDeps['nix']>,
+    ids: readonly ToolId[],
+    manager: ToolsView['manager'],
+  ): Promise<void> {
+    const home = await gear.dataHome();
+    const script = home === undefined ? undefined : personScriptFor(home, ids);
+    if (script === undefined) return;
+    const outcome = await this.step(job, manager, ids, '/bin/sh', ['-c', script], undefined, ids, true);
+    const answered = ids.filter(id => outcome.answers.has(id));
+    // The link is switched when tmux answers (no ferret starts without it): one program that does not come keeps only ITSELF off the path.
+    const mustAnswer = ids.includes('tmux') ? outcome.answers.has('tmux') : answered.length > 0;
+    const moved = outcome.built && mustAnswer ? await gear.switchLink().catch((): 'failed' => 'failed') : 'failed';
+    const switched = moved === 'moved';
+    if (switched && answered.includes('fonts')) await gear.fontsLink().catch(() => undefined);
+    // The ones that did not answer (or all, when the link could not be switched) are not on the search path.
+    for (const tool of job.tools) {
+      if (switched && outcome.answers.has(tool.id)) continue;
+      if (ids.includes(tool.id) && (tool.state === 'waiting' || tool.state === 'installing')) {
+        tool.state = 'failed';
+        tool.why = outcome.nix?.state === 'left-out' ? outcome.nix.why : moved === 'lost' ? LINK_LOST : NOT_ANSWERED;
+        tool.byHand = byHandOf(manager, tool.id);
+      }
+    }
+  }
+
+  private async settleAll(job: RunningJob, manager: ToolsView['manager'], began: boolean): Promise<void> {
+    for (const tool of job.tools) {
+      if (tool.state === 'here' || tool.state === 'failed') continue;
+      const view = await this.deps.read().catch(() => undefined);
+      const row = view?.tools.find(entry => entry.id === tool.id);
+      if (row?.state === 'present') {
+        tool.state = 'here';
+        continue;
+      }
+      const tried = tool.state === 'installing';
+      tool.state = 'failed';
+      const why =
+        row === undefined || row.state === 'unknown'
+          ? COULD_NOT_TELL
+          : tried
+            ? STILL_MISSING
+            : began
+              ? STOPPED_BEFORE
+              : job.refused === 'wrong-password' || job.refused === 'paused'
+                ? WRONG_PASSWORD
+                : SUDO_REFUSED;
+      if (why !== undefined) tool.why = why;
+      tool.byHand = byHandOf(manager, tool.id);
+    }
+  }
+
+  /**
+   * Runs ONE child and reads its markers. Progress only: a tool is "here" when the machine is read again and has it. Tools in
+   * `deferred` (the ones through Nix) are not settled by their markers: they are not on the search path until the link is switched.
+   */
+  private async step(
     job: RunningJob,
     manager: ToolsView['manager'],
-    runnable: readonly ToolId[],
+    ids: readonly ToolId[],
     program: string,
     args: readonly string[],
-    by: ToolsActor,
-    stdin?: Uint8Array,
-  ): Promise<void> {
+    stdin: Uint8Array | undefined,
+    deferred: readonly ToolId[],
+    person = false,
+  ): Promise<{
+    began: boolean;
+    busy: boolean;
+    said: string;
+    nix?: JobNix;
+    built: boolean;
+    answers: ReadonlySet<ToolId>;
+  }> {
     const toolOf = (id: string): Mutable | undefined => job.tools.find(tool => tool.id === id);
     let began = false;
+    let busy = false;
+    let built = false;
     let said = '';
+    let nix: JobNix | undefined;
+    const answers = new Set<ToolId>();
     let settling: Promise<void> = Promise.resolve();
-    // Reads the machine again for one tool. Present: here, whatever a marker or an exit code said. Absent: while the install still
-    // runs it keeps waiting; at the end it did not work, and the sentence says whether it was tried (`installing`) or never reached.
     const settle = (id: ToolId, final: boolean): void => {
+      if (deferred.includes(id) && !final) return;
       settling = settling.then(async () => {
         const tool = toolOf(id);
         if (tool === undefined || tool.state === 'here' || tool.state === 'failed') return;
@@ -252,14 +549,14 @@ export class ToolsInstaller {
           return;
         }
         if (!final && row?.state === 'missing') return;
+        if (deferred.includes(id)) return; // settled after the link is switched, by `personStep` and `settleAll`
         const tried = tool.state === 'installing';
         tool.state = 'failed';
-        // A tool that was tried and is not there afterwards: the machine does not say why, so neither does the row.
         const why =
           row === undefined || row.state === 'unknown'
             ? COULD_NOT_TELL
             : tried
-              ? undefined
+              ? STILL_MISSING
               : began
                 ? STOPPED_BEFORE
                 : job.refused === 'wrong-password' || job.refused === 'paused'
@@ -276,12 +573,26 @@ export class ToolsInstaller {
           began = true;
           stdin?.fill(0);
         }
-        const [marker, id] = line.split(' ');
+        if (line === '@@busy') busy = true;
+        if (line === '@@built') built = true;
+        const [marker, id, third] = line.split(' ');
+        if (marker === '@@nix' && id === 'ready') nix = { state: 'ready' };
+        else if (marker === '@@nix' && id === 'left-out')
+          nix = { state: 'left-out', why: isLeftOutWord(third) ? LEFT_OUT[third] : LEFT_OUT.installer };
+        if (marker === '@@answers' && id !== undefined && TOOL_IDS.some(known => known === id))
+          answers.add(id as ToolId);
         const tool = id === undefined ? undefined : toolOf(id);
         if (tool === undefined) return;
         if (marker === '@@start' && tool.state === 'waiting') tool.state = 'installing';
         else if (marker === '@@ok' || marker === '@@failed') {
           if (tool.state === 'waiting') tool.state = 'installing';
+          if (marker === '@@failed' && person && deferred.includes(tool.id)) {
+            tool.state = 'failed';
+            // A program that does not come with "build nothing" has not been fetched: the cache could not be reached (or was too slow).
+            tool.why = TIMED_OUT;
+            tool.byHand = byHandOf(manager, tool.id);
+            return;
+          }
           settle(tool.id, marker === '@@failed');
         }
       });
@@ -294,17 +605,11 @@ export class ToolsInstaller {
       // The child could not start or its pipes broke: every tool not yet settled is looked at again below.
     }
     stdin?.fill(0);
+    // A password that was given is counted BEFORE the last look, so a refused press says "not accepted" and not "refused".
     if (stdin !== undefined) this.countPassword(job, began, said);
-    for (const id of runnable) settle(id, true);
+    for (const id of ids) if (!deferred.includes(id)) settle(id, true);
     await settling;
-    job.state = 'finished';
-    const here = job.tools.filter(tool => tool.state === 'here').map(tool => tool.id);
-    const failed = job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
-    await this.record(by, failed.length === 0 ? 'succeeded' : 'failed', {
-      step: 'finished',
-      here: here.join(','),
-      failed: failed.join(','),
-    });
+    return { began, busy, said, built, answers, ...(nix === undefined ? {} : { nix }) };
   }
 
   /** After a run that was given a password: marker seen = sudo said yes (count cleared); no marker and sudo said the password was wrong = counted. */

@@ -234,6 +234,14 @@
   border-color: var(--err);
   color: var(--err);
 }
+.fy-ex-tasks li[data-state='left-out'] .fy-ex-tasks__mark {
+  color: var(--muted);
+}
+.fy-ex-tasks__why {
+  color: var(--muted);
+  display: block;
+  font-weight: 400;
+}
 .fy-ex-tasks li[data-state='now'] .fy-ex-tasks__mark {
   border-color: transparent;
 }
@@ -303,8 +311,8 @@
   padding-block-start: 2px;
 }
 
-/* A page whose cards ARE the answer has no button to press, so no empty bar stands over its last card. */
-.fy-spf__page:has(.fy-ex-choices) .fy-spf__footer {
+/* A page whose cards ARE the answer has no button to press, so no empty bar stands over its last card; with a note ("Nix is installing") the foot stays. */
+.fy-spf__page:has(.fy-ex-choices):not(:has(.fy-spf__note)) .fy-spf__footer {
   display: none;
 }
 .fy-ex-choices {
