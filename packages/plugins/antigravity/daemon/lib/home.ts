@@ -46,6 +46,26 @@ function mcpServer(name: string, value: JsonValue): JsonValue {
   return { command: value.command, args, ...env } as JsonValue;
 }
 
+/**
+ * What a person reads when the kernel would not move a renewed Antigravity file aside (the kernel names a case, never a path):
+ * what happened, that nothing was changed, and what to do. `detail` is `agent_running:<program>:<number>` or `not_proved` for a program of this
+ * ferret that may still run, `not_plain` for anything but a plain file of ours. The program is plain characters and the number a process number.
+ */
+export function renewedFileWords(error: unknown, consent: boolean): string | undefined {
+  if (typeof error !== 'object' || error === null || !('refusal' in error)) return undefined;
+  const detail = 'detail' in error && typeof error.detail === 'string' ? error.detail : '';
+  const what = consent ? 'consent record' : 'sign-in';
+  if (error.refusal === 'sign_in_not_plain')
+    return `Antigravity's ${what} in this ferret's home is not what Ferretry expects, so the ferret was not started. Nothing was changed. Start a new Antigravity ferret; this one's chat stays.`;
+  if (error.refusal !== 'agent_may_run') return undefined;
+  const running = /^agent_running:([A-Za-z0-9._?-]{1,32}):([0-9]{1,10})$/u.exec(detail);
+  const who =
+    running === null
+      ? 'Ferretry could not prove that no Antigravity of this ferret still runs'
+      : `an Antigravity of this ferret (${running[1]}, number ${running[2]}) may still be running`;
+  return `Antigravity renewed its ${what} in this ferret's home, and ${who}. Stop it, then start the ferret again. Nothing was changed.`;
+}
+
 export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const root = (ferret: FerretId): RootHandle => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret))
@@ -65,6 +85,8 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
         throw new LaunchRefusal(
           'Antigravity sign-in sharing requires descriptor paths; this host is unsupported, including macOS without them',
         );
+      const words = renewedFileWords(error, at.endsWith('/onboarding.json'));
+      if (words !== undefined) throw new LaunchRefusal(words);
       throw error;
     }
   };

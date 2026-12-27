@@ -20,7 +20,7 @@ import {
 } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
-import { ANTIGRAVITY_NOT_SIGNED_IN, antigravityHarness } from '../../daemon/harness.ts';
+import { ANTIGRAVITY_NOT_SIGNED_IN, ANTIGRAVITY_SIGNED_OUT, antigravityHarness } from '../../daemon/harness.ts';
 import manifest from '../../manifest.ts';
 import { ANTIGRAVITY_CONFIG, ANTIGRAVITY_TOKEN_FILE, HarnessConfigSchema } from '../../contract/index.ts';
 import { isolatedEnvironment } from '../../daemon/lib/environment.ts';
@@ -200,16 +200,18 @@ test('the app signs in to the owner HOME that the kernel shares, with a sealed e
 const signIn = (host: { putRoot(name: 'agent-homes', relative: string, text: string): void }, ferret: string) =>
   host.putRoot('agent-homes', `${ferret}/home/${ANTIGRAVITY_TOKEN_FILE}`, 'stub');
 
-test('a default pane reports the same sign-in remedy before typing into the first-run menu', async () => {
+test('a default pane whose sign-in is dead says it is signed out, before typing into the first-run menu', async () => {
   const f = await fixture({ signedOut: true });
   for (const screen of [
     'Welcome to the Antigravity CLI. You are currently not signed in.\nSelect login method:\n> 1. Continue with Google',
     '\u001b[32mWelcome to the Antigravity CLI. You are currently not signed in.\u001b[0m',
   ])
-    expect(f.harness.startFailure?.(screen)).toBe(ANTIGRAVITY_NOT_SIGNED_IN);
+    expect(f.harness.startFailure?.(screen)).toBe(ANTIGRAVITY_SIGNED_OUT);
   expect(f.harness.startFailure?.('Describe your next engineering task here…')).toBeUndefined();
   expect(f.harness.startFailure?.('A reply mentioning not signed in')).toBeUndefined();
+  // The missing-file sentence stays one sentence; the dead-sign-in words are the two that were decided.
   expect(ANTIGRAVITY_NOT_SIGNED_IN.match(/[.!?](?:\s|$)/gu)).toHaveLength(1);
+  expect(ANTIGRAVITY_SIGNED_OUT).toBe('Antigravity is signed out on this computer. Sign in again.');
   await f.host.stop();
 });
 

@@ -1,5 +1,19 @@
 import { afterEach, expect, test } from 'bun:test';
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
@@ -7,14 +21,19 @@ import { ensureInternalRootBases, nodeFs, rootsPortFor } from '@ferretry/kernel/
 import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { antigravityHomes } from '../../daemon/lib/home.ts';
 
-// THE PROOF (step 1 of AGY-SIGN-IN): a stand-in agy that, at its start, puts its OWN file over the link in the ferret's home
-// (a temporary file beside it, then rename), as the real 1.5.32 did. Made-up words only; every folder is a throwaway one under tmpdir.
-// What a person reads is what the Ferrets service says when the harness's prepareHome throws a root refusal
-// (core/ferrets/daemon/lib/ferrets/launch-preparation.ts `prepareLaunchHome`, the same eight lines, copied here).
+// Antigravity renews its sign-in at its own start and may leave a regular file of its own where Ferretry's link belongs (agy 1.5.32, seen
+// Dec 26). The stand-in agy below does exactly that, by tmp + rename, with made-up words, and every folder is a throwaway one under tmpdir:
+// no real HOME, no real sign-in file. What a person reads is the harness's own refusal (a LaunchRefusal says its words as they are).
 const TOKEN = 'antigravity-oauth-token-unified';
 const TOKEN_AT = `home/.gemini/antigravity-cli/${TOKEN}`;
+const ONBOARDING_AT = 'home/.gemini/antigravity-cli/cache/onboarding.json';
+const ASIDE = `.${TOKEN}.set-aside`;
+const FOREIGN =
+  "Antigravity's sign-in in this ferret's home is not what Ferretry expects, so the ferret was not started. Nothing was changed. Start a new Antigravity ferret; this one's chat stays.";
 const parents: string[] = [];
+const survivors: { kill(): void }[] = [];
 afterEach(async () => {
+  for (const survivor of survivors.splice(0)) survivor.kill();
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 const at = (home: RootHandle, path: string): FencedPath => {
@@ -23,7 +42,10 @@ const at = (home: RootHandle, path: string): FencedPath => {
   return found.value;
 };
 
-async function ports(parent: string, owner: string) {
+type Table = NonNullable<Parameters<typeof rootsPortFor>[4]>['processTable'];
+type Outcome = { ok: true } | { ok: false; message: string };
+
+async function ports(parent: string, owner: string, processTable: Table) {
   const home = join(parent, 'private');
   const fs = nodeFs(() => crypto.randomUUID());
   for (const plugin of ['logins', 'antigravity'])
@@ -33,6 +55,7 @@ async function ports(parent: string, owner: string) {
     { home, plugin: 'antigravity', worktrees: join(parent, 'worktrees') },
     ['agent-homes'],
     () => undefined,
+    processTable === undefined ? {} : { processTable },
   );
   const logins = rootsPortFor(
     fs,
@@ -44,159 +67,317 @@ async function ports(parent: string, owner: string) {
   return { receiver, logins, homes: antigravityHomes({ roots: receiver }) };
 }
 
-async function world() {
+async function world(processTable?: Table) {
   const parent = await mkdtemp(join(tmpdir(), 'agy-renew-'));
   parents.push(parent);
   const owner = join(parent, 'owner', '.gemini', 'antigravity-cli');
+  const ownerFile = join(owner, TOKEN);
   await mkdir(join(owner, 'cache'), { recursive: true, mode: 0o700 });
-  await writeFile(join(owner, TOKEN), 'made-up sign-in of the computer', { mode: 0o600 });
+  await writeFile(ownerFile, 'made-up sign-in of the computer', { mode: 0o600 });
   await writeFile(join(owner, 'cache', 'onboarding.json'), '{"made":"up"}', { mode: 0o600 });
   await mkdir(join(parent, 'private'), { mode: 0o700 });
-  let current = await ports(parent, owner);
+  let current = await ports(parent, owner, processTable);
   const base = (() => {
     const { login: _login, ...rest } = sampleLaunchSpec('antigravity');
     return rest;
   })();
-  /** One start of a ferret: a fresh sign-in is shared, then prepareHome, as every start and revive does. Returns what a person reads. */
-  const start = async (
-    ferret = base.ferret,
-    onboarding = false,
-  ): Promise<{ ok: true } | { ok: false; reason: string; raw: string }> => {
+  const ownerBefore = await stat(ownerFile);
+  /** One start of a ferret: a fresh sign-in is shared, then prepareHome, as every start and revive does. */
+  const start = async (ferret = base.ferret, onboarding = false): Promise<Outcome> => {
     const spec = { ...base, ferret, home: await current.homes.homeFor(ferret) };
     const credential = await current.logins.shareCredential({
       host: 'antigravity',
       file: TOKEN,
       receiver: 'antigravity',
     });
+    const credentialFiles = onboarding
+      ? {
+          'onboarding.json': await current.logins.shareCredential({
+            host: 'antigravity',
+            file: 'onboarding.json',
+            receiver: 'antigravity',
+          }),
+        }
+      : undefined;
     try {
-      const credentialFiles = onboarding
-        ? {
-            'onboarding.json': await current.logins.shareCredential({
-              host: 'antigravity',
-              file: 'onboarding.json',
-              receiver: 'antigravity',
-            }),
-          }
-        : {};
-      await current.homes.prepareHome({ ...spec, credential, ...(onboarding ? { credentialFiles } : {}) });
+      await current.homes.prepareHome({
+        ...spec,
+        credential,
+        ...(credentialFiles === undefined ? {} : { credentialFiles }),
+      });
       return { ok: true };
     } catch (error) {
-      return {
-        ok: false,
-        raw: error instanceof Error ? error.message : String(error),
-        reason: `the ${spec.harness} harness could not prepare this ferret's home, so it was not started`,
-      };
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
   };
   const root = (ferret = base.ferret) => current.receiver.root('agent-homes', { ferret, subfolder: ferret });
-  /** agy 1.5.32 at its start: its own file by tmp + rename, ownership and mode its own (0600). Made-up words. */
-  const agyRenews = async (ferret = base.ferret): Promise<void> => {
-    const place = at(root(ferret), TOKEN_AT);
-    const tmp = join(dirname(place), `.agy-${crypto.randomUUID()}.tmp`);
-    await writeFile(tmp, 'made-up renewed sign-in of the ferret '.repeat(15), { mode: 0o600 });
-    await rename(tmp, place);
+  const place = (ferret = base.ferret, path = TOKEN_AT) => at(root(ferret), path);
+  /** agy 1.5.32 at its start: its own file by tmp + rename, owner and mode its own (0600). Made-up words. */
+  const agyRenews = async (
+    ferret = base.ferret,
+    path = TOKEN_AT,
+    words = 'made-up renewed sign-in of the ferret '.repeat(15),
+  ) => {
+    const target = place(ferret, path);
+    const tmp = join(dirname(target), `.agy-${crypto.randomUUID()}.tmp`);
+    await writeFile(tmp, words, { mode: 0o600 });
+    await rename(tmp, target);
+    return (await lstat(target)).ino;
   };
-  /** agy 1.5.32 on Dec 18: it wrote THROUGH the link (the computer's file changes, the link stays). */
-  const agyWritesThrough = async (ferret = base.ferret): Promise<void> => {
-    await writeFile(at(root(ferret), TOKEN_AT), 'made-up renewed sign-in written through the link', { mode: 0o600 });
+  const agyWritesThrough = async (): Promise<void> => {
+    await writeFile(place(), 'made-up renewed sign-in written through the link', { mode: 0o600 });
   };
-  const agyRenewsOnboarding = async (ferret = base.ferret): Promise<void> => {
-    const place = at(root(ferret), 'home/.gemini/antigravity-cli/cache/onboarding.json');
-    const tmp = join(dirname(place), `.agy-${crypto.randomUUID()}.tmp`);
-    await writeFile(tmp, '{"made":"up, renewed"}', { mode: 0o600 });
-    await rename(tmp, place);
+  const restartedDaemon = async (table: Table = processTable) => {
+    current = await ports(parent, owner, table);
   };
-  const restartedDaemon = async () => {
-    current = await ports(parent, owner);
+  /** The person's own file is the same bytes, inode and time as at the beginning. */
+  const ownerUntouched = async (): Promise<void> => {
+    const now = await stat(ownerFile);
+    expect(now.ino).toBe(ownerBefore.ino);
+    expect(now.mtimeMs).toBe(ownerBefore.mtimeMs);
+    expect(await readFile(ownerFile, 'utf8')).toBe('made-up sign-in of the computer');
   };
-  return {
-    start,
-    root,
-    agyRenews,
-    agyWritesThrough,
-    agyRenewsOnboarding,
-    restartedDaemon,
-    owner,
-    ownerFile: join(owner, TOKEN),
-  };
+  return { start, root, place, agyRenews, agyWritesThrough, restartedDaemon, ownerUntouched, ownerFile, parent, base };
 }
+const isLink = async (path: string) => (await lstat(path)).isSymbolicLink();
+const exists = async (path: string) => (await lstat(path).catch(() => undefined)) !== undefined;
 
-const say = (row: string, result: { ok: true } | { ok: false; reason: string; raw: string }) =>
-  console.log(`TABLE|${row}|${result.ok ? 'NOT REFUSED' : `REFUSED|${result.reason}|${result.raw}`}`);
-
-test('premise: the first start links the computer file; the stand-in then leaves a regular file of its own, the computer file untouched', async () => {
+test('premise: the first start links; the stand-in then leaves a regular file of its own and the computer file is untouched', async () => {
   const w = await world();
   expect(await w.start()).toEqual({ ok: true });
-  const before = await stat(w.ownerFile);
-  expect((await lstat(at(w.root(), TOKEN_AT))).isSymbolicLink()).toBe(true);
+  expect(await isLink(w.place())).toBe(true);
   await w.agyRenews();
-  const mine = await lstat(at(w.root(), TOKEN_AT));
-  console.log(
-    `TABLE|after the stand-in renewed|entry at the name: ${mine.isFile() ? 'regular file' : 'other'} ${mine.size} bytes mode ${(mine.mode & 0o777).toString(8)}`,
-  );
-  expect(mine.isFile()).toBe(true);
-  const after = await stat(w.ownerFile);
-  expect(after.ino).toBe(before.ino);
-  expect(after.mtimeMs).toBe(before.mtimeMs);
-  expect(await readFile(w.ownerFile, 'utf8')).toBe('made-up sign-in of the computer');
+  expect((await lstat(w.place())).isFile()).toBe(true);
+  await w.ownerUntouched();
 });
 
-test('stop, then start: the ferret starts', async () => {
+test('stop, then start: the ferret starts, the file is set aside whole (same inode, 0600), the link is made again', async () => {
   const w = await world();
   await w.start();
-  await w.agyRenews();
-  const result = await w.start();
-  say('stop + start', result);
-  expect(result).toEqual({ ok: true });
+  const renewed = await w.agyRenews();
+  expect(await w.start()).toEqual({ ok: true });
+  expect(await isLink(w.place())).toBe(true);
+  expect(await readlink(w.place())).toBe(w.ownerFile);
+  const aside = await lstat(join(dirname(w.place()), ASIDE));
+  expect(aside.ino).toBe(renewed);
+  expect(aside.mode & 0o777).toBe(0o600);
+  await w.ownerUntouched();
 });
 
-test('Restart CLI (a second restart of the same ferret): the ferret starts', async () => {
+test('Restart CLI after every renewal: still ONE set-aside, the newest one in the older one’s place', async () => {
   const w = await world();
   await w.start();
   await w.agyRenews();
   await w.start();
-  const result = await w.start();
-  say('Restart CLI (a second try after the first)', result);
-  expect(result).toEqual({ ok: true });
+  const second = await w.agyRenews(undefined, TOKEN_AT, 'made-up second renewal '.repeat(20));
+  expect(await w.start()).toEqual({ ok: true });
+  expect((await lstat(join(dirname(w.place()), ASIDE))).ino).toBe(second);
+  const names = (
+    await Array.fromAsync(new Bun.Glob('.*').scan({ cwd: dirname(w.place()), onlyFiles: false, dot: true }))
+  ).filter(name => name.includes('set-aside'));
+  expect(names).toEqual([ASIDE]);
+  await w.ownerUntouched();
 });
 
-test('the daemon restarted (old way: the agent died with it, the new daemon revives it): the ferret starts', async () => {
+test('the daemon restarted (old way): a fresh daemon revives the ferret', async () => {
   const w = await world();
   await w.start();
   await w.agyRenews();
   await w.restartedDaemon();
-  const result = await w.start();
-  say('daemon restart, old way (agent dies, revive)', result);
-  expect(result).toEqual({ ok: true });
+  expect(await w.start()).toEqual({ ok: true });
+  expect(await isLink(w.place())).toBe(true);
+  await w.ownerUntouched();
 });
 
-test('a SECOND, new ferret started meanwhile: it starts (its own home is untouched)', async () => {
+test('a SECOND, new ferret is untouched by the first ferret’s renewal', async () => {
   const w = await world();
   await w.start();
   await w.agyRenews();
-  const result = await w.start('second-ferret');
-  say('a second, new ferret meanwhile', result);
-  expect(result).toEqual({ ok: true });
-  // And the first ferret is still stuck: the same word again.
-  expect(await w.start()).toEqual({ ok: true });
+  expect(await w.start('second-ferret')).toEqual({ ok: true });
+  expect(await isLink(w.place('second-ferret'))).toBe(true);
+  expect((await lstat(w.place())).isFile()).toBe(true);
+  await w.ownerUntouched();
 });
 
-test('the OTHER way (agy wrote through the link, Dec 18): nothing is replaced, the ferret starts again, the computer file holds the new words', async () => {
+test('the other way: agy writes THROUGH the link, nothing is moved, the person’s file holds what agy wrote', async () => {
   const w = await world();
   await w.start();
   await w.agyWritesThrough();
-  expect((await lstat(at(w.root(), TOKEN_AT))).isSymbolicLink()).toBe(true);
-  const result = await w.start();
-  say('agy wrote THROUGH the link (stop + start)', result);
-  expect(result).toEqual({ ok: true });
+  expect(await w.start()).toEqual({ ok: true });
+  expect(await isLink(w.place())).toBe(true);
+  expect(await exists(join(dirname(w.place()), ASIDE))).toBe(false);
   expect(await readFile(w.ownerFile, 'utf8')).toContain('written through the link');
 });
 
-test('the onboarding file replaced the same way: the ferret starts', async () => {
+test('onboarding.json replaced by agy (0644 is fine): the ferret starts, the computer’s record stays, the set-aside is gone at once', async () => {
   const w = await world();
   await w.start(undefined, true);
-  await w.agyRenewsOnboarding();
-  const result = await w.start(undefined, true);
-  say('the onboarding file replaced by agy (stop + start)', result);
-  expect(result).toEqual({ ok: true });
+  await w.agyRenews(undefined, ONBOARDING_AT, '{"made":"up, renewed"}');
+  await chmod(w.place(undefined, ONBOARDING_AT), 0o644);
+  expect(await w.start(undefined, true)).toEqual({ ok: true });
+  expect(await isLink(w.place(undefined, ONBOARDING_AT))).toBe(true);
+  expect(await exists(join(dirname(w.place(undefined, ONBOARDING_AT)), '.onboarding.json.set-aside'))).toBe(false);
+  expect(
+    await readFile(join(w.parent, 'owner', '.gemini', 'antigravity-cli', 'cache', 'onboarding.json'), 'utf8'),
+  ).toBe('{"made":"up"}');
+});
+
+test('something else at the name is refused, with the words, and nothing is changed', async () => {
+  for (const make of ['folder', 'foreign link', 'second hard link', 'mode 0644', 'too big'] as const) {
+    const w = await world();
+    await w.start();
+    const name = w.place();
+    await rm(name);
+    if (make === 'folder') await mkdir(name);
+    if (make === 'foreign link') await symlink(join(w.parent, 'elsewhere'), name);
+    if (make !== 'folder' && make !== 'foreign link') {
+      await writeFile(name, make === 'too big' ? 'x'.repeat(20_000) : 'made-up renewed', { mode: 0o600 });
+      if (make === 'mode 0644') await chmod(name, 0o644);
+      if (make === 'second hard link') await link(name, join(dirname(name), 'second-name'));
+    }
+    const before = await lstat(name);
+    // A foreign link and a folder are refused as before (today's words); a file that is not plain says the new ones.
+    const result = await w.start();
+    expect(result.ok).toBe(false);
+    if (make !== 'folder' && make !== 'foreign link') expect(result).toEqual({ ok: false, message: FOREIGN });
+    expect((await lstat(name)).ino).toBe(before.ino);
+    expect(await exists(join(dirname(name), ASIDE))).toBe(false);
+    await w.ownerUntouched();
+  }
+});
+
+test('the computer’s own file is gone (the person signed out): nothing is moved', async () => {
+  const w = await world();
+  await w.start();
+  await w.agyRenews();
+  await rm(w.ownerFile);
+  await expect(w.start()).rejects.toBeDefined();
+  expect((await lstat(w.place())).isFile()).toBe(true);
+  expect(await exists(join(dirname(w.place()), ASIDE))).toBe(false);
+});
+
+test('died after the move and before the link: nothing at the name, the next start simply links', async () => {
+  const w = await world();
+  await w.start();
+  await w.agyRenews();
+  await rename(w.place(), join(dirname(w.place()), ASIDE));
+  expect(await exists(w.place())).toBe(false);
+  expect(await w.start()).toEqual({ ok: true });
+  expect(await isLink(w.place())).toBe(true);
+});
+
+test('two ferrets renewed at once all start; two starts of one ferret at once leave the link standing', async () => {
+  const w = await world();
+  await w.start();
+  await w.start('second-ferret');
+  await w.agyRenews();
+  await w.agyRenews('second-ferret');
+  expect(await Promise.all([w.start(), w.start('second-ferret')])).toEqual([{ ok: true }, { ok: true }]);
+  await w.agyRenews();
+  const both = await Promise.all([w.start(), w.start()]);
+  expect(both.some(result => result.ok)).toBe(true);
+  expect(await isLink(w.place())).toBe(true);
+});
+
+/** A process of this ferret's home, started like a survivor of an old daemon: HOME set, a program of this name. */
+async function runningAs(w: Awaited<ReturnType<typeof world>>, program: string, ferret = w.base.ferret) {
+  const bin = join(w.parent, 'bin');
+  await mkdir(bin, { recursive: true });
+  await copyFile(Bun.which('sleep') as string, join(bin, program));
+  await chmod(join(bin, program), 0o755);
+  const child = Bun.spawn([join(bin, program), '300'], {
+    env: { HOME: at(w.root(ferret), 'home'), PATH: '/nonexistent' },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  survivors.push({ kill: () => child.kill('SIGKILL') });
+  // The program's own name is the process's name once it has exec'd.
+  for (let waited = 0; waited < 5_000; waited += 25) {
+    if ((await readFile(`/proc/${child.pid}/comm`, 'utf8').catch(() => '')).trim() === program.slice(0, 15)) break;
+    await Bun.sleep(25);
+  }
+  return child;
+}
+
+test('a REAL agy-named process with this ferret’s HOME (a survivor of the old daemon): refused with its name and number, nothing moved; once it ends the start passes', async () => {
+  const w = await world();
+  await w.start();
+  await w.agyRenews();
+  const survivor = await runningAs(w, 'agy');
+  const refused = await w.start();
+  expect(refused).toEqual({
+    ok: false,
+    message: `Antigravity renewed its sign-in in this ferret's home, and an Antigravity of this ferret (agy, number ${survivor.pid}) may still be running. Stop it, then start the ferret again. Nothing was changed.`,
+  });
+  expect((await lstat(w.place())).isFile()).toBe(true);
+  expect(await exists(join(dirname(w.place()), ASIDE))).toBe(false);
+  survivor.kill('SIGKILL');
+  await survivor.exited;
+  expect(await w.start()).toEqual({ ok: true });
+});
+
+test('a left-over child with this HOME that is NOT agy does not strand the ferret; an agy of another ferret does not either', async () => {
+  const w = await world();
+  await w.start();
+  await w.start('second-ferret');
+  await w.agyRenews();
+  await runningAs(w, 'devserver');
+  await runningAs(w, 'agy', 'second-ferret');
+  expect(await w.start()).toEqual({ ok: true });
+});
+
+test('on a REAL /proc with this user’s own systemd and (sd-pam): the cure still cures', async () => {
+  const w = await world();
+  await w.start();
+  await w.agyRenews();
+  // The premise: processes of this user whose environment cannot be read (nothing of it is read or printed).
+  let unreadable = 0;
+  for (const entry of await Array.fromAsync(new Bun.Glob('[0-9]*').scan({ cwd: '/proc', onlyFiles: false }))) {
+    const owned = (await stat(`/proc/${entry}`).catch(() => undefined))?.uid === process.getuid?.();
+    if (
+      owned &&
+      (await readFile(`/proc/${entry}/environ`).then(
+        () => false,
+        () => true,
+      ))
+    )
+      unreadable += 1;
+  }
+  console.log(`TABLE|real /proc|processes of this user with an unreadable environment: ${unreadable}`);
+  expect(await w.start()).toEqual({ ok: true });
+});
+
+const gives = (programs: string[], home: 'inside' | 'elsewhere' | 'unreadable') => {
+  const uid = process.getuid?.() ?? 0;
+  return {
+    pids: async () => [11, 12],
+    look: async (pid: number) =>
+      pid === 11 ? { owner: uid, programs, home } : { owner: uid, programs: ['systemd'], home: 'unreadable' as const },
+  };
+};
+
+test('by the table: unreadable systemd and (sd-pam) are cured; an agy of this HOME, an unreadable agy and a process nothing can be read of are refused', async () => {
+  const cases: { name: string; table: NonNullable<Table>; ok: boolean }[] = [
+    { name: 'only unreadable systemd and (sd-pam)', table: gives(['(sd-pam)'], 'unreadable'), ok: true },
+    { name: 'agy of another home', table: gives(['agy'], 'elsewhere'), ok: true },
+    { name: 'agy of this home', table: gives(['agy'], 'inside'), ok: false },
+    { name: 'agy whose environment cannot be read', table: gives(['agy'], 'unreadable'), ok: false },
+    { name: 'a process nothing can be read of', table: gives([], 'unreadable'), ok: false },
+    { name: 'a process that is not agy with this HOME', table: gives(['node'], 'inside'), ok: true },
+    {
+      name: '/proc itself unreadable',
+      table: { pids: async () => Promise.reject(new Error('no /proc')), look: async () => undefined },
+      ok: false,
+    },
+  ];
+  for (const one of cases) {
+    const w = await world(one.table);
+    await w.start();
+    await w.agyRenews();
+    const result = await w.start();
+    expect([one.name, result.ok]).toEqual([one.name, one.ok]);
+    if (!one.ok) {
+      expect((await lstat(w.place())).isFile()).toBe(true);
+      expect(await exists(join(dirname(w.place()), ASIDE))).toBe(false);
+    }
+  }
 });

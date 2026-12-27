@@ -78,6 +78,8 @@ import {
   within,
 } from './fence-guard.ts';
 import { identityKey, type TruncationWatcher } from './fence-index.ts';
+import { procTable, type ProcessTable } from './agent-presence.ts';
+import { moveAsideRenewed, OneAtATime, setAsideName, type SetAsideKind } from './credential-set-aside.ts';
 import { HOME_ROOT_FOLDERS, isInternalRoot, isKernelMadeRoot } from '../contract/internal-roots.ts';
 import type { PinRegistry, UnjudgedRoot } from './pins.ts';
 import { mintRootPin, withWritePin } from './pin-authority.ts';
@@ -1433,6 +1435,8 @@ const CREDENTIALS = new SharedCredentials<CredentialEntry>();
 
 /** Every credential link the kernel placed, by the link's own device and inode: a move of one is refused (`rename`). */
 const PLACED_LINKS = new PlacedCredentialLinks();
+/** Antigravity's placement for one ferret's home: proof, move and link in this one order, one at a time. */
+const HOME_STEPS = new OneAtATime();
 const linkMark = (found: Pick<FileIdentity, 'device' | 'inode'>): string => `${found.device}:${found.inode}`;
 
 interface HandleSetup {
@@ -1462,6 +1466,8 @@ interface HandleSetup {
   readonly setMode?: boolean;
   /** The daemon's own uid, for `checkPrivateChain`; absent: nothing about ownership can be proved. */
   readonly daemonUid?: number;
+  /** The process table the Antigravity move-aside asks "does an agent of this home run?" of; absent: `/proc`. A test stands in its own. */
+  readonly processTable?: ProcessTable;
   /** The manifest's `permissions.projectFiles`: the relative set a `project-files` handle may reach. */
   readonly projectFiles?: readonly string[];
   /** The history-pool door (`linkHistory`): given to an `agent-homes` handle only. */
@@ -2812,7 +2818,29 @@ function rootHandle(setup: HandleSetup): RootHandle {
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
-          const existing = await fs.identity(leafAt);
+          let existing = await fs.identity(leafAt);
+          // Antigravity renews its sign-in at its own start and may leave a plain file of its own where our link belongs. The person's
+          // own file is never touched: THIS ferret's file is moved aside (inside this home, one fixed name) and the link is made again.
+          let afterLink: (() => Promise<void>) | undefined;
+          if (existing?.kind === 'file' && plugin === 'antigravity') {
+            const leaf = basename(placed.full);
+            const kind: SetAsideKind = leaf === 'onboarding.json' ? 'consent' : 'sign-in';
+            const asideAt =
+              made.folder.entryPath(setAsideName(leaf)) ??
+              (await entry(placed.scope, made.folder, made.real, setAsideName(leaf)));
+            const moved = await moveAsideRenewed({
+              fs,
+              found: existing,
+              leafAt,
+              asideAt,
+              uid: setup.daemonUid,
+              kind,
+              ferretHome: absolute(root, 'a root'),
+              table: setup.processTable ?? procTable,
+            });
+            afterLink = moved.finish;
+            existing = undefined;
+          }
           const reusing = existing !== undefined;
           if (reusing) {
             // Revive may retain this exact host link. It never replaces a file, a directory, or a different link.
@@ -2875,13 +2903,19 @@ function rootHandle(setup: HandleSetup): RootHandle {
               })().catch(() => undefined);
             }
             refuse('changed');
-          } else PLACED_LINKS.place(placed.full, linkMark(held));
+          } else {
+            PLACED_LINKS.place(placed.full, linkMark(held));
+            // The link stands and was looked at: only now is a set-aside that holds nothing worth keeping removed.
+            await afterLink?.();
+          }
         } finally {
           await made.folder.close();
         }
       };
+      // One ferret's home at a time: the proof, the move and the link are one step (Antigravity's renewed file, below).
+      const homeKey = `${plugin}:${base() ?? to}`;
       try {
-        await place();
+        await (plugin === 'antigravity' ? HOME_STEPS.run(homeKey, place) : place());
       } catch (error) {
         claim.release();
         if (error instanceof RootError && error.refusal === 'no_descriptor_reach')
@@ -3450,6 +3484,8 @@ export interface RootsOptions {
    * known, so ownership proves nothing and every chain check fails closed (`unknown_owner`).
    */
   readonly daemonUid?: number | null;
+  /** The process table the Antigravity move-aside asks of (absent: `/proc`); a test stands in its own. */
+  readonly processTable?: ProcessTable;
   /** Whether the manifest declares `permissions.shareTrees` (`RootsPort.share`); absent, every share is refused. */
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
@@ -3615,6 +3651,7 @@ export function rootsPortFor(
       ...(options.setMode === true ? { setMode: true } : {}),
       pinWrite: () => options.pinWrite?.(name) === true,
       ...(daemonUid === undefined ? {} : { daemonUid }),
+      processTable: options.processTable ?? procTable,
       ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
       ...(name === 'agent-homes' && internal !== undefined
         ? {
