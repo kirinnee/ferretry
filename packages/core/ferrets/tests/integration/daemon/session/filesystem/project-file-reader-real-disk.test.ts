@@ -371,6 +371,28 @@ describe('the real Git, through the reads the manifest declares', () => {
     expect((await w.view.readFile(w.project, 'vendor/kit/a.txt')).content).toBe('kit');
     const closed = await w.read(w.project, 'vendor/kit/run.log');
     expect([closed.ignored, closed.content]).toEqual([true, undefined]);
+    // A link into the submodule puts names inside and outside it into one question: both answers are kept.
+    await symlink(join('vendor', 'kit', 'a.txt'), join(w.project, 'linked'));
+    const listed = await w.view.list(w.project, '');
+    expect(listed.entries.filter(entry => entry.ignored === true).map(entry => entry.name)).toEqual([
+      'build',
+      'run.log',
+    ]);
+  });
+
+  test('what the outer repository ignores by name stays closed in a repository inside it, too', async () => {
+    const w = await realGitWorld();
+    await asRepository(w.project);
+    await writeFile(join(w.project, '.gitignore'), '*.dump\n');
+    const inner = join(w.project, 'inner');
+    await mkdir(inner);
+    await asRepository(inner);
+    await writeFile(join(inner, 'shop.dump'), 'kept closed');
+    await writeFile(join(inner, 'a.txt'), 'inner');
+    expect((await w.read(w.project, 'inner/a.txt')).content).toBe('inner');
+    const read = await w.read(w.project, 'inner/shop.dump');
+    const seen = await w.view.readFile(w.project, 'inner/shop.dump');
+    expect([read.ignored, read.content, seen.ignored, seen.content]).toEqual([true, undefined, true, undefined]);
   });
 
   test('a border that cannot be judged keeps its files closed: a .git Git does not know, and one that is a link', async () => {

@@ -5,6 +5,7 @@ import {
   type HeadBlob,
   type HeadEntry,
   hasDiffableChange,
+  InsideSubmodule,
   parseBatchCheck,
   parseCheckIgnore,
   parseCheckIgnoreRule,
@@ -189,6 +190,9 @@ export class RunnerSessionGit implements SessionGit {
       literalPathspecs: false,
     });
     if (execution.exitCode === 1 && !execution.timedOut) return new Set();
+    // Only Git's own sentence about exactly one of these names counts; any other failure stays a failure.
+    const inside = candidates.find(rel => execution.stderr.includes(`Pathspec './${rel}' is in submodule '`));
+    if (inside !== undefined && !execution.timedOut) throw new InsideSubmodule(inside);
     requireGitExit('git check-ignore', execution);
     return parseCheckIgnore(decodeGitOutput(execution));
   }
