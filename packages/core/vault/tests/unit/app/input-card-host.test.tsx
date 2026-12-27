@@ -269,7 +269,7 @@ describe('the input card host', () => {
   it('says the request is gone for an id the ferret does not list, and binds no other with the same prompt', async () => {
     const { mounted } = await host([terminalRequest()], ask({ kind: 'input', request: 'e'.repeat(32) }));
     try {
-      expect(mounted.container.textContent).toContain('This request is no longer open.');
+      expect(mounted.container.textContent).toContain('This request is closed. There is nothing to fill in any more.');
       expect(mounted.container.querySelector('[data-input-request]')).toBeNull();
       expect(mounted.container.querySelector('[data-input-value]')).toBeNull();
     } finally {
@@ -280,7 +280,7 @@ describe('the input card host', () => {
   it('says the request is gone for an ask that carries no id, even when a prompt matches', async () => {
     const { mounted } = await host([terminalRequest()], ask({ kind: 'input' }));
     try {
-      expect(mounted.container.textContent).toContain('This request is no longer open.');
+      expect(mounted.container.textContent).toContain('This request is closed. There is nothing to fill in any more.');
       expect(mounted.container.querySelector('[data-input-value]')).toBeNull();
     } finally {
       await mounted.unmount();
@@ -290,7 +290,7 @@ describe('the input card host', () => {
   it('says a request that is no longer listed is no longer open, and draws no field', async () => {
     const { mounted } = await host([]);
     try {
-      expect(mounted.container.textContent).toContain('This request is no longer open.');
+      expect(mounted.container.textContent).toContain('This request is closed. There is nothing to fill in any more.');
       expect(mounted.container.querySelector('[data-input-value]')).toBeNull();
     } finally {
       await mounted.unmount();
