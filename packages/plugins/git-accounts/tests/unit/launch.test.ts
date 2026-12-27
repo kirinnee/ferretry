@@ -470,7 +470,8 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
   test('a folder there that is no repository takes the account: every clone is the same repository; one outside launches as it always did', async () => {
     const parts = await launch('/work/big/docs', undefined);
     expect(parts.map(part => part.kind)).toEqual(['pane-env']);
-    expect(JSON.stringify(parts)).not.toContain('IdentityAgent=none');
+    // The account's own words, which a start with no identity is not given.
+    expect(JSON.stringify(parts)).toContain('user.name');
     expect(await launch('/elsewhere', '/elsewhere/.git')).toEqual([]);
   });
 });
