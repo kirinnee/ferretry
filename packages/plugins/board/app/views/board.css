@@ -1475,6 +1475,10 @@
     grid-area: tag;
     justify-self: end;
   }
+  /* A task in Waits for you waits for the owner; that it is also blocked stays in its spoken name, and the wide form draws both. */
+  .fy-board-list__tag + .fy-board-list__word {
+    display: none;
+  }
   .fy-board-list__link::after {
     position: absolute;
     inset: 0;

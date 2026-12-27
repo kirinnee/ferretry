@@ -188,6 +188,7 @@ describe('a narrow List row gives the tag and the small word their own places', 
     expect(narrow).toMatch(/\.fy-board-list__word \{\s*grid-area: word;/u);
     expect(narrow).toMatch(/\.fy-board-list__tag \{\s*grid-area: tag;/u);
     expect(narrow).toContain("'. who tag word'");
+    expect(narrow).toMatch(/\.fy-board-list__tag \+ \.fy-board-list__word \{\s*display: none;/u);
   });
 });
 
