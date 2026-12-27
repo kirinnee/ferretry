@@ -6,7 +6,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { ScriptedHost } from '../../support/browser-network.ts';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
-import { LOOK_AGAIN_MS, SETTLE_MS } from '../../../app/carriers/ascent.ts';
+import { FELL_AGAIN_MS, LOOK_AGAIN_MS, SETTLE_MS } from '../../../app/carriers/ascent.ts';
+import { KEEPALIVE_INTERVAL_MS } from '../../../app/carriers/carrier-socket.ts';
 import { BETTER_WAY_ANSWERS_MS, STRAGGLERS_MS } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
@@ -121,13 +122,14 @@ async function page(
   return {
     r,
     hosts,
-    /** A host that answers a ping after `ms`. */
-    answersIn: (carrier: 'tunnel' | 'webrtc', ms: number): ScriptedHost => ({
+    now: () => clock.at,
+    /** A host that answers a ping after `ms`, or after what `ms` says when it is asked. */
+    answersIn: (carrier: 'relay' | 'tunnel' | 'webrtc', ms: number | (() => number)): ScriptedHost => ({
       kind: 'carries',
       carrier,
       pongs: true,
       onPing: () => {
-        clock.at += ms;
+        clock.at += typeof ms === 'number' ? ms : ms();
       },
     }),
     screen,
@@ -268,6 +270,131 @@ describe('Auto opens on the relay and moves to WebRTC once', () => {
   });
 });
 
+describe('Auto on a line that becomes very slow after the move', () => {
+  /** A page on WebRTC with an open chat and a terminal there. */
+  const moved = async () => {
+    const p = await page({ peer: { kind: 'dead' } });
+    /** Every ping of one round is answered at the same moment. */
+    let answeredAt = 0;
+    const round = async (ms: number, wait = KEEPALIVE_INTERVAL_MS): Promise<void> => {
+      answeredAt = p.now() + wait + ms;
+      await p.passes(wait);
+    };
+    expect(await p.ask()).toBe(200);
+    await settle();
+    p.hosts[PEER_HOST] = p.answersIn('webrtc', () => Math.max(0, answeredAt - p.now()));
+    await p.passes(LOOK_AGAIN_MS[0]);
+    expect(await p.ask()).toBe(200);
+    const [chat, terminal] = [p.stream(true), p.stream(false)];
+    await settle();
+    expect([p.names, p.held(RELAY_HOST)]).toEqual([['relay', 'webrtc'], 0]);
+    return { ...p, chat, terminal, round };
+  };
+
+  test('the page goes back to the relay while WebRTC still carries: nothing is cut, and what cannot move stays', async () => {
+    const p = await moved();
+    const released = p.script.released.length;
+    await p.round(3_000);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    await p.round(3_000);
+
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    expect(carriedOver(p.r.fx).at(-1)).toBe('/v1/projects relay');
+    // The chat opened anew without an end; the terminal is where it was, and the only one left there.
+    expect([p.chat.seen, p.terminal.seen]).toEqual([['open', 'open'], ['open']]);
+    expect(p.script.released).toHaveLength(released);
+
+    // The next look meets the same slow line: the page stays, and the terminal keeps its connection.
+    await p.round(3_000, FELL_AGAIN_MS[0]);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    expect(p.reason()).toContain('too slowly to move to');
+    expect(p.terminal.seen).toEqual(['open']);
+    expect(p.script.released).toHaveLength(released);
+    // Only its end lets go of the connection.
+    p.terminal.socket.close();
+    await settle();
+    expect(p.script.released).toHaveLength(released + 1);
+    p.r.fx.layer.close();
+  });
+
+  test('an upload under way is answered where it was sent, once, and only then the connection is let go', async () => {
+    const p = await moved();
+    p.terminal.socket.close();
+    const answer = Promise.withResolvers<void>();
+    const { route } = p.r.fx;
+    p.r.fx.route = async request => {
+      if (request.path === '/v1/send') await answer.promise;
+      return await route(request);
+    };
+    const uploading = p.ask('/v1/send', 'POST');
+    await settle();
+    const released = p.script.released.length;
+    await p.round(3_000);
+    await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    expect(p.script.released).toHaveLength(released);
+
+    answer.resolve();
+    expect(await uploading).toBe(200);
+    await settle();
+    expect(p.script.released).toHaveLength(released + 1);
+    expect(carriedOver(p.r.fx).filter(line => line.startsWith('/v1/send'))).toEqual(['/v1/send webrtc']);
+    p.r.fx.layer.close();
+  });
+
+  test('where the relay does not answer nothing changes, and it is asked again half a minute later', async () => {
+    const p = await moved();
+    p.hosts[RELAY_HOST] = { kind: 'dead' };
+    const asked = p.dialled(RELAY_HOST);
+    for (let round = 0; round < 4; round += 1) await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.dialled(RELAY_HOST)).toBe(asked + 1);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    expect([p.chat.seen, p.terminal.seen]).toEqual([['open'], ['open']]);
+
+    p.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', pongs: true };
+    for (let round = 0; round < 6; round += 1) await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    p.r.fx.layer.close();
+  });
+
+  test('a relay that is slower still is no way back', async () => {
+    const p = await moved();
+    p.hosts[RELAY_HOST] = p.answersIn('relay', 9_000);
+    for (let round = 0; round < 3; round += 1) await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    p.r.fx.layer.close();
+  });
+
+  test('a large upload fills the line: its slow answers are no slow line', async () => {
+    const p = await moved();
+    p.script.peer.busy = true;
+    for (let round = 0; round < 6; round += 1) await p.round(6_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    expect(p.held(RELAY_HOST)).toBe(0);
+
+    // The same answers with nothing in the way are one.
+    p.script.peer.busy = false;
+    for (let round = 0; round < 2; round += 1) await p.round(6_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    p.r.fx.layer.close();
+  });
+
+  test('one late answer moves nothing', async () => {
+    const p = await moved();
+    for (const ms of [3_000, 100, 3_000, 100]) await p.round(ms);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    expect(p.held(RELAY_HOST)).toBe(0);
+    p.r.fx.layer.close();
+  });
+});
+
 describe('Auto with a tunnel published', () => {
   test('a page that opened on the relay goes to the tunnel, and no offer is made', async () => {
     const p = await page({ tunnel: { kind: 'dead' } });
@@ -322,7 +449,6 @@ describe('Auto with a tunnel published', () => {
       expect(await p.ask()).toBe(200);
       expect(p.names).toEqual(['relay']);
       expect(p.reason()).toContain('too slowly to move to');
-      expect(p.held(PEER_HOST)).toBe(0);
       expect(carriedOver(p.r.fx).filter(line => line.endsWith('webrtc'))).toEqual([]);
 
       p.hosts[PEER_HOST] = p.answersIn('webrtc', 200);

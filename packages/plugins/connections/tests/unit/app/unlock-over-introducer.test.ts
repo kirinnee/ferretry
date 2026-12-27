@@ -66,6 +66,7 @@ async function device(
       webrtc: real ?? {
         release: () => undefined,
         standing: () => false,
+        busy: () => false,
         dial: async (attempt: WebRtcAttempt) => {
           const answer = await attempt.request('/v1/webrtc/offer', { method: 'POST', body: '{}' });
           if (!answer.ok) throw new Error('the machine asks you to confirm it is you');
