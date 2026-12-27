@@ -1618,6 +1618,25 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(await reader.besides('nobody')).toEqual([]);
   });
 
+  test('MEASURE 200 answered items', async () => {
+    const reader = new OwnerAnswers(readingView());
+    const raise = async (n: number) => {
+      const made = await topics.createItem('asks', { item: { newTopic: `Measure topic ${n}`, title: `Measure wish ${n}`, type: 'choice', about: 'You asked: can it be measured?', where: 'Not yet.', need: 'not-needed', tabs: 'not-needed', options: [{ label: 'Build it', detail: 'It is measured.' }, { label: 'No', detail: 'Leave it.' }], recommended: 'Build it', why: 'Small.', after: 'Build it: I add it. No: nothing changes.' } } as never, metaOf('w9'), { near: false });
+      const read = await topics.readAgenda(made.id, { existing: false });
+      await topics.answerAgenda('asks', made.id, { etag: read?.etag, reply: { type: 'choice', choice: 'build-it', text: `in blue, ${n}` } } as never, metaOf('host'));
+    };
+    const { cpus, loadavg } = await import('node:os');
+    let have = 0;
+    for (const want of [1, 50, 200]) {
+      while (have < want) await raise(have++);
+      const times: number[] = [];
+      let found = 0;
+      for (let i = 0; i < 15; i += 1) { const s = performance.now(); found = (await reader.besides('w9')).length; times.push(performance.now() - s); }
+      const sorted = times.toSorted((x, y) => x - y);
+      console.log(`MEASURE items ${want} found ${found} first ${times[0]?.toFixed(1)} middle ${sorted[7]?.toFixed(1)} worst ${sorted.at(-1)?.toFixed(1)} ms; load ${loadavg()[0]?.toFixed(1)} cpus ${cpus().length}`);
+    }
+  }, 600_000);
+
   test('typed instead of pressed: the text of the one option that says build', async () => {
     const at = '2026-12-19T17:00:00.000Z';
     const options = [
