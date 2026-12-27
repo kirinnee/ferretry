@@ -2579,16 +2579,40 @@ button.fy-context-ring::after {
     min-width: min-content;
   }
   /* The picker's width is the sum of its chips, so the model's name must be capped to what the rest of the row leaves (a container query unit
-     on the row itself, never the screen): thinking, speed (its icon), the rings or the quota and the number take about 272 px; the name gets the
+     on the row itself, never the screen): thinking, speed (its icon), the three rings and the number take about 332 px (276 on a folded cover, below); the name gets the
      rest, never less than the chip's own 44 px, and ends in an ellipsis. */
   .fy-composer[data-composer-layout='phone'] .fy-composer-actions {
     container: fy-composer-actions / inline-size;
   }
   .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
-    max-width: max(44px, calc(100cqw - 272px));
+    max-width: max(44px, calc(100cqw - 332px));
   }
   .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='speed'] > span {
     display: none;
+  }
+}
+/* A FOLDED COVER (344 px) HOLDS THE THREE RINGS TOO, AND THE AGENDA NUMBER, in the same one line: measured with the rings joined (the number ran 48 px
+   off the right edge). Everything that can say less gives a little: 4 px between readouts instead of 8, the thinking level as its icon alone (its word
+   is in its name and its menu, as the speed's already is), the icon-only chips 36 px wide (their band is still 40), the number with half its side padding. */
+@media (max-width: 380px) {
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions {
+    gap: var(--flow-1) 4px;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-rings {
+    gap: 4px;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='effort'] > span {
+    display: none;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='effort'],
+  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='speed'] {
+    min-width: 36px;
+  }
+  .fy-composer-actions .fy-agenda-number {
+    padding-inline: 4px;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
+    max-width: max(44px, calc(100cqw - 280px));
   }
 }
 
