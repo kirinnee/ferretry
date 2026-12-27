@@ -38,6 +38,11 @@ describe.skipIf(!on)('a new home shows Agenda, Board and Topics', () => {
         await setup.close();
         const page = await context.newPage();
         await page.goto(`${siteOrigin}/app/`);
+        // A machine nobody has set up opens its setup first; the person skips it, and the app itself is what is read.
+        await page
+          .getByRole('button', { name: 'Skip for now' })
+          .click({ timeout: 60_000 })
+          .catch(() => undefined);
         const names = async (): Promise<string[]> =>
           page.$$eval('a, button, [role="tab"], [role="link"]', nodes =>
             nodes.map(node =>
