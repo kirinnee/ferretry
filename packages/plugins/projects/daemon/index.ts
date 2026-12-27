@@ -20,7 +20,8 @@ import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
-import { reposRoutes } from './features/repos/index.ts';
+import { machineScan, reposRoutes } from './features/repos/index.ts';
+import { folderReposRoute } from './features/folder-repos/routes.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
@@ -124,6 +125,13 @@ export const implementProjects = (
           'DELETE /v1/projects/:id': removeRoute(removal, audited),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs, confirmations),
+          'POST /v1/projects/folder-repos': folderReposRoute(
+            registry,
+            repoScan ?? machineScan(kernel, machine),
+            () => machine.home(),
+            // Git accounts' port, when it is there: absent = no account is asked (the answer then has no `accounts`), never "none".
+            () => async pairs => (await uses.gitAccounts.current()?.reach?.(pairs)) ?? undefined,
+          ),
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
             kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
           ),

@@ -50,7 +50,11 @@ export const FolderRepoSchema = z.strictObject({
    * then the order of the accounts list; at most 5 accounts are asked (see `accountsNotAsked`).
    */
   accounts: z.array(FolderRepoAccountSchema).max(5).optional(),
-  /** Already listed or linked in a project of its own: the page says "already in <name>" and does not claim it twice. */
+  /**
+   * Already listed or linked in a project of its own: the page says "already in <name>" and does not claim it twice. The HOME project (its
+   * folder is the home or above) lists every repository below it and is NEVER named here: a folder with two repositories, home a project,
+   * has no "already in" and both can be ticked.
+   */
   project: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }).optional(),
 });
 export type FolderRepo = z.infer<typeof FolderRepoSchema>;
@@ -58,7 +62,8 @@ export type FolderRepo = z.infer<typeof FolderRepoSchema>;
 /**
  * The project the folder already is, or lies inside: the page says so and offers to open it, never a second one. A folder that HOLDS a project
  * further down is allowed (that deeper project counts for its own). The person's HOME project (`isHome` in the resolver) holds every folder:
- * it is NEVER named here, or no project could be made at all.
+ * it is never said to be `inside` (or no project could be made at all); only when the chosen folder IS the home folder itself and it is a
+ * project already is it named, as `same`, so a second one is not made of it.
  */
 export const FolderProjectSchema = z.strictObject({
   id: z.string().min(1),
@@ -77,7 +82,7 @@ export const FolderReposAnswerSchema = z.strictObject({
   accountsNotAsked: z.number().int().min(0),
   /** Set when a limit was used up: when GitHub says it is back. */
   limitUntil: z.string().optional(),
-  /** Present when the folder already is, or lies inside, a project (never the home project). */
+  /** Present when the folder already is, or lies inside, a project (the home project only as `same`). */
   project: FolderProjectSchema.optional(),
 });
 export type FolderReposAnswer = z.infer<typeof FolderReposAnswerSchema>;

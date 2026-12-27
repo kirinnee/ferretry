@@ -8,6 +8,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { appAction, definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
 import { LoginsPort } from './contract/logins-stand-in.ts';
+import { GitReachPort } from './contract/git-accounts-stand-in.ts';
 import {
   filesystemConfigure,
   filesystemUse,
@@ -491,6 +492,7 @@ export default definePlugin({
     gate: GatePort,
     conversation: ConversationPort,
     logins: LoginsPort,
+    gitAccounts: GitReachPort,
   },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is

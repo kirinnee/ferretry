@@ -5,8 +5,10 @@
  * and answers FOUR words per account and repository, nothing else: `push` (GitHub's own `permissions.push` says so), `read` (can only read:
  * suggested last), `none` (404: GitHub does not tell hidden from missing, neither do we), `unknown` (signed out, limit used up, 403, no answer,
  * a host other than github.com: never "no"). Never a token, an address or a remote. The cause of an `unknown` rides beside the ACCOUNT.
+ * THE ANSWER HAS EXACTLY AS MANY WORDS AS WERE ASKED, AT THE SAME PLACES: a double is asked of GitHub once and gets the same word twice; a name
+ * that does not fit the pattern is `unknown` at its place. Nothing is ever dropped from the answer, so no word moves to another repository.
  * Handed to PROJECTS ALONE (the way a file reader is handed to its one needer); a call a ferret made never gets here. `reach` checks owner and
- * name again by its own pattern and drops doubles. An implementation that is absent means every account is `unknown`, never `none`.
+ * name again by its own pattern and asks each distinct pair once. An implementation that is absent means every account is `unknown`, never `none`.
  */
 export const MAX_REACH_REPOSITORIES = 20;
 export const MAX_REACH_ACCOUNTS = 5;
@@ -28,7 +30,7 @@ export interface ReachAccount {
   readonly login: string;
   /** Beside the account: set when any of its words is `unknown` for a known reason. */
   readonly cause?: ReachCause;
-  /** In the order asked. */
+  /** In the order asked, one word for each repository asked (same length, same places). */
   readonly reach: readonly Reach[];
 }
 
