@@ -11,6 +11,7 @@ const disk = (
   exists: async (path: string) => git.some(folder => path === `${folder === '/' ? '' : folder}/.git`),
   isRegularFile: async (path: string) => path.endsWith('.md'),
   isLink: async (path: string) => links.includes(path),
+  liesIn: async () => false,
   home: '/home/ferret',
   temp: '/var/t/',
   ...over,
@@ -59,6 +60,11 @@ test('a checkout that is the home folder, or holds it, is none; nor is any when 
   ] as const)
     expect(await at(home, git), `${home} ${git}`).toBeUndefined();
   expect(await at('/work/app-two', '/work/app')).toBe('/work/app/a.md');
+  // The same folder under another name: only the disk knows.
+  const asked: string[][] = [];
+  const liesIn = async (...folders: string[]) => asked.push(folders) > 0;
+  expect(await ownFile('/work/app/a.md', '/work/app', disk({ liesIn }))).toBeUndefined();
+  expect(asked).toEqual([['/home/ferret', '/work/app']]);
 });
 
 test('the checkout is looked for so many folders up and no further', async () => {

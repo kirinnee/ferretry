@@ -9,6 +9,8 @@ export interface OwnFilePorts {
   readonly exists: (path: string) => Promise<boolean>;
   readonly isRegularFile: (path: string) => Promise<boolean>;
   readonly isLink: (path: string) => Promise<boolean>;
+  /** Whether a folder is the other or lies in it on the disk, whatever names the two go by. */
+  readonly liesIn: (path: string, folder: string) => Promise<boolean>;
   /** The home folder; not known, no checkout counts. */
   readonly home: string | undefined;
   /** `TMPDIR`, when it is set. */
@@ -24,7 +26,9 @@ async function checkoutOf(cwd: string, ports: OwnFilePorts): Promise<string | un
   let folder = plain(cwd);
   for (let up = 0; up < MAX_CLIMB; up += 1) {
     if (await ports.exists(join(folder, '.git')))
-      return ports.home === undefined || holds(folder, plain(ports.home)) ? undefined : folder;
+      return ports.home === undefined || holds(folder, plain(ports.home)) || (await ports.liesIn(ports.home, folder))
+        ? undefined
+        : folder;
     folder = dirname(folder);
   }
   return undefined;

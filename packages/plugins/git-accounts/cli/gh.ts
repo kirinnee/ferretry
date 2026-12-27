@@ -10,7 +10,7 @@
 import { type CliContext, endpointsClient, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { GitGhEndpoints } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
-import { isLink, isRegularFile } from './adapters/regular-file.ts';
+import { isLink, isRegularFile, liesIn } from './adapters/regular-file.ts';
 import { withFileTexts } from './gh-text.ts';
 import { MAX_CLIMB, ownFile } from './own-file.ts';
 
@@ -87,9 +87,10 @@ export interface GhPorts {
   readonly isRegularFile: (path: string) => Promise<boolean>;
   /** Whether a path itself is a link: the text of a file that one leads to is not sent. */
   readonly isLink: (path: string) => Promise<boolean>;
+  readonly liesIn: (path: string, folder: string) => Promise<boolean>;
 }
 
-const REAL_PORTS: GhPorts = { isRegularFile, isLink };
+const REAL_PORTS: GhPorts = { isRegularFile, isLink, liesIn };
 
 /** `path` read as text (at most {@link MAX_GIT_TEXT} bytes), or `''` when it is not a regular file or cannot be read. */
 const gitText = async (

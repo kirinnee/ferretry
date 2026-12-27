@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isLink, isRegularFile } from '../../../cli/adapters/regular-file.ts';
+import { isLink, isRegularFile, liesIn } from '../../../cli/adapters/regular-file.ts';
 import { ownFile } from '../../../cli/own-file.ts';
 
 let root = '';
@@ -21,12 +21,13 @@ afterEach(async () => {
 });
 
 test('on a real disk: the checkout’s own file and a draft, but no link in it that leads to a key', async () => {
-  const own = async (path: string, cwd = 'app') =>
+  const own = async (path: string, cwd = 'app', home = 'home') =>
     (await ownFile(join(root, path), join(root, cwd), {
       exists: async at => existsSync(at),
       isRegularFile,
       isLink,
-      home: join(root, 'home'),
+      liesIn,
+      home: join(root, home),
       temp: join(root, 'temp'),
     })) !== undefined;
   for (const path of ['app/docs/notes.md', 'temp/draft.md']) expect(await own(path), path).toBe(true);
@@ -35,4 +36,8 @@ test('on a real disk: the checkout’s own file and a draft, but no link in it t
   for (const path of ['home/key', 'app/innocent.md', 'app/linked/key', 'app/docs', 'app/none.md'])
     expect(await own(path), path).toBe(false);
   expect(await isLink(join(root, 'app/none.md'))).toBe(false);
+  // A home that is a checkout, or lies in one, known to the shell by a link's name while the ferret stands on the real path.
+  await symlink(join(root, 'app/docs'), join(root, 'me'));
+  for (const home of ['way-in', 'me']) expect(await own('app/docs/notes.md', 'app', home), home).toBe(false);
+  expect(await own('app/docs/notes.md', 'app', 'nowhere')).toBe(true);
 });
