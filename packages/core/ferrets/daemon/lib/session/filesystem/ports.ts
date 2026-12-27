@@ -357,6 +357,14 @@ export interface SessionFileList {
   readonly truncated: boolean;
 }
 
+/** Git answers nothing about a name inside a submodule: `rel` is the name it stopped at. */
+export class InsideSubmodule extends Error {
+  constructor(readonly rel: string) {
+    super('that name is inside a submodule');
+    this.name = 'InsideSubmodule';
+  }
+}
+
 /**
  * The Git reads this viewer needs, every one of them taking a PINNED working directory.
  *
@@ -399,6 +407,8 @@ export interface SessionGit {
    *
    * `below` asks the repository whose top is that folder below the working directory; `rels` are then relative to it. THROWS when no
    * repository answers with exactly that folder as its top.
+   *
+   * Throws {@link InsideSubmodule} when one of `rels` lies inside a submodule: the caller asks about the submodule itself instead.
    */
   ignoredPaths(
     cwd: GitWorkingDirectory,

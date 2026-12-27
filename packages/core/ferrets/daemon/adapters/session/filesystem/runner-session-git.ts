@@ -5,6 +5,7 @@ import {
   type HeadBlob,
   type HeadEntry,
   hasDiffableChange,
+  InsideSubmodule,
   parseBatchCheck,
   parseCheckIgnore,
   parseCheckIgnoreRule,
@@ -189,6 +190,9 @@ export class RunnerSessionGit implements SessionGit {
       literalPathspecs: false,
     });
     if (execution.exitCode === 1 && !execution.timedOut) return new Set();
+    // Only Git's own sentence about exactly one of these names counts; any other failure stays a failure.
+    const inside = candidates.find(rel => execution.stderr.includes(`Pathspec './${rel}' is in submodule '`));
+    if (inside !== undefined && !execution.timedOut) throw new InsideSubmodule(inside);
     requireGitExit('git check-ignore', execution);
     return parseCheckIgnore(decodeGitOutput(execution));
   }
@@ -196,9 +200,14 @@ export class RunnerSessionGit implements SessionGit {
   /** A folder that has a `.git` but that Git does not call the top of a repository has no answer: it is no "nothing is ignored". */
   private async mustBeATop(cwd: GitWorkingDirectory, at: readonly string[]): Promise<void> {
     const args = [...at, 'rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix'];
-    const facts = parseRevParse((await this.text('git rev-parse', args, cwd, [0, 128])).stdout);
-    if (!facts.insideWorkTree || facts.prefix !== '')
-      throw new Error('a repository below this folder could not be read');
+    const { execution, stdout } = await this.text('git rev-parse', args, cwd, [0, 128]);
+    const facts = parseRevParse(stdout);
+    if (facts.insideWorkTree && facts.prefix === '') return;
+    throw new Error(
+      execution.stderr.includes('dubious ownership')
+        ? 'the repository there belongs to another user of this computer'
+        : 'a repository below this folder could not be read',
+    );
   }
 
   /** See the port: the source, line and pattern Git matched, for a refusal that has to name its rule. */
