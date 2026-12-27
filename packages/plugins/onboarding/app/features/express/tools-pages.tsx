@@ -8,7 +8,7 @@ import { browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef } from 'react';
 import { byHandAll, type ToolsView } from '../../../contract/index.ts';
-import { ONE_LINE_TITLE, passwordFromLine } from '../host-tools/nix-words.ts';
+import { managerWord, noBoxLine, nixUsable, ONE_LINE_TITLE, passwordFromLine } from '../host-tools/nix-words.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
 import {
@@ -185,6 +185,11 @@ export function LinePage({
       next={{ label: 'Next', hidden: true }}
     >
       <div className="fy-ex-stack" data-express-line="">
+        {view.nix === undefined || nixUsable(view.nix) ? null : (
+          <p className="fy-ex-said m-0" data-express-nix-line="">
+            {noBoxLine(managerWord(view.manager), view.nix.reason, view.nix.half, view.nix.there)}
+          </p>
+        )}
         {line === '' ? null : (
           <div className="flex min-w-0 items-start gap-2">
             <div className="min-w-0 flex-1">

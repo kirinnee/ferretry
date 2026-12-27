@@ -41,6 +41,9 @@ export function nixBox(look: NixLook): { title: string; line: string; ticked: bo
 }
 
 /** Under the list instead of the box: Nix does not fit, or the box is off. */
+export const offLine = (manager: string): string =>
+  `Off: everything but Chrome comes from ${manager}, this computer’s own packages.`;
+
 /**
  * A /nix is there but no Nix answers; it is left alone (never cleaned, never run over). Where our own note says WE began it, the system's
  * manager takes over with a press; where we did not, nothing is installed for the person and the line by hand is the system's.

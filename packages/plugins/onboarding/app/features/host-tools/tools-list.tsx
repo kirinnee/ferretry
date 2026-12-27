@@ -667,16 +667,20 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           Installed: {sentenceNames(hereNames)}.
         </p>
       ) : null}
+      {/* Why Nix is not used stands ONCE, above the list or the lines by hand, also where nothing can be ticked. */}
+      {!askView &&
+      jobRows === undefined &&
+      nixLook !== undefined &&
+      !nixUsable(nixLook) &&
+      view.tools.some(row => row.state === 'missing') ? (
+        <p className="m-0 text-cell text-muted" data-tools-nix-line="">
+          {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
+        </p>
+      ) : null}
       {askView || handRows.length === 0 ? null : <ToolRows rows={handRows} />}
       {!askView && jobRows === undefined && (mainRows.length > 0 || extraRows.length > 0) ? (
         <div className="fy-tp" data-tools-pick="">
-          {box === undefined ? (
-            nixLook === undefined || nixUsable(nixLook) || mainRows.length === 0 ? null : (
-              <p className="m-0 text-cell text-muted" data-tools-nix-line="">
-                {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
-              </p>
-            )
-          ) : mainRows.length === 0 ? null : (
+          {box === undefined ? null : mainRows.length === 0 ? null : (
             <ChoiceList
               label="How to install"
               mode="many"

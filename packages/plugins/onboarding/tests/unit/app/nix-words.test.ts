@@ -7,6 +7,7 @@ import {
   nixRow,
   noBoxLine,
   offeredWords,
+  nixUsable,
   offLine,
   passwordFromLine,
 } from '../../../app/features/host-tools/nix-words.ts';
@@ -219,5 +220,18 @@ describe('ONE way, from the read: Nix that does not fit is the system way whatev
     });
     expect(nixBox(two)).toBeUndefined();
     expect(noBoxLine('apt', two.reason, undefined, true)).toBe('Ferretry’s home folder has a name Nix cannot use.');
+  });
+});
+
+describe('the sentence of cases 2 and 3 stands where nothing can be ticked', () => {
+  it('is drawn from the read alone, so it has no need of a ticked row', () => {
+    const three = look({
+      fits: false,
+      way: 'system',
+      half: { began: false },
+      reason: 'Nix is half installed on this computer.',
+    });
+    expect(nixUsable(three)).toBe(false);
+    expect(noBoxLine('apt', three.reason, three.half, three.there)).toContain('Nix is half installed on this computer');
   });
 });
