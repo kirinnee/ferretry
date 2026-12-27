@@ -61,9 +61,9 @@
   ):not(:active) {
   box-shadow: none;
 }
-/* The answer with "My pick" on its edge has 4 px more at its top: a label of two lines never touches the badge. */
+/* The answer with "My pick" on its edge has 6 px more at its top: a label of two lines never touches the badge. */
 .kt-btn.fy-dock-answer:has(.fy-dock-answer__badge) {
-  padding-top: 9px;
+  padding-top: 11px;
 }
 /* No textured edge of the theme on them. */
 .kt-btn.fy-dock-answer::before,
