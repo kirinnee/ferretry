@@ -32,6 +32,11 @@ export interface AskSectionProps {
   readonly postProcessing?: 'agenda-text' | undefined;
   /** The ferret did this on its own: the first segment is then called "The ferret's own idea", not "What you wanted". */
   readonly idea?: boolean | undefined;
+  /**
+   * Drawn as one of the four SEGMENTS (name, sign, colour): only on a ferret's own item with a page. A merge or push question, a sign-in, a permission, a
+   * notice, a program's own item and an item without a page keep their parts exactly as they were: plain, with the label given, their words as written.
+   */
+  readonly segment?: boolean | undefined;
   /** A press under this part ALLOWS something: it is never folded or cut, he reads all of it first. */
   readonly allows?: boolean | undefined;
   /** The part keeps its own `label` as its name (the card of a task's result, "What Nova says"), not its segment's. */
@@ -48,12 +53,13 @@ export function AskSection({
   brief: briefAsked = false,
   postProcessing,
   idea = false,
+  segment: asSegment = false,
   allows = false,
   ownName = false,
 }: AskSectionProps) {
-  const segment = ownName ? undefined : segmentOfPart(part);
-  const wanted = part === 'about';
-  const ownIdea = idea || (wanted && NOT_ASKED.test(text));
+  const segment = asSegment && !ownName ? segmentOfPart(part) : undefined;
+  const wanted = part === 'about' && segment !== undefined;
+  const ownIdea = wanted && (idea || NOT_ASKED.test(text));
   const words = wanted ? text.replace(ASKED, '') : text;
   const shut = allows ? false : shutAsked;
   const brief = allows ? false : briefAsked;
@@ -80,49 +86,48 @@ export function AskSection({
   }, [cut, words]);
   // A segment with no words is not drawn: no name, no gap.
   if (segment !== undefined && words.trim() === '') return null;
-  const inner = (
-    <>
-      <div className={unnamed ? undefined : 'fy-ask-part__head'}>
-        <h2 className={unnamed ? 'sr-only' : 'fy-ask-part__label'}>
-          {segment !== undefined && !unnamed ? (
-            <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign={segment.id}>
-              <SegmentSign segment={segment} />
-            </span>
-          ) : null}
-          {shut ? (
-            <button
-              aria-controls={body}
-              aria-expanded={open}
-              className="fy-ask-part__toggle"
-              onClick={() => setOpen(!open)}
-              type="button"
-            >
-              {name}
-            </button>
-          ) : (
-            name
-          )}
-        </h2>
-      </div>
-      {open ? (
-        <div className="fy-ask-part__text" data-brief={cut ? (fits ? 'fits' : 'cut') : undefined} id={body} ref={box}>
-          <WorkProse docKey={docKey} text={words} {...(postProcessing === undefined ? {} : { postProcessing })} />
-        </div>
-      ) : null}
-      {open && brief && isLong(words) && !(cut && fits) ? (
-        <button
-          aria-controls={body}
-          aria-expanded={whole}
-          className="fy-ask-part__more"
-          data-ask-more-words=""
-          onClick={() => setWhole(!whole)}
-          type="button"
-        >
-          {whole ? 'Less' : 'More'}
-        </button>
-      ) : null}
-    </>
+  const head = (
+    <div className={unnamed ? undefined : 'fy-ask-part__head'}>
+      <h2 className={unnamed ? 'sr-only' : 'fy-ask-part__label'}>
+        {segment !== undefined && !unnamed ? (
+          <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign={segment.id}>
+            <SegmentSign segment={segment} />
+          </span>
+        ) : null}
+        {shut ? (
+          <button
+            aria-controls={body}
+            aria-expanded={open}
+            className="fy-ask-part__toggle"
+            onClick={() => setOpen(!open)}
+            type="button"
+          >
+            {name}
+          </button>
+        ) : (
+          name
+        )}
+      </h2>
+    </div>
   );
+  const prose = (
+    <WorkProse docKey={docKey} text={words} {...(postProcessing === undefined ? {} : { postProcessing })} />
+  );
+  const more =
+    open && brief && isLong(words) && !(cut && fits) ? (
+      <button
+        aria-controls={body}
+        aria-expanded={whole}
+        className="fy-ask-part__more"
+        data-ask-more-words=""
+        onClick={() => setWhole(!whole)}
+        type="button"
+      >
+        {whole ? 'Less' : 'More'}
+      </button>
+    ) : null;
+  // A segment's name is the FIRST FLOATING PIECE INSIDE the box that may be cut, so the words flow under it and a cut never leaves a narrow column beside it.
+  const inside = segment !== undefined;
   return (
     <section
       aria-label={name}
@@ -130,8 +135,39 @@ export function AskSection({
       data-ask-part={part}
       {...(segment === undefined ? {} : { 'data-seg': segment.id })}
     >
-      {/* A segment's name runs into its first line on a narrow box and stands in a column of its own on a wide one (a container query on the segment). */}
-      {segment === undefined ? inner : <div className="fy-ask-part__box">{inner}</div>}
+      {inside ? (
+        <div className="fy-ask-part__box">
+          {open ? (
+            <div
+              className="fy-ask-part__text"
+              data-brief={cut ? (fits ? 'fits' : 'cut') : undefined}
+              id={body}
+              ref={box}
+            >
+              {head}
+              <div className="fy-ask-part__prose">{prose}</div>
+            </div>
+          ) : (
+            head
+          )}
+          {more}
+        </div>
+      ) : (
+        <>
+          {head}
+          {open ? (
+            <div
+              className="fy-ask-part__text"
+              data-brief={cut ? (fits ? 'fits' : 'cut') : undefined}
+              id={body}
+              ref={box}
+            >
+              {prose}
+            </div>
+          ) : null}
+          {more}
+        </>
+      )}
     </section>
   );
 }

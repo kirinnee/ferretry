@@ -694,15 +694,18 @@
 .fy-ask-part__box {
   padding: 8px 0 10px;
 }
-.fy-ask-part__box::after {
-  content: '';
-  display: block;
-  clear: both;
+/* The name is the first floating piece INSIDE the text box (which may be cut), so the words flow under it and a cut never leaves a column beside it. */
+.fy-ask-part__box .fy-ask-part__text {
+  line-height: 25px;
 }
 .fy-ask-part__box .fy-ask-part__head {
   float: inline-start;
   min-height: 0;
   margin: 0 9px 0 0;
+}
+.fy-ask-part__box > .fy-ask-part__head {
+  float: none;
+  margin: 0;
 }
 .fy-ask-part__box .fy-ask-part__label {
   display: flex;
@@ -713,11 +716,12 @@
   line-height: 25px;
   color: color-mix(in srgb, var(--seg) 62%, var(--fg));
 }
-.fy-ask-part__box .fy-ask-part__text {
-  line-height: 25px;
+.fy-ask-part__prose {
+  display: contents;
 }
 /* Words that begin with a list, a table or a heading start UNDER the name. */
-.fy-ask-part__box .fy-ask-part__text:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
+.fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
+  display: block;
   clear: inline-start;
 }
 .fy-ask-part__sign {
@@ -730,27 +734,29 @@
 }
 @container (min-width: 640px) {
   .fy-ask-part__box {
-    display: grid;
-    grid-template-columns: 156px minmax(0, 1fr);
     padding-block: 7px;
   }
-  .fy-ask-part__box::after {
-    content: none;
+  /* A wide box: the name in a column of its own, 156 px, the words beside it. */
+  .fy-ask-part__box .fy-ask-part__text {
+    display: grid;
+    grid-template-columns: 156px minmax(0, 1fr);
+    font-size: 15px;
+    line-height: 23px;
   }
   .fy-ask-part__box .fy-ask-part__head {
     float: none;
     margin: 0;
   }
-  /* A wide page reads the words at 15 px and the name at 14, on a 23 px line. */
   .fy-ask-part__box .fy-ask-part__label {
     font-size: 14px;
     line-height: 23px;
   }
-  .fy-ask-part__box .fy-ask-part__text {
-    font-size: 15px;
-    line-height: 23px;
+  .fy-ask-part__prose,
+  .fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
+    display: block;
+    min-width: 0;
   }
-  .fy-ask-part__box > :not(.fy-ask-part__head) {
-    grid-column: 2;
+  .fy-ask-part__box > .fy-ask-part__more {
+    margin-inline-start: 156px;
   }
 }

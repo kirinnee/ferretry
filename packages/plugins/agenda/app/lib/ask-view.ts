@@ -83,7 +83,8 @@ export interface DrawnWords extends PageWords {
 export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
     text === undefined || repeats(text, said) ? undefined : text;
-  const about = once(words.about, [title, words.need]);
+  // The ferret's own idea keeps its part even when the words repeat the title: it is the only place that says nobody asked for it.
+  const about = words.idea === true && words.about !== undefined ? words.about : once(words.about, [title, words.need]);
   const need = once(words.need, [title, about]);
   const basis = once(words.basis, [title, about, need]);
   const around = once(words.around, [title, about, basis, need]);

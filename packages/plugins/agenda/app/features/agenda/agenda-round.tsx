@@ -171,6 +171,7 @@ export function AgendaRoundRest({
   round,
   words,
   allows = false,
+  segmented = itemPageOf(round) !== undefined && round.request === undefined,
 }: {
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
@@ -180,43 +181,66 @@ export function AgendaRoundRest({
   readonly words: PageWords;
   /** A press under these parts ALLOWS something: none of them is folded (the page decides, `ask-page.tsx`). */
   readonly allows?: boolean;
+  /** The parts are the four coloured segments: only on a ferret's own item with a page (the page says; an item without one keeps its plain parts). */
+  readonly segmented?: boolean;
 }) {
   const { agenda } = round;
   const says = saysOf(round);
   const papers = papersOf(round);
+  const around =
+    words.around === undefined ? null : (
+      <AskSection
+        allows={allows}
+        docKey={`agenda:${id}:around`}
+        label="Context"
+        part="around"
+        segment={segmented}
+        shut={isLong(words.around)}
+        text={words.around}
+      />
+    );
+  const background =
+    words.background === undefined ? null : (
+      <div data-agenda-context="">
+        <AskSection
+          allows={allows}
+          docKey={`agenda:${id}:context`}
+          label={
+            says === undefined ? (segmented ? 'Context' : 'Background') : `What ${displayCallsign(says.name)} says`
+          }
+          ownName={says !== undefined}
+          part="background"
+          segment={segmented}
+          shut={says === undefined && isLong(words.background)}
+          text={words.background}
+        />
+      </div>
+    );
+  const where =
+    words.where === undefined ? null : (
+      <AskSection
+        allows={allows}
+        docKey={`agenda:${id}:where`}
+        label="Where we are"
+        part="where"
+        segment={segmented}
+        text={words.where}
+      />
+    );
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
-      {words.around === undefined ? null : (
-        <AskSection
-          allows={allows}
-          docKey={`agenda:${id}:around`}
-          label="Context"
-          part="around"
-          shut={isLong(words.around)}
-          text={words.around}
-        />
-      )}
-      {words.background === undefined ? null : (
-        <div data-agenda-context="">
-          <AskSection
-            allows={allows}
-            docKey={`agenda:${id}:context`}
-            label={says === undefined ? 'Context' : `What ${displayCallsign(says.name)} says`}
-            ownName={says !== undefined}
-            part="background"
-            shut={says === undefined && isLong(words.background)}
-            text={words.background}
-          />
-        </div>
-      )}
-      {words.where === undefined ? null : (
-        <AskSection
-          allows={allows}
-          docKey={`agenda:${id}:where`}
-          label="Where we are"
-          part="where"
-          text={words.where}
-        />
+      {/* The segments stand in the one order: Context, then Where we are. A plain item keeps where, then background. */}
+      {segmented ? (
+        <>
+          {around}
+          {background}
+          {where}
+        </>
+      ) : (
+        <>
+          {where}
+          {background}
+        </>
       )}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
       {papers === '' ? null : <AskSection docKey={`agenda:${id}:links`} label="Links" part="links" text={papers} />}
