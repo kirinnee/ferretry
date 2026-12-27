@@ -61,9 +61,9 @@
 /* On a step page (the setup, the pairing pages), on the setup's loading cover (which has no step page yet) and on the computer's own Home (its title says whose
    page it is, and the toast lay over that title and the New ferret button) the toast is NOT drawn: it lay over the question, the ferret and the bar, and the page itself shows it
    worked. It stays in the page as a status line for a screen reader (one pixel, clipped), without its close button. */
-body:has([data-step-page]) .fy-pair-toast,
-body:has([data-setup-flow]) .fy-pair-toast,
-body:has(.fy-home) .fy-pair-toast {
+.zz-off .fy-pair-toast,
+.zz-off .fy-pair-toast,
+.zz-off .fy-pair-toast {
   border: 0;
   box-shadow: none;
   clip: rect(0 0 0 0);
@@ -77,12 +77,12 @@ body:has(.fy-home) .fy-pair-toast {
   white-space: nowrap;
   width: 1px;
 }
-body:has([data-step-page]) .fy-pair-toast svg,
-body:has([data-step-page]) .fy-pair-toast__close,
-body:has([data-setup-flow]) .fy-pair-toast svg,
-body:has([data-setup-flow]) .fy-pair-toast__close,
-body:has(.fy-home) .fy-pair-toast svg,
-body:has(.fy-home) .fy-pair-toast__close {
+.zz-off .fy-pair-toast svg,
+.zz-off .fy-pair-toast__close,
+.zz-off .fy-pair-toast svg,
+.zz-off .fy-pair-toast__close,
+.zz-off .fy-pair-toast svg,
+.zz-off .fy-pair-toast__close {
   display: none;
 }
 .fy-pair-toast svg {

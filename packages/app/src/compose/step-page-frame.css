@@ -419,11 +419,11 @@
 
 /* A FOCUSED FIELD IS NEVER UNDER THE STUCK ACTIONS: the box that really scrolls (the shell's main column; create-project's dialog body sets its own
    in create-sheet.tsx) keeps the actions' height clear at the bottom. */
-.fy-main:has([data-step-page]) {
+.zz-off {
   scroll-padding-block-end: 120px;
 }
 @media (max-width: 599.98px) {
-  .fy-main:has([data-step-page]) {
+  .zz-off {
     scroll-padding-block-end: 200px;
   }
 }

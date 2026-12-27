@@ -197,7 +197,7 @@
   pointer-events: none;
 }
 /* The messages behind it, dimmed: the log's one cell only, so the head, the chip and the message box stay clear. A press on it closes the list. */
-.kt-chat-surface:has(.fy-agenda-layer) > .fy-chat-log::after {
+.zz-off {
   z-index: 25;
   grid-area: 1 / 1;
   background: var(--scrim);
