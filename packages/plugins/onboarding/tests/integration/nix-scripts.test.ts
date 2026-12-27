@@ -4,6 +4,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  rmSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,7 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolId } from '../../contract/index.ts';
-import { LINK_SCRIPT } from '../../daemon/adapters/nix-gear.ts';
+import { LINK_SCRIPT, nixGear } from '../../daemon/adapters/nix-gear.ts';
+import { NIX_INSTALLERS, pinFolder } from '../../daemon/lib/nix-pin.ts';
 import { GUARDED_MKDIR, personScriptFor } from '../../daemon/lib/nix-recipes.ts';
 
 const profile = (root: string, name: string, programs: string[]): string => {
@@ -284,3 +286,197 @@ describe('the safe-folder question (real sh, stand-ins for id, getent and find)'
     expect(run({ noLocal: true, umask: '002' })).toMatchObject({ code: 0, made: true });
   });
 });
+
+// THE GEAR OVER A SPAWN THAT REALLY RUNS sh: HOME is a temp folder, uname / nix / df are stand-ins first on the path, the state and the fetch are in memory.
+describe('the Nix gear over a really running sh', () => {
+  interface Spawned {
+    readonly exitCode: number;
+    readonly stdout: string;
+    readonly stderr: string;
+  }
+  const setup = (
+    opts: {
+      arch?: string;
+      nix?: 'answers' | 'none';
+      df?: string;
+      held?: 'default' | 'other' | 'throws';
+      spawnThrows?: boolean;
+      fetch?: () => Promise<Response>;
+      platform?: string;
+    } = {},
+  ) => {
+    const home = mkdtempSync(join(tmpdir(), 'nixgear-'));
+    const fake = join(home, 'fakebin');
+    mkdirSync(fake);
+    const stand = (name: string, body: string) => {
+      writeFileSync(join(fake, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(fake, name), 0o755);
+    };
+    stand('uname', `echo '${opts.arch ?? 'x86_64'}'`);
+    if (opts.nix !== 'none') stand('nix', 'echo "nix (Nix) 2.36.1"');
+    if (opts.df !== undefined)
+      stand('df', `printf '%s\\n' 'Filesystem 1K-blocks Used Available Use% Mounted' '${opts.df}'`);
+    let note: unknown;
+    const fetches: string[] = [];
+    const gear = nixGear({
+      spawn: {
+        run: async (
+          program: string,
+          args: readonly string[],
+          o: { env?: Record<string, string>; stdin?: Uint8Array },
+        ) => {
+          if (opts.spawnThrows === true) throw new Error('no spawn');
+          const proc = Bun.spawn([program, ...args], {
+            env: { PATH: `${fake}:/usr/bin:/bin`, HOME: home, ...(o.env ?? {}) },
+            stdin: o.stdin ?? 'ignore',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          });
+          const [stdout, stderr, exitCode] = await Promise.all([
+            new Response(proc.stdout).text(),
+            new Response(proc.stderr).text(),
+            proc.exited,
+          ]);
+          return { exitCode, stdout, stderr } satisfies Spawned as never;
+        },
+      },
+      paths: {
+        stateHomeHolding: async () => {
+          if (opts.held === 'throws') throw new Error('kernel gone');
+          return opts.held === 'other' ? `${home}/elsewhere` : `${home}/.ferretry`;
+        },
+      } as never,
+      fetch: {
+        request: async (url: string) => {
+          fetches.push(url);
+          return (opts.fetch ?? (async () => new Response(new Uint8Array(0))))();
+        },
+      } as never,
+      state: {
+        read: async () => ({ ok: true, value: note }),
+        update: async (_key: unknown, change: (current: unknown) => unknown) => {
+          note = change(note);
+          return { ok: true };
+        },
+      } as never,
+      platform: opts.platform ?? 'linux',
+      home: () => home,
+      now: () => '2026-12-27T00:00:00Z',
+    });
+    return { home, gear, fetches, noteNow: () => note, data: `${home}/.local/share/ferretry/nix` };
+  };
+  const installerBytes = (arch: 'x64' | 'arm64' = 'x64') =>
+    NIX_INSTALLERS[arch === 'x64' ? 'linux-x64' : 'linux-arm64'];
+
+  test('probe: a Nix that answers, the CPU, the free room; half, odd free number and a spawn that throws are told', async () => {
+    const answers = await setup({ df: '/dev/x 100 10 5000 10% /' }).gear.probe(false);
+    expect(answers.nixAnswers).toMatch(/^\d+\.\d+/);
+    expect(answers.arch).toBe('x64');
+    expect(answers.freeBytes).toBe(5000 * 1024);
+    expect(answers.chromeMissing).toBe(false);
+    const odd = await setup({ df: '/dev/x 100 10', arch: 'aarch64' }).gear.probe(true);
+    expect(odd.freeBytes).toBeUndefined();
+    expect(odd.arch).toBe('arm64');
+    expect(odd.chromeMissing).toBe(true);
+    const thrown = await setup({ spawnThrows: true }).gear.probe(true);
+    expect(thrown.nixAnswers).toBeUndefined();
+    expect(thrown.freeBytes).toBeUndefined();
+  });
+
+  test('target: x64 and arm64 name their own installer file, an unknown CPU none; a throwing uname is unknown', async () => {
+    const x64 = await setup().gear.target();
+    expect(x64?.installer.file).toBe(installerBytes('x64').file);
+    expect(x64?.path.endsWith(`/nix/download/${installerBytes('x64').file}`)).toBe(true);
+    expect((await setup({ arch: 'aarch64' }).gear.target())?.installer.file).toBe(installerBytes('arm64').file);
+    expect(await setup({ arch: 'riscv64' }).gear.target()).toBeUndefined();
+    expect(await setup({ spawnThrows: true }).gear.target()).toBeUndefined();
+  });
+
+  test('dataHome: the default home gives the data folder; another home or a throwing kernel gives none, and nothing is offered', async () => {
+    const mine = setup();
+    expect(await mine.gear.dataHome()).toBe(`${mine.home}/.local/share/ferretry`);
+    for (const held of ['other', 'throws'] as const) {
+      const w = setup({ held });
+      expect(await w.gear.dataHome()).toBeUndefined();
+      expect(await w.gear.target()).toBeUndefined();
+      expect(await w.gear.folderOk()).toBe(false);
+      expect(await w.gear.download()).toBeUndefined();
+      expect(await w.gear.switchLink()).toBe('failed');
+      await w.gear.fontsLink();
+      await w.gear.cleanup();
+    }
+  });
+
+  test('folderOk: made as the person (700), refused when the world can write above, false when sh cannot run', async () => {
+    const ok = setup();
+    mkdirSync(join(ok.home, '.local/share'), { recursive: true });
+    expect(await ok.gear.folderOk()).toBe(true);
+    expect(statSync(ok.data).mode & 0o777).toBe(0o700);
+    const open = setup();
+    mkdirSync(join(open.home, '.local/share'), { recursive: true });
+    chmodSync(join(open.home, '.local/share'), 0o777);
+    expect(await open.gear.folderOk()).toBe(false);
+    expect(await setup({ spawnThrows: true }).gear.folderOk()).toBe(false);
+  });
+
+  test('download: written 0600 as the person; there with its size it is not fetched again; not ok, a wrong size, a throwing fetch and a refused folder give none', async () => {
+    const file = installerBytes('x64');
+    const good = setup({ fetch: async () => new Response(new Uint8Array(file.bytes)) });
+    const got = await good.gear.download();
+    expect(got?.path).toBe(`${good.data}/download/${file.file}`);
+    expect(statSync(got?.path ?? '').size).toBe(file.bytes);
+    expect(statSync(got?.path ?? '').mode & 0o777).toBe(0o600);
+    expect(good.fetches).toHaveLength(1);
+    await good.gear.download();
+    expect(good.fetches).toHaveLength(1);
+    await good.gear.cleanup();
+    expect(existsSync(got?.path ?? '')).toBe(false);
+    expect(await setup({ fetch: async () => new Response('no', { status: 503 }) }).gear.download()).toBeUndefined();
+    expect(await setup({ fetch: async () => new Response(new Uint8Array(3)) }).gear.download()).toBeUndefined();
+    expect(
+      await setup({
+        fetch: async () => {
+          throw new Error('offline');
+        },
+      }).gear.download(),
+    ).toBeUndefined();
+    const refused = setup({ fetch: async () => new Response(new Uint8Array(file.bytes)) });
+    mkdirSync(join(refused.home, '.local/share'), { recursive: true });
+    chmodSync(join(refused.home, '.local/share'), 0o777);
+    expect(await refused.gear.download()).toBeUndefined();
+    expect(existsSync(refused.data)).toBe(false);
+    expect(await setup({ arch: 'riscv64' }).gear.download()).toBeUndefined();
+  });
+
+  test('switchLink: moved to the profile, lost when the old profile had a program the new lacks, failed when sh cannot run; fontsLink and the note', async () => {
+    const w = setup();
+    const root = w.data;
+    profile(root, `${pinFolder()}/x`, []); // the pin folder exists
+    const mine = profile(join(root, pinFolder()), 'profile', ['tmux']);
+    expect(mine).toBe(join(root, pinFolder(), 'profile'));
+    expect(await w.gear.switchLink()).toBe('moved');
+    expect(realpathSync(join(root, 'now'))).toBe(realpathSync(mine));
+    await w.gear.fontsLink();
+    expect(readlinkSync(join(w.home, '.local/share/fonts/nix'))).toBe(`${root}/now/share/fonts`);
+    // an older profile held a program that the new one lacks: the link stays where it was
+    const older = profile(root, 'older', ['tmux', 'zsh']);
+    rmLink(join(root, 'now'));
+    symlinkSync(older, join(root, 'now'));
+    expect(await w.gear.switchLink()).toBe('lost');
+    expect(realpathSync(join(root, 'now'))).toBe(realpathSync(older));
+    expect(await setup({ spawnThrows: true }).gear.switchLink()).toBe('failed');
+  });
+
+  test('choose and note are stored; the probe reads them back', async () => {
+    const w = setup();
+    await w.gear.choose('nix');
+    await w.gear.note('began');
+    await w.gear.note('done');
+    const probe = await w.gear.probe(false);
+    expect(probe.chosen).toBe('nix');
+    expect(probe.note).toBe('done');
+    expect(w.noteNow()).toMatchObject({ chosen: 'nix', installed: { state: 'done' } });
+  });
+});
+
+const rmLink = (path: string): void => rmSync(path, { force: true });
