@@ -190,13 +190,8 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     return {
       ...row,
       ...(nixGet === undefined ? {} : { nixGet }),
-      get:
-        viaNix === undefined
-          ? getFor(manager, id, privilege)
-          : {
-              command: viaNix.join('\n'),
-              from: [`${(NIX_PACKAGES[id] ?? []).join(' + ')} from Nix (nixpkgs, pinned by Ferretry)`],
-            },
+      // The system's own text stays here (the page draws the Nix text from nixGet when it sends way nix).
+      get: getFor(manager, id, privilege),
       // Nix there before us: the line to run by hand is the Nix line, never apt.
       ...(nix?.there === true
         ? { hand: byHandOf('nix', id) }

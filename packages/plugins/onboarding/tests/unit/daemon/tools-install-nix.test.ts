@@ -85,6 +85,9 @@ function world(options: World) {
       note: async state => {
         calls.push(`note:${state}`);
       },
+      choose: async way => {
+        calls.push(`choose:${way}`);
+      },
       fyHome: async () => options.home ?? '/home/sam/.ferretry',
     },
   });
@@ -279,6 +282,14 @@ describe('a home whose name our text cannot hold', () => {
   });
 });
 
+describe('the way the press carried is stored', () => {
+  test('choose is called with the way', async () => {
+    const w = world({ root: goodRoot, person: goodPerson });
+    await finished(w.job, await w.job.start(['tmux'], BY, undefined, 'system'));
+    expect(w.calls).toContain('choose:system');
+  });
+});
+
 describe('a daemon whose home is not the default folder', () => {
   test('no Nix way: one fixed sentence, the system manager runs, no download, nothing is made in another home', async () => {
     const w = world({ root: programs => (programs.add('tmux'), ['@@begin', '@@start tmux', '@@ok tmux', '@@end']) });
@@ -379,5 +390,31 @@ describe('Nix is on the computer but this Ferretry has no usable home: never apt
     expect(job.tools.map(tool => tool.state)).toEqual(['failed', 'failed']);
     expect(job.tools[0]?.byHand).toContain('nix');
     expect(w.runs).toEqual([]);
+  });
+});
+
+describe('Nix is recommended: row.get stays the system text', () => {
+  test('the way "system" draws apt, the Nix text is in nixGet only', async () => {
+    const view = await readTools({
+      probe: {
+        platform: 'linux',
+        which: async name => (name === 'apt-get' ? '/x/apt-get' : undefined),
+        cloudflared: async () => 'absent',
+        isDirectory: async () => false,
+        home: () => '/home/sam',
+        commandLineTools: async () => 'installed',
+      },
+      privilege: async () => 'free',
+      fonts: async () => 'present',
+      nix: async () => ({
+        look: { ...LOOK, there: false, way: 'nix' },
+        download: { path: '/home/sam/.ferretry/nix/download/x', installer: INTEL },
+        home: '/home/sam/.ferretry',
+      }),
+    });
+    const tmux = view.tools.find(tool => tool.id === 'tmux');
+    expect(JSON.stringify(tmux?.get)).toContain('apt-get');
+    expect(JSON.stringify(tmux?.get)).not.toContain('nix profile');
+    expect(tmux?.nixGet?.command).toContain('nix');
   });
 });

@@ -81,3 +81,31 @@ describe('the look at Nix over the spawn port', () => {
     expect(probe.nixDir).toBe(true);
   });
 });
+
+describe('the way back (real sh)', () => {
+  test('a tmux found only inside now/bin (it is on the daemon path) still gets the ~/.local/bin link', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixback-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const a = profile(root, 'a', ['tmux']);
+    const now = join(root, 'now');
+    const got = Bun.spawnSync(['sh', '-c', LINK_SCRIPT, 'link', a, now], {
+      env: { PATH: `${now}/bin:/usr/bin:/bin`, HOME: home },
+    });
+    expect(got.exitCode).toBe(0);
+    expect(readlinkSync(join(home, '.local/bin/tmux'))).toBe(`${now}/bin/tmux`);
+  });
+  test('a tmux elsewhere on the path means no link is made', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixback-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const own = profile(root, 'own', ['tmux']);
+    const a = profile(root, 'a', ['tmux']);
+    const now = join(root, 'now');
+    const got = Bun.spawnSync(['sh', '-c', LINK_SCRIPT, 'link', a, now], {
+      env: { PATH: `${own}/bin:${now}/bin:/usr/bin:/bin`, HOME: home },
+    });
+    expect(got.exitCode).toBe(0);
+    expect(() => readlinkSync(join(home, '.local/bin/tmux'))).toThrow();
+  });
+});

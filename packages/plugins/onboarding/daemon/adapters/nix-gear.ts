@@ -39,7 +39,10 @@ export const LINK_SCRIPT = [
   'mv -fT "$now.new" "$now" 2>/dev/null || mv -fh "$now.new" "$now"',
   // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link, only when no tmux is found anywhere and
   // nothing has that name; it goes away with Nix.
-  'if ! command -v tmux >/dev/null 2>&1 && [ ! -e "$HOME/.local/bin/tmux" ] && [ ! -L "$HOME/.local/bin/tmux" ] && [ -x "$now/bin/tmux" ]; then',
+  // A tmux that lives inside $now does not count as found: the daemon's own path names it, an older build's does not.
+  't=$(command -v tmux 2>/dev/null || true)',
+  'case "$t" in "$now"/*) t="" ;; esac',
+  'if [ -z "$t" ] && [ ! -e "$HOME/.local/bin/tmux" ] && [ ! -L "$HOME/.local/bin/tmux" ] && [ -x "$now/bin/tmux" ]; then',
   '  mkdir -p "$HOME/.local/bin" && ln -s "$now/bin/tmux" "$HOME/.local/bin/tmux"',
   'fi',
 ].join('\n');

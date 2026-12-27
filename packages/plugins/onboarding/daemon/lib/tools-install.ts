@@ -67,6 +67,8 @@ export interface ToolsInstallDeps {
     fontsLink(): Promise<void>;
     /** Our own note: began (before the installer) or done (after the programs are in). Words for the page only. */
     note(state: 'began' | 'done'): Promise<void>;
+    /** The way the person pressed with (the tick box), stored so a reload shows it again. Optional: a failure here never stops a press. */
+    choose?(way: ToolWay): Promise<void>;
     /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
     fyHome(): Promise<string | undefined>;
   };
@@ -234,6 +236,7 @@ export class ToolsInstaller {
     // work the page did not name.
     const look = view.nix;
     const nixGear = this.deps.nix;
+    if (asked !== undefined) await nixGear?.choose?.(asked).catch(() => undefined);
     let nixState: JobNix | undefined;
     let useNix = false;
     if (asked === 'nix') {
