@@ -209,6 +209,11 @@ describe('gh api follows the same rows', () => {
       ['api', 'a', 'b', '-f', 'x=y'],
       ['api', '-XDELETE', 'repos/acme/app/issues/comments/1'],
       ['api', 'user', '--verbose'],
+      ['api', 'repos/acme/app/actions/./secrets'],
+      ['api', 'repos/acme/app//actions/secrets'],
+      ['api', 'repos/acme/app/actions/../actions/secrets'],
+      ['api', '//repos/acme/app/actions/secrets'],
+      ['api', 'repos/acme/app/actions/secrets/'],
       ['api'],
     ]) {
       expect(ghRows(argv), argv.join(' ')).toBeUndefined();

@@ -191,7 +191,9 @@ export function apiCall(argv: readonly string[]): ApiCall | undefined {
 export function ghRows(argv: readonly string[]): readonly GhRow[] | undefined {
   if (argv[0] === 'api') {
     const call = apiCall(argv);
-    if (call === undefined) return undefined;
+    // `actions/./secrets` is `actions/secrets` to GitHub and something else to a pattern: such a path has no row.
+    if (call === undefined || call.resource.split('/').some(part => part === '' || part === '.' || part === '..'))
+      return undefined;
     if (/^graphql$/iu.test(call.resource)) return argv.some(arg => /\bmutation\b/u.test(arg)) ? undefined : LOOKING;
     if (call.method === 'GET') return [lookRow(call.resource)];
     const path = /^repos\/[^/]+\/[^/]+\/(.+)$/iu.exec(call.resource)?.[1];
