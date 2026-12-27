@@ -64,10 +64,13 @@ const same = (a: { owner: string; name: string }, b: { owner: string; name: stri
   a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
 
 /** The pairs a project holds (its repository rows and the ones from elsewhere). */
-const pairsOf = (project: ProjectInfo): readonly { owner: string; name: string }[] =>
+const pairsOf = (project: ProjectInfo): readonly { owner: string; name: string; at: string }[] =>
   [...(project.repos ?? []), ...(project.extraRepos ?? [])].flatMap(row => {
     const pair = githubPair(row.remote);
-    return pair === undefined ? [] : [pair];
+    if (pair === undefined) return [];
+    // A scanned row's path is relative to the project's folder ('.' is the folder itself); one from elsewhere is absolute.
+    const at = row.path.startsWith('/') ? row.path : row.path === '.' ? project.path : `${project.path}/${row.path}`;
+    return [{ ...pair, at }];
   });
 
 /** Nothing in the folder but our own part folders and a lone `.DS_Store`: a `.git`, even an empty one, is something. */
@@ -84,6 +87,8 @@ export interface PlacementFacts {
   readonly reserved?: readonly string[];
   /** Repository ids whose straight-in copy of this project stopped half way in this daemon run: "Try again" goes on writing what is missing. */
   readonly resumable?: ReadonlySet<number>;
+  /** Repository ids of this project waiting or being copied now: not a second time. */
+  readonly busy?: ReadonlySet<number>;
 }
 
 /** Opens the folder through the explorer's gate and reads its names; every refusal is a sentence, never a path. */
@@ -121,7 +126,7 @@ export async function placementOf(
   const everyProject = await deps.projects.list();
   const here = project === undefined ? [] : pairsOf(project);
   const onComputerAll = everyProject.flatMap(pairsOf);
-  const onComputer: { owner: string; name: string }[] = [];
+  const onComputer: { owner: string; name: string; at: string }[] = [];
   for (const pair of onComputerAll) if (!onComputer.some(known => same(known, pair))) onComputer.push(pair);
   const inProject = list.repositories.filter(row => here.some(pair => same(pair, row))).map(row => row.id);
 
@@ -143,7 +148,7 @@ export async function placementOf(
       emptyHere &&
       request.ids.length + (request.alsoTicked ?? 0) === 1 &&
       ticked[0] !== undefined &&
-      ticked[0].name === basenameOfFolder &&
+      ticked[0].name.toLowerCase() === basenameOfFolder.toLowerCase() &&
       !inProject.includes(ticked[0].id) &&
       !onComputer.some(pair => same(pair, ticked[0] as GitRepository)));
 
@@ -161,12 +166,23 @@ export async function placementOf(
       rows.push({ id, path: base, words: 'It will go on writing the files that are missing.' });
       continue;
     }
+    if (facts.busy?.has(id) === true) {
+      rows.push({ id, why: 'in-project', words: 'It is being copied.' });
+      continue;
+    }
     if (inProject.includes(id)) {
       rows.push({ id, why: 'in-project', words: `${row.owner}/${row.name} is in this project already.` });
       continue;
     }
-    if (onComputer.some(pair => same(pair, row))) {
-      rows.push({ id, why: 'on-computer', words: `${row.owner}/${row.name} is on this computer already.` });
+    const there = onComputer.find(pair => same(pair, row));
+    if (there !== undefined) {
+      // Not copied: the row says where it lies (a place of the person's own), and that it can be added under Repositories.
+      rows.push({
+        id,
+        path: there.at,
+        why: 'on-computer',
+        words: `${row.owner}/${row.name} is on this computer at ${there.at}. It can be added to this project under Repositories.`,
+      });
       continue;
     }
     if (free !== undefined && row.sizeKb !== undefined && spent + row.sizeKb > free) {
@@ -198,7 +214,7 @@ export async function placementOf(
       ...(facts.more ? { takenMore: true } : {}),
       inProject: inProject.slice(0, 2000),
       ...(inProject.length > 2000 ? { inProjectMore: true } : {}),
-      onComputer: onComputer.slice(0, 2000),
+      onComputer: onComputer.slice(0, 2000).map(({ owner, name }) => ({ owner, name })),
       ...(onComputer.length > 2000 ? { onComputerMore: true } : {}),
     },
     rows,

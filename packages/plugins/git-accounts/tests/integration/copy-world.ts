@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { KernelPorts, SpawnPort } from '@ferretry/kernel/contract';
+import { bunSpawn } from '../../../../core/kernel/host/adapters/process.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { platformRootPinner } from '../../../../core/kernel/host/adapters/pinned/index.ts';
 import { restrictSpawn } from '../../../../core/kernel/host/permissions.ts';
@@ -35,7 +36,7 @@ interface Call {
   readonly env: Readonly<Record<string, string>> | undefined;
 }
 
-export async function copyWorld(options: { readonly commit?: boolean } = {}) {
+export async function copyWorld(options: { readonly commit?: boolean; readonly files?: number } = {}) {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'fy-copy-')));
   const user = join(parent, 'user');
   const outside = join(parent, 'outside');
@@ -48,49 +49,45 @@ export async function copyWorld(options: { readonly commit?: boolean } = {}) {
     await mkdir(join(work, 'sub'));
     await writeFile(join(work, 'a.txt'), 'from the repository');
     await writeFile(join(work, 'sub', 'b.txt'), 'b');
+    // A big repository: names long enough that git's status of the empty folder is several MiB of lines.
+    for (let n = 0; n < (options.files ?? 0); n += 1) {
+      const dir = join(work, 'big', String(Math.floor(n / 100)));
+      if (n % 100 === 0) await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, `${'x'.repeat(60)}-${String(n)}.txt`), '');
+    }
     await execute('git', [...ID, 'add', '.'], work);
     await execute('git', [...ID, 'commit', '-m', 'one'], work);
     await execute('git', ['push', bare, 'main'], work);
   }
   const calls: Call[] = [];
   /** A hook runs just BEFORE a child starts (synchronous on purpose: what it does is done before the child's first step). 'sleep' makes that child only wait. */
-  const hooks: { before?: (program: string, args: readonly string[]) => 'sleep' | undefined } = {};
+  const hooks: {
+    before?: (program: string, args: readonly string[]) => 'sleep' | { readonly say: string } | undefined;
+  } = {};
+  /** A child that only says its words on stderr and ends with 128, as git does after a broken ssh. */
+  const saying = (words: string): readonly [string, readonly string[]] => [
+    'sh',
+    ['-c', 'printf "%s\\n" "$0" >&2; exit 128', words],
+  ];
+  // The kernel's REAL process adapter: its limits, its abort, its process groups. Only the address is swapped for a local bare repository
+  // and a hook may make a child only wait, so a row can cut a clone short.
+  const realSpawn = bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: parent });
+  const swapped = (args: readonly string[]): readonly string[] => args.map(arg => (arg === ADDRESS ? bare : arg));
   const host: SpawnPort = {
     run: async (program, args, opts) => {
       calls.push({ program, args, env: opts?.env as Record<string, string> | undefined });
-      hooks.before?.(program, args);
-      return execute(
-        program,
-        args.map(arg => (arg === ADDRESS ? bare : arg)),
-        opts?.cwd as string | undefined,
-        opts?.env as Record<string, string> | undefined,
-      );
+      const hook = hooks.before?.(program, args);
+      if (typeof hook === 'object') return await realSpawn.run(...saying(hook.say), opts);
+      return hook === 'sleep'
+        ? await realSpawn.run('sleep', ['30'], opts)
+        : await realSpawn.run(program, swapped(args), opts);
     },
-    runBytes: async () => {
-      throw new Error('unused');
-    },
+    runBytes: async (program, args, opts) => await realSpawn.runBytes(program, swapped(args), opts),
     start: (program, args, opts) => {
       calls.push({ program, args, env: opts?.env as Record<string, string> | undefined });
-      // A hook may answer 'sleep': this child then does nothing but wait (a clone still running when Cancel comes).
-      const sleeping = hooks.before?.(program, args) === 'sleep';
-      const argv = sleeping ? ['sleep', '30'] : [program, ...args.map(arg => (arg === ADDRESS ? bare : arg))];
-      const child = Bun.spawn({
-        cmd: argv,
-        cwd: opts?.cwd as string,
-        env: { ...process.env, ...(opts?.env as Record<string, string>) },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      return {
-        pid: child.pid,
-        stdout: child.stdout as unknown as ReadableStream<Uint8Array>,
-        stderr: child.stderr as unknown as ReadableStream<Uint8Array>,
-        write: () => undefined,
-        kill: (signal?: string) => child.kill((signal ?? 'SIGTERM') as 'SIGTERM'),
-        exited: child.exited,
-        pipes: [],
-        closePipes: () => undefined,
-      };
+      const hook = hooks.before?.(program, args);
+      if (typeof hook === 'object') return realSpawn.start(...saying(hook.say), opts);
+      return hook === 'sleep' ? realSpawn.start('sleep', ['30'], opts) : realSpawn.start(program, swapped(args), opts);
     },
   };
   const pins = new PinRegistry(() => platformRootPinner());

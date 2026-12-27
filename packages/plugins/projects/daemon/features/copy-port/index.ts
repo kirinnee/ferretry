@@ -34,11 +34,17 @@ export function copyPort(
       };
     },
     adoptCopy: async (id, copied, outsideHome): Promise<Result<ProjectInfo, ProjectRefusal>> => {
+      // No gate handed = refused: a place outside the home is never read on a guess.
+      if (typeof outsideHome !== 'function')
+        return err({
+          code: 'not_found',
+          message: 'The copy could not be added to the project: no folder gate was given.',
+        });
       const project = await registry.find(id);
       if (project === undefined) return err({ code: 'not_found', message: `no project ${id}` });
       let kept: Awaited<ReturnType<typeof keepScan>>;
       try {
-        kept = await keepScan(registry, scan, listChanged, project, outsideHome ?? (async () => undefined));
+        kept = await keepScan(registry, scan, listChanged, project, outsideHome);
       } catch {
         return err({ code: 'not_found', message: 'The copy is there, but the project folder could not be read.' });
       }
