@@ -645,10 +645,10 @@ describe('the checks a ferret meets (checks on)', () => {
 
   test('basis and around are compared by their own names, and stay until the ferret takes them out', async () => {
     const topic = await makeTopic('Based shed');
-    const parts = { basis: 'The old frame was measured.', around: 'The roof comes later.', idea: true };
+    const parts = { basis: 'The old frame was measured.', context: 'The roof comes later.', idea: true };
     const made = await makeItem(topic.id, todo(topic.id, parts));
     const current = await read(made.id);
-    expect(current.page).toMatchObject(parts);
+    expect(current.page).toMatchObject({ basis: parts.basis, around: parts.context, idea: true });
     const next = {
       ...todo(topic.id, parts),
       about: 'The frame stands.',
@@ -665,8 +665,8 @@ describe('the checks a ferret meets (checks on)', () => {
       );
     const refused = await put();
     expect(refused.status).toBe(400);
-    expect(jsonBody(refused).error).toContain('--still-true basis,around,steps');
-    expect((await put(['basis', 'around', 'fields'])).status).toBe(200);
+    expect(jsonBody(refused).error).toContain('--still-true basis,context,steps');
+    expect((await put(['basis', 'context', 'fields'])).status).toBe(200);
     // finished: one result line, still marked as the ferret's own idea
     await topics.finishAgenda(made.id as never, 'The frame is done.', { requestId: 'based-done', by: LEAD });
     const done = (await read(made.id)).page;

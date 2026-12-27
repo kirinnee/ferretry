@@ -29,6 +29,8 @@ import {
 export const NOT_NEEDED = 'not-needed';
 /** The longest `about`, `where` or `need`: past it the words belong in a tab. Characters, not sentences ("5.0" and file names break a sentence count). */
 export const MAX_PART = 320;
+/** The longest `context`: up to five short sentences for somebody who knows nothing of it. */
+export const MAX_ITEM_CONTEXT = 600;
 export const MAX_ITEM_TABS = 8;
 export const MAX_ITEM_TAB_BODY = 20_000;
 export const MAX_ITEM_STEPS = 12;
@@ -55,8 +57,8 @@ const oneLine = (max: number) =>
 
 const prose = (max: number) => z.string().trim().min(1).max(max).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
-/** `about`, `where`, `need`, `basis`, `around`: 1 to 320 characters or the word; each refusal names the field and the word to write. */
-const part = (name: 'about' | 'where' | 'need' | 'basis' | 'around') =>
+/** `about`, `where`, `need`, `basis`, `context`: 1 to 320 characters (`context`: 600) or the word; each refusal names the field and the word to write. */
+const part = (name: 'about' | 'where' | 'need' | 'basis' | 'context', max = MAX_PART) =>
   z
     .string({ error: () => `${name} is missing: write 1 to 3 sentences, or the word ${NOT_NEEDED}` })
     .trim()
@@ -67,8 +69,8 @@ const part = (name: 'about' | 'where' | 'need' | 'basis' | 'around') =>
           code: 'custom',
           message: `${name} is empty: write 1 to 3 sentences, or the word ${NOT_NEEDED}`,
         });
-      else if (value.length > MAX_PART)
-        context.addIssue({ code: 'custom', message: `${name} is over ${MAX_PART} characters: put it in a tab` });
+      else if (value.length > max)
+        context.addIssue({ code: 'custom', message: `${name} is over ${max} characters: put it in a tab` });
       else if (!storableText(value)) context.addIssue({ code: 'custom', message: UNSTORABLE_TEXT_MESSAGE });
     });
 
@@ -143,9 +145,13 @@ const ItemShape = {
   type: ItemTypeSchema,
   /** What the owner wanted ("What you wanted"), or with `idea` the ferret's own idea. */
   about: part('about'),
-  /** Two more parts, each written only when it says something: what this rests on ("Based on") and what lies beside it ("Context"). */
+  /** What this rests on ("Based on"), written only when it says something. */
   basis: part('basis').optional(),
-  around: part('around').optional(),
+  /**
+   * "Context": what somebody who knows nothing of it has to know first. A ferret's item that asks is refused without it
+   * (`daemon/lib/topics/context-needed.ts`). It is stored as `page.around`, and a file may still call it `around`.
+   */
+  context: part('context', MAX_ITEM_CONTEXT).optional(),
   /** The owner did not ask for this: it is the ferret's own idea. A fact, so no reader guesses it from how `about` begins. */
   idea: z.literal(true, { error: 'idea is true (your own idea), or left out (they asked for it)' }).optional(),
   where: part('where'),
@@ -266,7 +272,14 @@ export const ItemDocumentSchema = z
   })
   .superRefine((value, context) => {
     if ('ticks' in value) context.addIssue({ code: 'custom', path: ['ticks'], message: TICKS_REFUSAL });
+    if ('around' in value && 'context' in value)
+      context.addIssue({
+        code: 'custom',
+        path: ['context'],
+        message: 'context and around are the same part: write only context',
+      });
   })
+  .transform(({ around, ...item }) => (around === undefined ? item : { ...item, context: around }))
   .pipe(ItemBaseSchema)
   .superRefine((item, context) => {
     const problems = itemProblems(item);
@@ -317,7 +330,7 @@ export const ItemPageBodySchema = z.strictObject({
   /** The words of `need`, verbatim (the plain version holds them inside Markdown). Absent when `need` is left out. */
   need: z.string().optional(),
   leftOut: z.array(z.enum(LEFT_OUT_PARTS)),
-  /** `basis`, `around` and `idea` as the item says them; a part not written has no key here (never named in `leftOut`, which older builds read). */
+  /** `basis`, `context` (stored as `around`) and `idea` as the item says them; a part not written has no key here (never named in `leftOut`, which older builds read). */
   basis: z.string().optional(),
   around: z.string().optional(),
   idea: z.literal(true).optional(),
@@ -391,7 +404,7 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
   const blocks: string[] = [];
   if (item.need !== NOT_NEEDED) blocks.push(`**What I need from you:** ${item.need}`);
   if (said(item.basis)) blocks.push(`**Based on:** ${item.basis}`);
-  if (said(item.around)) blocks.push(`**Context:** ${item.around}`);
+  if (said(item.context)) blocks.push(`**Context:** ${item.context}`);
   if (item.steps !== undefined)
     blocks.push(
       [
@@ -516,7 +529,7 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
       type: item.type,
       ...(item.need === NOT_NEEDED ? {} : { need: item.need }),
       ...(said(item.basis) ? { basis: item.basis } : {}),
-      ...(said(item.around) ? { around: item.around } : {}),
+      ...(said(item.context) ? { around: item.context } : {}),
       ...(item.idea === undefined ? {} : { idea: item.idea }),
       leftOut,
       tabs: item.tabs === NOT_NEEDED ? [] : item.tabs.map(tab => storedTab(tab)),
@@ -551,7 +564,7 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
     about: out('about') ? NOT_NEEDED : agenda.premise,
     ...(page.idea === undefined ? {} : { idea: page.idea }),
     ...(page.basis === undefined ? {} : { basis: page.basis }),
-    ...(page.around === undefined ? {} : { around: page.around }),
+    ...(page.around === undefined ? {} : { context: page.around }),
     where: out('where') ? NOT_NEEDED : agenda.whereWeAre,
     need: page.need ?? NOT_NEEDED,
     tabs: page.leftOut.includes('tabs') ? NOT_NEEDED : page.tabs.map(tab => itemTab(tab)),

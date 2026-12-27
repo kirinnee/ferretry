@@ -33,7 +33,11 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   - `choice`: `options: [{label, detail}]` (2 or 3, label: 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
 - `about`: their wish, one short line, as above; your own idea: also `idea: true`. Only what THEY wrote counts, never a ferret, the Warden or a job.
-- `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`. `basis` (what it rests on), `around` (beside it): when of use.
+- `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`. `basis` (what it rests on): when of use.
+- `context`, in every item that asks: for somebody who knows NOTHING of it, 2 to 5 short sentences: what this is, what happened until now, why it comes up now. No unexplained name or number, no repeat of the question.
+  - Bad: "P95 in r3 is still over the gate."
+  - Good: "Your shop page shows a map. On phones it takes six seconds to open, you wanted two. Smaller pictures brought it to three. Only the map is left."
+- Before you write a tab or a page: `fy agenda guide`.
 - An answered item sleeps. Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.
 - A `got-it` on an answered item says if they must press:
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.

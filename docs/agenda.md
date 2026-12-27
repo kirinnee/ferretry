@@ -1215,11 +1215,19 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
-**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Context**, `where` is
-**Where we are**. `basis` and `around` (1 to 320 characters, or `not-needed`) are optional: not written, there is no key in the store and nothing is
-drawn, so an item from before has the parts it has. In the store `about` stays `premise`; `basis`, `around` and `idea` are three optional keys of
-`page`, and the plain version carries the first two in its `context` under their headings. `--still-true` knows them by these names. `done --result`
-drops `basis` and `around` (the result is one line) and keeps `idea`.
+**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `context` is **Context**, `where` is
+**Where we are**. `basis` (1 to 320 characters, or `not-needed`) and `context` (1 to 600) are optional: not written, there is no key in the store and
+nothing is drawn, so an item from before has the parts it has. In the store `about` stays `premise` and `context` is `page.around` (a file may still
+say `around`; both at once are refused); `basis`, `around` and `idea` are three optional keys of `page`, and the plain version carries the first two in
+its `context` under their headings. `--still-true` knows them by the names a file has. `done --result` drops `basis` and `context` (the result is one
+line) and keeps `idea`.
+
+**An item that asks says its context** (the owner, 2026-12-26: "context should really give the person with NO CLUE what's happening what's happening
+here"). A choice, a form, a long form or a to-do that a FERRET writes, new or anew, without `context` (or with `not-needed`) is refused in one
+sentence that says what to write (`context-needed.ts`). A Got it may go without, and so may the question "Commit it". It is never held against the
+owner, nor against a part of the daemon that raises through the service (Board, Warden, Loops), and an item stored before still reads and is answered.
+The program sees only that context is missing. What a good one is, is taught: in the start text in short, and with pages and tabs in `fy agenda guide`
+(`packages/core/asks/cli/lib/guide.ts`), which a ferret reads when it writes one and never at its start.
 
 What `about` says is also fixed by the start text, not by the program: one short line, **the owner's wish** as it is (nothing before it: "You
 asked: …" is no longer taught, 26 December 2026). When it is the ferret's own idea the item says `idea: true`, a fact and never a way to begin a

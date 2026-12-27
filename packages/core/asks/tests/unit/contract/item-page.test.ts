@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   ItemCreateSchema,
   ItemDocumentSchema,
+  ItemPageBodySchema,
   ItemReplaceSchema,
   NOT_NEEDED,
   eitherBody,
@@ -84,7 +85,7 @@ function itemFor(seed: number): Record<string, unknown> {
     type,
     about,
     ...(g.next() < 0.5 ? {} : { basis: words(g, g.int(1, 20)) }),
-    ...(g.next() < 0.5 ? {} : { around: words(g, g.int(1, 20)) }),
+    ...(g.next() < 0.5 ? {} : { context: words(g, g.int(1, 20)) }),
     ...(g.next() < 0.7 ? {} : { idea: true }),
     where,
     need,
@@ -221,7 +222,7 @@ describe('an item projects to the plain version of the build before it', () => {
       ItemDocumentSchema.parse({
         ...base,
         basis: 'The old gate was measured.',
-        around: 'The fence is new.',
+        context: 'The fence is new.',
         idea: true,
       }),
       CONTEXT,
@@ -231,7 +232,7 @@ describe('an item projects to the plain version of the build before it', () => {
     expect(full.context).toContain('**Based on:** The old gate was measured.');
     expect(full.context).toContain('**Context:** The fence is new.');
     // not written, or the word for "of no use now": no key in the store, and nothing new for an older build to trip over
-    for (const item of [base, { ...base, basis: NOT_NEEDED, around: NOT_NEEDED }]) {
+    for (const item of [base, { ...base, basis: NOT_NEEDED, context: NOT_NEEDED }]) {
       const { page, context } = projectItem(ItemDocumentSchema.parse(item), CONTEXT);
       expect(Object.keys(page).filter(key => ['basis', 'around', 'idea'].includes(key))).toEqual([]);
       expect(page.leftOut).toEqual(['tabs']);
@@ -240,6 +241,29 @@ describe('an item projects to the plain version of the build before it', () => {
     const long = ItemDocumentSchema.safeParse({ ...base, basis: 'x'.repeat(321) });
     expect(long.error?.issues[0]?.message).toBe('basis is over 320 characters: put it in a tab');
     expect(ItemDocumentSchema.safeParse({ ...base, idea: false }).error?.issues[0]?.message).toContain('left out');
+  });
+
+  test('a ferret writes `context`: up to 600 characters, stored as it was; `around` is still read, both at once is said', () => {
+    const base = {
+      ...{ topic: 'A1', title: 'The gate', type: 'got-it', about: 'A gate that shuts.', where: 'It shuts.' },
+      ...{ need: 'Press Got it.', tabs: NOT_NEEDED, after: 'Nothing more.' },
+    };
+    const five = 'x'.repeat(600);
+    for (const name of ['context', 'around']) {
+      const item = ItemDocumentSchema.parse({ ...base, [name]: five });
+      expect(item.context).toBe(five);
+      expect(Object.keys(item)).not.toContain('around');
+      const { page, premise, whereWeAre, context, rounds, links } = projectItem(item, CONTEXT);
+      // The build before this one reads the stored page and the plain version with the same words: neither holds a limit.
+      expect(ItemPageBodySchema.parse(page).around).toBe(five);
+      expect(context).toContain(`**Context:** ${five}`);
+      const agenda = { title: item.title, premise, whereWeAre, rounds, links };
+      expect(itemOfRead({ id: 'A9', topic: 'A1', agenda, page } as never).context).toBe(five);
+    }
+    const said = (over: object): string | undefined =>
+      ItemDocumentSchema.safeParse({ ...base, ...over }).error?.issues[0]?.message;
+    expect(said({ context: `${five}x` })).toBe('context is over 600 characters: put it in a tab');
+    expect(said({ context: 'a', around: 'b' })).toBe('context and around are the same part: write only context');
   });
 
   test('one step is a Got it; two or more are one pick-many field', () => {

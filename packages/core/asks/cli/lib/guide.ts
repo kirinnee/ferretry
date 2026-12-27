@@ -1,0 +1,55 @@
+/**
+ * What `fy agenda guide` prints: how to write a context and a page for the owner. It is read when a ferret writes one, never at its start
+ * (`plugins/agenda/instructions/agenda.md` names the command), so it may be longer than a start text.
+ */
+export const WRITING_GUIDE = `# Writing for the owner
+
+They read it cold, often on a phone, days later, with other work in their head. Nothing you know from this chat is known to them.
+
+## The context of an item
+
+For somebody who knows nothing of it. 2 to 5 short sentences, at most 600 characters, in this order:
+
+1. What this thing is, and what it is for.
+2. What happened until now.
+3. Why it comes up now.
+
+Bad, only you understand it:
+  context: "P95 in r3 is still over the gate, B did not help."
+
+Good, anybody can answer after it:
+  context: "Your shop page shows the opening hours and a map. On phones it takes six seconds to open, and you wanted two. Smaller pictures brought it to three. Only the map is left, and it can only get faster by showing less."
+
+- Every name, short form and number says what it is, or stays out.
+- It does not repeat the question or the answer.
+- Test: could a friend who has never seen this project answer now?
+
+## A page: a tab of an item, or a page of a topic
+
+- **The answer first.** The first two lines say what it comes to. The reasons come after.
+- **One page, one purpose.** Its title says which: "Costs", "How it works". Never "Details" or "Notes".
+- **Headings that say something.** "The map takes half of the time", not "Analysis". Somebody who reads only the headings knows the result.
+- **Short parts.** One idea in a line, 2 to 4 lines in a paragraph.
+- **Nothing twice.** What stands on another page is named there, not copied.
+- **Old text goes out.** Rewrite the page as it is true today. No "update:" under the old words.
+
+What goes where:
+
+- In the item itself: what they need to answer now. Never "see the tab" for the one thing that decides it.
+- In a tab of the item: what they may want to look up before they answer, like the comparison or the numbers.
+- On a page of a topic: what stays true after this question is answered.
+
+Pick the form that is quickest to read:
+
+- Two or more things compared on the same points: a table, at most 4 columns (a phone is narrow).
+- Steps in order: a numbered list.
+- Who talks to whom, or what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
+- Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
+- One fact: a sentence. No picture, no table.
+
+How to write each fence: \`fy render guide <name>\`.
+
+## Before you send
+
+Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide.
+`;

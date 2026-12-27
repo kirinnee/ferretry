@@ -49,7 +49,11 @@ describe('the Agenda instructions', () => {
       'Build nothing before.',
       'about: "How the bus goes to the museum."',
       'your own idea: also `idea: true`.',
-      '`basis` (what it rests on), `around` (beside it): when of use.',
+      '`basis` (what it rests on): when of use.',
+      // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
+      '`context`, in every item that asks: for somebody who knows NOTHING of it',
+      'what this is, what happened until now, why it comes up now.',
+      '`fy agenda guide`',
       'a Got it they have not pressed is not',
       'Only what THEY wrote counts, never a ferret, the Warden or a job.',
       '**Decide yourself what you can**',

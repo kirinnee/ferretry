@@ -10,6 +10,7 @@ import { itemVerbs } from './lib/item-verbs.ts';
 import { readVerb } from './lib/verb-flags.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
+import { WRITING_GUIDE } from './lib/guide.ts';
 import { RulesController } from './lib/rules.ts';
 import { AgendaDocController } from './lib/agenda-doc.ts';
 
@@ -223,6 +224,10 @@ export default implementCli(manifest, {
         ),
         'agenda rule drop <id>': ruleVerb((c, v) => c.drop(v.args[0] as string)),
         'agenda rules': ruleVerb((c, v) => c.list(v.options.all === true)),
+        'agenda guide': async () => {
+          io.out(WRITING_GUIDE);
+          return 0;
+        },
         'agenda all': async () => {
           const own = text(ctx.env?.FY_SESSION_ID);
           if (own === undefined)
