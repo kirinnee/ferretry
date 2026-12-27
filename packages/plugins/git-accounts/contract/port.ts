@@ -1,6 +1,7 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
 import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
+import type { ReachAnswer, ReachRepository } from './reach.ts';
 import { z } from 'zod';
 
 /**
@@ -85,6 +86,11 @@ export interface GitRunResult {
 
 /** What other plugins may ask. There is no method that returns a token, and adding one would delete the feature. */
 export interface GitAccountsApi {
+  /**
+   * Which connected accounts may use these repositories (see reach.ts). Handed to PROJECTS ALONE, and only inside a person's call: it takes
+   * owner/name pairs Projects scanned itself and answers four words, never a token, an address or a remote.
+   */
+  reach?(repositories: readonly ReachRepository[]): Promise<ReachAnswer>;
   list(): Promise<readonly GitAccount[]>;
   /** The provider's API on an account's behalf, over a fixed set of paths. */
   api(account: GitAccountId, call: GitApiCall): Promise<GitApiAnswer>;

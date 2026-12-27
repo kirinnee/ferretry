@@ -13,6 +13,15 @@ export const FolderReposRequestSchema = z.strictObject({ path: ProjectPathSchema
 export type FolderReposRequest = z.infer<typeof FolderReposRequestSchema>;
 
 /** One repository found in the folder. `remote` is `host/owner/name`: never the remote as written, which may carry a token. */
+/** What one account may do with a repository, as Git accounts says it (four words, one fact there; copied here, the contracts never import each other). */
+export const FOLDER_REACH_WORDS = ['push', 'read', 'none', 'unknown'] as const;
+
+export const FolderRepoAccountSchema = z.strictObject({
+  id: z.string().min(1),
+  login: z.string().min(1),
+  reach: z.enum(FOLDER_REACH_WORDS),
+});
+
 export const FolderRepoSchema = z.strictObject({
   /** Relative to the chosen folder, `/`-separated; `.` is the folder itself. */
   path: z.string().min(1).max(1024),
@@ -22,6 +31,11 @@ export const FolderRepoSchema = z.strictObject({
   provider: z.enum(GIT_PROVIDERS).optional(),
   /** The SSH nickname the remote is written with, when it resolves to GitHub. */
   via: z.string().max(100).optional(),
+  /**
+   * Who may use it, in the order of the accounts (at most 5 asked, 20 repositories per folder): the daemon names the repository from ITS OWN scan
+   * (a token in a remote never leaves it) and asks Git accounts through a port. Only for a github.com remote; empty when none is connected.
+   */
+  accounts: z.array(FolderRepoAccountSchema).max(5),
 });
 export type FolderRepo = z.infer<typeof FolderRepoSchema>;
 
@@ -39,6 +53,8 @@ export const FolderReposAnswerSchema = z.strictObject({
   repos: z.array(FolderRepoSchema).max(MAX_PROJECT_REPOS),
   /** The walk stopped at a bound: there may be more. */
   truncated: z.boolean(),
+  /** Set when a limit was used up: when GitHub says it is back. */
+  limitUntil: z.string().optional(),
   /** Present when the folder already is, or lies inside, a project. */
   project: FolderProjectSchema.optional(),
 });
