@@ -177,9 +177,9 @@ export const newNonce = (): string =>
 
 /**
  * The class the rig's browser opens its stream in: a page with no round trip yet is on a cold link, which is class A (the rig has no
- * Connections to measure one; `voice-6`'s phones are told theirs).
+ * Connections to measure one; `voice-6`'s phones are told theirs). `FY_VOICE_RIG_CLASS=clean` (the voice-breaks rig) says the page opens clean.
  */
-const RIG_CLASS: LinkClass = 'a';
+const RIG_CLASS: LinkClass = process.env.FY_VOICE_RIG_CLASS === 'clean' ? 'clean' : 'a';
 
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
 export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);

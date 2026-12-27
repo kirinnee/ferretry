@@ -12,6 +12,7 @@ LD=/home/kirin/rig-times/ld-std
 mkdir -p "$LD"
 for l in libstdc++.so.6 libgcc_s.so.1; do ln -sf "/usr/lib/$(uname -m)-linux-gnu/$l" "$LD/$l"; done
 export FY_NATIVE_LD=$LD
+export FY_VOICE_RIG_CLASS=clean
 BUSY_PER_CORE=0
 BUSY_NICE=0
 BUSY_S=900
