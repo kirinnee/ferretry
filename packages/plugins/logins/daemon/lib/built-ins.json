@@ -866,6 +866,28 @@
           }
         ]
       },
+      "opencode": {
+        "models": [
+          {
+            "id": "kimi-k3",
+            "label": "Kimi K3",
+            "tier": "best",
+            "context": 1000000,
+            "reasoning": true,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "moonshot",
+              "input": 3,
+              "output": 15,
+              "cacheRead": 0.3,
+              "cacheWrite": 3,
+              "source": "https://platform.kimi.ai/docs/pricing/chat",
+              "verified": "2026-10-20"
+            }
+          }
+        ]
+      },
       "id": "kimi",
       "origin": "built-in"
     },
@@ -1008,6 +1030,27 @@
           }
         ]
       },
+      "opencode": {
+        "models": [
+          {
+            "id": "MiniMax-M4",
+            "label": "MiniMax M4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "minimax",
+              "input": 0.8,
+              "output": 3.1,
+              "cacheRead": 0.05,
+              "cacheWrite": 0.8,
+              "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+              "verified": "2026-12-04"
+            }
+          }
+        ]
+      },
       "id": "minimax",
       "origin": "built-in"
     },
@@ -1109,6 +1152,44 @@
           }
         ]
       },
+      "opencode": {
+        "models": [
+          {
+            "id": "deepseek-v4-pro",
+            "label": "DeepSeek V4 Pro",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "deepseek",
+              "input": 1.32,
+              "output": 3.96,
+              "cacheRead": 0.044,
+              "cacheWrite": 1.32,
+              "source": "https://api-docs.deepseek.com/quick_start/pricing",
+              "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "deepseek-flash",
+            "label": "DeepSeek Flash",
+            "tier": "fast",
+            "context": 1000000,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "deepseek",
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006,
+              "cacheWrite": 0.3,
+              "source": "https://api-docs.deepseek.com/quick_start/pricing",
+              "verified": "2026-10-20"
+            }
+          }
+        ]
+      },
       "id": "deepseek",
       "origin": "built-in"
     },
@@ -1178,6 +1259,27 @@
               "output": 1.5,
               "cacheRead": 0.025,
               "cacheWrite": 0.3125,
+              "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+              "verified": "2026-10-20"
+            }
+          }
+        ]
+      },
+      "opencode": {
+        "models": [
+          {
+            "id": "qwen3.7-plus",
+            "label": "Qwen3.7 Plus",
+            "tier": "balanced",
+            "context": 1000000,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "alibaba",
+              "input": 0.4,
+              "output": 1.6,
+              "cacheRead": 0.04,
+              "cacheWrite": 0.5,
               "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
               "verified": "2026-10-20"
             }
@@ -1283,6 +1385,64 @@
               "output": 10,
               "cacheRead": 0.1,
               "cacheWrite": 2.5,
+              "source": "https://openrouter.ai/api/v1/models",
+              "verified": "2026-10-20"
+            }
+          }
+        ]
+      },
+      "opencode": {
+        "models": [
+          {
+            "id": "~anthropic/claude-opus-latest",
+            "label": "Claude Opus (latest)",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 4,
+              "output": 20,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 5,
+              "cacheWrite1h": 8,
+              "source": "https://openrouter.ai/api/v1/models",
+              "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "~anthropic/claude-sonnet-latest",
+            "label": "Claude Sonnet (latest)",
+            "tier": "balanced",
+            "context": 1000000,
+            "efforts": [],
+            "default": true,
+            "price": {
+              "provider": "anthropic",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "source": "https://openrouter.ai/api/v1/models",
+              "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "~anthropic/claude-haiku-latest",
+            "label": "Claude Haiku (latest)",
+            "tier": "fast",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 0.1,
+              "output": 0.5,
+              "cacheRead": 0.01,
+              "cacheWrite5m": 0.125,
+              "cacheWrite1h": 0.2,
               "source": "https://openrouter.ai/api/v1/models",
               "verified": "2026-10-20"
             }
@@ -1652,6 +1812,28 @@
             "context": 1048576,
             "efforts": ["low", "medium", "high"],
             "defaultEffort": "high",
+            "default": true
+          },
+          {
+            "id": "mistral-small-2603",
+            "label": "Mistral Small 4",
+            "tier": "fast",
+            "context": 262144,
+            "reasoning": true,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
+      "opencode": {
+        "models": [
+          {
+            "id": "mistral-large-4",
+            "label": "Mistral Large 4",
+            "tier": "best",
+            "context": 1048576,
+            "reasoning": true,
+            "efforts": [],
             "default": true
           },
           {
@@ -2694,7 +2876,7 @@
       "id": "kimi",
       "origin": "built-in",
       "label": "Kimi / Moonshot",
-      "summary": "Claude Code and Codex on Kimi models with one Moonshot platform key (platform.kimi.ai; keys from platform.kimi.com are a separate system).",
+      "summary": "Claude Code, Codex and OpenCode on Kimi models with one Moonshot platform key (platform.kimi.ai; keys from platform.kimi.com are a separate system).",
       "group": "popular",
       "docs": "https://platform.kimi.ai/docs/guide/claude-code-kimi",
       "verified": "2026-10-16",
@@ -2738,6 +2920,17 @@
           },
           "models": []
         }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "MOONSHOT_API_KEY": {
+            "secretName": "MOONSHOT_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "claude",
       "env": {
@@ -2795,7 +2988,7 @@
       "id": "minimax",
       "origin": "built-in",
       "label": "MiniMax (Token Plan)",
-      "summary": "Claude Code and Codex on MiniMax models with one Token Plan subscription key (a pay-as-you-go key is a different key). Codex 0.146.0 or newer is recommended.",
+      "summary": "Claude Code, Codex and OpenCode on MiniMax models with one Token Plan subscription key (a pay-as-you-go key is a different key). Codex 0.146.0 or newer is recommended.",
       "group": "popular",
       "docs": "https://platform.minimax.io/docs/api-reference/text-anthropic-api.md",
       "verified": "2026-10-16",
@@ -2835,6 +3028,17 @@
           },
           "models": []
         }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "MINIMAX_API_KEY": {
+            "secretName": "MINIMAX_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "claude",
       "env": {
@@ -2888,7 +3092,7 @@
       "id": "deepseek",
       "origin": "built-in",
       "label": "DeepSeek",
-      "summary": "Claude Code and Codex on DeepSeek models with one DeepSeek platform key.",
+      "summary": "Claude Code, Codex and OpenCode on DeepSeek models with one DeepSeek platform key.",
       "group": "popular",
       "docs": "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code",
       "verified": "2026-10-16",
@@ -2927,6 +3131,17 @@
           },
           "models": []
         }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "DEEPSEEK_API_KEY": {
+            "secretName": "DEEPSEEK_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "claude",
       "env": {
@@ -2979,7 +3194,7 @@
       "id": "qwen-coding-plan",
       "origin": "built-in",
       "label": "Qwen (Alibaba Coding Plan)",
-      "summary": "Claude Code on Qwen models with a Model Studio Coding Plan key. A Token Plan or pay-as-you-go key uses a different base URL — change it here.",
+      "summary": "Claude Code and OpenCode on Qwen models with a Model Studio Coding Plan key. A Token Plan or pay-as-you-go key uses a different base URL — change it here.",
       "docs": "https://www.alibabacloud.com/help/en/model-studio/claude-code",
       "verified": "2026-10-16",
       "unverified": [],
@@ -3004,6 +3219,17 @@
           },
           "models": []
         }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "ALIBABA_CODING_PLAN_API_KEY": {
+            "secretName": "DASHSCOPE_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "claude",
       "env": {
@@ -3053,7 +3279,7 @@
       "id": "openrouter",
       "origin": "built-in",
       "label": "OpenRouter",
-      "summary": "Claude Code and Codex through OpenRouter with one key, on Anthropic and OpenAI models or any other it routes to.",
+      "summary": "Claude Code, Codex and OpenCode through OpenRouter with one key, on Anthropic and OpenAI models or any other it routes to.",
       "group": "popular",
       "docs": "https://openrouter.ai/docs/guides/guides/claude-code-integration",
       "verified": "2026-10-16",
@@ -3098,6 +3324,17 @@
           },
           "models": []
         }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "OPENROUTER_API_KEY": {
+            "secretName": "OPENROUTER_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "claude",
       "env": {
@@ -3538,7 +3775,7 @@
       "id": "mistral",
       "origin": "built-in",
       "label": "Mistral",
-      "summary": "Codex on Mistral models with one Mistral API key, through Mistral's Responses API.",
+      "summary": "Codex and OpenCode on Mistral models with one Mistral API key, through Mistral's Responses API.",
       "docs": "https://docs.mistral.ai/studio/conversations/responses",
       "verified": "2026-11-27",
       "unverified": [
@@ -3564,6 +3801,17 @@
           },
           "models": []
         }
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "MISTRAL_API_KEY": {
+            "secretName": "MISTRAL_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "codex",
       "env": {

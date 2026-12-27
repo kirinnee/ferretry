@@ -62,6 +62,7 @@ describe('presetView', () => {
     should(actual.halves?.map(half => [half.harness, half.offered.available, half.docs ?? null])).deepEqual([
       ['claude-code', true, null],
       ['codex', true, 'https://api-docs.deepseek.com/quick_start/agent_integrations/codex'],
+      ['opencode', true, 'https://opencode.ai/docs/providers/'],
       // dsh spends the same key (`shared/key-tools.ts`): one more half, not a replacement for either.
       ['dsh', true, null],
     ]);
