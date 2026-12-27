@@ -184,44 +184,62 @@ const item = (
 };
 
 describe('a ferret with many answered items', () => {
-  test('they are read one after another: Asks says "busy" to two hundred reads at once, and a tiny task could then never start', async () => {
-    let now = 0;
-    let most = 0;
+  const round = (text: string, by = 'host', label = 'Build it') => ({
+    action: { type: 'choice', options: [{ id: 'b', label }] },
+    reply: { at: LATER, by, answer: { effect: 'choose', choice: 'b', version: 1, text } },
+  });
+  /** Two hundred items, the newest first; `rounds` is what stands on the one raised first. `busy`: how many reads fail before one is answered. */
+  const many = (rounds: readonly unknown[] = [round('in blue')], busy = 0) => {
+    const seen = { now: 0, most: 0, waited: [] as number[], busy };
     const port = {
       find: async () => ({
-        rows: Array.from({ length: 200 }, (_, n) => ({ id: `A${String(n + 2)}`, raiser: 'f1', at: LATER })),
+        rows: Array.from({ length: 200 }, (_, n) => ({ id: `A${String(300 - n)}`, raiser: 'f1', at: LATER })),
         next: null,
       }),
       child: async () => ({ rows: [], next: null }),
-      readAgenda: async () => {
-        now += 1;
-        most = Math.max(most, now);
+      readAgenda: async (id: string) => {
+        seen.now += 1;
+        seen.most = Math.max(seen.most, seen.now);
         await Promise.resolve();
-        now -= 1;
+        seen.now -= 1;
+        if (seen.busy > 0) {
+          seen.busy -= 1;
+          throw new Error('the asks database did not answer (busy)');
+        }
         return {
-          etag: 'A2.v2',
+          etag: `${id}.v2`,
           topic: 'A1',
-          agenda: {
-            context: '',
-            links: { tasks: [] },
-            rounds: [
-              {
-                action: { type: 'choice', options: [{ id: 'b', label: 'Build it' }] },
-                reply: {
-                  at: LATER,
-                  by: 'host',
-                  answer: { effect: 'choose', choice: 'b', version: 1, text: 'in blue' },
-                },
-              },
-            ],
-          },
+          agenda: { context: '', links: { tasks: [] }, rounds: id === 'A101' ? rounds : [round('in blue')] },
         };
       },
     };
-    const reader = new OwnerAnswers(port as never);
+    const reader = new OwnerAnswers(port as never, async ms => void seen.waited.push(ms));
+    return { seen, reader };
+  };
+
+  test('all are read, never more than four at one moment: Asks says "busy" to all at once, and no tiny task could start', async () => {
+    const { seen, reader } = many();
     expect(await reader.besides('f1')).toHaveLength(200);
     expect(await reader.presses('f1', task)).toHaveLength(200);
-    expect(most).toBe(1);
+    expect(seen.most).toBe(4);
+    expect(seen.waited).toEqual([]);
+  });
+
+  test('the item raised first of all and answered last still warns, also when another ferret answered a later question on it', async () => {
+    for (const later of [[], [round('fine', 'f2', 'Go on')]]) {
+      const { reader } = many([round('and delete the old accounts'), ...later]);
+      const said = (await reader.besides('f1')).filter(each => each.beside.includes('delete'));
+      expect(said).toEqual([
+        { item: 'A101', ferret: 'f1', names: [], at: LATER, beside: 'and delete the old accounts' },
+      ] as never);
+    }
+  });
+
+  test('"busy" once is tried again by itself; busy again is told', async () => {
+    const once = many(undefined, 1);
+    expect(await once.reader.besides('f1')).toHaveLength(200);
+    expect(once.seen.waited).toEqual([250]);
+    await expect(many(undefined, 1000).reader.besides('f1')).rejects.toThrow('(busy)');
   });
 });
 
