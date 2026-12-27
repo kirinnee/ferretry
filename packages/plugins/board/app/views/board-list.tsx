@@ -176,7 +176,7 @@ export function BoardList({
               >
                 <Chevron aria-hidden="true" size={14} />
                 <span className="fy-board-list__group-name">{group.title}</span>
-                <span className="fy-board-list__count">{group.rows.length}</span>
+                <span className="fy-board-list__count">{group.total}</span>
               </button>
             </h2>
             {folded ? null : (

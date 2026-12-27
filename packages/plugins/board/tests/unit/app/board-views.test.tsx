@@ -192,11 +192,18 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(root.querySelector('[data-group="waits"]')?.hasAttribute('data-folded')).toBe(false);
   });
 
-  it('a stage nobody knows stands under Other, and is drawn', async () => {
-    const model = await boardModelOf([
+  it('a stage nobody knows stands under Other, and is drawn (the model refuses one, so it is fed by hand)', async () => {
+    const base = await boardModelOf([
       boardTask('F1', { laneId: 'doing', lane: 'doing' }),
-      boardTask('F2', { laneId: 'mystery' as never, lane: 'mystery' as never }),
+      boardTask('F2', { laneId: 'spec', lane: 'spec' }),
     ]);
+    const model = {
+      ...base,
+      groups: base.groups.map(group => ({
+        ...group,
+        lanes: group.lanes.map(lane => (lane.id === 'spec' ? { ...lane, id: 'mystery', name: 'mystery' } : lane)),
+      })),
+    } as BoardModel;
     view = await mount(list(model));
     const root = view.container;
     expect(heads(root).at(-1)).toBe('Other:1');
@@ -260,6 +267,40 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(shown(root)).toEqual(['F1']);
     await interact(() => must(root.querySelector<HTMLElement>('[data-fold="done"]'), 'Done').click());
     expect(shown(root)).toEqual(['F1', 'F8']);
+  });
+
+  it('the head says how many the stage holds, not only how many were read; a stage with none read is still drawn', async () => {
+    const base = await boardModelOf([
+      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
+      boardTask('F2', { laneId: 'done', lane: 'done' }),
+    ]);
+    const model = {
+      ...base,
+      groups: base.groups.map(group => ({
+        ...group,
+        lanes: group.lanes.map(lane =>
+          lane.id === 'doing'
+            ? { ...lane, total: 60, more: true }
+            : lane.id === 'done'
+              ? { ...lane, cards: [], total: 300, more: true }
+              : lane,
+        ),
+      })),
+    } as BoardModel;
+    view = await mount(list(model, { env: { ...envOf(model), loadMore: () => undefined } }));
+    const root = view.container;
+    expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
+    expect(shown(root)).toEqual(['F1']);
+    expect([...root.querySelectorAll('button')].map(button => button.textContent)).toContain('Show more');
+    // Folded, the number is the same.
+    await interact(() => must(root.querySelector<HTMLElement>('[data-fold="doing"]'), 'fold').click());
+    expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
+  });
+
+  it('a task that stands in the open and the closed read counts once', async () => {
+    const both = await boardModelOf([boardTask('F1', { laneId: 'done', lane: 'done' })]);
+    view = await mount(list(both, { closed: both }));
+    expect(heads(view.container)).toEqual(['Done:1']);
   });
 
   it('what waits for the owner stays on top whatever the other stages hold', async () => {

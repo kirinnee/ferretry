@@ -4,10 +4,10 @@
  * open. Its shape is `board-view-memory.ts`'s: an injected storage, a defensive parse, a denied storage is no harm.
  */
 
-export const BOARD_LIST_FOLDS_KEY = 'fy-board-list-folds-v1';
+const BOARD_LIST_FOLDS_KEY = 'fy-board-list-folds-v1';
 
 /** Group id → folded, for one board. */
-export type FoldChoices = Readonly<Record<string, boolean>>;
+type FoldChoices = Readonly<Record<string, boolean>>;
 type AllFolds = Readonly<Record<string, FoldChoices>>;
 
 export interface FoldStorage {
@@ -29,7 +29,7 @@ const browserStorage = (): FoldStorage | undefined => {
 };
 
 /** Anything that is not an object of objects of booleans reads as "nothing chosen". */
-export const parseFolds = (raw: string | null | undefined): AllFolds => {
+const parseFolds = (raw: string | null | undefined): AllFolds => {
   if (raw === null || raw === undefined) return NONE;
   try {
     const parsed: unknown = JSON.parse(raw);
