@@ -984,8 +984,8 @@ export function AskPage({
   const once = saidOnce(
     title,
     readyRound !== undefined
-      ? roundWords(readyRound, askWords)
-      : { about: shown?.why, need: askWords, where: where[0]?.body, background },
+      ? { ...roundWords(readyRound, askWords), asks: open }
+      : { about: shown?.why, need: askWords, where: where[0]?.body, background, asks: open },
   );
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
   const given = tabs.tabs.filter(isLinksTab);
