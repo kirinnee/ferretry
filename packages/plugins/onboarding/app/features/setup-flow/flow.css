@@ -179,4 +179,9 @@
   [data-sign-in-detail] {
     gap: 6px;
   }
+  /* The page of this step stands a little closer to its heading and its foot, so the whole card and the line under it are in view. */
+  .fy-spf__page:has([data-sign-in-detail]),
+  .fy-spf__page:has([data-sign-in-later]) {
+    gap: 10px;
+  }
 }
