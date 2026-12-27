@@ -130,7 +130,7 @@ describe('the one key reaches every variable', () => {
     const c = view.container;
     expect(c.querySelectorAll('input')).toHaveLength(1);
     expect(c.textContent).not.toContain('ANTHROPIC_API_KEY');
-    expect(c.querySelector('label')?.textContent).toStartWith('Paste your MiniMax (Token Plan) key');
+    expect(c.querySelector('label')?.textContent).toStartWith('Paste your MiniMax key');
     await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
     await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
     await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
