@@ -110,13 +110,13 @@ describe('recordWeeks', () => {
     expect(next?.logins.a).toHaveLength(2000);
     expect(next?.logins.a?.at(-1)?.[1]).toBe(100);
   });
-  it('twenty logins at their most, 16 days of a change at every look, stay under a state document’s 4 MB and under the schema', () => {
+  it('twenty logins at their most, 16 days of a change at every 15-minute look (the fastest a reading is kept), stay under a state document’s 4 MB and under the schema', () => {
     let history: QuotaHistoryState = empty;
     const ids = Array.from({ length: 20 }, (_, i) => `login-${String(i)}`);
     const start = NOW - 16 * DAY;
-    for (let at = start; at <= NOW; at += 5 * MINUTE) {
+    for (let at = start; at <= NOW; at += 15 * MINUTE) {
       const rows = ids.map(id =>
-        week(id, Math.round(((at - start) / (5 * MINUTE)) % 90), { at: new Date(at).toISOString() }),
+        week(id, Math.round(((at - start) / (15 * MINUTE)) % 90), { at: new Date(at).toISOString() }),
       );
       history = recordWeeks(history, rows, at) ?? history;
     }
