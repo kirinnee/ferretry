@@ -336,7 +336,7 @@ describe('Express, as the person meets it', () => {
       // The sentence stands once, under the field; the link is still there; the sign-in was not ended and no login was taken away.
       expect(text().split('That is not the address this sign-in ends on.').length - 1).toBe(1);
       expect(find('[data-sign-in-open]')).not.toBeNull();
-      expect(find('[data-sign-in-code] input')).not.toBeNull();
+      expect(find('[data-express-key]')).not.toBeNull();
       expect(world.ended).toEqual([]);
       expect(world.starts).toHaveLength(1);
       await paste('right#x');
