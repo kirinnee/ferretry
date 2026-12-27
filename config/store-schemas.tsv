@@ -59,6 +59,7 @@ codex:fast-catalog.json	json	1	0	78220a49adddf0af04e759bfcde936d44952e3103be37c7
 codex:launch-settings/*.json	json	1	0	f4bb7649d3d05273f635e109dec92fd7effedb65778e7c2e6dc01d777764ee9a	initial
 codex:rollouts/*.json	json	1	0	f3282ac65edd8ba0ed3f9272c82156a76ff49c6008d6bc5ee8de8e49913fbe67	initial
 connections:advertisement.json	uncovered	0	0	-	declared, but no code reads or writes it through the def: no shape to protect
+connections:tunnel-program.json	json	1	0	9e6f01ad9e5ac125e33beb7cdef68c946199adf4738e30aedce7a9c565f5ef81	initial
 connections:tunnel.json	json	1	0	6bc76ea1c764d7b256b5c32648eaaccae2e98bcc5ea789c249c98694a8a47341	initial
 connector:calls.1.jsonl	jsonl	1	0	56903d9897f0783cec7fd33b71ed309501b64cb8ad3aee07079734618b22a20f	initial
 connector:calls.jsonl	jsonl	1	0	56903d9897f0783cec7fd33b71ed309501b64cb8ad3aee07079734618b22a20f	initial

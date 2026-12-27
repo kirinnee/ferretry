@@ -253,6 +253,10 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
     file: 'packages/plugins/connections/daemon/adapters/tunnel/file-tunnel-holding.ts',
     name: 'HoldingSchema',
   },
+  'connections:tunnel-program.json': {
+    file: 'packages/plugins/connections/daemon/adapters/tunnel/ferretry-cloudflared.ts',
+    name: 'InstalledProgramSchema',
+  },
   'ferrets:auto-resume.json': {
     file: 'packages/core/ferrets/daemon/lib/session/auto-resume/types.ts',
     name: 'AutoResumeLedgerSchema',

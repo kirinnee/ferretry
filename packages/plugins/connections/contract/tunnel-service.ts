@@ -229,6 +229,8 @@ export interface TunnelSignInput {
 export const TUNNEL_PATH = '/v1/tunnel';
 /** Why a tunnel cannot run where its program is missing. The daemon says it; the app reads it to say how to get it. */
 export const TUNNEL_PROGRAM_MISSING = 'cloudflared is not on this daemon’s PATH';
+/** Why Ferretry's own copy of the program is not started: it is no longer the file that was put there. The app offers the same install. */
+export const TUNNEL_PROGRAM_CHANGED = 'the cloudflared that Ferretry installed was changed, so it is not started';
 export const TUNNEL_OFF_SENTENCE = 'Tunnel: off (opt-in) — turn on with fy tunnel on or Settings › Connection';
 /** The file a tunnel switch is written to, which is what an owner confirms. */
 export const TUNNEL_CONFIG_FILE = 'connections.yaml';

@@ -13,7 +13,13 @@
  * connector nobody wants.
  */
 
-import { CLOUDFLARED_ARGUMENTS, connectorEnvironment, connectorEvent } from './connector.ts';
+import {
+  CLOUDFLARED_ARGUMENTS,
+  CLOUDFLARED_NOT_ON_PATH,
+  type CloudflaredLocation,
+  connectorEnvironment,
+  connectorEvent,
+} from './connector.ts';
 import {
   type BackoffPolicy,
   backoffDelayMs,
@@ -46,7 +52,13 @@ export interface ConnectorProcessPort {
 export const CONNECTOR_RESTART_BACKOFF: BackoffPolicy = Object.freeze({ baseMs: 1_000, capMs: 60_000 });
 
 export interface ConnectorSupervisorDependencies {
-  readonly executable: string;
+  /**
+   * The program, or how it is found again before EACH start: Ferretry's own copy can be replaced by an update or changed by
+   * somebody, so it is looked at every time and never started from a name remembered from boot.
+   */
+  readonly executable: string | (() => Promise<CloudflaredLocation>);
+  /** Told, once, that a start was refused because the program is not there or is not the one it should be. Nothing is retried. */
+  readonly refused?: (reason: string) => void;
   readonly processes: ConnectorProcessPort;
   readonly scheduler: TunnelScheduler;
   readonly random: () => number;
@@ -112,22 +124,37 @@ export class ConnectorSupervisor {
     const generation = ++this.#generation;
     const dying = this.#dying;
     if (dying === undefined) {
-      this.#spawn(generation);
+      this.#find(generation);
       return;
     }
     void dying.then(() => {
       if (this.#dying === dying) this.#dying = undefined;
-      if (generation === this.#generation && !this.#stopped) this.#spawn(generation);
+      if (generation === this.#generation && !this.#stopped) this.#find(generation);
     });
   }
 
-  #spawn(generation: number): void {
+  #find(generation: number): void {
+    const { executable } = this.deps;
+    if (typeof executable === 'string') {
+      this.#spawn(generation, executable);
+      return;
+    }
+    void executable()
+      .catch((): CloudflaredLocation => CLOUDFLARED_NOT_ON_PATH)
+      .then(found => {
+        if (generation !== this.#generation || this.#stopped) return;
+        if (found.kind === 'found') this.#spawn(generation, found.path);
+        else this.deps.refused?.(found.reason);
+      });
+  }
+
+  #spawn(generation: number, executable: string): void {
     // `run` set it before any spawn could be asked for, and nothing clears it.
     const token = this.#token as string;
     let child: ConnectorProcess;
     try {
       child = this.deps.processes.spawn(
-        { executable: this.deps.executable, args: CLOUDFLARED_ARGUMENTS, environment: connectorEnvironment(token) },
+        { executable, args: CLOUDFLARED_ARGUMENTS, environment: connectorEnvironment(token) },
         line => this.#line(generation, line),
       );
     } catch (error) {

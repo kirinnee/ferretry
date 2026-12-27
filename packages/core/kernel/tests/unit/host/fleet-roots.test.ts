@@ -146,7 +146,7 @@ describe('the harness-home root', () => {
     expect(harnessFileGrant('runtimes', held('runtimes'), '/home/owner')).toEqual({ mayHold: true });
     expect(harnessFileGrant('logins', held('logins'), '/home/owner')).toEqual({
       mayHold: true,
-      pins: ['/home/owner/.claude/.credentials.json', '/home/owner/.codex/auth.json'],
+      pins: ['/home/owner/.claude/.credentials.json', '/home/owner/.codex/auth.json', '/home/owner/.claude.json'],
     });
     expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pins: [] });
     expect(harnessFileGrant('claude-code', held('claude-code'), '/home/owner')).toEqual({ mayHold: false });
@@ -183,6 +183,17 @@ describe('the harness-home root', () => {
     // Runtimes (which holds the root) keeps its own rule: any declared name beside a harness home.
     const runtimes = f.port('runtimes', ['harness-home'], options);
     expect(() => runtimes.harnessFile('/home/other/.claude/.credentials.json')).not.toThrow();
+  });
+
+  test('Logins opens the account file beside ~/.claude in the owner’s home, and no other file of that name', async () => {
+    const f = await fresh();
+    const owner = `${f.parent}/owner`;
+    await mkdir(`${owner}/.claude`, { recursive: true });
+    await writeFile(`${owner}/.claude.json`, '{"oauthAccount":{}}');
+    const port = f.port('logins', ['credentials'], { harnessFiles: ['.claude.json'], ownerHome: () => owner });
+    expect(await port.harnessFile(`${owner}/.claude.json`).readText()).toBe('{"oauthAccount":{}}');
+    for (const path of [`${owner}/.claude/.claude.json`, '/home/other/.claude.json', '/etc/.claude.json'])
+      expect(() => port.harnessFile(path)).toThrow(new RootError('outside'));
   });
 
   test('Logins’ file is judged on the REAL folder: a linked .claude or a linked leaf is refused, a linked home holds', async () => {

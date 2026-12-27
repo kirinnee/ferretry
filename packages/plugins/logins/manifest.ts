@@ -94,13 +94,14 @@ export default definePlugin({
   permissions: {
     // Logins' own sign-in stores (§7.7): the kernel gives this internal root to Logins alone.
     roots: ['credentials'],
-    // The TWO host files Logins may open (`RootsPort.harnessFile`, read-only, no folder, no listing): the person's own Claude
-    // and Codex sign-in files. Claude's is read for its expiry and ended shape, so a `store: host` login that is dead is not
+    // The THREE host files Logins may open (`RootsPort.harnessFile`, read-only, no folder, no listing): the person's own Claude
+    // and Codex sign-in files, and the account file Claude Code keeps beside its home (`~/.claude.json`: only the two ids of the
+    // account a `store: host` login is are taken from it, so a conversation of another account can be continued on it). Claude's is read for its expiry and ended shape, so a `store: host` login that is dead is not
     // shown as Ready; and either is read for the ONE free usage read the owner allowed (when the login is added or signed in,
     // and on Check now), whose token is used inside that read and kept nowhere (`host-sign-in-usage.ts`). The kernel pins the
-    // grant to `<owner home>/.claude/.credentials.json` and `<owner home>/.codex/auth.json` itself; Logins declares NO
+    // grant to `<owner home>/.claude/.credentials.json`, `<owner home>/.codex/auth.json` and `<owner home>/.claude.json` itself; Logins declares NO
     // `harness-home` root (Runtimes alone may), so these names open nothing beside any other harness home.
-    harnessFiles: ['.credentials.json', 'auth.json'],
+    harnessFiles: ['.credentials.json', 'auth.json', '.claude.json'],
     // The sign-in files Logins hands their harnesses, linked into a ferret's home by the kernel
     // (`RootsPort.shareCredential`). Only the `credentials` root's owner can mint, and only to a receiver it names.
     shareCredentials: ['auth.json', 'antigravity-oauth-token-unified', 'onboarding.json'],

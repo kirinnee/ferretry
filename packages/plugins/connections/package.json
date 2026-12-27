@@ -18,6 +18,7 @@
     "./discovery": "./app/discovery/hosted-relay.ts"
   },
   "dependencies": {
+    "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/std": "workspace:*",

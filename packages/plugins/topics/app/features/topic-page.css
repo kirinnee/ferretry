@@ -209,6 +209,8 @@
   max-width: calc(100vw - 1rem);
   max-height: min(60vh, 22rem);
   overflow-y: auto;
+  /* A slide that reaches the end of the list stays in it: it does not go on into the page behind and close the list. */
+  overscroll-behavior: contain;
   padding: var(--gap-xs);
   background: var(--surface-2);
   border: var(--stroke) solid var(--border);

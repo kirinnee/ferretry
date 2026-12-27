@@ -85,7 +85,7 @@ export type HarnessFileRefusal = 'not_declared' | 'outside' | 'fenced';
 
 export interface HarnessFileAsk {
   readonly plugin: string;
-  /** Whether this plugin may open a harness file at all (`harnessFileGrant`: Runtimes, which holds `harness-home`, and Logins for its two pinned sign-in files). */
+  /** Whether this plugin may open a harness file at all (`harnessFileGrant`: Runtimes, which holds `harness-home`, and Logins for its three pinned files). */
   readonly mayHold: boolean;
   /** The manifest's `permissions.roots`. */
   readonly roots: readonly RootName[];
@@ -124,18 +124,19 @@ export function harnessFileRefusal(ask: HarnessFileAsk): HarnessFileRefusal | un
   return undefined;
 }
 
-/** The owner's own two sign-in files, in the harnesses' default folders, that Logins reads for its `store: host` logins. */
-const OWNER_SIGN_INS = [
-  ['.claude', '.credentials.json'],
-  ['.codex', 'auth.json'],
-] as const;
+/**
+ * The owner's own files Logins reads for its `store: host` logins: the two sign-in files in the harnesses' default folders, and
+ * Claude Code's account file BESIDE `~/.claude`, which names the account that sign-in belongs to.
+ */
+const OWNER_SIGN_INS = [['.claude', '.credentials.json'], ['.codex', 'auth.json'], ['.claude.json']] as const;
 
 /**
  * What a plugin may do with `RootsPort.harnessFile`, from whether it HOLDS the `harness-home` root (`holdsRoot`, the
  * roots port's own ownership fact) and the owner's home. The holder (Runtimes) may open any declared name beside a
- * harness home. Logins holds no root and may open exactly TWO files, the owner's default sign-ins
+ * harness home. Logins holds no root and may open exactly THREE files: the owner's default sign-ins
  * (`<owner home>/.claude/.credentials.json` and `<owner home>/.codex/auth.json`: the first is read for its expiry and
- * shape to say whether a `store: host` login is dead, both for the one free usage read the owner allowed), never another
+ * shape to say whether a `store: host` login is dead, both for the one free usage read the owner allowed) and
+ * `<owner home>/.claude.json` (read for the two ids of the account a `store: host` Claude login is), never another
  * file of the same name, and needs no `harness-home` declaration for them; with no owner home known
  * (none, relative, not normalized, or the filesystem root the kernel substitutes for an unset `HOME`) it opens nothing
  * (`pins: []`). Any other plugin may open nothing. One fact, read by the real roots port and the testing host.

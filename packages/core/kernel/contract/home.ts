@@ -206,11 +206,11 @@ export const BEFORE_SUFFIX = /-before-\d{4}-\d{2}-\d{2}-\d{4}$/;
 /**
  * What stands behind the home's name in the name of ANOTHER whole home beside it, each with the vault, its key and the logins:
  * the one moved aside by hand ({@link BEFORE_SUFFIX}), and what `scripts/release/update.sh` and `nix-update.sh` make: the copy an
- * update takes (`-before-<YYYYMMDD-HHMMSS>`, `.part` while it is written), and on the way back the newer data
+ * update takes (`-before-<YYYYMMDD-HHMMSS>`, `.part` while it is written, `.deleting` while the press in Settings deletes it), and on the way back the newer data
  * (`-newer-`) and the copy that is put in its place (`-back-`). A script cannot import this:
  * `scripts/release/tests/home-names.test.ts` turns red when one makes a name that is not fenced.
  */
-const OTHER_HOME = /^-(?:before-\d{4}-\d{2}-\d{2}-\d{4}|(?:before|newer|back)-\d{8}-\d{6}(?:\.part)?)$/;
+const OTHER_HOME = /^-(?:before-\d{4}-\d{2}-\d{2}-\d{4}|(?:before|newer|back)-\d{8}-\d{6}(?:\.part|\.deleting)?)$/;
 /** The same by the start of the name, for the fence: a name that is only half there, or has more behind it, is refused too. */
 const OTHER_HOME_START = /^-(?:before-|(?:newer|back)-\d)/;
 

@@ -17,7 +17,7 @@ interface HeardPiece {
   readonly read: readonly string[];
   /** Which reply: every hush starts a new one (`ReplyOut`'s hush count), so a replacement never inherits the old words. */
   readonly reply: number;
-  /** When its first sound went down (stream clock, ms). */
+  /** When its first sound plays (stream clock, ms): sound goes down up to two seconds before that. */
   readonly startMs: number;
   /** When its sound is projected to end (stream clock, ms). */
   endMs: number;
@@ -35,10 +35,12 @@ interface HeardPiece {
  * Words stay in memory only, like `Said`: never logged, never written.
  */
 export class EchoMemory {
-  private readonly pieces: HeardPiece[] = [];
+  private pieces: HeardPiece[] = [];
   private kept = 0;
 
-  /** A piece of reply `reply` went down as sound at `startMs`, projected to finish at `endMs`. */
+  constructor(private readonly nowMs: () => number) {}
+
+  /** A piece of reply `reply` went down as sound that plays from `startMs` to `endMs`. */
   line(text: string, reply: number, startMs: number, endMs: number): void {
     const words = wordsOf(text).slice(-ECHO_WORDS_KEPT);
     if (words.length === 0) return;
@@ -53,9 +55,16 @@ export class EchoMemory {
     if (newest !== undefined) newest.endMs = Math.max(newest.endMs, endMs);
   }
 
+  /** The person stopped the reply at `atMs`: what would have played after it was never heard. */
+  cut(atMs: number): void {
+    this.pieces = this.pieces.filter(piece => piece.startMs < atMs);
+    for (const piece of this.pieces) piece.endMs = Math.min(piece.endMs, atMs);
+    this.kept = this.pieces.reduce((sum, piece) => sum + piece.words.length, 0);
+  }
+
   /**
    * The words of the reply that was playing at `atMs` (the newest whose sound had begun by then) whose sound ended no earlier
-   * than {@link ECHO_TAIL_MS} before it, oldest first, at most {@link ECHO_WORDS_KEPT}.
+   * than {@link ECHO_TAIL_MS} before it, oldest first, at most {@link ECHO_WORDS_KEPT}. Never one that has not played yet.
    */
   recent(atMs: number | undefined): readonly string[] {
     return this.window(atMs, piece => piece.words);
@@ -70,8 +79,9 @@ export class EchoMemory {
     if (atMs === undefined) return [];
     const reply = this.pieces.findLast(piece => piece.startMs <= atMs)?.reply;
     if (reply === undefined) return [];
+    const now = this.nowMs();
     const words = this.pieces
-      .filter(piece => piece.reply === reply && piece.endMs >= atMs - ECHO_TAIL_MS)
+      .filter(piece => piece.reply === reply && piece.startMs <= now && piece.endMs >= atMs - ECHO_TAIL_MS)
       .flatMap(pick);
     return words.length > ECHO_WORDS_KEPT ? words.slice(words.length - ECHO_WORDS_KEPT) : words;
   }

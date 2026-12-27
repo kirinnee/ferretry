@@ -1,5 +1,5 @@
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { apiCall, closedRow, ghRows, type GitAccount, onlyLooks, type RowSettings } from '../../../contract/index.ts';
+import { apiCall, closedRow, type GhRules, ghRows, type GitAccount, onlyLooks } from '../../../contract/index.ts';
 import { repositoryPath } from '../../../contract/repository.ts';
 import { projectWriteRefusal } from './policy.ts';
 import { commandFlags } from '../../lib/gh-flags.ts';
@@ -62,12 +62,12 @@ export function ghWriteRefusal(
   project: ProjectInfo | undefined,
   account: GitAccount,
   accounts: readonly GitAccount[],
-  settings: RowSettings = {},
+  rules: GhRules,
 ): string | undefined {
   if (argv[0] === 'api' && apiHeaders(argv).some(header => !PLAIN_HEADER.test(header))) return ODD_HEADER;
   const rows = ghRows(argv);
-  const closed = rows === undefined ? undefined : closedRow(rows, settings);
-  if (closed !== undefined) return closedSentence(closed);
+  const closed = rows === undefined ? undefined : closedRow(rows, rules);
+  if (closed !== undefined) return closedSentence(closed, rules);
   if (rows !== undefined && onlyLooks(rows)) return undefined;
   const api = argv[0] === 'api';
   const path = api ? /^repos\/([^/]+\/[^/]+)\/./iu.exec(apiCall(argv)?.resource ?? '')?.[1] : undefined;

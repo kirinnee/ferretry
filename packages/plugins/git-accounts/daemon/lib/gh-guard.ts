@@ -21,7 +21,16 @@
  * (`pr merge --delete-branch` may run `git` in an empty scratch folder with an empty HOME).
  */
 import { ApiError } from '@ferretry/kernel/contract';
-import { closedRow, GH_ROWS, ghRows, GIT_ACCOUNT_CODES, MAX_GH_ARG_LENGTH, MAX_GH_ARGS } from '../../contract/index.ts';
+import {
+  closedRow,
+  damagedWords,
+  GH_ROWS,
+  type GhRules,
+  ghRows,
+  GIT_ACCOUNT_CODES,
+  MAX_GH_ARG_LENGTH,
+  MAX_GH_ARGS,
+} from '../../contract/index.ts';
 import { textsIn } from './gh-flags.ts';
 import { mergeMutation, mergeShaped, SYNC_MERGE } from './merge-shape.ts';
 
@@ -177,11 +186,11 @@ function checkApi(args: readonly string[]): void {
     refuse('raw GraphQL mutations are not run as an account; use a repository command');
 }
 
-function checkCommand(command: string, args: readonly string[]): void {
+function checkCommand(command: string, args: readonly string[], rules: GhRules): void {
   const rows =
     ghRows(args) ?? refuse(`"${command.slice(0, 40)} ${(args[1] ?? '').slice(0, 40)}" is not run as an account`);
-  const closed = closedRow(rows);
-  if (closed !== undefined) refuse(`"${GH_ROWS[closed].name}" is not open`);
+  const closed = closedRow(rows, rules);
+  if (closed !== undefined) refuse(rules.damaged ? damagedWords(closed) : `"${GH_ROWS[closed].name}" is not open`);
   let repoNext = false;
   const texts = textsIn(args);
   for (let at = 2; at < args.length; at += 1) {
@@ -202,8 +211,11 @@ function checkCommand(command: string, args: readonly string[]): void {
   if (repoNext) refuse('a repository flag needs a value');
 }
 
-/** Throws a 403 unless every part of `args` is something a run as an account may do. */
-export function checkGhArgs(args: readonly string[]): void {
+/**
+ * Throws a 403 unless every part of `args` is something a run as an account may do. `rules` are the person's choices for ferrets; they bind
+ * a ferret (`ferret`) and, for every other caller, only the start values apply to a command and none to `gh api` (as before).
+ */
+export function checkGhArgs(args: readonly string[], rules: GhRules, ferret: boolean): void {
   if (args.length === 0 || args.length > MAX_GH_ARGS) refuse('wrong number of arguments');
   for (const arg of args)
     if (arg.length > MAX_GH_ARG_LENGTH || new TextEncoder().encode(arg).length > MAX_ARG_BYTES || arg.includes('\0'))
@@ -212,9 +224,14 @@ export function checkGhArgs(args: readonly string[]): void {
   const command = args[0] as string;
   if (command === 'api') {
     checkApi(args);
+    // The seam is the authority, so it asks the rows for `gh api` too (a ferret's; the person's own `fy gh api` is as it was). A GraphQL
+    // text needs every row that looks, so one closed looking row closes it.
+    const rows = ferret ? ghRows(args) : undefined;
+    const closed = rows === undefined ? undefined : closedRow(rows, rules);
+    if (closed !== undefined) refuse(rules.damaged ? damagedWords(closed) : `"${GH_ROWS[closed].name}" is not open`);
     return;
   }
-  checkCommand(command, args);
+  checkCommand(command, args, rules);
 }
 
 /** Every shape a GitHub token has, wherever it is printed: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` and `github_pat_`. */

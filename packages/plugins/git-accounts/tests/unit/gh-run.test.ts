@@ -22,7 +22,7 @@ import type { CallStanding, PathsPort, SpawnOptions, SpawnResult } from '@ferret
 import { milliseconds } from '@ferretry/std';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
-import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS } from '../../contract/index.ts';
+import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS, START_RULES } from '../../contract/index.ts';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import { GhRunner } from '../../daemon/features/gh-run/gh-runner.ts';
@@ -840,7 +840,17 @@ describe('G21b tokenless formatting and help', () => {
       throw new Error('tokenless help consulted an account dependency');
     };
     const unused = new Proxy(unexpected, { get: unexpected }) as never;
-    const service = new GitAccountsService(unused, unused, unused, unused, unused, unused, unused, unused);
+    const service = new GitAccountsService(
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      () => START_RULES,
+    );
     await expect(service.help(['api', 'user'])).rejects.toThrow('Only gh help or --version');
   });
 
@@ -1012,6 +1022,7 @@ describe('bounds', () => {
   test('at most 4 runs at once for one caller; the 5th is refused until one finishes', async () => {
     const release: (() => void)[] = [];
     const runner = new GhRunner({
+      rules: () => START_RULES,
       commonDirectory: fakeCheckouts([{ path: '/w' }]),
       help: async () => OK,
       accounts: {

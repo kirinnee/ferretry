@@ -2039,6 +2039,8 @@ interface HarnessFileSetup {
   readonly privateFiles: PrivatePlaces;
   /** The one path a PINNED plugin (Logins) may open: its folder must really BE the pin's folder and the read walks down from the owner home (`pinnedHome`). */
   readonly pin?: string;
+  /** The owner's home the pin was made from: a pinned file may sit in it directly (`~/.claude.json`). */
+  readonly ownerHome?: string;
 }
 
 /**
@@ -2049,7 +2051,7 @@ interface HarnessFileSetup {
  * descriptor holds. Nothing lists the folder, writes, or reaches another name.
  */
 function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
-  const { fs, home, absolutePath, privateFiles, pin } = setup;
+  const { fs, home, absolutePath, privateFiles, pin, ownerHome } = setup;
   const folder = dirname(absolutePath);
   const leaf = basename(absolutePath);
   const noImmutable = async (): Promise<readonly string[]> => [];
@@ -2059,7 +2061,8 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
     if (!resolved.ok) return refuse(resolved.error);
     const base = resolved.value.base;
     // A pinned file is read down ONE descriptor chain from its owner home (`heldFrom`), never by a path a link could redirect.
-    const heldFrom = pin === undefined ? undefined : ((await pinnedHome(fs, pin, base.real)) ?? refuse('link_escape'));
+    const heldFrom =
+      pin === undefined ? undefined : ((await pinnedHome(fs, pin, base.real, ownerHome)) ?? refuse('link_escape'));
     const full = join(base.real, leaf);
     if (base.fence !== undefined && fencedByName(base.fence, full)) refuse('fenced');
     return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable, ...(heldFrom ? { heldFrom } : {}) } };
@@ -3702,7 +3705,8 @@ export function rootsPortFor(
       return handle;
     },
     harnessFile: absolutePath => {
-      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.());
+      const ownerHome = options.ownerHome?.();
+      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), ownerHome);
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
         ...grant,
@@ -3713,7 +3717,8 @@ export function rootsPortFor(
       });
       if (refusal !== undefined) throw new RootError(refusal);
       // A pinned plugin got past the rule, so the path asked for IS one of its pins: the handle is judged against that one.
-      const pinned = grant.pins === undefined ? {} : { pin: absolutePath };
+      const pinned =
+        grant.pins === undefined ? {} : { pin: absolutePath, ...(ownerHome === undefined ? {} : { ownerHome }) };
       return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...pinned });
     },
     share: async (source: SharedTreeSource) => {
