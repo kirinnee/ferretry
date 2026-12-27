@@ -44,8 +44,23 @@ const ferret = (id: string, title: string, state: string, minutes: number, folde
 });
 /** `?crowd=<n>`: that many more fake ferrets, so the list is longer than a phone's screen. */
 const CROWD = Number(new URLSearchParams(globalThis.location?.search ?? '').get('crowd') ?? 0);
+/** `?zoe=pinned`: zoe is pinned. `?zoe=helpers`: two helpers started by zoe (her row draws the sub-ferrets' chevron). */
+const ZOE = new URLSearchParams(globalThis.location?.search ?? '').get('zoe');
 const FERRETS = [
-  ferret('zoe', 'Fix the login redirect loop on the settings page', 'working', 2, '/work/fixture'),
+  ferret(
+    'zoe',
+    'Fix the login redirect loop on the settings page',
+    'working',
+    2,
+    '/work/fixture',
+    ZOE === 'pinned' ? { pinnedAt: ago(1) } : {},
+  ),
+  ...(ZOE === 'helpers'
+    ? [
+        ferret('zoe-h1', 'Check the redirect rules', 'idle', 9, '/work/fixture', { parent: 'zoe', role: 'helper' }),
+        ferret('zoe-h2', 'Write the redirect test', 'idle', 12, '/work/fixture', { parent: 'zoe', role: 'helper' }),
+      ]
+    : []),
   ferret('kai', 'Release train for the 5.0 preview', 'idle', 25, '/work/release'),
   ferret('hadi', 'Docs sweep: rewrite the pairing guide', 'idle', 190, '/work/docs'),
   ferret('piper', 'Ledger rewrite', 'stopped', 1_900, '/work/ledger', { mode: 'auto' }),
