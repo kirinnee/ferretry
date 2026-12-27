@@ -183,6 +183,48 @@ const item = (
   return { asked, presses: async () => await new OwnerAnswers(port as never).presses('f1', task) };
 };
 
+describe('a ferret with many answered items', () => {
+  test('they are read one after another: Asks says "busy" to two hundred reads at once, and a tiny task could then never start', async () => {
+    let now = 0;
+    let most = 0;
+    const port = {
+      find: async () => ({
+        rows: Array.from({ length: 200 }, (_, n) => ({ id: `A${String(n + 2)}`, raiser: 'f1', at: LATER })),
+        next: null,
+      }),
+      child: async () => ({ rows: [], next: null }),
+      readAgenda: async () => {
+        now += 1;
+        most = Math.max(most, now);
+        await Promise.resolve();
+        now -= 1;
+        return {
+          etag: 'A2.v2',
+          topic: 'A1',
+          agenda: {
+            context: '',
+            links: { tasks: [] },
+            rounds: [
+              {
+                action: { type: 'choice', options: [{ id: 'b', label: 'Build it' }] },
+                reply: {
+                  at: LATER,
+                  by: 'host',
+                  answer: { effect: 'choose', choice: 'b', version: 1, text: 'in blue' },
+                },
+              },
+            ],
+          },
+        };
+      },
+    };
+    const reader = new OwnerAnswers(port as never);
+    expect(await reader.besides('f1')).toHaveLength(200);
+    expect(await reader.presses('f1', task)).toHaveLength(200);
+    expect(most).toBe(1);
+  });
+});
+
 describe('his "Build it" on an item of the ferret', () => {
   test('the press, and only the text of that option once the ferret has rewritten the item', async () => {
     const one = item();

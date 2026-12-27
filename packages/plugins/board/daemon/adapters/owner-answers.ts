@@ -72,8 +72,11 @@ export class OwnerAnswers {
       limit: MAX_ITEMS,
     });
     const since = Date.parse(task.createdAt);
-    const own = page.rows.filter(row => row.raiser === ferret && Date.parse(row.at) >= since);
-    return (await Promise.all(own.map(async row => await this.pressOn(row.id, row.at)))).flat();
+    const found: HisPress[] = [];
+    // One after another: Asks answers "busy" to a ferret's hundred items asked for at once.
+    for (const row of page.rows)
+      if (row.raiser === ferret && Date.parse(row.at) >= since) found.push(...(await this.pressOn(row.id, row.at)));
+    return found;
   }
 
   /**
@@ -87,8 +90,9 @@ export class OwnerAnswers {
       sort: '-at',
       limit: MAX_ITEMS,
     });
-    const own = page.rows.filter(row => row.raiser === ferret);
-    return (await Promise.all(own.map(async row => await this.besidesOn(row.id, ferret)))).flat();
+    const found: SaidBeside[] = [];
+    for (const row of page.rows) if (row.raiser === ferret) found.push(...(await this.besidesOn(row.id, ferret)));
+    return found;
   }
 
   private async besidesOn(id: Item, ferret: string): Promise<readonly SaidBeside[]> {
