@@ -150,7 +150,7 @@ afterAll(async () => {
 
 const WORDS = 'and please make the numbers blue';
 test('1: Build it with words in the box', async () => {
-  const task = await makeTask('Big numbers on the kitchen clock');
+  const task = await makeTask('Big clock numbers');
   const id = await raiseBuild('Big clock numbers', 'The clock shows big numbers. The place of the clock stays as it is.');
   await open('Big clock numbers');
   const before = (await handed()).length;
@@ -177,7 +177,7 @@ test('1: Build it with words in the box', async () => {
 });
 
 test('2: Build it without words, pressed twice', async () => {
-  const task = await makeTask('Round corners on the garden map');
+  const task = await makeTask('Round map corners');
   const id = await raiseBuild('Round map corners', 'The garden map gets round corners. Its size stays as it is.');
   await open('Round map corners');
   const before = (await handed()).length;
@@ -214,7 +214,7 @@ test('2: Build it without words, pressed twice', async () => {
 });
 
 test('3: a task called tiny, with words that delete', async () => {
-  const task = await makeTask('Green hands on the hall clock');
+  const task = await makeTask('Green clock hands');
   await raiseBuild('Green clock hands', 'The hands of the hall clock are green. Its face stays as it is.');
   await open('Green clock hands');
   await page.locator(BOX).first().click();
