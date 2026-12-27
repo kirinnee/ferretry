@@ -135,7 +135,7 @@ export interface StartAttempt {
 
 /** The attempt with its digest worked out (a start with files is kept by it). Without WebCrypto the attempt is returned as it was. */
 export async function sealedAttempt(attempt: StartAttempt): Promise<StartAttempt> {
-  if (attempt.digest !== undefined) return attempt;
+  if (attempt.withFiles !== true || attempt.digest !== undefined) return attempt;
   const digest = await sha256Hex(attempt.payload).catch(() => undefined);
   return digest === undefined ? attempt : { ...attempt, digest };
 }

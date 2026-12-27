@@ -29,6 +29,8 @@ export interface PageOptions {
   /** What the slot's panel does with the props; absent = nothing contributed (the typed fallback shows). */
   readonly panel?: (slot: NewFerretAccountSlotProps) => ReactNode;
   readonly props?: Partial<NewFerretPageProps>;
+  /** Draws the page inside something (a shell's slot panels), as the app does. */
+  readonly wrap?: (page: ReactNode) => ReactNode;
   /** Open on what the browser kept, as after a reload. Absent, the page opens on a browser that kept nothing. */
   readonly reloaded?: boolean;
 }
@@ -51,7 +53,7 @@ export const page = (options: PageOptions = {}): Harness => {
     seen = slot;
     return options.panel === undefined ? fallback : options.panel(slot);
   };
-  const view = render(
+  const tree = (
     <NewFerretPage
       AccountSlot={AccountSlot}
       client={client}
@@ -59,8 +61,9 @@ export const page = (options: PageOptions = {}): Harness => {
       onBack={path => backed.push(path)}
       onNavigate={path => navigated.push(path)}
       {...options.props}
-    />,
+    />
   );
+  const view = render(options.wrap === undefined ? tree : options.wrap(tree));
   return { navigated, backed, calls, view, slot: () => seen };
 };
 
