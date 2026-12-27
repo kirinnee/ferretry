@@ -25,6 +25,7 @@ const ABOVE = 'z-[70]';
 
 export function NewFolderDialog({ open, parent, onMake, onClose }: NewFolderDialogProps) {
   const phone = useLayoutMode() === 'drawer';
+  const titleId = useId();
   const form = (
     <NewFolderForm
       // A reopened window starts empty.
@@ -40,11 +41,16 @@ export function NewFolderDialog({ open, parent, onMake, onClose }: NewFolderDial
         id="explorer-new-folder"
         open={open}
         onClose={onClose}
-        ariaLabel="New folder"
+        labelledBy={titleId}
         closeLabel="Close New folder"
         zIndexClass={ABOVE}
       >
-        <div className="p-panel">{open && form}</div>
+        <div className="grid gap-sm p-panel">
+          <h2 id={titleId} className="m-0 text-title font-semibold text-fg">
+            New folder
+          </h2>
+          {open && form}
+        </div>
       </BottomSheet>
     );
   }
