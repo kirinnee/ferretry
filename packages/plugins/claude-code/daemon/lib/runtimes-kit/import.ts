@@ -120,7 +120,8 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
 function loginNote(login: KitHostLogin): string {
   const label = 'Claude Code';
   const own = 'claude';
-  const who = login.email === undefined ? 'your login' : login.email;
+  // Never the address: this note is stored in a proposal that a ferret may read. The screen has the email from the scan.
+  const who = 'your login';
   switch (login.state) {
     case 'signed-in':
       return `Login · ${who}. Ferretry and your own \`${own}\` share this login: signing out in one signs out both.`;

@@ -1,7 +1,5 @@
 import { chooseStarting, closeBox, labelOf, openBox, optionsOpen, shownBy } from '../../../../support/select-box.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { InstantSchema } from '@ferretry/std';
@@ -24,7 +22,7 @@ import {
   stagedFrom,
   UNRESTORED_PATH,
 } from '../account-support.ts';
-import { chooseRuntimeAction, menuButton, openRuntimeMenu } from './runtime-menu-support.tsx';
+import { chooseRuntimeAction, openRuntimePage, pageButton } from './runtime-menu-support.tsx';
 
 const PROPOSE = 'POST /v1/runtimes/proposals';
 const APPLY = `POST /v1/runtimes/proposals/${CHANGE_ID}/apply`;
@@ -292,7 +290,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const view = await open({ machine: null });
 
     expect(view.container.querySelector('[data-default-runtime]')).toBeNull();
-    expect(view.container.querySelector('[data-runtime-default-badge]')).toBeNull();
+    expect(view.container.querySelector('.fy-agent-row__quiet')).toBeNull();
   });
 
   it('changing the select shows the apply panel, and saving writes only the default runtime', async () => {
@@ -358,9 +356,7 @@ describe('Default for new agents on the Runtimes tab', () => {
 
     expect(view.container.querySelector('[data-default-runtime]'), 'the box goes, the saved default stays').toBeNull();
     expect(view.container.querySelector('[data-change-apply]')).toBeNull();
-    expect(
-      view.container.querySelector('[data-runtime-card="claude-default"] [data-runtime-default-badge]'),
-    ).not.toBeNull();
+    expect(view.container.querySelector('[data-agent-row="claude-default"] .fy-agent-row__quiet')).not.toBeNull();
     expect(machineChanges(calls)).toEqual([]);
   });
 
@@ -368,7 +364,7 @@ describe('Default for new agents on the Runtimes tab', () => {
     const view = await open({ machine: machine({ defaultRuntime: null }) });
 
     expect((await optionTexts(view.container))[0]).toBe('automatic');
-    expect(view.container.querySelector('[data-runtime-default-badge]')).toBeNull();
+    expect(view.container.querySelector('.fy-agent-row__quiet')).toBeNull();
     await choose(select(view.container), SHOWN.default);
     expect(must(view.container.querySelector('[data-default-runtime-undo]'), 'keep').textContent).toBe(
       'Keep automatic',
@@ -423,63 +419,76 @@ describe('Default for new agents on the Runtimes tab', () => {
   });
 });
 
-describe('The Default badge and Make default on the runtimes list', () => {
-  it('badges only the default runtime’s row', async () => {
+describe('The Default word and Make default on the Runtimes page', () => {
+  const quiet = (container: ParentNode): Element[] => [...container.querySelectorAll('.fy-agent-row__quiet')];
+
+  it('says Default quietly on only the default runtime’s row', async () => {
     const view = await open();
 
-    const badges = [...view.container.querySelectorAll('[data-runtime-default-badge]')];
-    expect(badges).toHaveLength(1);
-    expect(badges[0]?.textContent).toBe('Default');
-    expect(
-      view.container.querySelector('[data-runtime-card="claude-default"] [data-runtime-default-badge]'),
-    ).not.toBeNull();
-  });
-
-  it('puts the Default badge after the harness badge on the name’s line, and badges no switched-off runtime', async () => {
-    const view = await open();
-    const card = (name: string) =>
-      must(view.container.querySelector<HTMLElement>(`[data-runtime-card="${name}"]`), name);
-    const badge = must(card('claude-default').querySelector<HTMLElement>('[data-runtime-default-badge]'), 'badge');
-    expect(badge.textContent).toBe('Default');
-    expect(badge.previousElementSibling?.getAttribute('data-runtime-harness')).toBe('');
-    expect(badge.previousElementSibling?.textContent).toBe('Claude Code');
-    // A runtime has no autonomous/interactive property, so nothing is badged for it.
-    expect(view.container.querySelector('[data-runtime-kind-badge]')).toBeNull();
-    // A switched-off runtime carries no Default badge: its switch and its note already say it.
-    expect(card('claude-acorn').querySelector('[data-runtime-default-badge]')).toBeNull();
-    expect(card('claude-acorn').querySelector('[data-runtime-disabled-badge]')).toBeNull();
-    expect(card('claude-acorn').textContent).not.toMatch(/disabled/i);
-    // The wrapping is the stylesheet's (the unit tier lays nothing out): the badges wrap under the name and the name is never cut.
-    const css = readFileSync(
-      join(import.meta.dir, '../../../../../../app/features/fleet/runtimes/runtime-list.css'),
-      'utf8',
+    const words = quiet(view.container);
+    expect(words).toHaveLength(1);
+    expect(words[0]?.textContent).toBe('Default');
+    expect(view.container.querySelector('[data-agent-row="claude-default"] .fy-agent-row__quiet')?.textContent).toBe(
+      'Default',
     );
-    expect(css).toMatch(/\.fy-runtime-row__badges \{[^}]*flex-wrap: wrap/u);
-    expect(css).not.toContain('text-overflow: ellipsis');
-    // The off note appears only for a switched-off runtime.
-    expect(card('claude-work').querySelector('[data-disable-note]')).toBeNull();
-    expect(card('claude-acorn').querySelector('[data-disable-note]')).not.toBeNull();
   });
 
-  it('offers Make default in the ⋯ menu of each non-default runtime, not on the default or a switched-off one', async () => {
+  it('puts Default after the agent and account on the second line, and says it on no switched-off runtime', async () => {
     const view = await open();
-
-    for (const name of ['claude-default', 'claude-acorn'])
-      expect((await openRuntimeMenu(view.container, name)).has('make-default')).toBe(false);
-    for (const name of ['claude-work', 'codex-sam', 'claude-plain'])
-      expect((await openRuntimeMenu(view.container, name)).get('make-default')?.textContent).toContain('Make default');
+    const row = (name: string) => must(view.container.querySelector<HTMLElement>(`[data-agent-row="${name}"]`), name);
+    const word = must(row('claude-default').querySelector<HTMLElement>('.fy-agent-row__quiet'), 'Default');
+    expect(word.textContent).toBe('Default');
+    expect(word.parentElement?.className).toBe('fy-agent-row__second');
+    expect(word.previousElementSibling?.textContent).toStartWith('Claude Code');
+    // A switched-off runtime says Default nowhere: "Switched off" is all its row says, and its page says why.
+    expect(row('claude-acorn').querySelector('.fy-agent-row__quiet')).toBeNull();
+    expect(row('claude-acorn').querySelector('.fy-agent-row__problem')?.textContent).toBe('Switched off');
+    expect(row('claude-acorn').textContent).not.toMatch(/disabled/i);
+    // The off note is on the page of a switched-off runtime only.
+    await openRuntimePage(view.container, 'claude-acorn');
+    expect(view.container.querySelector('[data-disable-note]')).not.toBeNull();
   });
 
-  it('keeps every action behind one ⋯ button named by aria-label, so a row stays two lines', async () => {
+  it('puts the off note on the page of a switched-off runtime only', async () => {
+    const view = await open();
+    await openRuntimePage(view.container, 'claude-work');
+    expect(view.container.querySelector('[data-disable-note]')).toBeNull();
+  });
+
+  it('offers Make default on the page of each non-default runtime, not on the default’s (it says so) or a switched-off one', async () => {
     const view = await open();
 
-    const card = must(view.container.querySelector('[data-runtime-card="claude-work"]'), 'card');
-    const buttons = card.querySelectorAll('[data-runtime-actions]');
+    for (const name of ['claude-default', 'claude-acorn']) {
+      expect(await pageButton(view.container, name, 'make-default'), name).toBeNull();
+      expect(view.container.querySelector('[data-runtime-default-badge]') !== null).toBe(name === 'claude-default');
+      window.location.hash = '#machines/studio-mac/runtimes';
+      await interact(() => window.dispatchEvent(new window.Event('hashchange')));
+      await settle();
+    }
+    for (const name of ['claude-work', 'codex-sam', 'claude-plain']) {
+      expect((await pageButton(view.container, name, 'make-default'))?.textContent, name).toContain('Make default');
+      window.location.hash = '#machines/studio-mac/runtimes';
+      await interact(() => window.dispatchEvent(new window.Event('hashchange')));
+      await settle();
+    }
+  });
+
+  it('keeps a row to two lines and one Open: every act is on the page, behind buttons named by aria-label', async () => {
+    const view = await open();
+
+    const row = must(view.container.querySelector('[data-agent-row="claude-work"]'), 'row');
+    expect(row.querySelectorAll('button')).toHaveLength(0);
+    expect(row.querySelectorAll('a')).toHaveLength(1);
+    expect(row.querySelector('[data-runtime-actions], [data-runtime-rename], [data-runtime-remove]')).toBeNull();
+    await openRuntimePage(view.container, 'claude-work');
+    const buttons = view.container.querySelectorAll('[data-runtime-actions]');
     expect(buttons).toHaveLength(1);
-    expect(buttons[0]?.getAttribute('aria-label')).toBe('Actions for Claude · work');
-    // Rename is the pencil beside the name; Remove and Make default are only in the menu.
-    expect(card.querySelector('[data-runtime-remove], [data-runtime-make-default]')).toBeNull();
-    expect(card.querySelector('[data-runtime-rename]')).not.toBeNull();
+    expect(view.container.querySelector('[data-runtime-rename]')?.getAttribute('aria-label')).toBe(
+      'Rename Claude · work',
+    );
+    expect(view.container.querySelector('[data-runtime-remove]')?.getAttribute('aria-label')).toBe(
+      'Remove Claude · work',
+    );
   });
 
   it('Make default fills the select and shows the same apply panel; saving writes that runtime', async () => {
@@ -499,13 +508,16 @@ describe('The Default badge and Make default on the runtimes list', () => {
     ]);
   });
 
-  it('is disabled, with the reason, when this device may not change the fleet', async () => {
+  it('is disabled, with the reason, on the page when this device may not change the fleet', async () => {
     const view = await open({
       machine: machine({ authority: { mayApply: false, applyRefusal: 'not-granted' } }),
     });
 
-    const button = menuButton(view.container, 'claude-work');
-    expect(button.disabled).toBe(true);
-    expect(button.title.length).toBeGreaterThan(0);
+    for (const act of ['rename', 'remove'] as const) {
+      const button = must(await pageButton(view.container, 'claude-work', act), act);
+      expect(button.disabled, act).toBe(true);
+      expect(button.title.length, act).toBeGreaterThan(0);
+    }
+    expect(view.container.querySelector('[data-runtime-actions-refused]')?.textContent?.length).toBeGreaterThan(0);
   });
 });

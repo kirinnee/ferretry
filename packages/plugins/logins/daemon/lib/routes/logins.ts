@@ -2,7 +2,7 @@
  * The routes a browser reads this machine's logins through, and presses **Check now** on
  * (docs/design/account-model.md §7).
  *
- * The list is `fleet.use`; Check now and Test are `fleet.configure` (in the manifest): for Codex Check now is a
+ * The list is `fleet.use`; an email in an answer is for a person with `fleet.configure` only (`email-door.ts`); Check now and Test are `fleet.configure` (in the manifest): for Codex Check now is a
  * REFRESH, which rotates a single-use token, and Test spends the operator's key once, so a caller off this machine
  * needs a live passkey step-up exactly as a sign-in does. `noStore` on the status routes: a status is a statement
  * about now.
@@ -18,8 +18,10 @@ import {
 } from '@ferretry/kernel/contract';
 import {
   type ProviderPresetCatalog,
+  listAtTheDoor,
   LoginCheckRequestSchema,
   LoginListSchema,
+  loginAtTheDoor,
   LoginTestRequestSchema,
   LoginTestResultSchema,
   LoginViewSchema,
@@ -56,14 +58,14 @@ export function loginRoutes(
   tools: () => NonNullable<ProviderPresetCatalog['tools']> = () => [],
 ) {
   return {
-    'GET /v1/logins': (async () =>
+    'GET /v1/logins': (async call =>
       await answer(
         async () => {
           // A screen is reading the list: the environment logins' quotas that are due are read first (once a minute each).
           await watchQuotas();
           return await subsystem.list();
         },
-        value => LoginListSchema.parse(value),
+        value => listAtTheDoor(call, LoginListSchema.parse(value)),
       )) satisfies RouteHandler,
     'POST /v1/logins/:loginId/check': (async call =>
       await answer(
@@ -74,7 +76,7 @@ export function loginRoutes(
           const person = isPerson(callerOf(call, call.request)) && !callerIsAgent(call.credential, call.actor);
           return await subsystem.check(loginId(call.params), call.governance, person);
         },
-        value => LoginViewSchema.parse(value),
+        value => loginAtTheDoor(call, LoginViewSchema.parse(value)),
       )) satisfies RouteHandler,
     // Test is Check now's twin for an environment login: it spends the operator's key once.
     'POST /v1/logins/:loginId/test': (async call =>
