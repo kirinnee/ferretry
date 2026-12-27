@@ -99,9 +99,7 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
                           <span className="fy-cl__head-line">
                             <span className="fy-cl__title">{option.title}</span>
                           </span>
-                          <span className="fy-cl__value" style={{ color: 'var(--muted)' }}>
-                            {option.value}
-                          </span>
+                          <span className="fy-cl__value">{option.value}</span>
                         </span>
                         <span className="fy-cl__tick" aria-hidden="true">
                           <Check size={14} strokeWidth={3} />
