@@ -80,29 +80,38 @@ const queuedSends = async (): Promise<readonly string[]> => {
 };
 
 test('the page works out the id of the real delivery, after one round and after three', async () => {
-  const made = async (rounds: number) => {
-    const topic = jsonBody(
-      await send('POST', '/v1/topics', agentIn(LEAD), {
-        topic: { title: 'Release 5', premise: 'We ship 5.0.', context: '', tabs: [] },
-        newItem: { reason: 'fixture' },
-      }),
-    ) as { id: string };
-    const created = await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic.id, rounds) });
-    expect([created.status, created.status === 200 ? '' : created.body]).toEqual([200, '']);
-    return jsonBody(created) as { id: string; etag: string };
-  };
-  for (const rounds of [1, 3]) {
-    const agenda = await made(rounds);
+  const topic = jsonBody(
+    await send('POST', '/v1/topics', agentIn(LEAD), {
+      topic: { title: 'Release 5', premise: 'We ship 5.0.', context: '', tabs: [] },
+      newItem: { reason: 'fixture' },
+    }),
+  ) as { id: string };
+  const created = await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic.id, 1) });
+  expect([created.status, created.status === 200 ? '' : created.body]).toEqual([200, '']);
+  const agenda = jsonBody(created) as { id: string; etag: string };
+  // One round, then the ferret writes the next after the reply: the same agenda holds two rounds, then three.
+  for (const rounds of [1, 2, 3]) {
+    // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+    const read = jsonBody(await send('GET', `/v1/agendas/${agenda.id}`, human)) as any;
+    if (rounds > 1) {
+      const next = await send('PUT', `/v1/agendas/${agenda.id}`, agentIn(LEAD), {
+        etag: read.etag,
+        agenda: agendaBody(topic.id, rounds),
+      });
+      expect([next.status, next.status === 200 ? '' : next.body]).toEqual([200, '']);
+    }
+    // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+    const fresh = jsonBody(await send('GET', `/v1/agendas/${agenda.id}`, human)) as any;
     const before = await queuedSends();
     const answered = await send('POST', `/v1/agendas/${agenda.id}/answer`, human, {
-      etag: agenda.etag,
+      etag: fresh.etag,
       reply: { type: 'choice', choice: 'now' },
     });
-    expect([answered.status, answered.body]).toEqual([200, expect.anything()]);
-    const fresh = (await queuedSends()).filter(id => !before.includes(id));
-    expect(fresh).toEqual([await pageSendId(agenda.id, rounds)]);
+    expect([answered.status, answered.status === 200 ? '' : answered.body]).toEqual([200, '']);
+    const queued = (await queuedSends()).filter(id => !before.includes(id));
+    expect(queued).toEqual([await pageSendId(agenda.id, rounds)]);
     // …and it is the daemon's own function that the shared pieces rebuild.
-    expect(fresh[0]).toBe(deliverySendId(agendaAnswerId(agenda.id, rounds - 1)));
+    expect(queued[0]).toBe(deliverySendId(agendaAnswerId(agenda.id, rounds - 1)));
   }
 });
 
