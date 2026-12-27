@@ -228,6 +228,47 @@ describe('planLoginMove: the window', () => {
     // A target that names no model at all runs on its harness's own default and was never checked: still planned.
     expect(plan({ config: onOpus, target: catalog([]) }).kind).toBe('planned');
   });
+
+  describe('a model chosen in a running chat (retuned)', () => {
+    test('a size known for the present model and none for the new one goes through: the agent holds its own context', () => {
+      const unstated = catalog([choice(SONNET, undefined, { default: true })]);
+      expect(plan({ config: onOpus, target: unstated, requestedModel: SONNET, retuned: true }).kind).toBe('planned');
+      // The same request is still refused for any other move.
+      expect(plan({ config: onOpus, target: unstated, requestedModel: SONNET }).kind).toBe('context_downgrade');
+    });
+
+    test('a smaller known window is refused while the chat’s real use is unknown, with both windows', () => {
+      const small = catalog([choice(SONNET, 200_000, { default: true })]);
+      expect(plan({ config: onOpus, target: small, requestedModel: SONNET, retuned: true })).toMatchObject({
+        kind: 'context_downgrade',
+        downgrade: { model: SONNET, targetWindow: 200_000 },
+      });
+    });
+
+    test('a smaller known window goes through when the chat’s real use fits it, and is refused when it does not', () => {
+      const small = catalog([choice(SONNET, 200_000, { default: true })]);
+      const fits = plan({
+        config: onOpus,
+        state: state({ contextTokens: 20_000 }),
+        target: small,
+        requestedModel: SONNET,
+        retuned: true,
+      });
+      expect(fits.kind).toBe('planned');
+      const over = plan({
+        config: onOpus,
+        state: state({ contextTokens: 300_000 }),
+        target: small,
+        requestedModel: SONNET,
+        retuned: true,
+      });
+      expect(over.kind).toBe('context_downgrade');
+      // The real use is read only for a retune: another move still judges by the model's window.
+      expect(
+        plan({ config: onOpus, state: state({ contextTokens: 20_000 }), target: small, requestedModel: SONNET }).kind,
+      ).toBe('context_downgrade');
+    });
+  });
 });
 
 describe('planLoginMove: the effort', () => {

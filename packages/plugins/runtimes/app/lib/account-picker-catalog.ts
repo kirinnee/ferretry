@@ -40,6 +40,8 @@ export interface PickerAccount {
   readonly wrapper: string;
   /** The name its owner gave it, else its login's name: no two runtimes of a machine share one. */
   readonly displayName: string;
+  /** The name its owner typed, when there is one and it is not the CLI name: the tile says it on line two. */
+  readonly called?: string;
   /** The login that pays ("GLM / Z.ai"), and the runtime's one harness ("Claude Code"). */
   readonly loginName: string;
   readonly toolName: string;
@@ -112,6 +114,9 @@ export const pickerAccount = (
   name: runtime.name,
   wrapper: runtime.wrapper,
   displayName: words?.name ?? runtime.name,
+  ...(runtime.label === undefined || runtime.label.trim() === '' || runtime.label === runtime.wrapper
+    ? {}
+    : { called: runtime.label }),
   loginName: words?.login ?? runtime.credential.id,
   toolName: words?.harness ?? runtime.harness,
   kind: runtime.harness,

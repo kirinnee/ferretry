@@ -15,6 +15,8 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { harnessCommandWord, harnessName, supportedHarnessKeys } from '../../contract/harness-words.ts';
 import {
   chipNames,
+  screenNames,
+  screenTitle,
   keyRefused,
   type LoginList,
   type LoginStatusWord,
@@ -211,6 +213,17 @@ export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
 export const loginTitles = (list: LoginList): ReadonlyMap<string, string> => {
   const names = chipNames(list.logins);
   return new Map(list.logins.map((login, at) => [login.id as string, names[at] ?? login.id]));
+};
+
+/**
+ * What each login is called on a screen of a person: its email where the daemon sent one (a full device, the person at the computer),
+ * else the plain name above. The word the person gave it and a second tag for twins follow, so no two rows read alike.
+ */
+export const loginScreenTitles = (list: LoginList): ReadonlyMap<string, string> => {
+  const names = screenNames(list.logins);
+  return new Map(
+    list.logins.map((login, at) => [login.id as string, names[at] === undefined ? login.id : screenTitle(names[at])]),
+  );
 };
 
 /**

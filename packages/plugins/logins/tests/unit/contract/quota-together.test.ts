@@ -723,3 +723,287 @@ describe('Check now and who is missing (NOON round)', () => {
     expect(first?.words).not.toContain(' + ');
   });
 });
+
+describe('the one total (Status)', () => {
+  // The wire refuses a harness Logins has no behaviour for (`harness-words.ts`), so the row is built past the schema: the contract
+  // is ready for the day a third program is listed, and says "does not tell us" for it.
+  const agy = (id: string): LoginView =>
+    ({
+      ...sampleLogin(id, { store: 'host' }),
+      harness: 'antigravity',
+      harnesses: ['antigravity'],
+    }) as unknown as LoginView;
+
+  it('is the mean over every login that counts, each the same, whatever its plan', () => {
+    const { total } = quotaTogether(
+      [
+        claude('ada', 'ada', { used: 29, reset: NOW + 2 * DAY }),
+        codex('bea', 'bea', { used: 45, reset: NOW + 3 * DAY }),
+        envLogin('glm', 'GLM', 'zai-coding-plan', [{ label: 'week', usedPercent: 78, resetsAt: iso(NOW + DAY) }]),
+      ],
+      NOW,
+      ZONE,
+    );
+    // left 71, 55, 22: mean 49.33
+    expect(total).toMatchObject({ percent: 49, counted: 3, of: 3, missing: '' });
+  });
+
+  it('has no number when nothing counts, and says who is missing', () => {
+    const { total } = quotaTogether([claude('ada', 'ada', {}, { status: SIGNED_OUT })], NOW, ZONE);
+    expect(total.percent).toBeUndefined();
+    expect(total).toMatchObject({ counted: 0, of: 1, missing: '1 signed out' });
+  });
+
+  it('draws one row for each login, in the order the list came, with its plan as the tag and its two windows', () => {
+    const { rows } = quotaTogether(
+      [
+        codex('bea', 'bea', { used: 45, reset: NOW + 3 * DAY, five: 10, fiveReset: NOW + HOUR }),
+        claude('ada', 'ada', { used: 29, reset: NOW + 2 * DAY }),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(rows.map(row => row.id)).toEqual(['bea', 'ada']);
+    expect(rows[0]).toMatchObject({ plan: 'ChatGPT (Codex)', kindId: 'chatgpt', counts: true, week: 55, five: 90 });
+    expect(rows[1]).toMatchObject({ plan: 'Claude', counts: true, week: 71 });
+    expect(rows[1]?.five).toBeUndefined();
+  });
+
+  it('names a program that cannot tell what is left, draws no number for it and does not count it', () => {
+    const { total, rows, kinds } = quotaTogether(
+      [claude('ada', 'ada', { used: 29, reset: NOW + DAY }), agy('agy')],
+      NOW,
+      ZONE,
+    );
+    expect(rows.find(row => row.id === 'agy')).toMatchObject({
+      plan: 'Antigravity',
+      counts: false,
+      reason: 'does-not-tell',
+      words: 'does not tell us',
+    });
+    expect(rows.find(row => row.id === 'agy')?.week).toBeUndefined();
+    expect(kinds.find(kind => kind.label === 'Antigravity')?.percent).toBeUndefined();
+    expect(total).toMatchObject({ percent: 71, counted: 1, of: 2, missing: '1 do not tell us' });
+    // nothing a press could bring: it is not offered
+    expect(total.checkIds).toEqual([]);
+  });
+
+  it('counts a sign-in shared by several runtimes once: one row', () => {
+    const host = (id: string) => sampleLogin(id, { store: 'host', usage: usage({ used: 50, reset: NOW + DAY }) });
+    const { rows, total } = quotaTogether([host('main'), host('copy')], NOW, ZONE);
+    expect(rows).toHaveLength(1);
+    expect(total).toMatchObject({ counted: 1, of: 1, percent: 50 });
+  });
+
+  it('gives the next refresh over every login: the points the total gains and how many logins refill', () => {
+    const { total } = quotaTogether(
+      [
+        claude('ada', 'ada', { used: 29, reset: NOW + 2 * HOUR }),
+        codex('bea', 'bea', { used: 45, reset: NOW + 2 * DAY }),
+      ],
+      NOW,
+      ZONE,
+    );
+    // 63 now; ada back to 100: (100 + 55) / 2 = 77.5, which rounds to 78
+    expect(total.percent).toBe(63);
+    expect(total.next).toEqual({ at: NOW + 2 * HOUR, when: '12:00 PM', points: 15, logins: 1, after: 78 });
+  });
+
+  it('says a refresh on another day with its weekday', () => {
+    const { total } = quotaTogether([claude('ada', 'ada', { used: 29, reset: NOW + 2 * DAY })], NOW, ZONE);
+    expect(total.next).toMatchObject({ when: 'Tue 10:00 AM', points: 29, logins: 1 });
+  });
+
+  it('says which weeks filled again today and are not read since, and what the number gains once they are', () => {
+    const { total } = quotaTogether(
+      [
+        claude('ada', 'ada', { used: 29, reset: NOW + 2 * DAY }),
+        claude('bea', 'bea', { used: 50, reset: NOW - 2 * HOUR }),
+      ],
+      NOW,
+      ZONE,
+    );
+    // ada 71 counts; bea refilled at 9:00 AM today, not read since: (71 + 100) / 2 = 85.5, which rounds to 86
+    expect(total).toMatchObject({ percent: 71, counted: 1, of: 2, missing: '1 not read since its refill' });
+    expect(total.back).toEqual({ logins: 1, points: 15 });
+  });
+
+  it('does not call a refill of yesterday "back today"', () => {
+    const { total } = quotaTogether(
+      [
+        claude('ada', 'ada', { used: 29, reset: NOW + 2 * DAY }),
+        claude('bea', 'bea', { used: 50, reset: NOW - 20 * HOUR }),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(total.back).toBeUndefined();
+  });
+
+  it('lists the logins a press can read, whatever their plan, and never a key', () => {
+    const { total } = quotaTogether(
+      [claude('ada', 'ada', {}), codex('bea', 'bea', {}), envLogin('glm', 'GLM', 'zai-coding-plan', [])],
+      NOW,
+      ZONE,
+    );
+    expect(total.checkIds).toEqual(['ada', 'bea']);
+  });
+
+  it('names a login by its email on the screen and keeps the plain name beside it', () => {
+    const { rows } = quotaTogether(
+      [claude('ada', 'work', { used: 29, reset: NOW + DAY }, { email: 'ada@studio.example' })],
+      NOW,
+      ZONE,
+    );
+    expect(rows[0]?.name).toBe('Claude · work');
+    expect(rows[0]?.screen).toEqual({ name: 'ada@studio.example', own: 'work' });
+  });
+
+  it('tells two logins of one program with one email apart by a quiet second tag', () => {
+    const same = (id: string, label: string) =>
+      claude(id, label, { used: 29, reset: NOW + DAY }, { email: 'ada@studio.example' });
+    const { rows } = quotaTogether([same('a', 'Studio Co'), same('b', 'Work Ltd')], NOW, ZONE);
+    expect(rows.map(row => row.screen)).toEqual([
+      { name: 'ada@studio.example', also: 'Studio Co' },
+      { name: 'ada@studio.example', also: 'Work Ltd' },
+    ]);
+  });
+
+  it('shows the size of the plan only where the program says it', () => {
+    const { rows } = quotaTogether(
+      [
+        sampleLogin('bea', {
+          harness: 'codex',
+          harnesses: ['codex'],
+          store: 'ferretry',
+          usage: usage({ used: 45, reset: NOW + DAY }),
+          status: {
+            word: 'ready',
+            label: 'Ready',
+            reason: 'access_current',
+            explanation: 'x',
+            lastCheckInconclusive: false,
+            planType: 'plus',
+          },
+        }),
+        claude('ada', 'ada', { used: 29, reset: NOW + DAY }),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(rows[0]?.size).toBe('Plus');
+    expect(rows[1]?.size).toBeUndefined();
+  });
+});
+
+describe('the next refresh and the sentence under the total', () => {
+  const week = (used: number, reset?: number, five?: { used: number; reset?: number }): Week => ({
+    used,
+    ...(reset === undefined ? {} : { reset }),
+    ...(five === undefined ? {} : { five: five.used, ...(five.reset === undefined ? {} : { fiveReset: five.reset }) }),
+  });
+
+  it('says the number after the refresh: the percent plus the points, made here', () => {
+    const { total } = quotaTogether(
+      [claude('ada', 'ada', week(29, NOW + 2 * DAY)), codex('bea', 'bea', week(45, NOW + 3 * DAY))],
+      NOW,
+      ZONE,
+    );
+    expect(total.percent).toBe(63);
+    expect(total.next).toMatchObject({ when: 'Tue 10:00 AM', points: 15, after: 78, logins: 1 });
+  });
+
+  it('puts two weeks that refill in the same minute into one step, and the after-number counts both', () => {
+    const { total } = quotaTogether(
+      [
+        claude('ada', 'ada', week(40, NOW + DAY)),
+        claude('bea', 'bea', week(60, NOW + DAY + 20_000)),
+        claude('cy', 'cy', week(0, NOW + 5 * DAY)),
+      ],
+      NOW,
+      ZONE,
+    );
+    // 60, 40, 100: the mean is 67; both refilled: (100 + 100 + 100) / 3 = 100
+    expect(total.percent).toBe(67);
+    expect(total.next).toMatchObject({ points: 33, after: 100, logins: 2 });
+  });
+
+  it('has no next step where no login below 100% has a time, and where every login is full', () => {
+    const none = quotaTogether([claude('ada', 'ada', week(40))], NOW, ZONE).total;
+    expect(none.next).toBeUndefined();
+    expect(none.percent).toBe(60);
+    const mixed = quotaTogether(
+      [claude('ada', 'ada', week(60)), claude('bea', 'bea', week(0, NOW + DAY))],
+      NOW,
+      ZONE,
+    ).total;
+    expect(mixed.next).toBeUndefined();
+    expect(mixed.percent).toBe(70);
+    const full = quotaTogether(
+      [claude('ada', 'ada', week(0)), claude('bea', 'bea', week(0, NOW + DAY))],
+      NOW,
+      ZONE,
+    ).total;
+    expect(full.next).toBeUndefined();
+    expect(full.percent).toBe(100);
+  });
+
+  it('gives the five hours their own time in the row, today as a time and another day with its weekday; a window with no time has none', () => {
+    const { rows } = quotaTogether(
+      [
+        claude('ada', 'ada', week(20, NOW + 2 * DAY, { used: 60, reset: NOW + 2 * HOUR })),
+        claude('bea', 'bea', week(20, undefined, { used: 60 })),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(rows[0]).toMatchObject({
+      five: 40,
+      week: 80,
+      fiveResets: 'fresh again 12:00\u00a0PM',
+      resets: 'fresh again Tue 10:00\u00a0AM',
+    });
+    expect(rows[1]?.fiveResets).toBeUndefined();
+    expect(rows[1]?.resets).toBeUndefined();
+  });
+
+  it('keeps the time together: the space before AM or PM is a non-breaking one, also with a date more than six days ahead', () => {
+    const { rows } = quotaTogether([claude('ada', 'ada', week(20, NOW + 8 * DAY))], NOW, ZONE);
+    expect(rows[0]?.resets).toMatch(/^fresh again [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2}\u00a0(AM|PM)$/u);
+  });
+
+  it('says the average of every login that counts, and "4 of 7" with some missing', () => {
+    const all = quotaTogether([claude('ada', 'ada', week(40)), claude('bea', 'bea', week(60))], NOW, ZONE).total;
+    expect(all.line).toBe('Average of 2 logins. Plans differ in size, so it is a guide.');
+    const some = quotaTogether(
+      [
+        claude('ada', 'ada', week(40)),
+        claude('bea', 'bea', week(60)),
+        claude('cy', 'cy', week(0), { status: SIGNED_OUT }),
+      ],
+      NOW,
+      ZONE,
+    ).total;
+    expect(some.line).toBe('Average of 2 of 3 logins. Plans differ in size, so it is a guide.');
+    expect(some.missing).toBe('1 signed out');
+  });
+});
+
+describe('the age of the total', () => {
+  it('is the OLDEST counted reading, and absent when any counted one has no known age', () => {
+    const week = { used: 40, reset: NOW + 3 * DAY };
+    const aged = quotaTogether(
+      [claude('ada', 'ada', { ...week, at: NOW - 5 * HOUR }), claude('bo', 'bo', { ...week, at: NOW - MIN })],
+      NOW,
+      ZONE,
+    );
+    expect(aged.total.oldestReadAt).toBe(NOW - 5 * HOUR);
+    const unknown = quotaTogether(
+      [claude('ada', 'ada', week), claude('bo', 'bo', { ...week, at: NOW - MIN })],
+      NOW,
+      ZONE,
+    );
+    expect(unknown.total.oldestReadAt).toBeUndefined();
+    expect(quotaTogether([], NOW, ZONE).total.oldestReadAt).toBeUndefined();
+  });
+});

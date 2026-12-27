@@ -292,6 +292,10 @@ Said plainly, because "zero trust" sounds like more than it is:
   demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can
   never carry it, and a test build refuses to boot off its own origin, port and marker ([grants](grants.md#test-builds-ask-no-passkey)).
+- **The email of a login.** The daemon leaves it out of what it answers a ferret, a limited device, a connector or the Warden, and a
+  login's short name ("Claude · work") stands in its place; the owner at the computer and a device holding `fleet.configure` are told
+  it. This keeps it out of chats and away from the model makers. It is **no lock**: the harness writes the address into its own files,
+  and a program running as the same user can read it there.
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code
   running in the app on it — has full access there, with no more prompts, until the unlock ends. Closing
   the page does **not** end it. Only adding a device still asks. This is the price of "unlock once".

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { MachineView, RunningSession } from '../../../../../../contract/index.ts';
 import type { MoveConversation } from '../../../../../../app/features/fleet/runtimes/runtime-actions-model.ts';
 import { interact, type Mounted, mount as mountView, must, pressKey } from '../../../../support/dom.ts';
-import { chooseRuntimeAction, menuButton, openRuntimeMenu } from './runtime-menu-support.tsx';
+import { chooseRuntimeAction, pageButton } from './runtime-menu-support.tsx';
 import {
   type Call,
   CHANGE_ID,
@@ -168,50 +168,42 @@ const submit = (container: ParentNode): HTMLButtonElement =>
   );
 
 describe('Runtime actions: the buttons', () => {
-  it('puts a ⋯ menu on every runtime row, with Rename and a destructive Remove inside', async () => {
+  it('puts Rename and a destructive Remove on every runtime’s page, and nothing but Open on its row', async () => {
     // Act
     const view = await open();
 
-    // Assert
-    expect(view.container.querySelectorAll('[data-runtime-card] [data-runtime-actions]')).toHaveLength(5);
-    // Rename is also the pencil beside the name; Remove is only in the menu.
-    expect(view.container.querySelectorAll('[data-runtime-card] [data-runtime-rename]')).toHaveLength(5);
-    expect(view.container.querySelector('[data-runtime-card] [data-runtime-remove]')).toBeNull();
-    const trigger = menuButton(view.container, 'codex-default');
-    expect(trigger.getAttribute('aria-label')).toBe('Actions for ChatGPT');
-    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    const items = await openRuntimeMenu(view.container, 'codex-default');
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    expect(items.get('rename')?.textContent).toBe('Rename');
-    expect(items.get('remove')?.textContent).toBe('Remove');
-    // The danger ink is the shared row's own `[data-danger]` rule (--menu-item-fg), not a `text-err` utility.
-    expect(items.get('remove')?.hasAttribute('data-danger')).toBe(true);
-    expect(items.get('rename')?.hasAttribute('data-danger')).toBe(false);
-    // Every runtime can be the default, so a runtime that is not already the default offers Make default.
-    expect(items.has('make-default')).toBe(true);
+    // Assert — a row is two lines and one Open link: no ⋯ menu, no pencil, no Remove
+    expect(view.container.querySelectorAll('[data-agent-row]')).toHaveLength(5);
+    expect(view.container.querySelectorAll('[data-agent-row] a[data-runtime-row]')).toHaveLength(5);
+    expect(view.container.querySelector('[data-agent-row] button')).toBeNull();
+    expect(view.container.querySelector('[data-agent-row] [data-runtime-actions]')).toBeNull();
+    for (const name of ['codex-default', 'claude-work']) {
+      const rename = must(await pageButton(view.container, name, 'rename'), `Rename on ${name}`);
+      const remove = must(await pageButton(view.container, name, 'remove'), `Remove on ${name}`);
+      expect(rename.getAttribute('aria-label')).toStartWith('Rename ');
+      expect(remove.getAttribute('aria-label')).toStartWith('Remove ');
+      // The danger ink is the button's own variant.
+      expect(remove.getAttribute('data-variant')).toBe('danger');
+      expect(rename.getAttribute('data-variant')).not.toBe('danger');
+    }
     expect(view.container.querySelector('[data-runtime-actions-refused]')).toBeNull();
   });
 
-  it('opens the menu from the keyboard, moves with the arrows and closes on Escape with focus back on the button', async () => {
+  it('puts Rename and Remove on a page as real buttons the keyboard reaches, in one named group', async () => {
     // Arrange
     const view = await open();
-    const trigger = menuButton(view.container, 'claude-default');
+    const remove = must(await pageButton(view.container, 'claude-default', 'remove'), 'Remove');
+    const rename = must(await pageButton(view.container, 'claude-default', 'rename'), 'Rename');
 
-    // Act
-    await interact(() => trigger.focus());
-    await interact(() => trigger.click());
-    await settle();
-    const first = must(document.querySelector<HTMLElement>('[role="menu"] [role="menuitem"]'), 'first item');
-    expect(document.activeElement).toBe(first);
-    await interact(() => pressKey(first, 'ArrowDown'));
-    expect(document.activeElement?.getAttribute('data-menu-key')).toBe('remove');
-    await interact(() => pressKey(document.activeElement as HTMLElement, 'Escape'));
-    await settle();
-
-    // Assert
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    // Act + Assert — the ⋯ menu with its arrow keys is gone; what its keyboard rule guarded is that every act can be reached and pressed without a pointer
+    for (const button of [rename, remove]) {
+      expect(button.tagName).toBe('BUTTON');
+      expect(button.getAttribute('type')).toBe('button');
+      expect(button.getAttribute('tabindex')).toBeNull();
+      await interact(() => button.focus());
+      expect(document.activeElement).toBe(button);
+    }
+    expect(rename.closest('[data-runtime-actions]')).toBe(remove.closest('[data-runtime-actions]'));
   });
 
   it('puts both on a runtime’s own page too', async () => {
@@ -229,10 +221,13 @@ describe('Runtime actions: the buttons', () => {
 
     // Act + Assert — the list first: the page below moves the location every mounted tab follows.
     const list = await open({ routes: refused });
-    const trigger = menuButton(list.container, 'codex-default');
-    expect(trigger.disabled).toBe(true);
-    expect(trigger.title).toStartWith('The operator of this machine switched off');
     expect(text(list.container, '[data-runtime-actions-refused]')).toStartWith('Rename and Remove are off here: ');
+    const rename = must(await pageButton(list.container, 'codex-default', 'rename'), 'rename');
+    const remove = must(await pageButton(list.container, 'codex-default', 'remove'), 'remove');
+    for (const button of [rename, remove]) {
+      expect(button.disabled).toBe(true);
+      expect(button.title).toStartWith('The operator of this machine switched off');
+    }
     await list.unmount();
     mounted.splice(mounted.indexOf(list), 1);
     const detail = await page('claude-agent', { routes: refused });
@@ -261,12 +256,15 @@ describe('Runtime actions: Rename', () => {
     expect(view.container.querySelector('[data-runtime-dialog]')).toBeNull();
     expect(form(view.container).getAttribute('data-runtime-rename-form')).toBe('codex-default');
     expect(renameInput(view.container).value).toBe('ChatGPT');
-    expect(view.container.querySelector('[data-runtime-card="codex-default"] [data-runtime-row]')).toBeNull();
+    expect(
+      view.container.querySelector('[data-runtime-title]'),
+      'the field stands in the place of the name',
+    ).toBeNull();
   });
 
-  it('opens from the pencil beside the name too', async () => {
-    const view = await open();
-    await click(view.container, '[data-runtime-card="codex-default"] [data-runtime-rename]');
+  it('opens from the Rename button of a page that a link opened, with the name in its field', async () => {
+    const view = await page('codex-default');
+    await click(view.container, '[data-runtime-page] [data-runtime-rename]');
     expect(renameInput(view.container).value).toBe('ChatGPT');
   });
 
@@ -324,7 +322,7 @@ describe('Runtime actions: Rename', () => {
     expect(window.location.hash).toBe('#machines/studio-mac/runtimes/codex-default');
   });
 
-  it('closes the field on Saving a list row and reads the machine again', async () => {
+  it('closes the field on Saving on the runtime’s page and reads the machine again', async () => {
     // Arrange
     const calls: Call[] = [];
     const view = await open({ calls, routes: { [PROPOSE]: stagedFrom, [APPLY]: COMMITTED } });

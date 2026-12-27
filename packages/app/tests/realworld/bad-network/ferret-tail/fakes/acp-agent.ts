@@ -18,10 +18,17 @@ const RequestSchema = z.object({
 export interface AcpOptions {
   /** The words an agent says to every prompt, one chunk per word. */
   readonly reply: string;
+  /**
+   * An agent that lists models and says which model it runs in every reply. `take` takes `session/set_config_option` any time;
+   * `listed` takes it only before its first prompt (at launch) and refuses it afterwards, as an agent that cannot change model live.
+   */
+  readonly configurable?: 'take' | 'listed';
 }
 
 export class FakeAcpAgent {
   readonly #history = new Map<string, string[]>();
+  readonly #options = new Map<string, string>();
+  #prompted = false;
   #serial = 0;
 
   #next(): number {
@@ -42,6 +49,11 @@ export class FakeAcpAgent {
         method: 'session/update',
         params: { sessionId: session, update: { sessionUpdate: kind, content: { type: 'text', text: body } } },
       });
+    const notFound = JSON.stringify({
+      jsonrpc: '2.0',
+      id: id ?? null,
+      error: { code: -32601, message: `method not found: ${method}` },
+    });
     const session = typeof params?.sessionId === 'string' ? params.sessionId : '';
     switch (method) {
       case 'initialize':
@@ -51,15 +63,41 @@ export class FakeAcpAgent {
       case 'session/new': {
         const created = `sess-${this.#next()}`;
         this.#history.set(created, []);
-        return [result({ sessionId: created })];
+        return [
+          result({
+            sessionId: created,
+            ...(this.options.configurable !== undefined
+              ? {
+                  models: {
+                    currentModelId: this.#options.get('model') ?? 'gemini-3.8-flash',
+                    availableModels: [
+                      { modelId: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+                      { modelId: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
+                    ],
+                  },
+                }
+              : {}),
+          }),
+        ];
       }
       case 'session/prompt': {
-        const said = this.options.reply.split(' ');
+        this.#prompted = true;
+        const said = [
+          ...this.options.reply.split(' '),
+          ...(this.options.configurable !== undefined ? [`[model ${this.#options.get('model') ?? 'default'}]`] : []),
+        ];
         this.#history.get(session)?.push(...said);
         return [
           ...said.map(word => update(session, 'agent_message_chunk', `${word} `)),
           result({ stopReason: 'end_turn' }),
         ];
+      }
+      case 'session/set_config_option': {
+        if (this.options.configurable === undefined || (this.options.configurable === 'listed' && this.#prompted))
+          return [notFound];
+        if (typeof params?.configId === 'string' && typeof params.value === 'string')
+          this.#options.set(params.configId, params.value);
+        return [result({ configOptions: [...this.#options].map(([id, currentValue]) => ({ id, currentValue })) })];
       }
       case 'session/cancel':
         return [];

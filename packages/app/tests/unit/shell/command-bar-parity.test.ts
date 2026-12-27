@@ -114,6 +114,7 @@ describe('Ctrl+K at rest', () => {
       'Sharing',
       'Subscriptions',
       'Publish skills…',
+      'Status',
       'Insights',
       'Warden',
       'Lessons',
@@ -285,11 +286,18 @@ describe('the app nav', () => {
       .map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item));
 
   it('has the one Inbox where the Agenda stood on a machine whose Agenda is off, and no place of a part that is off', () => {
-    expect(navWithout(['agenda', 'board', 'loops'])).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'settings']);
+    expect(navWithout(['agenda', 'board', 'loops'])).toEqual([
+      'Ferrets',
+      'Inbox',
+      'Projects',
+      'Status',
+      'Insights',
+      'settings',
+    ]);
     expect(navWithout(['agenda', 'topics'])).not.toContain('Topics');
   });
 
-  it('has no Conversations place (O8-12), no Board and no second inbox: the bar is Ferrets, Inbox, Projects, Insights, Settings', () => {
-    expect(navWithout([])).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'settings']);
+  it('has no Conversations place (O8-12), no Board and no second inbox: the bar is Ferrets, Inbox, Projects, Status, Insights, Settings', () => {
+    expect(navWithout([])).toEqual(['Ferrets', 'Inbox', 'Projects', 'Status', 'Insights', 'settings']);
   });
 });
