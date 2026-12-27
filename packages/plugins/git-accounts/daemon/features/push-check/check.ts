@@ -9,7 +9,8 @@ import type {
 } from '../../../contract/ssh.ts';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
-import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
 import { type DefaultBranchDeps, defaultBranchRefs } from './default-branch.ts';
@@ -61,13 +62,19 @@ export class GitSshCheck {
     if (folder === undefined) return { refused: 'Refused: the SSH check needs this ferret’s own project.' };
     const accounts = await this.deps.accounts.list();
     const projects = await this.deps.projects();
-    const found = await accountForFolder(
+    const decided = await decideAccountForFolder(
       folder,
       projects,
       id => accounts.some(account => account.id === id),
       this.deps.commonDirectory,
       await this.deps.home?.(),
     );
+    // The project's repositories changed since this ferret started: its folder is now above two accounts, and nobody guesses.
+    if (decided !== undefined && 'several' in decided)
+      return {
+        refused: `Refused: this ferret stands above repositories that do not all use the same GitHub account (${repositoriesBelow(decided.below, accounts)}). Start the ferret in the repository's own folder.`,
+      };
+    const found = decided !== undefined && 'account' in decided ? decided : undefined;
     const account = accounts.find(each => each.id === found?.account);
     const project = projects.find(each => each.id === found?.project);
     if (account === undefined || project === undefined)
@@ -83,7 +90,9 @@ export class GitSshCheck {
     const { account, project, accounts } = resolved;
     const invocation = gitSshInvocation(request.argv, account.host);
     if (invocation === undefined)
-      return { refused: 'Refused: only a Git remote command on the connected account’s host is allowed.' };
+      return {
+        refused: `Refused: from this ferret, Git over ssh reaches only ${account.host}, as the connected account. A repository on another host is pushed and pulled outside this project’s ferrets: tell the person.`,
+      };
     if (invocation.command.write) {
       const refused = projectWriteRefusal(invocation.command.repository, project, account, accounts);
       if (refused !== undefined) return { refused };
