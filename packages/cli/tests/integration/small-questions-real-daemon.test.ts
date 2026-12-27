@@ -86,7 +86,7 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
     expect([shown.code, shown.err], 'show the first').toEqual([0, '']);
     // Copied from the text as it stands, the answer starts with the owner's own question as a quote, and the item takes it.
     expect(shown.out).toContain('> how does the bus go?');
-    const topic = /^topic: (A[1-9][0-9]*)/mu.exec(shown.out)?.[1] ?? '';
+    const topic = /^topic: (T[1-9][0-9]*)/mu.exec(shown.out)?.[1] ?? '';
     expect(topic, shown.out).not.toBe('');
 
     // Second message: `topic: <its id>`, its own title, on the same topic.

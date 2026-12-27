@@ -222,7 +222,7 @@ export const AUDIT_KINDS: { readonly [K in AuditKindName]: AuditKindRef<K> } = O
 ) as { readonly [K in AuditKindName]: AuditKindRef<K> };
 
 /** The kinds kept past rotation (today's `AUDIT_KEPT_EVENTS`). */
-export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switched')[] = [
+export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switched' | 'update.started')[] = [
   'device.paired',
   'device.revoked',
   'device.expired',
@@ -257,6 +257,7 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
   'security.changed',
   'warden.configured',
   'browser.stealth.switched', // a plugin's kind (browsers): a security-setting change, kept past rotation
+  'update.started', // a plugin's kind (updates): a press on "Update now" was kept as `security.changed` before it had a kind of its own
 ];
 
 // ─── step-up acts (closed lists) ──────────────────────────────────────────────────────────────────────────────────
@@ -522,6 +523,7 @@ export function cap(
     readonly narrowing?: true;
     readonly promptsAsUse?: true;
     readonly grantOnly?: true;
+    readonly limitedWords?: string;
     readonly boundProof?: true;
     readonly act?: StepUpActRef;
   } = {},
@@ -531,6 +533,7 @@ export function cap(
   readonly narrowing?: true;
   readonly promptsAsUse?: true;
   readonly grantOnly?: true;
+  readonly limitedWords?: string;
   readonly boundProof?: true;
   readonly act?: StepUpActRef;
 } {

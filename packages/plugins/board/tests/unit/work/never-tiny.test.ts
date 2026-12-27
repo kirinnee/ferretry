@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { requiredSections, type Task, type TaskId, type TriageRecord } from '../../../contract/index.ts';
 import type { LoopAnswer } from '../../../contract/loops-file.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
-import { neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
+import { neverTinyBeside, neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 import { planFirst } from '../../../daemon/lib/work/never-tiny.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
@@ -228,6 +228,52 @@ describe('what a wish asks to be done', () => {
   });
 });
 
+describe('the few words beside "Build it"', () => {
+  test.each([
+    'and drop the old table',
+    'get rid of the old accounts',
+    'empty the trash',
+    'buy the domain',
+    'clear out the old entries',
+    'in blue. And buy the domain',
+    'drop all the old guest records',
+    'and clean out the archive',
+    'and delete the old accounts',
+    'put it online',
+  ])('are one of the four: %s', words => expect(neverTinyBeside(words)).toBeDefined());
+
+  test.each([
+    'in blue, please',
+    'drop the shadow',
+    'drop the files here should be larger',
+    'drop the table header',
+    'an empty list should say so',
+    'show the empty table as a hint',
+    'get rid of the grey line',
+    'get rid of the extra space',
+    'get rid of the table lines',
+    'get rid of the photo border',
+    'get rid of the old header',
+    'the buy button in green',
+    'clear the search box',
+    'empty the search field after sending',
+    'the empty bin icon in grey',
+    'remove the empty line',
+    'reset the filter',
+    'drop the word old',
+    'drop the second sentence',
+    'do not delete anything',
+  ])('are harmless: %s', words => expect(neverTinyBeside(words)).toBeUndefined());
+
+  test('say what they are about, in his words', () => {
+    expect(neverTinyBeside('and drop the old table')).toEqual({
+      what: 'deleting something',
+      words: 'drop the old table',
+    });
+    expect(neverTinyBeside('please buy the domain')).toEqual({ what: 'money', words: 'please buy' });
+  });
+});
+
 const wish = (over: Partial<Task> = {}): Task =>
   boardTask({
     id: 'F8',
@@ -407,6 +453,122 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     expect((await triaged({ kind: 'act', size: 'tiny', risk: low }, undefined, rename)).stored?.work.stage).toBe(
       'work',
     );
+  });
+
+  test('what he wrote beside "Build it" is read too: at the triage, for no loop, and on a topic that goes on by itself', async () => {
+    const typo = wish({ title: 'Say tomatoes', ask: { text: 'It says tomatos. Please fix it.', source: 'owner' } });
+    const says = (text: string | Error) => async () => {
+      if (text instanceof Error) throw text;
+      return text;
+    };
+    const tiny = { triage: triage({ size: 'tiny', risk: low }), loop: no };
+    const on = (beside: () => Promise<string>, task = typo, loops = new MemoryLoopDecisions('on')) =>
+      workWorld([task], { beside, loops, topics: { A7: { autonomy: 'own', pinned: [] } } });
+
+    const world = on(says('and delete the old accounts'));
+    await expect(world.work.triage(F8, tiny, LEAD)).rejects.toThrow(
+      '&F8 is about deleting something ("delete the old accounts"), which always gets a plan first and a second look',
+    );
+    expect(world.store.cards.get(F8)?.work.triage).toBeUndefined();
+    const careful = { triage: triage({ size: 'small', risk: medium }), loop: yes };
+    await expect(world.work.triage(F8, { ...careful, loop: no }, LEAD)).rejects.toThrow('always gets a second look');
+
+    // Harmless words: as small as its ferret says.
+    const small = on(says('in blue, please'));
+    await small.work.triage(F8, tiny, LEAD);
+    expect(small.store.cards.get(F8)?.work.stage).toBe('work');
+
+    // Words that cannot be read are not "no words": tiny waits, a task that gets its plan does not.
+    const dark = on(says(new Error('Asks is down')));
+    await expect(dark.work.triage(F8, tiny, LEAD)).rejects.toThrow(
+      'what the owner wrote beside "Build it" cannot be read right now (Asks is down), so &F8 is not started as a tiny task: run the same command again',
+    );
+    expect(dark.store.cards.get(F8)?.work.triage).toBeUndefined();
+    await dark.work.triage(F8, careful, LEAD);
+    expect(dark.store.cards.get(F8)?.work.triage?.size).toBe('small');
+
+    // A ferret's idea goes on without him on such a topic, but not with this beside his press.
+    const topic = { ferret: 'lead', id: 'A7' };
+    const work = { kind: 'make', stage: 'spec', topic, triage: triage({ risk: medium }) } as const;
+    const markdown = PLAN_SECTIONS.map(
+      name => `## ${name}\n${name === 'Decisions' ? '- It says tomatoes (owner)' : 'It says tomatoes.'}\n`,
+    ).join('\n');
+    const asked = on(says('and delete the old accounts'), wish({ ...typo, askedBy: 'agent', work }));
+    expect((await asked.spec.write(F8, { markdown }, LEAD)).approval).toMatchObject({ approver: 'owner' });
+    const alone = on(says('and bold, please'), wish({ ...typo, askedBy: 'agent', work }));
+    expect((await alone.spec.write(F8, { markdown }, LEAD)).approval.approver).toBe('none');
+  });
+
+  test('called tiny before he pressed: his words are looked at once more when it moves to work', async () => {
+    const TRIAGED = '2026-12-26T10:00:00.000Z';
+    const record = triage({ size: 'tiny', risk: low });
+    const asked: (string | undefined)[] = [];
+    const waits = (beside: string | Error | undefined, over: Partial<Task> = {}) =>
+      workWorld(
+        [
+          wish({
+            ...{ title: 'Say tomatoes', ask: { text: 'It says tomatos.', source: 'session:lead' }, askedBy: 'agent' },
+            work: { kind: 'make', stage: 'triage', triage: record },
+            history: [
+              ...wish().history,
+              {
+                ...{ seq: 2, at: TRIAGED, actor: { kind: 'daemon' }, type: 'triaged' },
+                ...{ kind: 'make', size: 'tiny', risk: 'low', route: 'spec', made: [], lane: 'new' },
+              },
+            ] as Task['history'],
+            ...over,
+          }),
+        ],
+        {
+          loops: new MemoryLoopDecisions('on'),
+          beside: async (_task, since) => {
+            asked.push(since);
+            if (beside instanceof Error) throw beside;
+            return beside;
+          },
+        },
+      );
+    const go = { stage: 'work', reason: 'it is small' } as const;
+
+    const held = waits('and delete the old accounts');
+    await expect(held.work.move(F8, go, LEAD)).rejects.toThrow(
+      '&F8 is about deleting something ("delete the old accounts"), which always gets a plan first',
+    );
+    expect(held.store.cards.get(F8)?.work.stage).toBe('triage');
+    // Only what came after the triage: the rest was judged with it.
+    expect(asked).toEqual([TRIAGED]);
+    await expect(waits(new Error('Asks is down')).work.move(F8, go, LEAD)).rejects.toThrow(
+      'run the same command again',
+    );
+
+    for (const harmless of ['in blue, please', undefined]) {
+      const small = waits(harmless);
+      const moved = await small.work.move(F8, go, LEAD).then(
+        () => 'moved',
+        (error: unknown) => String(error),
+      );
+      // The table of moves wants its plan then; that is another sentence, and not about his words.
+      expect(moved).toContain('cannot move to work');
+      expect(moved).not.toContain('always gets a plan first');
+    }
+    // One that was at work, was parked and goes on: it began before those words, and a triage is not taken there.
+    const parked = waits('and delete the old accounts', {
+      work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never,
+    });
+    const back = await parked.work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD).then(
+      () => 'moved',
+      (error: unknown) => String(error),
+    );
+    expect(back).toBe('moved');
+
+    // The owner moves their own task as they like.
+    const his = await waits('and delete the old accounts')
+      .work.move(F8, go, OWNER)
+      .then(
+        () => '',
+        (error: unknown) => String(error),
+      );
+    expect(his).not.toContain('always gets a plan first');
   });
 
   test('a harmless wish stays tiny, and so does a question', async () => {

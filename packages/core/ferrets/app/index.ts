@@ -90,5 +90,7 @@ export default provideToShell(
       [FERRETS_FILE_OPEN_HOOK]: ({ client }) => createFileOpen(client),
     },
     deviceSettings: { 'needs-you': deviceSetting('needs-you') },
+    // The words typed on New ferret for a machine this browser is no longer paired with go with it.
+    forget: daemon => import('./features/new-ferret/new-ferret-kept.ts').then(({ forgetForms }) => forgetForms(daemon)),
   },
 );

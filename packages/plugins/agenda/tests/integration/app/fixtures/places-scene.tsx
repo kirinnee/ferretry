@@ -5,14 +5,18 @@
  *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
  *   ?cut=1                             the open read has more behind it (the group counts say "n+")
+ *   ?notices=1                         notices that wait for a Got it, that only tell, and older ones; what the page sends is in `window.noticesSent`
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
  *   ?item=1&wide=readable|balanced     one open item instead of the list, at this conversation width (none: full)
+ *   ?topic=1[&panel=1]                a topic page's Decisions tab and its "What changed" line (panel=1: 400 px wide in any window)
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
-import { deviceControls } from '@ferretry/app';
+import { type ChangeReads, ChangesSince, deviceControls } from '@ferretry/app';
+import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { TopicPage as TopicPageHost } from '../../../support/app/topic-page-host.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -88,6 +92,41 @@ const MORE = [
 ];
 const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
 const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;
+/** `?notices=1`: what waits for a Got it, what only tells (more than a phone shows), and what was there before notices counted. */
+const notices = params.get('notices') === '1';
+const notice = (n: number, noticeAs: string, over: Record<string, unknown>) =>
+  row(n, { type: 'notice', noticeAs, version: 1, ...(noticeAs === 'told' ? { told: true } : {}), ...over });
+const machine = (raiser: string) => ({ from: undefined, raisedBy: 'daemon', raiser });
+const flag = (n: number, title: string) =>
+  notice(n, 'counts', { ...machine('warden'), about: { kind: 'ferret', ref: `ferret-${n}` }, title });
+let NOTICES = [
+  row(50, { type: 'choice', title: 'Which colour for the shed door?', from: 'ferret-1' }),
+  notice(51, 'counts', { title: 'The garden page is live now', from: 'ferret-2' }),
+  notice(52, 'counts', { ...machine('usage'), title: 'Login “garden” has used half of its day' }),
+  ...(params.get('flags') === '1'
+    ? ['mira', 'nova', 'pip', 'juno', 'otto', 'fern'].map((name, at) =>
+        flag(60 + at, `${name} has been quiet for two hours`),
+      )
+    : []),
+  notice(70, 'told', { title: 'The seed list is sorted by month', from: 'ferret-1' }),
+  notice(71, 'told', { ...machine('warden'), title: 'Yesterday: 12 ferrets worked, none was stuck' }),
+  ...Array.from({ length: params.get('many') === '1' ? 14 : 0 }, (_, at) =>
+    notice(100 + at, 'told', { title: `Small word number ${at + 1}`, from: 'ferret-1' }),
+  ),
+  notice(80, 'old', { title: 'The watering plan was moved to Monday', from: 'ferret-2', at: ago(3000) }),
+  notice(81, 'old', { ...machine('warden'), title: 'The load of this computer was high for an hour', at: ago(4000) }),
+  notice(82, 'old', { title: 'The old lantern is mended', from: 'ferret-1', at: ago(5000) }),
+];
+const sent: unknown[] = [];
+Object.assign(window, { noticesSent: sent });
+const actOn = (body: { readonly act: string; readonly asks: readonly { readonly id: string }[] }) => {
+  sent.push(body);
+  const named = new Set(body.asks.map(each => each.id));
+  NOTICES = NOTICES.flatMap(each =>
+    !named.has(each.id) ? [each] : body.act === 'seen' ? [{ ...each, noticeAs: 'seen' }] : [],
+  ) as typeof NOTICES;
+  return { done: [...named] };
+};
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
   row(41, {
@@ -148,7 +187,144 @@ const ITEM = {
   },
 };
 
+/** `?item=2`: the same item, but its yes needs a typed word (the typed-yes look: one warning edge, locked and awake). */
+const RISKY_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'allow', label: 'Overwrite the plan' },
+    { id: 'deny', label: 'Keep the plan' },
+  ],
+  recommended: 'deny',
+};
+const RISKY_REQUEST = { yes: ['allow'], match: { yes: 'allow', text: 'garden-plan' } };
+const RISKY = {
+  ...ITEM,
+  action: RISKY_ACTION,
+  request: RISKY_REQUEST,
+  agenda: {
+    ...ITEM.agenda,
+    rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
+  },
+};
+/** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+const PAGED_ACTION = { ...ITEM_ACTION, recommended: 'wall' };
+const PAGED = {
+  ...ITEM,
+  action: PAGED_ACTION,
+  page: {
+    type: 'choice',
+    need: 'Pick the place for the table.',
+    basis: 'Forty neighbours said they will come, and the plan has room for one long table.',
+    around: '- Last year the table stood in the sun.\n- Nobody sat there before five.',
+    idea: true,
+    leftOut: [],
+    tabs: [],
+  },
+  agenda: {
+    ...ITEM.agenda,
+    whereWeAre: 'The north side and the wall are free; the middle is not.',
+    context: '',
+    rounds: [{ action: PAGED_ACTION, after: 'I draw it on the plan.' }],
+  },
+};
+const itemOf = (): typeof ITEM => {
+  const which = new URLSearchParams(location.search).get('item');
+  return which === '2' ? (RISKY as unknown as typeof ITEM) : which === '3' ? (PAGED as unknown as typeof ITEM) : ITEM;
+};
+
+/** `?topic=1` (and `&panel=1`): a topic's Decisions tab and its "What changed" line, drawn by the real panel and the real shared control. */
+const topicScene = params.get('topic') === '1';
+/** `&long=1` adds what a reader cannot take in: twelve answers of 120 characters, three of which one is long, and a single one. */
+const LONG_WORDS =
+  'where the long table of the garden party stands this year, so that nobody sits in the sun before five and the wind stays off the cake';
+const longAnswers = (count: number): { id: string; label: string }[] =>
+  Array.from({ length: count }, (_, at) => ({ id: `o${at}`, label: `Choice ${at + 1}: ${LONG_WORDS}`.slice(0, 120) }));
+const TOPIC_ROWS: {
+  id: string;
+  title: string;
+  recommended: string;
+  single?: boolean;
+  options?: { id: string; label: string }[];
+}[] = [
+  { id: 'A71', title: 'Where shall the long table stand this year?', recommended: 'middle' },
+  { id: 'A72', title: 'Paint the shed door', recommended: 'green' },
+  ...(params.get('long') === '1'
+    ? [
+        { id: 'A73', title: 'Twelve long answers', recommended: 'o0', options: longAnswers(12) },
+        {
+          id: 'A74',
+          title: 'Three answers, one long',
+          recommended: 'yes',
+          options: [
+            { id: 'yes', label: 'Yes' },
+            { id: 'no', label: 'No' },
+            { id: 'longer', label: LONG_WORDS.slice(0, 120) },
+          ],
+        },
+        { id: 'A75', title: 'One single answer', recommended: '', single: true },
+      ]
+    : []),
+];
+const topicAnswerFor = (route: string, id: string | undefined): unknown => {
+  const refuse = (status: number): never => {
+    throw Object.assign(new Error('refused'), { status, code: 'refused' });
+  };
+  if (route === 'GET /v1/topics/:id')
+    return {
+      id,
+      etag: 'e1',
+      state: 'open',
+      topic: { title: 'The garden party', premise: 'Everybody comes.', context: '', tabs: [], pinned: [] },
+      agendas: TOPIC_ROWS.map(each => ({
+        id: each.id,
+        title: each.title,
+        state: 'open',
+        waiting: 'owner',
+        // The list and the item say the same kind: a card draws no answers while they differ (the round moved on).
+        action: each.single === true ? 'got-it' : 'choice',
+        urgency: 1,
+        at: ago(30),
+      })),
+      updatedAt: ago(10),
+    };
+  const found = TOPIC_ROWS.find(each => each.id === id);
+  if (route === 'GET /v1/agendas/:id' && found !== undefined)
+    return {
+      id: found.id,
+      etag: `${found.id}.v1`,
+      agenda: { title: found.title, premise: 'p', whereWeAre: 'It is open.', links: { tasks: [] } },
+      action:
+        found.single === true
+          ? { type: 'got-it' }
+          : {
+              type: 'choice',
+              options:
+                found.options ??
+                (found.id === 'A71'
+                  ? [
+                      { id: 'north', label: 'On the north side, where the shade lasts until four' },
+                      { id: 'middle', label: 'In the middle' },
+                      { id: 'wall', label: 'Along the wall' },
+                    ]
+                  : [
+                      { id: 'green', label: 'Green' },
+                      { id: 'blue', label: 'Blue' },
+                    ]),
+              recommended: found.recommended,
+              why: 'It is cheaper.',
+            },
+    };
+  return route === 'GET /v1/agenda/asks/:ask'
+    ? { ...row(71, { type: 'agenda', title: 'Ask' }), why: 'Ask', howToResolve: 'Which?', version: 1 }
+    : refuse(404);
+};
+const CHANGES: ChangeReads = {
+  previous: async () => ({ at: '2026-12-20T23:42:00.000Z' }),
+  changes: async () => ({ at: '2026-12-20T23:42:00.000Z', changes: [] }),
+};
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
+  if (topicScene) return topicAnswerFor(route, id);
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
       ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
@@ -157,9 +333,9 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       version: 1,
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
-  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return ITEM;
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
   if (route === 'GET /v1/ferrets')
-    return answered
+    return answered || notices
       ? [
           { id: 'ferret-1', name: 'nova' },
           { id: 'ferret-2', name: 'mira' },
@@ -213,6 +389,8 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       indexed: { cards: 0, asks: 1 },
     };
   if (empty) return pageOf([]);
+  if (notices && query?.type !== 'topic' && query?.state === 'open')
+    return pageOf(query.requests === 'only' ? [] : NOTICES);
   if (query?.type === 'topic') return pageOf(query.state === 'archived' ? ARCHIVED : TOPICS);
   if (query?.state === 'answered,dismissed') return pageOf(CLOSED);
   // Two lists, as the machine keeps them: the Requests, and the items without them.
@@ -224,8 +402,13 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
 };
 
 const client = {
-  call: async (route: string, init?: { query?: Record<string, string>; params?: Record<string, string> }) =>
-    answerFor(route, init?.query, init?.params?.id),
+  call: async (
+    route: string,
+    init?: { query?: Record<string, string>; params?: Record<string, string>; body?: unknown },
+  ) =>
+    route === 'POST /v1/agenda/notices'
+      ? actOn(init?.body as Parameters<typeof actOn>[0])
+      : answerFor(route, init?.query, init?.params?.id),
   conditional: async (route: string, _params: unknown, init?: { query?: Record<string, string> }) => ({
     status: 200,
     etag: `"${JSON.stringify(init?.query ?? {})}"`,
@@ -248,6 +431,7 @@ const runtime = {
   connection: daemonConnection({ daemonId: 'fy_daemon_scene' }),
   name: 'This machine',
   clearPort: { clientFor: () => undefined },
+  refresh: () => void store.refresh('fy_daemon_scene' as never, client as never),
 } as unknown as AgendaRuntime;
 
 const wide = params.get('wide');
@@ -256,13 +440,29 @@ if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceContro
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    params.get('item') === '1' ? (
+    topicScene ? (
+      <RouterProvider>
+        <div className="fy-main" style={params.get('panel') === '1' ? { width: 400 } : undefined}>
+          <div className="fy-topic-box">
+            <div className="fy-topic">
+              <h1 className="fy-topic__title">The garden party</h1>
+              <section className="fy-topic__panel">
+                <TopicPageHost onBack={() => undefined} runtime={runtime} tab="decisions" topic="A40" />
+              </section>
+              <ChangesSince compare={diffBlocks} id="A40" reads={CHANGES} subject="topic:A40" version="e1" />
+            </div>
+          </div>
+        </div>
+      </RouterProvider>
+    ) : params.get('item') === '1' || params.get('item') === '2' || params.get('item') === '3' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
         </div>
       </RouterProvider>
     ) : (
-      <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />
+      <RouterProvider>
+        <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />
+      </RouterProvider>
     ),
   );

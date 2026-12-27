@@ -5,7 +5,7 @@ import type { SendUnaccountedReason } from '../../../contract/index.ts';
 import type { ClockPort, SerialExecutor } from '../../../contract/index.ts';
 import type { SessionId } from '../../../contract/index.ts';
 import { paneMidTurn, typedIntoBusyPane } from '../../../contract/index.ts';
-import { strandablePointer, strandableText } from '../../../contract/index.ts';
+import { readableSince, strandablePointer, strandableText } from '../../../contract/index.ts';
 import {
   attemptsAllowed,
   deadlineOf,
@@ -23,6 +23,7 @@ import {
   type SendRepository,
   SendRetypeWithheld,
   SendDraftRefused,
+  type SendPaneObservation,
   type SendTarget,
   type SendTerminal,
   type SendTracking,
@@ -100,9 +101,11 @@ interface SendChannelPort {
   fallBackToTyping(id: SessionId, record: SendRecord): Promise<void>;
 }
 
-/** Tells an agent that its message did not arrive. */
+/** Tells an agent that its message did not arrive, or that one it was told so about did after all. */
 export interface SendFailureNotifier {
   notify(sender: string, recipient: SessionId, record: SendRecord): Promise<void>;
+  /** The correction. Says nothing to a sender that never got the failure notice of this send. */
+  arrived(sender: string, recipient: SessionId, record: SendRecord): Promise<void>;
 }
 
 /**
@@ -545,7 +548,10 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     permitted?: PermittedEvidence,
   ): Promise<void> {
     if (record.path === 'channel') this.ports.channel.received(id, record.sendId);
-    await this.patch(id, record, {
+    // Its senders may have been told it could not be confirmed. The correction is written WITH the fate, as the failure's
+    // own debt is, and the notifier says it only to a sender that really was told.
+    const corrected = maybeToldOtherwise(record) ? failureAudience(record) : [];
+    const delivered = await this.patch(id, record, {
       fate: 'delivered',
       fateAt: this.ports.clock.now(),
       evidence: verdict.delivered,
@@ -564,8 +570,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       unaccountedReason: undefined,
       retryable: undefined,
       cancelEffect: undefined,
-      // Delivered after all: the "it did not arrive" news a crash left owed would now be false.
-      noticesOwed: undefined,
+      // Delivered after all: the "it did not arrive" news a crash left owed would now be false, so it is replaced.
+      noticesOwed: corrected.length > 0 ? corrected : undefined,
     });
     await this.ports.repository.journal(id, 'control.send_delivered', {
       sendId: record.sendId,
@@ -573,6 +579,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       // A repair says what it corrected, so the history shows the earlier fate was a reading failure.
       ...(isOpenSend(record) ? {} : { corrected: record.fate }),
     });
+    if (delivered !== undefined && corrected.length > 0) await this.tell(id, delivered, corrected);
   }
 
   private async queued(
@@ -799,12 +806,18 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // Still reading a long transcript is waiting, not unreadable: the lead's 369 MB transcript was called
     // unreadable on every look, each send to it settled "unconfirmed" and its sender was told it may need
     // sending again — though every one had arrived. The hold ceiling still ends a read that never finishes.
-    if (!reading.readable && reading.catchingUp === true) return await this.holdOff(id, record, now);
-    if (!reading.readable) {
+    const readable = readableSince(reading, this.lookedForSince(record));
+    if (!readable && reading.catchingUp === true) return await this.holdOff(id, record, now);
+    if (!readable) {
       // A harness parked on a dialog writes no transcript at all, so "unreadable" was true and useless:
       // the screen says what is wrong, and the person can fix it. A transcript that was never PROVEN
       // is said as itself, because its remedy is a restart and a re-send would only add a copy.
       const blocked = await this.ports.terminal.observe(id).catch(() => undefined);
+      // A read that cannot prove absence can still show the harness HOLDING the message, and so can the screen: that is
+      // waiting, not doubt. Asked before anything is said, or a busy ferret's sender hears "could not confirm" in seconds.
+      if (blocked?.blockingPrompt === undefined && reading.unbound !== true)
+        if (await this.heldByLiveHarness(id, record, verdict, hold, blocked))
+          return await this.holdOff(id, record, now);
       const reason: SendUnaccountedReason =
         blocked?.blockingPrompt !== undefined
           ? 'blocked_by_prompt'
@@ -894,7 +907,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (again?.delivered !== undefined) {
         return { ...current, fate: 'delivered', evidence: again.delivered };
       }
-      if (!fresh.readable || again?.holding === true) return await this.holdOff(id, current, now);
+      if (!readableSince(fresh, this.lookedForSince(current)) || again?.holding === true)
+        return await this.holdOff(id, current, now);
       // A claimed receipt cannot prove delivery twice, but its words still rule out absence.
       const alone = judgeWatchedSends([current], new Set(), fresh.inputs, this.settings.matchSlackMs).get(
         record.sendId,
@@ -932,6 +946,30 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         : retried;
     }
     return await this.settle(id, record, 'timed_out', reason);
+  }
+
+  /** The instant a send is looked for since: its acceptance, less the slack between the two clocks. */
+  private lookedForSince(record: SendRecord): number {
+    return Date.parse(record.acceptedAt) - this.settings.matchSlackMs;
+  }
+
+  /** Whether a harness that still runs holds this send: its own queue record, the screen, or a turn it was typed behind. */
+  private async heldByLiveHarness(
+    id: SessionId,
+    record: SendRecord,
+    verdict: SendVerdict | undefined,
+    hold: PaneHold,
+    pane: SendPaneObservation | undefined,
+  ): Promise<boolean> {
+    if (pane === undefined || !pane.alive || pane.dead) return false;
+    const target = await this.ports.repository.read(id);
+    if (target === undefined || TERMINAL_SEND_STATUSES.has(target.status)) return false;
+    return (
+      verdict?.holding === true ||
+      hold === 'queue' ||
+      hold === 'composer' ||
+      (paneMidTurn(target, pane) && typedIntoBusyPane(record))
+    );
   }
 
   /**
@@ -1126,11 +1164,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    * notice's attempt, never its delivery. A notice that throws stays owed for the next look.
    */
   private async tell(id: SessionId, record: SendRecord, owed: readonly SendNoticeOwed[]): Promise<SendRecord> {
+    const arrived = record.fate === 'delivered';
     let current = record;
     let remaining = owed;
     for (const member of owed) {
-      const sent = await this.ports.notifier
-        .notify(member.from, id, { ...current, sendId: member.sendId })
+      const news = { ...current, sendId: member.sendId };
+      const sent = await (arrived
+        ? this.ports.notifier.arrived(member.from, id, news)
+        : this.ports.notifier.notify(member.from, id, news)
+      )
         .then(() => true)
         .catch(() => false);
       if (!sent) continue;
@@ -1146,13 +1188,26 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   }
 }
 
-/** A final fate that still owes its senders news: only an unconfirmed or timed-out send is ever told of. */
+/**
+ * A final fate that still owes its senders news: an unconfirmed or timed-out send is told of, and a delivered one only as
+ * the correction of such news.
+ */
 function owesNotices(record: SendRecord): boolean {
   return (
-    (record.fate === 'unaccounted' || record.fate === 'timed_out') &&
+    (record.fate === 'unaccounted' || record.fate === 'timed_out' || record.fate === 'delivered') &&
     record.noticesOwed !== undefined &&
     record.noticesOwed.length > 0
   );
+}
+
+/**
+ * Whether an agent may have been told that this send, delivered now, could not be confirmed: it was final, or it was
+ * opened again since (a later attempt, an Enter pressed for it). Only a MAY: the notifier asks the sender's own ledger.
+ */
+function maybeToldOtherwise(record: SendRecord): boolean {
+  if (record.senderKind !== 'agent') return false;
+  if (record.fate === 'unaccounted' || record.fate === 'timed_out') return true;
+  return isOpenSend(record) && ((record.attempt ?? 1) > 1 || (record.submitNudges ?? 0) > 0);
 }
 
 /** Who is told a send failed, and under which message id: every member of a combined turn, else its one sender. */

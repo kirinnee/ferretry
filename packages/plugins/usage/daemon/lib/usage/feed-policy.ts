@@ -122,3 +122,11 @@ export function parseUsageAccounts(payload: unknown): readonly AccountUsage[] | 
   if (rows === undefined) return undefined;
   return rows.map(parseAccountRow).filter((account): account is AccountUsage => account !== undefined);
 }
+
+/**
+ * The rows of the body `/usage` and `/metrics` serve to a caller with NO credential: the same headroom, without when a
+ * login was read (`readAt` is for the authenticated view only).
+ */
+export function publicUsageRows(rows: readonly AccountUsage[]): readonly AccountUsage[] {
+  return rows.map(({ readAt: _readAt, ...row }) => row);
+}

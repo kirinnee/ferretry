@@ -23,8 +23,8 @@ const ROWS: Readonly<
   Record<string, readonly [raiser: string, key: string | undefined, kind: RaiseInput['kind'], is: string | undefined]>
 > = {
   code: ['vault', 'vault.input:0123456789abcdef0123456789abcdef', 'input', 'own'],
-  codeTwin: ['vault', oneOffKey('vault.input:0123456789abcdef0123456789abcdef'), 'task', 'twin'],
-  codeTopic: ['vault', oneOffTopicKey('vault.input:0123456789abcdef0123456789abcdef'), 'task', 'twin'],
+  codeTwin: ['vault', oneOffKey('vault.input:0123456789abcdef0123456789abcdef'), 'task', undefined],
+  codeTopic: ['vault', oneOffTopicKey('vault.input:0123456789abcdef0123456789abcdef'), 'task', undefined],
   phone: ['accounts', 'accounts.phone-approval:pa_1', 'notice', 'own'],
   ended: ['logins', 'logins.login-ended:work', 'notice', 'own'],
   limit: ['logins', 'logins.limit:work', 'notice', undefined],

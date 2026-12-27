@@ -70,7 +70,14 @@ export const composeQuotedDraft = (draft: string, selection: string): string => 
 export interface ReplaceDraftOptions {
   readonly focus?: boolean;
   readonly note?: string;
+  /** Beside `note`: the words of a button that puts the box back as it was before this delivery. */
+  readonly takeOut?: string;
+  /** What that button puts back, when it is not what stands in the box now (the words were put there before a reload). */
+  readonly before?: string;
 }
+
+/** What a box holds beside its words (files, a place), as words an answer can carry; or the sentence why it cannot go now. */
+export type ComposerExtras = { readonly words: string } | { readonly wait: string };
 
 /** A mounted composer, addressable by the daemon and ferret it belongs to. */
 export interface ComposerQuoteTarget extends DaemonFerretScope {
@@ -78,6 +85,10 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly draft: () => string;
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
+  /** Those files and that place as words an ANSWER carries (each file by its `%attachment:` token). Absent: only a message takes them. */
+  readonly extras?: () => ComposerExtras;
+  /** The answer took them: they leave the box, on every device. */
+  readonly clearExtras?: () => void;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

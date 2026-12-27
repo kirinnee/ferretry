@@ -1,4 +1,4 @@
-import { milliseconds } from '@ferretry/std';
+import { milliseconds, NIX_FEATURE_ARGS } from '@ferretry/std';
 import type { ExecutableFacts, SpawnPort } from '@ferretry/kernel/contract';
 import {
   type InstallFacts,
@@ -67,7 +67,7 @@ async function executableNixFacts(
     homeManager: false,
   };
   if (candidates[0]?.startsWith('/nix/store/')) {
-    const listed = await seams.run(['nix', 'profile', 'list', '--json']);
+    const listed = await seams.run(['nix', ...NIX_FEATURE_ARGS, 'profile', 'list', '--json']);
     if (listed !== undefined && listed.code === 0) {
       try {
         profile = parseNixProfileList(JSON.parse(listed.stdout), candidates);

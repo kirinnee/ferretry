@@ -19,6 +19,7 @@ import {
   runtimeNameProblem,
   runtimeProfileLine,
   sameLoginAndProfile,
+  sharedAccountWords,
   sharedWith,
   slug,
   suggestedRuntimeName,
@@ -674,5 +675,16 @@ describe('runtimeModelWords: the model a ferret starts on, in words', () => {
       },
     } as never);
     expect(runtimeModelWords(native)).toBe('DeepSeek Flash');
+  });
+});
+
+describe('sharedAccountWords', () => {
+  it('names two runtimes on one account, and three', () => {
+    expect(sharedAccountWords(['antigravity', 'antigravity-2'])).toBe(
+      'antigravity and antigravity-2 will both use this account and share its limits.',
+    );
+    expect(sharedAccountWords(['antigravity', 'antigravity-2', 'antigravity-3'])).toBe(
+      'antigravity, antigravity-2 and antigravity-3 will all use this account and share its limits.',
+    );
   });
 });

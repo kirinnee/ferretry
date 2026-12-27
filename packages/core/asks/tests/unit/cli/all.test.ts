@@ -67,7 +67,7 @@ const topicRead = (topic: Fake['topics'][number]) => ({
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
-  extra: { own?: Own[]; topicsOff?: boolean } = {},
+  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string } = {},
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
   questions?: { id: string; title: string; tasks: string[] }[],
   /** The machine's list of questions was cut at its hundred: the answer says there are more. */
@@ -85,6 +85,7 @@ function world(
       if (route === 'GET /v1/agendas') {
         if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
         return {
+          ...(extra.agendaMode === undefined ? {} : { agendaMode: extra.agendaMode }),
           ...(extra.topicsOff === true
             ? { topicsOff: true }
             : {
@@ -217,8 +218,9 @@ describe('fy agenda all', () => {
     expect(page).toContain('first page: On track.');
     expect(page).toContain('(20m ago)');
     // The topic that owes the ferret something comes first.
-    expect(page.indexOf('A102')).toBeLessThan(page.indexOf('A101'));
-    expect(page.indexOf('A101')).toBeLessThan(page.indexOf('A106'));
+    expect(page.indexOf('#T102')).toBeGreaterThan(-1);
+    expect(page.indexOf('#T102')).toBeLessThan(page.indexOf('#T101'));
+    expect(page.indexOf('#T101')).toBeLessThan(page.indexOf('#T106'));
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
     expect(page).not.toContain('Not shown');
     // In a topic the answered item comes before the open one, and the record sentence stands before the page.
@@ -365,7 +367,7 @@ describe('fy agenda all', () => {
     const page = await agendaAll(client, options());
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
     expect(page).toContain('200 open topics, 200 open items');
-    const shown = (page.match(/^A1\d{3} {2}/gmu) ?? []).length;
+    const shown = (page.match(/^#T1\d{3} {2}/gmu) ?? []).length;
     const hidden = Number(/Not shown: (\d+) topics/u.exec(page)?.[1]);
     expect(shown).toBeGreaterThan(10);
     expect(shown + hidden).toBe(200);
@@ -402,7 +404,8 @@ describe('fy agenda all', () => {
     const { client } = world(SIX.slice(0, 1), snapshot([humanItem('A7', 'approve the deploy')], { sessionId: ME }));
     const page = await agendaAll(client, options());
     expect(page).toContain('1 old-kind item on no topic');
-    expect(page.indexOf('Old-kind items (no topic):')).toBeGreaterThan(page.indexOf('A101'));
+    expect(page.indexOf('Old-kind items (no topic):')).toBeGreaterThan(page.indexOf('#T101'));
+    expect(page).toContain('#T101');
     expect(page).toContain('A7  approve the deploy  · asked, no answer yet');
   });
 
@@ -498,7 +501,7 @@ describe('what the daemon really gives, and what is left out', () => {
     );
     expect(page).toContain('A599');
     expect(page).toContain('his answer: choose "go"');
-    expect(page).toMatch(/…and 4 more open: fy topic show A400/u);
+    expect(page).toMatch(/…and 4 more open: fy topic show T400/u);
   });
 
   test('a topic too big for what is left shrinks to one line with its counts, and the answered one is not lost', async () => {
@@ -521,7 +524,7 @@ describe('what the daemon really gives, and what is left out', () => {
     });
     const page = await agendaAll(world(crowd).client, options());
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
-    expect(page).toContain('A690');
+    expect(page).toContain('#T690');
     expect(page).toContain('A691');
     // The page is filled in two rounds: every topic keeps its title line and what he answered, the open items are what is counted away.
     expect(page).toContain('his answer: choose "yes"');
@@ -599,7 +602,8 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toMatch(/A21 .*he form answered: 1\. Which region: EU/u);
     expect(page).toMatch(/A22 .*he marked it done, or answered in his own words: `fy transcript ferret-1 --tail`/u);
     expect(page).toMatch(/A24 .*none of those, use the third/u);
-    expect(page.indexOf('A21')).toBeLessThan(page.indexOf('A101'));
+    expect(page.indexOf('#T101')).toBeGreaterThan(-1);
+    expect(page.indexOf('A21')).toBeLessThan(page.indexOf('#T101'));
   });
 
   test('while open items wait, at most four answered ones are listed under a topic, the rest counted, and the page says how to be done with one', async () => {
@@ -615,7 +619,7 @@ describe('what the daemon really gives, and what is left out', () => {
     );
     expect(page).toContain('A699');
     expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
-    expect(page).toContain('…and 4 more answered by him, not listed: fy topic items A400 --state answered');
+    expect(page).toContain('…and 4 more answered by him, not listed: fy topic items T400 --state answered');
     expect(page).toContain('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
     expect(page).not.toContain('fy topic agenda put');
   });
@@ -629,7 +633,7 @@ describe('what the daemon really gives, and what is left out', () => {
     }));
     const page = await agendaAll(world(topic(answeredItems)).client, options());
     expect(page).not.toContain('more open');
-    expect(page).toContain('…and 2 more answered by him, not listed: fy topic items A400 --state answered');
+    expect(page).toContain('…and 2 more answered by him, not listed: fy topic items T400 --state answered');
   });
 
   test('older closed items are pointed to with the command that lists them', async () => {
@@ -638,7 +642,7 @@ describe('what the daemon really gives, and what is left out', () => {
       moreClosed: '2026-12-01T00:00:00.000Z~A12',
     }));
     const page = await agendaAll(more, options());
-    expect(page).toContain('older closed items are not listed: fy topic items A400 --state closed');
+    expect(page).toContain('older closed items are not listed: fy topic items T400 --state closed');
   });
 
   /** A client that answers like the daemon but leaves the reads `hangs` names without an answer, and ends the deadline soon after. */
@@ -669,7 +673,7 @@ describe('what the daemon really gives, and what is left out', () => {
     };
     const page = await agendaAll(unreadable, options());
     expect(page).toContain('5 of 6 open topics read');
-    expect(page).toContain('Not read in time: 1 topic: A103.');
+    expect(page).toContain('Not read in time: 1 topic: #T103.');
     expect(page).toContain('A107');
     expect(page).not.toContain('A112');
   });
@@ -724,7 +728,9 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).not.toContain('Not read in time');
     expect(page).not.toContain('could not be read in time');
     // What was left with its title on purpose says so, with the command that reads one.
-    expect(page).toMatch(/\d+ items? on the topics further down are? shown by title only, to keep this page short: /u);
+    expect(page).toMatch(
+      /\d+ items? on the topics further down (?:is|are) shown by title only, to keep this page short: /u,
+    );
   });
 
   test('the item reads go through ONE pool of eight, what he answered first, and a read that fails leaves its title and the page stands', async () => {
@@ -930,8 +936,8 @@ describe('what the daemon really gives, and what is left out', () => {
     const { client } = world(FORTY);
     const page = await agendaAll(client, options());
     expect(page).toContain('his answer: choose "yes"');
-    expect(page.indexOf('A1039')).toBeGreaterThan(-1);
-    expect(page.indexOf('A1039')).toBeLessThan(page.indexOf('A1000'));
+    expect(page.indexOf('#T1039')).toBeGreaterThan(-1);
+    expect(page.indexOf('#T1039')).toBeLessThan(page.indexOf('#T1000'));
   });
 
   test('the time runs out in the item reads: every topic is still counted and none is named as not read', async () => {
@@ -1226,6 +1232,14 @@ describe('items that no topic holds (topics off, or an item that stands on none)
     const on = await run(SIX, { own: [{ id: 'A502', title: 'May I delete?', request: true }] });
     expect(on).toContain('A502  [Request]  May I delete?');
     expect(on).toContain('1 open item on no topic');
+  });
+
+  test('says how the agenda switch stands now, under its first line; an older daemon says nothing of it', async () => {
+    const second = async (agendaMode?: string) =>
+      (await run(SIX, agendaMode === undefined ? {} : { agendaMode })).split('\n')[1];
+    expect(await second('off')).toStartWith('Agenda is OFF for you, as of now');
+    expect(await second('on')).toStartWith('Agenda is ON for you, as of now');
+    expect(await second()).not.toContain('Agenda is');
   });
 
   test('topics off and nothing to list is still a page, not a failure', async () => {

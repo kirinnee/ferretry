@@ -11,9 +11,9 @@
  * It is for showing, counting and searching. A raiser that finds its own row, and what decides about the phone (`isRequestAsk`), do not use it.
  */
 import type { AskRow } from './find.ts';
-import { oneOffHash, oneOffKey, oneOffTopicKey } from './topics.ts';
+import { oneOffHash } from './topics.ts';
 
-/** `own`: the Request itself. `twin`: a small agenda or topic made beside one, which only says it again. */
+/** `own`: the Request itself. (What an older build made beside one is no Request: it is an ordinary item the owner closes.) */
 export type RequestMark = NonNullable<AskRow['request']>;
 
 /** Whatever plugin raises them, the daemon's own approvals and inputs are Requests. */
@@ -40,10 +40,9 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   create: ['create-spend:*'],
 };
 
-/** Raised with no raise key: the sign-in ahead of time (Logins), and the topics made for it and for a held setting. */
+/** Raised with no raise key: the sign-in ahead of time (Logins). */
 const KEYLESS: Readonly<Record<string, readonly AskRow['type'][]>> = {
-  logins: ['agenda', 'topic'],
-  kernel: ['topic'],
+  logins: ['agenda'],
 };
 
 export interface RequestRowFacts {
@@ -56,30 +55,23 @@ export interface RequestRowFacts {
 const regexOf = (glob: string): RegExp =>
   new RegExp(`^${glob.replaceAll(/[.+?^${}()|[\]\\]/gu, String.raw`\$&`).replaceAll('*', '.*')}$`, 'su');
 
-const own = (globs: readonly string[]): readonly RegExp[] => globs.map(regexOf);
-const twins = (globs: readonly string[]): readonly RegExp[] =>
-  globs.flatMap(glob => [regexOf(oneOffKey(glob)), regexOf(oneOffTopicKey(glob))]);
-
-const MATCHERS: ReadonlyMap<string, { readonly own: readonly RegExp[]; readonly twins: readonly RegExp[] }> = new Map(
-  Object.entries(REQUEST_KEYS).map(([raiser, globs]) => [raiser, { own: own(globs), twins: twins(globs) }]),
+const MATCHERS: ReadonlyMap<string, readonly RegExp[]> = new Map(
+  Object.entries(REQUEST_KEYS).map(([raiser, globs]) => [raiser, globs.map(regexOf)]),
 );
 
 /** What a row is to the owner's Requests, or `undefined` for an item or a notice. */
 export function requestMark({ type, raisedBy, raiser, raiseKey }: RequestRowFacts): RequestMark | undefined {
   if (raisedBy !== 'daemon') return undefined;
   if (REQUEST_TYPES.includes(type)) return 'own';
-  if (raiseKey === null)
-    return KEYLESS[raiser]?.includes(type) === true ? (type === 'topic' ? 'twin' : 'own') : undefined;
-  const keys = MATCHERS.get(raiser);
-  if (keys?.own.some(key => key.test(raiseKey)) === true) return 'own';
-  return keys?.twins.some(key => key.test(raiseKey)) === true ? 'twin' : undefined;
+  if (raiseKey === null) return KEYLESS[raiser]?.includes(type) === true ? 'own' : undefined;
+  return MATCHERS.get(raiser)?.some(key => key.test(raiseKey)) === true ? 'own' : undefined;
 }
 
 const quoted = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 const oneOf = (texts: readonly string[]): string => `(${texts.map(quoted).join(', ')})`;
 
 /**
- * The same table over the columns of `asks`: true for a Request and for its twins, false (never NULL) for everything else, so `NOT` is safe.
+ * The same table over the columns of `asks`: true for a Request, false (never NULL) for everything else, so `NOT` is safe.
  * Constants only: nothing of a caller's is in it.
  */
 export const REQUEST_ROW_SQL: string = `(raised_by = 'daemon' AND (${[
@@ -90,14 +82,13 @@ export const REQUEST_ROW_SQL: string = `(raised_by = 'daemon' AND (${[
   ...Object.entries(REQUEST_KEYS).map(
     ([raiser, globs]) =>
       `(raiser = ${quoted(raiser)} AND (${globs
-        .flatMap(glob => [glob, oneOffKey(glob), oneOffTopicKey(glob)])
         .map(glob => `coalesce(raise_key, '') GLOB ${quoted(glob)}`)
         .join(' OR ')}))`,
   ),
 ].join(' OR ')}))`;
 
-/** How a Request and its twins name each other in a list: a short name of the key they share (it says nothing of the key). */
-const sharedName = (raiseKey: string): string => oneOffHash(raiseKey.replace(/^oneof[ft]:/u, '')).slice(0, 16);
+/** A short name of a Request's key (it says nothing of the key). */
+const sharedName = (raiseKey: string): string => oneOffHash(raiseKey).slice(0, 16);
 
 /**
  * WHAT THE OWNER MAY PUT AWAY from the Requests page, by who raised it and how its key reads: an ended login and a signed-out GitHub account.
@@ -115,7 +106,7 @@ export function canPutAway({ raiser, raiseKey }: Pick<RequestRowFacts, 'raiser' 
 }
 
 /**
- * A list row's fields for a Request: its mark, the name it shares with its twins when it has a raise key, and `putAway` when the owner may
+ * A list row's fields for a Request: its mark, a short name of its key when it has one, and `putAway` when the owner may
  * take it off the page himself. Nothing for any other row.
  */
 export function requestFlag(row: RequestRowFacts): Pick<AskRow, 'request' | 'requestKey' | 'putAway'> {
@@ -124,12 +115,6 @@ export function requestFlag(row: RequestRowFacts): Pick<AskRow, 'request' | 'req
   return {
     request,
     ...(row.raiseKey === null ? {} : { requestKey: sharedName(row.raiseKey) }),
-    ...(request === 'own' && canPutAway(row) ? { putAway: true as const } : {}),
+    ...(canPutAway(row) ? { putAway: true as const } : {}),
   };
-}
-
-/** Requests as the owner reads them: a twin is left out while the Request it repeats is in `rows`, and stays when it is the only one that says it. */
-export function withoutTwins<Row extends Pick<AskRow, 'request' | 'requestKey'>>(rows: readonly Row[]): readonly Row[] {
-  const said = new Set(rows.flatMap(row => (row.request === 'own' ? [row.requestKey] : [])));
-  return rows.filter(row => row.request !== 'twin' || row.requestKey === undefined || !said.has(row.requestKey));
 }

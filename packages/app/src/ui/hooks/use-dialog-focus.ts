@@ -111,9 +111,15 @@ export function useDialogFocus(
   open: boolean,
   ref: RefObject<HTMLElement | null>,
   onClose: () => void,
-  options: { autoFocus?: boolean } = {},
+  options: {
+    autoFocus?: boolean;
+    /** False: no Tab trap (a dialog that does not claim the rest of the page unreachable, because that stays in sight and in use). Default true. */
+    trap?: boolean;
+    /** An Escape typed INSIDE an element matching this selector is that element's own (a terminal, vim): the dialog leaves it alone. */
+    escapeNotFrom?: string;
+  } = {},
 ): DialogFocus {
-  const { autoFocus = true } = options;
+  const { autoFocus = true, trap = true, escapeNotFrom } = options;
 
   // `onClose` is read through a ref so the effect below can depend on `open`
   // ALONE. That is not a tidiness preference — it is what keeps the stack
@@ -147,6 +153,13 @@ export function useDialogFocus(
       // A control INSIDE the dialog already used this Escape (a suggestion list shutting, a vim mode leaving its typing mode): it asked
       // for exactly that and no more, so the dialog stays and what was typed with it.
       if (event.defaultPrevented) return;
+      // Typed inside a part of the page the dialog does not own (a terminal beside it), where Escape means something there.
+      if (
+        escapeNotFrom !== undefined &&
+        event.target instanceof Element &&
+        event.target.closest(escapeNotFrom) !== null
+      )
+        return;
       // The dialog already handled Escape. Do not also deliver a platform close request to a
       // full-screen dialog underneath (or close two layers from this one keystroke).
       event.preventDefault();
@@ -158,7 +171,7 @@ export function useDialogFocus(
       document.removeEventListener('keydown', onKey);
       release();
     };
-  }, [open]);
+  }, [open, escapeNotFrom]);
 
   // Capture the opener before descendant passive effects run. A drawer that
   // deliberately focuses its search input in a child useEffect would otherwise
@@ -205,7 +218,7 @@ export function useDialogFocus(
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key !== 'Tab') return;
+      if (event.key !== 'Tab' || !trap) return;
       const root = ref.current;
       if (!root) return;
       const focusable = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
@@ -227,7 +240,7 @@ export function useDialogFocus(
         first.focus();
       }
     },
-    [ref],
+    [ref, trap],
   );
 
   return { onKeyDown };

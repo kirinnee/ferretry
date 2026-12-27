@@ -151,22 +151,38 @@ export class PreviewUpdates {
   async #count(): Promise<void> {
     const now = this.#options.clock.now();
     const kept = await this.#options.presses.read();
-    // A file that cannot be read counts as a full hour, and the state port never writes over it: the press then starts nothing until the
-    // file is gone, and `fy update` on the computer still works. A start in the future (the clock was moved) counts as one of now.
+    // A file that cannot be read counts as a full hour ONCE: it is replaced by a file that says so, so the press starts nothing for that
+    // hour (also over a restart) and works again after it; `fy update` on the computer works throughout. A start in the future (the
+    // clock was moved) counts as one of now.
     const starts = (kept ?? Array.from({ length: STARTS_AN_HOUR }, () => now))
       .map(at => Math.min(at, now))
       .filter(at => now - at < HOUR_MS)
       .sort((one, other) => one - other)
       .slice(-STARTS_AN_HOUR);
-    const oldest = starts[0];
-    const full = starts.length === STARTS_AN_HOUR && oldest !== undefined;
-    await this.#options.presses.write(full ? starts : [...starts, now]);
+    // A start whose update ENDED WELL is not one of the hour: the press did what it is for, and the next build is a new thing to press for.
+    // The update leaves a report; a "succeeded" one frees the newest start not later than its end, and only ONCE: the press that starts
+    // something removes the report. A failed or rolled-back one, no report and one that cannot be read count as before, so a broken
+    // update cannot loop. A damaged file frees nothing.
+    const endedWell = kept === undefined ? Number.NaN : await this.#endedWell();
+    const freed = Number.isNaN(endedWell) ? -1 : lastAtOrBefore(starts, endedWell);
+    const counted = freed === -1 ? starts : starts.filter((_, index) => index !== freed);
+    const oldest = counted[0];
+    const full = counted.length === STARTS_AN_HOUR && oldest !== undefined;
+    const next = full ? starts : [...counted, now];
+    if (kept === undefined) await this.#options.presses.replaceDamaged(next);
+    else await this.#options.presses.write(next);
     if (!full) return;
     const minutes = Math.ceil((oldest + HOUR_MS - now) / 60_000);
     throw new DaemonUpdateRefusal(
       DAEMON_UPDATE_CODES.tooOften,
       `tried ${String(STARTS_AN_HOUR)} times in the last hour. Try again in ${String(minutes)} ${minutes === 1 ? 'minute' : 'minutes'}, or run fy update on the computer`,
     );
+  }
+
+  /** When the last update ended WELL (its report says so), or NaN: no report, one that cannot be read, a failed or a rolled-back one. */
+  async #endedWell(): Promise<number> {
+    const report = await this.#options.documents.readReport().catch(() => undefined);
+    return report?.outcome === 'succeeded' ? Date.parse(report.finishedAt) : Number.NaN;
   }
 
   #behind(): boolean | null {
@@ -198,6 +214,13 @@ export class PreviewUpdates {
     this.#newest = newest;
     if (before !== true && this.#behind() === true) this.#options.onBehind?.();
   }
+}
+
+/** The index of the newest start that is not later than `end`, or -1 when none is (the starts are sorted, oldest first). */
+function lastAtOrBefore(starts: readonly number[], end: number): number {
+  for (let index = starts.length - 1; index >= 0; index -= 1)
+    if ((starts[index] ?? Number.POSITIVE_INFINITY) <= end) return index;
+  return -1;
 }
 
 /** How the last one ended: its report, or, when its process is gone and left none, that it was cut off. */

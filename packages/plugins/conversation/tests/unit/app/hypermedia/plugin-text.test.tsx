@@ -109,6 +109,8 @@ const setObserver = (value: unknown): void => {
 let originalObserver: PropertyDescriptor | undefined;
 beforeAll(async () => {
   await (await mount(<div />)).unmount();
+  // The plugin's run of prose comes from a chunk the first message asks for (plugin-text.tsx, LazyRun): bring it in now, so no first test races a slow disk against draw()'s short hand-wound waits.
+  await import('../../../../app/hypermedia/plugin-run.tsx');
   originalObserver = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
 });
 // Other suites in this process draw parts that use the DOM's own observer: it is put back when this file is done.

@@ -106,28 +106,33 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         // The row under the box (model, thinking, speed, rings, the agenda number) is ONE line, and the number is in it.
         const status = await page.evaluate(() => {
           const row = document.querySelector('.fy-composer-actions');
-          const kids = [
+          const elements = [
             ...(row?.querySelectorAll('button, .fy-context-ring, .fy-composer-quota, [data-agenda-line]') ?? []),
-          ]
-            .map(k => k.getBoundingClientRect())
-            .filter(r => r.width > 0);
+          ].filter(k => k.getBoundingClientRect().width > 0);
+          const kids = elements.map(k => k.getBoundingClientRect());
           const own = row?.getBoundingClientRect();
           return {
+            // What the row holds, left to right: printed, so a row that overflows says which readout did it.
+            list: elements.map(k => {
+              const r = k.getBoundingClientRect();
+              return `${(k.getAttribute('class') ?? k.tagName).slice(0, 34)}|${(k.textContent ?? '').trim().slice(0, 14)}|x${Math.round(r.x)} w${Math.round(r.width)}`;
+            }),
             height: own?.height ?? 0,
             right: own?.right ?? 0,
-            tops: [...new Set(kids.map(r => Math.round(r.top)))],
+            tops: [...new Set(kids.map(r => Math.round(r.top + r.height / 2)))],
             maxRight: Math.max(...kids.map(r => r.right)),
             number: document.querySelector('[data-agenda-line]')?.textContent ?? null,
           };
         });
+        process.stdout.write(`ROWKIDS ${cell.name}: ${status.list.join(' ; ')}\n`);
+        await run.shot(page, `under-${cell.name}-0-row`);
         expect(status.tops.length, 'the row under the box is one line').toBeLessThanOrEqual(2);
-        expect(status.height, 'the row under the box is one line high').toBeLessThanOrEqual(48);
+        expect(status.height, "the row under the box is 32 px (the dock's fourth place)").toBeLessThanOrEqual(34);
         expect(status.maxRight, 'nothing is cut at the right').toBeLessThanOrEqual(status.right + 0.5);
         expect(status.number, 'the agenda number stands in the row').toMatch(/^\d{2}\+?$/);
         process.stdout.write(
           `STATUSROW ${cell.name}: height ${Math.round(status.height)} px, number ${status.number}\n`,
         );
-        await run.shot(page, `under-${cell.name}-1-empty`);
         await field.click();
         await page.keyboard.type('Hi, one line', { delay: 3 });
         const one = await read(page);
@@ -198,6 +203,26 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
         await settled(page);
         const labels = await putCallOn(page);
+        // The rules in play are the REAL ones: voice's own sheet (voice-mode.css) is in the page next to chat.css, so a weight tie between them shows here.
+        expect(
+          await page.evaluate(() =>
+            [...document.styleSheets].some(sheet => {
+              try {
+                return [...sheet.cssRules].some(rule => rule.cssText.includes('fy-voice-talk-group'));
+              } catch {
+                return false;
+              }
+            }),
+          ),
+          'the real voice sheet is in the page',
+        ).toBe(true);
+        expect(
+          await page.evaluate(() => {
+            const group = document.querySelector('.fy-voice-talk-group');
+            return group === null ? null : getComputedStyle(group).order;
+          }),
+          "the group keeps its own place (voice's phone rule order: 2 does not win)",
+        ).toBe('0');
         process.stdout.write(`CALLBUTTONS ${cell.name}: ${labels.join(', ')}\n`);
         await settled(page);
         const group = () =>
@@ -344,5 +369,315 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await settled(page);
       const r = await read(page);
       expect(r.buttons.every(b => b.y + b.h > r.field.y && b.y < r.field.y + r.field.h)).toBe(true);
+    }));
+
+  // THE ROW'S FINGER BANDS STAY WHERE THEIR KEY IS (pasquale, for the join with the rings): a band that slid up or left would put a press on the box's
+  // lower edge, or on the chip beside it, into the readout. Under every ring (the rings and the single context ring, when the page draws them) a point
+  // 6 px above the box's lower edge answers with the box, never with the ring; and the middle of every runtime chip answers with that chip.
+  for (const width of [390, 344])
+    it(`${width}: a press just above the row, over a ring, is the box's; the middle of a chip is the chip's`, () =>
+      scene.open({ width, height: 800, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        const read = await page.evaluate(() => {
+          const boxBottom = document.querySelector('.fy-composer-row')?.getBoundingClientRect().bottom ?? 0;
+          const rings = [
+            ...document.querySelectorAll<HTMLElement>('.fy-composer-actions :is(.fy-ring, .fy-context-ring)'),
+          ].filter(el => el.getBoundingClientRect().width > 0);
+          const chips = [...document.querySelectorAll<HTMLElement>('.fy-composer-actions [data-runtime-chip]')].filter(
+            el => el.getBoundingClientRect().width > 0,
+          );
+          const over = rings.map(ring => {
+            const r = ring.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, boxBottom - 6);
+            return {
+              ring: ring.className,
+              inRing: hit !== null && (ring.contains(hit) || hit.closest('.fy-composer-actions') !== null),
+            };
+          });
+          const middles = chips.map(chip => {
+            const r = chip.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return { chip: chip.getAttribute('data-runtime-chip'), own: hit !== null && chip.contains(hit) };
+          });
+          return { over, middles, rings: rings.length, chips: chips.length };
+        });
+        expect(read.chips, 'the runtime chips are in the row').toBeGreaterThan(0);
+        expect(
+          read.rings,
+          'at least one ring is in the page (a row without one would stay green for nothing)',
+        ).toBeGreaterThan(0);
+        for (const m of read.middles) expect(m.own, `the middle of the ${m.chip} chip is the chip`).toBe(true);
+        for (const o of read.over)
+          expect(o.inRing, `6 px above the box's lower edge over ${o.ring} is the box's`).toBe(false);
+        process.stdout.write(`FINGERBANDS ${width}: ${read.rings} ring(s), ${read.chips} chips\n`);
+      }));
+
+  // D16: THE SIZE OF THE BOX. A phone starts Large (the tests above); a device that chose Compact has ONE row until its text takes two lines.
+  const SIZE_KEY = 'fy:conversation:composer-size';
+  const tallOf = (page: Page): Promise<{ size: string | null; tall: boolean }> =>
+    page.evaluate(() => {
+      const form = document.querySelector('.fy-composer');
+      return {
+        size: form?.getAttribute('data-composer-size') ?? null,
+        tall: form?.hasAttribute('data-composer-tall') === true,
+      };
+    });
+  for (const width of [390, 344])
+    it(`${width}, Compact: an empty box is never tall (also with the keys in a column); two lines make it Large until it is empty again`, () =>
+      scene.open({ width, height: 800, scheme: 'dark' }, async (page, run) => {
+        await page.addInitScript(key => localStorage.setItem(key, 'compact'), SIZE_KEY);
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        expect(await tallOf(page), 'empty, Compact').toEqual({ size: 'compact', tall: false });
+        const empty = await read(page);
+        // One row: the text is NOT over every button.
+        expect(
+          empty.buttons.some(b => b.y < empty.field.y + empty.field.h - 2),
+          'Compact: a button stands beside the text',
+        ).toBe(true);
+        await run.shot(page, `size-compact-${width}-1-empty`);
+        const field = page.locator('.fy-composer-input-layer :is(textarea, .fy-live-editor)');
+        await field.click();
+        await page.keyboard.type('Hi, one line', { delay: 3 });
+        expect((await tallOf(page)).tall, 'one line stays one row').toBe(false);
+        await page.keyboard.type(THREE_LINES, { delay: 0 });
+        await settled(page);
+        expect((await tallOf(page)).tall, 'three lines take the Large shape').toBe(true);
+        const three = await read(page);
+        expect(
+          three.buttons.every(b => b.y >= three.field.y + three.field.h - 2),
+          'the keys stand under the text',
+        ).toBe(true);
+        await run.shot(page, `size-compact-${width}-2-three-lines`);
+        await page.keyboard.press('Control+A');
+        await page.keyboard.press('Backspace');
+        await settled(page);
+        expect(await tallOf(page), 'empty again').toEqual({ size: 'compact', tall: false });
+      }));
+
+  it('the big screen chooses Large: the text over the whole width and every key in one row under it, also while empty', () =>
+    scene.open({ width: 1_440, height: 900, scheme: 'dark' }, async (page, run) => {
+      await page.addInitScript(key => localStorage.setItem(key, 'large'), SIZE_KEY);
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      const r = await read(page);
+      expect(
+        r.buttons.every(b => b.y >= r.field.y + r.field.h - 2),
+        'the keys stand under the text',
+      ).toBe(true);
+      expect(r.field.w, 'the text has the whole width').toBeGreaterThan(r.row.w * 0.85);
+      // The text AREA (the field's own box, around the editor's lines) is at least 38 px high.
+      expect(
+        await page.evaluate(
+          () => document.querySelector('.fy-composer-input-layer')?.getBoundingClientRect().height ?? 0,
+        ),
+        'at least 38 px high',
+      ).toBeGreaterThanOrEqual(38);
+      await run.shot(page, 'size-large-1440');
+    }));
+
+  // THE OVERLAY OVER THE CHAT'S COLUMN ONLY (the owner, 26 Dec 2026, 5:32 PM: "the overlay should only overlay the chat segment, not the side panel
+  // too"). Real browser over the real app, 1280 wide, the side panel open beside the chat: the agenda list (and an item of it, when the scene has one)
+  // stands over the chat's column and nothing else; the side panel is in reach and in use while it is open; the column follows the panel; Escape typed in
+  // the panel is the panel's own; a press on the chat's head closes; no aria-modal. The numbers are printed as `OVL ...`.
+  it('an overlay stands over the chat column only: the side panel beside it stays in sight, in reach and in use', () =>
+    scene.open({ width: 1_280, height: 800, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await page.waitForSelector('.fy-ferret-side', { timeout: 30_000 });
+      await settled(page);
+      const look = () =>
+        page.evaluate(() => {
+          const box = (el: Element | null) => {
+            const b = el?.getBoundingClientRect();
+            return b === undefined ? null : { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom };
+          };
+          const side = document.querySelector('.fy-ferret-side');
+          const sb = side?.getBoundingClientRect();
+          const at = sb === undefined ? null : document.elementFromPoint(sb.x + sb.width / 2, sb.y + sb.height / 2);
+          return {
+            chat: box(document.querySelector('[data-chat-of]')),
+            side: box(side),
+            panel: box(document.querySelector('.fy-overlay__panel')),
+            scrim: box(document.querySelector('.fy-overlay__scrim')),
+            open: document.querySelector('[data-overlay-screen]') !== null,
+            modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+            sideReachable: at !== null && side?.contains(at) === true,
+            url: location.pathname + location.search,
+          };
+        });
+      const stands = async (label: string) => {
+        const o = await look();
+        process.stdout.write(`OVL ${label}: ${JSON.stringify(o)}\n`);
+        expect(o.open, `${label}: the overlay is open`).toBe(true);
+        expect(
+          o.chat !== null && o.panel !== null && o.scrim !== null && o.side !== null,
+          `${label}: all the boxes are there`,
+        ).toBe(true);
+        const { chat, panel, scrim, side } = o as Required<{
+          [K in 'chat' | 'panel' | 'scrim' | 'side']: NonNullable<(typeof o)[K]>;
+        }>;
+        expect(Math.abs(panel.x - chat.x), `${label}: the sheet starts where the chat does`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(panel.r - chat.r),
+          `${label}: the sheet ends where the chat does (its right edge = the chat column's)`,
+        ).toBeLessThanOrEqual(1);
+        expect(scrim.r, `${label}: the scrim stops at the chat column`).toBeLessThanOrEqual(side.x + 1);
+        expect(o.sideReachable, `${label}: the middle of the side panel is the panel's own, not the sheet's`).toBe(
+          true,
+        );
+        expect(o.modal, `${label}: not modal over a chat's column`).toBeNull();
+        return o;
+      };
+      // (1) The agenda LIST, from the menu: over the chat's column only.
+      await page.click('a[href="/d/ws/agenda"]');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const list = await stands('list');
+      await run.shot(page, 'overlay-list-1280');
+      process.stdout.write('OVL step 2\n');
+      // (2) The panel is USED: a press in it does not close the list, and the address stays.
+      const side0 = list.side as NonNullable<typeof list.side>;
+      await page.mouse.click(side0.x + side0.w / 2, side0.y + side0.h / 2);
+      await settled(page);
+      expect((await look()).open, 'a press in the side panel does not close the list').toBe(true);
+      expect((await look()).url, 'the address did not change').toBe(list.url);
+      process.stdout.write('OVL step 3\n');
+      // (3) The column FOLLOWS THE PANEL: dragged wider, then closed, the sheet's right edge is the chat column's each time.
+      await page.evaluate(() => document.documentElement.style.setProperty('--fy-w-ferret-side', '520px'));
+      await settled(page);
+      const wider = await stands('panel dragged wide');
+      expect((wider.chat as NonNullable<typeof wider.chat>).w, 'the chat column is narrower for it').toBeLessThan(
+        (list.chat as NonNullable<typeof list.chat>).w - 50,
+      );
+      await page.evaluate(() => document.documentElement.style.removeProperty('--fy-w-ferret-side'));
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await settled(page);
+      const closed = await look();
+      process.stdout.write(`OVL panel closed: ${JSON.stringify(closed)}\n`);
+      expect(closed.side === null || closed.side.w === 0, 'the side panel is closed').toBe(true);
+      expect(closed.open, 'the list stays open').toBe(true);
+      expect(
+        Math.abs((closed.panel?.r ?? 0) - (closed.chat?.r ?? 1)),
+        'the sheet follows the closed panel',
+      ).toBeLessThanOrEqual(1);
+      // The toggle lies in the chat's head: with the panel closed that head is the chat column's, under the sheet's scrim. A real press at the button
+      // (mouse, at its middle) opens the panel and leaves the sheet open, narrower at once; it does not close the sheet.
+      const toggleBox = await page.evaluate(() => {
+        const b = (document.querySelector('[aria-controls^="fy-ferret-side"]') as HTMLElement).getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      });
+      await page.mouse.click(toggleBox.x, toggleBox.y);
+      await settled(page);
+      const reopened = await look();
+      process.stdout.write(`OVL panel reopened by a press at the button: ${JSON.stringify(reopened)}\n`);
+      expect(reopened.open, 'the press on the panel button leaves the sheet open').toBe(true);
+      expect(reopened.side?.w ?? 0, 'the panel opens again beside the sheet').toBeGreaterThan(300);
+      expect(
+        Math.abs((reopened.panel?.r ?? 0) - (reopened.chat?.r ?? 1)),
+        'the sheet is narrower at once, at the chat column',
+      ).toBeLessThanOrEqual(1);
+      process.stdout.write('OVL step 4\n');
+      // (4) Escape typed IN the side panel is the panel's own; Escape in the sheet closes it.
+      await page.evaluate(() => {
+        const side = document.querySelector('.fy-ferret-side') as HTMLElement;
+        const target = side.querySelector<HTMLElement>('button, [tabindex]') ?? side;
+        target.focus();
+      });
+      await page.keyboard.press('Escape');
+      await settled(page);
+      expect((await look()).open, 'Escape typed in the side panel does not close the item').toBe(true);
+      await page.evaluate(() => (document.querySelector('.fy-overlay__panel') as HTMLElement).focus());
+      await page.keyboard.press('Escape');
+      await settled(page);
+      expect((await look()).open, 'Escape in the sheet closes it').toBe(false);
+      process.stdout.write('OVL step 5\n');
+      // (5) A press on the chat's head (inside the chat column, above the sheet) closes it through the scrim; the panel never does.
+      await page.click('a[href="/d/ws/agenda"]');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const again = await look();
+      const chatTop = again.chat as NonNullable<typeof again.chat>;
+      await page.mouse.click(chatTop.x + chatTop.w / 2, 6);
+      await settled(page);
+      expect((await look()).open, 'a press on the chat column above the sheet (its head) closes it').toBe(false);
+    }));
+
+  // EXPAND: the side column takes the chat's room, and the sheet (part of the chat's column) goes out of sight WITH the chat: still mounted, hidden,
+  // nothing modal, Escape the panel's own; "back to size" shows both again as they were. (The fake machine holds no ask, so the sheet is the agenda
+  // list: an ITEM's own and another ferret's are the same layer, but their rows need a real daemon and are not in this tier yet.)
+  it('expand takes the sheet out of sight with the chat, back to size brings it back; the agenda number goes with the chat', () =>
+    scene.open({ width: 1_280, height: 800, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await page.waitForSelector('.fy-ferret-side', { timeout: 30_000 });
+      await settled(page);
+      await page.click('a[href="/d/ws/agenda"]');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const read = () =>
+        page.evaluate(() => {
+          const r = (el: Element | null) => {
+            const b = el?.getBoundingClientRect();
+            return b === undefined ? null : { x: Math.round(b.x), w: Math.round(b.width), r: Math.round(b.right) };
+          };
+          const sheet = document.querySelector('[data-overlay-screen]');
+          const number = document.querySelector('.fy-agenda-number');
+          return {
+            chat: r(document.querySelector('[data-chat-of]')),
+            side: r(document.querySelector('.fy-ferret-side')),
+            panel: r(document.querySelector('.fy-overlay__panel')),
+            sheet: sheet === null ? 'unmounted' : getComputedStyle(sheet).visibility,
+            inert: sheet?.hasAttribute('inert') ?? null,
+            modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+            number:
+              number === null
+                ? null
+                : {
+                    ...r(number),
+                    visible:
+                      getComputedStyle(number).visibility !== 'hidden' && number.getBoundingClientRect().width > 0,
+                  },
+            expandLabel:
+              document.querySelector('.fy-ferret-side [data-side-expand]')?.getAttribute('aria-label') ?? null,
+          };
+        });
+      const before = await read();
+      process.stdout.write(`OVL expand before: ${JSON.stringify(before)}\n`);
+      const key = '.fy-ferret-side [data-side-expand]';
+      expect(before.expandLabel, 'the expand key is offered in the side panel').not.toBeNull();
+      await page.click(key);
+      await settled(page);
+      const expanded = await read();
+      process.stdout.write(`OVL expanded: ${JSON.stringify(expanded)}\n`);
+      expect(expanded.sheet, 'the sheet is out of sight with the chat').toBe('hidden');
+      expect(expanded.inert, 'and inert').toBe(true);
+      expect(expanded.modal, 'nothing modal').toBeNull();
+      expect(expanded.chat?.w ?? 0, 'the chat has no width').toBe(0);
+      // Escape while expanded is the panel's own (it goes back to size, as it always did); it never CLOSES the hidden sheet.
+      await page.keyboard.press('Escape');
+      await settled(page);
+      const afterEscape = await read();
+      expect(afterEscape.sheet, 'Escape while expanded never closes the sheet').not.toBe('unmounted');
+      if (afterEscape.sheet === 'hidden') {
+        await page.click(key);
+        await settled(page);
+      }
+      const back = await read();
+      process.stdout.write(`OVL back to size: ${JSON.stringify(back)}\n`);
+      expect(back.sheet, 'back to size shows the sheet').toBe('visible');
+      expect(
+        Math.abs((back.panel?.r ?? 0) - (back.chat?.r ?? 1)),
+        'in the chat column again, as before',
+      ).toBeLessThanOrEqual(1);
+      expect(back.panel?.x, 'where it stood').toBe(before.panel?.x);
     }));
 });

@@ -560,3 +560,53 @@ describe('a Work view warms the worker that reads its text', () => {
     await mounted.unmount();
   });
 });
+
+describe('a file in the chat says its name, never its long token', () => {
+  const surface = (f = fixture()) => ({
+    ...f.surface,
+    surfaceReferenceResolver: (lookup: { surface: string; key: string }) =>
+      lookup.surface !== 'attachment'
+        ? null
+        : lookup.key.startsWith('ababababab/')
+          ? ({
+              state: 'open',
+              daemonId: 'd1',
+              sessionId: 's-zelda',
+              surface: 'attachment',
+              key: lookup.key,
+              label: 'Long rain.wav',
+            } as const)
+          : lookup.key.startsWith('cdcdcdcdcd/')
+            ? ({ state: 'closed' } as const)
+            : null,
+  });
+  const WORDS =
+    'listen to %attachment:ababababab/Long-rain.wav then %attachment:cdcdcdcdcd/Gone-clip.mov and %attachment:eeeeeeeeee/Other.bin';
+
+  const drawWith = async (node: (text: string) => ReactNode) => {
+    const mounted = await mount(
+      inShell(<ReferenceSurfaceProvider surface={surface()}>{node(WORDS)}</ReferenceSurfaceProvider>) as never,
+    );
+    await interact(() => Promise.resolve());
+    return mounted;
+  };
+
+  const check = (container: ParentNode) => {
+    // Proved: the file's own name, as a link.
+    expect(anchorTexts(container)).toEqual(['Long rain.wav']);
+    // Struck through: the name part of the token, the sentence as its title.
+    const tomb = must(container.querySelector('del[data-fy-reference-closed]'), 'the tombstone');
+    expect(tomb.textContent).toBe('Gone-clip.mov');
+    expect(tomb.getAttribute('title')).toBe('This file is not on this computer');
+    // Not proved: left as written, no path, no guess.
+    expect(container.textContent).toContain('%attachment:eeeeeeeeee/Other.bin');
+    expect(container.textContent).not.toContain('%attachment:ababababab');
+    expect(container.textContent).not.toContain('%attachment:cdcdcdcdcd');
+  };
+
+  it('in a ferret’s message (HypermediaProse)', async () => {
+    const mounted = await drawWith(text => <HypermediaProse arriving={false} plugins="ferret-message" text={text} />);
+    check(mounted.container);
+    await mounted.unmount();
+  });
+});

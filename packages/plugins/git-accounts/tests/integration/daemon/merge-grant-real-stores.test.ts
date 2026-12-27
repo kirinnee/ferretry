@@ -195,7 +195,7 @@ async function stack() {
         'asks',
         row.id as never,
         { etag: read.etag, reply: { type: 'choice', choice } },
-        { requestId: crypto.randomUUID(), by: 'host' },
+        { requestId: crypto.randomUUID(), by: 'device:phone' },
       );
       await feed.drain();
       return;

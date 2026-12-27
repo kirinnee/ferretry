@@ -31,8 +31,8 @@ export const topicOf = (object: Placed) =>
   object.topic_id === null || object.topic_id === object.ask_id ? undefined : idText(object.topic_id);
 
 /** What a new item that names no topic is told while topics are on. */
-export const NAME_THE_ITEMS_TOPIC = 'name the topic: `topic: A12`, or make one with it: `newTopic: "<title>"`';
-export const NAME_THE_AGENDAS_TOPIC = 'name the topic this agenda is on: `topic: A12`';
+export const NAME_THE_ITEMS_TOPIC = 'name the topic: `topic: T12`, or make one with it: `newTopic: "<title>"`';
+export const NAME_THE_AGENDAS_TOPIC = 'name the topic this agenda is on: `topic: T12`';
 
 /**
  * Refuses a create that names no topic while topics are on, as the shape itself did before. A daemon part is never refused: its question

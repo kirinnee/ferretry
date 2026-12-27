@@ -14,45 +14,48 @@
  *     recommended is missing. Settings (no `step`): the list draws its own primary Install and quiet Check again.
  */
 import { ChoiceList, CodeBlock } from '@ferretry/app';
-import {
-  Badge,
-  type BadgeTone,
-  browserClipboardWriter,
-  Button,
-  type ClipboardWriter,
-  CopyButton,
-} from '@ferretry/app/ui';
+import { browserClipboardWriter, Button, type ClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { byHandAll, type InstallJob, type JobTool, type ToolId, type ToolsView } from '../../../contract/index.ts';
+import {
+  byHandAll,
+  type InstallJob,
+  type JobTool,
+  type ToolId,
+  type ToolRow as MachineRow,
+  type ToolsView,
+  type ToolWay,
+} from '../../../contract/index.ts';
+import './tools-pick.css';
+import { managerWord, fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
+import { PasswordAsk, passwordLine } from './password-ask.tsx';
+import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
   byHandPlan,
   COULD_NOT_READ,
   failedIds,
-  GROUP_WORDS,
   initialTicks,
+  isTickable,
   isRunning,
+  FAILED_WITH_LINE_WORDS,
+  FAILED_WORDS,
   JOB_WORDS,
   OWN_TERMINAL_WORDS,
-  PASSWORD_IDLE_MS,
-  PASSWORD_LABEL,
-  PASSWORD_WORDS,
   PAUSED_WORDS,
   pausedWords,
-  SUDO_LINE,
   TIMED_OUT_WORDS,
   wrongPasswordWords,
-  MISSING_WORD,
-  lacksTmux,
+  listedRows,
+  sourceOf,
   lineOf,
+  needsPassword,
   mainLabel,
-  NO_TMUX_WORDS,
   type Phase,
   phaseOf,
   pressIds,
+  sentenceNames,
   RESTARTED_WORDS,
   RUN_BY_HAND_THEN_AGAIN,
-  rowsOfNeed,
   showsInFirstRun,
   titleOf,
   type ToolsRead,
@@ -66,7 +69,7 @@ export interface ToolsListProps {
   /** Reads the machine's tools and the install job (one call of the daemon's route). Rejects when the machine did not answer. */
   readonly read: () => Promise<ToolsView>;
   /** Starts the one install job for these ids; answers the job (the running one when a job already runs). */
-  readonly install: (ids: readonly ToolId[], password?: string) => Promise<InstallJob>;
+  readonly install: (ids: readonly ToolId[], password?: string, way?: ToolWay) => Promise<InstallJob>;
   /** How often the machine is read while a job runs. */
   readonly pollMs?: number;
   readonly write?: ClipboardWriter;
@@ -76,14 +79,6 @@ export interface ToolsListProps {
 
 type RowState = JobTool['state'] | 'missing';
 
-const TONE: Readonly<Record<RowState, BadgeTone>> = {
-  missing: 'pend',
-  waiting: 'pend',
-  installing: 'accent',
-  here: 'ok',
-  failed: 'err',
-};
-
 interface ToolRow {
   readonly id: string;
   readonly title: string;
@@ -92,8 +87,15 @@ interface ToolRow {
   readonly state: RowState;
 }
 
+/** The button of a failed row (the page's first-run frame has no "Try again" at the bottom: the bottom button only goes on). */
+interface RowAgain {
+  readonly onClick: () => void;
+  readonly disabled: boolean;
+}
+
 /** A finished or running row is a LIST, not a disabled choice: the name as dark as its description, a state label, no tick box. */
-function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
+function ToolRows({ rows, again }: { readonly rows: readonly ToolRow[]; readonly again?: RowAgain }): ReactNode {
+  const failed = rows.filter(row => row.state === 'failed');
   return (
     <ul
       className="m-0 flex min-w-0 list-none flex-col divide-y divide-border rounded-lg border border-border p-0"
@@ -110,17 +112,43 @@ function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
             <p className="m-0 text-cell text-fg">{row.title}</p>
             {row.value === undefined || row.value === '' ? null : <p className="m-0 text-meta text-fg">{row.value}</p>}
           </div>
-          <Badge tone={TONE[row.state]} className="shrink-0">
-            {row.state === 'missing' ? MISSING_WORD : JOB_WORDS[row.state]}
-          </Badge>
+          {row.state === 'missing' ? null : (
+            // the SAME round chip with the dot as on the list (colour is never the only sign: the dot and the words say it)
+            <span className="flex shrink-0 items-center gap-2">
+              <span className="fy-tp-chip" data-state={row.state}>
+                {JOB_WORDS[row.state]}
+              </span>
+              {again !== undefined && failed.length === 1 && row.state === 'failed' ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={again.onClick}
+                  disabled={again.disabled}
+                  data-tools-again-here=""
+                >
+                  Try again
+                </Button>
+              ) : null}
+            </span>
+          )}
         </li>
       ))}
+      {again !== undefined && failed.length > 1 ? (
+        <li className="flex min-w-0 justify-end px-3 py-2.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={again.onClick}
+            disabled={again.disabled}
+            data-tools-again-here=""
+          >
+            Try again
+          </Button>
+        </li>
+      ) : null}
     </ul>
   );
 }
-
-/** While the machine says a pause stands (or a read failed), the page asks again this often until it says the pause is over. */
-const PAUSE_RETRY_MS = 5000;
 
 export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
@@ -135,18 +163,21 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The daemon was restarted while the job ran: said above the list when something is still missing. */
   const [restarted, setRestarted] = useState(false);
   const [said, setSaid] = useState<string | undefined>();
-  /** The password field: UNCONTROLLED (React never holds what is typed); the page keeps only whether it is filled. */
-  const secret = useRef<HTMLInputElement | null>(null);
-  const [filled, setFilled] = useState(false);
-  /** The two-minute wait for an answer; it starts anew while someone types (the timer knows nothing of what was typed). */
-  const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [timedOut, setTimedOut] = useState(false);
+  /** The press asked for the password: the page shows the password view in place of the list until it is sent or Back is pressed. */
+  const [asking, setAsking] = useState(false);
   const [reader, setReader] = useState(() => read);
   /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
   const pressed = useRef(false);
   const writer = write ?? browserClipboardWriter();
 
   const view = result?.kind === 'view' ? result.view : undefined;
+  /** The person's own tick of the Nix box (Custom); until it is touched the box says what the daemon's read recommends. */
+  const [nixTick, setNixTick] = useState<boolean | undefined>();
+  const nixLook = view?.nix;
+  const box = nixLook === undefined ? undefined : nixBox(nixLook);
+  const viaNix = nixTick ?? box?.ticked ?? false;
+  /** The way a press takes; none named when the read has no Nix part (the daemon then uses its own default). */
+  const way: ToolWay | undefined = nixLook === undefined ? undefined : box !== undefined && viaNix ? 'nix' : 'system';
 
   // The first look (and the unreadable page's "Check again"): a fresh read; a job that is still running is picked up where it is.
   useEffect(() => {
@@ -213,44 +244,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     };
   }, [running, read, pollMs]);
 
-  const press = useCallback(
-    (ids: readonly ToolId[]): void => {
-      if (ids.length === 0 || pressing) return;
-      pressed.current = true;
-      setPressing(true);
-      setSaid(undefined);
-      // The password leaves the field for the one request and the field is empty again at once.
-      const field = secret.current;
-      const given = field?.value;
-      if (field !== null && field !== undefined) field.value = '';
-      setFilled(false);
-      install(ids, given === undefined || given === '' ? undefined : given).then(
-        started => {
-          setJob(started);
-          setPressing(false);
-          // A job that ended at once (nothing to run, or all there already): read the machine again before saying anything is done.
-          if (started.state === 'finished')
-            read().then(
-              next => {
-                setResult({ kind: 'view', view: next });
-                setSettledJob(started.id);
-              },
-              () => setSettledJob(started.id),
-            );
-        },
-        cause => {
-          setSaid(
-            cause instanceof Error && cause.message.trim() !== ''
-              ? cause.message
-              : 'The machine did not start the install.',
-          );
-          setPressing(false);
-        },
-      );
-    },
-    [install, pressing, read],
-  );
-
   /** Reads the machine again without taking the page away: what the person ran by hand shows, and a complete machine says so. */
   const check = useCallback(() => {
     if (checking) return;
@@ -281,27 +274,87 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   }, [read, onRecheck]);
 
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
-  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
+  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked, way)), [view, ticked, way]);
   const finished = job?.state === 'finished' ? job : undefined;
   /** The pause is the DAEMON's: only what the machine's reading says ends it (and a job that says "paused" is a reason to read again). */
   const pausedUntil = view?.password?.pausedUntil;
   const pauseSaid = finished?.refused === 'paused';
   const paused = pausedUntil !== undefined || pauseSaid;
   /** What a press would send right now: the ticked tools, or the failed ones of the last job; only tools Ferretry has a command for. */
-  const hasCommand = (id: ToolId): boolean => {
-    const get = view?.tools.find(row => row.id === id)?.get;
-    return get !== undefined && 'command' in get;
-  };
-  const sendable: readonly ToolId[] = finished !== undefined ? failedIds(finished).filter(hasCommand) : pick;
+  // Stable between renders like `pick`: two effects below depend on it, and a new array at every render would draw the frame anew without end.
+  const sendable: readonly ToolId[] = useMemo(() => {
+    if (finished === undefined) return pick;
+    const hasCommand = (id: ToolId): boolean => {
+      const found = view?.tools.find(row => row.id === id);
+      return found !== undefined && isTickable({ ...found, state: 'missing' }, way);
+    };
+    return failedIds(finished).filter(hasCommand);
+  }, [finished, pick, view, way]);
   /** The field (and its words and its two minutes) exist only where there is something to press. */
-  const fieldShown =
+  const askNeeded = view !== undefined && needsPassword(view, sendable, way);
+  const fieldPossible =
     view?.password !== undefined &&
+    askNeeded &&
     !paused &&
-    !timedOut &&
     sendable.length > 0 &&
     (job === undefined || finished !== undefined) &&
     !running;
-  const needsSecret = fieldShown && !filled;
+  const wrongPassword = finished?.refused === 'wrong-password';
+  /** The password is asked on a view of its own, AFTER the press (and again after a wrong password), in the same place as the list. */
+  const askView =
+    view?.password !== undefined &&
+    askNeeded &&
+    !running &&
+    !pressing &&
+    sendable.length > 0 &&
+    (job === undefined || finished !== undefined) &&
+    (asking || wrongPassword);
+  // The rules of the field (read once, emptied five ways, the two minutes) are the shared hook's.
+  const field = usePasswordField({ open: askView && fieldPossible });
+  const fieldShown = fieldPossible && !field.timedOut;
+  const { close: closeField } = field;
+  /** Back from the password view to the list, with its ticks. */
+  const backToList = useCallback((): void => {
+    setAsking(false);
+    closeField();
+    setJob(old => (old?.state === 'finished' && old.refused === 'wrong-password' ? undefined : old));
+  }, [closeField]);
+  const { take: takePassword } = field;
+  const press = useCallback(
+    (ids: readonly ToolId[]): void => {
+      if (ids.length === 0 || pressing) return;
+      pressed.current = true;
+      setAsking(false);
+      setPressing(true);
+      setSaid(undefined);
+      // The password leaves the field for the one request and the field is empty again at once.
+      install(ids, takePassword(), way).then(
+        started => {
+          setJob(started);
+          setPressing(false);
+          // A job that ended at once (nothing to run, or all there already): read the machine again before saying anything is done.
+          if (started.state === 'finished')
+            read().then(
+              next => {
+                setResult({ kind: 'view', view: next });
+                setSettledJob(started.id);
+              },
+              () => setSettledJob(started.id),
+            );
+        },
+        cause => {
+          setSaid(
+            cause instanceof Error && cause.message.trim() !== ''
+              ? cause.message
+              : 'The machine did not start the install.',
+          );
+          setPressing(false);
+        },
+      );
+    },
+    [install, pressing, read, takePassword, way],
+  );
+
   const phase: Phase =
     view === undefined
       ? 'idle'
@@ -310,99 +363,48 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
 
-  // The field is emptied when the page goes to the background and when it goes away; after two minutes without an answer it closes.
-  useEffect(() => {
-    const clear = (): void => {
-      if (secret.current !== null) secret.current.value = '';
-      setFilled(false);
-    };
-    const hide = (): void => {
-      if (document.visibilityState === 'hidden') clear();
-    };
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      document.removeEventListener('visibilitychange', hide);
-      clear();
-    };
-  }, []);
-  // A pause the page was told of by a job but not yet by the machine, or a pause with its end time: the PAGE never decides when it ends
-  // (its clock may differ from the machine's by seconds, and a read can fail). Read, and read again every few seconds, until the machine
-  // says there is no pause; stop when the page goes away.
-  const pauseRead = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!pauseSaid || pausedUntil !== undefined || finished === undefined || pauseRead.current === finished.id) return;
-    pauseRead.current = finished.id;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (): void => {
-      read().then(
-        next => {
-          if (!live) return;
-          setResult({ kind: 'view', view: next });
-        },
-        () => {
-          if (live) timer = setTimeout(look, PAUSE_RETRY_MS);
-        },
-      );
-    };
-    look();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [pauseSaid, pausedUntil, finished, read]);
-  useEffect(() => {
-    if (pausedUntil === undefined) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (): void => {
-      read().then(
-        next => {
-          if (!live) return;
-          setResult({ kind: 'view', view: next });
-          if (next.password?.pausedUntil !== undefined) {
-            // the machine still says paused (this page's clock ran ahead): ask again soon
-            timer = setTimeout(look, PAUSE_RETRY_MS);
-            return;
-          }
-          // the pause is over: the job's old "paused" no longer hides the field
-          setJob(old => {
-            if (old === undefined) return old;
-            const cleaned = { ...old };
-            delete cleaned.refused;
-            delete cleaned.triesLeft;
-            return cleaned;
-          });
-        },
-        () => {
-          if (live) timer = setTimeout(look, PAUSE_RETRY_MS);
-        },
-      );
-    };
-    timer = setTimeout(look, Math.max(0, Date.parse(pausedUntil) - Date.now()) + 300);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [pausedUntil, read]);
+  usePasswordPause({
+    pausedUntil,
+    toldByJob: pauseSaid && pausedUntil === undefined ? finished?.id : undefined,
+    read,
+    onRead: next => setResult({ kind: 'view', view: next }),
+    onOver: () =>
+      // the pause is over: the job's old "paused" no longer hides the field
+      setJob(old => {
+        if (old === undefined) return old;
+        const cleaned = { ...old };
+        delete cleaned.refused;
+        delete cleaned.triesLeft;
+        return cleaned;
+      }),
+  });
 
-  const restartIdle = useCallback((): void => {
-    clearTimeout(idle.current);
-    idle.current = setTimeout(() => {
-      if (secret.current !== null) secret.current.value = '';
-      setFilled(false);
-      setTimedOut(true);
-    }, PASSWORD_IDLE_MS);
-  }, []);
-  useEffect(() => {
-    if (!fieldShown) return;
-    restartIdle();
-    return () => clearTimeout(idle.current);
-  }, [fieldShown, restartIdle]);
-
+  /** The press: where sudo asks, it first shows the password view (the list stays as it was); where it asks nothing, it installs at once. */
+  const request = useCallback(
+    (ids: readonly ToolId[]): void => {
+      if (askNeeded && !askView) {
+        setAsking(true);
+        return;
+      }
+      setAsking(false);
+      press(ids);
+    },
+    [askNeeded, askView, press],
+  );
   // The words in the frame's heading (first run only).
   useEffect(() => {
     if (step?.say === undefined || view === undefined) return;
+    if (askView && view.password !== undefined) {
+      step.say({
+        title: 'Your computer’s password',
+        line: passwordLine(
+          view.password.computer,
+          sendable.map(id => view.tools.find(row => row.id === id)?.label ?? id),
+        ),
+        pose: 'sit',
+      });
+      return () => step.say?.(null);
+    }
     const line = lineOf(view, phase, machine);
     step.say({
       title: titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
@@ -410,23 +412,52 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       pose: 'think',
     });
     return () => step.say?.(null);
-  }, [step, view, phase, finished, machine]);
+  }, [step, view, phase, finished, machine, askView, sendable]);
 
   // The frame's main button IS the press (first run only). The frame's own "Skip for now" is the way out: no second word here.
   useEffect(() => {
     if (step?.act === undefined || result === undefined) return;
     if (phase === 'running') step.act({ label: 'Installing…', onClick: () => undefined, busy: true, disabled: true });
-    else if (phase === 'done') step.act({ label: 'Continue', onClick: () => step.next() });
-    else if (timedOut) step.act({ label: 'Try again', onClick: () => setTimedOut(false) });
+    else if (phase === 'done') step.act({ label: 'Next', onClick: () => step.next() });
+    else if (askView && field.timedOut)
+      // "Try again" stands in the sentence of the two minutes; the bottom button only goes on, and it is not lit until the step is done
+      step.act({
+        label: 'Install',
+        onClick: () => undefined,
+        disabled: true,
+        quiet: { label: 'Back', onClick: backToList },
+      });
+    else if (askView)
+      step.act({
+        label: 'Install',
+        onClick: () => press(sendable),
+        disabled: !field.filled || paused,
+        quiet: { label: 'Back', onClick: backToList },
+      });
+    else if (field.timedOut) step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else if (phase === 'failed' && finished !== undefined)
-      step.act({ label: 'Try again', onClick: () => press(failedIds(finished)), disabled: needsSecret || paused });
+      step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else if (pick.length > 0)
-      step.act({ label: mainLabel(pick.length), onClick: () => press(pick), disabled: needsSecret || paused });
-    else if (handOnly)
-      step.act({ label: 'Check again', onClick: check, busy: checking, disabled: checking, busyLabel: 'Checking…' });
+      step.act({ label: mainLabel(pick.length), onClick: () => request(pick), disabled: paused });
+    else if (handOnly) step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else step.act(null);
     return () => step.act?.(null);
-  }, [step, result, phase, finished, pick, press, handOnly, check, checking, needsSecret, timedOut, paused]);
+  }, [
+    step,
+    result,
+    phase,
+    finished,
+    pick,
+    press,
+    request,
+    handOnly,
+    askView,
+    field.filled,
+    sendable,
+    backToList,
+    field.timedOut,
+    paused,
+  ]);
 
   if (result === undefined || decision === 'hide') return null;
   if (view === undefined)
@@ -442,51 +473,60 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     );
 
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked);
+  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked, way);
   /** The one line for the person's own terminal that does the same as the press. */
   const ownLine = byHandAll(view, pick);
   const missingAny = view.tools.some(row => row.state === 'missing');
   const label = (id: ToolId): string => view.tools.find(row => row.id === id)?.label ?? id;
   const use = (id: ToolId): string => view.tools.find(row => row.id === id)?.use ?? '';
+  // After a press only what did NOT come out installed gets a row and a chip (waiting, installing, failed); what is here stands in ONE quiet line.
   const jobRows: readonly ToolRow[] | undefined =
     job === undefined
       ? undefined
-      : job.tools.map(tool => ({
-          id: tool.id,
-          title: label(tool.id),
-          // after a wrong password the ONE sentence stands at the top of the page; the rows then only say "Not installed"
+      : job.tools
+          .filter(tool => tool.state !== 'here')
+          .map(tool => ({
+            id: tool.id,
+            title: label(tool.id),
+            // after a wrong password the ONE sentence stands at the field; the rows then only say "Not installed". Else the reason is the
+            // daemon's own sentence when it has one, and otherwise ours: nothing of what the package manager said is kept.
+            value:
+              tool.state === 'failed'
+                ? job.refused === 'wrong-password'
+                  ? undefined
+                  : (tool.why ?? (tool.byHand === undefined ? FAILED_WORDS : FAILED_WITH_LINE_WORDS))
+                : (tool.why ?? use(tool.id)),
+            state: tool.state,
+          }));
+  const hereNames = job?.tools.filter(tool => tool.state === 'here').map(tool => label(tool.id)) ?? [];
+  // ONE list, no group titles: a tool that is here says "Installed" and has no tick, a missing one has what it is for, where it comes from and
+  // a tick. No chip says "Not installed". The extras (gh, jq) stand apart in one closed line. First run and Settings draw the same list.
+  const optionOf = (row: MachineRow) =>
+    row.state === 'present'
+      ? {
+          id: row.id,
+          title: row.label,
+          value: row.use,
+          status: 'ready' as const,
+          statusLabel: 'Installed',
+          disabled: true,
+        }
+      : {
+          id: row.id,
+          title: row.label,
           value:
-            tool.state === 'failed'
-              ? job.refused === 'wrong-password'
-                ? undefined
-                : tool.why
-              : (tool.why ?? use(tool.id)),
-          state: tool.state,
-        }));
-  // Settings lists what is installed too, with the same word, as a list.
-  const installedRows: readonly ToolRow[] =
-    step !== undefined || job !== undefined
-      ? []
-      : view.tools
-          .filter(row => row.state === 'present')
-          .map(row => ({ id: row.id, title: row.label, value: row.use, state: 'here' as const }));
-  const pickGroups = (['required', 'recommended', 'extra'] as const).flatMap(need => {
-    const rows = rowsOfNeed(view, need);
-    return rows.length === 0
-      ? []
-      : [
-          {
-            id: need,
-            label: GROUP_WORDS[need],
-            options: rows.map(row => ({
-              id: row.id,
-              title: row.label,
-              value: row.use,
-              status: 'not-installed' as const,
-            })),
-          },
-        ];
-  });
+            row.offered === true
+              ? offeredWords(row, view.manager, nixLook?.there === true)
+              : [row.use, fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`]
+                  .filter(word => word !== '' && word !== 'from ')
+                  .join(' · '),
+        };
+  const mainRows = listedRows(view, false, way);
+  const extraRows = listedRows(view, true, way);
+  const pickIds = (rows: readonly MachineRow[]): ReadonlySet<string> => new Set(rows.map(row => row.id));
+  /** A choice list changed: its own ticks are replaced, the other list's stay. */
+  const tickFrom = (rows: readonly MachineRow[], ids: readonly string[]): void =>
+    setTicked(old => [...old.filter(id => !pickIds(rows).has(id)), ...(ids as readonly ToolId[])]);
   // ONE line for everything a person must run by hand before a press (no label; it is said once, in the heading's line). After a
   // press, each tool that did not work keeps its own line, named.
   const plan = byHandPlan(view);
@@ -510,23 +550,32 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const wordEntries = view.manager !== 'none' ? [] : job === undefined ? plan.words : byHand;
   const settingsLine = step === undefined && missingAny && job === undefined ? lineOf(view, phase, machine) : undefined;
   const settingsPress =
-    step !== undefined ? undefined : (
+    step !== undefined ? undefined : askView ? (
       <div className="flex flex-wrap items-center gap-2">
-        {phase === 'running' ? null : timedOut ? (
-          <Button variant="primary" onClick={() => setTimedOut(false)} data-tools-press="">
+        <Button
+          variant="primary"
+          onClick={() => press(sendable)}
+          disabled={!field.filled || paused}
+          data-tools-press=""
+        >
+          Install
+        </Button>
+        <Button variant="quiet" onClick={backToList} data-tools-back="">
+          Back
+        </Button>
+      </div>
+    ) : (
+      <div className="flex flex-wrap items-center gap-2">
+        {phase === 'running' ? null : field.timedOut ? (
+          <Button variant="primary" onClick={() => field.again()} data-tools-press="">
             Try again
           </Button>
         ) : phase === 'failed' && finished !== undefined ? (
-          <Button
-            variant="primary"
-            onClick={() => press(failedIds(finished))}
-            disabled={needsSecret || paused}
-            data-tools-press=""
-          >
+          <Button variant="primary" onClick={() => request(failedIds(finished))} disabled={paused} data-tools-press="">
             Try again
           </Button>
         ) : pick.length > 0 && job === undefined ? (
-          <Button variant="primary" onClick={() => press(pick)} disabled={needsSecret || paused} data-tools-press="">
+          <Button variant="primary" onClick={() => request(pick)} disabled={paused} data-tools-press="">
             {mainLabel(pick.length)}
           </Button>
         ) : null}
@@ -536,15 +585,39 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       </div>
     );
 
+  const byHandEntries = byHand.map(entry => (
+    <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
+      <div className="min-w-0 flex-1">
+        {entry.label === '' ? null : <p className="m-0 text-meta text-muted">{entry.label}</p>}
+        <CodeBlock code={entry.line} lang="bash" />
+      </div>
+      <CopyButton
+        text={entry.line}
+        label={entry.label === '' ? 'Copy this line' : `Copy the line for ${entry.label}`}
+        write={writer}
+      />
+    </div>
+  ));
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="tools-list" data-outcome={phase}>
-      {!missingAny && job === undefined ? (
+      {step === undefined && askView && view.password !== undefined ? (
+        <>
+          <h3 className="m-0 text-base font-semibold text-fg">Your computer’s password</h3>
+          <p className="m-0 text-cell text-muted">
+            {passwordLine(
+              view.password.computer,
+              sendable.map(id => label(id)),
+            )}
+          </p>
+        </>
+      ) : null}
+      {!askView && !missingAny && job === undefined ? (
         <p className="m-0 text-cell text-muted" data-tools-all-here="">
           All tools are here.
         </p>
       ) : null}
-      {settingsLine === undefined ? null : <p className="m-0 text-cell text-muted">{settingsLine}</p>}
-      {restarted && job === undefined && missingAny ? (
+      {settingsLine === undefined || askView ? null : <p className="m-0 text-cell text-muted">{settingsLine}</p>}
+      {!askView && restarted && job === undefined && missingAny ? (
         <p className="m-0 text-cell text-muted" data-tools-restarted="">
           {RESTARTED_WORDS}
         </p>
@@ -559,77 +632,113 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           {pausedUntil === undefined ? PAUSED_WORDS : pausedWords(Date.parse(pausedUntil), zone)}
         </p>
       ) : null}
-      {timedOut ? (
-        <p className="m-0 text-cell text-muted" data-tools-timed-out="">
-          {TIMED_OUT_WORDS}
-        </p>
-      ) : null}
-      {fieldShown && view.password !== undefined ? (
-        <div className="flex min-w-0 flex-col gap-2" data-tools-password="">
-          <p className="m-0 text-cell text-fg">
-            sudo on <strong>{view.password.computer}</strong> asks for{' '}
-            {view.password.user === undefined ? (
-              'your password'
-            ) : (
-              <>
-                the password of <strong>{view.password.user}</strong>
-              </>
-            )}
-            . The commands below then run as root. {PASSWORD_WORDS}
-          </p>
-          <label className="text-cell font-medium text-fg" htmlFor="tools-password-field">
-            {PASSWORD_LABEL}
-          </label>
-          <input
-            id="tools-password-field"
-            ref={secret}
-            type="password"
-            name="tools-sudo-password"
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            data-1p-ignore=""
-            data-lpignore="true"
-            className="kt-input min-h-[44px] min-w-0 rounded-control border border-border bg-surface-2 px-2 text-fg"
-            onInput={event => {
-              setFilled(event.currentTarget.value !== '');
-              restartIdle();
-            }}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && secret.current?.value !== '') {
-                event.preventDefault();
-                const ids = finished === undefined ? pick : failedIds(finished);
-                if (ids.length > 0) press(ids);
-              }
-            }}
-          />
+      {field.timedOut ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-2" data-tools-timed-out="">
+          <p className="m-0 text-cell text-muted">{TIMED_OUT_WORDS}</p>
+          {step === undefined ? null : (
+            <Button variant="secondary" size="sm" onClick={() => field.again()} data-tools-again-here="">
+              Try again
+            </Button>
+          )}
         </div>
       ) : null}
-      {lacksTmux(view) && phase !== 'running' ? (
-        <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
-          {NO_TMUX_WORDS}
-        </p>
-      ) : null}
-      {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
-      {handRows.length === 0 ? null : <ToolRows rows={handRows} />}
-      {jobRows === undefined && pickGroups.length > 0 ? (
-        <ChoiceList
-          label="Tools"
-          mode="many"
-          value={ticked}
-          onChange={ids => setTicked(ids as readonly ToolId[])}
-          groups={pickGroups}
-          disabled={pressing}
+      {askView && fieldShown && view.password !== undefined ? (
+        <PasswordAsk
+          secret={field.ref}
+          user={view.password.user}
+          onInput={field.onInput}
+          onEnter={() => {
+            const ids = finished === undefined ? pick : failedIds(finished);
+            if (ids.length > 0) press(ids);
+          }}
+          runs={runs}
         />
       ) : null}
-      {installedRows.length === 0 ? null : <ToolRows rows={installedRows} />}
+      {!askView && jobRows !== undefined && jobRows.length > 0 ? (
+        <ToolRows
+          rows={jobRows}
+          {...(step !== undefined && phase === 'failed' && finished !== undefined
+            ? { again: { onClick: () => request(failedIds(finished)), disabled: paused } }
+            : {})}
+        />
+      ) : null}
+      {!askView && hereNames.length > 0 ? (
+        <p className="m-0 text-meta text-muted" data-tools-installed-line="">
+          Installed: {sentenceNames(hereNames)}.
+        </p>
+      ) : null}
+      {/* Why Nix is not used stands ONCE, above the list or the lines by hand, also where nothing can be ticked. */}
+      {!askView &&
+      jobRows === undefined &&
+      nixLook !== undefined &&
+      !nixUsable(nixLook) &&
+      view.tools.some(row => row.state === 'missing') ? (
+        <p className="m-0 text-cell text-muted" data-tools-nix-line="">
+          {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
+        </p>
+      ) : null}
+      {askView || handRows.length === 0 ? null : <ToolRows rows={handRows} />}
+      {!askView && jobRows === undefined && (mainRows.length > 0 || extraRows.length > 0) ? (
+        <div className="fy-tp" data-tools-pick="">
+          {box === undefined ? null : mainRows.length === 0 ? null : (
+            <ChoiceList
+              label="How to install"
+              mode="many"
+              value={viaNix ? ['nix'] : []}
+              onChange={ids => setNixTick(ids.includes('nix'))}
+              groups={[
+                {
+                  id: 'how',
+                  label: 'How',
+                  options: [
+                    {
+                      id: 'nix',
+                      title: box.title,
+                      value: viaNix ? box.line : offLine(managerWord(view.manager)),
+                    },
+                  ],
+                },
+              ]}
+              disabled={pressing}
+            />
+          )}
+          {mainRows.length === 0 ? null : (
+            <div data-tools-picks="">
+              <ChoiceList
+                label="Tools"
+                mode="many"
+                value={ticked}
+                onChange={ids => tickFrom(mainRows, ids)}
+                groups={[{ id: 'tools', label: 'Tools', options: mainRows.map(optionOf) }]}
+                disabled={pressing}
+              />
+            </div>
+          )}
+          {extraRows.length === 0 ? null : (
+            <details className="min-w-0" data-tools-extras="">
+              <summary className="cursor-pointer text-cell text-muted">
+                Extras: {extraRows.map(row => row.label).join(', ')}
+              </summary>
+              <div className="mt-2" data-tools-picks="">
+                <ChoiceList
+                  label="Extras"
+                  mode="many"
+                  value={ticked}
+                  onChange={ids => tickFrom(extraRows, ids)}
+                  groups={[{ id: 'extras', label: 'Extras', options: extraRows.map(optionOf) }]}
+                  disabled={pressing}
+                />
+              </div>
+            </details>
+          )}
+        </div>
+      ) : null}
       {said === undefined ? null : (
         <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
           {said}
         </p>
       )}
-      {wordEntries.length > 0 ? (
+      {!askView && wordEntries.length > 0 ? (
         <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand-words="">
           {wordEntries.map(entry => (
             <p key={entry.id} className="m-0 text-cell text-fg" data-tool={entry.id}>
@@ -638,35 +747,41 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           ))}
         </div>
       ) : null}
-      {byHand.length === 0 || view.manager === 'none' ? null : (
+      {askView || byHand.length === 0 || view.manager === 'none' ? null : job === undefined ? (
         <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
-          {job === undefined ? null : <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>}
-          {byHand.map(entry => (
-            <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
-              <div className="min-w-0 flex-1">
-                {entry.label === '' ? null : <p className="m-0 text-meta text-muted">{entry.label}</p>}
-                <CodeBlock code={entry.line} lang="bash" />
-              </div>
-              <CopyButton
-                text={entry.line}
-                label={entry.label === '' ? 'Copy this line' : `Copy the line for ${entry.label}`}
-                write={writer}
-              />
+          {byHandEntries}
+          {step !== undefined && handOnly ? (
+            <div>
+              <Button variant="secondary" size="sm" onClick={check} disabled={checking} data-tools-again-here="">
+                {checking ? 'Checking…' : 'Check again'}
+              </Button>
             </div>
-          ))}
+          ) : null}
         </div>
-      )}
-      {fieldShown && job === undefined && ownLine !== '' ? (
-        <div className="flex min-w-0 items-start gap-2" data-tools-own-terminal="">
-          <div className="min-w-0 flex-1">
-            <p className="m-0 text-meta text-muted">{OWN_TERMINAL_WORDS}</p>
-            <CodeBlock code={ownLine} lang="bash" />
+      ) : (
+        // After a press the long line for the person's own terminal stays CLOSED: the rows say why, "Try again" is the button.
+        <details className="min-w-0" data-tools-do-it-yourself="">
+          <summary className="cursor-pointer text-cell text-muted">Do it yourself</summary>
+          <div className="mt-2 flex min-w-0 flex-col gap-2" data-tools-by-hand="">
+            <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>
+            {byHandEntries}
           </div>
-          <CopyButton text={ownLine} label="Copy this line" write={writer} />
-        </div>
+        </details>
+      )}
+      {askView && fieldShown && job === undefined && ownLine !== '' ? (
+        <details className="min-w-0" data-tools-own-terminal="">
+          <summary className="cursor-pointer text-cell text-muted">Do it yourself</summary>
+          <div className="mt-2 flex min-w-0 items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="m-0 text-meta text-muted">{OWN_TERMINAL_WORDS}</p>
+              <CodeBlock code={ownLine} lang="bash" />
+            </div>
+            <CopyButton text={ownLine} label="Copy this line" write={writer} />
+          </div>
+        </details>
       ) : null}
-      {runs === undefined || (job !== undefined && !fieldShown) ? null : (
-        <details className="min-w-0" data-tools-what-runs="" open={fieldShown || undefined}>
+      {askView || runs === undefined || job !== undefined ? null : (
+        <details className="min-w-0" data-tools-what-runs="">
           <summary className="cursor-pointer text-cell text-muted">What runs</summary>
           <div className="mt-2 flex min-w-0 flex-col gap-2">
             <ul className="m-0 list-none p-0 text-meta text-muted">
@@ -674,7 +789,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
                 <li key={from}>{from}</li>
               ))}
             </ul>
-            {fieldShown ? <p className="m-0 text-meta text-muted">{SUDO_LINE}</p> : null}
             <CodeBlock code={runs.lines} lang="bash" />
           </div>
         </details>

@@ -30,6 +30,8 @@ export const AccountUsageSchema = z.object({
   weeklyPercent: z.number().finite().min(0).max(100).nullable().optional(),
   fiveHourResetAt: NonNegativeFiniteSchema.nullable().optional(),
   weeklyResetAt: NonNegativeFiniteSchema.nullable().optional(),
+  /** When THIS login's own reading was taken (what Logins shows as its age); absent when unknown. Never on the credential-less body. */
+  readAt: InstantSchema.optional(),
   /** An environment login's prepaid credit, when its provider reports one. */
   balance: ProviderQuotaBalanceSchema.optional(),
   /** Equivalent cost this month from this machine's transcripts, when no provider endpoint answers. */
@@ -50,6 +52,8 @@ export const UsageAccountViewSchema = z.object({
   weeklyPercent: z.number().finite().min(0).max(100).optional(),
   fiveHourResetAt: NonNegativeFiniteSchema.optional(),
   weeklyResetAt: NonNegativeFiniteSchema.optional(),
+  /** When THIS login's own reading was taken (the time Logins uses for its age); absent when unknown, and never part of the body /usage serves without a credential. */
+  readAt: InstantSchema.optional(),
   atLimit: z.boolean().optional(),
   authOk: z.boolean().optional(),
   balance: ProviderQuotaBalanceSchema.optional(),

@@ -4,195 +4,17 @@
  * Ferretry of the machine it runs on, and nothing is asked of the network.
  */
 import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
-import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
+import { ARCHIVE, BASH, type Machine, SCRIPT, STAMP, cleanUp, machine } from './update-machine.ts';
 
 // The script refuses every other system before it does anything.
 const describe = describeAnywhere.skipIf(process.platform !== 'linux');
 const test = testAnywhere.skipIf(process.platform !== 'linux');
 
-const SCRIPT = join(import.meta.dir, '..', 'update.sh');
-const BASH = Bun.which('bash') ?? '/bin/bash';
-const TOOLS =
-  'awk basename bash cat cmp cp curl cut date df dirname du find flock grep gzip head mkdir mktemp mv readlink rm sha256sum sort touch uname'.split(
-    ' ',
-  );
-const ARCHIVE = `fy_linux_${process.arch === 'arm64' ? 'arm64' : 'amd64'}.tar.gz`;
+afterEach(cleanUp);
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-interface Machine {
-  readonly version?: string;
-  /** Where the program `fy` on PATH really is. */
-  readonly fy?: 'installer' | 'nix' | 'elsewhere' | 'none';
-  readonly running?: boolean;
-  /** The release holds the programs that are installed already. */
-  readonly nothingNew?: boolean;
-  /** The service is the one of a Nix install. */
-  readonly nixService?: boolean;
-  readonly noTmux?: boolean;
-  /** The folder is a link to another place. */
-  readonly linked?: boolean;
-  /** Shell lines a stub runs before its own answer, by the call it stands in front of. */
-  readonly before?: Readonly<Record<string, string>>;
-  /** What the made-up installer does. */
-  readonly installer?: string;
-  readonly brokenSum?: 'preview.txt' | 'install.sh';
-  readonly missing?: string;
-  readonly freeKb?: number;
-}
-
-const machine = (made: Machine = {}) => {
-  const root = mkdtempSync(join(tmpdir(), 'update-'));
-  dirs.push(root);
-  const bin = join(root, 'bin');
-  const user = join(root, 'user');
-  const local = join(user, '.local/bin');
-  const real = made.linked === true ? join(root, 'disk/data') : join(user, '.ferretry');
-  const log = join(root, 'calls.log');
-  const release = join(root, 'release/download/v5-preview');
-  const programs = join(root, 'programs');
-  for (const dir of [bin, local, join(real, 'run'), release, programs]) mkdirSync(dir, { recursive: true });
-  if (made.linked === true) symlinkSync(real, join(user, '.ferretry'));
-  for (const tool of TOOLS) symlinkSync(Bun.which(tool) ?? `/usr/bin/${tool}`, join(bin, tool));
-  writeFileSync(join(real, 'home.json'), '{}');
-  writeFileSync(join(real, 'data'), 'old data');
-  writeFileSync(log, '');
-  if (made.running !== false) writeFileSync(join(root, 'running'), '');
-
-  const program = (path: string, name: string, body: string): void => {
-    const hooks = Object.entries(made.before ?? {})
-      .filter(([call]) => call.startsWith(`${name} `))
-      .map(([call, act]) => `case "$*" in "${call.slice(name.length + 1)}"*) ${act} ;; esac`);
-    rmSync(path, { force: true });
-    writeFileSync(path, [`#!${BASH}`, `echo "${name} $*" >>'${log}'`, ...hooks, body, ''].join('\n'));
-    chmodSync(path, 0o755);
-  };
-  const fy = (build: string): string => `# build ${build}
-    case "$*" in
-      --version) echo '${made.version ?? '5.0.0'}' ;;
-      'daemon stop') rm -f '${root}/running' ;;
-      'daemon restart') : >'${root}/running' ;;
-      'daemon status') [ -e '${root}/running' ] ;;
-    esac`;
-  const kind = made.fy ?? 'installer';
-  if (kind === 'installer') program(join(local, 'fy'), 'fy', fy('old'));
-  if (kind === 'elsewhere') program(join(bin, 'fy'), 'fy', fy('old'));
-  writeFileSync(join(local, 'fyd'), 'fyd old');
-  // `readlink` answers for the one path no test can make: a program in the nix store.
-  if (kind === 'nix') {
-    program(join(bin, 'fy'), 'fy', fy('old'));
-    program(
-      join(bin, 'readlink'),
-      'readlink',
-      `case "$*" in *"${bin}/fy") echo /nix/store/abc-fy/bin/fy ;; *) exec '${Bun.which('readlink') ?? '/usr/bin/readlink'}' "$@" ;; esac`,
-    );
-  }
-  program(join(bin, 'sleep'), 'sleep', ':');
-  program(join(bin, 'sync'), 'sync', ':');
-  // The service's process is one that does not exist, unless `readlink` says below that it runs `~/.local/bin/fyd`.
-  const service = made.nixService === true ? '/nix/store/abc-fy/bin/fyd' : `${local}/fyd`;
-  program(
-    join(bin, 'systemctl'),
-    'systemctl',
-    `case "$*" in *MainPID*) echo 4242 ;; *ExecStart*) echo '{ path=${service} ; }' ;; esac`,
-  );
-  if (made.noTmux !== true) program(join(bin, 'tmux'), 'tmux', ':');
-  // A process that looks like a daemon of this folder: a shell under the name fyd, which ends when this machine is removed.
-  copyFileSync(BASH, join(root, 'fyd'));
-  chmodSync(join(root, 'fyd'), 0o755);
-  Bun.spawnSync(['mkfifo', join(root, 'pipe')]);
-  writeFileSync(join(root, 'daemon'), 'exec 3<>"$1"; while [ -e "$1" ]; do read -r -t 0.1 _ <&3; done');
-  program(
-    join(bin, 'start-a-daemon'),
-    'start-a-daemon',
-    `'${root}/fyd' '${root}/daemon' '${root}/pipe' </dev/null >/dev/null 2>&1 &
-    until [ "$(readlink "/proc/$!/exe")" = '${root}/fyd' ]; do :; done`,
-  );
-  program(join(bin, 'tar'), 'tar', `exec '${Bun.which('tar') ?? '/usr/bin/tar'}' "$@"`);
-  if (made.freeKb !== undefined) program(join(bin, 'df'), 'df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
-  if (made.nothingNew === true) {
-    rmSync(join(bin, 'readlink'), { force: true });
-    program(
-      join(bin, 'readlink'),
-      'readlink',
-      `case "$*" in /proc/4242/exe) echo '${local}/fyd' ;; *) exec '${Bun.which('readlink') ?? '/usr/bin/readlink'}' "$@" ;; esac`,
-    );
-  }
-
-  program(join(programs, 'fy'), 'fy', fy(made.nothingNew === true ? 'old' : 'new'));
-  writeFileSync(join(programs, 'fyd'), made.nothingNew === true ? 'fyd old' : 'fyd new');
-  chmodSync(join(programs, 'fyd'), 0o755);
-  writeFileSync(join(programs, 'LICENSE'), 'words that are not installed');
-  Bun.spawnSync(['tar', '-czf', join(release, ARCHIVE), '-C', programs, 'fy', 'fyd', 'LICENSE']);
-  writeFileSync(join(release, 'preview.txt'), `commit=${'0'.repeat(40)}\nstamp=${String(STAMP)}\n`);
-  writeFileSync(
-    join(release, 'install.sh'),
-    `echo "installer $VERSION $CHANNEL service=$FY_INSTALL_SERVICE pair=$FY_INSTALL_PAIR" >>'${log}'; echo "$FY_HOME" >'${root}/named'
-${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; [ "$FY_INSTALL_SERVICE" = 0 ] || : >'${root}/running'`}
-`,
-  );
-  const sum = (name: string): string =>
-    `${createHash('sha256')
-      .update(readFileSync(join(release, name)))
-      .digest('hex')}  ${name}`;
-  writeFileSync(
-    join(release, 'checksums.txt'),
-    `${[ARCHIVE, 'install.sh', 'preview.txt']
-      .map(name => (made.brokenSum === name ? `${'0'.repeat(64)}  ${name}` : sum(name)))
-      .join('\n')}\n`,
-  );
-  if (made.missing !== undefined) rmSync(join(release, made.missing));
-
-  const beside = (): string[] => readdirSync(join(real, '..')).filter(name => /-before-|ferretry-update-/u.test(name));
-  return {
-    root,
-    user,
-    beside,
-    running: () => existsSync(join(root, 'running')),
-    build: () => readFileSync(join(local, 'fyd'), 'utf8'),
-    named: () => readFileSync(join(root, 'named'), 'utf8').trim(),
-    copied: (name: string) => readFileSync(join(real, '..', name, 'data'), 'utf8'),
-    run: (env: Readonly<Record<string, string>> = {}) => {
-      const ran = Bun.spawnSync([BASH, SCRIPT], {
-        env: {
-          HOME: user,
-          PATH: bin,
-          TMPDIR: root,
-          FY_INSTALL_RELEASES_URL: `file://${join(root, 'release')}`,
-          ...env,
-        },
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const said = `${ran.stdout.toString()}${ran.stderr.toString()}`;
-      const calls = readFileSync(log, 'utf8')
-        .split('\n')
-        .filter(call => /^fy daemon (stop|restart)|^installer|^tar -C \S+ --warning/u.test(call))
-        .map(call => call.replace(/^tar .*/u, 'copy'));
-      return { code: ran.exitCode, said, last: said.trim().split('\n').at(-1) ?? '', calls };
-    },
-  };
-};
-/** The time of the commit the release here was built from, as `preview.txt` names it. */
-const STAMP = 1_798_300_000;
 const INSTALLED = 'installer v5-preview preview service=1 pair=0';
 
 describe('a computer it must not touch', () => {
@@ -289,8 +111,6 @@ describe('installed with the install line', () => {
     expect(it.running()).toBe(true);
   });
 
-  const kept = (it: ReturnType<typeof machine>): string[] => it.beside().filter(name => name.endsWith('.programs'));
-
   test('the installer breaks off with half a program written: the programs from before are back and run', () => {
     const it = machine({ installer: 'echo half >"$BIN_DIR/fy"; echo half >"$BIN_DIR/fyd"; exit 1' });
     const ran = it.run();
@@ -301,7 +121,7 @@ describe('installed with the install line', () => {
     );
     expect(it.build()).toBe('fyd old');
     expect(it.running()).toBe(true);
-    expect(kept(it)).toEqual([]);
+    expect(it.kept()).toEqual([]);
   });
 
   test('all the new programs are in but do not run: they stay, and the last line says where the old ones are', () => {
@@ -311,17 +131,31 @@ describe('installed with the install line', () => {
     const ran = it.run();
     expect(ran.code).toBe(1);
     expect(it.build()).toBe('fyd new');
-    expect(kept(it)).toHaveLength(1);
+    expect(it.kept()).toHaveLength(1);
     expect(ran.last).toContain(
-      `The programs from before are at ${join(it.user, kept(it)[0] ?? '')}. How to go back: https://`,
+      `The programs from before are at ${join(it.user, it.kept()[0] ?? '')}. How to go back: https://`,
     );
   });
 
-  test('after a good update the programs from before are not kept: only the copy of the data is', () => {
+  test('after a good update the programs from before stand beside the copy, and only those of this one', () => {
     const it = machine();
+    const older = join(it.user, '.ferretry-before-20200101-000000');
+    const mine = join(it.user, '.ferretry-before-my-own.programs');
+    for (const dir of [older, `${older}.programs`, mine]) mkdirSync(dir);
     expect(it.run().code).toBe(0);
-    expect(it.beside()).toHaveLength(1);
-    expect(kept(it)).toEqual([]);
+    const copy = it.beside().at(-1) ?? '';
+    expect(it.kept()).toEqual([`${copy}.programs`, '.ferretry-before-my-own.programs']);
+    expect(readFileSync(join(it.user, `${copy}.programs`, 'fyd'), 'utf8')).toBe('fyd old');
+    // The older data stays: only its programs went.
+    expect(existsSync(older)).toBe(true);
+  });
+
+  test('an update that fails keeps the programs of the last good one: the way back stays', () => {
+    const it = machine({ installer: 'exit 1' });
+    const older = join(it.user, '.ferretry-before-20200101-000000.programs');
+    mkdirSync(older);
+    expect(it.run().code).toBe(1);
+    expect(it.kept()).toEqual(['.ferretry-before-20200101-000000.programs']);
   });
 
   test('the copy fails: no installer, Ferretry runs again, and a half copy never has a good name', () => {
@@ -413,6 +247,227 @@ describe('installed with the install line', () => {
     expect(it.named()).toBe(join(it.user, '.ferretry'));
     expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
   });
+});
+
+describe('back', () => {
+  const updated = (made: Machine = {}) => {
+    const it = machine({ ferrets: {}, ...made });
+    expect(it.run().code).toBe(0);
+    expect(it.build()).toBe('fyd new');
+    it.write('new data');
+    it.clearCalls();
+    return it;
+  };
+  const untouched = (it: ReturnType<typeof machine>): void => {
+    expect([it.data(), it.build(), it.running()]).toEqual(['new data', 'fyd new', true]);
+    expect(it.folders(/-newer-/u)).toEqual([]);
+    expect(it.halves()).toEqual([]);
+  };
+
+  test('brings back the version and the data, ends the ferrets first, and keeps the newer data and the copy', () => {
+    const it = updated();
+    const ran = it.back();
+    expect(ran.code).toBe(0);
+    expect(ran.last).toStartWith('✅ You are back.');
+    expect(ran.calls).toEqual(['copy', 'fy daemon stop', 'end the ferrets', 'fy daemon restart']);
+    expect(ran.said).toContain('It ends the ferrets that run now (2) and closes the terminals open in the app.');
+    expect([it.data(), it.build(), it.running()]).toEqual(['old data', 'fyd old', true]);
+    expect(readFileSync(join(it.local, 'fy'), 'utf8')).toContain('# build old');
+    expect(it.data(it.folders(/-newer-/u)[0])).toBe('new data');
+    expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
+    expect(it.kept()).toHaveLength(1);
+    expect(it.folders(/-back-/u)).toEqual([]);
+    expect(it.halves()).toEqual([]);
+    // Each of them holds logins and secrets, so Ferretry's file tools must refuse them as they refuse the home.
+    for (const name of it.folders(/^\.ferretry-/u)) expect(insideFence(it.home, join(it.user, name)), name).toBe(true);
+  });
+
+  test('a bad start, then the same line again: the way back still leads to the version that ran, not to the new one', () => {
+    // The new programs are in, the first start falls over and leaves its trace; the second run finds the same programs again.
+    const it = machine({
+      installer: `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; : >"$FY_HOME/run/daemon.json"; [ ! -e "$HOME/works" ] || : >"$HOME/../running"`,
+      before: { 'fy daemon restart': '[ -e "$HOME/works" ] || exit 1' },
+    });
+    const bad = it.run();
+    expect(bad.code).toBe(1);
+    expect(bad.last).toContain(
+      `The programs from before are at ${join(it.user, it.kept()[0] ?? '')}. How to go back: https://`,
+    );
+    const pair = it.kept();
+    writeFileSync(join(it.user, 'works'), '');
+    Bun.sleepSync(1_100);
+    expect(it.run().code).toBe(0);
+    expect(it.kept()).toEqual(pair);
+    expect(it.back().code).toBe(0);
+    expect([it.build(), it.data()]).toEqual(['fyd old', 'old data']);
+  });
+
+  test('an installer that the power cut off half way, then the line again: the half set is no version to go back to', () => {
+    const it = updated();
+    const pair = it.kept()[0] ?? '';
+    // As the cut left it: the pair of that run with its mark, one new program and one old, and nothing runs.
+    writeFileSync(join(it.user, `${pair}.open`), '');
+    writeFileSync(join(it.local, 'fyd'), 'half');
+    rmSync(join(it.root, 'running'));
+    Bun.sleepSync(1_100);
+    expect(it.run().code).toBe(0);
+    expect(it.kept()).toEqual([pair]);
+    expect(existsSync(join(it.user, `${pair}.open`))).toBe(false);
+    expect(it.back().code).toBe(0);
+    expect(it.build()).toBe('fyd old');
+  });
+
+  test('after an update by an older updater, which deletes the old programs at the end: the installer kept them, and back takes them', () => {
+    const it = updated();
+    const pair = join(it.user, it.kept()[0] ?? '');
+    renameSync(pair, `${pair}.kept`);
+    expect(it.back().code).toBe(0);
+    expect([it.data(), it.build(), it.running()]).toEqual(['old data', 'fyd old', true]);
+    expect(it.folders(/[.]kept$/u)).toEqual([]);
+  });
+
+  test('programs kept twice are kept once, and the installer hears that this updater keeps them itself', () => {
+    const it = machine({
+      installer: `[ "$FY_UPDATE_KEEPS_PROGRAMS" = 1 ] || exit 1; tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; : >"$HOME/../running"`,
+    });
+    expect(it.run().code).toBe(0);
+    mkdirSync(join(it.user, `${it.kept()[0]}.kept`));
+    expect(it.back().code).toBe(0);
+    expect([it.build(), it.folders(/[.]kept$/u), it.kept().length]).toEqual(['fyd old', [], 1]);
+  });
+
+  test('and forward again: the newest version, and one more copy with the version from before', () => {
+    const it = updated();
+    expect(it.back().code).toBe(0);
+    // The names of the folders hold the second.
+    Bun.sleepSync(1_100);
+    const ran = it.run();
+    expect([ran.code, it.build()]).toEqual([0, 'fyd new']);
+    expect([it.beside().length, it.kept().length]).toEqual([2, 1]);
+  });
+
+  test('the data is back before the programs: a program that cannot be put back never leaves an older one on newer data', () => {
+    const it = updated();
+    it.wrapMove('.fy.back', `[ "$(cat '${it.home}/data')" = 'old data' ] && : >'${it.root}/in-order'; exit 1`);
+    const ran = it.back();
+    expect(ran.code).toBe(1);
+    expect(existsSync(join(it.root, 'in-order'))).toBe(true);
+    expect(ran.last).toStartWith(
+      '❌ NOT done. The older data is in place, but not the whole older version: run this line again.',
+    );
+    expect([it.data(), it.copied(it.beside()[0] ?? ''), it.running()]).toEqual(['old data', 'old data', true]);
+    expect(it.halves()).toEqual([]);
+  });
+
+  test('a copy whose version is gone is no way back, and neither is a version whose copy is gone', () => {
+    const it = updated();
+    const [copy = '', programs = ''] = [it.beside()[0], it.kept()[0]];
+    renameSync(join(it.user, programs), join(it.user, 'elsewhere'));
+    const without = it.back();
+    expect(without.said).toContain('there is no copy with its version beside');
+    renameSync(join(it.user, 'elsewhere'), join(it.user, programs));
+    renameSync(join(it.user, copy), join(it.user, 'elsewhere'));
+    expect(it.back().said).toContain('there is no copy with its version beside');
+    expect(it.back().calls).toEqual([]);
+    untouched(it);
+  });
+
+  test('nobody presses Enter: nothing is touched', () => {
+    const it = updated();
+    const ran = it.back({}, '');
+    expect([ran.code, ran.calls, ran.last]).toEqual([1, [], '❌ NOT done. Nothing was changed.']);
+    untouched(it);
+  });
+
+  test('says before it asks: the app may not work with the older version, and a removed device gets in again', () => {
+    const { said } = updated().back();
+    const asked = said.indexOf('Press Enter to go back');
+    for (const word of ['The app in your browser stays new', 'fy device revoke']) {
+      expect(said.indexOf(word)).toBeGreaterThan(-1);
+      expect(said.indexOf(word)).toBeLessThan(asked);
+    }
+  });
+
+  test('typed in a terminal of the app, or in a shell started from one: refused before the question', () => {
+    const typed = updated({ ferrets: { tty: 'not a tty' } });
+    const child = updated();
+    for (const [it, env] of [
+      [typed, {}],
+      [child, { TMUX: `${join(child.home, 'state/terminals/tmux.sock')},1,0` }],
+    ] as const) {
+      const ran = it.back(env);
+      expect(ran.said).toContain("this terminal is one of Ferretry's own");
+      expect(ran.said).not.toContain('Press Enter');
+      untouched(it);
+    }
+  });
+
+  test('ferrets that do not end: nothing is renamed and the version stays', () => {
+    const it = updated({ ferrets: { pane: process.pid } });
+    const ran = it.back();
+    expect(ran.said).toContain('did not end within 20 seconds');
+    expect(ran.last).toStartWith('❌ NOT done. Your data was not changed, but your ferrets were ended.');
+    untouched(it);
+  });
+
+  test('a daemon that starts before the folders are renamed: nothing is renamed', () => {
+    const it = updated({ before: { 'tmux -S': 'case "$*" in *kill-server) start-a-daemon ;; esac' } });
+    const ran = it.back();
+    expect([ran.code, ran.said.includes('Ferretry was started meanwhile')]).toEqual([1, true]);
+    untouched(it);
+  });
+
+  test('a new folder that appears between the two renames is never moved into, and nobody is told they are back', () => {
+    const it = updated();
+    it.wrapMove('-back-', `mkdir -p '${it.home}/state'`);
+    const ran = it.back();
+    expect(ran.code).not.toBe(0);
+    expect(ran.said).not.toContain('You are back');
+    expect(ran.last).toContain('rename one of them to');
+    expect(it.build()).toBe('fyd new');
+  });
+
+  test('Ctrl-C while the folder is moved aside: the move is finished and the last line is true', () => {
+    const it = updated();
+    it.wrapMove('-newer-', 'kill -INT "$PPID"');
+    const ran = it.back();
+    expect([ran.code, it.data(), it.build(), it.running()]).toEqual([0, 'old data', 'fyd old', true]);
+    expect(ran.last).toStartWith('✅ You are back.');
+  });
+
+  test('a run that was cut off between the two renames: the next one says where the data is and how to go on', () => {
+    const it = updated();
+    const moved = join(it.user, '.ferretry-newer-20990101-000000');
+    renameSync(it.home, moved);
+    const ran = it.back();
+    expect(ran.said).toContain(`Run mv -T '${moved}' '${it.home}', then this line again`);
+    expect(ran.calls).toEqual([]);
+    renameSync(moved, it.home);
+    expect(it.back().code).toBe(0);
+    expect(it.data()).toBe('old data');
+  });
+
+  test('not enough room for one more copy: nothing is stopped', () => {
+    const it = updated();
+    it.fillDisk();
+    const ran = it.back();
+    expect(ran.said).toContain('not enough free disk space');
+    expect(ran.calls).toEqual([]);
+    untouched(it);
+  });
+});
+
+test('installed by Nix: the Nix script gets the word back, and the name of the entry when one is given', () => {
+  const it = machine({ fy: 'nix' });
+  // The download is answered by a script that says what it was asked.
+  rmSync(join(it.root, 'bin/curl'));
+  writeFileSync(
+    join(it.root, 'bin/curl'),
+    `#!${BASH}\nwhile [ $# -gt 1 ]; do [ "$1" != -o ] || echo 'echo "asked: $*"' >"$2"; shift; done\n`,
+  );
+  chmodSync(join(it.root, 'bin/curl'), 0o755);
+  expect(it.back().last).toBe('asked: back');
+  expect(it.run().last).toBe('asked: update');
 });
 
 test('installed by Nix: the installer never runs, also when the Nix update cannot be downloaded', () => {

@@ -234,10 +234,10 @@ describe('step 2, Install, on a computer', () => {
     expect(text).toContain('It asks before it adds anything, starts Ferretry and shows a code. Keep it open.');
     expect(text).toContain('The code works for 2 minutes and once; a new one: fy pair.');
     expect(view?.container.querySelectorAll('pre')).toHaveLength(1);
-    expect(button("I've run it")).toBeDefined();
+    expect(button('Next')).toBeDefined();
     // no Start step with the script: Computer, Install, Pair
     expect(progressText()).toBe('Step 2 of 3 · Install — next: Pair');
-    await interact(() => button("I've run it").click());
+    await interact(() => button('Next').click());
     expect(rig.moves).toEqual(['/start?step=pair']);
   });
 
@@ -340,7 +340,7 @@ describe('step 2, Install, on a phone', () => {
     // The line wraps: never cut off, never a sideways scroll.
     expect(view?.container.querySelector('[data-start-line]')?.className).toContain('whitespace-pre-wrap');
     expect(view?.container.querySelector('[data-start-line]')?.className).toContain('break-words');
-    expect(button('I see the code')).toBeDefined();
+    expect(button('Next')).toBeDefined();
     // the line sits in a quiet box of its own, with its own framed button in the box's row
     const box = view?.container.querySelector('[data-start-line-box]');
     expect(box?.contains(view?.container.querySelector('[data-start-line]') ?? null)).toBe(true);

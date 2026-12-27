@@ -69,7 +69,7 @@ const proofFor = async (id: string, label = 'Keep going on its own', suffix = ''
     },
     { ...meta(), raiseKey: `board.autonomy:${id}${suffix}` },
   );
-  await rig.service().answer('asks', ask, { effect: 'choose', choice: label }, { ...meta(), by: 'host' });
+  await rig.service().answer('asks', ask, { effect: 'choose', choice: label }, { ...meta(), by: 'device:phone' });
   const answer = (await view.answers({ ask })).rows[0];
   if (answer === undefined) throw new Error('the owner answer was not stored');
   return { answerId: answer.answerId };

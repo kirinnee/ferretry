@@ -133,3 +133,36 @@ describe('a launch that fails after the stop is started again on the login it ca
     expect(said).toContain('not known');
   });
 });
+
+describe('a change of model on the runtime the ferret is already on', () => {
+  const sameRuntime = (retune: boolean): RelaunchShape => ({
+    from: 'main',
+    to: 'main',
+    model: 'model-new',
+    handle: 'pane-1',
+    conversation: { kind: 'resume' },
+    onto: { runtime: 'main', model: 'model-new', conversation: 'conv-1' },
+    ...(retune ? { retune: true as const } : {}),
+    restamp: retained => retained,
+  });
+
+  test('a model that does not come up leaves the ferret running again on the model it had, in the same conversation', async () => {
+    const w = world({ commits: true });
+
+    const said = await run(w, sameRuntime(true));
+
+    expect(w.calls).toHaveLength(2);
+    expect(w.calls[1]?.onto).toEqual({ runtime: 'main', model: 'model-main', effort: 'high', conversation: 'conv-1' });
+    expect(said).toContain('started again on model-main');
+    expect(said).not.toContain('the login it came from');
+  });
+
+  test('a plain Restart that failed is still not started a second time: the same start would fail again', async () => {
+    const w = world({ commits: true });
+
+    const said = await run(w, sameRuntime(false));
+
+    expect(w.calls).toHaveLength(1);
+    expect(said).not.toContain('started again');
+  });
+});

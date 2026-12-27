@@ -12,20 +12,19 @@
  * The scripts print marker lines: `@@begin` (sudo said yes), `@@start <id>`, `@@ok <id>` / `@@failed <id>`, `@@end`. A marker
  * says progress only: whether a tool is HERE comes from reading the machine again afterwards, never from a marker or an exit code.
  */
+import { nixInstallLine } from '@ferretry/std';
 import type { HostPlatform, ToolId, ToolManager, ToolNeed } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
 
 /** The programs whose presence on the daemon's search path picks the manager (looked up by name; nothing is run). */
-export const MANAGER_PROGRAMS = ['apt-get', 'dnf', 'brew', 'nix'] as const;
+export const MANAGER_PROGRAMS = ['apt-get', 'dnf', 'brew'] as const;
 
 /**
- * Which manager gets tools on this machine. Nix first (it installs nothing behind the configuration's back, so it only names a
- * line), then apt-get, then dnf; Homebrew counts only on a Mac. zypper, pacman and apk are not supported: `none`.
+ * Which SYSTEM manager gets tools on this machine: apt-get, then dnf; Homebrew counts only on a Mac. zypper, pacman and apk are not
+ * supported: `none`. Nix is not a manager here: it is a WAY a press can ask for (`nix-recipes.ts`), beside the system manager.
  */
 export function managerFor(platform: HostPlatform, there: ReadonlySet<string>): ToolManager {
-  // NIX WINS, on Linux and on a Mac, before apt, dnf and Homebrew: on a computer with Nix nothing goes in behind the configuration's back.
   if (platform !== 'linux' && platform !== 'darwin') return 'none';
-  if (there.has('nix')) return 'nix';
   if (platform === 'darwin') return there.has('brew') ? 'brew' : 'none';
   if (there.has('apt-get')) return 'apt';
   return there.has('dnf') ? 'dnf' : 'none';
@@ -45,19 +44,19 @@ interface ToolInfo {
 
 /** What the page says about each tool: the name, what it is for and how much it matters. */
 export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
-  tmux: { label: 'tmux', use: 'runs every Claude Code and Codex ferret', need: 'required' },
-  git: { label: 'git', use: 'branches, worktrees and pull requests', need: 'recommended' },
+  tmux: { label: 'tmux', use: 'needed to start ferrets', need: 'required' },
+  git: { label: 'git', use: 'branches and pull requests', need: 'recommended' },
   chrome: { label: 'Google Chrome', use: 'browser pages', need: 'recommended' },
   x11: {
     label: 'Sign-in window',
-    use: 'for websites that need a real window (Xvfb, x11vnc)',
+    use: 'websites that need a window',
     need: 'recommended',
     linuxOnly: true,
   },
   // A server often has no font at all: Chrome then draws every page empty, without a word.
-  fonts: { label: 'Fonts', use: 'so browser pages are not empty', need: 'recommended', linuxOnly: true },
-  gh: { label: 'gh', use: 'GitHub from the command line', need: 'extra' },
-  jq: { label: 'jq', use: 'reading JSON in scripts', need: 'extra' },
+  fonts: { label: 'Fonts', use: 'text in browser pages', need: 'recommended', linuxOnly: true },
+  gh: { label: 'gh', use: 'GitHub from the terminal', need: 'extra' },
+  jq: { label: 'jq', use: 'reading JSON', need: 'extra' },
   cloudflared: { label: 'cloudflared', use: 'the tunnel carrier', need: 'extra', darwinOnly: true },
 };
 
@@ -69,6 +68,16 @@ export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
       (TOOL_INFO[id].darwinOnly !== true || platform === 'darwin'),
   );
 
+/**
+ * ONE ROOT RUN AT A TIME ON THE COMPUTER: a lock (flock) in a root-owned folder, asked for without waiting and held for the whole run
+ * (fd 9 stays open to its end). Busy = the run says so (`@@busy`) and changes nothing.
+ */
+const ROOT_LOCK = [
+  'install -d -m 0700 /var/lib/ferretry && chmod 0700 /var/lib/ferretry',
+  'exec 9>>/var/lib/ferretry/tools.lock',
+  "flock -n 9 || { echo '@@busy'; echo '@@end'; exit 0; }",
+];
+
 // ─── apt (Debian, Ubuntu) ─────────────────────────────────────────────────────────────────────────────────────────
 
 const APT_PRELUDE = [
@@ -76,6 +85,7 @@ const APT_PRELUDE = [
   "trap '' PIPE",
   "echo '@@begin'",
   'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+  ...ROOT_LOCK,
   'apt="apt-get -o DPkg::Lock::Timeout=300"',
   '$apt update >/dev/null 2>&1',
   'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
@@ -117,6 +127,7 @@ const DNF_PRELUDE = [
   "trap '' PIPE",
   "echo '@@begin'",
   'export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+  ...ROOT_LOCK,
   'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
@@ -215,6 +226,10 @@ function recipeOf(manager: ToolManager, id: ToolId): Recipe | undefined {
   return manager === 'apt' || manager === 'dnf' || manager === 'brew' ? TABLE[manager][id] : undefined;
 }
 
+/** The shell lines of one tool on a system manager, exactly as they run; `undefined` when it has no recipe there. */
+export const recipeLinesOf = (manager: ToolManager, id: ToolId): readonly string[] | undefined =>
+  recipeOf(manager, id)?.lines;
+
 /** The commands Ferretry would run for one tool, as the page shows them, and where it comes from. */
 export function commandOf(
   manager: ToolManager,
@@ -271,12 +286,12 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
     return `brew install ${id}`;
   }
   if (manager === 'nix') {
-    if (id === 'chrome') return 'nix profile install nixpkgs#chromium';
-    if (id === 'x11') return 'nix profile install nixpkgs#xvfb nixpkgs#x11vnc';
+    if (id === 'chrome') return nixInstallLine('chromium');
+    if (id === 'x11') return nixInstallLine('xvfb', 'x11vnc');
     // Chrome looks in ~/.local/share/fonts, not in the Nix profile: the link shows it the profile's fonts.
     if (id === 'fonts')
-      return 'nix profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix';
-    return `nix profile install nixpkgs#${id}`;
+      return `${nixInstallLine('liberation_ttf')} && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix`;
+    return nixInstallLine(id);
   }
   return `Install ${label} with your system’s package manager. Ferretry does not know which one this system uses.`;
 }

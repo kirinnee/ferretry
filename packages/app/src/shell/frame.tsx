@@ -35,7 +35,7 @@ import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineOfflineLine, openedAwayWords } from './settings-offline-line.tsx';
 import { useDrawerHoldsPage } from './side-column.tsx';
-import { ScreenView, ShellLine } from './views.tsx';
+import { ScreenView } from './views.tsx';
 
 /**
  * THE FRAME (§5.2): the shell's slots, placed by the layout: the left drawer (find, destinations, the list slot; an overlay on a phone) and, on a phone, the `bottom` bar; `main` (one screen at a time, by the router), `side` (wide screens, when the layout asks). Nothing
@@ -43,7 +43,7 @@ import { ScreenView, ShellLine } from './views.tsx';
  */
 
 function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon: string | undefined }) {
-  // The wide drawer already lists the ferrets: this page (the Ferrets page) points at it instead of drawing a second list.
+  // The wide drawer already lists the ferrets: on this page (the Ferrets page) the same address shows the computer's Home instead of a second list.
   const inTheDrawer = useDrawerHoldsPage(route, navDaemon);
   switch (route.kind) {
     case 'home':
@@ -61,7 +61,7 @@ function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon:
         />
       );
     case 'screen':
-      if (inTheDrawer) return <ShellLine>Your ferrets are in the side bar. Pick one to open it.</ShellLine>;
+      if (inTheDrawer && route.daemon !== undefined) return <DaemonHomePage daemon={route.daemon} />;
       return <ScreenView daemon={route.daemon} screen={route.screen} params={route.params} />;
     case 'not-found':
       return <NotFoundPage />;
@@ -144,7 +144,7 @@ export function Frame() {
   const { runtime, plan, scroll } = useShell();
   useRuntimeVersion(runtime);
   // With an overlay screen on the address, the page under it stays the frame's page (see overlay-layers.tsx).
-  const { under, over, overKey, ownChat } = useLayers();
+  const { under, over, overKey, ownChat, overChat } = useLayers();
   const route = under.route;
   // An overlay over the page hides the phone's own bars, except over the chat of its own ferret: the sheet then covers the messages only.
   const coversPage = over !== undefined && ownChat === null;
@@ -253,7 +253,7 @@ export function Frame() {
                 />
                 {!bare ? <RightSide daemon={daemon} route={route} /> : null}
                 {over === undefined ? null : (
-                  <OverlayFrame over={over} overKey={overKey} ownChat={ownChat} under={under} />
+                  <OverlayFrame over={over} overChat={overChat} overKey={overKey} ownChat={ownChat} under={under} />
                 )}
               </div>
               {plan.nav.side === 'bottom' && !bare && !coversPage ? (

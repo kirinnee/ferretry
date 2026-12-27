@@ -32,10 +32,11 @@ import {
   nextThread,
   requireOwnerOrRaiser,
   threadProblem,
+  topicReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { nearItem, nearSentence } from '../near.ts';
-import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { askedAgain, type Compared, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
   comparedOfItem,
@@ -103,7 +104,7 @@ export async function createItem(
   input: ItemCreate,
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
-  options: { readonly near?: boolean } = {},
+  options: { readonly near?: boolean; readonly topicsOff?: true } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -112,7 +113,7 @@ export async function createItem(
   checkRaiseAuthority(who, by, caller);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
   // Asked once: one write never sees topics both on and off.
-  const off = topicsOff(ctx);
+  const off = topicsOff(ctx) || options.topicsOff === true;
   const newTopic = off ? undefined : parsed.item.newTopic;
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
@@ -198,11 +199,12 @@ async function itemCreatedOf(
           );
       }
       if (verdict !== undefined) {
+        const named = topicReference(verdict.item.id);
         const empty = verdict.own && !(await hasAgendas(ctx, verdict.item.id));
         throw new AskRefusedError(
           empty
-            ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-            : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic', 'item'),
+            ? `${named} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`
+            : nearSentence(verdict, named, 'fy', 'topic', 'item'),
           'invalid',
         );
       }
@@ -314,7 +316,12 @@ export async function finishAgenda(
   // A to-do he answered while steps are still open is not finished by a ferret's word: it names them and changes nothing.
   const page = (
     read as {
-      page?: { type: string; steps?: { id: string; text: string }[]; ticks: { done: Record<string, string> } };
+      page?: {
+        type: string;
+        idea?: true;
+        steps?: { id: string; text: string }[];
+        ticks: { done: Record<string, string> };
+      };
     }
   ).page;
   if (answered && page?.type === 'todo') {
@@ -342,6 +349,8 @@ export async function finishAgenda(
     title: read.agenda.title,
     type: 'got-it' as const,
     about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
+    // whose wish it was stays said; what it was based on and what lay around it belonged to the question, and the result is one line
+    ...(page?.idea === undefined ? {} : { idea: page.idea }),
     where,
     need: NOT_NEEDED,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
@@ -396,6 +405,24 @@ async function askedBefore(
   );
 }
 
+/** Whether `where` and `need` both stand as they were and the ferret said of neither that it still holds. */
+const saysTheSame = (
+  was: Compared,
+  now: Compared,
+  unchanged: readonly string[],
+  claimed: readonly string[],
+): boolean => {
+  const both = ['whereWeAre', 'context'] as const;
+  return (
+    both.some(name => unchanged.includes(name)) &&
+    both.every(name => unchanged.includes(name) || (was[name] ?? now[name]) === undefined) &&
+    !both.some(name => claimed.includes(name))
+  );
+};
+
+const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
+  `Not written: the owner answered this, and whereWeAre and context say word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
+
 /**
  * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
  * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
@@ -420,7 +447,7 @@ export async function replaceItem(
   const { item } = parsed;
   // Asked once, as for a create. While topics are off a `newTopic` left in the file is taken and left out, as it was when the item was made.
   const off = topicsOff(ctx);
-  const unnamed = 'a rewrite names the topic it is on (`topic: A12`); an item never moves to another';
+  const unnamed = 'a rewrite names the topic it is on (`topic: T12`); an item never moves to another';
   // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
@@ -550,7 +577,15 @@ export async function replaceItem(
         const now = comparedOfItem(item);
         const changed = wordingOfObject(write) !== row.wording || pageChanged;
         const claimed = (parsed.stillTrue ?? []).filter(name => !name.startsWith('step:')).map(toCompared);
-        const unsaid = stillTrueProblem(unchangedFields(was, now), claimed, changed, 'fy', ref);
+        const unchanged = unchangedFields(was, now);
+        // The owner answered: an item that comes back saying word for word what they read before has not heard them, whatever else moved.
+        const unsaid =
+          (answered && saysTheSame(was, now, unchanged, claimed)
+            ? sameAfterAnswer(
+                ref,
+                unchanged.filter(name => !claimed.includes(name)),
+              )
+            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
         if (unsaid !== undefined)
           throw new AskRefusedError(
             inItemWords(

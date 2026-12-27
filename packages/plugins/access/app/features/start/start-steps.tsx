@@ -2,7 +2,7 @@
  * THE FOUR STEPS OF `/start`, one question on the screen at a time, in the app's own step frame and progress bar.
  *
  * No colour, font or size of its own: the frame, the cards, the command block and the quiet buttons take the theme. The page cannot see the
- * other computer's terminal, so nothing here claims a check it did not make: the way on is the person's own press ("I've run it").
+ * other computer's terminal, so nothing here claims a check it did not make: the way on is the person's own press ('Next').
  * What is said about the installer is what `scripts/release/install.sh` and INSTALLATION.md say; a sentence they do not carry is not here.
  */
 import { ChoiceCards, SettingSwitch, type StepPageBack, StepPageFrame, type StepProgressProps } from '@ferretry/app';
@@ -252,7 +252,7 @@ export function InstallStep(props: InstallStepProps) {
         pose="sit"
         progress={progress}
         {...(back === undefined ? {} : { back })}
-        next={{ label: script ? 'I see the code' : "I've run it", onClick: onNext }}
+        next={{ label: 'Next', onClick: onNext }}
         settle={false}
       >
         <div className="flex min-w-0 flex-col gap-4" data-start-phone="">
@@ -323,7 +323,7 @@ export function InstallStep(props: InstallStepProps) {
       pose="sit"
       progress={progress}
       {...(back === undefined ? {} : { back })}
-      next={{ label: "I've run it", onClick: onNext }}
+      next={{ label: 'Next', onClick: onNext }}
       settle={false}
     >
       <div className="flex min-w-0 flex-col gap-3">
@@ -360,7 +360,7 @@ export function StartStep({ progress, back, device, write, onNext }: StartStepPr
       pose="sit"
       progress={progress}
       {...(back === undefined ? {} : { back })}
-      next={{ label: "I've run it", onClick: onNext }}
+      next={{ label: 'Next', onClick: onNext }}
       settle={false}
     >
       <div className="flex min-w-0 flex-col gap-3">

@@ -169,6 +169,8 @@ export interface ReadingHalf {
     ferret: string,
     id: string,
   ): Promise<{ readonly id: string; readonly filename: string; readonly mime: string }>;
+  /** Every stored file of THIS ferret, by metadata only (where a short token in a send's words is looked up). */
+  listAttachments(ferret: string): Promise<readonly { readonly id: string; readonly filename: string }[]>;
   /**
    * A stored original of THIS ferret, its digest re-checked: what a send hands to the agent. Rejects with an
    * {@link AttachmentError} for an id that is not this ferret's, a missing or altered original, or an unknown ferret.
@@ -187,6 +189,8 @@ export interface ReadingHalf {
   forkTurn(ferret: string, point: string, selectionBinding: string): Promise<number>;
   /** A fork's attachments: every one `from` holds, copied into `to` with Conversation's own store; the number copied. */
   copyAttachments(from: string, to: string): Promise<number>;
+  /** The large files (above 32 MiB) `from` holds: a fork copies none of them, and says so. */
+  largeFiles(from: string): Promise<{ readonly count: number; readonly bytes: number }>;
   /** A ferret stopped or is gone: its attachment plaintext is zeroed and forgotten, and its transcript handle is closed. */
   release(ferret: string): void;
   /** The daemon is stopping: nothing more is scheduled. */
@@ -514,10 +518,12 @@ export function buildReading(deps: {
     tools: search.tools,
     api,
     stage: async ({ harness, conversation, source }) => await links.service.stage(harness, conversation, source),
-    lookupAttachment: async (ferret, id) => await attachments.scoped.lookup(ferret, id),
+    lookupAttachment: async (ferret, id) => await attachments.lookup(ferret, id),
+    listAttachments: async ferret => await attachments.list(ferret),
     download: async (ferret, id) => await attachments.scoped.download(ferret, id),
     forkTurn: async (ferret, point, binding) => await reader.reads.forkTurn(ferret, point, binding),
     copyAttachments: async (from, to) => await attachments.scoped.copy(from, to),
+    largeFiles: async from => await attachments.larges(from),
     release: ferret => {
       // Attachments first (their plaintext is the case worth failing closed for), then the ferret's transcript handle.
       try {
@@ -530,6 +536,7 @@ export function buildReading(deps: {
       cancelWarm();
       cancelIndexWarm();
       cancelTitleSweep();
+      attachments.stop();
       // Every transcript handle the reader opened is closed with the daemon (a harness would close an idle one in a
       // minute; the one consumer does not wait for that).
       void reader.close();

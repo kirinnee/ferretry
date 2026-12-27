@@ -158,6 +158,18 @@ describe('the ask screen', () => {
     expect(told).toEqual(['ferret-1/A1']);
   });
 
+  it('a topic is no item: an old link to one goes on to its ferret’s chat with the topic open, and adds no step', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { type: 'topic', from: 'lead' });
+    const Screen = createAgendaAskScreen(tableOf(w, DAEMON).runtime);
+    goTo(`/d/${DAEMON}/agenda/lead/A1`);
+    const steps = window.history.length;
+    const root = await draw(<Screen {...props('lead', 'A1')} />);
+    expect(here()).toBe(`/d/${DAEMON}/ferrets/lead/chat?topic=A1`);
+    expect(window.history.length).toBe(steps);
+    expect(root.querySelector('[data-ask-page]')).toBeNull();
+  });
+
   it('its X goes to the Agenda page', async () => {
     const w = world();
     w.daemon.asks.A1 = full(1, { from: 'ferret-1' });

@@ -39,6 +39,9 @@ const REAL_TOOLS = [
   'wc',
   'shasum',
   'cmp',
+  'cp',
+  'mv',
+  'readlink',
 ];
 
 const dirs: string[] = [];
@@ -106,6 +109,21 @@ export interface Outcome {
   readonly downloads: string;
   readonly home: string;
 }
+
+/**
+ * An UPDATE: Ferretry is already in BIN_DIR (an older one), so the installer asks for tmux as it always did. A FIRST install (plain
+ * `run`) asks only for curl and only names a missing tmux.
+ */
+export const runUpdate = async (spec: Case = {}): Promise<Outcome> => await run({ already: 'older', ...spec });
+
+/** Whether the run left the older `fy` it found in BIN_DIR untouched (nothing was copied over it). */
+export const fyLeftAlone = (result: Outcome): boolean => {
+  try {
+    return readFileSync(join(result.binDir, 'fy'), 'utf8').includes('exit 9');
+  } catch {
+    return false;
+  }
+};
 
 export const run = async (spec: Case = {}): Promise<Outcome> => {
   const root = sandbox();

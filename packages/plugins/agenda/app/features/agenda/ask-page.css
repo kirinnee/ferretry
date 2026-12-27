@@ -28,6 +28,9 @@
   overscroll-behavior: contain;
   scroll-padding-block: 4rem 1rem;
   background: var(--surface);
+  /* The chat's soft edge: where words run under the answers or the message box they fade. At rest the padding below the last word fills it. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
 }
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {
@@ -84,6 +87,13 @@
   overflow-wrap: break-word;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+/* A phone's line holds half as many words, so there it is three lines (natalie, 2026-12-26); on a very low screen (a folded phone's cover) the
+   room belongs to the words under it. */
+@media (max-width: 767.98px) and (min-height: 400px) {
+  .fy-ask-head__words {
+    -webkit-line-clamp: 3;
+  }
 }
 .fy-ask-head__title[data-whole] .fy-ask-head__words {
   -webkit-line-clamp: none;
@@ -426,13 +436,61 @@
   min-width: 0;
   margin-top: auto;
 }
+/* ONE TO THREE ANSWERS RIGHT ON THE BOX: a phone shares its width between them, a big screen gives each the width of its words, at the left. */
+/* The same edges as the box under them (the chat's own gutters, `.fy-chat-input__column`). */
+.fy-ask-reply {
+  --ask-dock-gutter: var(--flow-1, 4px);
+}
+@media (min-width: 640px) {
+  .fy-ask-reply {
+    --ask-dock-gutter: 16px;
+  }
+}
+.fy-ask-reply > .fy-page-strip {
+  margin-inline: var(--ask-dock-gutter);
+}
+/* OVER ITS OWN CHAT the item's box stands exactly where the chat's stands: no room of the sheet's or the page's own around it, nothing jumps. */
+.fy-overlay--over-chat .fy-overlay__body:has(.fy-ask-page) {
+  padding: 0;
+}
+.fy-overlay--over-chat .fy-ask-reply {
+  padding: 0;
+}
+/* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
+@media (max-width: 767.98px) {
+  .fy-overlay__body .fy-ask-reply.fy-ask-reply {
+    padding: 0;
+  }
+}
+.fy-dock-note:not(:empty) {
+  padding: var(--gap-xs) var(--ask-dock-gutter);
+}
+/* What each answer means, in the item, when its button stands on the box. */
+.fy-ask-said {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-ask-said .fy-ask-choice__mark {
+  padding: 0;
+  border: 0;
+}
+.fy-ask-said > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* The box says itself whom the reply goes to ("Reply to <ferret>…"). The ferret's model, effort and quota stay under it as in the chat (the owner, 2026-12-26). */
 .fy-ask-reply [data-about-ask='on'] {
   display: none;
 }
-/* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
-   options come up sooner. */
-.fy-ask-reply .fy-panel:is(:empty, :has(> .fy-agenda-chip-row)) {
+/* A panel with nothing to say takes no room, so the options come up sooner. */
+.fy-ask-reply .fy-panel:empty {
   display: none;
 }
 @media (max-width: 639.98px) {
@@ -460,13 +518,6 @@
   }
   .fy-ask-reply {
     padding: var(--gap-xs) var(--gap-sm);
-  }
-  /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
-  .fy-ask-reply
-    .fy-composer[data-composer-layout='phone'][data-composer-empty]
-    .fy-composer-row
-    .fy-composer-dock[data-composer-dock] {
-    flex-direction: row;
   }
   .fy-ask-page__title {
     font-size: var(--text-md);
@@ -557,4 +608,136 @@
 .fy-ask-unsent__undo {
   color: var(--muted);
   font-size: var(--text-sm);
+}
+
+/* ---- THE FOUR SEGMENTS (ui/segments.tsx): a 3 px edge and a faint ground in the segment's own colour role, its sign and its name; the same in every item.
+   The name's ink is the colour mixed into the text colour, so it reads at 4.5 : 1 on its ground in both modes (packages/app/tests/unit/segments-contrast.test.ts).
+   The name runs INTO the first line (it floats at the start and the words go on beside and under it) while the segment is narrow, and stands in a column of its own
+   when it is wide: a container query on the segment itself, since an item also stands in a side panel. 8 px between two segments, always. ---- */
+.fy-ask-parts,
+[data-ask-why] {
+  gap: 8px;
+}
+[data-ask-why] {
+  display: flex;
+  flex-direction: column;
+}
+.fy-ask-part[data-seg] {
+  --seg: var(--seg-wanted);
+  container-type: inline-size;
+  padding: 0 14px 0 13px;
+  border-inline-start: 3px solid var(--seg);
+  border-radius: 6px 10px 10px 6px;
+  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+}
+.fy-ask-part[data-seg='wanted'] {
+  --seg: var(--seg-wanted);
+}
+.fy-ask-part[data-seg='based'] {
+  --seg: var(--seg-based);
+}
+.fy-ask-part[data-seg='around'] {
+  --seg: var(--seg-around);
+}
+.fy-ask-part[data-seg='where'] {
+  --seg: var(--seg-where);
+}
+.fy-ask-part__box {
+  padding: 8px 0 10px;
+}
+/* The name is the first floating piece INSIDE the text box (which may be cut), so the words flow under it and a cut never leaves a column beside it. */
+.fy-ask-part__box .fy-ask-part__text {
+  line-height: 25px;
+}
+/* The floated name is one EM tall, its words stand out of it (overflow visible): one em is always less than a line of the words, at every text size, so the second line
+   goes under the name and is never held beside it by a fraction of a pixel. */
+.fy-ask-part__box .fy-ask-part__head {
+  float: inline-start;
+  height: 1em;
+  min-height: 0;
+  margin: 0 9px 0 0;
+  overflow: visible;
+}
+.fy-ask-part__box > .fy-ask-part__head {
+  float: none;
+  height: auto;
+  margin: 0;
+}
+.fy-ask-part__box .fy-ask-part__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 25px;
+  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+}
+.fy-ask-part__prose {
+  display: contents;
+}
+/* The prose's own box is a block formatting context (`flow-root`), which nothing flows round a float outside it: while the part is narrow its words must flow
+   under the name, so that box is a plain block here. */
+.fy-ask-part__prose > [data-fy-work-prose] {
+  display: block;
+}
+/* Words that begin with a list, a table or a heading start UNDER the name: there the name does not float at all. */
+.fy-ask-part__text:has(.fy-ask-part__prose :is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child)
+.fy-ask-part__head {
+  float: none;
+  height: auto;
+}
+.fy-ask-part__sign {
+  display: inline-flex;
+  flex: none;
+}
+.fy-ask-part__sign svg {
+  width: 15px;
+  height: 15px;
+}
+@container (min-width: 640px) {
+  .fy-ask-part__box {
+    padding-block: 7px;
+  }
+  /* A wide box: the name in a column of its own, one fixed width for every part (so the words stand below each other) that holds the longest name, "The ferret's own idea",
+     with room to spare; the "More" button of a folded part stands in line with the words. */
+  .fy-ask-part__box {
+    --seg-column: 184px;
+  }
+  .fy-ask-part__box .fy-ask-part__text {
+    display: grid;
+    grid-template-columns: var(--seg-column) minmax(0, 1fr);
+    font-size: 15px;
+    line-height: 23px;
+  }
+  .fy-ask-part__box .fy-ask-part__head {
+    float: none;
+    height: auto;
+    margin: 0;
+  }
+  /* The name stands on the FIRST line of its words (the head is a flex row that would centre it in a tall part), and a long name wraps inside its column. */
+  .fy-ask-part__box .fy-ask-part__head {
+    align-self: start;
+    min-width: 0;
+  }
+  .fy-ask-part__box .fy-ask-part__label {
+    align-items: flex-start;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 23px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The small sign stands in the middle of the FIRST line of the name (one line tall), not at the top of it. */
+  .fy-ask-part__box .fy-ask-part__sign {
+    align-items: center;
+    height: 23px;
+  }
+  .fy-ask-part__prose,
+  .fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
+    display: block;
+    min-width: 0;
+  }
+  .fy-ask-part__box > .fy-ask-part__more {
+    margin-inline-start: var(--seg-column);
+  }
 }

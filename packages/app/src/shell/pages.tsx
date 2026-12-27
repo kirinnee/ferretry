@@ -24,10 +24,10 @@ import {
   type ShellPage,
 } from './settings-tab.ts';
 import { Loading } from '../ui/loading.tsx';
+import { InTitleBar } from '../ui/in-title-bar.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PluginView, ShellLine } from './views.tsx';
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { useListStacked } from './use-list-stacked.ts';
 
 export { Link };
@@ -175,18 +175,6 @@ function SettingsBackLink({ to, children }: { readonly to: string; readonly chil
       ‹ {children}
     </a>
   );
-}
-
-/**
- * Draws its children in the phone title bar's back slot (`PhoneTitleBar`, `data-slot="phone-title-back"`), where the page's own words
- * are for the bar: J14. The slot is found after the bar has drawn it; until then (and where there is no bar) nothing is drawn.
- */
-function InTitleBar({ children }: { readonly children: ReactNode }) {
-  const [slot, setSlot] = useState<Element | null>(null);
-  useLayoutEffect(() => {
-    setSlot(document.querySelector('[data-slot="phone-title-back"]'));
-  }, []);
-  return slot === null ? null : createPortal(children, slot);
 }
 
 /**

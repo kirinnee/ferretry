@@ -117,14 +117,28 @@ describe('the tab', () => {
     expect(rowsOf(root)).toEqual(['A1', 'A2']);
   });
 
-  it('with one topic has no way to a list, and with an archived one beside it has, with that one under Earlier', async () => {
+  it('has the list with one topic too, a row with its mark, its words and one quiet line, and no heading over it', async () => {
+    const root = await draw(machine([row(1, { summary: 'What it is about' })]).client);
+    expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
+    await click(root, '[data-ferret-topics-list]');
+    const line = must(root.querySelector('[data-topic-row="A1"]'));
+    expect(line.textContent).toBe('Topic 1#T1 · started 3 h ago');
+    expect(line.querySelector('[data-topic-mark]')?.getAttribute('width')).toBe('16');
+    // The tab says Topics already: nothing says it a second time.
+    expect(root.querySelector('h1, h2')).toBeNull();
+    expect(root.textContent).not.toContain('Topics of this ferret');
+  });
+
+  it('puts an archived one under Earlier', async () => {
     const alone = await draw(machine([row(1)]).client);
     expect(alone.querySelector('[data-topic="A1"]')).not.toBeNull();
-    expect(alone.querySelector('[data-ferret-topics-list]')).toBeNull();
     await mounted?.unmount();
     const { client } = machine([row(1)], [row(8, { title: 'Old work' }), row(9, { from: 'kai' })]);
     const root = await draw(client);
-    expect(root.querySelector('[data-ferret-topics-list]')?.textContent).toBe('← Topics');
+    // Only the arrow, on the title's own line: the tab above says Topics already.
+    const back = must(root.querySelector('[data-ferret-topics-list]'));
+    expect([back.textContent, back.getAttribute('aria-label')]).toEqual(['←', 'Back to the topics']);
+    expect(back.parentElement?.querySelector('h1')?.textContent).toBe('Ship the topic page');
     await click(root, '[data-ferret-topics-list]');
     expect(rowsOf(must(root.querySelector('[data-earlier-topics]')))).toEqual(['A8']);
     await click(root, '[data-topic-row="A8"]');
@@ -151,6 +165,14 @@ describe('the tab', () => {
     expect(rowsOf(root)).toEqual(['A1', 'A2']);
     await interact(() => ask({ id: 2, action: 'show-topic', target: 'A7' }));
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
+    // On the page that was asked for, and on Now again when none is.
+    const tab = (): string | null | undefined =>
+      root.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-tab');
+    expect(tab()).toBe('now');
+    await interact(() => ask({ id: 4, action: 'show-topic', target: 'A7/status' }));
+    expect(tab()).toBe('page:status');
+    await interact(() => ask({ id: 5, action: 'show-topic', target: 'A7' }));
+    expect(tab()).toBe('now');
     // Another act of the host's is not a topic.
     await interact(() => ask({ id: 3, action: 'new', target: 'A2' }));
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();

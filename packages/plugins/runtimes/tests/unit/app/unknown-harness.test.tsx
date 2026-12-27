@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import {
-  RuntimeEffortControls,
   RuntimeModelChoices,
   RuntimeModelControls,
   RuntimeSpeedControls,
@@ -14,7 +13,8 @@ import { pickerAccount } from '../../../app/lib/account-picker-catalog.ts';
 import type { RuntimeSessionView } from '../../../app/lib/session-view.ts';
 import { isAddRuntimeSignInSlotProps } from '../../../contract/slots.ts';
 import { unsupportedHarnessSentence } from '../../../contract/harness-words.ts';
-import { mount } from '../support/dom.ts';
+import { interact, mount } from '../support/dom.ts';
+import type { RuntimeModelCatalog } from '../../../app/lib/runtime-models.ts';
 import { runtimeView } from './support/picker.ts';
 import type { LayeredProfileView } from '../../../contract/index.ts';
 
@@ -29,37 +29,78 @@ const thirdView = (): RuntimeSessionView => ({
   state: { status: 'running', promptReady: true },
 });
 
-const noCatalogs = { load: () => Promise.reject(new Error('a catalog must not be fetched for an unusable harness')) };
-const api = { runtime: () => Promise.reject(new Error('nothing may be sent for an unusable harness')) };
+const noCatalogs = { load: () => Promise.reject(new Error('a catalog must not be fetched for this control')) };
+const sent: unknown[] = [];
+const api = {
+  runtime: async (_id: string, command: unknown) => {
+    sent.push(command);
+  },
+};
+/** What the agent's own runtime serves: the list is named by the agent's key. */
+const thirdCatalog: RuntimeModelCatalog = {
+  harness: THIRD_HARNESS_KEY,
+  source: 'wrapper-inventory',
+  choices: [{ value: 'x', label: 'Model X', reasoningEfforts: [] }],
+};
+const catalogOf = (loaded: string[]) => ({
+  load: (sessionId: string) => {
+    loaded.push(sessionId);
+    return Promise.resolve(thirdCatalog);
+  },
+});
 
-describe('a running ferret on a harness the app has no behaviour for', () => {
-  test('the model picker says the sentence and shows no control, and fetches nothing', async () => {
+/**
+ * An agent the app has no words row for (Antigravity, Kiro, Ferretry Free …) is changed through the DIRECT control: its model
+ * list is read from the daemon and shown, a choice is one press, and nothing speaks of Claude or of "not supported".
+ */
+describe('a running ferret on an agent the app has no words row for', () => {
+  test('the model picker reads the list its runtime serves and offers it, in nobody else’s words', async () => {
+    const loaded: string[] = [];
     const screen = await mount(
       <RuntimeModelControls
         api={api}
         canControl
-        catalogs={noCatalogs}
+        catalogs={catalogOf(loaded)}
         onClose={() => undefined}
         open
         view={thirdView()}
       />,
     );
-    expect(screen.container.textContent).toContain(SENTENCE);
-    expect(screen.container.querySelector('button')).toBeNull();
+    await interact(async () => {
+      await Promise.resolve();
+    });
+    expect(loaded).toEqual(['s-third']);
+    expect(screen.container.textContent).toContain('Model X');
+    expect(screen.container.textContent).not.toContain(SENTENCE);
     expect(screen.container.textContent).not.toContain('Claude');
     await screen.unmount();
   });
 
-  test('the reasoning picker says the sentence and shows neither the Claude levels nor the Codex step', async () => {
+  test('a press on a model is sent once, and nothing is claimed beyond what the daemon answers', async () => {
+    sent.length = 0;
     const screen = await mount(
-      <RuntimeEffortControls api={api} canControl catalogs={noCatalogs} onClose={() => undefined} view={thirdView()} />,
+      <RuntimeModelControls
+        api={api}
+        canControl
+        catalogs={catalogOf([])}
+        onClose={() => undefined}
+        open
+        view={thirdView()}
+      />,
     );
-    expect(screen.container.textContent).toContain(SENTENCE);
-    expect(screen.container.querySelector('button')).toBeNull();
+    await interact(async () => {
+      await Promise.resolve();
+    });
+    const choice = [...screen.container.querySelectorAll('button')].find(button =>
+      button.textContent?.includes('Model X'),
+    );
+    expect(choice).toBeDefined();
+    await interact(() => choice?.dispatchEvent(new Event('click', { bubbles: true })));
+    expect(sent).toEqual([{ action: 'model', model: 'x' }]);
     await screen.unmount();
   });
 
-  test('the speed picker says the sentence, offers no speed and fetches nothing', async () => {
+  test('the speed control is not drawn at all: no sentence, no button, nothing fetched', async () => {
     const screen = await mount(
       <RuntimeSpeedControls
         api={api}
@@ -70,7 +111,7 @@ describe('a running ferret on a harness the app has no behaviour for', () => {
         view={thirdView()}
       />,
     );
-    expect(screen.container.textContent).toContain(SENTENCE);
+    expect(screen.container.textContent).toBe('');
     expect(screen.container.querySelector('button')).toBeNull();
     await screen.unmount();
   });
@@ -86,7 +127,8 @@ describe('a running ferret on a harness the app has no behaviour for', () => {
       />,
     );
     expect(screen.container.textContent).not.toContain('Claude');
-    expect(screen.container.textContent).toContain(SENTENCE);
+    expect(screen.container.textContent).not.toContain(SENTENCE);
+    expect(screen.container.textContent).toContain('X');
     await screen.unmount();
   });
 });

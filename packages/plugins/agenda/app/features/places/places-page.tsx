@@ -12,10 +12,9 @@ import { usePageWidth } from '../../hooks/use-page-width.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
-import { openRequest, useRequestCardAsks } from '../../shell.ts';
+import { openRequest, topicAddress, useRequestCardAsks, useRouter } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
-import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
-import { InboxHead } from './inbox-head.tsx';
+import { AnswerQuicklyLine, InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
 import { useRequestsFeed } from './requests-feed.ts';
@@ -36,6 +35,7 @@ const NO_ROWS: readonly AskRow[] = [];
 
 export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
+  const { navigate } = useRouter();
   const width = usePageWidth();
   const topicsOff = useTopicsOff(daemon);
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
@@ -58,7 +58,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
-  /** The rows "Sort quickly" in the head's menu would sort (the Inbox says them), and whether the search box is open. */
+  /** The rows "Answer quickly" in the head's menu would sort (the Inbox says them), and whether the search box is open. */
   const [sortable, setSortable] = useState<readonly AskRow[] | undefined>();
   const [searchOpen, setSearchOpen] = useState(false);
   /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
@@ -75,7 +75,6 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
     setDeck({ rows, place: 'Inbox', filter: filter === 'updates' ? 'updates' : 'needs' });
   };
   const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
-  const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
   // The page's one read of the open asks: past its walk (more pages behind it) the counts are floors, and say so.
   const requests = useRequestsFeed(runtime);
   const cut = typeof open.list.next === 'string' || typeof requests.list.next === 'string';
@@ -86,12 +85,17 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   const openAsk = (row: AskRow): void => onOpen(row, boardOf(row));
   const openRequestRow = (row: AskRow): void =>
     row.type === 'input' || cards.has(row.id) ? openRequest({ daemon, ask: row.id }) : openAsk(row);
+  // A topic stands beside its ferret's chat, never on a page by itself: Back leads to this place again.
   const openTopic = (row: AskRow): void => {
     seen.markOpened(row.id, row.at);
-    openAsk(row);
+    navigate(topicAddress({ daemon, ferret: row.from, topic: row.id }));
   };
-  const openHit = (hit: SearchOpen): void =>
-    hit.kind === 'ask' ? onOpen({ id: hit.ask }, hit.ferret) : onOpenCard(hit.id);
+  const openHit = (hit: SearchOpen): void => {
+    const topic = hit.kind === 'ask' ? topicRows.get(hit.ask) : undefined;
+    if (topic !== undefined) openTopic(topic);
+    else if (hit.kind === 'ask') onOpen({ id: hit.ask }, hit.ferret);
+    else onOpenCard(hit.id);
+  };
   const searchable = (body: ReactNode): ReactNode => (
     <PlaceSearch
       client={runtime.client}
@@ -104,6 +108,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
     </PlaceSearch>
   );
 
+  const counts = inboxCounts(open.list.rows, requests.rows, requests.parked);
   return (
     // While sorting it fills the screen: the item in it scrolls by itself, its head and its message box stay in sight.
     <main
@@ -115,19 +120,24 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows, requests.rows)}
+          counts={counts}
           cut={cut}
           filter={filter}
-          menu={
-            <ClearAgentsControl
-              port={runtime.clearPort}
-              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? []) }}
-              targets={[target]}
-            />
-          }
+          answerQuickly={{
+            rows: sortable?.length ?? 0,
+            count: sortable?.length ?? 0,
+            onPress: () => openDeck(sortable ?? []),
+          }}
           onFilter={setFilter}
           onSearch={() => setSearchOpen(open => !open)}
           searching={searchOpen}
+        />
+      )}
+      {deck !== null ? null : (
+        <AnswerQuicklyLine
+          count={sortable?.length ?? 0}
+          onPress={() => openDeck(sortable ?? [])}
+          rows={sortable?.length ?? 0}
         />
       )}
       {banner}

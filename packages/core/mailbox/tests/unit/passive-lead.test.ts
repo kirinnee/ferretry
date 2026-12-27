@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { AGENDA_NOTES, TOPICS_NOTES, WORK_NOTES } from '../../contract/index.ts';
 import {
   carriedFields,
+  keepForNext,
   liveLeadTarget,
   passiveBlock,
   passiveReceipt,
@@ -43,6 +45,45 @@ describe('passive lead inbox', () => {
     for (const fate of ['withdrawn', 'cancelled', 'unaccounted', 'timed_out'] as const)
       expect(passiveBlock([receipt, { ...normal, fate }]).notices).toEqual(['incident']);
     expect(passiveBlock([receipt, { ...normal, fate: 'accepted' }]).notices).toEqual([]);
+  });
+  test('a note for the next message is kept and nothing else; of several only the newest goes, under the Warden’s notices, and all count as carried', async () => {
+    const kept: SendRecord[] = [];
+    const ledger = {
+      accept: async (_ferret: unknown, record: SendRecord) => {
+        kept.push(record);
+        return { created: true, record };
+      },
+    } as never;
+    for (const [n, words] of [AGENDA_NOTES.off, AGENDA_NOTES.on, AGENDA_NOTES.off].entries())
+      expect(await keepForNext(ledger, 'f1' as never, `mode-${String(n)}`, words, '2026-12-26T20:00:00.000Z')).toEqual({
+        ferret: 'f1' as never,
+        disposition: 'delivered',
+        sendId: `mode-${String(n)}`,
+        fate: 'delivered',
+      });
+    expect(kept[0]).toMatchObject({ passive: true, by: { kind: 'ferretry', feature: 'Agenda' } });
+    const note = `\n\nFrom Ferretry, not from the owner: ${AGENDA_NOTES.off}`;
+    await expect(
+      keepForNext(ledger, 'f1' as never, 'x', 'Any other words.', '2026-12-26T20:00:00.000Z'),
+    ).rejects.toThrow('no note');
+    expect(kept).toHaveLength(3);
+    expect(passiveBlock(kept)).toEqual({ block: note, notices: ['mode-0', 'mode-1', 'mode-2'] });
+    const both = passiveBlock([...kept, receipt]);
+    expect(both.block.startsWith('\n\nPassive Warden notices')).toBe(true);
+    expect(both.block.endsWith(`notice${note}`)).toBe(true);
+    const carrier: SendRecord = {
+      ...receipt,
+      passive: undefined,
+      sendId: 'next',
+      passiveNotices: ['mode-0', 'mode-1', 'mode-2'],
+    };
+    expect(passiveBlock([...kept, carrier]).block).toBe('');
+  });
+  test('a slash or a shell command carries nothing', () => {
+    for (const words of ['/model', '  /compact now', '!ls'])
+      expect(passiveBlock([receipt], words)).toEqual({ block: '', notices: [] });
+    for (const words of ['hello', 'see /tmp/a', 'go!'])
+      expect(passiveBlock([receipt], words).notices).toEqual(['incident']);
   });
   test('a legacy nonpassive row is never an inbox receipt', () => {
     expect(passiveBlock([{ ...receipt, passive: undefined }])).toEqual({ block: '', notices: [] });
@@ -223,5 +264,31 @@ describe('what a refused message says, and who is told', () => {
     expect(stoppedSenders({ sendId: 's', queued: true, senderSessionId: 'a', parts: parts.slice(0, 1) })).toEqual([
       { sender: 'a', sendId: 's' },
     ]);
+  });
+});
+
+describe('one newest note for each part', () => {
+  const kept: SendRecord[] = [];
+  const ledger = {
+    accept: async (_ferret: unknown, row: SendRecord) => {
+      kept.push(row);
+      return { record: row };
+    },
+  } as never;
+  const keep = async (words: string, n: number) =>
+    await keepForNext(ledger, 'f1' as never, `part-${String(n)}`, words, '2026-12-26T20:00:00.000Z');
+
+  test('Agenda off then Work off then Topics off are three lines; each part pressed again leaves one', async () => {
+    const lines = [AGENDA_NOTES.off, WORK_NOTES.off, TOPICS_NOTES.off, WORK_NOTES.on, WORK_NOTES.off];
+    for (const [n, words] of lines.entries()) await keep(words, n);
+    expect(kept.map(row => row.by?.feature)).toEqual(['Agenda', 'Work', 'Topics', 'Work', 'Work']);
+    const block = passiveBlock(kept).block;
+    for (const words of [AGENDA_NOTES.off, WORK_NOTES.off, TOPICS_NOTES.off]) expect(block).toContain(words);
+    expect(block).not.toContain(WORK_NOTES.on);
+    expect(block.split('From Ferretry, not from the owner:')).toHaveLength(4);
+  });
+
+  test('a slash command carries none of them', () => {
+    expect(passiveBlock(kept, '/model').block).toBe('');
   });
 });

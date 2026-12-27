@@ -84,6 +84,11 @@ describe('opening the menu of a row', () => {
     expect(dots.getAttribute('aria-expanded')).toBe('true');
     expect(keys()).toEqual(['open', 'answer', ...LATER, 'reference', 'link', 'not-needed']);
     expect(item('answer')?.textContent).toBe('Approve');
+    // Every entry has the place of a sign (an empty one where it has none), so the words stand on one line.
+    for (const key of keys())
+      expect(item(key ?? '')?.querySelector(':scope > span.shrink-0'), `the sign's place of ${key}`).not.toBeNull();
+    expect(item('open')?.querySelector('svg')).toBeNull();
+    expect(item('link')?.querySelector('svg')).not.toBeNull();
     expect(world.daemon.asked.length).toBe(before);
     await more(root, 'A1');
     expect(keys()).toEqual([]);
@@ -149,7 +154,12 @@ describe('what the menu offers', () => {
       await more(root, id);
       return now;
     };
-    expect(await offered('A1'), 'a notice is read, never put off').toEqual(['open', 'answer', 'reference', 'link']);
+    expect(await offered('A1'), 'a notice is read, never put off; its Got it stands on the row').toEqual([
+      'open',
+      'reference',
+      'link',
+    ]);
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
     expect(await offered('A2')).toEqual(['open', 'answer', 'back', ...LATER, 'reference', 'link', 'not-needed']);
     expect(await offered('A3'), 'nothing to put off while the ferret has it').toEqual([
       'open',

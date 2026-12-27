@@ -16,7 +16,15 @@ import { Fragment, type ReactNode, useId, useState } from 'react';
 import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
-import { PageTabs, PanelSlot, pagePanelId, pageTabId, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
+import {
+  PageTabs,
+  PanelSlot,
+  pagePanelId,
+  pageTabId,
+  TopicMark,
+  useSlotHasUsablePanels,
+  WorkProse,
+} from '../../../shell.ts';
 import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { ItemSections } from './item-sections.tsx';
@@ -54,6 +62,10 @@ export interface ItemAskProps {
   readonly onRefresh?: (() => void) | undefined;
   /** Words wait in the message box: they do not travel with a to-do or a long form, and the page says so. */
   readonly wordsStay?: boolean | undefined;
+  /** The arrow of the message box sends the fields and the ticks (`typed`: with what stands in the box); absent: they need a button here. */
+  readonly byArrow?: { readonly typed: boolean } | undefined;
+  /** Told what stands in the fields or the ticks, at first and on every change. */
+  readonly onReply?: ((reply: AgendaRoundReply | undefined) => void) | undefined;
 }
 
 export interface ItemPartsProps {
@@ -137,6 +149,8 @@ export function ItemAsk({
   onRefresh,
   onWorking,
   wordsStay,
+  byArrow,
+  onReply,
 }: ItemAskProps) {
   const page = itemPageOf(read);
   const open = read.state === 'open' && read.answering !== true;
@@ -184,6 +198,8 @@ export function ItemAsk({
           read={read}
           ticks={ticks}
           wordsStay={wordsStay === true}
+          byArrow={byArrow}
+          onReply={onReply}
         />
       ) : null}
       {page.type === 'long-form' ? (
@@ -198,6 +214,8 @@ export function ItemAsk({
           pressed={pressed}
           read={read}
           wordsStay={wordsStay === true}
+          byArrow={byArrow !== undefined}
+          onReply={onReply}
         />
       ) : null}
       {after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : <AfterLine words={after} />}
@@ -238,7 +256,11 @@ export function ItemParts({
         onPick={setShown}
         tabs={[
           ...(onlyTabs ? [] : [{ key: NOW, title: 'Now' }]),
-          ...tabs.map(each => ({ key: each.id, title: titleOf(each, topicTabTitle) })),
+          ...tabs.map(each => ({
+            key: each.id,
+            title: titleOf(each, topicTabTitle),
+            ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
+          })),
         ]}
       />
       {/* One tab alone has no strip to be named by. */}

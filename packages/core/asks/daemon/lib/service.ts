@@ -73,6 +73,7 @@ import {
   oneOffProducerKey,
   ownerOnly,
   parseAnswerCursor,
+  requireDeviceForRight,
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
@@ -348,7 +349,12 @@ export class AsksService {
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
     return this.#deps.tellers.has(caller)
-      ? { ...api, tell: (ferret, text, sendId, options) => this.tell(caller, ferret, text, sendId, options) }
+      ? {
+          ...api,
+          // `from` is Asks' own: no plugin speaks as a ferret.
+          tell: (ferret, text, sendId, options) =>
+            this.tell(caller, ferret, text, sendId, options?.hold === true ? { hold: true } : undefined),
+        }
       : api;
   }
 
@@ -1027,7 +1033,7 @@ export class AsksService {
     ferret: string,
     text: string,
     sendId: string,
-    options?: { readonly hold?: true },
+    options?: { readonly hold?: true; readonly from?: string },
   ): Promise<'queued' | 'known'> {
     const digest = digestOf('tell', [ferret, text]);
     const done = unwrap(
@@ -1044,6 +1050,7 @@ export class AsksService {
               text,
               at: this.#deps.clock.now(),
               ...(options?.hold === true ? { hold: true } : {}),
+              ...(options?.from === undefined ? {} : { from: options.from }),
             }),
           },
         ],
@@ -1310,7 +1317,10 @@ export class AsksService {
     };
   }
 
-  /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
+  /**
+   * An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. A bare Got
+   * it on a notice says only that the owner read it, so it is recorded and typed into nobody: it would start a turn that has nothing to do.
+   */
   #deliver(
     row: AskDb,
     by: string,
@@ -1321,6 +1331,7 @@ export class AsksService {
     choiceLabel?: string,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
     return [
       {
         effectId: `deliver:${answerId}`,
@@ -1350,6 +1361,8 @@ export class AsksService {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+    // BOTH answer doors end here: a yes that gives a right is a paired device's alone (right-questions.ts).
+    requireDeviceForRight(by, { raiser: row.raiser, raiseKey: row.raise_key }, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
       answerId: options.answerId ?? answerIdOf(by, requestId),
@@ -1569,9 +1582,9 @@ export class AsksService {
     return action?.type === 'choice' ? action.options?.find(option => option.id === answer.choice)?.label : undefined;
   }
 
-  /** The fields of the form an agenda's current round asked, for the words a ferret is told; none for any other reply. */
+  /** The fields of the form an agenda's current round asked, for the words a ferret is told: a form filled in, or answered in words alone. */
   async #formFields(row: AskDb, answer: AnswerInput): Promise<readonly AgendaFormField[] | undefined> {
-    if (row.kind !== 'agenda' || answer.values === undefined) return undefined;
+    if (row.kind !== 'agenda' || (answer.values === undefined && answer.effect !== 'clarify')) return undefined;
     const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
     if (object === undefined || object === null) return undefined;
     const rounds = (JSON.parse(object.body_json) as { rounds?: { action?: { type?: string; fields?: unknown } }[] })

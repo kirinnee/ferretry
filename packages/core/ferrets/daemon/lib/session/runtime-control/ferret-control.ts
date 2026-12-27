@@ -21,6 +21,7 @@ import {
   type FerretHarness,
   type FerretId,
   type FerretView,
+  type HarnessDirectSwitch,
   type HarnessRuntimeSwitch,
   type PickerKey,
   type RuntimeControlApi,
@@ -35,6 +36,7 @@ import { byRecordedHarness } from '../../../../contract/records.ts';
 import { parseSessionId, type SessionId } from '../../session-id.ts';
 import type { SessionEffectLedger } from '../effects/types.ts';
 import type { CodexRuntimeCatalogCache, HarnessRuntimeCatalogs, PickerSleeper } from '../peers/harness.ts';
+import { type DirectChange, DirectRuntimeControlService } from './direct.ts';
 import { HARNESS_PICKER_COMMAND, SessionRuntimeControlService, type SessionRuntimeControlPorts } from './service.ts';
 import {
   CommandNotProvedError,
@@ -69,6 +71,20 @@ export interface FerretRuntimeControlDeps {
   readonly served: (ferret: FerretId) => Promise<RuntimeModelCatalog | undefined>;
   readonly clock: ClockPort;
   readonly sleeper: PickerSleeper;
+  /**
+   * The ferret's harness's way of telling a live agent that has no pane its new model (`Harness.directSwitch`); none when it has
+   * none, and a ferret whose harness has no pane switch either is then restarted with the new model.
+   */
+  readonly directSwitchOf?: (ferret: FerretId) => HarnessDirectSwitch | undefined;
+  /** Writes what a ferret now runs where a resume, a Restart and every read of it look (start options, session document, launch basis). */
+  readonly recordChoice?: (ferret: FerretId, change: DirectChange) => Promise<void>;
+  /** Relaunches a ferret on its own runtime and conversation with the change (a move onto its own runtime); refuses in words, nothing changed. */
+  readonly restartOn?: (
+    ferret: FerretId,
+    change: DirectChange,
+    requestId: string,
+    caller: FerretId | undefined,
+  ) => Promise<void>;
   /** The CLI a quarantined session tells a human to type. */
   readonly clientName: string;
 }
@@ -218,6 +234,14 @@ const launchTargetOf = (ferret: FerretId, view: FerretView) => ({
   cwd: view.config.cwd,
 });
 
+/** What the control reads of either service: the pane's (Claude, Codex) or the direct one (every other harness). */
+interface RuntimeControlService {
+  models(ferret: FerretId): Promise<RuntimeModelCatalog>;
+  control(ferret: FerretId, request: RuntimeControlRequest, requestId: string): Promise<FerretView>;
+  check(ferret: FerretId, request: RuntimeControlRequest): Promise<void>;
+  used(ferret: FerretId, requestId: string): Promise<boolean>;
+}
+
 export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runtimeControl']> {
   constructor(private readonly deps: FerretRuntimeControlDeps) {}
 
@@ -265,7 +289,8 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     try {
       return byRecordedHarness(view.config.harness, { claude: () => false, codex: () => true });
     } catch {
-      return false;
+      // A harness outside the two families is switched by the direct control, which takes both in one change.
+      return this.deps.runtimeSwitchOf(ferret) === undefined && this.deps.restartOn !== undefined;
     }
   }
 
@@ -292,21 +317,60 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
   async #open(
     caller: FerretId | undefined,
     reference: string,
-  ): Promise<{ readonly ferret: FerretId; readonly service: SessionRuntimeControlService }> {
+  ): Promise<{ readonly ferret: FerretId; readonly service: RuntimeControlService }> {
     const ferret = await this.deps.resolve(reference);
     if (ferret === undefined) throw new RuntimeControlError('not_found', `no session ${reference}`);
     // THE AUTHORIZATION: a ferret caller that may not touch this ferret is refused here, before anything is read.
     const seam = await this.deps.seam(ferret, caller);
     if (seam === undefined) throw new RuntimeControlError('not_found', `no session ${reference}`);
     const build = this.deps.runtimeSwitchOf(ferret);
-    if (build === undefined)
-      throw new RuntimeControlError(
-        'unsupported',
-        "this ferret's harness cannot have its model, effort or fast mode changed while it runs",
-      );
+    if (build === undefined) {
+      // A harness with no pane switch (an ACP agent, or any other that is driven without one): its model is told to the live
+      // agent where it can be, and the ferret is restarted with it where it cannot.
+      const { recordChoice, restartOn } = this.deps;
+      if (recordChoice === undefined || restartOn === undefined)
+        throw new RuntimeControlError(
+          'unsupported',
+          "this ferret's harness cannot have its model, effort or fast mode changed while it runs",
+        );
+      return { ferret, service: this.#direct(ferret, caller, recordChoice, restartOn) };
+    }
     const pane = ferretRuntimePane(seam, async () => await this.deps.stopHeld(ferret));
     const harness = build(pane);
-    return { ferret, service: new SessionRuntimeControlService(this.#ports(ferret, pane, harness)) };
+    const paneService = new SessionRuntimeControlService(this.#ports(ferret, pane, harness));
+    return { ferret, service: paneService };
+  }
+
+  /** The direct control of one ferret, in the shape the pane service has, so every caller above reads one thing. */
+  #direct(
+    ferret: FerretId,
+    caller: FerretId | undefined,
+    recordChoice: NonNullable<FerretRuntimeControlDeps['recordChoice']>,
+    restartOn: NonNullable<FerretRuntimeControlDeps['restartOn']>,
+  ): RuntimeControlService {
+    const { deps } = this;
+    const id = parseSessionId(ferret);
+    const direct = new DirectRuntimeControlService({
+      ferret,
+      id,
+      harness: deps.directSwitchOf?.(ferret),
+      served: async () => await deps.served(ferret),
+      view: async () => await deps.view(id),
+      effects: deps.effects(id),
+      serial: deps.serial,
+      clock: deps.clock,
+      clientName: deps.clientName,
+      journal: async (event, data) => await deps.journal(id, event, data),
+      record: async change => await recordChoice(ferret, change),
+      restart: async (change, requestId) => await restartOn(ferret, change, requestId, caller),
+      currentHandle: () => deps.currentHandleOf(ferret),
+    });
+    return {
+      models: async () => await direct.models(),
+      control: async (_ferret, request, requestId) => await direct.control(request, requestId),
+      check: async (_ferret, request) => await direct.check(request),
+      used: async (_ferret, requestId) => await direct.used(requestId),
+    };
   }
 
   #ports(ferret: FerretId, pane: RuntimeSwitchPane, harness: HarnessRuntimeSwitch): SessionRuntimeControlPorts {
