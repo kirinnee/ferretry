@@ -66,8 +66,8 @@ function useNumberSpot(
   number: { readonly current: HTMLElement | null },
   line: { readonly current: HTMLElement | null },
   on: boolean,
-): { readonly x: number; readonly y: number } | null {
-  const [spot, setSpot] = useState<{ readonly x: number; readonly y: number } | null>(null);
+): { readonly x: number; readonly y: number; readonly half: number } | null {
+  const [spot, setSpot] = useState<{ readonly x: number; readonly y: number; readonly half: number } | null>(null);
   useLayoutEffect(() => {
     const at = number.current;
     const box = line.current;
@@ -81,8 +81,11 @@ function useNumberSpot(
       const next = {
         x: Math.round(mine.left - whole.left + mine.width / 2),
         y: Math.round(mine.top - whole.top + mine.height / 2),
+        half: Math.round(mine.width / 2),
       };
-      setSpot(before => (before !== null && before.x === next.x && before.y === next.y ? before : next));
+      setSpot(before =>
+        before !== null && before.x === next.x && before.y === next.y && before.half === next.half ? before : next,
+      );
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
@@ -167,11 +170,11 @@ function FerretRowView({
         >
           <StatusMark ferret={ferret} />
           <span className="fy-sbar__title" ref={titleLine}>
-            {/* The head: the title, its count and the question. One non-wrapping unit, so the three stay on the line together and the
+            {/* The head: the title and the question (the count is NOT part of it: it stands outside the title, see below). One non-wrapping unit, so they stay on the line together and the
                 TITLE gives way first (it ellipsizes); everything after it wraps out of the one clipped line when it does not fit. */}
             <span className="fy-sbar__head">
-              {/* The CORE (the title and the question) never splits; the COUNT after it wraps out of the one clipped line when the title
-                  would otherwise fall under its minimum. The question is the one number-free signal, so it stays. */}
+              {/* The CORE (the title and the question) never splits. The count is NOT part of this head: it stands outside the title, a sibling of it
+                  in the row's link, so the hover's fade of the title can never reach it. */}
               <span className="fy-sbar__core">
                 <span className="fy-sbar__name">{title}</span>
                 {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
@@ -282,7 +285,7 @@ function FerretRowView({
                 onNavigate(item);
               }
             }}
-            style={{ left: numberSpot.x, top: numberSpot.y }}
+            style={{ left: numberSpot.x, top: numberSpot.y, ['--nb-half' as string]: `${numberSpot.half}px` }}
           >
             <span className="sr-only">{firstWords(needsYou.count)}</span>
           </a>
