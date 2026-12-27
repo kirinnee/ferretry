@@ -45,14 +45,3 @@ export const currentAddress = (): { readonly pathname: string; readonly search: 
   pathname: globalThis.location?.pathname ?? '/',
   search: globalThis.location?.search ?? '',
 });
-
-/**
- * A SECTION OF THE PRs TAB THE ADDRESS NAMES (`?section=releases|issues`, from More's links): the section scrolls itself into
- * view once, when it first draws. The ref callbacks are made once, so a re-draw of the section never scrolls it again.
- */
-const landing = (name: 'releases' | 'issues') => (node: HTMLElement | null) => {
-  if (node !== null && new URLSearchParams(currentAddress().search).get('section') === name)
-    node.scrollIntoView?.({ block: 'start' });
-};
-export const landOnReleases = landing('releases');
-export const landOnIssues = landing('issues');

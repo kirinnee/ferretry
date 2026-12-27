@@ -5,6 +5,7 @@ import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { EVENT_ORDER } from '../../../app/features/list/model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
+import { ProjectPhoneNews } from '../../../app/features/list/phone-news.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { mixed, NOW, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
@@ -53,6 +54,15 @@ const screen = (client: PullsClient, url = '/pulls') => (
       <ScreenHrefProvider href={href}>
         <Live client={client} />
       </ScreenHrefProvider>
+    </RouterProvider>
+  </At>
+);
+
+/** The project's phone news (a Settings card's body): the same client, one project. */
+const news = (client: PullsClient) => (
+  <At url="/">
+    <RouterProvider>
+      <ProjectPhoneNews client={client} project={PROJECT} />
     </RouterProvider>
   </At>
 );
@@ -231,8 +241,8 @@ describe('the PRs screen', () => {
     expect(patch?.init).toEqual({ params: { project: PROJECT }, body: { watch: true } });
     // It reads again so what is drawn is what the daemon holds.
     await settleUntil(
-      () => mounted.container.querySelector('[data-pulls-notify]') !== null,
-      'the notify choices',
+      () => mounted.container.querySelector('[data-pulls-stop]') !== null,
+      'the watching controls',
       interact,
     );
     await mounted.unmount();
@@ -271,7 +281,7 @@ describe('the PRs screen', () => {
         notify: Object.fromEntries(EVENT_ORDER.map(event => [event, false])),
       }),
     );
-    const mounted = await mount(screen(fake(() => current)));
+    const mounted = await mount(news(fake(() => current)));
     await shown(mounted, '[data-pulls-notify-hint]');
     expect(mounted.container.querySelector('[data-pulls-notify-hint]')?.textContent).toBe(
       'Pick what should notify your phone.',
@@ -285,7 +295,7 @@ describe('the PRs screen', () => {
   it('sends one notify choice at a time, and shows a refusal as the daemon worded it', async () => {
     const calls: Call[] = [];
     const mounted = await mount(
-      screen(fake(() => overview(view()), calls, new Error('this device may not change settings'))),
+      news(fake(() => overview(view()), calls, new Error('this device may not change settings'))),
     );
     await shown(mounted, '[data-pulls-notify-event="ciPassed"]');
     const box = must(mounted.container.querySelector<HTMLInputElement>('[data-pulls-notify-event="ciPassed"]'), 'box');
@@ -301,7 +311,7 @@ describe('the PRs screen', () => {
 
   it('shows a daemon-held change as waiting, never as done', async () => {
     const mounted = await mount(
-      screen(
+      news(
         fake(() => overview(view()), [], {
           held: ['Turning this on is held for the owner.'],
           view: { project: PROJECT, watch: true, notify: {} },
