@@ -78,6 +78,8 @@ describe('a row', () => {
     );
     expect(smallWord(rows[1] as PickableRepository, new Set([1, 2]), rows, NONE)).toBe('will be harbour-app');
     expect(smallWord(rows[2] as PickableRepository, new Set(), rows, NONE)).toBe('archived');
+    expect(smallWord({ ...(rows[0] as PickableRepository), canPush: false }, new Set(), rows, NONE)).toBe('read only');
+    expect(smallWord({ ...(rows[0] as PickableRepository), canPush: true }, new Set(), rows, NONE)).toBeUndefined();
     expect(smallWord(rows[3] as PickableRepository, new Set(), rows, NONE)).toBe('1.2 GB');
   });
 });

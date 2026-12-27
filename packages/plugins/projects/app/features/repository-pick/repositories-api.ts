@@ -30,6 +30,8 @@ const RepositorySchema = z.looseObject({
   address: z.string(),
   affiliation: z.enum(['owner', 'collaborator', 'organization']),
   sizeKb: z.number().int().nonnegative().optional(),
+  /** true = GitHub says may push, false = read only, absent = GitHub does not say. */
+  canPush: z.boolean().optional(),
 });
 export type PickableRepository = z.infer<typeof RepositorySchema>;
 

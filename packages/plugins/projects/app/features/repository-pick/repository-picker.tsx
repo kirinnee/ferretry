@@ -38,6 +38,7 @@ import {
   sincePushShort,
   smallWord,
 } from './pick-model.ts';
+import { askPlacement, type Placed, type PlacementTarget } from './placement-api.ts';
 import {
   type PickableRepository,
   readRepositories,
@@ -57,8 +58,13 @@ export interface RepositoryPickerProps {
   readonly connectAccount: ProjectsConnectAccount | undefined;
   /** "Add 3 repositories" in a project, "Make 2 projects" in the setup. */
   readonly where: 'project' | 'setup';
-  /** Where a copy will lie, as the daemon says it before the press. */
+  /** Where a copy will lie, until the daemon's answer to `ask` is there (or when `ask` is absent). */
   readonly placement: Placement;
+  /**
+   * The ONE question before the press: the daemon says where each tick will lie, the words for all rows (folder taken, on this computer,
+   * in this project), the key and the account a later repository would use. Absent = `placement` and `context` stand as given.
+   */
+  readonly ask?: PlacementTarget;
   /** The project already holds a key for the picked account: the key sentence goes. */
   readonly keyThere?: boolean;
   /** What the project holds already (ids linked, folder names taken). */
@@ -233,6 +239,7 @@ export function RepositoryPicker({
   connectAccount,
   where,
   placement,
+  ask,
   keyThere = false,
   context,
   memoryKey,
@@ -253,6 +260,9 @@ export function RepositoryPicker({
   const [ticks, setTicks] = useState<Ticks>(() => readMemory(memoryKey));
   const [gone, setGone] = useState(0);
   const [pressing, setPressing] = useState(false);
+  const [placed, setPlaced] = useState<{ readonly for: string; readonly answer: Placed } | undefined>(undefined);
+  const [placementFailed, setPlacementFailed] = useState(false);
+  const placementTurn = useRef(0);
   // Every repository seen, by id, with the account it came from: the ticks outlive the list on screen.
   const seen = useRef(new Map<number, PickedRepository>());
   // The newest question wins: a late answer of an older read (another account, an earlier Refresh) is thrown away.
@@ -293,6 +303,45 @@ export function RepositoryPicker({
   }, [accountKey, load]);
 
   useEffect(() => writeMemory(memoryKey, ticks), [memoryKey, ticks]);
+
+  // The ONE question before the press: asked for this account's ticked ids; asked again (after a short pause) when the ticks change.
+  const askKey = ask === undefined ? undefined : JSON.stringify(ask);
+  const tickedHere = useMemo(
+    () =>
+      [...ticks]
+        .filter(([, owner]) => owner === account?.id)
+        .map(([id]) => id)
+        .sort((a, b) => a - b),
+    [ticks, account?.id],
+  );
+  const questionKey = account === undefined ? undefined : `${account.id}:${askKey}:${tickedHere.join(',')}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key names everything the question depends on.
+  useEffect(() => {
+    if (ask === undefined || account === undefined || questionKey === undefined) return undefined;
+    placementTurn.current += 1;
+    const mine = placementTurn.current;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run = (): void => {
+      if (!live) return;
+      void askPlacement(client, account.id, ask, tickedHere).then(
+        answer => {
+          if (!live || mine !== placementTurn.current) return;
+          setPlaced({ for: questionKey, answer });
+          setPlacementFailed(false);
+        },
+        () => {
+          if (live && mine === placementTurn.current) setPlacementFailed(true);
+        },
+      );
+    };
+    if (wait === undefined) timer = setTimeout(run, tickedHere.length === 0 ? 0 : SEARCH_PAUSE_MS);
+    else void wait(tickedHere.length === 0 ? 0 : SEARCH_PAUSE_MS).then(run);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [questionKey, client, wait]);
 
   const list = read.phase === 'ready' ? read.list : undefined;
   const plan = useMemo(() => searchPlan(text), [text]);
@@ -343,6 +392,25 @@ export function RepositoryPicker({
       </p>
     );
 
+  // The daemon's facts (when asked) win over what the caller knew; the page works out no name or path itself.
+  const answerNow = placed?.answer;
+  const effectiveContext: PickContext =
+    answerNow === undefined
+      ? context
+      : {
+          here: new Set([...context.here, ...answerNow.facts.inProject]),
+          onComputer: new Set(
+            [...seen.current.values()]
+              .filter(one =>
+                answerNow.facts.onComputer.some(
+                  found => found.owner === one.repository.owner && found.name === one.repository.name,
+                ),
+              )
+              .map(one => one.repository.id),
+          ),
+          takenFolders: new Set([...context.takenFolders, ...answerNow.facts.taken]),
+        };
+  const waitingForPlacement = ask !== undefined && !placementFailed && placed?.for !== questionKey;
   const searching = plan.kind !== 'none';
   const base = list === undefined ? [] : list.repositories;
   const here =
@@ -443,7 +511,7 @@ export function RepositoryPicker({
               <RepositoryRow
                 key={row.id}
                 row={row}
-                word={smallWord(row, new Set(ticks.keys()), shownRows, context)}
+                word={smallWord(row, new Set(ticks.keys()), shownRows, effectiveContext)}
                 ticked={ticks.has(row.id)}
                 now={now()}
                 onToggle={() =>
@@ -513,6 +581,21 @@ export function RepositoryPicker({
             {org.words}
           </p>
         ))}
+      {answerNow?.rows
+        .filter(
+          row =>
+            row.words !== undefined && row.why !== 'in-project' && row.why !== 'on-computer' && row.why !== 'renamed',
+        )
+        .map(row => (
+          <p className="m-0 text-meta text-warn" key={row.id} data-repo-row-note="">
+            {row.words}
+          </p>
+        ))}
+      {placementFailed ? (
+        <p className="m-0 text-meta text-muted" data-repo-placement-failed="">
+          Where the copies will lie could not be asked just now. It is asked again when you press.
+        </p>
+      ) : null}
       {gone > 0 ? (
         <p className="m-0 text-meta text-warn" role="status" data-repo-gone="">
           {gone === 1
@@ -521,14 +604,23 @@ export function RepositoryPicker({
         </p>
       ) : null}
       <p className="m-0 text-meta text-muted" data-repo-before="">
-        {beforePress(placement, logins.length === 0 ? [account.login] : logins, keyThere)}
+        {beforePress(
+          answerNow === undefined || answerNow.mode === 'own-folder'
+            ? answerNow === undefined
+              ? placement
+              : { kind: 'folder', folder: answerNow.base }
+            : { kind: 'straight', path: answerNow.rows[0]?.path ?? answerNow.base },
+          logins.length === 0 ? [account.login] : logins,
+          keyThere || answerNow?.key.present === true,
+          answerNow?.laterUses !== undefined && answerNow.laterUses !== account.login ? answerNow.laterUses : undefined,
+        )}
       </p>
       <div>
         <Button
           variant="primary"
           className="min-h-[44px] w-full sm:w-auto"
-          disabled={ticks.size === 0}
-          busy={busy || pressing}
+          disabled={ticks.size === 0 || waitingForPlacement}
+          busy={busy || pressing || waitingForPlacement}
           onClick={() => void press()}
           data-repo-add=""
         >

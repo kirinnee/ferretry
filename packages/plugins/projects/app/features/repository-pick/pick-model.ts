@@ -119,6 +119,7 @@ export const smallWord = (
   const twin = all.find(other => other.id !== row.id && other.name === row.name && ticked.has(other.id));
   if (twin !== undefined && ticked.has(row.id)) return `will be ${row.owner}-${row.name}`;
   if (row.archived) return 'archived';
+  if (row.canPush === false) return 'read only';
   if (row.sizeKb !== undefined && row.sizeKb * 1 >= BIG_KB) return sizeWords(row.sizeKb);
   return undefined;
 };
@@ -193,14 +194,20 @@ export type Placement =
   | { readonly kind: 'straight'; readonly path: string };
 
 /** The one grey text under the list, before the press: where, then the key (gone when the key is there already). */
-export const beforePress = (placement: Placement, logins: readonly string[], keyThere: boolean): string => {
+export const beforePress = (
+  placement: Placement,
+  logins: readonly string[],
+  keyThere: boolean,
+  laterUses?: string,
+): string => {
   const where =
     placement.kind === 'straight'
       ? `It goes straight into ${placement.path}. Do not work in this folder until the copy is done.`
       : `Each gets its own folder in ${placement.folder}.`;
   const named = logins.map(login => `@${login}`);
   const who = named.length <= 1 ? (named[0] ?? '') : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
-  return keyThere ? where : `${where} This adds a key to ${who} at GitHub, used by all ferrets of this project.`;
+  const key = keyThere ? where : `${where} This adds a key to ${who} at GitHub, used by all ferrets of this project.`;
+  return laterUses === undefined ? key : `${key} A repository added later from elsewhere will use @${laterUses}.`;
 };
 
 /** Toggles one id; the set is the page's truth and survives search, account change and reload (the picker keeps it). */

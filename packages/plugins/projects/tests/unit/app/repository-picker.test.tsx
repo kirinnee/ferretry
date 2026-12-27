@@ -78,6 +78,7 @@ const open = async (
   accounts = [{ id: 'github-1', login: 'anna' }],
   added: PickedRepository[][] = [],
   memoryKey?: string,
+  ask?: { project?: string; folder?: string },
 ) => {
   const calls: Call[] = [];
   const client = scripted(routes, calls);
@@ -93,6 +94,7 @@ const open = async (
       onPasteLink={() => undefined}
       wait={async () => undefined}
       {...(memoryKey === undefined ? {} : { memoryKey })}
+      {...(ask === undefined ? {} : { ask })}
     />,
   );
   return { mounted, calls, added };
@@ -369,6 +371,36 @@ describe('the repository picker', () => {
       if (kind === 'signed-out') expect(mounted.container.querySelector('[data-repo-sign-in]')).not.toBeNull();
       await mounted.unmount();
     }
+  });
+
+  it("takes the words, the folder, the key and the later account from the daemon's one question", async () => {
+    const { mounted, calls } = await open(
+      {
+        [READ]: answer('github-1', 'anna', many(3)),
+        'POST /v1/git-accounts/:id/repositories/placement': {
+          base: '~/work/harbour',
+          mode: 'own-folder',
+          facts: { taken: ['repo-2'], inProject: [3], onComputer: [{ owner: 'anna', name: 'repo-1' }] },
+          rows: [],
+          key: { present: true, linked: true },
+          laterUses: 'harbour-bot',
+        },
+      },
+      [{ id: 'github-1', login: 'anna' }],
+      [],
+      undefined,
+      { project: 'harbour' },
+    );
+    await settled(mounted, c => (c.textContent ?? '').includes('will be anna-repo-2'), 'the words from the daemon');
+    expect(text(mounted)).toContain('on this computer');
+    expect(text(mounted)).toContain('in this project');
+    expect(mounted.container.querySelector<HTMLInputElement>('[data-choice="3"] input')?.disabled).toBe(true);
+    expect(mounted.container.querySelector<HTMLInputElement>('[data-choice="2"] input')?.disabled).toBe(false);
+    expect(must(mounted.container.querySelector('[data-repo-before]'), 'the text').textContent).toBe(
+      'Each gets its own folder in ~/work/harbour. A repository added later from elsewhere will use @harbour-bot.',
+    );
+    expect(calls.some(call => call.route === 'POST /v1/git-accounts/:id/repositories/placement')).toBe(true);
+    await mounted.unmount();
   });
 
   it('has Connect another account inside the account menu', async () => {
