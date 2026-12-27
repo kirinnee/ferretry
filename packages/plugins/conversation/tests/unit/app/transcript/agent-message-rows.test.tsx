@@ -51,7 +51,7 @@ const proved = (navigated: string[]) => ({
 
 describe('a message from another ferret', () => {
   test('says only "blocker" of the sender’s label: action and fyi say nothing', () => {
-    for (const quiet of ['action', 'fyi'])
+    for (const quiet of ['action', 'fyi'] as const)
       expect(
         render(<TranscriptRow entry={{ ...PEER, peer: { ...PEER.peer!, label: quiet } }} />).root.findAllByProps({
           className: 'fy-peer-label',
