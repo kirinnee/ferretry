@@ -12,8 +12,7 @@ const scene = visualScene({
   shots: 'CARDS',
 });
 
-// A notice has no scene yet on this fake machine (its page waits for a read the fake daemon does not answer): drawn by the unit rows until it has.
-const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed'] as const;
+const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed', 'notice', 'said'] as const;
 
 describe('the cards of an agenda item', () => {
   for (const scheme of ['dark', 'light'] as const)
@@ -22,7 +21,13 @@ describe('the cards of an agenda item', () => {
         it(`${kind} at ${width} px, ${scheme}`, () =>
           scene.open({ width, height: 900, scheme }, async (page, run) => {
             await run.goto(`/d/ws/agenda/zoe/A1?asks=1&cards=${kind}`);
-            await page.waitForSelector('[data-ask-part], [data-ask-answer]', { timeout: 60_000 });
+            // A notice draws an empty "Got it" frame before its words arrive: wait for its words.
+            await page.waitForSelector(
+              kind === 'notice' ? '[data-ask-part="about"]' : '[data-ask-part], [data-ask-answer]',
+              {
+                timeout: kind === 'notice' ? 20_000 : 60_000,
+              },
+            );
             await settled(page, { within: 30_000 });
             await run.shot(page, `${kind}-${width}-${scheme}`);
             const facts = await page.evaluate(() => {
@@ -64,6 +69,18 @@ describe('the cards of an agenda item', () => {
               });
               expect(cut, 'the facts are not cut').toBe(false);
               expect(await page.locator('.fy-ask-need__facts').innerText()).toContain('Line 12');
+            }
+            if (kind === 'notice') {
+              // This scene HAS a message box under the item: the notice's Got it stays on the box as today, and is not drawn a second time in the card.
+              // (With no box it stands at the end of the first card: the unit row in ask-page.test.tsx.)
+              const inCard = await page.evaluate(
+                () => document.querySelector('[data-ask-part="about"] [data-got-it]') !== null,
+              );
+              expect(inCard, 'with a box, Got it is not in the card').toBe(false);
+              expect(
+                await page.getByRole('button', { name: 'Got it' }).count(),
+                'one Got it on the page, on the box',
+              ).toBe(1);
             }
             if (kind === 'permission' || kind === 'merge' || kind === 'merge12') {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);
@@ -123,5 +140,27 @@ describe('the cards of an agenda item', () => {
             if (air.afterColour !== null && air.wordsColour !== null)
               expect(air.afterColour, 'what happens after is in the colour of the words').toBe(air.wordsColour);
             expect(run.errors).toEqual([]);
+            if (kind === 'said') {
+              const toggle = page.locator('[data-said-before-toggle]');
+              expect(await toggle.innerText()).toBe('Said before, 2');
+              expect(await page.locator('[data-said-before-list]').count(), 'closed').toBe(0);
+              expect(await toggle.evaluate(each => each.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+              await toggle.scrollIntoViewIfNeeded();
+              await run.shot(page, `said-shut-${width}-${scheme}`);
+              await toggle.click();
+              await page.waitForSelector('[data-said-before-list] [data-ask-part="yours"]', { timeout: 10_000 });
+              expect(await page.locator('[data-said-before-list] [data-ask-part="yours"]').count()).toBe(2);
+              // The press is seen to have done something: the first answer is in view, above the buttons and the message box.
+              await page.waitForTimeout(400);
+              const first = await page.evaluate(() => {
+                const card = document.querySelector('[data-said-before-list] [data-ask-part="yours"]');
+                const box = card?.getBoundingClientRect();
+                return box === undefined ? null : { top: box.top, height: box.height, view: window.innerHeight };
+              });
+              expect(first, 'the first earlier answer is there').not.toBeNull();
+              expect(first?.top ?? -1, 'in view, not behind the box').toBeGreaterThanOrEqual(0);
+              expect(first?.top ?? 9999, 'above the buttons and the box').toBeLessThan((first?.view ?? 0) * 0.85);
+              await run.shot(page, `said-open-${width}-${scheme}`);
+            }
           }));
 });
