@@ -5,7 +5,7 @@
  * another shape. They never touch the network or the clock, so each is a plain value-to-value test.
  */
 
-import { type LaneCategory, UNFILED_PROJECT_ID } from '../../contract/index.ts';
+import { type BoardCounts, type LaneCategory, UNFILED_PROJECT_ID } from '../../contract/index.ts';
 import { type BoardFilters, type BoardModel, NO_BOARD_FILTERS } from './board-model.ts';
 
 export type BoardTaskOf = BoardModel['cards'][number];
@@ -13,6 +13,10 @@ export type BoardTaskOf = BoardModel['cards'][number];
 export const BOARD_VIEWS = ['kanban', 'list', 'tree', 'dependencies', 'archive'] as const;
 export type BoardViewId = (typeof BOARD_VIEWS)[number];
 /** The three views that are visits, not the way a device reads its board: they sit under "More views", quieter than Board | List. */
+/** The header counts of a view: the List draws Done as a group with its number, so it never also says "N done hidden" (the Board keeps it). */
+export const headCountsIn = (counts: BoardCounts, view: BoardViewId): BoardCounts =>
+  view === 'list' ? { ...counts, closedHidden: 0 } : counts;
+
 export const OTHER_BOARD_VIEWS = ['tree', 'dependencies', 'archive'] as const;
 export type OtherBoardViewId = (typeof OTHER_BOARD_VIEWS)[number];
 

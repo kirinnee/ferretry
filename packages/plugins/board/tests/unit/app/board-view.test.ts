@@ -6,6 +6,7 @@ import {
   archivePage,
   archiveRows,
   buildTree,
+  headCountsIn,
   taskPlaces,
   flattenTree,
   laneNames,
@@ -194,5 +195,13 @@ describe('projects of a machine that has not said its list', () => {
   it('are left alone once the machine said its list', () => {
     const rows = [row(laptop, 'Laptop', PROJECT), row(workstation, 'Workstation', 'p3')];
     expect([...unnamedProjects(rows, daemonId => daemonId === laptop.daemonId).keys()]).toEqual(['p3']);
+  });
+});
+
+describe('the header counts per view', () => {
+  const counts = { ...COUNTS, closedHidden: 68, stale: 2 };
+  it('keeps "N done hidden" on the Board and leaves it out of the List, which draws Done as a group', () => {
+    expect(headCountsIn(counts, 'kanban').closedHidden).toBe(68);
+    expect(headCountsIn(counts, 'list')).toEqual({ ...counts, closedHidden: 0 });
   });
 });

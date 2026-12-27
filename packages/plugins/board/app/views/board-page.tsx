@@ -42,6 +42,7 @@ import {
   activeFilterCount,
   archivePage,
   archiveRows,
+  headCountsIn,
   type BoardGroupOf,
   type BoardViewId,
   taskPlaces,
@@ -433,6 +434,7 @@ export function BoardPage({
   const hideClosed = filters.state === 'open';
   // Every board is a Work board (the nine lanes): its last lane is Done, and the header says so.
   const finished = 'done';
+  const headCounts = headCountsIn(model.counts, view);
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
   // A phone's strip stands whatever the read of its one lane came to: it is the way to the other lanes.
@@ -456,7 +458,7 @@ export function BoardPage({
           {scopeToggle}
           <BoardCountsBar
             activity={filters.activity}
-            counts={model.counts}
+            counts={headCounts}
             finished={finished}
             onActivity={pressCount}
             onOpenArchive={() => setView('archive')}
@@ -480,7 +482,7 @@ export function BoardPage({
             <div className="fy-board__tools">
               <BoardCountsBar
                 activity={filters.activity}
-                counts={model.counts}
+                counts={headCounts}
                 finished={finished}
                 onActivity={pressCount}
                 onOpenArchive={() => setView('archive')}

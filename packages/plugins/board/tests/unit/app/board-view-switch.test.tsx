@@ -186,7 +186,8 @@ describe('a narrow List row gives the tag and the small word their own places', 
     const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
     const narrow = css.slice(css.indexOf('@container board-list (max-width: 639px)'));
     expect(narrow).toMatch(/\.fy-board-list__word \{\s*grid-area: word;/u);
-    expect(narrow).toMatch(/\.fy-board-list__tag \{\s*grid-area: tag;/u);
+    expect(narrow).toMatch(/\.fy-board-list__tag \{\s*grid-column: 3 \/ -1;\s*grid-row: 2;/u);
+    expect(narrow).toMatch(/padding-block: 4px;/u);
     expect(narrow).toContain("'. who tag word'");
     expect(narrow).toMatch(/\.fy-board-list__tag \+ \.fy-board-list__word \{\s*display: none;/u);
   });

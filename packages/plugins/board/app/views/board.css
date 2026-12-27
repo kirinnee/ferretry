@@ -1448,7 +1448,7 @@
       'sign link link age'
       '. who tag word';
     row-gap: 0;
-    padding-block: 6px;
+    padding-block: 4px;
   }
   .fy-board-list__sign {
     grid-area: sign;
@@ -1472,7 +1472,8 @@
     justify-self: end;
   }
   .fy-board-list__tag {
-    grid-area: tag;
+    grid-column: 3 / -1;
+    grid-row: 2;
     justify-self: end;
   }
   /* A task in Waits for you waits for the owner; that it is also blocked stays in its spoken name, and the wide form draws both. */
