@@ -91,7 +91,7 @@
   gap: clamp(14px, 2vw, 28px);
   width: 100%;
 }
-.scene[data-on] {
+.scene:is([data-on], :not([data-on])) {
   display: flex;
 }
 .scene picture {
@@ -278,7 +278,7 @@
 }
 
 /* scene 1 is plain blocks: the switch, then the pair */
-.scene.pairs[data-on] {
+.scene.pairs:is([data-on], :not([data-on])) {
   display: block;
 }
 .scene.pairs .pairsw {
@@ -417,7 +417,7 @@
 .part h2 {
   font-size: clamp(30px, 3.2vw, 44px);
 }
-.scene.pairs[data-on] {
+.scene.pairs:is([data-on], :not([data-on])) {
   display: block;
   padding: 44px 0 70px;
 }
@@ -493,7 +493,7 @@
   z-index: 2;
 }
 @media (max-width: 760px) {
-  .scene.pairs[data-on] {
+  .scene.pairs:is([data-on], :not([data-on])) {
     padding: 8px 0 50px;
   }
   .term {
@@ -682,7 +682,7 @@
   left: 52%;
   top: -60px;
 }
-.scene.pairs[data-on] {
+.scene.pairs:is([data-on], :not([data-on])) {
   padding: 40px 0 64px;
 }
 @media (max-width: 760px) {
@@ -836,7 +836,7 @@
 
 /* phone, scene 1: the terminal on top, the window under it (its top row covered), the ferret on the terminal's edge */
 @media (max-width: 760px) {
-  .scene.pairs[data-on] {
+  .scene.pairs:is([data-on], :not([data-on])) {
     padding: 52px 0 12px;
   }
   .stack {
@@ -863,7 +863,7 @@
 }
 
 /* a scene that is just one large window (parts 1 scenes 2-4 and part 2) */
-.scene.wins[data-on] {
+.scene.wins:is([data-on], :not([data-on])) {
   display: block;
   padding: 36px 0 24px;
 }
@@ -872,7 +872,7 @@
   margin: 0 auto;
 }
 @media (max-width: 760px) {
-  .scene.wins[data-on] {
+  .scene.wins:is([data-on], :not([data-on])) {
     padding: 4px 0 8px;
   }
   .scene.wins .winw {
@@ -883,7 +883,7 @@
   .scene.pairs .term {
     margin-bottom: -190px;
   }
-  .scene.pairs[data-on] {
+  .scene.pairs:is([data-on], :not([data-on])) {
     padding-top: 40px;
   }
 }
@@ -895,7 +895,7 @@
   .logos::after {
     height: 90px;
   }
-  .scene.pairs[data-on] {
+  .scene.pairs:is([data-on], :not([data-on])) {
     padding-top: 30px;
   }
 }
@@ -942,7 +942,7 @@
 .scene.pairs.wins .pairsw {
   margin-bottom: 16px;
 }
-.scene.wins[data-on] {
+.scene.wins:is([data-on], :not([data-on])) {
   padding-top: 20px;
 }
 .scene.pairs.wins .pairsw {
@@ -1004,11 +1004,11 @@
 }
 
 /* part 1 fits one screen: a little less air around the paired scenes */
-.scene.pairs.wins[data-on] {
+.scene.pairs.wins:is([data-on], :not([data-on])) {
   padding-top: 16px;
 }
 @media (max-width: 760px) {
-  .scene.pairs[data-on] {
+  .scene.pairs:is([data-on], :not([data-on])) {
     padding-top: 12px;
   }
   .scene.pairs .term {
@@ -1030,7 +1030,7 @@
     order: 1;
     margin-bottom: 8px;
   }
-  .scene.pairs[data-on] .stack {
+  .scene.pairs:is([data-on], :not([data-on])) .stack {
     display: flex;
     flex-direction: column;
   }
@@ -1084,7 +1084,7 @@
   height: auto;
 }
 @media (max-width: 760px) {
-  .scene.wins[data-on] {
+  .scene.wins:is([data-on], :not([data-on])) {
     padding-top: 50px;
   }
   .part-ferret {
@@ -1096,7 +1096,7 @@
 
 /* part 1 on a laptop: the chat window is cut under its last line, so the terminal hangs below it and lies on nothing; the two chips sit on the empty chat above the terminal */
 @media (min-width: 761px) {
-  .scene.pairs:not(.wins)[data-on] {
+  .scene.pairs:not(.wins):is([data-on], :not([data-on])) {
     padding-bottom: 196px;
   }
   .scene.pairs:not(.wins) .stack .winw {
@@ -1170,4 +1170,26 @@
       0 0 0 1px rgb(246 240 227 / 24%),
       0 30px 70px rgb(0 0 0 / 55%);
   }
+}
+
+/* phone: the feature names begin at the text's 16 px, and the row fades at the right edge so one sees it goes on */
+@media (max-width: 760px) {
+  .names {
+    scroll-padding-inline: 16px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+  }
+}
+
+/* the window does not jump between tabs: every scene of a part lies in the same grid cell, the tallest one sets the height, the top is the same; the ones not shown are only hidden */
+.part-scene {
+  align-items: start;
+  justify-items: center;
+}
+.part-scene > .scene {
+  grid-area: 1 / 1;
+}
+.part-scene > .scene:not([data-on]) {
+  visibility: hidden;
+  pointer-events: none;
 }
