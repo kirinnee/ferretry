@@ -608,8 +608,13 @@
   align-items: center;
   gap: 4px;
 }
-.fy-sbar__head > .fy-sbar__unread {
-  flex: none;
+/* The number stands after the title, in the link's own third column (the mouse block below takes it out to the row's end). */
+.fy-sbar__session[data-sbar-needs-you] {
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+}
+.fy-sbar__session > .fy-sbar__unread {
+  grid-column: 3;
+  grid-row: 1;
 }
 .fy-sbar__core > .fy-sbar__name {
   flex: 0 1 auto;
@@ -700,10 +705,10 @@
   .fy-sbar__line:has(> .fy-sbar__session[data-sbar-needs-you]) {
     --sbar-number: 1;
   }
-  .fy-sbar__line:has(> .fy-sbar__session [data-sbar-digits='2']) {
+  .fy-sbar__line:has(> .fy-sbar__session > .fy-sbar__unread[data-sbar-digits='2']) {
     --w-number: 32px;
   }
-  .fy-sbar__line:has(> .fy-sbar__session [data-sbar-digits='3']) {
+  .fy-sbar__line:has(> .fy-sbar__session > .fy-sbar__unread[data-sbar-digits='3']) {
     --w-number: 40px;
   }
   .fy-sbar__line > .fy-sbar__session {
@@ -717,7 +722,10 @@
       2px
     );
   }
-  .fy-sbar__line > .fy-sbar__session .fy-sbar__unread {
+  .fy-sbar__line > .fy-sbar__session[data-sbar-needs-you] {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+  .fy-sbar__line > .fy-sbar__session > .fy-sbar__unread {
     position: absolute;
     top: 50%;
     right: calc(var(--sbar-branch) * var(--w-branch) + 4px);
