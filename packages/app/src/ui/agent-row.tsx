@@ -88,6 +88,9 @@ export function AgentRow({
   quiet,
   bare = false,
 }: AgentRowProps) {
+  // A name that only repeats the account ("GLM / Z.ai" on the GLM / Z.ai account) says nothing new.
+  const sameAsAccount =
+    called !== undefined && account !== undefined && called.trim().toLowerCase() === account.trim().toLowerCase();
   const second = [agent, account].filter((part): part is string => part !== undefined && part !== '').join(' · ');
   return (
     <div
@@ -100,7 +103,9 @@ export function AgentRow({
           {model === undefined || model === '' ? null : <span className="fy-agent-row__model">{model}</span>}
         </div>
         <div className="fy-agent-row__second">
-          {called === undefined || called === '' ? null : <span className="fy-agent-row__called">{called}</span>}
+          {called === undefined || called === '' || sameAsAccount ? null : (
+            <span className="fy-agent-row__called">{called}</span>
+          )}
           <span>{second}</span>
           {quiet === undefined ? null : <span className="fy-agent-row__quiet">{quiet}</span>}
           {problem === undefined ? null : <span className="fy-agent-row__problem">{problem}</span>}
