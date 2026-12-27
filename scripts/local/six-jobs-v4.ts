@@ -197,8 +197,10 @@ async function main(): Promise<void> {
       setViewportSize(v: { width: number; height: number }): Promise<void>;
       screenshot(o: { path: string }): Promise<unknown>;
       evaluate<T>(f: string): Promise<T>;
+      emulateMedia(o: { colorScheme: 'dark' | 'light' }): Promise<void>;
       url(): string;
     };
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('about:blank');
     await page.goto(pairUrl, { waitUntil: 'networkidle', timeout: 30_000 });
@@ -231,14 +233,22 @@ async function main(): Promise<void> {
       await dump('chat-garden', `${base}/session/${garden}`, width, height);
       await dump('agenda', `${base}/agenda`, width, height);
     }
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(`document.querySelector('[data-app-tab=attention]')?.click()`);
-    await Bun.sleep(3_000);
-    await page.screenshot({ path: join(OUT, 'inbox-390.png') });
-    await writeFile(
-      join(OUT, 'inbox-390.txt'),
-      `URL ${page.url()}\n${await page.evaluate<string>('document.body.innerText')}`,
-    );
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.goto(base, { waitUntil: 'networkidle', timeout: 45_000 });
+      await Bun.sleep(2_000);
+      await page.evaluate(`document.querySelector('[aria-label="Cancel the passkey confirmation"]')?.click()`);
+      await page.evaluate(`document.querySelector('[data-app-tab=attention]')?.click()`);
+      await Bun.sleep(3_000);
+      await page.screenshot({ path: join(OUT, `inbox-${String(width)}.png`) });
+      const controls = await page.evaluate<string>(
+        `JSON.stringify([...document.querySelectorAll('a,button,[role=tab],input,textarea')].slice(0,160).map(e=>({t:e.tagName,txt:(e.innerText||e.value||e.getAttribute('aria-label')||'').slice(0,60),a:[...e.attributes].filter(x=>x.name.startsWith('data-')||x.name==='href').map(x=>x.name+'='+x.value.slice(0,70)).join(' ')})))`,
+      );
+      await writeFile(
+        join(OUT, `inbox-${String(width)}.txt`),
+        `URL ${page.url()}\n${await page.evaluate<string>('document.body.innerText')}\n\n${controls}`,
+      );
+    }
     log(`done; files in ${OUT}`);
     process.exit(0);
   });
