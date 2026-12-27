@@ -370,8 +370,8 @@ export class CopyDisk {
       await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
       await held.root.close();
       held = undefined;
-      const wrote = await this.git(base, ['checkout-index', '-a', '-u'], run);
-      return await this.settle(base, run, place, wrote.code, run.signal.aborted);
+      await this.git(base, ['checkout-index', '-a', '-u'], run);
+      return await this.settle(base, run, place, run.signal.aborted);
     } catch {
       return { kind: 'failed', words: 'The copy could not be done.' };
     } finally {
@@ -408,9 +408,14 @@ export class CopyDisk {
       const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
       if (head.code !== 0) return { kind: 'here', path: run.base, words: `${GIT_COPY_WORDS.here} It is empty.` };
       const read = await this.git(base, ['read-tree', 'HEAD'], run);
-      if (read.code !== 0 || run.signal.aborted) return await this.settle(base, run, run.base, 1, run.signal.aborted);
-      const wrote = await this.git(base, ['checkout-index', '-a', '-u'], run);
-      return await this.settle(base, run, run.base, wrote.code, run.signal.aborted);
+      if (read.code !== 0)
+        return {
+          kind: 'incomplete',
+          path: run.base,
+          words: `${GIT_COPY_WORDS.incomplete} git could not read the repository.`,
+        };
+      await this.git(base, ['checkout-index', '-a', '-u'], run);
+      return await this.settle(base, run, run.base, run.signal.aborted);
     } catch {
       return { kind: 'failed', words: 'The copy could not be done.' };
     } finally {
@@ -419,13 +424,7 @@ export class CopyDisk {
   }
 
   /** After the write: `git status` is the verdict, never the exit code alone. Nothing is deleted whatever it says. */
-  private async settle(
-    base: HeldRoot,
-    run: CopyRun,
-    place: string,
-    code: number | null,
-    cancelled: boolean,
-  ): Promise<CopyEnd> {
+  private async settle(base: HeldRoot, run: CopyRun, place: string, cancelled: boolean): Promise<CopyEnd> {
     const after = await this.status(base, run);
     if (after === undefined)
       return {
@@ -433,7 +432,7 @@ export class CopyDisk {
         path: place,
         words: `${GIT_COPY_WORDS.incomplete} git could not look at the folder.`,
       };
-    if (after.length === 0 && code === 0) return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
+    if (after.length === 0) return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
     const missing = after.filter(entry => entry.code === ' D').map(entry => entry.name);
     const other = after.filter(entry => entry.code !== ' D').map(entry => entry.name);
     const parts: string[] = [GIT_COPY_WORDS.incomplete];
