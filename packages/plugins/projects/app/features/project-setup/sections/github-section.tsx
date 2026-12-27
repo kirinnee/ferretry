@@ -173,7 +173,7 @@ export interface GithubSectionProps {
   readonly keyNotice?: 'create' | 'settings';
 }
 
-const optionOf = (account: GitAccountRow): ChoiceListOption => ({
+export const accountOption = (account: GitAccountRow): ChoiceListOption => ({
   id: account.id,
   title: `@${account.login}`,
   value: account.name === undefined || account.name === '' ? 'GitHub' : `${account.name} · GitHub`,
@@ -246,7 +246,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           <ChoiceList
             mode="one"
             label="GitHub account for this project"
-            groups={[{ id: 'accounts', label: 'Connected accounts', options: list.map(optionOf) }]}
+            groups={[{ id: 'accounts', label: 'Connected accounts', options: list.map(accountOption) }]}
             value={chosen?.id ?? null}
             onChange={setup.choose}
             disabled={link.phase === 'busy'}
@@ -254,7 +254,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait, keyNotice
           {more ? (
             <div data-github-connect-another="">{connectCard(connected)}</div>
           ) : (
-            <div>
+            <div className="my-3">
               <button type="button" className="kt-btn kt-btn--sm" data-github-more="" onClick={() => setMore(true)}>
                 Connect another account
               </button>

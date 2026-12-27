@@ -400,6 +400,25 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     outbox.stop();
   });
 
+  test('words kept apart (a file path and its quote) stand on their own lines behind an older draft, not after one space', async () => {
+    // Arrange — the person typed with the signal up, then the box went.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('why does this');
+    await first.unmount();
+
+    // Act — "Ask a ferret about this" keeps a path and a quote while NO box is there; the box is drawn and the machine greets it.
+    keepWords(drafts, scope, 'src/a.ts:2-3\n\n> one\n\n', true);
+    const second = await draw();
+    await settle();
+
+    // Assert — the older words, a blank line, then the path on a line of its own.
+    expect(second.shown()).toBe('why does this\n\nsrc/a.ts:2-3\n\n> one\n\n');
+    await second.unmount();
+    outbox.stop();
+  });
+
   test('without a signal too: the words stand behind the typed words', async () => {
     // Arrange
     const { drafts, scope, outbox, draw } = await setup();

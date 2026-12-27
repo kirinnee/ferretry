@@ -16,6 +16,13 @@ export default implementDaemon(manifest, {
       liveOn: () => liveRepliesOn(ctx.kernel),
     };
     return {
+      // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
+      // it joined again after a restart (a run file never holds it), so a setting changed meanwhile counts and none said means ask.
+      beforeListen: async () => {
+        ctx.uses.acp
+          .current()
+          ?.permissionsFor?.('copilot', () => (config().permissionMode === 'skip' ? 'allow-once' : 'ask'));
+      },
       hooks: {
         'harnesses:copilot': copilotHarness(
           ctx.kernel,

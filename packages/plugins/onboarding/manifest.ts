@@ -177,6 +177,12 @@ export default definePlugin({
     app: [
       appAction('first-run.passkey', { on: 'daemon', label: 'Add a passkey', calls: 'POST /v1/passkeys' }),
       appAction('first-run.ferret', { on: 'daemon', label: 'New ferret', calls: 'POST /v1/ferrets' }),
+      // The closing page's small "Connect GitHub" card asks, quietly, whether a GitHub account is connected (Git accounts' route, read loosely: a refusal means unknown).
+      appAction('setup.github-accounts', {
+        on: 'daemon',
+        label: 'See whether a GitHub account is connected',
+        calls: 'GET /v1/git-accounts',
+      }),
       appAction('first-run.project', { on: 'daemon', label: 'Create a project', calls: 'POST /v1/projects' }),
       // Express files the one key it is given, by NAME (no route returns a value), and takes it away again when the person goes back.
       appAction('express.key-names', { on: 'daemon', label: 'Find a free name for the key', calls: 'GET /v1/secrets' }),

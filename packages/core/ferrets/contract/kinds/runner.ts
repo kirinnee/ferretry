@@ -93,6 +93,8 @@ export interface AcpLaunch {
   readonly resume: 'session/resume' | 'session/load';
   /** `ask`: a person answers every request. `allow-once`: the runner takes the agent's one-time allow, never an `always`. */
   readonly permissions: 'ask' | 'allow-once';
+  /** This agent may outlive the daemon (held pipes + a run file): said only by a harness whose agent was tried that way for real. Absent or false: a child of the daemon. */
+  readonly runsOn?: boolean;
   /** Config options set once the session exists: `model` and `reasoning_effort` (dsh), `thought_level` (Antigravity) and `effortLevel` (Kiro) are the ids a harness may name. */
   readonly config?: {
     readonly model?: string;

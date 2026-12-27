@@ -13,6 +13,7 @@ import {
   ProjectRegistered,
   ProjectRemoved,
   ProjectsPort,
+  filesystemConfigure,
 } from '@ferretry/plugin-projects/contract';
 import {
   GIT_ACCOUNT_KEYS,
@@ -183,18 +184,20 @@ export default definePlugin({
 
   permissions: {
     // `downloads`: agents' stable sockets and known_hosts. `agent-homes`: exact managed shim/config directory scopes.
-    roots: ['downloads', 'agent-homes'],
+    roots: ['downloads', 'agent-homes', 'imports'],
+    // The copy of a repository writes into a person's folder through a held, write-pinned folder (the clone's own right).
+    writePins: [{ root: 'imports', capability: filesystemConfigure.capability }],
     setMode: true,
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl'],
+    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'mkdir', 'mv', 'find', 'rmdir'],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,
     which: true,
     checkDirectory: true,
     // `fy gh-doctor`: where this pane's `gh` is and whether a GitHub token sits in it. Names only are read; no value is ever printed.
-    cliEnvReads: ['PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
+    cliEnvReads: ['HOME', 'TMPDIR', 'PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
     // The device flow and the profile read (github.com), the profile and key calls (api.github.com): nowhere else.
     // A job's log (`jobLog`): GitHub answers with one redirect to a signed address on a GitHub Actions blob host, read WITHOUT the token.
     network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS],

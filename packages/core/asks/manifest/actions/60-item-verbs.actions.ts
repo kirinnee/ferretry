@@ -140,6 +140,13 @@ export default manifestFragment({
       args: [],
       options: SESSION,
     }),
+    verb('agenda guide', {
+      withPlugin: 'agenda',
+      summary:
+        'how to write a context and a page for the owner, with a good and a bad example: read it before you write one',
+      args: [],
+      options: [],
+    }),
     verb('agenda all', {
       withPlugin: 'agenda',
       summary:

@@ -28,6 +28,7 @@ import { forkPortFor } from './features/forks.feature.ts';
 import { scratchPortFor } from './features/scratch.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
+import { overPortFor } from './features/over-without-done.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
@@ -116,6 +117,7 @@ import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
   KernelDiffScratch,
   KernelSessionRootPinner,
+  projectFileMember,
   RunnerSessionGit,
   realHomeOf,
 } from './adapters/session/filesystem/index.ts';
@@ -1360,7 +1362,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(
           needer.id,
-          scratchPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
+          scratchPortFor(
+            needer.id,
+            worktreePortFor(needer.id, relocationPortFor(needer.id, overPortFor(needer.id, served.port))),
+          ),
         ),
         displayModel: displayModelOf,
         launchRecord: async ferret => {
@@ -1374,6 +1379,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        // Projects' file reader ALONE gets the person's masked read below a registered folder (the same service, pinner and answer as fs/file).
+        ...projectFileMember(needer.id, {
+          roots: kernel.roots,
+          git: sessionGit,
+          redaction: kernel.redaction,
+          nowMs: () => kernel.clock.nowMs(),
+          home: () => home.current(),
+        }),
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
         archivedFerrets: sinceMs =>
           hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,

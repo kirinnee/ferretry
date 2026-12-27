@@ -7,11 +7,11 @@ refreshes, who may read it, and what it cannot promise. The code is `packages/pl
 the wire shapes are `packages/plugins/projects/contract/files.ts`. Where this page and the code differ, fix the page.
 
 **Names only.** An entry is a relative path and a file name. No contents, no hashes, no sizes, no times, no file types.
-No route here returns file content; opening a file goes through the ferret file routes, which check it again.
+The index routes return names only. Opening a file reads it through `GET /v1/projects/:id/files/content`, which checks the path again, applies the file list's privacy rules and masks secret values; it reads as a person and never for a ferret.
 
 ## Who may read it, and where
 
-Three routes, all `filesystem.use`, `caller: person`, `noStore`, guard `secrets`, audit skipped (see
+Four routes, all `filesystem.use`, `caller: person`, `noStore`, guard `secrets`, audit skipped (see
 [grants.md](grants.md)):
 
 | Route                                                    | Does                                                                                    |
@@ -19,10 +19,18 @@ Three routes, all `filesystem.use`, `caller: person`, `noStore`, guard `secrets`
 | `GET /v1/projects/:id/files?q=<text>&limit=<1..200, 50>` | The best matches, `total` matched, `rebuilding`, and the `index` summary                |
 | `GET /v1/projects/:id/files/status`                      | The summary alone, for a badge; never waits for a build                                 |
 | `POST /v1/projects/:id/files/rescan`                     | Starts a rebuild (or joins the one running) and answers at once with `rebuilding: true` |
+| `GET /v1/projects/:id/files/content?path=<relative>`     | One file's content, read by a person through Ferrets' own file read (masked, read only) |
 
 `q` is validated like every file search and matched as a case-folded substring over the name and the path; a name that
 contains the text ranks above a path that only does, and within a rank the order is shallow first. No `q` lists the top of
 the index. An unknown parameter is `400 unknown_parameter`; a bad `limit` is `400 invalid_limit`.
+
+`/files/content` takes only `path` (relative; an empty, absolute, `.`/`..`, control-character or backslash path is `400 invalid_path`).
+A ferret's token is refused (`403 person_only`). Before a file is opened the place is admitted as for the index, the project
+folder and every folder on the way are judged by the file list's own privacy policy (`403 project_folder_private`), and a
+path the list never shows (a key, a sign-in file, `.env`) is `403 project_file_private`. Ferrets then reads the file with the
+same service, pinner and masking as `GET /v1/ferrets/:ferretId/fs/file`, with no edit offer and no version; the member that
+does it is given to the `projects` plugin alone.
 
 **A project folder outside the owner's home needs `filesystem.configure`** (owner decision D3), on top of
 `filesystem.use`. A remote device needs the passkey step-up that registering a project already needs; the owner's `fy`

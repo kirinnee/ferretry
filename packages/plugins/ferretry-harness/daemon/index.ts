@@ -75,6 +75,15 @@ export default implementDaemon(manifest, {
       });
     const keys: readonly string[] = Object.values(HARNESS_KEYS);
     return {
+      // How each Ferretry harness's ferrets' questions are met (the owner's choice, else the mode's own default), told to the ACP runner before it
+      // listens: it asks at each question of an agent it joined again after a restart, so the setting of NOW counts; none said means ask.
+      beforeListen: async () => {
+        for (const mode of ['free', 'strict'] as const)
+          ctx.uses.acp.current()?.permissionsFor?.(HARNESS_KEYS[mode], () => {
+            const chosen = config().permissions;
+            return chosen === 'default' ? (mode === 'strict' ? 'ask' : 'allow-once') : chosen;
+          });
+      },
       hooks: {
         'harnesses:ferretry-free': harness('free'),
         'harnesses:ferretry-strict': harness('strict'),

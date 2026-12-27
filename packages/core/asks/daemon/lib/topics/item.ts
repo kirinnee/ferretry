@@ -30,7 +30,7 @@ export const comparedOfItem = (item: Omit<ItemDocument, 'urgency' | 'newTopic'>)
   whereWeAre: item.where === NOT_NEEDED ? undefined : item.where,
   context: item.need === NOT_NEEDED ? undefined : item.need,
   basis: item.basis === NOT_NEEDED ? undefined : item.basis,
-  around: item.around === NOT_NEEDED ? undefined : item.around,
+  around: item.context === NOT_NEEDED ? undefined : item.context,
   recommendation: item.why,
   options: item.options?.map(option => ({ label: option.label, detail: option.detail })),
   fields: item.steps ?? item.fields ?? item.sections?.filter(section => section.field !== undefined),
@@ -68,11 +68,12 @@ const TO_COMPARED: Readonly<Record<string, string>> = {
   about: 'premise',
   where: 'whereWeAre',
   need: 'context',
+  context: 'around',
   steps: 'fields',
   sections: 'fields',
 };
 
-/** An item's own name for a part, as the compare knows it (`about` is the premise, `where` is whereWeAre, `need` is the context). */
+/** An item's own name for a part, as the compare knows it (`about` is the premise, `where` is whereWeAre, `need` is the context, `context` is around). */
 export const toCompared = (name: string): string => TO_COMPARED[name] ?? name;
 
 /** The compare's sentence said back in the item's words. */
@@ -81,6 +82,7 @@ export const inItemWords = (sentence: string, fieldsName: 'fields' | 'steps' | '
     .replace(/(?<!tab:)\bpremise\b/gu, 'about')
     .replace(/(?<!tab:)\bwhereWeAre\b/gu, 'where')
     .replace(/(?<!tab:)\bcontext\b/gu, 'need')
+    .replace(/(?<!tab:)\baround\b/gu, 'context')
     .replace(/(?<!tab:)\bfields\b/gu, fieldsName);
 
 type Written = Omit<ItemDocument, 'urgency' | 'newTopic'>;

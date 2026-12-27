@@ -144,7 +144,7 @@ describe('Create a project', () => {
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await press(button(mounted, 'Skip for now'));
     await step(mounted, 'defaults');
@@ -327,6 +327,47 @@ describe('Create a project', () => {
       kind: 'existing-folder',
       path: '/home/k/child',
     });
+    await mounted.unmount();
+  });
+});
+
+describe('Next opens a typed path first', () => {
+  const typedNext = async (calls: Call[], answer: (call: Call) => unknown) => {
+    const mounted = await mount(page(base(calls, { [FOLDERS]: answer })));
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await settled(mounted, () => !(button(mounted, 'Next') as HTMLButtonElement).disabled, 'Next unlocked');
+    await press(must(mounted.container.querySelector('[data-explorer-bar-switch]'), 'the pencil'));
+    const field = must(mounted.container.querySelector<HTMLInputElement>('[data-explorer-bar] input'), 'the field');
+    await interact(() => typeInto(field, '/home/k/typed'));
+    await press(button(mounted, 'Next'));
+    return mounted;
+  };
+
+  it('found: the typed folder is the project folder, in the same press', async () => {
+    const calls: Call[] = [];
+    const mounted = await typedNext(calls, (call: Call) => listing(call.query?.path ?? '/home/k/scratch'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await pastRepos(mounted);
+    expect(calls.find(call => call.route === REGISTER)?.body).toEqual({
+      kind: 'existing-folder',
+      path: '/home/k/typed',
+    });
+    await mounted.unmount();
+  });
+
+  it('refused: the sentence stands, the step stays and nothing is registered', async () => {
+    const calls: Call[] = [];
+    const mounted = await typedNext(calls, (call: Call) => {
+      if (call.query?.path === '/home/k/typed')
+        return refusal(403, 'that folder is not there, or cannot be read', 'folder_refused');
+      return listing(call.query?.path ?? '/home/k/scratch');
+    });
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
+    expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toContain('Nothing was chosen');
+    expect(mounted.container.querySelector('[data-create-step="folder"]')).not.toBeNull();
+    expect(calls.some(call => call.route === REGISTER)).toBe(false);
     await mounted.unmount();
   });
 });

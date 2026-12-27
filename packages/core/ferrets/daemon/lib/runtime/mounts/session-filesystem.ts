@@ -86,6 +86,23 @@ type RouteContext = CallContext;
 
 // The status table is shared with the in-process listing (`FerretsApi.listFolder`), so the two cannot drift. 501 rather
 // than 403 for `unsupported`: it is a statement about the daemon, not about the caller's authority or the path.
+/**
+ * THE one place the file service reads a working-tree file for an answer (the route and the project reader both come here): the
+ * service holds its own size cap (one mebibyte, a larger file is a flag-only view), and a refusal becomes its status.
+ */
+async function viewOf(
+  filesystem: Pick<SessionFilesystem, 'readFile'>,
+  cwd: string,
+  target: string,
+  options: Parameters<SessionFilesystem['readFile']>[2],
+): Promise<Awaited<ReturnType<SessionFilesystem['readFile']>>> {
+  try {
+    return await filesystem.readFile(cwd, target, options);
+  } catch (error) {
+    return refuse(error);
+  }
+}
+
 function refuse(error: unknown): never {
   if (error instanceof FsError) throw new ApiError(FS_ERROR_STATUS[error.code], error.message, error.code);
   if (error instanceof SaveRefusal)
@@ -287,18 +304,13 @@ async function file(
   // file no edit offer, and any other file the edit offer it always had.
   const edit = plain;
   const ignoredMarkdown = plain && queryValue(context.request, 'ignored') === IGNORED_MARKDOWN_QUERY;
-  let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
-  try {
-    view = await filesystem.readFile(cwd, target, {
-      ...(rev === 'head' ? { rev: 'head' as const } : {}),
-      ...(format === 'base64' ? { base64: true } : {}),
-      ...(edit ? { edit: true as const } : {}),
-      ...(ignoredMarkdown ? { ignoredMarkdown: true as const } : {}),
-      ...(fence === undefined ? {} : { fence }),
-    });
-  } catch (error) {
-    return refuse(error);
-  }
+  const view = await viewOf(filesystem, cwd, target, {
+    ...(rev === 'head' ? { rev: 'head' as const } : {}),
+    ...(format === 'base64' ? { base64: true } : {}),
+    ...(edit ? { edit: true as const } : {}),
+    ...(ignoredMarkdown ? { ignoredMarkdown: true as const } : {}),
+    ...(fence === undefined ? {} : { fence }),
+  });
   // A flag-only view (denied, ignored, too large, binary) carries no bytes: it is served without the vault.
   if (view.content === undefined && view.base64 === undefined) return jsonResponse(view);
   // The vault opens HERE and only here (after every gate); a vault that cannot open serves no bytes (fail closed).
@@ -355,6 +367,16 @@ async function fileResponse(
   agent: boolean,
   known?: string,
 ): Promise<ApiResponse> {
+  return jsonResponse(await fileAnswer(view, scope, agent, known));
+}
+
+/** The answer of {@link fileResponse} as a value, so a caller that is not a route (the project reader) reads the SAME one. */
+async function fileAnswer(
+  view: FsFileView,
+  scope: RedactionScope,
+  agent: boolean,
+  known?: string,
+): Promise<Readonly<Record<string, unknown>>> {
   const text = view.content === undefined ? undefined : await redactedFile(view.content, scope);
   const raw = view.base64 === undefined ? undefined : Buffer.from(view.base64, 'base64');
   const media = raw !== undefined && (mediaTypeOf(view.path) !== undefined || looksBinary(raw) || !isUtf8(raw));
@@ -375,15 +397,33 @@ async function fileResponse(
     (await holdsPrivateValue(Buffer.from(view.content, 'utf8'), scope, redacted));
   // `known`: the read above ran IN FULL (fence, grants, the secret check, the vault). Only now, for a file that is not masked
   // and still has the version the caller holds, the text is left out. A masked file never answers with a version.
-  if (known !== undefined && !masked && version === known) return jsonResponse({ unchanged: true, version });
-  return jsonResponse({
+  if (known !== undefined && !masked && version === known) return { unchanged: true, version };
+  return {
     ...served,
     ...(masked ? { readOnly: 'masked' } : readOnly === undefined ? {} : { readOnly }),
     ...(masked || version === undefined ? {} : { version }),
     ...(content === undefined ? {} : { content }),
     ...(base64 === undefined ? {} : { base64 }),
     ...(redacted ? { redacted: true } : {}),
-  });
+  };
+}
+
+/**
+ * A PERSON's read of one file below a folder that is NOT a ferret's (a registered project's folder), for Projects' file
+ * reader (`FerretsApi.readProjectFileAsPerson`). It is the `fs/file` read with the person's half only: the same service
+ * call (no fence, so the person's own gates) and the SAME answer ({@link fileAnswer}: secret values masked, a file that
+ * holds one withheld, flag-only views for denied, ignored, too-large and binary files). It never asks for the edit offer,
+ * so the answer has no version and no `readOnly`, and nothing here can write. A vault that cannot open serves no bytes.
+ */
+export async function readFileAsPerson(
+  filesystem: Pick<SessionFilesystem, 'readFile'>,
+  redaction: Pick<Redaction, 'read'>,
+  folder: string,
+  target: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const view = await viewOf(filesystem, folder, target, { maxBytes: MAX_FILE_BYTES });
+  if (view.content === undefined && view.base64 === undefined) return { ...view };
+  return await redaction.read(async scope => await fileAnswer(view, scope, false));
 }
 
 /**

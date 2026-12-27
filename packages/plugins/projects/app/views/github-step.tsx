@@ -4,7 +4,7 @@
  * consent words, the code to type at GitHub, the quiet polls, the passkey press), not a copy and not a second sign-in. The
  * flow draws the title, the footer ("Skip for now" is its Later button) and the loading cover; this page draws only the body.
  *
- * - It shows the accounts already connected (logins only: a token never reaches a browser) and the card to add another.
+ * - It shows the accounts already connected (logins only: a token never reaches a browser) as the same rows New project picks from, and the card to add another.
  * - A machine that wants the passkey before it LISTS the accounts never walls the page: the card to connect is always
  *   there, and the list is one quiet "confirm" button below it.
  * - Several accounts can be connected one after the other. No account is linked to a project here: there is none yet, and the first
@@ -17,7 +17,7 @@ import { daemonOfClient, useAppHook } from '@ferretry/app';
 import { ConfirmToSee } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { TriangleAlert } from 'lucide-react';
+import { Check, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   isProjectsConnectAccount,
@@ -25,6 +25,7 @@ import {
   type ProjectsConnectAccount,
 } from '../../contract/index.ts';
 import { ConnectCard } from '../features/create-project/connect-card.tsx';
+import { accountOption } from '../features/project-setup/sections/github-section.tsx';
 import { useGitAccounts } from '../features/create-project/use-git-accounts.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 
@@ -80,22 +81,45 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
         project, on the project&apos;s page.
       </p>
       {rows.length > 0 ? (
-        <div className="grid gap-xs" data-github-accounts="">
-          <p className="m-0 text-meta text-muted">Connected accounts</p>
-          <ul className="m-0 grid list-none divide-y divide-border-soft p-0" aria-label="Connected GitHub accounts">
-            {rows.map(account => (
-              <li key={account.id} data-github-account={account.id}>
-                <span className="flex min-h-control items-center text-ui">@{account.login}</span>
-              </li>
-            ))}
-          </ul>
+        // The look of New project's account row (letter, name, tick), drawn as a plain list item: nothing here is a control, a screen
+        // reader hears a list of accounts, and a press changes nothing because there is nothing to press.
+        <div className="fy-cl" data-choice-list="" data-mode="static" data-github-accounts="">
+          <div className="fy-cl__groups">
+            <div className="fy-cl__group">
+              <ul className="fy-cl__list m-0 list-none p-0" aria-label="Connected GitHub accounts">
+                {rows.map(account => {
+                  const option = accountOption(account);
+                  return (
+                    <li className="fy-cl__item" key={account.id} data-github-account={account.id}>
+                      <div className="fy-cl__row" data-selected="true" style={{ cursor: 'default' }}>
+                        <span className="fy-cl__icon" aria-hidden="true">
+                          {option.icon}
+                        </span>
+                        <span className="fy-cl__text">
+                          <span className="fy-cl__head-line">
+                            <span className="fy-cl__title">{option.title}</span>
+                          </span>
+                          <span className="fy-cl__value">{option.value}</span>
+                        </span>
+                        <span className="fy-cl__tick" aria-hidden="true">
+                          <Check size={14} strokeWidth={3} />
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
         </div>
       ) : accounts.accounts !== null ? (
         <p className="m-0 text-meta text-faint" data-github-empty="">
           No GitHub account is connected on this machine yet.
         </p>
       ) : null}
-      <ConnectCard provided={connectAccount} connected={rows.length || justConnected} onConnected={connected} />
+      <div className={rows.length > 0 ? 'mt-3' : undefined} data-github-connect="">
+        <ConnectCard provided={connectAccount} connected={rows.length || justConnected} onConnected={connected} />
+      </div>
       {accounts.stepUp ? (
         <div data-github-step-up="">
           <ConfirmToSee

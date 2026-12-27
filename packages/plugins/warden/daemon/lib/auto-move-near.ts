@@ -34,6 +34,7 @@ import { type PackFleetFacts, quotaOf } from './foreign.ts';
 import { TRIGGER_WORDS } from './auto-move-words.ts';
 import { instantMs, pacificOf, resetKey } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
+import type { WardenOwnerHoldKind } from './owner-hold.ts';
 
 /** The share of its tightest window a login may have used before its idle ferrets are moved off it. */
 const DEFAULT_NEAR_LIMIT_PERCENT = 95;
@@ -207,7 +208,7 @@ export const nearBecause = (because: string): boolean => /^.+ is at \d+% of /u.t
 
 /** What the move needs to be at a quiet moment: the ports it reads (`WardenAutoMovePorts` has all of them). */
 export interface NearQuietPorts {
-  ownerHold(sessionId: string): Promise<string | undefined>;
+  ownerHold(sessionId: string, kind?: WardenOwnerHoldKind): Promise<string | undefined>;
   blockingJobs(sessionId: string): Promise<readonly unknown[]>;
   drivenQuiet?(sessionId: string): Promise<string | undefined>;
 }
@@ -224,7 +225,10 @@ export async function nearHold(
   nowMs: number,
 ): Promise<string | undefined> {
   if (movesInLastHour(memory, subject.id, nowMs) >= config.autoMove.maxMovesPerHour) return 'moved within the hour';
-  const owner = await ports.ownerHold(subject.id).catch(() => 'its owner hold could not be read');
+  // A move's own look: a page only counts when it stands with the owner.
+  const owner = await ports
+    .ownerHold(subject.id, { pages: 'with-owner' })
+    .catch(() => 'its owner hold could not be read');
   if (owner !== undefined) return owner;
   const jobs = await ports.blockingJobs(subject.id).catch(() => undefined);
   if (jobs === undefined) return 'its jobs could not be read';

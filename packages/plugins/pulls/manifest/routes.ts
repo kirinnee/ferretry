@@ -1,6 +1,7 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
 import {
+  FERRET_PROJECT_ROUTE,
   FERRET_PULL_ROUTE,
   FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
@@ -223,6 +224,7 @@ export const PULLS_ROUTES = [
     guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
   }),
   route(FERRET_PULL_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // P12: a ferret's own PR and CI
+  route(FERRET_PROJECT_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // and its own project's repositories
   // P16: instant updates; the last is the one public-door route
   route('GET /v1/pulls/webhook', WEBHOOK_READ_OPTIONS),
   route('PUT /v1/pulls/webhook/:project/:repo', {
