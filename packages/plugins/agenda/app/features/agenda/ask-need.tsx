@@ -264,7 +264,9 @@ export function AskNeed({
             </p>
           ) : (
             <p className="fy-ask-need__why" data-ask-recommend="">
-              <strong>{picked.label}</strong>, because {because(why)}
+              <strong>{picked.label}</strong>
+              {/* A program's sentence stands as written; a ferret's reason that begins with Because is not said twice. */}
+              {becausePrefix && !/^because\b/iu.test(why.trim()) ? `, because ${because(why)}` : ` ${why}`}
             </p>
           )}
           {note}
