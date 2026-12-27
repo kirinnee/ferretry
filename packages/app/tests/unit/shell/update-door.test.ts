@@ -256,7 +256,11 @@ describe('the ways on the page of a machine that is behind', () => {
     const waiting = waysOfDoor(stop, 'office', { can: 'press', way: 'nix', behind: false });
     expect(waiting.why).toBe('This app is newer than office. The new version is being made ready.');
     expect(waiting.why).not.toContain('One press');
-    for (const behind of [true, null, undefined])
+    // The computer could not look at all: no promise of a button either (the line beside the button's place says it could not see).
+    expect(waysOfDoor(stop, 'office', { can: 'press', way: 'nix', behind: null }).why).toBe(
+      'This app is newer than office.',
+    );
+    for (const behind of [true, undefined])
       expect(waysOfDoor(stop, 'office', { can: 'press', way: 'nix', behind }).why).toBe(
         'This app is newer than office. One press updates it.',
       );
