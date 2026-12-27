@@ -224,6 +224,35 @@ describe('what was typed for an earlier round comes back', () => {
     expect(stored()).not.toContain('Basil');
   });
 
+  it('after a reload the line and its way out stand over the words again, until he changes them', async () => {
+    const table = tableOf(askWorld());
+    keep(table, 'form/1', keepForm(FIELDS, { seed: 'Basil' }));
+    const read = formRound({ fields: FIELDS.slice(1, 2), rounds: [EARLIER] });
+    const first = await open(read, table);
+    const draft = first.box.draft;
+    await interact(held);
+    // Reloaded: the box reads its own draft a moment later.
+    const again = await open(read, table);
+    expect(again.box.options).toBeUndefined();
+    await again.type(draft);
+    await spin();
+    expect(again.box.options).toEqual({
+      focus: false,
+      note: 'From an earlier question, not sent yet.',
+      takeOut: 'Take it out',
+      before: '',
+    });
+    expect(again.box.draft).toBe(draft);
+    // Changed: they are his words of now, and the next reload says nothing over them.
+    await again.type(`${draft} and dill`);
+    await spin();
+    expect(stored()).not.toContain('Basil');
+    const last = await open(read, table);
+    await last.type(draft);
+    await spin();
+    expect(last.box.options).toBeUndefined();
+  });
+
   it('taken out of the box: they do not come back', async () => {
     const table = tableOf(askWorld());
     keep(table, 'form/1', keepForm(FIELDS, { seed: 'Basil' }));
