@@ -6,6 +6,7 @@ import {
   type InputRequestField,
   type InputRequestId,
   type PageFacts,
+  type PageFieldFacts,
   type SignInCard,
   type SignInEnd,
   type SignInEndDetail,
@@ -285,8 +286,10 @@ export class VaultSignInRun implements SignInRun {
         return 'over';
       }
       if (fits === 'by_hand') {
-        // A captcha, a box the Vault cannot tell or see: nothing is typed, and the owner does this step on the tab.
+        // A captcha, a box the Vault cannot tell or see: nothing is typed, and the owner does this step on the tab. Its row goes
+        // away (the person's step stands in its place), so the card never says "sent" of what nobody typed.
         this.#deps.holder.letGoUnused();
+        this.#dropAskedRow();
         return 'by_hand';
       }
       const missing = roles.filter(role => !this.#deps.holder.has(role));
@@ -308,6 +311,7 @@ export class VaultSignInRun implements SignInRun {
     this.#holdTab();
     // The owner does this step by hand, so nothing held is typed any more without asking anew.
     this.#deps.holder.letGoUnused();
+    this.#dropAskedRow();
     this.#enter(at.origin, at.kind);
     this.#remember(at.origin, at.kind, false);
     this.#phase = 'person';
@@ -736,6 +740,12 @@ export class VaultSignInRun implements SignInRun {
     this.#rows.push({ origin, kind, state: 'now' });
   }
 
+  /** The row of a step that was asked and never typed goes away: it is neither done nor sent, and the way holds nothing of it. */
+  #dropAskedRow(): void {
+    const last = this.#rows[this.#rows.length - 1];
+    if (last !== undefined && last.state === 'now' && last.problem === undefined) this.#rows.pop();
+  }
+
   /** One way step per page step: the same step typed again after a refusal replaces its earlier note. */
   #remember(origin: string, kind: SignInStepKind, typed: boolean): void {
     const last = this.#way[this.#way.length - 1];
@@ -831,6 +841,54 @@ function valuesOf(
   return values;
 }
 
+/** A code of this many boxes (one character each) is read as a split code. */
+const SPLIT_CODE_BOXES = { min: 4, max: 8 } as const;
+
+/**
+ * Whether the boxes of a SPLIT code are proved as one row from the Vault's own look. Most sites mark only the first small box
+ * (`autocomplete="one-time-code"`) and call the others "Digit 2": no box of them would prove itself alone, so the row does.
+ * True only when: the step is a code of 4 to 8 boxes; every one is an input with no password type or signal, a numeric keypad
+ * (inputmode numeric or decimal, or type tel or number) and a `maxlength` of 1 (the first may be 1 to 8); each is visible and
+ * read, on the step's address, in one frame and one form (or all in none); and at least one is a code box by the ordinary rule.
+ * Anything else is judged box by box as before. A lone box is never a split code.
+ */
+function splitCodeProved(
+  at: SignInPageStep,
+  boxes: readonly { id: string; role: HeldRole }[],
+  facts: PageFacts,
+): boolean {
+  if (at.kind !== 'code' || boxes.length < SPLIT_CODE_BOXES.min || boxes.length > SPLIT_CODE_BOXES.max) return false;
+  const found = boxes.map(box => facts.fields.find(field => field.fieldId === box.id));
+  const proved = found.filter((field): field is PageFieldFacts => field !== undefined);
+  if (proved.length !== boxes.length) return false;
+  const siblings = facts.fields.map(field => field.field);
+  const [first] = proved as [PageFieldFacts, ...PageFieldFacts[]];
+  const sameForm = (a: PageFieldFacts['field'], b: PageFieldFacts['field']): boolean =>
+    a.formId === b.formId && a.formName === b.formName && a.formAction === b.formAction;
+  const each = proved.every((box, index) => {
+    const element = box.field;
+    const length = element.maxlength === undefined ? Number.NaN : Number(element.maxlength);
+    const keypad =
+      /^(?:numeric|decimal)$/iu.test(element.inputmode ?? '') || /^(?:tel|number)$/iu.test(element.type ?? '');
+    return (
+      element.tag === 'input' &&
+      element.type?.toLowerCase() !== 'password' &&
+      !passwordSignalled(element) &&
+      pageFieldKind(element, undefined, siblings) !== 'card' &&
+      keypad &&
+      Number.isInteger(length) &&
+      length >= 1 &&
+      length <= (index === 0 ? 8 : 1) &&
+      box.visible &&
+      box.unread !== true &&
+      box.frameOrigin === at.origin &&
+      box.frameId === first.frameId &&
+      sameForm(element, first.field)
+    );
+  });
+  return each && proved.some(box => pageFieldKind(box.field, undefined, siblings) === 'code');
+}
+
 /**
  * Whether every box the drive named is what its role says, on the very address of the step: `elsewhere` when a box's frame is
  * another address, `by_hand` when the Vault will not type here (a captcha, a box it cannot see or tell, a password for a code or
@@ -847,6 +905,7 @@ export function fitOf(at: SignInPageStep, facts: PageFacts): 'fits' | 'elsewhere
     return 'by_hand';
   if (facts.challenge !== undefined) return 'by_hand';
   const siblings = facts.fields.map(field => field.field);
+  const split = splitCodeProved(at, boxes, facts);
   for (const box of boxes) {
     const found = facts.fields.find(field => field.fieldId === box.id);
     if (found === undefined || !found.visible || found.unread === true) return 'by_hand';
@@ -860,7 +919,8 @@ export function fitOf(at: SignInPageStep, facts: PageFacts): 'fits' | 'elsewhere
       )
         return 'by_hand';
     } else if (box.role === 'code') {
-      if (pageFieldKind(element, undefined, siblings) !== 'code') return 'by_hand';
+      // A split code is proved as ONE row (see {@link splitCodeProved}); a lone box, and any other code, one box at a time.
+      if (!split && pageFieldKind(element, undefined, siblings) !== 'code') return 'by_hand';
     } else if (
       element.type?.toLowerCase() === 'password' ||
       pageFieldKind(element, undefined, siblings) !== undefined ||

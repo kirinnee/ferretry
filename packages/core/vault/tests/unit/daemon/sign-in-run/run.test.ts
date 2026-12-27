@@ -1240,3 +1240,141 @@ describe('VaultSignInRun: corners', () => {
     should(fitOf(stepOf('password'), page(['password'], { passwordBox: 'text' }))).equal('by_hand');
   });
 });
+
+describe('fitOf: a split code is proved as one row from the Vault’s own look', () => {
+  type Box = PageFacts['fields'][number];
+  /** The boxes of a code with a box for each character: the first marked as a one-time code, the rest called "Digit n". */
+  const split = (count: number, tweak: (box: Box, index: number) => Box = box => box) => {
+    const codeStep: SignInPageStep = {
+      kind: 'code',
+      origin: ORIGIN,
+      fields: Array.from({ length: count }, (_, index) => ({ role: 'code' as const, selector: `#d${String(index)}` })),
+    };
+    const ids = boxIdsOf(codeStep);
+    const facts: PageFacts = {
+      ...page(['code']),
+      fields: ids.map((box, index) =>
+        tweak(
+          {
+            fieldId: box.id,
+            frameOrigin: ORIGIN,
+            frameId: 'frame-1',
+            backendNodeId: index + 1,
+            field: {
+              tag: 'input',
+              type: 'text',
+              inputmode: 'numeric',
+              maxlength: '1',
+              label: `Digit ${String(index + 1)}`,
+              ...(index === 0 ? { autocomplete: 'one-time-code' } : {}),
+              formId: 'verify',
+            },
+            box: { x: index * 40, y: 0, w: 30, h: 30 },
+            visible: true,
+          },
+          index,
+        ),
+      ),
+    };
+    return { codeStep, facts };
+  };
+  const fit = (count: number, tweak?: (box: Box, index: number) => Box) => {
+    const { codeStep, facts } = split(count, tweak);
+    return fitOf(codeStep, facts);
+  };
+  const edit = (change: Partial<Box['field']>) => (box: Box, index: number) =>
+    index === 2 ? { ...box, field: { ...box.field, ...change } } : box;
+
+  it('should fit six boxes of which only the first is marked, the others called "Digit n"', () => {
+    should(fit(6)).equal('fits');
+    should(fit(4)).equal('fits');
+    should(fit(8)).equal('fits');
+  });
+
+  it('should fit a keypad by type tel or number, and a first box that takes the whole code', () => {
+    should(
+      fit(6, (box, index) =>
+        index === 0 ? box : { ...box, field: { ...box.field, inputmode: undefined, type: 'tel' } },
+      ),
+    ).equal('fits');
+    should(
+      fit(6, (box, index) => ({
+        ...box,
+        field: { ...box.field, inputmode: undefined, type: index === 3 ? 'number' : 'tel' },
+      })),
+    ).equal('fits');
+    should(fit(6, (box, index) => (index === 0 ? { ...box, field: { ...box.field, maxlength: '6' } } : box))).equal(
+      'fits',
+    );
+  });
+
+  it('should leave to the owner a box in another form, a middle box with room for six, a password box or a box that is not numeric', () => {
+    should(fit(6, edit({ formId: 'other' }))).equal('by_hand');
+    should(fit(6, edit({ maxlength: '6' }))).equal('by_hand');
+    should(fit(6, edit({ type: 'password' }))).equal('by_hand');
+    should(fit(6, edit({ inputmode: undefined }))).equal('by_hand');
+    should(fit(6, edit({ tag: 'textarea' }))).equal('by_hand');
+  });
+
+  it('should leave to the owner a split code of which no box is a code box, and a code of nine boxes', () => {
+    should(
+      fit(6, (box, index) => (index === 0 ? { ...box, field: { ...box.field, autocomplete: undefined } } : box)),
+    ).equal('by_hand');
+    should(fit(9)).equal('by_hand');
+    should(fit(3)).equal('by_hand');
+  });
+
+  it('should leave to the owner a box that is hidden, unread or in another frame, and send a box of another address away', () => {
+    const at = (change: Partial<Box>) => (box: Box, index: number) => (index === 2 ? { ...box, ...change } : box);
+    should(fit(6, at({ visible: false }))).equal('by_hand');
+    should(fit(6, at({ unread: true }))).equal('by_hand');
+    should(fit(6, at({ frameId: 'frame-2' }))).equal('by_hand');
+    should(fit(6, at({ frameOrigin: 'https://elsewhere.example.net' }))).equal('elsewhere');
+  });
+
+  it('should judge a lone box as before: a marked one fits, and an unmarked one does not', () => {
+    should(fit(1, box => box)).equal('fits');
+    should(fit(1, box => ({ ...box, field: { ...box.field, autocomplete: undefined } }))).equal('by_hand');
+  });
+});
+
+describe('VaultSignInRun: a step the owner does by hand is not a row that was sent', () => {
+  it('should leave no row for a step answered by_hand, and show the person’s step alone', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    t.world.facts = { ...page(['password']), challenge: { provider: 'recaptcha' } };
+
+    should(await t.run.step(stepOf('password'))).equal('by_hand');
+    should(t.run.view().card.steps).eql([]);
+    await t.run.person({ kind: 'person', origin: ORIGIN });
+
+    should(t.run.view().card.steps.map(row => [row.kind, row.state])).eql([['person', 'now']]);
+  });
+
+  it('should drop the row of the step just asked when the drive says person, and keep nothing of it in the way', async () => {
+    const t = build();
+    const asked = t.run.step(stepOf('username'));
+    await flush();
+    should(t.run.view().card.steps.map(row => [row.kind, row.state])).eql([['username', 'now']]);
+    await t.run.person({ kind: 'person', origin: ORIGIN });
+
+    should(await asked).equal('moved');
+    should(t.run.view().card.steps.map(row => [row.kind, row.state])).eql([['person', 'now']]);
+    should(t.run.view().card.steps.some(row => row.kind === 'username')).equal(false);
+  });
+
+  it('should keep the rows of steps that were typed as done', async () => {
+    const t = build();
+    t.world.facts = page(['username']);
+    const first = t.run.step(stepOf('username'));
+    await flush();
+    t.run.answer(new Map([['username', NAME]]));
+    should(await first).equal('typed');
+    await t.run.person({ kind: 'person', origin: ORIGIN });
+
+    should(t.run.view().card.steps.map(row => [row.kind, row.state])).eql([
+      ['username', 'done'],
+      ['person', 'now'],
+    ]);
+  });
+});

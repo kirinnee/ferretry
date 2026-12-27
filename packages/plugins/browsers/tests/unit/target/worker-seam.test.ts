@@ -476,6 +476,11 @@ describe('a code of many small boxes through the worker seam', () => {
     });
 
     expect(facts.fields.length).toBe(INPUT_MAX_PAGE_FIELDS);
-    expect(await serve('inputClear', { pageId, job: job(INPUT_MAX_PAGE_FIELDS) })).toEqual({ outcome: 'cleared' });
+    // The worker reads a job of that many boxes (the page here has moved on, so it says so); one box more is refused as unknown.
+    expect(await serve('inputClear', { pageId, job: job(INPUT_MAX_PAGE_FIELDS) })).toEqual({ outcome: 'moved' });
+    const more = job(INPUT_MAX_PAGE_FIELDS);
+    expect(
+      await serve('inputClear', { pageId, job: { ...more, fields: [...more.fields, ...more.fields.slice(0, 1)] } }),
+    ).toEqual({ outcome: 'unknown' });
   });
 });
