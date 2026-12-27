@@ -69,6 +69,9 @@ interface Job {
   words: string;
   path?: string;
   progress?: number;
+  until?: string;
+  /** GitHub's limit stopped this one: the rest are told that reason. */
+  limited?: boolean;
   endedAt?: number;
   readonly abort: AbortController;
   /** Runs after the job's own end (cancel waits on it). */
@@ -99,8 +102,12 @@ export class CopyService {
   readonly #tails = new Map<string, Promise<void>>();
   readonly #swept = new Set<string>();
   readonly #notes = new Map<string, string>();
+  /** project -> the sentence that says a press's account stays linked after no repository was copied. */
+  readonly #stays = new Map<string, string>();
   /** project -> repository ids whose straight-in copy stopped half way (this daemon run only; after a restart it is only named). */
   readonly #resumable = new Map<string, Set<number>>();
+  /** project:repository -> device and inode of the `.git` Ferretry moved (this run only): Try again writes into that one and no other. */
+  readonly #movedGit = new Map<string, string>();
 
   constructor(private readonly deps: CopyDeps) {}
 
@@ -196,6 +203,7 @@ export class CopyService {
     const { placement: now, project, close } = await this.#place(account, request, gate);
     await close();
     this.#notes.delete(project.id);
+    this.#stays.delete(project.id);
     if (changed(request.placement, now))
       throw new ApiError(
         409,
@@ -227,9 +235,19 @@ export class CopyService {
         GIT_ACCOUNT_CODES.keyRefused,
       );
     }
+    // Taken in ONE step with no wait: a second press at the same moment finds these ids busy and does not copy them again.
+    const busy = new Set(
+      [...this.#jobs.values()]
+        .filter(job => job.project === project.id && (job.state === 'next' || job.state === 'copying'))
+        .map(job => job.repositoryId),
+    );
     const jobs: Job[] = now.rows.map(row => {
       const repository = list.repositories.find(each => each.id === row.id);
-      const made = this.#make(account, project.id, row.id, repository, now, row);
+      const row2 =
+        row.why === undefined && busy.has(row.id)
+          ? { ...row, why: 'in-project' as const, words: 'It is being copied.' }
+          : row;
+      const made = this.#make(account, project.id, row.id, repository, now, row2);
       this.#jobs.set(made.id, made);
       return made;
     });
@@ -287,23 +305,33 @@ export class CopyService {
 
   /** One press's jobs, one after the other. */
   async #run(press: Press, placement: GitPlacement): Promise<void> {
-    let stopped: string | undefined;
+    let stopped: { readonly words: string; readonly until?: string } | undefined;
     for (const job of press.jobs) {
       if (job.state !== 'next') {
         job.ended.resolve();
         continue;
       }
       if (stopped !== undefined) {
-        this.#end(job, 'not-copied', stopped);
+        this.#end(job, 'not-copied', stopped.words, undefined, stopped.until);
         continue;
       }
       try {
         // A refused key or a removed account stops ALL the rest; one failed copy does not.
-        if (await this.#one(press, placement, job)) stopped = GIT_COPY_WORDS.restStopped(press.account.login);
+        if (await this.#one(press, placement, job))
+          stopped =
+            job.limited === true
+              ? {
+                  words: GIT_COPY_WORDS.restLimit(press.account.login),
+                  ...(job.until === undefined ? {} : { until: job.until }),
+                }
+              : { words: GIT_COPY_WORDS.restStopped(press.account.login) };
       } catch {
         this.#end(job, 'not-copied', 'The copy could not be done.');
       }
     }
+    // The account was linked by this press and nothing came of it: it stays linked, and it is SAID, with the way to take it off.
+    if (press.linked && !press.jobs.some(job => job.state === 'here'))
+      this.#stays.set(press.project.id, GIT_COPY_WORDS.stillLinked(press.account.login));
   }
 
   /** Runs one copy; `true` when the account or its key is refused, which stops the rest of the press. */
@@ -322,7 +350,8 @@ export class CopyService {
       return false;
     }
     if (again.words !== undefined) {
-      this.#end(job, 'not-copied', again.words);
+      if (again.limited === true) job.limited = true;
+      this.#end(job, 'not-copied', again.words, undefined, again.until);
       return again.stop;
     }
     const free = await this.deps.freeKb(placement.base);
@@ -354,6 +383,9 @@ export class CopyService {
       },
       moveT: this.deps.platform === 'linux',
       login,
+      ...(this.#movedGit.has(`${job.project}:${String(job.repositoryId)}`)
+        ? { expectGit: this.#movedGit.get(`${job.project}:${String(job.repositoryId)}`) as string }
+        : {}),
     };
     const resuming = job.mode === 'straight-in' && this.#resumable.get(job.project)?.has(job.repositoryId) === true;
     const end = resuming
@@ -362,6 +394,11 @@ export class CopyService {
         ? await this.deps.disk.straightIn(run)
         : await this.deps.disk.ownFolder(run);
     this.#resumed(job, end.kind);
+    if (job.mode === 'straight-in') {
+      const key = `${job.project}:${String(job.repositoryId)}`;
+      if (end.kind === 'incomplete' && end.gitId !== undefined) this.#movedGit.set(key, end.gitId);
+      else if (end.kind !== 'incomplete') this.#movedGit.delete(key);
+    }
     if (end.kind === 'here' || end.kind === 'incomplete') {
       const relative = job.mode === 'straight-in' ? '.' : (job.folderName ?? '.');
       const first = press.project.accounts?.[0];
@@ -395,7 +432,10 @@ export class CopyService {
   }
 
   /** Nothing to say when GitHub still names it as seen, else the sentence to end the job with (and whether the account is refused). */
-  async #still(account: GitAccount, job: Job): Promise<{ readonly words?: string; readonly stop: boolean }> {
+  async #still(
+    account: GitAccount,
+    job: Job,
+  ): Promise<{ readonly words?: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean }> {
     let answer: GitApiAnswer;
     try {
       answer = await this.deps.accounts.api(account.id, {
@@ -442,8 +482,9 @@ export class CopyService {
     };
   }
 
-  #end(job: Job, state: GitCopyJob['state'], words: string, path?: string): void {
+  #end(job: Job, state: GitCopyJob['state'], words: string, path?: string, until?: string): void {
     job.state = state;
+    if (until !== undefined) job.until = until;
     job.words = words;
     if (path !== undefined) job.path = path;
     job.endedAt = this.deps.now();
@@ -455,11 +496,18 @@ export class CopyService {
     this.#prune();
     const jobs = [...this.#jobs.values()].filter(job => job.project === project);
     if (!this.#swept.has(project)) await this.#sweep(project, outsideHome);
-    const words = [this.#notes.get(project), summary(jobs)].filter(text => text !== undefined && text !== '').join(' ');
+    const words = [this.#notes.get(project), this.#stays.get(project), summary(jobs)]
+      .filter(text => text !== undefined && text !== '')
+      .join(' ');
+    // Running and waiting copies first, then the newest ended: a hundred old ones never hide a waiting one.
+    const active = jobs.filter(job => job.state === 'next' || job.state === 'copying');
+    const ended = jobs
+      .filter(job => job.state !== 'next' && job.state !== 'copying')
+      .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
     return {
       project,
-      jobs: jobs.slice(0, GIT_COPY_MAX_QUEUED).map(job => viewOf(job)),
-      words: words === '' ? 'Nothing is being copied.' : words,
+      jobs: [...active, ...ended].slice(0, GIT_COPY_MAX_QUEUED).map(job => viewOf(job)),
+      words: words === '' ? 'Nothing is being copied.' : words.slice(0, 1000),
     };
   }
 
@@ -475,7 +523,38 @@ export class CopyService {
         const listing = await opened.folder.entries(2001);
         const ours = new Set([...this.#jobs.values()].map(job => `${PART_PREFIX}${job.id}`));
         const left = (listing?.entries ?? []).filter(entry => NAMED_FOLDER.test(entry.name) && !ours.has(entry.name));
-        const said = left.map(entry => GIT_COPY_WORDS.halfCopied(`${opened.folder.real}/${entry.name}`)).join(' ');
+        const hasGit = (listing?.entries ?? []).some(entry => entry.name === '.git');
+        let hasIndex = false;
+        if (hasGit) {
+          const git = await (await this.#gate(outsideHome)).open(`${opened.folder.real}/.git`);
+          if (git.ok) {
+            try {
+              hasIndex = (await git.folder.lookup('index')) === 'present';
+            } finally {
+              await git.folder.close();
+            }
+          }
+        }
+        const sentences: string[] = [];
+        for (const entry of left) {
+          // An EMPTY part folder beside a .git is a straight-in copy cut short after the move; any other part folder is a clone that stopped.
+          const inside = hasGit
+            ? await (await this.#gate(outsideHome)).open(`${opened.folder.real}/${entry.name}`)
+            : undefined;
+          let empty = false;
+          if (inside?.ok === true) {
+            try {
+              empty = ((await inside.folder.entries(1))?.entries.length ?? 1) === 0;
+            } finally {
+              await inside.folder.close();
+            }
+          }
+          const sentence = empty
+            ? GIT_COPY_WORDS.cutShort(hasIndex)
+            : GIT_COPY_WORDS.halfCopied(`${opened.folder.real}/${entry.name}`);
+          if (!sentences.includes(sentence)) sentences.push(sentence);
+        }
+        const said = sentences.join(' ');
         // Kept until a Try again or the next start, not given to the first reader only; nothing is deleted.
         if (said !== '') this.#notes.set(project, said);
         return said === '' ? undefined : said;
@@ -516,7 +595,8 @@ const viewOf = (job: Job): GitCopyJob => ({
   account: job.account.id,
   login: job.account.login,
   state: job.state,
-  words: job.words,
+  ...(job.until === undefined ? {} : { until: job.until }),
+  words: job.words.slice(0, 4096),
   ...(job.path === undefined ? {} : { path: job.path }),
   ...(job.progress === undefined || job.state !== 'copying' ? {} : { progress: job.progress }),
 });
@@ -551,14 +631,6 @@ function changed(shown: GitPlacement, now: GitPlacement): boolean {
 
 const GITHUB_NOT_ASKED = 'GitHub could not be asked just now, so the repository was not copied. Try again.';
 
-/** The time a limit opens again, in the owner's Pacific time. */
-const pacific = (epochSeconds: number): string =>
-  new Date(epochSeconds * 1000).toLocaleString('en-US', {
-    timeZone: 'America/Los_Angeles',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }) + ' Pacific time';
-
 /**
  * What a status GitHub answered means for one copy: gone (404, 410, 451), the account refused (401: stops the rest), a used-up limit (429, or
  * 403 with none left: said as that, with the time, and it does NOT blame the account), or another 403 (the account may not: stops the rest).
@@ -569,19 +641,25 @@ function refusedBy(
   until: string | undefined,
   remaining: string | undefined,
   reset?: string,
-): { readonly words: string; readonly stop: boolean } | undefined {
+): { readonly words: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean } | undefined {
   if (status === 404 || status === 410 || status === 451)
     return { words: 'This account cannot see that repository any more, so it was not copied.', stop: false };
   if (status === 401)
     return { words: `@${account.login} can no longer be used on GitHub, so nothing was copied.`, stop: true };
   if (status === 429 || (status === 403 && remaining === '0')) {
     const at = until !== undefined ? Date.parse(until) / 1000 : reset === undefined ? Number.NaN : Number(reset);
+    // The instant goes out as a field; the words carry no time and no zone: the page writes it in the person's own.
     return {
-      words: `GitHub's limit for @${account.login} is used up${Number.isFinite(at) ? ` until ${pacific(at)}` : ''}, so the repository was not copied. Try again then.`,
+      words: `GitHub's limit for @${account.login} is used up, so the repository was not copied. Try again when it opens again.`,
       stop: true,
+      limited: true,
+      ...(Number.isFinite(at) ? { until: new Date(at * 1000).toISOString() } : {}),
     };
   }
   if (status === 403)
-    return { words: `GitHub does not let @${account.login} do this, so nothing was copied.`, stop: true };
+    return {
+      words: `GitHub does not let @${account.login} copy this repository (an organisation may want its own sign-in), so it was not copied.`,
+      stop: false,
+    };
   return undefined;
 }

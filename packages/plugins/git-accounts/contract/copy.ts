@@ -28,6 +28,12 @@ export const GIT_COPY_WORDS = {
   /** A refused key or a removed account stops every copy still waiting. */
   restStopped: (login: string): string =>
     `@${login} can no longer be used, so the copies still waiting were not started.`,
+  /** A used-up GitHub limit stops the rest too, with its own true reason (the instant is the job's `until`, never a clock in words). */
+  restLimit: (login: string): string =>
+    `GitHub's limit for @${login} is used up, so the copies still waiting were not started.`,
+  /** An empty part folder beside a `.git`: the copy was cut short after the move. */
+  cutShort: (hasIndex: boolean): string =>
+    `The repository is in the folder, but the copy was cut short, so files may be missing. Nothing was deleted. In that folder, ${hasIndex ? 'git checkout-index -a' : 'git read-tree HEAD and then git checkout-index -a'} writes what is missing and replaces nothing.`,
 } as const;
 
 /** The 409 of a copy press whose placement changed since it was shown: `extra.placement` carries the new `GitPlacement`. */
@@ -76,6 +82,8 @@ export const GitCopyJobSchema = z.strictObject({
   words: z.string().min(1).max(4096),
   /** A bounded percentage when Git reports one; absent rather than an invented number. */
   progress: z.number().int().min(0).max(100).optional(),
+  /** When a used-up GitHub limit opens again, as an instant (ISO 8601): the page writes it in the person's own zone; the words carry no time. */
+  until: z.iso.datetime().optional(),
 });
 export type GitCopyJob = z.infer<typeof GitCopyJobSchema>;
 

@@ -3,7 +3,16 @@
  * at the disk: what is there, what is not, and that nothing of the person's was replaced or deleted.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { copyWorld, execute } from './copy-world.ts';
 
@@ -18,6 +27,11 @@ const make = async (options?: Parameters<typeof copyWorld>[0]) => {
 };
 const names = (path: string): string[] => readdirSync(path).sort();
 const parts = (path: string): string[] => names(path).filter(name => name.startsWith('.fy-copy-'));
+
+const idOf = (path: string): string => {
+  const found = statSync(path);
+  return `${String(found.dev)}:${String(found.ino)}`;
+};
 
 describe('own folder', () => {
   test('the good end: the repository lies in its own folder, no part folder is left, the move was ONE mv -T', async () => {
@@ -209,6 +223,24 @@ describe('straight in', () => {
     expect(readFileSync(join(base, 'a.txt'), 'utf8')).toBe('mine');
     expect(names(base)).toEqual(['a.txt']);
   });
+  test('a write in .git after the move (the index replaced) means .git is NOT taken back: everything stays and it is said', async () => {
+    const { w, base } = await emptyHome();
+    w.hooks.before = (program, args) => {
+      if (program === 'mv') writeFileSync(join(base, 'a.txt'), 'mine');
+      if (program === 'git' && args[0] === 'status') {
+        // someone else writes the index the way git does: a new file, renamed over
+        const index = join(base, '.git', 'index');
+        writeFileSync(`${index}.other`, readFileSync(index));
+        renameSync(`${index}.other`, index);
+      }
+      return undefined;
+    };
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+    expect(end.kind).toBe('failed');
+    expect(end.words).toContain('something wrote in it since');
+    expect(existsSync(join(base, '.git'))).toBe(true);
+    expect(readFileSync(join(base, 'a.txt'), 'utf8')).toBe('mine');
+  });
   test('a folder or a link of the same name in the way is named and kept', async () => {
     for (const kind of ['directory', 'link']) {
       const { w, base } = await emptyHome();
@@ -274,7 +306,9 @@ describe('straight in', () => {
     expect(cut.words).toContain('sub/b.txt');
     expect(existsSync(join(base, 'sub'))).toBe(false);
     w.hooks.before = undefined;
-    const again = await w.disk.resume(w.run(base, { mode: 'straight-in' }));
+    const again = await w.disk.resume(
+      w.run(base, { mode: 'straight-in', expectGit: cut.kind === 'incomplete' ? cut.gitId : undefined }),
+    );
     expect(again.kind).toBe('here');
     expect(readFileSync(join(base, 'sub', 'b.txt'), 'utf8')).toBe('b');
     expect((await execute('git', ['status', '--porcelain'], base)).stdout).toBe('');
@@ -283,9 +317,9 @@ describe('straight in', () => {
     const { w, base } = await emptyHome();
     expect((await w.disk.straightIn(w.run(base, { mode: 'straight-in' }))).kind).toBe('here');
     writeFileSync(join(base, '.git', 'index.lock'), '');
-    const again = await w.disk.resume(w.run(base, { mode: 'straight-in' }));
+    const again = await w.disk.resume(w.run(base, { mode: 'straight-in', expectGit: idOf(join(base, '.git')) }));
     expect(again.kind).toBe('incomplete');
-    expect(again.words).toContain('lock');
+    expect(again.words).toContain('safe to remove .git/index.lock');
     expect(existsSync(join(base, '.git', 'index.lock'))).toBe(true);
   });
   test('a repository of 25,000 files: git status is several MiB, and the copy still ends as here', async () => {
@@ -311,6 +345,81 @@ describe('straight in', () => {
     expect(end.kind).toBe('incomplete');
     expect(end.words).toContain('a.txt');
     expect(existsSync(join(base, '.git'))).toBe(true);
+  });
+  test('NO NET is not "no access": a timeout says this computer could not reach GitHub; only GitHub\'s own "Repository not found" is no access', async () => {
+    const cases: [string, string, string][] = [
+      [
+        'ssh: connect to host github.com port 22: Connection timed out\nfatal: Could not read from remote repository.',
+        'could not reach GitHub',
+        'did not give',
+      ],
+      [
+        'ssh: Could not resolve hostname github.com: Temporary failure in name resolution\nfatal: Could not read from remote repository.',
+        'could not reach GitHub',
+        'did not give',
+      ],
+      [
+        'ERROR: Repository not found.\nfatal: Could not read from remote repository.',
+        'did not give',
+        'could not reach',
+      ],
+    ];
+    for (const [say, has, hasNot] of cases) {
+      const { w, base } = await emptyHome();
+      w.hooks.before = (program, args) => (program === 'git' && args.includes('clone') ? { say } : undefined);
+      const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+      expect(end.kind).toBe('failed');
+      expect(end.words).toContain(has);
+      expect(end.words).not.toContain(hasNot);
+    }
+  });
+  test('Try again writes only into the .git Ferretry moved: another repository in its place stays untouched, index too', async () => {
+    const { w, base } = await emptyHome();
+    const stop = new AbortController();
+    w.hooks.before = (program, args) => {
+      if (program === 'git' && args[0] === 'checkout-index') {
+        setTimeout(() => stop.abort(), 100);
+        return 'sleep';
+      }
+      return undefined;
+    };
+    const cut = await w.disk.straightIn(w.run(base, { mode: 'straight-in', signal: stop.signal }));
+    expect(cut.kind).toBe('incomplete');
+    w.hooks.before = undefined;
+    // another repository takes the place of .git
+    renameSync(join(base, '.git'), join(base, '.git-was'));
+    mkdirSync(join(base, '.git'));
+    await execute('git', ['init', '-q'], base);
+    const index = existsSync(join(base, '.git', 'index'));
+    const again = await w.disk.resume(
+      w.run(base, { mode: 'straight-in', expectGit: cut.kind === 'incomplete' ? cut.gitId : undefined }),
+    );
+    expect(again.kind).toBe('failed');
+    expect(again.words).toContain('not the one Ferretry copied');
+    expect(existsSync(join(base, 'a.txt'))).toBe(false);
+    expect(existsSync(join(base, '.git', 'index'))).toBe(index);
+  });
+  test('a staged change survives Try again: an index that is there is taken as it is, only what is missing is written', async () => {
+    const { w, base } = await emptyHome();
+    const stop = new AbortController();
+    w.hooks.before = (program, args) => {
+      if (program === 'git' && args[0] === 'checkout-index') {
+        setTimeout(() => stop.abort(), 100);
+        return 'sleep';
+      }
+      return undefined;
+    };
+    const cut = await w.disk.straightIn(w.run(base, { mode: 'straight-in', signal: stop.signal }));
+    expect(cut.kind).toBe('incomplete');
+    w.hooks.before = undefined;
+    writeFileSync(join(base, 'mine.txt'), 'staged');
+    await execute('git', ['add', 'mine.txt'], base);
+    const again = await w.disk.resume(
+      w.run(base, { mode: 'straight-in', expectGit: cut.kind === 'incomplete' ? cut.gitId : undefined }),
+    );
+    expect(['here', 'incomplete']).toContain(again.kind);
+    expect((await execute('git', ['diff', '--cached', '--name-only'], base)).stdout).toContain('mine.txt');
+    expect(readFileSync(join(base, 'sub', 'b.txt'), 'utf8')).toBe('b');
   });
   test('a lone .DS_Store counts as empty and is never deleted', async () => {
     const { w, base } = await emptyHome();

@@ -17,8 +17,10 @@ import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mo
 import { SlotShell } from '../../../support/app/slot-shell.tsx';
 import { ItemTopicPageShell } from '../../../support/app/topic-page-host.tsx';
 import { topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

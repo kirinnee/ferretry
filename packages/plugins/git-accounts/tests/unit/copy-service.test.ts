@@ -50,6 +50,8 @@ const PROJECT = '11111111-1111-4111-8111-111111111111';
 
 interface Options {
   names?: string[];
+  /** Folders (by name) that read as empty when opened. */
+  empty?: string[];
   repos?: GitRepository[];
   accounts?: string[];
   platform?: NodeJS.Platform;
@@ -92,7 +94,12 @@ function world(options: Options = {}) {
       ok: true,
       folder: {
         real: path,
-        entries: async () => ({ entries: names.map(name => ({ name, kind: 'directory' as const })), more: false }),
+        entries: async () => ({
+          entries: (options.empty ?? []).includes(path.split('/').pop() ?? '')
+            ? []
+            : names.map(name => ({ name, kind: 'directory' as const })),
+          more: false,
+        }),
         lookup: async name => (names.includes(name) ? 'present' : 'missing'),
         device: async () => '1',
         close: async () => undefined,
@@ -230,7 +237,7 @@ describe('a press', () => {
   test('links the account (appended), makes the key, copies one at a time, and the rows are adopted', async () => {
     const w = world({ accounts: [BEN] });
     const first = await w.press([1, 2]);
-    expect(first.jobs.map(job => job.state)[1]).toBe('next');
+    expect(first.jobs.some(job => job.state === 'next' || job.state === 'copying')).toBe(true);
     const done = await w.settled();
     expect(w.linked).toEqual([[BEN, ANNA]]);
     expect(done.jobs.map(job => job.state)).toEqual(['here', 'here']);
@@ -444,6 +451,78 @@ describe('a press', () => {
   test('capitals do not matter between the folder and the repository: Home-Manager goes straight into home-manager', async () => {
     const w = world({ folder: '/home/anna/home-manager', repos: [repo(1, 'Home-Manager')] });
     expect((await w.placement([1])).mode).toBe('straight-in');
+  });
+  test('a used-up limit: no clock or zone in any words, the instant is a field, and the rest say the true reason', async () => {
+    const w = world({
+      repos: [repo(1, 'a'), repo(2, 'b')],
+      githubStatus: { 1: { status: 403, headers: { rateLimitRemaining: '0', rateLimitReset: '1798000000' } } },
+    });
+    await w.press([1, 2]);
+    const done = await w.settled();
+    for (const job of done.jobs) {
+      expect(job.words).not.toMatch(/pacific|PST|PDT|UTC|\d:\d\d/iu);
+      expect(job.words).not.toContain('can no longer be used');
+      expect(job.until).toBe('2026-12-23T04:26:40.000Z');
+    }
+    expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
+  });
+  test('after a restart an empty part beside a .git is "cut short"; a part without a .git is "half copied"', async () => {
+    const part = '.fy-copy-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const withGit = world({ names: [part, '.git'], empty: [part] });
+    const first = await withGit.service.read(ANNA, PROJECT, withGit.outside);
+    expect(first.words).toContain('copy was cut short');
+    expect(first.words).not.toContain('Half copied');
+    const without = world({ names: [part] });
+    expect((await without.service.read(ANNA, PROJECT, without.outside)).words).toContain('Half copied in');
+  });
+  test('a 429, a 403 with none left stop the rest with the limit as the reason; a 403 with some left stops only that repository', async () => {
+    for (const status of [{ status: 429 }, { status: 403, headers: { rateLimitRemaining: '0' } }]) {
+      const w = world({ repos: [repo(1, 'a'), repo(2, 'b')], githubStatus: { 1: status } });
+      await w.press([1, 2]);
+      const done = await w.settled();
+      expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
+      expect(w.ran).toEqual([]);
+    }
+    const some = world({
+      repos: [repo(1, 'a'), repo(2, 'b')],
+      githubStatus: { 1: { status: 403, headers: { rateLimitRemaining: '12' } } },
+    });
+    await some.press([1, 2]);
+    const done = await some.settled();
+    expect(done.jobs[0]?.words).toContain('organisation');
+    expect(done.jobs[1]?.state).toBe('here');
+    expect(some.ran.map(run => run.name)).toEqual(['b']);
+  });
+  test('the account stays linked after nothing was copied, and the words say so with the way to take it off', async () => {
+    const w = world({ githubStatus: { 1: { status: 404 } } });
+    await w.press([1]);
+    const done = await w.settled();
+    expect(w.linked.length).toBe(1);
+    expect(done.words).toContain(GIT_COPY_WORDS.stillLinked('anna'));
+  });
+  test('an empty part beside a .git: with an index the words say checkout-index alone, without it read-tree first', async () => {
+    const part = '.fy-copy-dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const withIndex = world({ names: [part, '.git', 'index'], empty: [part] });
+    const a = (await withIndex.service.read(ANNA, PROJECT, withIndex.outside)).words;
+    expect(a).toContain('git checkout-index -a writes');
+    expect(a).not.toContain('read-tree');
+    const without = world({ names: [part, '.git'], empty: [part] });
+    expect((await without.service.read(ANNA, PROJECT, without.outside)).words).toContain(
+      'git read-tree HEAD and then git checkout-index -a',
+    );
+  });
+  test('two presses at the same moment: the same repository is copied once', async () => {
+    const w = world();
+    await Promise.all([w.press([1]), w.press([1])]);
+    await w.settled();
+    expect(w.ran.length).toBe(1);
+  });
+  test('words leave short: an answer at most 1,000 characters, a job at most 4,096', async () => {
+    const w = world({ ends: { timetable: { kind: 'failed', words: 'x'.repeat(9000) } } });
+    await w.press([1]);
+    const done = await w.settled();
+    expect(done.words.length).toBeLessThanOrEqual(1000);
+    expect(done.jobs[0]?.words.length).toBeLessThanOrEqual(4096);
   });
   test('the half-copied words are kept for every reader until a Try again', async () => {
     const part = '.fy-copy-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

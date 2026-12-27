@@ -51,6 +51,8 @@ export function copyEnvironment(
     GIT_ASKPASS: '/bin/false',
     SSH_ASKPASS: '/bin/false',
     GIT_OPTIONAL_LOCKS: '0',
+    // git's own words are read for a percent and for what went wrong: always in English.
+    LC_ALL: 'C',
   };
   return Object.fromEntries(Object.entries(env).filter(([name]) => !DROPPED.has(name)));
 }
