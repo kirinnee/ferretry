@@ -11,6 +11,7 @@
  * no id, or an id the ferret no longer lists, says the request is no longer open; it never binds another request.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRequestOnScreen, useViewPlace } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { listInputRequests } from '../../lib/input-api.ts';
 import { InputOnScreenSchema } from '../../lib/input-on-screen.ts';
@@ -55,6 +56,18 @@ export function InputCardHost({ client, value, agentName, onDone, onHold }: Inpu
   const name = agentName ?? (ask.success ? ask.data.ferretName : undefined);
   const [read, setRead] = useState<Read>({ kind: 'loading' });
   const settled = useRef(false);
+  const place = useRef<HTMLDivElement | null>(null);
+
+  // THE ONE CARD: once this card has really READ its request (not while it loads, is gone or failed), it tells the shell this
+  // ask is on the page, so the Requests window does not draw it a second time; a tap on the ask's notice brings THIS card
+  // into view instead. Given back when the card goes.
+  const viewPlace = useViewPlace();
+  useRequestOnScreen(viewPlace?.daemon, read.kind === 'open' ? read.request.agendaItemId : undefined, () => {
+    const card = place.current;
+    if (card === null) return;
+    card.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    card.querySelector<HTMLElement>('input, textarea, select, button')?.focus({ preventScroll: true });
+  });
 
   const refresh = useCallback(async (): Promise<void> => {
     if (ferret === undefined || !isAsk || settled.current) return;
@@ -114,17 +127,19 @@ export function InputCardHost({ client, value, agentName, onDone, onHold }: Inpu
     );
   if (read.kind === 'loading') return <Loading compact kind="page" label="Reading the request…" />;
   return (
-    <InputCard
-      client={client}
-      embedded
-      onDone={() => {
-        settled.current = true;
-        onDone?.();
-      }}
-      onRefresh={() => void refresh()}
-      {...(onHold === undefined ? {} : { onHold })}
-      request={read.request}
-      {...(name === undefined ? {} : { agentName: name })}
-    />
+    <div data-input-card-place="" ref={place}>
+      <InputCard
+        client={client}
+        embedded
+        onDone={() => {
+          settled.current = true;
+          onDone?.();
+        }}
+        onRefresh={() => void refresh()}
+        {...(onHold === undefined ? {} : { onHold })}
+        request={read.request}
+        {...(name === undefined ? {} : { agentName: name })}
+      />
+    </div>
   );
 }

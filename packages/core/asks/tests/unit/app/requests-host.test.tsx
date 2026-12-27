@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import {
   type BackgroundViewProps,
+  holdRequestOnScreen,
   openRequest,
   type RequestCard,
   type RequestKind,
@@ -313,6 +314,72 @@ describe('the Requests modal', () => {
       await settle();
       expect(shown()).toBe('c');
     } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('leaves an ask whose own card is on the page out of the queue and out of the seat, and takes it back when the page goes', async () => {
+    const world = rig([card('a'), card('b')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    let release: (() => void) | undefined;
+    try {
+      await settle();
+      const first = shown();
+      const other = first === 'a' ? 'b' : 'a';
+      // The page draws the card that is up: the window shows the other one instead, and the page's own card is not queued.
+      release = holdRequestOnScreen('m', first === 'a' ? 'A1' : 'A2');
+      await settle();
+      expect(shown()).toBe(other);
+      expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      // The other is drawn on the page too: nothing is left for the window, no dialog and no signal.
+      const second = holdRequestOnScreen('m', other === 'a' ? 'A1' : 'A2');
+      await settle();
+      expect(shown()).toBeNull();
+      expect(dialogs()).toBe(0);
+      expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+      // The page goes: the ask is the window's again.
+      second();
+      await settle();
+      expect(shown()).toBe(other);
+      release();
+      release = undefined;
+      await settle();
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
+    } finally {
+      release?.();
+      await mounted.unmount();
+    }
+  });
+
+  it('opens no window for a tap on an ask whose card is on the page: it brings that card into view', async () => {
+    const world = rig([card('a')]);
+    const revealed: string[] = [];
+    const release = holdRequestOnScreen('m', 'A1', () => revealed.push('A1'));
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(dialogs()).toBe(0);
+      await interact(() => tappedAsks.want('m', 'A1'));
+      await settle();
+      expect(revealed).toEqual(['A1']);
+      expect(dialogs()).toBe(0);
+      expect(shown()).toBeNull();
+    } finally {
+      release();
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps showing an ask the page holds on ANOTHER machine, and one the page does not hold', async () => {
+    const world = rig([card('a'), card('b')]);
+    const away = holdRequestOnScreen('other', 'A1');
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(document.body.querySelectorAll('[data-requests-modal-card]')).toHaveLength(1);
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
+    } finally {
+      away();
       await mounted.unmount();
     }
   });

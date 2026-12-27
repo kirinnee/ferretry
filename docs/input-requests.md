@@ -83,6 +83,11 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   push still names the ferret's chat), so the tap lands on the machine's home, not the chat. `?ask=A3` on a notification's
   routed address (`notificationOpened`), an app opened cold by that address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
   API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
+  dispatch. **One card, never two:** a page that draws a request's own card (the item's page, through `InputCardHost`) holds
+  that ask with `useRequestOnScreen` once the card has READ its request (not while it loads, is gone or failed) and gives it back
+  when it unmounts; the hold is counted (two places can hold one ask). The modal leaves a held ask out of its queue and its seat and
+  takes it back when the page goes, and `openRequest` for a held ask opens no modal: it brings that card into view and into its first
+  field. Only an ask id and a machine id pass the seam.
   dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
   opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after
   Asks), so only a 10 s deadline gives it up; a tap made while the app runs is also given up once every registered kind has

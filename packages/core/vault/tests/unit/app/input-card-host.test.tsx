@@ -3,6 +3,8 @@
  * A malformed or extra shape on the value path shows nothing to type into: it never falls through to a raw field.
  */
 import { describe, expect, it } from 'bun:test';
+import { isRequestOnScreen, openRequest, requestOpens } from '@ferretry/app';
+import { WithViewPlace } from '@ferretry/app/testing';
 import { InputCardHost, isAskRequest } from '../../../app/features/input/input-card-host.tsx';
 import { settle } from '../../support/app/dom-form.ts';
 import { mount } from '../../support/app/dom.ts';
@@ -34,6 +36,82 @@ async function host(requests: readonly unknown[], value: unknown = ask()) {
   await settle();
   return { ...rig, mounted };
 }
+
+/** The machine the card is drawn on, as the shell's view place says it. */
+const PLACE = {
+  daemon: 'host-m',
+  machine: 'x',
+  online: true,
+  authority: () => ({ kind: 'open' }),
+  authorityOf: () => ({ kind: 'open' }),
+  press: (act: () => void) => act(),
+} as never;
+
+async function placed(requests: readonly unknown[], value: unknown = ask()) {
+  const rig = recordingClient(async route =>
+    route === 'GET /v1/ferrets/:ferretId/input-requests' ? { requests } : {},
+  );
+  const mounted = await mount(
+    <WithViewPlace place={PLACE}>
+      <InputCardHost client={rig.client} value={value} />
+    </WithViewPlace>,
+  );
+  return { ...rig, mounted };
+}
+
+describe('the input card host: one card, never two', () => {
+  it('holds its ask on the screen once it has READ the request, and gives it back when it goes', async () => {
+    const { mounted } = await placed([terminalRequest()]);
+    // Still loading: nothing is held, so the window would still show the ask.
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await settle();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(true);
+    await mounted.unmount();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+  });
+
+  it('holds nothing when the request is gone, cannot be read here, or the read failed', async () => {
+    const gone = await placed([]);
+    await settle();
+    expect(gone.mounted.container.querySelector('[data-input-gone]')).not.toBeNull();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await gone.mounted.unmount();
+
+    const failing = recordingClient(async () => {
+      throw new Error('the machine did not answer');
+    });
+    const failed = await mount(
+      <WithViewPlace place={PLACE}>
+        <InputCardHost client={failing.client} value={ask()} />
+      </WithViewPlace>,
+    );
+    await settle();
+    expect(failed.container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await failed.unmount();
+  });
+
+  it('holds nothing outside a machine view (no place to say which machine)', async () => {
+    const { mounted } = await host([terminalRequest()]);
+    await settle();
+    expect(mounted.container.querySelector(`[data-input-request="${REQUEST_ID}"]`)).not.toBeNull();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('brings its own card into view, and into its first field, when its ask is tapped, and opens no window', async () => {
+    const { mounted } = await placed([terminalRequest()]);
+    await settle();
+    const place = mounted.container.querySelector<HTMLElement>('[data-input-card-place]');
+    const scrolled: unknown[] = [];
+    if (place !== null) place.scrollIntoView = (options?: unknown) => void scrolled.push(options);
+    openRequest({ daemon: 'host-m', ask: 'A7' });
+    expect(scrolled).toHaveLength(1);
+    expect(document.activeElement).toBe(place?.querySelector('input, textarea, select, button'));
+    expect(requestOpens.take('host-m')).toBeUndefined();
+    await mounted.unmount();
+  });
+});
 
 describe('the input card host', () => {
   it('reads the ferret’s open requests and draws the one whose id the ask carries', async () => {
