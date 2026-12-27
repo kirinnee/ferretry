@@ -19,7 +19,14 @@ export function unclaimedModelCatalogRates(
   catalog: readonly AnalyticsPricingRate[],
 ): readonly AnalyticsPricingRate[] {
   const claimed = new Set(operator.flatMap(rate => [rate.modelId, ...rate.aliases].map(identityOf)));
-  return catalog.filter(rate => !claimed.has(identityOf(rate.modelId)));
+  // A spelling a person has claimed (by id or by alias) is theirs: the list rate keeps its own id but gives up that alias, so no
+  // spelling is claimed by two rows (which would make the lookup take neither).
+  return catalog
+    .filter(rate => !claimed.has(identityOf(rate.modelId)))
+    .map(rate => {
+      const kept = rate.aliases.filter(alias => !claimed.has(identityOf(alias)));
+      return kept.length === rate.aliases.length ? rate : { ...rate, aliases: kept };
+    });
 }
 
 /** The whole catalog analytics prices a session from: the operator's rates, then the model catalogs' list prices. */
@@ -106,6 +113,51 @@ function anthropicTierAliases(catalogs: readonly ModelPriceCatalog[]): ReadonlyM
   return aliases;
 }
 
+/** Whether two rates state the same numbers (the day, the page and the key do not matter to the money). */
+function sameNumbers(a: AnalyticsPricingRate, b: AnalyticsPricingRate): boolean {
+  return (
+    JSON.stringify([a.rates, a.source.kind === 'model_catalog' ? a.source.longContext : null, a.validFrom]) ===
+    JSON.stringify([b.rates, b.source.kind === 'model_catalog' ? b.source.longContext : null, b.validFrom])
+  );
+}
+
+/**
+ * The price a model takes: its MAKER's catalog's when that lists it, else every other listing. When the listings that decide
+ * disagree (two halves of one list, or two shops, no row of the maker) NO price is taken: a letter-order winner would be a number
+ * nobody chose. `modelPriceConflicts` names them.
+ */
+function pickCandidate(
+  candidates: readonly Candidate[],
+):
+  | { readonly kind: 'one'; readonly chosen: Candidate; readonly maker: Candidate | undefined }
+  | { readonly kind: 'conflict' } {
+  const maker = candidates.find(candidate => candidate.catalog === MAKER_CATALOGS[candidate.rate.provider]);
+  const deciding = maker === undefined ? candidates : candidates.filter(c => c.catalog === maker.catalog);
+  const first = deciding[0] as Candidate;
+  if (deciding.some(candidate => !sameNumbers(candidate.rate, first.rate))) return { kind: 'conflict' };
+  return { kind: 'one', chosen: first, maker };
+}
+
+/** The models that have two different prices and no maker's row to settle it, each with one sentence saying so. */
+export function modelPriceConflicts(catalogs: readonly ModelPriceCatalog[]): ReadonlyMap<string, string> {
+  const seen = new Map<string, Candidate[]>();
+  for (const catalog of catalogs)
+    for (const half of PRICED_HALVES)
+      for (const { id, price } of catalog[half]?.models ?? []) {
+        const [rate] = modelCatalogPricingRates([{ id: catalog.id, claude: { models: [{ id, price }] } }]);
+        if (rate === undefined) continue;
+        seen.set(identityOf(id), [...(seen.get(identityOf(id)) ?? []), { catalog: catalog.id, rate }]);
+      }
+  const out = new Map<string, string>();
+  for (const [identity, candidates] of seen)
+    if (pickCandidate(candidates).kind === 'conflict')
+      out.set(
+        identity,
+        `No list price for ${identity}: ${[...new Set(candidates.map(c => c.catalog))].join(' and ')} state different prices and the maker states none to settle it.`,
+      );
+  return out;
+}
+
 /** Every catalog model's price as an analytics rate, one per model identity. */
 export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[]): readonly AnalyticsPricingRate[] {
   const byIdentity = new Map<string, Candidate[]>();
@@ -186,8 +238,9 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
         if (earlier !== undefined && !earlier.success) continue;
         const identity = identityOf(modelId);
         const candidates = byIdentity.get(identity) ?? [];
-        // One catalog listing a model in both halves is one price, read once.
-        if (!candidates.some(candidate => candidate.catalog === catalog.id))
+        // A catalog listing a model in two halves with the SAME price is one price, read once; a different one stays a candidate,
+        // so the disagreement is seen (see `pickCandidate`).
+        if (!candidates.some(candidate => candidate.catalog === catalog.id && sameNumbers(candidate.rate, parsed.data)))
           candidates.push({
             catalog: catalog.id,
             rate: parsed.data,
@@ -201,8 +254,9 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
   return [...byIdentity.entries()]
     .filter(([identity]) => !tierAliases.has(identity))
     .flatMap(([identity, candidates]) => {
-      const maker = candidates.find(candidate => candidate.catalog === MAKER_CATALOGS[candidate.rate.provider]);
-      const chosen = maker ?? (candidates[0] as Candidate);
+      const picked = pickCandidate(candidates);
+      if (picked.kind === 'conflict') return [];
+      const { chosen, maker } = picked;
       const aliases = [...tierAliases.entries()].filter(([, target]) => target === identity).map(([name]) => name);
       const named = (rate: AnalyticsPricingRate): AnalyticsPricingRate =>
         maker !== undefined && aliases.length > 0 ? { ...rate, aliases: [...rate.aliases, ...aliases] } : rate;

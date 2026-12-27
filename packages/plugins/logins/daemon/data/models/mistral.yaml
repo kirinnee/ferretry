@@ -17,7 +17,7 @@ opencode:
       context: 1048576
       reasoning: true
     - id: mistral-medium-latest
-      noPrice: "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
+      noPrice: "Mistral's price page has no row for it."
       label: Mistral Medium (latest)
       tier: balanced
       context: 262144

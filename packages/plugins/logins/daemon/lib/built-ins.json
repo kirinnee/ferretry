@@ -948,7 +948,7 @@
             "context": 200000,
             "efforts": [],
             "default": false,
-            "noPrice": "MiniMax retired this model on 2026-11-18 and its price page no longer lists it."
+            "noPrice": "It is not on MiniMax's price page."
           }
         ]
       },
@@ -1695,7 +1695,7 @@
       "unverified": [
         "Google does not rank the Gemini 4 family, so each model's tier and the default follow its list price (https://ai.google.dev/gemini-api/docs/pricing); a person's own file can re-rank them.",
         "No reasoning effort is listed: the API takes a thinking budget or level per model, which this catalog does not model yet.",
-        "Prices are the Gemini API standard (paid tier) list prices read 2026-12-26; a model the price page does not list says why in \"noPrice\". Cache writes are not priced: Google charges none until 2027-01-12 (then 1.25x the input price), and Gemini 4 caching is implicit only.",
+        "Prices are the Gemini API standard (paid tier) list prices read 2026-12-26; a model the price page does not list says why in \"noPrice\". Gemini 4 models: Google charges no cache write until 2027-01-12 (then 1.25x the input price), caching is implicit only. Gemini 3.8 Flash and 3.5 Flash-Lite: Google takes a price for keeping a cache by the hour, which is not counted here.",
         "Gemini 3.8 Flash carries both prices Google states: introductory through 2026-12-31, the list price from 2027-01-01 (days read as UTC; Google does not name a zone). A session is priced at the one in force on the day it ran.",
         "Ids were read on the Gemini API models page and cross-checked against models.dev (provider google), 2026-11-23."
       ],
@@ -1874,7 +1874,7 @@
       "unverified": [
         "Which of these a person can use depends on their Copilot plan and their organization's policy; Copilot's own list is the final word.",
         "Each tier and the default follow list price; Copilot does not rank its models.",
-        "No reasoning effort is listed here (`copilot --effort` takes its own levels per model). Copilot bills premium requests, not tokens, so a model here is priced at its maker list price (the same model in the own catalog of the maker) and that price is a value, not a bill; only gpt-6.1-terra, which no maker catalog here lists, carries its own.",
+        "No reasoning effort is listed here (`copilot --effort` takes its own levels per model). Copilot bills premium requests, not tokens, so a model here is priced at its maker list price (the same model in the own catalog of the maker) and that price is a value, not a bill; only gpt-6.1-terra, which no maker catalog here lists, carries its own; its cache-write price is the 30-minute one (OpenAI also lists a 12-hour write at 2.50, long prompts 5.00).",
         "Ids were read from models.dev (provider github-copilot) and each name was found on GitHub's supported-models page, 2026-11-23; models that models.dev marks as going away are left out."
       ],
       "customIds": true,
@@ -2147,7 +2147,7 @@
             "reasoning": true,
             "efforts": [],
             "default": true,
-            "noPrice": "An alias that moves to Mistral's newest model of that size; its price page does not say which model it names today."
+            "noPrice": "Mistral's price page has no row for it."
           },
           {
             "id": "mistral-small-latest",

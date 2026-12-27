@@ -54,7 +54,7 @@ claude:
       reasoning: true
       default: true
     - id: MiniMax-M2.7
-      noPrice: 'MiniMax retired this model on 2026-11-18 and its price page no longer lists it.'
+      noPrice: "It is not on MiniMax's price page."
       label: MiniMax M2.7 (retires 2026-11-18)
       tier: balanced
       context: 200000

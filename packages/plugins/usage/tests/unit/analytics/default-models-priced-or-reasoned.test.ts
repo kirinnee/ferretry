@@ -10,6 +10,7 @@ import { normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
 import { analyticsCatalogAliasGroups } from '../../../daemon/lib/analytics/pricing.ts';
 import {
   dottedSpellings,
+  modelPriceConflicts,
   modelCatalogPricingRates,
   PRICED_HALVES,
 } from '../../../daemon/lib/analytics/model-catalog-rates.ts';
@@ -85,5 +86,11 @@ describe('the shipped default model lists', () => {
     expect(dottedSpellings('claude-sonnet-5-6')).toEqual(['claude-sonnet-5.6']);
     expect(dottedSpellings('gpt-6.2-sol')).toEqual([]);
     expect(dottedSpellings('claude-opus-5')).toEqual([]);
+  });
+});
+
+describe('the shipped lists agree with themselves', () => {
+  test('no model has two different prices and no maker row to settle it', () => {
+    expect([...modelPriceConflicts(catalogs).entries()]).toEqual([]);
   });
 });

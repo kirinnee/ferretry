@@ -5,7 +5,7 @@ verified: '2026-11-23'
 unverified:
   - "Which of these a person can use depends on their Copilot plan and their organization's policy; Copilot's own list is the final word."
   - 'Each tier and the default follow list price; Copilot does not rank its models.'
-  - 'No reasoning effort is listed here (`copilot --effort` takes its own levels per model). Copilot bills premium requests, not tokens, so a model here is priced at its maker list price (the same model in the own catalog of the maker) and that price is a value, not a bill; only gpt-6.1-terra, which no maker catalog here lists, carries its own.'
+  - 'No reasoning effort is listed here (`copilot --effort` takes its own levels per model). Copilot bills premium requests, not tokens, so a model here is priced at its maker list price (the same model in the own catalog of the maker) and that price is a value, not a bill; only gpt-6.1-terra, which no maker catalog here lists, carries its own; its cache-write price is the 30-minute one (OpenAI also lists a 12-hour write at 2.50, long prompts 5.00).'
   - "Ids were read from models.dev (provider github-copilot) and each name was found on GitHub's supported-models page, 2026-11-23; models that models.dev marks as going away are left out."
 customIds: true
 copilot:
