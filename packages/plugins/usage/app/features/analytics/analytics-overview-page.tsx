@@ -99,7 +99,7 @@ const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
 const ORDER_UNKNOWN: Readonly<Record<TopSessionOrder, string>> = {
   tokens: 'not counted',
   duration: 'not timed',
-  cost: 'no list price',
+  cost: 'without a list price',
 };
 
 const TOKEN_SERIES: readonly MetricChartSeries[] = TOKEN_KINDS.map((kind, index) => ({
@@ -614,7 +614,7 @@ function OverviewSections({
                   : value => formatTokens(value)
             }
             {...(metric === 'active' ? { axisTicks: durationAxisTicks } : {})}
-            flagNote={`has ${UNKNOWN_WORDS[metric]} sessions`}
+            flagNote={`some sessions are ${UNKNOWN_WORDS[metric]}`}
             emptyText="Nothing in this period."
           />
         </section>

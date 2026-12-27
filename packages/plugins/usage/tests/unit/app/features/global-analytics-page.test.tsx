@@ -144,7 +144,7 @@ describe('AnalyticsOverviewPage', () => {
     const output = text(renderer);
     expect(output).toContain('Last 14 days · all 2 machines');
     expect(output).toContain('$146.40');
-    expect(output).toContain('1 of 9 sessions unpriced, not included');
+    expect(output).toContain('1 of 9 sessions without a list price, not included');
     expect(output).toContain('% of input from cache');
     expect(output).toContain('per session');
     expect(output).toContain('Busiest day');
@@ -222,7 +222,7 @@ describe('AnalyticsOverviewPage', () => {
     await choose(renderer, 'analytics-top-order', 'cost');
     const output = text(renderer);
     expect(output).toContain('≥ $1.00');
-    expect(output).toContain('no list price');
+    expect(output).toContain('without a list price');
     expect(output).toContain('Last 14 days · this machine');
   });
 
@@ -400,7 +400,7 @@ describe('overviewChartPoints', () => {
       [false, true],
     ]);
     expect(points[0]!.readout).toBe('12 Oct · $0.00 · 3 sessions · only partly listed');
-    expect(points[1]!.readout).toBe('13 Oct · $0.00 · 1 session · 1 unpriced');
+    expect(points[1]!.readout).toBe('13 Oct · $0.00 · 1 session · 1 without a list price');
   });
 });
 

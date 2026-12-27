@@ -48,7 +48,7 @@ describe('usage#0 Context panel, Cool', () => {
         for (const figure of before[index] ?? []) if (figure !== '100%') expect(after).toContain(figure);
       });
       const graph = section(page.container, 'subferrets').textContent ?? '';
-      expect(graph).toContain('unpriced');
+      expect(graph).toContain('no list price');
       expect(graph).toContain('no cost here');
       expect(section(page.container, 'fixed').textContent).toContain('not recorded');
     });

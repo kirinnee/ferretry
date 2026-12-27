@@ -1556,6 +1556,8 @@ export const CatalogModelSchema = z.strictObject({
   default: z.boolean().default(false),
   note: Text.optional(),
   price: CatalogPriceSchema.optional(),
+  /** Why it has no list price, in one sentence (never with a price). */
+  noPrice: Text.optional(),
   retires: z.string().regex(YYYY_MM_DD).optional(),
 });
 

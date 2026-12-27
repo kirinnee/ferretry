@@ -219,7 +219,7 @@ describe('usage#0 Side by side', () => {
       const table = view.container.querySelector('table')?.textContent ?? '';
       // Opus: one of two sessions priced, so its cost is that one session's, said with the count; haiku has none.
       expect(table).toContain('$4.00 · 1 of 2');
-      expect(table).toContain('unpriced');
+      expect(table).toContain('no list price');
       expect(table).toContain('not timed');
       expect(view.container.textContent).toContain('opus 2, sonnet 1, haiku 1');
     } finally {

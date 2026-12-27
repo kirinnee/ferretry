@@ -126,8 +126,8 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
         windows: { '1h': none, '24h': none, '7d': none },
       }),
     );
-    expect(text).toContain('no price for these 5 calls');
-    expect(text).toContain('Unpriced: calls ran and none had a price in the catalog');
+    expect(text).toContain('no list price for these 5 calls');
+    expect(text).toContain('No list price: calls ran and none had a price in the catalog');
     expect(text).not.toContain('~$0');
   });
 

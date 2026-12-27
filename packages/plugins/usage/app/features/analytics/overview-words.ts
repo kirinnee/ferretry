@@ -34,7 +34,7 @@ export const METRIC_TITLES: Readonly<Record<OverviewMetric, string>> = {
 
 /** What a session with no figure for the metric is called. */
 export const UNKNOWN_WORDS: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'no list price',
+  cost: 'without a list price',
   tokens: 'not counted',
   turns: 'not counted',
   active: 'not timed',
