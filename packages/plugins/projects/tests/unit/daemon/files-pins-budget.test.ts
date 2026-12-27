@@ -402,6 +402,7 @@ describe('a folder below a held root is opened once, and judged and placed from 
   interface Folder {
     readonly names?: readonly string[];
     readonly truncated?: boolean;
+    readonly omitted?: true;
     readonly open?: () => Promise<void>;
     readonly list?: () => Promise<void>;
   }
@@ -422,6 +423,7 @@ describe('a folder below a held root is opened once, and judged and placed from 
             return {
               entries: (folder.names ?? []).map(name => ({ name, type: 'file' })),
               truncated: folder.truncated === true,
+              ...(folder.omitted === undefined ? {} : { omitted: folder.omitted }),
             };
           },
           close: async () => {
@@ -462,6 +464,13 @@ describe('a folder below a held root is opened once, and judged and placed from 
     expect(await asked('partial')).toEqual({ refusal: 'partial' });
     expect(await asked(true)).toEqual({ refusal: 'private' });
     expect(await asked(false)).toEqual({ device: '7' });
+  }, 2_000);
+
+  test('a listing that left an entry out is asked by path too: what it left out may be a marker', async () => {
+    const left = { names: ['a.ts'], omitted: true } as const;
+
+    expect((await below(left, 'src', { holdsSignIn: async () => true })).look).toEqual({ refusal: 'private' });
+    expect((await below(left, 'src', { holdsSignIn: async () => false })).look).toEqual({ device: '7' });
   }, 2_000);
 
   test('nothing there is unreadable; one that is there and cannot be read is not proved free of a sign-in', async () => {

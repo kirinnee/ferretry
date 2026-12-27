@@ -155,7 +155,7 @@ export interface FolderPins {
    * `descendant` for the folder `rel` of a root that is held open, and the device it is on, from ONE walk: the folder is opened
    * once through the held root and its names are read from that descriptor. Asked of every folder of an index, so it must not
    * cost what `descendant` does (that one resolves, stats, asks nine markers, pins and lists by path: about 13 ms a folder on
-   * a busy machine, and a project of 57,000 files has 13,000 folders).
+   * a busy machine, and a large project has more than ten thousand folders).
    */
   below(root: HeldRoot, rel: string): Promise<BelowLook>;
   /**
@@ -201,14 +201,15 @@ async function lookBelow(
       spend();
       const listing = await folder.list(SIGN_IN_READ_LIMIT, budget);
       if (holdsSignIn(listing.entries.map(entry => entry.name))) return true;
-      if (!listing.truncated) return false;
+      if (!listing.truncated && listing.omitted !== true) return false;
     } catch (error) {
       if (error instanceof BudgetSpent) throw error;
       // Nothing there to hold a sign-in (the open below says so); what is there and cannot be read is not proved free of one.
       return !(error instanceof FsError && NOT_A_FOLDER.has(error.code));
     }
     spend();
-    // More names than one look reads: the known markers are asked for by name, as every other reader of the policy does.
+    // Not every name was seen (more than one look reads, or one the listing left out): the known markers are asked for by
+    // name, as every other reader of the policy does.
     return await guarded.holdsSignIn(real);
   };
   try {

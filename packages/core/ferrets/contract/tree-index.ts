@@ -57,7 +57,7 @@ export const MAX_INDEX_LIST_BYTES = 8 * 1024 * 1024;
 
 /**
  * The same bounds at PROJECT scale (&F6061 U5): a project holds many repositories, so its finder keeps 2.5× the files a
- * ferret's did (owner decision D2; doubled on 2026-12-27, when a real folder of 92 repositories held 57,924 files), with the candidate ratio the ferret index already uses (2:1). The ceilings are
+ * ferret's did (owner decision D2; doubled on 2026-12-27, because a folder of about a hundred repositories held more), with the candidate ratio the ferret index already uses (2:1). The ceilings are
  * opted into with {@link TreeIndexBounds.scale}; a route that says nothing runs under the ferret ceilings above.
  */
 export const MAX_PROJECT_INDEX_FILES = 100_000;

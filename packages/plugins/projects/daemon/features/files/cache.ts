@@ -3,7 +3,8 @@ import { type ProjectIndex, ProjectFolderRefused } from './build.ts';
 /** A read of an index older than this answers the old one and starts a rebuild (owner decision D5: no watcher). */
 export const STALE_AFTER_MS = 30_000;
 
-/** The most projects held in memory at once; the oldest idle one goes first. A project's index is a few MB of names. */
+/** The most projects held in memory at once; the oldest idle one goes first. A project's index is a few MB
+ * of names, and about 30 MB for one of sixty thousand files. */
 export const MAX_CACHED_PROJECTS = 16;
 
 /**
@@ -52,7 +53,7 @@ export interface CachedStatus {
  * read once they are {@link STALE_AFTER_MS} old (stale-while-revalidate).
  *
  * MEMORY ONLY, deliberately. A list of every file name written into `state/` is one more place names could leak from
- * (backups, copies) for no real speed gain: a rebuild costs well under a second on a 14,000-file project. One build per
+ * (backups, copies) for no real speed gain: a rebuild costs a second or so for an ordinary project and some seconds for a very large one. One build per
  * project runs at a time and a second request joins it; at most {@link MAX_CONCURRENT_BUILDS} run at once and the rest
  * queue; at most {@link MAX_CACHED_PROJECTS} projects are held, and when every one of them is building another is
  * refused ({@link IndexCacheBusy}) rather than held past the bound. The clock is injected so staleness is proved without

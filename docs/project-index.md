@@ -167,8 +167,7 @@ asks `status` and reads again when it is over). Every build behind an index alre
 **Each folder is opened once.** Every folder of a Git list is judged by the shared folder policy (a sign-in file closes it).
 The look opens the folder through the held root and reads its names and its device from that one descriptor, 16 folders at a
 time, and four probes prove the names Git listed, and the walk indexes four repositories at a time. Until 2026-12-27 each look went by path (about 13 ms a folder on a busy
-machine), so a folder of 92 repositories and 13,000 folders ran out of its 15 s after about 10,000 files. A folder with more
-names than one look reads (5,000) is still asked by path for the known markers.
+machine), so a folder of about a hundred repositories ran out of its 15 s long before its end. A folder with more names than one look reads (5,000), or with an entry the listing leaves out (a pipe, a socket, an entry whose kind the disk does not tell), is still asked by path for the known markers.
 
 The 15 s is a **scan budget**, not a hard stop on the work: when it runs out the build answers what it has and counts the
 rest `truncated`, but a read already in flight at that moment may still be running, and **it keeps the build's slot until
@@ -213,7 +212,7 @@ project that is not held does nothing (a quiet project is never kept in memory b
 privacy policy now refuses **discards** the old index; one that merely failed keeps it.
 
 **Memory only.** The index is not written to `state/`: a list of every file name on disk is one more place names could
-leak from (backups, copies), and a rebuild of a 14,000-file project is well under a second.
+leak from (backups, copies), and a rebuild of an ordinary project takes a second or so.
 
 ## The app (written from the plan; U7 is still being built)
 

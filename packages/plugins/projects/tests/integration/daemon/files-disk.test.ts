@@ -340,7 +340,7 @@ describe('a descendant folder is judged by the shared folder policy', () => {
     expect(skip(index.summary, 'denied')).toBeGreaterThanOrEqual(2);
   });
 
-  test('a sign-in file that Git ignores, or that is only a link, closes its folder all the same', async () => {
+  test('a sign-in file that Git ignores, or that is only a link or a pipe, closes its folder all the same', async () => {
     const w = await world();
     git(w.project, w.user, 'init', '-q');
     await put(w.project, {
@@ -351,10 +351,15 @@ describe('a descendant folder is judged by the shared folder policy', () => {
       'linked/notes.txt': '',
     });
     await symlink('/nowhere', join(w.project, 'linked', 'auth.json'));
+    // A pipe is not named by a listing, so its folder is asked by name; one that is no marker closes nothing.
+    await put(w.project, { 'piped/notes.txt': '', 'pipes/kept.txt': '' });
+    expect(
+      Bun.spawnSync(['mkfifo', join(w.project, 'piped', 'id_rsa'), join(w.project, 'pipes', 'other')]).exitCode,
+    ).toBe(0);
 
     const index = await w.build();
 
-    expect(paths(index.files)).toEqual(['.gitignore', 'ok/a.txt']);
+    expect(paths(index.files)).toEqual(['.gitignore', 'ok/a.txt', 'pipes/kept.txt']);
   });
 
   test('a folder with more names than one look reads is left out and said, or private when a known marker is in it', async () => {
