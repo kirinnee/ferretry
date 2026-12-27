@@ -492,9 +492,8 @@ it('never folds what a permission allows, while Approve is in sight', async () =
   mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />);
   expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
   expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
-  // A permission is no ferret's wish: no segment look, no "What you wanted", every word as written.
-  expect(mounted.container.querySelector('[data-ask-part="about"]')?.hasAttribute('data-seg')).toBe(false);
-  expect(mounted.container.textContent).not.toContain('What you wanted');
+  // Every item is drawn as cards, a permission too: its about words stand in their own named card.
+  expect(mounted.container.querySelector('[data-ask-part="about"]')?.getAttribute('data-seg')).toBe('wanted');
   expect(mounted.container.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
 });
 
@@ -794,7 +793,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
     };
     const root = await open(setup(same), 'A9');
-    expect(root.textContent).toContain('What this is about');
+    expect(root.textContent).toContain('What you wanted');
     expect(root.textContent).not.toContain('Where we are');
     const other = await open(setup(), 'A9');
     expect(other.textContent).toContain('Where we are');
@@ -814,7 +813,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-after]')).toBeNull();
     expect(labels(root)).toEqual(['Open in Settings']);
     const board = await open(setup(), 'A9');
-    expect(board.querySelector('[data-agenda-after]')?.textContent).toMatch(/^Then: /u);
+    expect(board.querySelector('[data-ask-part="after"] .fy-ask-part__label')?.textContent).toBe(
+      'What happens after your answer',
+    );
+    expect(board.querySelector('[data-agenda-after]')?.textContent?.length).toBeGreaterThan(0);
   });
 
   it('says nothing of what follows when nothing does', async () => {
@@ -841,7 +843,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     } as never;
     const root = await open(tableOf(world), 'A9');
     expect(labels(root)).toEqual([]);
-    expect(root.querySelector('[data-ask-answer] [data-agenda-after]')?.textContent).toBe('Then: I start the work.');
+    expect(root.querySelector('[data-agenda-after]')?.textContent).toBe('I start the work.');
   });
 
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {

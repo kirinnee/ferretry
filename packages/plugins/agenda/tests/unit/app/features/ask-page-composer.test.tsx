@@ -262,7 +262,7 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
-  it('puts the words in one order: about, what I need, then where we are, background, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
+  it('puts the cards in one order: what I need, about, context, where we are, the links, the ferret’s other tabs; the answers stand on the message box', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
@@ -270,10 +270,10 @@ describe('the composer under an open ask', () => {
     ]);
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
-      'about',
       'need',
-      'where',
+      'about',
       'background',
+      'where',
       'links',
       'tab',
       'option',
@@ -322,11 +322,13 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('[data-ask-answer]')?.textContent).toContain('My pick: Carrots first');
   });
 
-  it('a choice says "What I need from you" to a screen reader alone, has no Ask beside its parts, and keeps its Skip', async () => {
+  it('a choice has its "What I need from you" card with a visible name, has no Ask beside its parts, and keeps its Skip', async () => {
     const { root } = await open(CHOICE);
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
-    for (const words of ['What this is about', 'What I need from you'])
-      expect([...root.querySelectorAll('h2')].find(each => each.textContent === words)?.className).toBe('sr-only');
+    for (const words of ['What you wanted', 'What I need from you'])
+      expect([...root.querySelectorAll('h2')].find(each => each.textContent === words)?.className).toBe(
+        'fy-ask-part__label',
+      );
     expect([...root.querySelectorAll('button')].filter(each => each.textContent === 'Ask')).toEqual([]);
     await click(root, '[data-ask-more]');
     const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
