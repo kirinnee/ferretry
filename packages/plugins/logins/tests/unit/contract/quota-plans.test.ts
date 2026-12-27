@@ -84,8 +84,8 @@ describe('Codex, counted equal', () => {
 
 describe('the five hours stop a maker', () => {
   const FIVE_BACK = NOW + 80 * 60_000;
-  const emptyFive = (id: string, label: string, back: number | undefined) => {
-    const base = login(id, label, 40, 'pro');
+  const emptyFive = (id: string, label: string, back: number | undefined, used = 40) => {
+    const base = login(id, label, used, 'pro');
     return {
       ...base,
       usage: {
@@ -103,5 +103,28 @@ describe('the five hours stop a maker', () => {
   it('says nothing when one login still has its five hours, or an empty one has no time back', () => {
     expect(kindOf([emptyFive('a', 'a', FIVE_BACK), login('b', 'b', 40, 'pro')], 'claude').fiveStop).toBeUndefined();
     expect(kindOf([emptyFive('a', 'a', undefined)], 'claude').fiveStop).toBeUndefined();
+  });
+  it('case 1: a login with no week left is not waited for: the time is the first of the logins that still have a week', () => {
+    const kind = kindOf(
+      [emptyFive('a', 'a', FIVE_BACK, 100), emptyFive('b', 'b', FIVE_BACK + 160 * 60_000, 40)],
+      'claude',
+    );
+    expect(kind.fiveStop?.logins).toBe(1);
+    const alone = kindOf([emptyFive('b', 'b', FIVE_BACK + 160 * 60_000, 40)], 'claude');
+    expect(kind.fiveStop?.until).toBe(alone.fiveStop?.until);
+  });
+  it('case 2: the only login has no week left: no box, the week itself is empty', () => {
+    expect(kindOf([emptyFive('a', 'a', FIVE_BACK, 100)], 'claude').fiveStop).toBeUndefined();
+  });
+  it('case 3: a login with no week and its five hours left does not hide the stop of the one that still has a week', () => {
+    const withFive = {
+      ...login('a', 'a', 100, 'pro'),
+      usage: {
+        fiveHour: { usedPercent: 10 },
+        weekly: { usedPercent: 100, resetsAt: new Date(NOW + 3 * 86_400_000).toISOString() },
+      },
+    } as LoginView;
+    const kind = kindOf([withFive, emptyFive('b', 'b', FIVE_BACK, 40)], 'claude');
+    expect(kind.fiveStop?.logins).toBe(1);
   });
 });

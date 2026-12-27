@@ -525,15 +525,20 @@ function howMade(
   return undefined;
 }
 
-/** The five hours stop a kind when every counted login is empty and each says when it is back (a login with no time stops nothing we can name). */
+/**
+ * The five hours stop a kind when every counted login that STILL HAS A WEEK is empty and each says when it is back. A login whose week
+ * is used up waits for the week, not for the five hours, so it is not looked at: no login with a week left = no box (the week itself
+ * is empty, and the refresh line says when). The time is the first of THEIR times, never one of a login that cannot go on anyway.
+ */
 function fiveStopOf(
   counted: readonly Row[],
   now: number,
   zone: string | undefined,
 ): { readonly until: string; readonly logins: number } | undefined {
-  if (counted.length === 0) return undefined;
+  const withWeek = counted.filter(row => Math.round(row.left) > 0);
+  if (withWeek.length === 0) return undefined;
   const backs: number[] = [];
-  for (const row of counted) {
+  for (const row of withWeek) {
     const { fiveLeft, fiveResetsAt } = row.entry.facts;
     if (fiveLeft === undefined || Math.round(fiveLeft) > 0 || fiveResetsAt === undefined || fiveResetsAt <= now)
       return undefined;

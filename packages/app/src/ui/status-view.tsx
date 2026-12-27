@@ -50,7 +50,7 @@ export interface StatusKindView {
   readonly next?: { readonly whenShort: string; readonly points: number };
   readonly how?: { readonly words: string; readonly onPage: boolean };
   readonly fiveStop?: { readonly until: string; readonly logins: number };
-  readonly leftOut: readonly { readonly reason: string }[];
+  readonly leftOut: readonly { readonly reason: string; readonly words?: string }[];
 }
 
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
@@ -93,6 +93,14 @@ function Meter({
   );
 }
 
+/** The words of a maker with no number: the true reason where every login of it is signed out or switched off, else "Not known yet". */
+const whyNone = (kind: StatusKindView): string => {
+  const first = kind.leftOut[0];
+  const plain =
+    kind.leftOut.length > 0 && kind.leftOut.every(out => out.reason === 'signed-out' || out.reason === 'switched-off');
+  return plain && first?.words !== undefined ? capital(first.words) : 'Not known yet';
+};
+
 /** "Mon 3:00 PM: 35% becomes 85%": what the next refresh gives back. */
 const refreshLine = (kind: StatusKindView): string | undefined =>
   kind.percent === undefined || kind.next === undefined
@@ -101,7 +109,8 @@ const refreshLine = (kind: StatusKindView): string | undefined =>
 
 /** The five hours of a login, in four plain ways, or nothing where they are not known. Ultra has none, and says so. */
 function fiveWords(row: StatusRowView): { readonly words: string; readonly amber: boolean } | undefined {
-  if (row.five === undefined) return row.size === 'Ultra' ? { words: 'No five-hour limit', amber: false } : undefined;
+  // Not read (or just refilled) is not "no limit": where we do not know, we say nothing.
+  if (row.five === undefined) return undefined;
   const left = wholeLeft(row.five);
   const at = row.fiveResets === undefined ? undefined : clockOf(row.fiveResets);
   if (left <= 0)
@@ -210,17 +219,11 @@ function Maker({
       </div>
       {kind.fiveStop === undefined ? null : (
         <p className="fy-status__amber fy-status__stop" data-status-stop="" role="status">
-          {`${kind.label} waits until ${kind.fiveStop.until}. The five hours are used up at ${
-            kind.fiveStop.logins === 1
-              ? 'its login'
-              : kind.fiveStop.logins === 2
-                ? 'both logins'
-                : `all ${String(kind.fiveStop.logins)} logins`
-          }.`}
+          {`${kind.label} waits until ${kind.fiveStop.until}. The five hours are used up at every login that still has a week.`}
         </p>
       )}
       {percent === undefined ? (
-        <p className="fy-status__none">Not known yet</p>
+        <p className="fy-status__none">{whyNone(kind)}</p>
       ) : (
         <>
           <div className="fy-status__big" data-tone={usageTone(percent)}>

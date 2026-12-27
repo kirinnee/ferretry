@@ -57,7 +57,7 @@ describe('a maker block of Status', () => {
     expect(markup).not.toContain('hidden=""');
     expect(markup).toContain('Plan not known');
   });
-  it('the five hours: four plain ways, and "No five-hour limit" for Ultra only', () => {
+  it('the five hours: three plain ways, and nothing where they were not read (never "No five-hour limit", which we cannot know)', () => {
     const markup = draw(
       [kind()],
       [
@@ -71,11 +71,14 @@ describe('a maker block of Status', () => {
     expect(markup).toContain('Five hours: 85% left, full at 2:05 PM');
     expect(markup).toContain('Five hours: 100% left');
     expect(markup).toContain('Five hours empty, back at 1:20 PM');
-    expect(markup.match(/No five-hour limit/gu)).toHaveLength(1);
+    expect(markup).not.toContain('No five-hour limit');
+    expect(markup.match(/Five hours/gu)).toHaveLength(3);
   });
   it('when the five hours stop the whole maker, an amber box says so on top and the week is still the large number', () => {
     const markup = draw([kind({ fiveStop: { until: '1:20 PM', logins: 2 } })], [row('a'), row('b')]);
-    expect(markup).toContain('Claude waits until 1:20 PM. The five hours are used up at both logins.');
+    expect(markup).toContain(
+      'Claude waits until 1:20 PM. The five hours are used up at every login that still has a week.',
+    );
     expect(markup.indexOf('data-status-stop')).toBeLessThan(markup.indexOf('left this week'));
     expect(markup).toContain('35%');
   });
@@ -96,6 +99,15 @@ describe('a maker block of Status', () => {
     expect(markup).toContain('No numbers from these');
     expect(markup.match(/data-status-maker=/gu)).toHaveLength(1);
     expect(markup).not.toContain('Do not tell us');
+  });
+  it('a maker whose only login is signed out or switched off says that, not "Not known yet"', () => {
+    const markup = draw(
+      [kind({ percent: undefined, leftOut: [{ reason: 'signed-out', words: 'signed out' }] })],
+      [row('a', { counts: false, words: 'signed out', reason: 'signed-out' })],
+    );
+    expect(markup).toContain('data-status-maker="claude"');
+    expect(markup.split('fy-status__none')[1]).toContain('Signed out');
+    expect(markup.split('fy-status__none')[1]?.slice(0, 60)).not.toContain('Not known yet');
   });
   it('a maker with no number says "Not known yet" and still lists its logins', () => {
     const markup = draw(
