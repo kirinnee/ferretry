@@ -119,8 +119,14 @@ export function SignInPage({
       COMMAND_WAIT_MS,
     );
     (commandOf?.(row.key) ?? Promise.resolve(undefined)).then(
-      command => setCommands(previous => ({ ...previous, [row.key]: command ?? null })),
-      () => setCommands(previous => ({ ...previous, [row.key]: null })),
+      command => {
+        clearTimeout(giveUp);
+        setCommands(previous => ({ ...previous, [row.key]: command ?? null }));
+      },
+      () => {
+        clearTimeout(giveUp);
+        setCommands(previous => ({ ...previous, [row.key]: null }));
+      },
     );
   };
 
