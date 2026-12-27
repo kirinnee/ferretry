@@ -24,6 +24,7 @@ import { Pacer } from './pacing.ts';
 import { PokeBook } from './pokes.ts';
 import { hasReader, reposOf, type WatchedRepoRef } from './repos.ts';
 import type { WatchStore } from './store.ts';
+import { fitSnapshot, tellablePulls } from './fit.ts';
 import { buzzOf, summaryBuzzOf, type PullBuzz } from './words.ts';
 
 export interface WatchDeps {
@@ -430,10 +431,12 @@ export class WatchService {
       repos.push(entry);
       if (earlier === undefined || JSON.stringify(withoutTime(earlier)) !== JSON.stringify(withoutTime(entry)))
         moves.push({ repo: `${repo.owner}/${repo.name}`, numbers: changedNumbers(earlier?.pulls ?? [], entry.pulls) });
-      if (earlier !== undefined) lines.push(...eventsOf(earlier.pulls, seen.value.pulls, seen.value.ended));
+      if (earlier !== undefined)
+        lines.push(...eventsOf(earlier.pulls, tellablePulls(earlier, seen.value.pulls), seen.value.ended));
     }
-    const after: WatchSnapshot = { repos };
-    const moved = before === undefined || !samePulls(before.repos, repos);
+    // Cut by bytes BEFORE it is compared or written: what is compared next time is exactly what was kept this time.
+    const after: WatchSnapshot = fitSnapshot({ repos });
+    const moved = before === undefined || !samePulls(before.repos, after.repos);
     const kept = await this.#exclusive(async () => {
       // The project, its link or its account went while GitHub was being read: nothing of this look is kept or told.
       if (this.#epoch(project.id, accountIdsOf(refs)) !== epoch || !(await this.#stillLinked(project, refs)))
