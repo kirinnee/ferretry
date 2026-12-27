@@ -2750,8 +2750,9 @@ body {
   font-size: 0.9rem;
 }
 
-/* THE TYPED YES: the word field and the button it wakes share ONE warning edge and no fill, locked or awake. Locked is dimmed like every disabled
-   button, awake is full strength; neither looks like the recommended answer. No new line, word or icon: "To pick X, type: word" says it. */
+/* THE TYPED YES: the word field keeps ONE amber warning edge all the time (it is the thing to do first, no fill). The button it wakes is dead
+   while the word is wrong (muted words, the quiet edge of every disabled button) and turns amber, words and edge, the moment the word is right:
+   that change is what the owner sees. No fill either way, so it never looks like the recommended answer. No new line, word or icon. */
 input[data-warn-confirm],
 .kt-btn.kt-btn[data-warn-confirm] {
   border: var(--stroke-control, 1px) solid var(--warn-border);
@@ -2762,4 +2763,8 @@ input[data-warn-confirm],
 }
 .kt-btn.kt-btn[data-warn-confirm]:hover:not(:disabled) {
   background: transparent;
+}
+.kt-btn.kt-btn[data-warn-confirm]:disabled:not([aria-busy='true']) {
+  color: var(--muted);
+  border-color: var(--border-strong);
 }

@@ -357,8 +357,10 @@ for (const width of [390, 1280]) {
             const button = document.querySelector<HTMLElement>('[data-answer="allow"]');
             const field = document.querySelector<HTMLElement>('[data-ask-confirm-word]');
             const words = button?.querySelector<HTMLElement>('.fy-ask-choice__label') ?? button;
+            const words1 = getComputedStyle(words as Element).color;
             const [a, b] = [light(rgb(getComputedStyle(words as Element).color)), light(ground(button))];
             return {
+              words: words1,
               fill: button === null ? '' : getComputedStyle(button).backgroundColor,
               edge: [button, field].map(each => (each === null ? '' : getComputedStyle(each).borderTopColor)),
               ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
@@ -367,16 +369,22 @@ for (const width of [390, 1280]) {
           });
         const locked = await look1();
         expect(locked.disabled).toBe(true);
-        expect(locked.edge[0], 'the button and the field share one edge').toBe(locked.edge[1]);
         expect(locked.fill, 'no fill').toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/u);
+        await page.evaluate(() => document.querySelector('[data-answer="deny"]')?.scrollIntoView({ block: 'end' }));
         await run.shot(page, `typed-yes-locked-${look}-${mode}-${width}`);
         await page.type('[data-ask-confirm-word]', 'garden-plan');
         await settled(page);
         const awake = await look1();
         expect(awake.disabled).toBe(false);
-        expect(awake.edge[0]).toBe(awake.edge[1]);
+        expect(awake.edge[0], 'awake: the button and the field share one amber edge').toBe(awake.edge[1]);
+        expect(
+          awake.words,
+          'the words of the button turn when the word is right: locked is not the colour awake',
+        ).not.toBe(locked.words);
+        expect(awake.edge[0]).not.toBe(locked.edge[0]);
         expect(awake.fill, 'no fill').toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/u);
         expect(awake.ratio, `the awake words read at 4.5:1 (${awake.ratio.toFixed(2)})`).toBeGreaterThanOrEqual(4.5);
+        await page.evaluate(() => document.querySelector('[data-answer="deny"]')?.scrollIntoView({ block: 'end' }));
         await run.shot(page, `typed-yes-awake-${look}-${mode}-${width}`);
         expect(run.errors).toEqual([]);
       }),
