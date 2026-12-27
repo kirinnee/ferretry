@@ -16,10 +16,19 @@ import { setProjectAccounts } from '../create-project/accounts-api.ts';
 
 const FOLDER_REPOS_ROUTE = 'POST /v1/projects/folder-repos';
 
-export const readFolderRepos = async (client: ProjectsClient, path: string): Promise<FolderReposAnswer> =>
-  FolderReposAnswerSchema.parse(
-    await client.call(FOLDER_REPOS_ROUTE, { body: FolderReposRequestSchema.parse({ path }) }),
+/** `pressed`: the person pressed Unlock, so this read may ask for the passkey step-up; every other read is the page's own. */
+export const readFolderRepos = async (
+  client: ProjectsClient,
+  path: string,
+  pressed = false,
+): Promise<FolderReposAnswer> => {
+  const body = FolderReposRequestSchema.parse({ path });
+  return FolderReposAnswerSchema.parse(
+    await (pressed
+      ? client.call(FOLDER_REPOS_ROUTE, { body, quiet: false })
+      : client.call(FOLDER_REPOS_ROUTE, { body })),
   );
+};
 
 export type MakeResult =
   | { readonly kind: 'made'; readonly project: ProjectInfo }

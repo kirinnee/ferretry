@@ -37,6 +37,7 @@ import {
 import { DefaultsStep } from './defaults-step.tsx';
 import { DoneStep } from './done-step.tsx';
 import { FolderStep } from './folder-step.tsx';
+import { FolderMakeStep } from '../folder-repos/folder-make-step.tsx';
 import { GithubStep } from './github-step.tsx';
 import { NameStep } from './name-step.tsx';
 import { ReposStep } from './repos-step.tsx';
@@ -73,6 +74,8 @@ export function CreateProjectFlow({
   existing,
 }: CreateProjectFlowProps) {
   const [step, setStep] = useState<CreateStep>(firstStep(existing !== undefined));
+  // "Make this folder a project?": the page after Where → Next for a folder that is there already (a clone goes on to Name).
+  const [making, setMaking] = useState(false);
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
   const [registering, setRegistering] = useState<RegisterProjectRequest | null>(null);
   const [project, setProject] = useState<ProjectRegistration | null>(existing ?? null);
@@ -139,18 +142,27 @@ export function CreateProjectFlow({
   return (
     <CreateSheet onClose={onClose}>
       <div data-create-project={step} className="flex min-h-0 flex-1 flex-col [&>.fy-spf]:flex-1">
-        {step === 'where' && (
+        {step === 'where' && making && draft.folder !== null && (
+          <FolderMakeStep
+            client={client}
+            folder={draft.folder}
+            progress={progress}
+            onBack={() => setMaking(false)}
+            onMade={(made, linkedToAccount) => {
+              setMaking(false);
+              setProject(made);
+              setStep(linkedToAccount ? 'defaults' : 'github');
+            }}
+            onOpenProject={id => openInstead({ id })}
+          />
+        )}
+        {step === 'where' && !making && (
           <FolderStep
             client={client}
             draft={draft}
             progress={progress}
             onDraftChange={setDraft}
-            onNext={() => setStep('name')}
-            onMade={(made, linkedToAccount) => {
-              setProject(made);
-              setStep(linkedToAccount ? 'defaults' : 'github');
-            }}
-            onOpenProject={id => openInstead({ id })}
+            onNext={() => (draft.source === 'folder' ? setMaking(true) : setStep('name'))}
           />
         )}
         {step === 'name' && (
