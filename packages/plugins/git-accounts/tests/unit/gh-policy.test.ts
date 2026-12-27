@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+
+import { START_RULES } from '../../contract/index.ts';
 import {
   fillPlaceholders,
   isFollowing,
@@ -11,7 +13,7 @@ function each(rows: readonly (readonly string[])[], title: string, run: (argv: s
   for (const row of rows) test(title.replace('%s', row.join(' ')), () => run([...row]));
 }
 
-const verdict = (...argv: string[]) => judgeGh(argv);
+const verdict = (...argv: string[]) => judgeGh(argv, START_RULES);
 const sentenceOf = (...argv: string[]): string => {
   const v = verdict(...argv);
   if (v.kind !== 'refuse') throw new Error(`expected a refusal for ${argv.join(' ')}, got ${v.kind}`);
@@ -49,7 +51,7 @@ describe("Ferretry's gh policy: what is allowed", () => {
     ],
     '%s passes the policy',
     argv => {
-      expect(judgeGh(argv).kind).toBe('run');
+      expect(judgeGh(argv, START_RULES).kind).toBe('run');
     },
   );
 
@@ -234,7 +236,7 @@ describe("Ferretry's gh policy: every refusal says what to do instead", () => {
   });
 
   test('nothing at all is refused with a sentence', () => {
-    expect(judgeGh([]).kind).toBe('refuse');
+    expect(judgeGh([], START_RULES).kind).toBe('refuse');
   });
 });
 
