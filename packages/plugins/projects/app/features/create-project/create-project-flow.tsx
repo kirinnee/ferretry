@@ -36,6 +36,8 @@ import {
 } from './create-project-model.ts';
 import { DefaultsStep } from './defaults-step.tsx';
 import { DoneStep } from './done-step.tsx';
+import { setProjectAccounts } from './accounts-api.ts';
+import { reasonOf } from '../../lib/client.ts';
 import { FolderStep } from './folder-step.tsx';
 import { FolderMakeStep } from '../folder-repos/folder-make-step.tsx';
 import { GithubStep } from './github-step.tsx';
@@ -76,6 +78,10 @@ export function CreateProjectFlow({
   const [step, setStep] = useState<CreateStep>(firstStep(existing !== undefined));
   // "Make this folder a project?": the page after Where → Next for a folder that is there already (a clone goes on to Name).
   const [making, setMaking] = useState(false);
+  // The account shown on the make page (what the press links), the link under way, and why it failed (the project stands).
+  const [makeAccount, setMakeAccount] = useState<string | undefined>(undefined);
+  const [linking, setLinking] = useState(false);
+  const [linkProblem, setLinkProblem] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
   const [registering, setRegistering] = useState<RegisterProjectRequest | null>(null);
   const [project, setProject] = useState<ProjectRegistration | null>(existing ?? null);
@@ -91,13 +97,45 @@ export function CreateProjectFlow({
   const accounts = useGitAccounts(client);
   const progress = createProgress(step, CREATE_STEPS);
 
+  /** Links the project to the account shown; only a link that worked moves on. A failed link keeps the project and says so. */
+  const link = useCallback(
+    async (made: ProjectRegistration, account: string): Promise<void> => {
+      setLinking(true);
+      setLinkProblem(undefined);
+      try {
+        await setProjectAccounts(client, made.id, [account]);
+        setLinked([account]);
+        setMaking(false);
+        setStep('repos');
+      } catch (cause) {
+        setLinkProblem(reasonOf(cause));
+      } finally {
+        setLinking(false);
+      }
+    },
+    [client],
+  );
+
   // The page reports the registration; this flow moves on only for the request it sent.
   useEffect(() => {
     if (registering === null || status?.phase !== 'registered' || status.request !== registering) return;
     setProject(status.project);
     setRegistering(null);
+    if (making && makeAccount !== undefined) {
+      void link(status.project, makeAccount);
+      return;
+    }
+    setMaking(false);
     setStep('repos');
-  }, [registering, status]);
+  }, [registering, status, making, makeAccount, link]);
+
+  // The daemon refused the folder (the whole home, a deleted project, a folder inside another): the Name page carries those warnings and offers.
+  useEffect(() => {
+    if (!making || registering === null || status?.phase !== 'refused' || status.request !== registering) return;
+    setRegistering(null);
+    setMaking(false);
+    setStep('name');
+  }, [making, registering, status]);
 
   const read = useCallback(
     (onProgress: (progress: ScanProgress) => void) =>
@@ -148,17 +186,14 @@ export function CreateProjectFlow({
             folder={draft.folder}
             progress={progress}
             onBack={() => setMaking(false)}
-            onMade={(made, account) => {
-              setMaking(false);
-              setProject(made);
-              setLinked(account === undefined ? [] : [account]);
-              setStep('repos');
+            onMake={account => {
+              setMakeAccount(account);
+              create();
             }}
+            onRelink={account => project !== null && void link(project, account)}
+            busy={registering !== null || linking}
+            linkProblem={linkProblem}
             onOpenProject={id => openInstead({ id })}
-            onRefused={() => {
-              setMaking(false);
-              setStep('name');
-            }}
           />
         )}
         {step === 'where' && !making && (

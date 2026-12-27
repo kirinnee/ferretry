@@ -1,15 +1,16 @@
 /**
  * "MAKE THIS FOLDER A PROJECT?" (setup pages 7 and 8): the page after Where → Next, for a folder that is there already. It asks the daemon ONCE,
  * for the chosen folder only. A repository found in it is shown with the account ferrets will push with (and "Change"); the one bottom button
- * "Make it a project" moves on. The press sends what was SHOWN (folder + account on screen). Two calls: the project, then the account link; a
- * failed link keeps the project and offers only the link again.
+ * "Make it a project" moves on. The press sends what was SHOWN (folder + account on screen) to the create flow, which registers the folder through
+ * the page's own registration (its refusals, notice and list stay right) and then links the account; a failed link keeps the project and offers
+ * only the link again.
  */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
-import { useCallback, useEffect, useState } from 'react';
-import type { FolderReposAnswer, ProjectId, ProjectInfo } from '../../../contract/index.ts';
+import { useEffect, useState } from 'react';
+import type { FolderReposAnswer, ProjectId } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
-import { linkAccount, type MakeResult, makeProject, readFolderRepos } from './folder-repos-api.ts';
+import { readFolderRepos } from './folder-repos-api.ts';
 import { everyAccount, folderIsProject, planAccount, rowLine, rowState } from './folder-repos-model.ts';
 
 export interface FolderMakeStepProps {
@@ -17,15 +18,15 @@ export interface FolderMakeStepProps {
   readonly folder: string;
   readonly progress: StepProgressProps;
   readonly onBack: () => void;
-  /** The project was made (and linked when `linked`): the flow goes on with it. */
-  readonly onMade: (project: ProjectInfo, account: string | undefined) => void;
+  /** The one press: the flow registers the folder (its own registration and refusals), then links `account` (what was SHOWN). */
+  readonly onMake: (account: string | undefined) => void;
+  /** Only the link again, after a failed link: the project stands and a second one is never made. */
+  readonly onRelink: (account: string) => void;
+  /** The registration or the link is under way. */
+  readonly busy: boolean;
+  /** The project was made, but linking failed: the sentence. */
+  readonly linkProblem: string | undefined;
   readonly onOpenProject: (projectId: ProjectId) => void;
-  /**
-   * The daemon refused to register the folder (the whole home, a project that was deleted, a folder inside another project): the Name page
-   * already carries those warnings and offers (home-folder warning, bring-back, open instead), so the flow goes there and the person
-   * presses again, on the page that says what to do.
-   */
-  readonly onRefused: () => void;
 }
 
 type Read = { kind: 'reading' } | { kind: 'answer'; answer: FolderReposAnswer } | { kind: 'failed'; problem: string };
@@ -36,15 +37,16 @@ export function FolderMakeStep({
   folder,
   progress,
   onBack,
-  onMade,
+  onMake,
+  onRelink,
+  busy,
+  linkProblem,
   onOpenProject,
-  onRefused,
 }: FolderMakeStepProps) {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   const [tick, setTick] = useState({ again: 0, pressed: false });
   const [chosen, setChosen] = useState<string | undefined>(undefined);
   const [changing, setChanging] = useState(false);
-  const [made, setMade] = useState<MakeResult | 'working' | undefined>(undefined);
 
   useEffect(() => {
     let current = true;
@@ -71,31 +73,15 @@ export function FolderMakeStep({
   const existing = answer === undefined ? undefined : folderIsProject(answer);
   const found = answer?.repos.filter(repo => repo.project === undefined) ?? [];
 
-  const finish = useCallback(
-    (result: MakeResult, linked: string | undefined) => {
-      setMade(result);
-      if (result.kind === 'refused') onRefused();
-      if (result.kind === 'made') onMade(result.project, linked);
-    },
-    [onMade, onRefused],
-  );
-
   const press = (): void => {
-    if (answer === undefined || made === 'working') return;
-    // A project made already (only its link failed) is never made a second time.
-    if (made !== undefined && made.kind === 'made-unlinked' && account !== undefined) {
-      const project = made.project;
-      setMade('working');
-      void linkAccount(client, project, account).then(result => finish(result, account));
-      return;
-    }
-    setMade('working');
-    // What was SHOWN is what is sent: the folder the answer names and the account on screen.
-    void makeProject(client, { folder: answer.folder, account }).then(result => finish(result, account));
+    if (answer === undefined || busy) return;
+    // What was SHOWN is what is sent: the account on screen. A failed link only links again; a second project is never made.
+    if (linkProblem !== undefined && account !== undefined) onRelink(account);
+    else onMake(account);
   };
 
-  const linkFailed = made !== undefined && made !== 'working' && made.kind === 'made-unlinked';
-  const ready = answer !== undefined && existing === undefined && made !== 'working';
+  const linkFailed = linkProblem !== undefined;
+  const ready = answer !== undefined && existing === undefined && !busy;
 
   return (
     <StepPageFrame
@@ -262,14 +248,9 @@ export function FolderMakeStep({
           </section>
         )}
 
-        {made !== undefined && made !== 'working' && made.kind === 'refused' && (
+        {linkFailed && (
           <p className="m-0 text-meta text-danger" role="alert">
-            The project was not made: {made.problem}
-          </p>
-        )}
-        {linkFailed && made.kind === 'made-unlinked' && (
-          <p className="m-0 text-meta text-danger" role="alert">
-            The project was made, but linking {who === undefined ? 'the account' : `@${who}`} failed: {made.problem}
+            The project was made, but linking {who === undefined ? 'the account' : `@${who}`} failed: {linkProblem}
           </p>
         )}
       </div>
