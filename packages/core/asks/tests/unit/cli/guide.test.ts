@@ -13,6 +13,18 @@ describe('the guide to writing for the owner', () => {
     expect(WRITING_GUIDE).toContain(`at most ${String(MAX_ITEM_CONTEXT)} characters`);
   });
 
+  test('names the card each part of an item lands on, as the owner sees it', () => {
+    for (const [part, card] of [
+      ['need', 'What I need from you'],
+      ['about', 'What this is about'],
+      ['basis', 'Based on'],
+      ['context', 'Context'],
+      ['where', 'Where we are'],
+      ['after', 'What happens after your answer'],
+    ])
+      expect(WRITING_GUIDE).toContain(`- \`${part}\`, "${card}": `);
+  });
+
   test('says how a page is laid out and what goes where', () => {
     for (const words of [
       '**The answer first.**',
@@ -24,7 +36,8 @@ describe('the guide to writing for the owner', () => {
       'They never go out.',
       'In the item itself: what they need to answer now.',
       'On a page of a topic: what stays true after this question is answered.',
-      'at most 4 columns',
+      'at most 4 columns, and 3 when the cells hold words',
+      'in at most 90 characters',
     ])
       expect(WRITING_GUIDE).toContain(words);
   });

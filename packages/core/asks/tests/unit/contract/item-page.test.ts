@@ -263,6 +263,7 @@ describe('an item projects to the plain version of the build before it', () => {
     const said = (over: object): string | undefined =>
       ItemDocumentSchema.safeParse({ ...base, ...over }).error?.issues[0]?.message;
     expect(said({ context: `${five}x` })).toBe('context is over 600 characters: put it in a tab');
+    expect(said({ context: ' ' })).toBe('context is empty: write 2 to 5 short sentences');
     expect(said({ context: 'a', around: 'b' })).toBe('context and around are the same part: write only context');
   });
 

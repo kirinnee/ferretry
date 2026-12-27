@@ -57,17 +57,21 @@ const oneLine = (max: number) =>
 
 const prose = (max: number) => z.string().trim().min(1).max(max).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
+/** What to write into a part. An item that asks may not say `not-needed` for its context, so that word is not offered there. */
+const howMuch = (name: string): string =>
+  name === 'context' ? 'write 2 to 5 short sentences' : `write 1 to 3 sentences, or the word ${NOT_NEEDED}`;
+
 /** `about`, `where`, `need`, `basis`, `context`: 1 to 320 characters (`context`: 600) or the word; each refusal names the field and the word to write. */
 const part = (name: 'about' | 'where' | 'need' | 'basis' | 'context', max = MAX_PART) =>
   z
-    .string({ error: () => `${name} is missing: write 1 to 3 sentences, or the word ${NOT_NEEDED}` })
+    .string({ error: () => `${name} is missing: ${howMuch(name)}` })
     .trim()
     .superRefine((value, context) => {
       if (value === NOT_NEEDED) return;
       if (value.length === 0)
         context.addIssue({
           code: 'custom',
-          message: `${name} is empty: write 1 to 3 sentences, or the word ${NOT_NEEDED}`,
+          message: `${name} is empty: ${howMuch(name)}`,
         });
       else if (value.length > max)
         context.addIssue({ code: 'custom', message: `${name} is over ${max} characters: put it in a tab` });

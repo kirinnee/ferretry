@@ -6,6 +6,19 @@ export const WRITING_GUIDE = `# Writing for the owner
 
 They read it cold, often on a phone, days later, with other work in their head. Nothing you know from this chat is known to them.
 
+## The cards of an item
+
+Each part lands on its own card, in this order, with this name:
+
+- \`need\`, "What I need from you": the one thing they do now. It is always there.
+- \`about\`, "What this is about": their wish, in one short line.
+- \`basis\`, "Based on": what your answer or your pick rests on.
+- \`context\`, "Context": what somebody has to know first who knows nothing of it.
+- \`where\`, "Where we are": the answer, or how far it is.
+- \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
+
+The first tab stands open under these cards, without a press: put the one they need most there. No tab says again what a card says.
+
 ## The context of an item
 
 For somebody who knows nothing of it. 2 to 5 short sentences, at most 600 characters, in this order:
@@ -26,6 +39,12 @@ Good, anybody can answer after it:
 
 ## A page: a tab of an item, or a page of a topic
 
+Bad, says nothing:
+  Title "Analysis". "We looked at several options and there are trade-offs."
+
+Good, says it all:
+  Title "What makes it slow". "The map takes half of the time. Without it the page opens in 1.5 seconds, with a picture of the map in 1.8. My pick: the picture."
+
 - **The answer first.** The first two lines say what it comes to. The reasons come after.
 - **One page, one purpose.** Its title says which: "Costs", "How it works". Never "Details" or "Notes".
 - **Headings that say something.** "The map takes half of the time", not "Analysis". Somebody who reads only the headings knows the result.
@@ -35,7 +54,7 @@ Good, anybody can answer after it:
 
 A topic is one report, for somebody who opens it today. When the state really changes, read all of its pages, then write the whole anew:
 
-1. What is true now comes first, on the first page (\`type: status\`). Its first sentence says where it stands: the list of topics shows exactly that.
+1. What is true now comes first, on the first page (\`type: status\`). Its first sentence says where it stands, in at most 90 characters: the list of topics shows exactly that, and cuts what is longer.
 2. Two places that say the same become one.
 3. What is settled becomes one line, or goes out.
 4. Pages stand in the order of what matters now. A page with two lines left goes into another.
@@ -49,7 +68,7 @@ What goes where:
 
 Pick the form that is quickest to read:
 
-- Two or more things compared on the same points: a table, at most 4 columns (a phone is narrow).
+- Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
 - Who talks to whom, or what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
 - Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
