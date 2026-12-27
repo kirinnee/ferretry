@@ -4,22 +4,25 @@
  * Presentational on purpose: a listing in, callbacks out, so the unit tier and the screenshot harness drive the shipped
  * component. `folder-picker.tsx` is the half bound to a daemon.
  *
- * - A path box (type a path, Enter) above breadcrumbs from the home folder down; each is a link back up, and an Up button goes one level.
+ * - ONE bar (`folder-bar.tsx`): Up and the breadcrumbs, which a pencil turns into a text field in the same box. The tools (New folder,
+ *   hidden folders, cards or list) stand in that row from 640 px of the explorer's own width, in one quiet row under it below.
  * - The fence: the explorer never leaves the home folder, and at the home it SAYS so instead of drawing a dead Up.
- * - Card or list, remembered per device (the toggle is a native radio group).
- * - A git badge on repository folders; New folder inline.
+ * - Card or list, remembered per device (ONE button that shows the other one).
+ * - A git badge on repository folders; New folder opens a small window (`new-folder-dialog.tsx`).
  * - Keyboard: arrows move the one highlight, Enter opens it, Backspace goes up, Home/End jump.
  * - NO FLICKER: while the next folder is read the current one stays drawn (`aria-busy`), and a failed read is stated
  *   beside it instead of blanking it.
  */
-import { ArrowUp, ChevronRight, FolderPlus, LayoutGrid, List, TriangleAlert } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { Eye, EyeOff, FolderPlus, LayoutGrid, List, TriangleAlert } from 'lucide-react';
+import { type MutableRefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, cn, Spinner } from '@ferretry/app/ui';
 import type { FolderEntry, FolderListing } from '../../../contract/index.ts';
 import { BROAD_ROOT_WARNING } from '../../lib/registration-model.ts';
+import { BAR_HEIGHT, FolderBar } from './folder-bar.tsx';
 import { ExplorerEntries } from './explorer-entries.tsx';
 import {
   childPath,
+  type CommitResult,
   displayPath,
   type ExplorerView,
   type ExplorerViewChoice,
@@ -29,8 +32,7 @@ import {
   parentPath,
   truncationSentence,
 } from './explorer-model.ts';
-import { NewFolderRow } from './new-folder-row.tsx';
-import { PathBox } from './path-box.tsx';
+import { NewFolderDialog } from './new-folder-dialog.tsx';
 
 export interface FolderExplorerProps {
   readonly listing: FolderListing | null;
@@ -52,7 +54,21 @@ export interface FolderExplorerProps {
    * loud. On by default: the picker chooses a project folder. Off for a caller that only picks a place to put something.
    */
   readonly warnBroad?: boolean;
+  /**
+   * Opens a path that was TYPED and not yet sent, the way Enter does, and answers where it went or the daemon's sentence. Without
+   * it a typed path is only opened by Enter or the tick.
+   */
+  readonly onResolveTyped?: (typed: string) => Promise<CommitResult>;
+  /**
+   * Filled with the press every choosing button makes (Use this folder here, a stepper's Next outside): it opens a typed path
+   * first, and answers the folder to take or the refusal. Never the old folder in silence.
+   */
+  readonly commitRef?: MutableRefObject<(() => Promise<CommitResult>) | null>;
+  /** Whether a typed path is being read for a press right now: a stepper's own Next shows that it waits. */
+  readonly onCommitBusyChange?: (busy: boolean) => void;
 }
+
+const stale: CommitResult = { ok: false, sentence: '', stale: true };
 
 const NAV_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
 
@@ -73,8 +89,109 @@ export function FolderExplorer(props: FolderExplorerProps) {
     name: null,
   });
   const [creating, setCreating] = useState(false);
-  // The folder that was open when a path was typed: a refusal belongs to the typing only while that folder is still open.
-  const [typedIn, setTypedIn] = useState<string | null>(null);
+  // The words typed in the bar and not sent, and the sentence of a refusal that a choosing press got for them.
+  const [pending, setPending] = useState<string | null>(null);
+  const [commitRefusal, setCommitRefusal] = useState<string | null>(null);
+  // ONE press at a time, and a late answer does nothing: every change of mind (another folder, typing on, going back, leaving)
+  // moves the epoch on, and an answer that was asked in an older one is dropped.
+  const epoch = useRef(0);
+  const reading = useRef(false);
+  const latchedUntil = useRef(0);
+  const [committing, setCommitting] = useState(false);
+  // The press is held back at once, but the button only shows its wait mark after 300 ms: a fast read changes nothing to the eye.
+  const [showWait, setShowWait] = useState(false);
+  const waiting = committing || loading;
+  useEffect(() => {
+    if (!waiting) {
+      setShowWait(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowWait(true), 300);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  const { onResolveTyped, commitRef, onCommitBusyChange } = props;
+  const openPath = listing?.path ?? null;
+  const openSpelled = listing === null ? '' : displayPath(listing);
+  const changedMind = useCallback(() => {
+    epoch.current += 1;
+    setCommitRefusal(null);
+  }, []);
+  const onTypedChange = useCallback(
+    (typed: string | null) => {
+      setPending(typed);
+      changedMind();
+    },
+    [changedMind],
+  );
+  useEffect(
+    () => () => {
+      epoch.current += 1;
+    },
+    [],
+  );
+  useEffect(() => onCommitBusyChange?.(committing), [committing, onCommitBusyChange]);
+  /**
+   * Opens the typed words first (when there are any), then answers where it went. `choose` presses (Use this folder, Next) are
+   * latched for a moment after they worked, so a double press is one; Enter and the tick are not.
+   */
+  const run = useCallback(
+    async (typed: string | null, mode: 'choose' | 'go'): Promise<CommitResult> => {
+      if (openPath === null) return { ok: false, sentence: 'The folder list has not been read yet.' };
+      if (reading.current || (mode === 'choose' && Date.now() < latchedUntil.current)) return stale;
+      // The list on screen is not the folder that was asked for yet (a tap or Enter is still loading): never take the old one.
+      if (mode === 'choose' && typed === null && loading) return stale;
+      reading.current = true;
+      setCommitting(true);
+      epoch.current += 1;
+      const mine = epoch.current;
+      try {
+        const answer: CommitResult =
+          typed === null || onResolveTyped === undefined ? { ok: true, path: openPath } : await onResolveTyped(typed);
+        if (epoch.current !== mine) return stale;
+        if (!answer.ok) {
+          const said = answer.sentence.replace(/[.!?]?\s*$/u, '.');
+          setCommitRefusal(
+            mode === 'choose'
+              ? `${said} Nothing was chosen: fix the path, or press the x to go back to ${openSpelled}.`
+              : answer.sentence,
+          );
+          return answer;
+        }
+        setCommitRefusal(null);
+        if (typed !== null) onOpen(answer.path);
+        // A broad root (the whole home) is opened and STAYS with its warning; the next press goes on.
+        // Unless it IS the open folder already: its warning is on screen, so this press goes on.
+        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false && answer.path !== openPath)
+          return stale;
+        if (mode === 'choose') latchedUntil.current = Date.now() + 700;
+        return answer;
+      } finally {
+        reading.current = false;
+        setCommitting(false);
+      }
+    },
+    // biome-ignore lint/correctness/useExhaustiveDependencies: props.warnBroad is read at the press
+    [openPath, openSpelled, onResolveTyped, onOpen, loading, props.warnBroad],
+  );
+  const commit = useCallback((): Promise<CommitResult> => run(pending, 'choose'), [run, pending]);
+  const go = useCallback(
+    async (typed: string): Promise<'went' | 'refused' | 'stale'> => {
+      if (onResolveTyped === undefined) {
+        onOpen(typed);
+        return 'went';
+      }
+      const answer = await run(typed, 'go');
+      return answer.ok ? 'went' : answer.stale === true ? 'stale' : 'refused';
+    },
+    [onResolveTyped, run, onOpen],
+  );
+  useEffect(() => {
+    if (commitRef === undefined) return;
+    commitRef.current = commit;
+    return () => {
+      commitRef.current = null;
+    };
+  }, [commitRef, commit]);
 
   if (listing === null) {
     return (
@@ -95,11 +212,11 @@ export function FolderExplorer(props: FolderExplorerProps) {
   }
 
   const open = (path: string): void => {
-    setTypedIn(null);
+    changedMind();
     onOpen(path);
   };
   // The daemon's sentence for a typed path it refused goes under the path box; the old listing stays drawn above it.
-  const pathRefusal = error !== null && typedIn === listing.path ? error : null;
+  const pathRefusal = commitRefusal;
   const folders = folderEntries(listing);
   // The highlight belongs to the folder it was made in: moving on starts clean, with nothing carried over.
   const highlightedName = highlight.path === listing.path ? highlight.name : null;
@@ -129,115 +246,57 @@ export function FolderExplorer(props: FolderExplorerProps) {
   };
 
   return (
-    <div className="grid min-h-0 gap-sm" data-compact-controls="" data-explorer-state="ready" aria-busy={loading}>
-      <PathBox
-        current={displayPath(listing)}
-        refusal={pathRefusal}
-        lead={
-          up !== null && (
-            <Button
-              type="button"
-              icon={<ArrowUp size={14} aria-hidden="true" />}
-              aria-label="Up one folder"
-              title="Up one folder"
-              data-explorer-up={up}
-              onClick={() => open(up)}
-            >
-              <span className="max-sm:sr-only">Up</span>
-            </Button>
-          )
-        }
-        onGo={typed => {
-          setTypedIn(listing.path);
-          onOpen(typed);
-        }}
-        onRestore={() => {
-          setTypedIn(null);
-          // A refused read left the picker pointing at the refused path: point it back at the open folder.
-          if (pathRefusal !== null) onOpen(listing.path);
-        }}
-      />
-      <nav aria-label="Folder path" className="min-w-0">
-        <ol className="-ms-1.5 m-0 flex min-w-0 list-none flex-wrap items-center gap-0.5 p-0 text-ui" id={headingId}>
-          {listing.crumbs.map((crumb, index) => {
-            const last = index === listing.crumbs.length - 1;
-            return (
-              <li key={crumb.path} className="flex items-center gap-0.5">
-                {index > 0 && <ChevronRight className="text-faint" size={12} aria-hidden="true" />}
-                <button
-                  type="button"
-                  className={cn(
-                    'min-h-control rounded-control px-1.5 hover:bg-surface-2',
-                    last ? 'font-semibold text-fg' : 'text-muted',
-                  )}
-                  aria-current={last ? 'page' : undefined}
-                  data-explorer-crumb={crumb.path}
-                  onClick={() => open(crumb.path)}
-                >
-                  {crumb.name}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-
-      {/* ONE toolbar row where it fits: New folder, the hidden switch, and the view choice pushed to the end. A style with wider
-          controls wraps the row as a fallback rather than push a control off the screen. */}
-      <div className="flex flex-wrap items-center gap-sm" data-explorer-toolbar="">
-        <Button
-          type="button"
-          className="shrink-0"
-          icon={<FolderPlus size={14} aria-hidden="true" />}
-          onClick={() => setCreating(open => !open)}
-          aria-expanded={creating}
-        >
-          New folder
-        </Button>
-        <label className="flex min-h-control min-w-0 items-center gap-xs text-meta text-muted">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={showHidden}
-            className="relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-border-strong transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-bg after:transition-transform checked:bg-accent checked:after:translate-x-4 focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none motion-reduce:after:transition-none"
-            checked={showHidden}
-            onChange={event => onShowHiddenChange(event.target.checked)}
-          />
-          <span className="truncate">
-            Show hidden<span className="max-sm:sr-only"> folders</span>
-          </span>
-        </label>
-        <fieldset className="relative m-0 ms-auto flex shrink-0 gap-0.5 border-0 p-0">
-          <legend className="sr-only">How to show folders</legend>
-          {(
-            [
-              ['card', 'Cards', LayoutGrid],
-              ['list', 'List', List],
-            ] as const
-          ).map(([choice, label, Icon]) => (
-            <label
-              key={choice}
-              data-explorer-view-choice={choice}
-              title={label}
-              className={cn(
-                'inline-flex min-h-control min-w-[var(--target-floor,0px)] cursor-pointer items-center justify-center gap-1 rounded-control border px-2 text-meta has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
-                view === choice
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-border text-muted hover:border-accent',
-              )}
-            >
-              <input
-                type="radio"
-                name={`explorer-view-${listId}`}
-                className="sr-only"
-                checked={view === choice}
-                onChange={() => onViewChange(choice)}
-              />
-              <Icon size={14} aria-hidden="true" />
-              <span className="max-sm:sr-only">{label}</span>
-            </label>
-          ))}
-        </fieldset>
+    <div
+      className="grid min-h-0 gap-sm"
+      style={{ containerType: 'inline-size' }}
+      data-compact-controls=""
+      data-explorer-state="ready"
+      aria-busy={loading}
+    >
+      <div
+        className="grid min-w-0 gap-2 [@container(min-width:640px)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:640px)]:items-start [@container(min-width:640px)]:gap-sm"
+        data-explorer-toolbar=""
+      >
+        <FolderBar
+          crumbs={listing.crumbs}
+          current={displayPath(listing)}
+          refusal={pathRefusal}
+          up={up}
+          onOpen={open}
+          reading={loading}
+          onGo={go}
+          onTypedChange={onTypedChange}
+          onRestore={changedMind}
+        />
+        <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:min-h-0 [@container(min-width:640px)]:h-[max(36px,var(--target-floor,0px))]">
+          <Button
+            type="button"
+            className="order-first !h-[max(36px,var(--target-floor,0px))] !min-h-0 shrink-0 [@container(min-width:640px)]:order-last"
+            icon={<FolderPlus size={14} aria-hidden="true" />}
+            onClick={() => setCreating(true)}
+            aria-haspopup="dialog"
+          >
+            New folder
+          </Button>
+          <div className="ms-auto flex items-center gap-xs [@container(min-width:640px)]:ms-0">
+            <ToolToggle
+              on={showHidden}
+              icon={showHidden ? Eye : EyeOff}
+              label="Hidden folders"
+              title={showHidden ? 'Hide hidden folders' : 'Show hidden folders'}
+              data-explorer-hidden-toggle=""
+              onPress={() => onShowHiddenChange(!showHidden)}
+            />
+            <ToolToggle
+              on={false}
+              icon={view === 'card' ? List : LayoutGrid}
+              label={view === 'card' ? 'Show as list' : 'Show as cards'}
+              title={view === 'card' ? 'Show as list' : 'Show as cards'}
+              data-explorer-view-choice={view === 'card' ? 'list' : 'card'}
+              onPress={() => onViewChange(view === 'card' ? 'list' : 'card')}
+            />
+          </div>
+        </div>
       </div>
 
       {up === null && (
@@ -257,24 +316,23 @@ export function FolderExplorer(props: FolderExplorerProps) {
         </p>
       )}
 
-      {creating && (
-        <NewFolderRow
-          onCancel={() => setCreating(false)}
-          onMake={async name => {
-            const sentence = await props.onMakeFolder(name);
-            if (sentence === null) setCreating(false);
-            return sentence;
-          }}
-        />
-      )}
+      <NewFolderDialog
+        open={creating}
+        parent={displayPath(listing)}
+        onClose={() => setCreating(false)}
+        onMake={props.onMakeFolder}
+      />
 
-      {error !== null && pathRefusal === null && (
+      {error !== null && (
         <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
           Could not refresh this folder: {error}
         </p>
       )}
 
+      <span id={headingId} className="sr-only">
+        Folders in {listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}
+      </span>
       {folders.length === 0 ? (
         <p
           className="m-0 rounded-control border border-border-soft bg-surface-2 p-panel text-meta text-faint"
@@ -301,15 +359,55 @@ export function FolderExplorer(props: FolderExplorerProps) {
       )}
 
       {onChoose !== undefined && (
-        <div className="flex flex-wrap items-center gap-sm">
-          <Button type="button" variant="primary" onClick={() => onChoose(listing.path)}>
+        <div className="sticky bottom-0 flex">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px] max-sm:w-full"
+            busy={showWait}
+            aria-label={`${props.chooseLabel ?? 'Use this folder'}, ${listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}`}
+            onClick={() => {
+              void commit().then(answer => {
+                if (answer.ok) onChoose(answer.path);
+              });
+            }}
+          >
             {props.chooseLabel ?? 'Use this folder'}
           </Button>
-          <span className="mono min-w-0 break-all text-meta text-muted" data-explorer-path="">
-            {listing.path}
-          </span>
         </div>
       )}
     </div>
+  );
+}
+
+interface ToolToggleProps {
+  readonly on: boolean;
+  readonly icon: typeof Eye;
+  /** The screen-reader name; the `title` is the tooltip. */
+  readonly label: string;
+  readonly title: string;
+  readonly onPress: () => void;
+  readonly 'data-explorer-hidden-toggle'?: string;
+  readonly 'data-explorer-view-choice'?: string;
+}
+
+/** A small icon button of the tool row: a title, a name for a screen reader, and on / off clearly to see. */
+function ToolToggle({ on, icon: Icon, label, title, onPress, ...marks }: ToolToggleProps) {
+  const pressable = 'data-explorer-hidden-toggle' in marks;
+  return (
+    <button
+      type="button"
+      className={cn(
+        `inline-flex aspect-square ${BAR_HEIGHT} items-center justify-center rounded-control border focus-visible:ring-2 focus-visible:ring-focus`,
+        on ? 'border-accent bg-accent-soft text-accent' : 'border-border text-muted hover:border-accent hover:text-fg',
+      )}
+      aria-label={label}
+      aria-pressed={pressable ? on : undefined}
+      title={title}
+      onClick={onPress}
+      {...marks}
+    >
+      <Icon size={16} aria-hidden="true" />
+    </button>
   );
 }

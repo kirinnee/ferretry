@@ -54,9 +54,37 @@ export const truncationSentence = (listing: FolderListing): string | null =>
     ? 'This folder has more entries than can be listed here. Open a subfolder to narrow it down.'
     : null;
 
-/** A listing's own path the way the path box shows it: `~` for the home folder, `~/x/y` below it. */
-export const displayPath = (listing: FolderListing): string => {
-  const home = listing.crumbs[0]?.path;
-  if (home === undefined || listing.path === home) return home === undefined ? listing.path : '~';
-  return listing.path.startsWith(`${home}/`) ? `~${listing.path.slice(home.length)}` : listing.path;
+/**
+ * A path the way the bar spells it: `~` for the home folder and `~/x/y` below it. Only a first crumb NAMED "~" is the home;
+ * outside the home the first crumb is "/" and a path stays as it is (so "/" is never spelled "~").
+ */
+export const spellPath = (
+  crumbs: readonly { readonly name: string; readonly path: string }[],
+  path: string,
+): string => {
+  const first = crumbs[0];
+  if (first === undefined || first.name !== '~') return path;
+  if (path === first.path) return '~';
+  return path.startsWith(`${first.path}/`) ? `~${path.slice(first.path.length)}` : path;
 };
+
+/** A typed path without trailing slashes ("~/work/" is "~/work"; "/" stays), so it can be compared with the open folder. */
+export const normaliseTyped = (typed: string): string => {
+  const trimmed = typed.trim();
+  const cut = trimmed.replace(/\/+$/u, '');
+  return cut === '' && trimmed !== '' ? '/' : cut;
+};
+
+/** What a press that must first open a typed path answers: the folder that was opened, or the daemon's sentence. */
+export type CommitResult =
+  | {
+      readonly ok: true;
+      readonly path: string;
+      /** The folder read is a broad root: it opens and stays with its warning. */
+      readonly broad?: true;
+    }
+  /** `stale`: the answer came late (another folder was opened, the person typed on or went back, a press was already under way) and must do nothing. */
+  | { readonly ok: false; readonly sentence: string; readonly stale?: true };
+
+/** A listing's own path the way the path box shows it. */
+export const displayPath = (listing: FolderListing): string => spellPath(listing.crumbs, listing.path);

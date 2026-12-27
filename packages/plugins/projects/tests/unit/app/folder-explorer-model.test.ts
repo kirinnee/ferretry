@@ -3,6 +3,7 @@ import { type FolderEntry, FolderListingSchema } from '../../../contract/index.t
 import {
   childPath,
   displayPath,
+  spellPath,
   folderEntries,
   moveHighlight,
   parentPath,
@@ -83,5 +84,16 @@ describe('displayPath', () => {
   it('spells the home folder as ~ and anything below it as ~/…', () => {
     expect(displayPath(listing('/home/k', ['~']))).toBe('~');
     expect(displayPath(listing('/home/k/work', ['~', 'work']))).toBe('~/work');
+  });
+
+  it('never spells "/" as ~: outside the home the first crumb is "/" and paths stay whole', () => {
+    const outside = [
+      { name: '/', path: '/' },
+      { name: 'srv', path: '/srv' },
+      { name: 'x', path: '/srv/x' },
+    ];
+    expect(spellPath(outside, '/')).toBe('/');
+    expect(spellPath(outside, '/srv/x')).toBe('/srv/x');
+    expect(spellPath([{ name: '~', path: '/home/k' }], '/home/k')).toBe('~');
   });
 });
