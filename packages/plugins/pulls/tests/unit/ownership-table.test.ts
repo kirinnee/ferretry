@@ -75,6 +75,40 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
     ok: false,
     why: 'no-repo',
   },
+  // Line 8a changes what Git and gh are given, not what is read here.
+  'the folder above its one repository takes the project’s account': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
+  },
+  'the folder above repositories that all have one account takes it, a pin that says the same included': {
+    ok: false,
+    why: 'no-repo',
+  },
+  'the folder above repositories with two accounts gets neither': { ok: false, why: 'no-repo' },
+  'only the repositories below THIS folder count: a sibling with another account does not': {
+    ok: false,
+    why: 'no-repo',
+  },
+  'one repository with an account and one with none is not one account': { ok: false, why: 'no-account' },
+  'the repository of a project nested below gives no account here': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-inner-app' } },
+  },
+  'beside a nested project’s repository, its own one still counts, and alone': { ok: false, why: 'no-repo' },
+  'a row cut at its cap below the folder is not "all of them"': { ok: false, why: 'no-account' },
+  'a project with no linked account gives its folder nothing (owner Q7)': { ok: false, why: 'no-account' },
+  'a repository nobody names yet, with a named one inside it, is not a folder above': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-new-lib' } },
+  },
+  'the home project gives no plain folder its account, whatever it holds below': {
+    ok: true,
+    scope: { project: 'home', account: 'acc-h', repo: { provider: 'github', owner: 'o', name: 'home-code-app' } },
+  },
+  'a plain folder BESIDE the repositories of a linked project gets nothing': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
+  },
   'ordinary: a scratch folder nobody holds or names is nobody’s': { ok: false, why: 'no-project' },
 };
 
