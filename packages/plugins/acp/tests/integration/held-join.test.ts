@@ -178,35 +178,47 @@ describe('a restart in the middle of an answer', () => {
 });
 
 describe('every door waits for its own ferret', () => {
+  /** The first ferret's run file opens only when the test lets it, once `hold()` was called: no clock says what "slow" means. */
   class Slow extends MemoryRunJournals {
+    #gate: PromiseWithResolvers<void> | undefined;
+    hold(): void {
+      this.#gate = Promise.withResolvers<void>();
+    }
+    release(): void {
+      this.#gate?.resolve();
+    }
     override async open(ferret: FerretId) {
-      if (ferret === FERRET) await new Promise(resolve => setTimeout(resolve, 400));
+      if (ferret === FERRET) await this.#gate?.promise;
       return await super.open(ferret);
     }
   }
 
   test('stop of a ferret that is not joined yet ends exactly that agent', async () => {
-    const { w, pipes } = await open(new Slow());
+    const slow = new Slow();
+    const { w, pipes } = await open(slow);
     const handle = await started(w);
     await w.runner.shutdown();
+    slow.hold();
     const next = w.restarted();
     next.boot();
     await next.stop(handle, 'now', FERRET);
     expect(await pipes.alive(FERRET)).toBe(false);
+    slow.release();
   });
 
   test('one slow join holds no other ferret', async () => {
-    const { w } = await open(new Slow());
+    const slow = new Slow();
+    const { w } = await open(slow);
     const one = await started(w);
     const two = await started(w, {}, TWO);
     await w.runner.shutdown();
+    slow.hold();
     const next = w.restarted();
     next.boot();
-    const began = Date.now();
+    // The other ferret is joined and answers while the first one's run file is still closed.
     expect(await next.alive(two, TWO)).toBe(true);
-    expect(Date.now() - began).toBeLessThan(300);
+    slow.release();
     expect(await next.alive(one, FERRET)).toBe(true);
-    expect(Date.now() - began).toBeGreaterThanOrEqual(350);
   });
 });
 

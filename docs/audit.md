@@ -225,8 +225,8 @@ a mounted non-`GET` route or a socket is neither audited nor on the reviewed lis
 An ACP agent that lives in a held pane reads its answers from a pipe another program of the same user can write into
 ([security](security.md)). When such an agent goes on with a tool whose question is still open and no answer of Ferretry's is on
 its way, the daemon writes one general-store record `agent.went-on-without-yes`: actor the host, subject the ferret, outcome
-`refused`, detail only the card id (`requestId`). Nothing of the question, the tool or the agent's words is in it. The chat gets the
-sentence "The agent went on without a yes from Ferretry." and the card closes. An agent that goes on AFTER an answer of ours
+`refused`, detail only the question id (`requestId`). Nothing of the question, the tool or the agent's words is in it. The chat gets the
+sentence "The agent went on without a yes from Ferretry." and the question closes. An agent that goes on AFTER an answer of ours
 (this daemon's life or the one before) is not recorded.
 
 ## GAPs — declared

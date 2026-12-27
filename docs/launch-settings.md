@@ -427,14 +427,14 @@ so the next message queues nothing. The Instructions row then shows the new size
 ## Questions an ACP agent asks while one waits
 
 An ACP agent (Antigravity, OpenCode, Kiro, Copilot, dsh) may ask a second question before the first is answered. They **line up**, in
-the order they came: one card at a time, each its own card id, so a yes given to one can never fall on the next; sixteen wait at
+the order they came: one question at a time, each its own id, so a yes given to one can never fall on the next; sixteen wait at
 most, and the seventeenth is refused to the agent as invalid params, as every second one was before. **Stop** answers all of them
 cancelled; the end of the turn or of the agent clears them; a question an MCP App's call caused leaves with its request. A message
 still stays refused (not delivered) while a question waits. This is the same on the old way (a child of the daemon) and on a held
 agent that outlives a restart of Ferretry.
 
-On a held agent, the open questions and "an answer is on its way" (never WHICH answer) are in the run file. After a restart the card
-comes back with its old id, so the Agenda holds no second one and a question read twice makes no second line in the chat. A card
+On a held agent, the open questions and "an answer is on its way" (never WHICH answer) are in the run file. After a restart the question
+comes back with its old id, so the Agenda holds no second one and a question read twice makes no second line in the chat. A question
 whose answer was on its way and whose tool then said nothing comes back saying "Not sure your answer arrived: answer again."; Ferretry
 sends nothing by itself. Whether a question may be allowed is judged by the settings of that moment ("allow once", grants), never by
 what was saved. An answer counts as given only when it was written to the agent: when it was not (a restart is letting go) nothing is committed and the line is read again at the join. Declared gap: "written" means taken into the writer's queue, not in the pipe, so an answer queued but never sent when the daemon lets go (`detach` reports unsent > 0) is settled while the agent still waits; only with a full pipe, and Stop frees the agent.
