@@ -392,6 +392,87 @@ describe('the owner closes a topic', () => {
     expect(both).toEqual([{ closed: true }, { closed: true }]);
     expect(await stateOf(topic.id)).toBe('archived');
   });
+  /** An answered item on an open topic, written by a part ('board') or by the ferret that leads it, and a service whose store closes the topic just before the next write. */
+  const answeredAndRacing = async (part: boolean) => {
+    const topic = await made();
+    const choice = agenda(topic.id);
+    const body = {
+      ...choice,
+      agenda: {
+        ...choice.agenda,
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                { id: 'a', label: 'A' },
+                { id: 'b', label: 'B' },
+              ],
+              recommended: 'a',
+              why: 'Because.',
+            },
+            after: 'Then.',
+          },
+        ],
+      },
+    } as never;
+    const item: AskId = part
+      ? await topics.raiseAgenda('board', body, { ...meta('board'), raiseKey: `k:${crypto.randomUUID()}` })
+      : (await topics.createAgenda('asks', body, meta('ferret-a'))).id;
+    const asked = await topics.readAgenda(item, { existing: false });
+    if (asked === undefined) throw new Error('no agenda');
+    await topics.answerAgenda(
+      'asks',
+      item,
+      { etag: asked.etag, reply: { type: 'choice', choice: 'a' } } as never,
+      meta('device:phone'),
+    );
+    await raw("UPDATE asks SET state = 'answered' WHERE id = ?", [Number(item.slice(1))]);
+    const read = await topics.readAgenda(item, { existing: false });
+    if (read === undefined) throw new Error('no agenda');
+    const inner = rig.store();
+    let armed = true;
+    const racing = new TopicsService({
+      store: new Proxy(inner, {
+        get: (target, key) =>
+          key === 'commit'
+            ? async (mutation: Parameters<typeof inner.commit>[0]) => {
+                if (armed) {
+                  armed = false;
+                  await topics.closeTopic('host', topic.id, 'late');
+                }
+                return await target.commit(mutation);
+              }
+            : (Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key)),
+      }),
+      asks: rig.service(),
+      clock,
+      publish: { changed: () => undefined },
+      activity: (() => 'unavailable') as never,
+    });
+    const next = {
+      etag: read.etag,
+      agenda: {
+        ...read.agenda,
+        rounds: [
+          ...read.agenda.rounds.map(({ action, after }) => ({ action, after })),
+          { action: { type: 'got-it' }, after: 'More.' },
+        ],
+      },
+    } as never;
+    return { topic, item, racing, next, who: part ? 'board' : 'ferret-a', caller: part ? 'board' : 'asks' };
+  };
+  test("a close that lands between the read and the write of a part's next round: written without the wake, the topic stays shut", async () => {
+    const { topic, item, racing, next, who, caller } = await answeredAndRacing(true);
+    const done = await racing.replaceAgenda(caller, item, next, meta(who));
+    expect(done.changed).toBe(true);
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+  test("the same race for a ferret's own item is told to read again, and nothing is written", async () => {
+    const { topic, item, racing, next, who, caller } = await answeredAndRacing(false);
+    expect(await refusal(racing.replaceAgenda(caller, item, next, meta(who)))).toContain('changed while you wrote it');
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
