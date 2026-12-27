@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { FolderRepo, FolderReposAnswer } from '../../contract/index.ts';
+import type { FolderRepo, FolderReposAnswer, ProjectId } from '../../contract/index.ts';
 import { planAccount, rowLine, rowState } from '../../app/features/folder-repos/folder-repos-model.ts';
 
 const repo = (name: string, extra: Partial<FolderRepo> = {}): FolderRepo => ({
@@ -41,7 +41,7 @@ describe('folder-repos page model', () => {
     expect(rowState(repo('a', { accounts: [account('x', 'none')] }), undefined).kind).toBe('none');
   });
   test('a repository in another project and one off GitHub are said so and do not count for the account', () => {
-    const elsewhere = repo('e', { project: { id: 'p1', name: 'Shop' } });
+    const elsewhere = repo('e', { project: { id: 'p1' as ProjectId, name: 'Shop' } });
     expect(rowLine(rowState(elsewhere, undefined))).toBe('Already in Shop.');
     const off = { path: 'g', name: 'g' } as FolderRepo;
     expect(rowLine(rowState(off, undefined))).toBe('A repository that is not on GitHub.');

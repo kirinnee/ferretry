@@ -12,7 +12,7 @@ import { FolderPicker } from '../folder-explorer/folder-picker.tsx';
 import { type CreateDraft, nextLine, projectFolder } from './create-project-model.ts';
 import { CloneNote } from './clone-note.tsx';
 import { FolderReposCard } from '../folder-repos/folder-repos-card.tsx';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectId, ProjectInfo } from '../../../contract/index.ts';
 
 export interface FolderStepProps {
   readonly client: ProjectsClient;
@@ -22,7 +22,7 @@ export interface FolderStepProps {
   readonly onNext: () => void;
   /** A project was made here by the one press of "a folder that is there already". */
   readonly onMade: (project: ProjectInfo, linked: boolean) => void;
-  readonly onOpenProject: (projectId: string) => void;
+  readonly onOpenProject: (projectId: ProjectId) => void;
 }
 
 const SOURCES = [

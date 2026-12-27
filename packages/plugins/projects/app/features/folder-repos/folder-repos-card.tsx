@@ -4,7 +4,7 @@
  * asks nothing again. It is two calls: the project, then the account link. A failed link leaves the project made and offers only the link again.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FolderReposAnswer, ProjectInfo } from '../../../contract/index.ts';
+import type { FolderReposAnswer, ProjectId, ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
 import { linkAccount, makeProject, type MakeResult, readFolderRepos } from './folder-repos-api.ts';
@@ -17,7 +17,7 @@ export interface FolderReposCardProps {
   /** The project was made (and linked to the account when `linked`): the flow goes on with it. */
   readonly onProject: (project: ProjectInfo, linked: boolean) => void;
   /** Open a project that is already there. */
-  readonly onOpenProject: (projectId: string) => void;
+  readonly onOpenProject: (projectId: ProjectId) => void;
 }
 
 type Read = { kind: 'reading' } | { kind: 'answer'; answer: FolderReposAnswer } | { kind: 'failed'; problem: string };
@@ -109,7 +109,7 @@ export function FolderReposCard({ client, folder, onProject, onOpenProject }: Fo
                 <button
                   type="button"
                   className="kt-btn kt-btn--sm justify-self-start"
-                  onClick={() => onOpenProject(repo.project?.id ?? '')}
+                  onClick={() => onOpenProject(repo.project.id)}
                 >
                   Open {repo.project.name}
                 </button>
