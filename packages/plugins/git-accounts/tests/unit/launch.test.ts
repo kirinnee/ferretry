@@ -466,8 +466,13 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
     expect(JSON.stringify(env)).toContain('IdentityAgent=none');
   });
 
-  test('a folder there that is no repository, or one outside every project, launches as it always did', async () => {
-    expect(await launch('/work/big/docs', undefined)).toEqual([]);
+  test('a folder there that is no repository gets no identity either; one outside every project launches as it always did', async () => {
+    const parts = await launch('/work/big/docs', undefined);
+    expect(parts.map(part => (part.kind === 'instruction' ? part.id : part.kind))).toEqual([
+      'git-accounts-folder-unlisted',
+      'pane-env',
+    ]);
+    expect(JSON.stringify(parts)).toContain('IdentityAgent=none');
     expect(await launch('/elsewhere', '/elsewhere/.git')).toEqual([]);
   });
 });
