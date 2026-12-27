@@ -303,7 +303,10 @@ function PluginRowView({
       }
     >
       {note.length === 0 ? null : (
-        <p className="m-0 pb-3 pl-panel pr-1 text-meta leading-base text-muted" data-plugin-note="">
+        <p
+          className="m-0 pb-3 pl-[calc(var(--pad-panel)+2.5rem)] pr-1 text-meta leading-base text-muted"
+          data-plugin-note=""
+        >
           {note.join(' ')}
         </p>
       )}
