@@ -7,6 +7,7 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
+import { BOARD_VIEW_KEY, BoardViewMemory } from '../../../app/lib/board-view-memory.ts';
 import { BoardCountsBar } from '../../../app/views/board-counts.tsx';
 import { BoardFilterPanel, BoardFilterToggle } from '../../../app/views/board-filters.tsx';
 import { BoardLane } from '../../../app/views/board-lane.tsx';
@@ -19,6 +20,15 @@ afterEach(async () => {
   view = null;
 });
 
+/** A device's own storage: the page under test never reads another test's choice. */
+const memoryOf = (chosen?: 'kanban' | 'list') => {
+  const values = new Map<string, string>(chosen === undefined ? [] : [[BOARD_VIEW_KEY, chosen]]);
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+  };
+};
+
 const NOW = Date.parse('2026-08-01T12:00:00.000Z');
 const OTHER = '00000000-0000-4000-8000-000000000002';
 const LISTED = [
@@ -26,7 +36,12 @@ const LISTED = [
   { id: OTHER, name: 'elsewhere', path: '/work/elsewhere' },
 ] as never;
 
-const draw = async (opts: { phone?: boolean; pinned?: boolean; closedHidden?: number }) => {
+const draw = async (opts: {
+  phone?: boolean;
+  pinned?: boolean;
+  closedHidden?: number;
+  remembered?: 'kanban' | 'list';
+}) => {
   const queries: unknown[] = [];
   const store = new DaemonBoardStore(
     fakePort({
@@ -49,6 +64,7 @@ const draw = async (opts: { phone?: boolean; pinned?: boolean; closedHidden?: nu
       onNavigate={() => undefined}
       onSearch={() => undefined}
       phone={opts.phone ?? false}
+      viewMemory={new BoardViewMemory(memoryOf(opts.remembered))}
       {...(opts.pinned === true ? { pinProject: PROJECT as never } : {})}
       search=""
       store={store}
@@ -162,24 +178,24 @@ describe('the board page', () => {
   it('on a big screen: title, view tabs, counts and Filters on one line, and no sentence under the tabs', async () => {
     const root = await draw({ closedHidden: 2 });
     const head = must(root.querySelector('.fy-board__head'), 'the toolbar line');
-    expect(head.querySelectorAll('[data-view-tab]')).toHaveLength(5);
+    expect(head.querySelectorAll('[data-view-tab]')).toHaveLength(2);
+    expect(head.querySelector('[data-board-more-views]')).not.toBeNull();
     expect(head.querySelector('[data-count="active"]')).not.toBeNull();
     expect(head.querySelector('[data-count="stale"]')).toBeNull();
     expect(head.querySelector('[data-count="closed"]')?.textContent).toContain('hidden');
     expect(head.querySelector('.fy-board-filters__toggle')).not.toBeNull();
     expect(root.querySelector('.fy-board__hint, [data-board-hint]')).toBeNull();
-    expect(head.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one table');
+    expect(head.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one list');
     expect(root.querySelector('.fy-board-filters__row')).toBeNull();
     await interact(() => must(head.querySelector<HTMLElement>('.fy-board-filters__toggle'), 'Filters').click());
     expect(root.querySelector('.fy-board-filters__row')).not.toBeNull();
   });
 
-  it('on a phone: the views are ONE choice ("Kanban"), not five buttons', async () => {
-    const root = await draw({ phone: true });
-    expect(root.querySelector('[data-view-tab]')).toBeNull();
+  it('on a phone: the same two-part switch in the phone bar, and no head', async () => {
+    const root = await draw({ phone: true, remembered: 'kanban' });
+    expect(root.querySelectorAll('.fy-board__phone-bar [data-view-tab]')).toHaveLength(2);
     expect(root.querySelector('.fy-board__head')).toBeNull();
-    const choice = must(root.querySelector('.fy-board__view-select'), 'the view choice');
-    expect(choice.textContent).toContain('Kanban');
+    const choice = must(root.querySelector('.fy-board__views'), 'the view switch');
     expect(choice.getAttribute('aria-label') ?? '').toContain('Board view');
   });
 

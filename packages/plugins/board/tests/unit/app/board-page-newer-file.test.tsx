@@ -8,7 +8,7 @@ import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { fakeEnvironment, fakePort, servedBoard } from './board-support.ts';
+import { fakeEnvironment, fakePort, kanbanMemory, servedBoard } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -33,6 +33,7 @@ const drawRefused = async (said: string): Promise<HTMLElement> => {
   );
   view = await mount(
     <BoardPage
+      viewMemory={kanbanMemory()}
       callsigns={new Map()}
       machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
       now={Date.parse('2026-08-01T12:00:00.000Z')}
