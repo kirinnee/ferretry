@@ -128,7 +128,7 @@ far above a server's text. The runtime wrapper composes it per ferret at exec ti
 called `fy`:
 
 ```text
-Pack mode: hand self-contained parts of your task to sub-ferrets. Your helper tools are off: start a sub-ferret; do small things yourself. No page tool? Use browser_open and browser_read. Pick models by the Routing line.
+Pack mode: hand self-contained parts of your task to sub-ferrets. Helper tools are off: use sub-ferrets; do small things yourself. No page tool? Use browser_open, browser_read. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
 2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
@@ -161,7 +161,7 @@ and the longest routing prompt:
 | Board (opt-in; `fy task`, tasks)         | 757        | 189      | every agent runtime         |
 | Agenda (`fy agenda`, with answer shapes) | 1,289      | 322      | `FY_AGENDA=1`               |
 | Hypermedia                               | 1,320      | 330      | `FY_HYPERMEDIA=1`           |
-| Pack mode                                | 1,052      | 263      | `FY_PACK=1`                 |
+| Pack mode                                | 1,105      | 276      | `FY_PACK=1`                 |
 | Its routing line                         | ≤ 1,210    | ≤ 303    | `FY_PACK=1`                 |
 | Lessons                                  | 238        | 60       | `FY_LEARNING_PASSIVE=1`     |
 | The tools server's MCP instructions      | 112        | 28       | always — one line, no rules |

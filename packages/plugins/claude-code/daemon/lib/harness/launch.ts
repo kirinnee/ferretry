@@ -468,7 +468,7 @@ export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
  * through the agenda instead. Not part of the fixed layer's fingerprint, so it never reads a ferret as outdated.
  */
 /** The question tool's name: withheld from every ferret (see {@link claudeDisallowedToolsFlag}). */
-export const CLAUDE_QUESTION_TOOL = 'AskUserQuestion';
+const CLAUDE_QUESTION_TOOL = 'AskUserQuestion';
 
 /**
  * The tools that start a helper of Claude's own, refused while Pack mode is on (owner point 92, 2026-12-26): `Task` is the
