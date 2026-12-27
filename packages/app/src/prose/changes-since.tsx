@@ -45,6 +45,12 @@ const since = (at: string): string => {
   return day(new Date(at)) === day(new Date()) ? time : written(at);
 };
 
+/** "at 7:51 PM" for a version written today, "on Dec 26, 7:51 PM" for an older one. */
+const sinceIn = (at: string): string => {
+  const text = since(at);
+  return text.includes(',') ? `on ${text}` : `at ${text}`;
+};
+
 type Stamp = { readonly kind: 'reading' } | { readonly kind: 'none' } | { readonly kind: 'has'; readonly at: string };
 type Opened =
   | { readonly kind: 'closed' }
@@ -91,6 +97,12 @@ function Part({
   readonly of: string;
   readonly compare: Compare;
 }) {
+  if (change.plain === true)
+    return (
+      <p className="fy-changes__empty" data-change={change.key}>
+        {change.after}
+      </p>
+    );
   const note = change.before === undefined ? 'new' : change.after === undefined ? 'removed' : undefined;
   return (
     <section className="fy-changes__part" data-change={change.key}>
@@ -99,12 +111,7 @@ function Part({
         {note === undefined ? null : <span className="fy-changes__note"> ({note})</span>}
       </h3>
       {changeSegments(compare(change.before ?? '', change.after ?? '')).map((segment, index) =>
-        segment.kind === 'same' ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: segments are replaced whole
-          <p className="fy-changes__same" key={index}>
-            {segment.blocks === 1 ? '1 unchanged block' : `${segment.blocks} unchanged blocks`}
-          </p>
-        ) : (
+        segment.kind === 'same' ? null : (
           // biome-ignore lint/suspicious/noArrayIndexKey: segments are replaced whole
           <Moved docKey={`changes:${of}:${change.key}:${index}`} key={index} segment={segment} />
         ),
@@ -247,7 +254,7 @@ export function ChangesSince({
         {opened.kind === 'ready' ? (
           <>
             <p className="fy-changes__since" data-changes-since="">
-              Compared with the version before the last rewrite, written {written(opened.read.at)}.
+              How it was {sinceIn(opened.read.at)}, and how it is now.
             </p>
             {opened.read.changes.length === 0 ? (
               <p className="fy-changes__empty">Nothing in its words differs.</p>

@@ -1,3 +1,7 @@
+/**
+ * The acts of one runtime (Make default, Rename, Remove) live on the runtime's OWN page now: a row of the Runtimes page has only an Open link.
+ * These helpers do what a person does: press Open on the row (or follow its link), then press the act's button on the page.
+ */
 import { interact, must } from '../../../../support/dom.ts';
 
 const settle = async (): Promise<void> => {
@@ -8,32 +12,42 @@ const settle = async (): Promise<void> => {
 
 export type RuntimeAction = 'make-default' | 'rename' | 'remove';
 
-/** A runtime card's ⋯ button, by runtime name. */
-export const menuButton = (container: ParentNode, name: string): HTMLButtonElement =>
-  must(
-    container.querySelector<HTMLButtonElement>(`[data-runtime-card="${name}"] [data-runtime-actions]`),
-    `the ⋯ button on ${name}`,
-  );
-
-/** Opens a runtime card's ⋯ menu and returns its menu items by key. */
-export const openRuntimeMenu = async (
-  container: ParentNode,
-  name: string,
-): Promise<ReadonlyMap<string, HTMLButtonElement>> => {
-  await interact(() => menuButton(container, name).click());
+/** Follows a runtime row's Open link: the address changes and the tab reads it, as the shell does. */
+export const openRuntimePage = async (container: ParentNode, name: string): Promise<void> => {
+  const href =
+    container.querySelector<HTMLAnchorElement>(`a[data-runtime-row="${name}"]`)?.getAttribute('href') ??
+    `#machines/studio-mac/runtimes/${name}`;
+  await interact(() => {
+    window.location.hash = href;
+    window.dispatchEvent(new window.Event('hashchange'));
+  });
   await settle();
-  const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
-  return new Map(items.map(item => [item.getAttribute('data-menu-key') ?? '', item]));
 };
 
-/** Opens the card's ⋯ menu and chooses `action`, as a person would. */
+const selectorOf = (name: string, action: RuntimeAction): string =>
+  action === 'make-default'
+    ? '[data-runtime-make-default]'
+    : action === 'rename'
+      ? `[data-runtime-rename="${name}"]`
+      : `[data-runtime-remove="${name}"]`;
+
+/** A runtime page's button for an act (opens the page first when the list is showing). */
+export const pageButton = async (
+  container: ParentNode,
+  name: string,
+  action: RuntimeAction,
+): Promise<HTMLButtonElement | null> => {
+  if (container.querySelector(`[data-runtime-page="${name}"]`) === null) await openRuntimePage(container, name);
+  return container.querySelector<HTMLButtonElement>(selectorOf(name, action));
+};
+
+/** Opens the runtime's page and presses the act's button, as a person would. */
 export const chooseRuntimeAction = async (
   container: ParentNode,
   name: string,
   action: RuntimeAction,
 ): Promise<void> => {
-  const items = await openRuntimeMenu(container, name);
-  const item = must(items.get(action), `${action} in ${name}'s menu`);
-  await interact(() => item.click());
+  const button = must(await pageButton(container, name, action), `${action} on ${name}'s page`);
+  await interact(() => button.click());
   await settle();
 };

@@ -10,9 +10,12 @@ import { kernelProbe } from './adapters/kernel-probe.ts';
 import { HOST_DOCTOR_IDS, hostDoctor } from './lib/host-doctor.ts';
 import { readHostTools } from './lib/host-tools.ts';
 import { toolsSystem } from './adapters/tools-system.ts';
+import { nixGear } from './adapters/nix-gear.ts';
+import { lookAtNix } from './lib/nix-look.ts';
 import { privilegeCache } from './lib/privilege-cache.ts';
 import { ToolsInstaller } from './lib/tools-install.ts';
-import { readTools } from './lib/tools-read.ts';
+import { readTools, type ToolsEnvironment } from './lib/tools-read.ts';
+import { addDuration, type Instant, minutes } from '@ferretry/std';
 import { ONBOARDING_AUDIT } from '../contract/index.ts';
 
 /**
@@ -30,7 +33,21 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       events: kernel.events,
     });
-    const probe = kernelProbe({ paths: kernel.paths, spawn: kernel.spawn, counters: kernel.selfCounters });
+    const gear = nixGear({
+      spawn: kernel.spawn,
+      paths: kernel.paths,
+      fetch: kernel.fetch,
+      state: kernel.state,
+      platform: kernel.selfCounters.platform,
+      home: () => kernel.paths.home(),
+      now: () => String(kernel.clock.now()),
+    });
+    const probe = kernelProbe({
+      paths: kernel.paths,
+      spawn: kernel.spawn,
+      counters: kernel.selfCounters,
+      dataHome: gear.dataHome,
+    });
     const system = toolsSystem({ spawn: kernel.spawn, home: () => kernel.paths.home() });
     // Every question to sudo leaves a line in the security log (and may mail root): kept ten minutes, asked anew at a press, never during a job.
     const privilege = privilegeCache({
@@ -38,12 +55,43 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now(),
       busy: () => installer.current()?.state === 'running',
     });
+    let lastNix:
+      | { readonly value: Awaited<ReturnType<NonNullable<ToolsEnvironment['nix']>>>; readonly until: Instant }
+      | undefined;
     const readNow = async () =>
-      await readTools({ probe, privilege: privilege.get, who: system.who, fonts: system.fonts });
+      await readTools({
+        probe,
+        privilege: privilege.get,
+        who: system.who,
+        fonts: system.fonts,
+        // While a job runs the page reads once a second: Nix is not asked again then, the last answer (at most a minute old) stands.
+        nix: async chromeMissing => {
+          const running = installer.current()?.state === 'running';
+          if (running && lastNix !== undefined && kernel.clock.now() < lastNix.until) return lastNix.value;
+          const value = {
+            look: lookAtNix(await gear.probe(chromeMissing)),
+            download: await gear.target(),
+            home: await gear.dataHome(),
+            elsewhere: (await gear.dataHome()) === undefined,
+          };
+          lastNix = { value, until: addDuration(kernel.clock.now(), minutes(1)) };
+          return value;
+        },
+      });
     const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,
       now: () => kernel.clock.now(),
       read: readNow,
+      nix: {
+        download: gear.download,
+        switchLink: gear.switchLink,
+        fontsLink: gear.fontsLink,
+        note: gear.note,
+        choose: gear.choose,
+        folderOk: gear.folderOk,
+        dataHome: gear.dataHome,
+        cleanup: gear.cleanup,
+      },
       privilege: privilege.fresh,
       audit: async entry => {
         await uses.gate.current()?.audit({
@@ -70,7 +118,7 @@ export default implementDaemon(manifest, {
               : { ...view, password: { ...view.password, pausedUntil: until } };
           },
           current: () => installer.current(),
-          install: (tools, by, password) => installer.start(tools, by, password),
+          install: (tools, by, password, way) => installer.start(tools, by, password, way),
         },
       ),
       // Terminals owns the tmux row; the other host tools are read here from the same rows the setup card shows.

@@ -13,7 +13,7 @@
  * - A tool no provider is made for (OpenCode takes any key login) says so: the providers below are its logins.
  */
 import { PanelSlot, daemonSettingsHref, useOptionalRouter, useSlotHasUsablePanels } from '@ferretry/app';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   inToolOrder,
   LOGIN_ACTION_LABEL,
@@ -30,10 +30,13 @@ export type RegisteredTool = NonNullable<ProviderPresetCatalog['tools']>[number]
 export const providersOfTool = (catalog: ProviderPresetCatalog, key: string): ProviderPresetCatalog['presets'] =>
   catalog.presets.filter(preset => preset.offered.available && usableHarnesses(preset).includes(key));
 
-/** Every registered tool this page does not sign in to itself, in tool order. */
-const otherTools = (catalog: ProviderPresetCatalog): readonly RegisteredTool[] =>
+/**
+ * Every registered tool in tool order. Without `signIn`, the two this page signs in to by itself (Claude Code and Codex) are left to it;
+ * with it, they stand in the SAME list, none above another, and `signIn(key)` draws what a tool with its own sign-in shows.
+ */
+const otherTools = (catalog: ProviderPresetCatalog, own: boolean): readonly RegisteredTool[] =>
   inToolOrder(
-    (catalog.tools ?? []).filter(tool => !HARNESSES.includes(tool.key)),
+    (catalog.tools ?? []).filter(tool => own || !HARNESSES.includes(tool.key)),
     tool => tool.key,
   );
 
@@ -186,19 +189,28 @@ export function ToolTiles({
   catalog,
   onPick,
   onShowProviders,
+  signIn,
 }: {
   readonly catalog: ProviderPresetCatalog;
   readonly onPick: (key: string) => void;
   readonly onShowProviders: () => void;
+  /** What a tool with its own sign-in draws in its place in the list (Claude Code, Codex): given, those two stand here too. */
+  readonly signIn?: (key: string) => ReactNode;
 }) {
   const router = useOptionalRouter();
   const daemon = router !== null && 'daemon' in router.route ? router.route.daemon : undefined;
-  const tools = otherTools(catalog);
+  const tools = otherTools(catalog, signIn !== undefined);
   if (tools.length === 0) return null;
   return (
     <ul className="fy-lg-tiles" data-add-login-tools="">
       {tools.map(tool =>
-        tool.machine === true ? (
+        signIn !== undefined && HARNESSES.includes(tool.key) ? (
+          <li key={tool.key} className="col-span-full flex min-w-0" data-other-tool={tool.key}>
+            <div className={TILE_STATIC} data-other-tool-button={tool.key}>
+              {signIn(tool.key)}
+            </div>
+          </li>
+        ) : tool.machine === true ? (
           <MachineToolTile key={tool.key} tool={tool} daemon={daemon} router={router} />
         ) : (
           <ProviderToolTile

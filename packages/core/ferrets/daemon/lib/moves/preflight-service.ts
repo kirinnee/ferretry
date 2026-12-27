@@ -101,6 +101,24 @@ function detail(error: unknown): string {
 }
 
 /**
+ * What the agent's own runner says of an agent that keeps no log the gate can read: nothing is open that way, so the runner is asked.
+ * A turn or a tool under way is `busy`; an answer that cannot be got is `unanswered` and is NOT "free".
+ */
+export type AgentLook = 'busy' | 'unanswered';
+
+/** The sentence a person reads for a busy agent: the one a change of model says too. */
+const AGENT_BUSY_SENTENCE = 'The agent is in the middle of a turn. Try again when this turn has ended.';
+
+const agentBlindSpots = (agent: AgentLook | undefined): readonly string[] =>
+  agent === undefined
+    ? []
+    : [
+        agent === 'busy'
+          ? AGENT_BUSY_SENTENCE
+          : "the agent's own runner did not answer, so it cannot be told that nothing is running",
+      ];
+
+/**
  * Joins every signal a destructive move must weigh — the session's own state, its open tool
  * transcript, the pane's process tree, and the codex footer — into one report, and answers whether
  * moving is allowed.
@@ -115,11 +133,16 @@ export class MovePreflight {
     private readonly factsOf: (harness: string) => HarnessFacts | undefined,
   ) {}
 
+  /** Whether a harness plugin answers for this key: an agent with no transcript family (an ACP agent) is still one the gate can look at. */
+  knows(harness: string): boolean {
+    return this.factsOf(harness) !== undefined;
+  }
+
   /** `chatTail` is the transcript window the session's open tool ids are joined against. */
   async inspect(
     view: MoveTargetView,
     chatTail: readonly unknown[] = [],
-    options: { readonly requesterPid?: number } = {},
+    options: { readonly requesterPid?: number; readonly agent?: AgentLook } = {},
   ): Promise<InflightReport> {
     const collected = await this.inventory.collect(view.pane, view.sessionId);
     // The call that asked for the move is not work the move interrupts; see requesterCall for the proof it needs.
@@ -143,7 +166,7 @@ export class MovePreflight {
       processes: processesMarked,
       codexBackgroundTerminals: codex.count,
       subprocessSince: view.subprocessSince,
-      blindSpots: codex.blindSpots,
+      blindSpots: [...codex.blindSpots, ...agentBlindSpots(options.agent)],
     });
     return call.length > 0 ? { ...report, requesterCall: call } : report;
   }

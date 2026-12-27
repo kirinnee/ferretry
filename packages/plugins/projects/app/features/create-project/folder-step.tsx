@@ -10,6 +10,7 @@ import type { ProjectsClient } from '../../lib/client.ts';
 import type { CommitResult } from '../folder-explorer/explorer-model.ts';
 import { FolderPicker } from '../folder-explorer/folder-picker.tsx';
 import { type CreateDraft, nextLine, projectFolder } from './create-project-model.ts';
+import { CloneNote } from './clone-note.tsx';
 
 export interface FolderStepProps {
   readonly client: ProjectsClient;
@@ -89,6 +90,7 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
             />
           </label>
         )}
+        {draft.source === 'clone' && <CloneNote />}
 
         {/* Cloning picks a place to put the project, not the project: only a folder that IS the project is warned about. */}
         <FolderPicker
