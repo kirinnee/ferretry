@@ -1532,6 +1532,67 @@ describe('the ways out of the installing page', () => {
     expect(calls.filter(call => call === 'next')).toEqual(['next']);
   });
 
+  it('two tools failed, one is left out, the other is tried again: while the answer is in and the next read is not, only the retried tool shows as done', async () => {
+    const codexSentence = 'Codex could not be installed: needs admin.';
+    const fourthSentence = 'Fourth could not be installed: needs admin.';
+    let tries = 0;
+    let release: () => void = () => undefined;
+    let held: Promise<void> | null = null;
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: async () => {
+        tries += 1;
+        if (tries === 1)
+          throw new InstallFailure([
+            { harness: 'codex', sentence: codexSentence },
+            { harness: 'fourth', sentence: fourthSentence },
+          ]);
+        // The second answer is good; the read of the machine that follows it is held until the test lets it go.
+        held = new Promise<void>(resolve => {
+          release = resolve;
+        });
+      },
+      readProgress: async () => {
+        if (held !== null) await held;
+        return {
+          running: false,
+          items:
+            held !== null
+              ? []
+              : [
+                  step('codex', 'failed', { sentence: codexSentence }),
+                  step('fourth', 'failed', { sentence: fourthSentence }),
+                ],
+        };
+      },
+    });
+    await interact(() => box('codex').click());
+    await interact(() => box('fourth').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(80);
+    // Fourth is left out: Codex is still open, so the page does not go on.
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-go-on="fourth"]'), 'Go on without Fourth').click(),
+    );
+    await settle(60);
+    // Codex is tried again and installs.
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]'), 'Retry').click(),
+    );
+    await settle(60);
+    expect(tries).toBe(2);
+    // What a person sees now: Codex is done; Fourth, which was left out, is not drawn at all (not as done).
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe(
+      'done',
+    );
+    expect(view?.container.querySelector('[data-install-item="fourth"]')).toBeNull();
+    release();
+    await settle(60);
+  });
+
   it("a failure of SOMEBODY ELSE's install that this page only saw: Go on without (or Choose another) takes it away too, and it does not come back", async () => {
     let failed = false;
     const sentence = 'Fourth could not be installed: needs admin.';
