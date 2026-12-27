@@ -1,0 +1,21 @@
+name: Why apt leaves git out
+on:
+  push:
+    branches: [nixreal/apt-git]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - run: |
+          set +e
+          echo "WALK git now: $(command -v git) $(git --version), package: $(dpkg-query -W -f='${Version} ${Status}' git)"
+          apt-cache policy git | sed 's/^/WALK policy: /'
+          sudo apt-get remove -y -qq tmux git gh xvfb x11vnc 2>&1 | tail -6 | sed 's/^/WALK remove: /'
+          ls -l /usr/bin/git 2>&1 | sed 's/^/WALK after remove: /'
+          sudo apt-get update 2>&1 | grep -i 'err\|^E\|^W' | head -5 | sed 's/^/WALK update: /'
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y git >/tmp/o.txt 2>&1; echo "WALK install exit $?"; tail -12 /tmp/o.txt | sed 's/^/WALK install: /'
+          ls -l /usr/bin/git 2>&1 | sed 's/^/WALK after install: /'
+          apt-cache policy git | sed 's/^/WALK policy after: /'
