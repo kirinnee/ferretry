@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'bun:test';
+import { settleUntil } from '@ferretry/app/testing';
+import { FERRETS_FILE_READER_HOOK, isFerretsFileReader } from '../../../../contract/index.ts';
+import {
+  createFileReader,
+  NO_READER_WORDS,
+  PRIVATE_FILE_WORDS,
+  PRIVATE_FOLDER_WORDS,
+} from '../../../../app/features/files/project-file-reader.tsx';
+import type { FerretsClient } from '../../../../app/lib/client.ts';
+import { interact, mount } from '../support/dom.ts';
+
+const ROUTE = 'GET /v1/projects/:id/files/content';
+
+const clientWith = (answer: () => unknown, calls: unknown[] = []): FerretsClient => ({
+  call: (async (route: string, init: unknown) => {
+    calls.push({ route, init });
+    return answer();
+  }) as FerretsClient['call'],
+});
+
+const refused =
+  (code: string, status = 403) =>
+  () => {
+    throw Object.assign(new Error('refused'), { status, code });
+  };
+
+const settled = async (view: Awaited<ReturnType<typeof mount>>, ready: (c: HTMLElement) => boolean, what: string) =>
+  await settleUntil(() => ready(view.container), what, interact);
+
+const draw = (client: FerretsClient, props: Record<string, unknown> = {}) => {
+  const reader = createFileReader(client);
+  return reader.render({ projectId: 'p-1', path: 'src/a.ts', onSelect: () => undefined, ...props }) as never;
+};
+
+describe('ferrets.file-reader (a project file, drawn with the ferret file viewer)', () => {
+  it('is a provided hook with the shape a caller checks', () => {
+    expect(FERRETS_FILE_READER_HOOK).toBe('ferrets.file-reader');
+    expect(isFerretsFileReader(createFileReader(clientWith(() => ({}))))).toBe(true);
+    expect(isFerretsFileReader({})).toBe(false);
+  });
+
+  it('reads through the project route with only the path, and draws the text with no edit, no version and no ferret', async () => {
+    const calls: unknown[] = [];
+    const view = await mount(draw(clientWith(() => ({ path: 'src/a.ts', size: 5, content: 'hello\nworld\n' }), calls)));
+    await settled(view, c => (c.textContent ?? '').includes('hello'), 'the text');
+    expect(calls).toEqual([{ route: ROUTE, init: { params: { id: 'p-1' }, query: { path: 'src/a.ts' } } }]);
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('src/a.ts');
+    for (const word of ['Edit', 'Save', 'ferret']) expect(text).not.toContain(word);
+    await view.unmount();
+  });
+
+  it('says a private file and a private folder in plain words, never a code', async () => {
+    const file = await mount(draw(clientWith(refused('project_file_private'))));
+    await settled(file, c => (c.textContent ?? '').includes(PRIVATE_FILE_WORDS), 'the file words');
+    expect(file.container.textContent).not.toContain('project_file_private');
+    await file.unmount();
+    const folder = await mount(draw(clientWith(refused('project_folder_private'))));
+    await settled(folder, c => (c.textContent ?? '').includes(PRIVATE_FOLDER_WORDS), 'the folder words');
+    await folder.unmount();
+    const none = await mount(draw(clientWith(refused('file_reader_unavailable', 503))));
+    await settled(none, c => (c.textContent ?? '').includes(NO_READER_WORDS), 'the no-reader words');
+    await none.unmount();
+  });
+
+  it('marks the lines the address names, and gives the ask slot a reader of the marked text', async () => {
+    let about: (() => { path: string; text: string }) | undefined;
+    const view = await mount(
+      draw(
+        clientWith(() => ({ path: 'src/a.ts', size: 12, content: 'one\ntwo\nthree\n' })),
+        {
+          selection: { line: 2, endLine: 3 },
+          renderAsk: (reader: () => { path: string; text: string }) => {
+            about = reader;
+            return <span data-ask-slot="">ask</span>;
+          },
+        },
+      ),
+    );
+    await settled(view, c => (c.textContent ?? '').includes('two'), 'the text');
+    expect(view.container.querySelector('[data-ask-slot]')).not.toBeNull();
+    expect(about?.()).toEqual({ path: 'src/a.ts', text: 'two\nthree', selection: { line: 2, endLine: 3 } });
+    await view.unmount();
+  });
+});

@@ -239,21 +239,10 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
-  it('the Files link opens a file in a ferret whose folder contains it, relative to that folder; attached and managed ferrets never open the project’s files', async () => {
-    const attached = { ...PROJECT, extraRepos: [ATTACHED] };
-    const group = projectGroup(PROJECT);
+  it('the Files link opens a file in the project’s own Files tab, whatever ferrets work here', async () => {
     const mounted = await mount(
       detail(
-        client(
-          [
-            ferret('attached-newest', '/elsewhere/attached', { stateAt: '2026-08-09T10:00:00.000Z' }),
-            ferret('worktree-newer', `/home/k/ferretry-worktrees/${group}/feature`, {
-              stateAt: '2026-08-08T10:00:00.000Z',
-            }),
-            ferret('nested', '/work/ferretry/packages/plugins/projects', { stateAt: '2026-08-07T10:00:00.000Z' }),
-          ],
-          { [LIST]: [attached] },
-        ),
+        client([ferret('nested', '/work/ferretry/packages/plugins/projects', { stateAt: '2026-08-07T10:00:00.000Z' })]),
         PROJECT.id,
         'workstation',
         'files',
@@ -262,25 +251,18 @@ describe('ProjectDetailPage', () => {
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
     const hrefOf = (path: string) =>
       mounted.container.querySelector(`[data-finder-row="${path}"]`)?.getAttribute('href') ?? null;
-    // Inside the nested ferret's folder: opened through it, with the path relative to ITS folder.
     expect(hrefOf('packages/plugins/projects/daemon/features/repos/scan.ts')).toBe(
-      '/d/workstation/ferrets/nested/chat?file=daemon%2Ffeatures%2Frepos%2Fscan.ts',
+      `/d/workstation/projects/${PROJECT.id}?tab=files&file=packages%2Fplugins%2Fprojects%2Fdaemon%2Ffeatures%2Frepos%2Fscan.ts`,
     );
-    // Outside every ferret's folder (the other two hold other checkouts): no link, the row copies the path instead.
-    expect(hrefOf('README.md')).toBeNull();
-    expect(mounted.container.querySelector('[data-finder-row="README.md"]')?.tagName).toBe('BUTTON');
+    expect(hrefOf('README.md')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=files&file=README.md`);
     await mounted.unmount();
   });
 
-  it('does not count a stopped ferret as one still working here, and still links its files', async () => {
+  it('does not count a stopped ferret as one still working here', async () => {
     const mounted = await mount(
       detail(client([ferret('done', '/work/ferretry', { state: 'stopped' })]), PROJECT.id, 'workstation', 'ferrets'),
     );
     await settled(mounted, c => c.querySelector('[data-project-agents="empty"]') !== null, 'the empty ferret list');
-
-    // The newest ferret's browser is still where a file is opened, stopped or not.
-    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
-    await settled(mounted, c => c.querySelector('[data-project-files-ferret="done"]') !== null, 'the ferret link');
     await mounted.unmount();
   });
 

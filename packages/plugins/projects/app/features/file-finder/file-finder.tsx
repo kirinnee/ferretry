@@ -16,8 +16,8 @@ import { useState } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { relativeTime } from '../../lib/folders.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { type FerretRow, ferretOpening } from '../../lib/ferrets.ts';
-import { ferretFilePath } from '../../lib/paths.ts';
+import { projectPath } from '../../lib/paths.ts';
+import { fileHref } from '../file-reader/file-address.ts';
 import {
   absolutePath,
   coverageBanner,
@@ -47,10 +47,10 @@ export interface FileFinderProps {
   /** The wall clock, for "updated 3m ago". */
   readonly now?: () => number;
   /**
-   * The ferrets working in this project, newest first, with the daemon they are on. A chosen file opens in the first one whose
-   * folder contains it (`ferretOpening`); a file none contains has no gated view to open in, and its row copies the path.
+   * The machine this project is on. A chosen file opens in the project's own Files tab (`?tab=files&file=`), whatever ferrets
+   * work here; without it (a finder drawn outside a project page) a row copies the path.
    */
-  readonly opensIn?: { readonly daemon: string; readonly ferrets: readonly FerretRow[] } | null;
+  readonly daemon?: string | null;
   readonly onNavigate?: (to: string) => void;
 }
 
@@ -60,7 +60,7 @@ export function FileFinder({
   initialQuery = '',
   timings,
   now = Date.now,
-  opensIn = null,
+  daemon = null,
   onNavigate,
 }: FileFinderProps) {
   const [query, setQuery] = useState(initialQuery);
@@ -212,10 +212,9 @@ export function FileFinder({
                 )}
               </>
             );
-            // With a ferret working here the row OPENS the file in that ferret's file view (its own gated read); a small
-            // button beside it still copies the path. Without one, copying the path is all a name can do.
-            const opening = opensIn === null ? undefined : ferretOpening(project.path, file.path, opensIn.ferrets);
-            return opensIn === null || opening === undefined ? (
+            // The row OPENS the file in the project's own Files tab (the daemon reads it behind the list's privacy rules); a
+            // small button beside it still copies the path. Outside a project page, copying the path is all a name can do.
+            return daemon === null ? (
               <li key={file.path} className="min-w-0">
                 <button
                   type="button"
@@ -230,12 +229,12 @@ export function FileFinder({
             ) : (
               <li key={file.path} className="flex min-w-0 items-center gap-xs">
                 <RouteLink
-                  to={ferretFilePath(opensIn.daemon, opening.ferret.id, opening.path)}
+                  to={fileHref(projectPath(daemon, project.id), file.path)}
                   {...(onNavigate === undefined ? {} : { onNavigate })}
                   className={`${rowClass} flex-1 text-fg no-underline`}
-                  aria-label={`Open ${file.path} in the files of ${opening.ferret.name}`}
+                  aria-label={`Open ${file.path}`}
                   data-finder-row={file.path}
-                  data-finder-opens="ferret"
+                  data-finder-opens="project"
                 >
                   {label}
                 </RouteLink>
