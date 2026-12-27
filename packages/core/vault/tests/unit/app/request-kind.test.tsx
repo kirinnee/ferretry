@@ -13,6 +13,7 @@ import {
   inputRequestKind,
   STALE_CARD_MS,
 } from '../../../app/features/input/request-kind.tsx';
+import { installManualClock } from '@ferretry/app/testing';
 import { interact, mount } from '../../support/app/dom.ts';
 import { settle } from '../../support/app/dom-form.ts';
 import { FAKE_VALUE, terminalRequest } from '../../support/app/input-fixtures.ts';
@@ -84,6 +85,33 @@ describe('Vault’s request kind', () => {
     expect(heard).toBe(1);
     stop?.();
     expect(world.listening()).toBe(false);
+  });
+
+  it('reads again twice after an ask announcement, since the request is held a moment after the ask is raised, and stops with it', async () => {
+    const clock = installManualClock();
+    try {
+      const world = rig([]);
+      const kind = inputRequestKind(world.client as never);
+      let heard = 0;
+      const stop = kind.subscribe?.(() => {
+        heard += 1;
+      });
+      world.change();
+      expect(heard).toBe(1);
+      clock.advance(1_400);
+      expect(heard).toBe(1);
+      clock.advance(200);
+      expect(heard).toBe(2);
+      clock.advance(3_600);
+      expect(heard).toBe(3);
+      // Stopped: a pending follow-up never fires.
+      world.change();
+      stop?.();
+      clock.advance(10_000);
+      expect(heard).toBe(4);
+    } finally {
+      clock.restore();
+    }
   });
 
   it('has the machine look at the target again when asked to observe', async () => {
