@@ -136,6 +136,7 @@ function RepoGroup({
   project,
   listedElsewhere,
   onListed,
+  start,
 }: {
   readonly client: ProjectsClient;
   readonly source: WorktreeSource;
@@ -143,6 +144,8 @@ function RepoGroup({
   /** Every checkout another repository group of this project lists: a folder found here that one of them lists is theirs. */
   readonly listedElsewhere: ReadonlySet<string>;
   readonly onListed: (commonDir: string, paths: readonly string[]) => void;
+  /** False until the reads the person sees first (the ferret list) have answered: the herd of worktree reads starts after them. */
+  readonly start: boolean;
 }) {
   const { commonDir, name } = source;
   const [reading, setReading] = useState<Reading>({ kind: 'unread' });
@@ -181,6 +184,7 @@ function RepoGroup({
       );
   }, [reading, commonDir, onListed]);
   useEffect(() => {
+    if (!start) return undefined;
     let alive = true;
     void read(() => alive);
     // A ferret's turn starting or ending changes who is working here: read again, one read at a time.
@@ -205,7 +209,7 @@ function RepoGroup({
       alive = false;
       stop?.();
     };
-  }, [client, read]);
+  }, [client, read, start]);
 
   const adopt = (path: string): void => {
     setAdopting(path);
@@ -263,14 +267,30 @@ function RepoGroup({
   );
 }
 
+/** How long the worktree reads wait for the ferret list at most: a list that never answers (a computer that is away) does not hold them for ever. */
+export const WORKTREE_HOLD_MS = 4000;
+
 export function ProjectWorktrees({
   client,
   project,
+  start: answered = true,
+  holdMs = WORKTREE_HOLD_MS,
 }: {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
+  readonly holdMs?: number;
+  /** The Ferrets tab holds the reads back until its own list has answered, so 50 lists never stand in front of it. */
+  readonly start?: boolean;
 }) {
   const sources = useMemo(() => worktreeSources(project), [project]);
+  // The ferret list answered (or failed): go. Else go anyway after the hold.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (answered) return undefined;
+    const timer = setTimeout(() => setWaited(true), holdMs);
+    return () => clearTimeout(timer);
+  }, [answered, holdMs]);
+  const start = answered || waited;
   const [listed, setListed] = useState<Readonly<Record<string, readonly string[]>>>({});
   const onListed = useCallback((commonDir: string, paths: readonly string[]) => {
     setListed(previous => {
@@ -302,6 +322,7 @@ export function ProjectWorktrees({
             )
           }
           onListed={onListed}
+          start={start}
         />
       ))}
     </div>

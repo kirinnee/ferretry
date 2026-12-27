@@ -14,6 +14,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
+import { type FewAtOnce, fewAtOnce } from '../../lib/few-at-once.ts';
 import { baseName, normalizeProjectPath } from '../../lib/folders.ts';
 
 const LIST_ROUTE = 'GET /v1/worktrees/repo';
@@ -63,6 +64,20 @@ export const worktreeSources = (project: ProjectInfo): readonly WorktreeSource[]
   return sources;
 };
 
+/**
+ * Worktree lists are read twelve at a time per daemon (the computer runs sixteen requests at once): a project of a hundred repositories
+ * never fills the line, so a Send, the ferret list or a file read has places left and is never queued behind all of them.
+ */
+export const WORKTREE_READS_AT_ONCE = 12;
+const READERS = new WeakMap<ProjectsClient, FewAtOnce>();
+const readerOf = (client: ProjectsClient): FewAtOnce => {
+  const known = READERS.get(client);
+  if (known !== undefined) return known;
+  const made = fewAtOnce(WORKTREE_READS_AT_ONCE);
+  READERS.set(client, made);
+  return made;
+};
+
 export const readRepoWorktrees = async (
   client: ProjectsClient,
   source: WorktreeSource,
@@ -70,15 +85,17 @@ export const readRepoWorktrees = async (
   full = false,
 ): Promise<RepoWorktreeListResponse> =>
   RepoWorktreeListResponseSchema.parse(
-    await client.call(LIST_ROUTE, {
-      query: {
-        ...(source.project === undefined
-          ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
-          : { project: source.project }),
-        ...(full ? { full: '1' } : {}),
-      },
-      ...(full ? { quiet: false } : {}),
-    }),
+    await readerOf(client)(() =>
+      client.call(LIST_ROUTE, {
+        query: {
+          ...(source.project === undefined
+            ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
+            : { project: source.project }),
+          ...(full ? { full: '1' } : {}),
+        },
+        ...(full ? { quiet: false } : {}),
+      }),
+    ),
   );
 
 /** The checkouts Ferrets manages and still holds, each with the repository it was cut from: what joins a ferret's checkout to its project. */

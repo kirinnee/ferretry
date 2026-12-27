@@ -195,7 +195,7 @@ describe('ProjectDetailPage', () => {
     expect(window.location.search).toBe('?tab=ferrets');
     expect(sections()).toEqual(['Active ferrets', 'Branches & worktrees']);
     expect(must(mounted.container.querySelector('[data-project-agents="ready"]'), 'the ferrets').textContent).toContain(
-      'hayden',
+      'Hayden',
     );
 
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
@@ -433,10 +433,11 @@ describe('ProjectDetailPage header (follow-ups)', () => {
     );
     await settled(mounted, c => c.querySelector('[data-project-agents="ready"]') !== null, 'the ferret list');
     const text = mounted.container.querySelector('[data-project-agents="ready"]')?.textContent ?? '';
-    expect(text).toContain('nested-one');
-    expect(text).toContain('attached-one');
-    expect(text).toContain('worktree-one');
-    expect(text).not.toContain('stranger-one');
+    // A ferret is named by its task, else its folder, with the call name small beside it (Home's rule): the call names are shown too.
+    expect(text).toContain('Nested-One');
+    expect(text).toContain('Attached-One');
+    expect(text).toContain('Worktree-One');
+    expect(text).not.toContain('Stranger-One');
     await mounted.unmount();
   });
 });
