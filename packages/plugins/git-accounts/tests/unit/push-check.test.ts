@@ -462,6 +462,10 @@ describe('gh writes use the project fence', () => {
     ['POST', 'actions/runs/1/cancel'],
     ['POST', 'actions/jobs/1/rerun'],
     ['POST', 'check-runs/1/rerequest'],
+    ['PUT', 'pulls/1/update-branch'],
+    ['POST', 'labels'],
+    ['PATCH', 'labels/bug'],
+    ['PUT', 'issues/1/lock'],
   ])
     test(`REST ${method} ${endpoint} stays in the project`, () => {
       expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', method as string])).toBeUndefined();
@@ -469,7 +473,8 @@ describe('gh writes use the project fence', () => {
     });
   test('REST allow-list is method-specific and unsupported endpoints remain readable', () => {
     expect(judge(['api', 'repos/acme/app/pulls/1/merge', '-X', 'POST'])).toContain('not a supported');
-    expect(judge(['api', 'repos/acme/app/pulls/1/update-branch', '-X', 'PUT'])).toContain('not a supported');
+    expect(judge(['api', 'repos/acme/app/releases', '-X', 'POST'])).toContain('"Make or change a release" is not open');
+    expect(judge(['api', 'user/repos', '-f', 'name=x'])).toContain('"Make a repository" is not open');
     expect(judge(['api', 'repos/acme/other/hooks', '-X', 'GET'])).toBeUndefined();
     expect(judge(['api', 'graphql', '-f', 'query=mutation {addComment}'])).toBeDefined();
   });

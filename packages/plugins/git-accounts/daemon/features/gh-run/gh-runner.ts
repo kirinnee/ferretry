@@ -20,6 +20,7 @@ import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { MergeHold, PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
+  ghRows,
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
   type GhRunAnswer,
@@ -37,7 +38,9 @@ import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository
 import { remoteRepository } from '../../../contract/repository.ts';
 import { ghWriteRefusal } from '../push-check/gh-write.ts';
 import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
-import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import { branchPull, type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import { projectWriteRefusal } from '../push-check/policy.ts';
+import { updateBranch } from './branch-update.ts';
 
 const PLAIN_RUN_MS = 120_000;
 /** The seam clamps a run to 5 minutes; a followed workflow gets all of it. */
@@ -56,6 +59,8 @@ const whichAccount = (repositories: string): string =>
   `This folder is in no repository, and its project's do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
+
+const HOLDS_SECRET = 'Refused: this text holds a value your Vault keeps secret. Take it out: GitHub shows a text to everybody who can read it.';
 
 /** Who is calling: a ferret (with the one folder it may work in) or a person. */
 export interface GhCaller {
@@ -79,6 +84,8 @@ export interface GhRunnerDeps {
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** Whether a text holds a value the Vault keeps: a ferret never sends one to GitHub. */
+  readonly holdsSecret?: (text: string) => Promise<boolean>;
   /**
    * `PullsPort.mergeOrder` (#3576): what the board's merge gate holds this pull request for (task waits and the project's repo
    * order), typed so no hold, a hold and an unreadable gate are three answers. Rejects when Board cannot be read, which is an
@@ -197,17 +204,20 @@ export class GhRunner {
         );
       argv = withRepository(argv, repo);
     }
-    const writeRefused =
-      caller.ferret === undefined
-        ? undefined
-        : ghWriteRefusal(
-            argv,
-            repo,
-            projects.find(each => each.id === found?.project),
-            account,
-            accounts,
-          );
-    if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
+    const project = projects.find(each => each.id === found?.project);
+    if (caller.ferret !== undefined) {
+      const writeRefused = ghWriteRefusal(argv, repo, project, account, accounts);
+      if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
+      if ((await this.deps.holdsSecret?.(argv.join('\n'))) === true) return refused(HOLDS_SECRET, { account: account.id });
+      if (project !== undefined && ghRows(argv)?.includes('branch') === true) {
+        const update = await updateBranch(argv, repo, {
+          read: path => this.deps.accounts.api(account.id, { method: 'GET', path }),
+          refusal: target => projectWriteRefusal(target, project, account, accounts),
+        });
+        if ('refused' in update) return refused(update.refused, { account: account.id });
+        argv = update.argv;
+      }
+    }
 
     // A ferret's merge needs consent, found in one place and named in the record (owner, Q4).
     let consent: MergeConsentSource | undefined;
@@ -579,10 +589,3 @@ const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
 const BY_NUMBER =
   'Name the pull request by its number or its address so Ferretry knows exactly which one: `gh pr merge 12`.';
-
-/** The pull request of a branch, when exactly one is open. */
-const branchPull = (body: unknown): number | undefined => {
-  const rows = Array.isArray(body) ? (body as { number?: unknown }[]) : [];
-  const only = rows.length === 1 ? rows[0]?.number : undefined;
-  return typeof only === 'number' && Number.isSafeInteger(only) && only > 0 ? only : undefined;
-};

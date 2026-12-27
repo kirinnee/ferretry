@@ -1,13 +1,13 @@
 /** Formatting is data for a different, tokenless child; it must never reach credential-bearing gh. */
 import { ApiError } from '@ferretry/kernel/contract';
-import { GIT_ACCOUNT_CODES } from '../../contract/index.ts';
+import { GIT_ACCOUNT_CODES, MAX_GH_ARG_LENGTH, MAX_GH_ARGS } from '../../contract/index.ts';
 
 const refuse = (message: string): never => {
   throw new ApiError(403, message, GIT_ACCOUNT_CODES.invalidRequest);
 };
 
 export function splitGhFormat(args: readonly string[]): { argv: readonly string[]; filter?: string } {
-  if (args.length === 0 || args.length > 64 || args.some(arg => arg.length > 16 * 1024 || arg.includes('\0')))
+  if (args.length === 0 || args.length > MAX_GH_ARGS || args.some(arg => arg.length > MAX_GH_ARG_LENGTH || arg.includes('\0')))
     refuse('gh is not run that way: wrong number of arguments, or an argument is too long or has a NUL');
   const argv: string[] = [];
   let filter: string | undefined;
