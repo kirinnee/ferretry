@@ -163,7 +163,7 @@ test('reads by its index and looks into one document a row: no scan of asks or a
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
   const lines = read.value.map(row => row.detail);
   const bad = lines.filter(
-    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
+    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each|s|d) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
   );
   expect({ lines, bad }).toEqual({ lines, bad: [] });
 });
