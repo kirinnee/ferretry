@@ -10,6 +10,7 @@ type Quota = Pick<
   | 'weeklyPercent'
   | 'fiveHourResetAt'
   | 'weeklyResetAt'
+  | 'readAt'
   | 'atLimit'
   | 'authOk'
   | 'balance'
