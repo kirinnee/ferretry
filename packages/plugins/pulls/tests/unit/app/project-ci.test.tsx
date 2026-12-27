@@ -116,16 +116,42 @@ describe('the CI tab', () => {
     const navigated: string[] = [];
     const mounted = await mount(runs(fake(two), navigated));
     await shown(mounted, '[data-project-runs]');
-    expect(mounted.container.querySelector('[data-ci-main]')?.textContent).toContain('CI fails');
+    expect(mounted.container.querySelector('[data-ci-main]')?.textContent).toContain('Fails');
     expect(mounted.container.querySelector('[data-ci-main]')?.textContent).toContain('Fix cart');
     // Commit b: running AND failing = failing, newest first; commit a: lint fails, test's newest try (3) passes = failing.
     expect(rowsOf(mounted)).toEqual([
       ['b', 'failing'],
       ['a', 'failing'],
     ]);
-    const first = must(mounted.container.querySelector('[data-run-row] a'), 'the first row link');
-    expect(first.getAttribute('href')).toBe('/d/box/ci-run/8');
+    // A press opens the commit in place with its workflows, each its own link (the worst first).
+    await interact(() =>
+      (must(mounted.container.querySelector('[data-run-row] button'), 'the row') as HTMLElement).click(),
+    );
+    const links = [...mounted.container.querySelectorAll('[data-ci-workflow] a')].map(each =>
+      each.getAttribute('href'),
+    );
+    expect(links).toEqual(['/d/box/ci-run/8', '/d/box/ci-run/9']);
     await mounted.unmount();
+  });
+
+  it('a press on the main row opens the newest commit the same way; a commit with ONE workflow goes to its run at once', async () => {
+    const one = overview(withCi({ runs: [run(4, { ci: 'failing' })], runsAt: AT, main: mainOf('failing') }));
+    const mounted = await mount(runs(fake(() => one)));
+    await shown(mounted, '[data-project-runs]');
+    expect(must(mounted.container.querySelector('[data-ci-main] a'), 'main link').getAttribute('href')).toBe(
+      '/d/box/ci-run/4',
+    );
+    expect(must(mounted.container.querySelector('[data-run-row] a'), 'row link').getAttribute('href')).toBe(
+      '/d/box/ci-run/4',
+    );
+    await mounted.unmount();
+    const many = await mount(runs(fake(two)));
+    await shown(many, '[data-ci-main]');
+    await interact(() =>
+      (must(many.container.querySelector('[data-ci-main] button'), 'main row') as HTMLElement).click(),
+    );
+    expect(many.container.querySelectorAll('[data-ci-main] [data-ci-workflow]').length).toBe(2);
+    await many.unmount();
   });
 
   it('says "Not read since" in place of the CI word, with the old commit under it', async () => {
@@ -207,6 +233,43 @@ describe('the CI tab model', () => {
     const address = withCiScope('/p', '?tab=runs', { repo: 'octo/demo', branch: 'fix' });
     expect(address).toBe('/p?tab=runs&repo=octo%2Fdemo&branch=fix');
     expect(readCiScope(address.slice(2))).toEqual({ repo: 'octo/demo', branch: 'fix' });
+  });
+
+  it('minutes are the LONGEST single workflow, never first start to last end', () => {
+    const nightly = overview(
+      withCi({
+        runs: [
+          run(1, {
+            name: 'test',
+            startedAt: '2026-02-02T11:00:00Z',
+            updatedAt: '2026-02-02T11:04:00Z',
+            event: 'schedule',
+          }),
+          run(2, { name: 'lint', startedAt: '2026-02-03T11:00:00Z', updatedAt: '2026-02-03T11:02:00Z' }),
+        ],
+        runsAt: AT,
+        main: mainOf('passing'),
+      }),
+    ).projects[0];
+    expect(ciTab(must(nightly, 'the project')).rows[0]?.minutes).toBe(4);
+  });
+
+  it('the chips narrow to running and failed, with counts', () => {
+    const some = overview(
+      withCi({
+        runs: [
+          run(1, { ci: 'failing' }),
+          run(2, { ci: 'running', headSha: 'b'.repeat(40) }),
+          run(3, { ci: 'passing', headSha: 'c'.repeat(40) }),
+        ],
+        runsAt: AT,
+        main: mainOf('passing'),
+      }),
+    ).projects[0];
+    const all = ciTab(must(some, 'the project'));
+    expect([all.rows.length, all.counts]).toEqual([3, { running: 1, failed: 1 }]);
+    expect(ciTab(must(some, 'the project'), { state: 'failed' }).rows.map(each => each.ci)).toEqual(['failing']);
+    expect(ciTab(must(some, 'the project'), { state: 'running' }).rows.map(each => each.ci)).toEqual(['running']);
   });
 
   it('10 repositories with 200 PRs each and 30 runs are folded in well under a frame budget', () => {

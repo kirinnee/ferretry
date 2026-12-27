@@ -3,3 +3,5 @@ export const REPO = 'acme/orchard';
 export const NUMBER = 12;
 /** The commit the stand-in GitHub says the pull request is at, and the one the judge passed. */
 export const HEAD = 'a'.repeat(40);
+/** The newest commit of its default branch. */
+export const MAIN = 'b'.repeat(40);

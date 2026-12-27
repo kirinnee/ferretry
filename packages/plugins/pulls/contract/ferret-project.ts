@@ -53,7 +53,8 @@ export function ferretRepoStatus(watched: WatchedRepo, folder?: string): FerretR
     repo: watched.repo,
     ...(folder === undefined ? {} : { folder }),
     ...(facts.branch === undefined ? {} : { branch: facts.branch }),
-    ...(facts.commit === undefined ? {} : { sha: facts.commit.sha }),
+    // The commit the word is about: with "CI fails, 1 commit ago" the newest one is not the red one.
+    ...(facts.ci.sha === undefined ? {} : { sha: facts.ci.sha }),
     ci: facts.ci.code,
     word: facts.mainState === 'empty' ? NO_COMMITS_WORD : facts.ci.word,
     pulls: {

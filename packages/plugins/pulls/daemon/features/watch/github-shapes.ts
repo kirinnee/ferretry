@@ -79,4 +79,3 @@ export const RawCommitSchema = z.object({
   author: User.nullable().optional(),
   committer: User.nullable().optional(),
 });
-export type RawCommit = z.infer<typeof RawCommitSchema>;

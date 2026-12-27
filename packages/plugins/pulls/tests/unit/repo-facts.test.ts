@@ -95,7 +95,7 @@ describe('repoFacts', () => {
         runsAt: AT,
       }),
     );
-    expect(facts.ci).toEqual({ code: 'failing', word: 'CI fails, 1 commit ago', commitsAgo: 1 });
+    expect(facts.ci).toEqual({ code: 'failing', word: 'CI fails, 1 commit ago', commitsAgo: 1, sha: older.sha });
     // None of the five has a run: a real "No CI".
     expect(
       repoFacts(repo({ main: { branch: 'main', commits: [commit, older], ci: 'none', lookedAt: AT }, runs: [] })).ci

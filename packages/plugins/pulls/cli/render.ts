@@ -1,7 +1,7 @@
 /** `fy pr status` as words. Pure: an answer in, lines out. A stranger's text is never in an answer, so none is printed. */
 import type { FerretPull } from '../contract/index.ts';
 import { PULLS_CODES } from '../contract/index.ts';
-import { mainLine, redMainCommands } from './project-lines.ts';
+import { mainLine, plainBranch, redMainCommands } from './project-lines.ts';
 
 const REVIEW: Readonly<Record<string, string>> = {
   none: 'no review yet',
@@ -26,7 +26,7 @@ export function statusLines(answer: FerretPull): readonly string[] {
         ];
       return [
         `No PR for ${answer.branch} yet.`,
-        `Push it (git push -u origin HEAD), then: gh pr create --head ${answer.branch} --title "…" --body "…"`,
+        `Push it (git push -u origin HEAD), then: gh pr create --head ${plainBranch(answer.branch) ?? '<branch>'} --title "…" --body "…"`,
       ];
     case 'unknown':
       return [

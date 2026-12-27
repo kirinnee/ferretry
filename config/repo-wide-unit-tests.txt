@@ -1,6 +1,7 @@
 # Unit tests that live in one package but read EVERY file of the repository, in the test itself or through a helper it imports
 # (scripts/ci/repo-wide-unit.ts says how one is found). The preflight runs all of them on every diff.
 # scripts/ci/repo-wide-unit.test.ts keeps this list true both ways.
+packages/app/tests/unit/css/no-has-any-but.test.ts
 packages/app/tests/unit/layout/required-parts.test.ts
 packages/app/tests/unit/shell/nix-update-lines.test.ts
 packages/app/tests/unit/theme-axes.test.ts

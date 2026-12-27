@@ -46,7 +46,13 @@ export interface RepoFacts {
    * has no run (a release or `[skip ci]` commit) and an older one of the five held does, `commitsAgo` says how many commits
    * back the word is from, and the word says it too.
    */
-  readonly ci: { readonly code: CiState | 'not-read'; readonly word: string; readonly commitsAgo?: number };
+  readonly ci: {
+    readonly code: CiState | 'not-read';
+    readonly word: string;
+    readonly commitsAgo?: number;
+    /** The commit the word is ABOUT (main's newest, or the older one `commitsAgo` names): show this sha beside the word, never the newest's. */
+    readonly sha?: string;
+  };
   /** Open PRs held (at most the newest 30 a look reads). */
   readonly openPulls: number;
   /** True when the repository has more open PRs than are held: draw "30+", and "of the newest 30" for the failing count. */
@@ -69,17 +75,20 @@ export interface RepoFacts {
 }
 
 /** The CI word of main: the newest commit's; with none, the nearest older commit of the five that has a held run. */
-function mainCiOf(repo: WatchedRepo): { readonly code: CiState; readonly commitsAgo?: number } | undefined {
+function mainCiOf(
+  repo: WatchedRepo,
+): { readonly code: CiState; readonly commitsAgo?: number; readonly sha?: string } | undefined {
   const main = repo.main;
   if (main === undefined || main.ci === undefined) return undefined;
   if (main.commits.length === 0) return { code: 'none' };
-  if (main.ci !== 'none') return { code: main.ci };
+  const newest = main.commits[0]?.sha;
+  if (main.ci !== 'none') return { code: main.ci, ...(newest === undefined ? {} : { sha: newest }) };
   for (const [ago, commit] of main.commits.entries()) {
     if (ago === 0) continue;
     const runs = (repo.runs ?? []).filter(run => run.headSha === commit.sha);
-    if (runs.length > 0) return { code: worstCi(runs.map(run => run.ci)), commitsAgo: ago };
+    if (runs.length > 0) return { code: worstCi(runs.map(run => run.ci)), commitsAgo: ago, sha: commit.sha };
   }
-  return { code: 'none' };
+  return { code: 'none', ...(newest === undefined ? {} : { sha: newest }) };
 }
 
 /** How long a finished run took, in whole minutes (at least 1), from `startedAt` and `updatedAt`. */
@@ -107,6 +116,7 @@ export function repoFacts(repo: WatchedRepo): RepoFacts {
       code,
       word: code === 'not-read' ? CI_NOT_READ : `${CI_WORDS[code].card}${agoWord}`,
       ...(found?.commitsAgo === undefined ? {} : { commitsAgo: found.commitsAgo }),
+      ...(found?.sha === undefined ? {} : { sha: found.sha }),
     },
     openPulls: repo.pulls.length,
     openPullsMore: more,
