@@ -113,6 +113,7 @@ export function WayOut({
   onStartOver,
   onCancel,
   extra,
+  lead,
 }: {
   readonly busy: boolean;
   readonly onStartOver: (() => void) | undefined;
@@ -120,10 +121,13 @@ export function WayOut({
   readonly onCancel: (() => void) | undefined;
   /** One more quiet button in the same row (the setup page's "Use a key instead"). */
   readonly extra?: ReactNode;
+  /** A quiet control that stands FIRST in the same row, at the same height and gap (the device code's "Why"). */
+  readonly lead?: ReactNode;
 }) {
-  if (onStartOver === undefined && onCancel === undefined && extra === undefined) return null;
+  if (onStartOver === undefined && onCancel === undefined && extra === undefined && lead === undefined) return null;
   return (
     <div className="flex flex-wrap items-center gap-2" data-sign-in-secondary="">
+      {lead}
       <StartOverButton onStartOver={onStartOver} busy={busy} />
       {extra}
       {onCancel === undefined ? null : (

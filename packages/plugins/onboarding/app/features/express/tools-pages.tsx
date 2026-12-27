@@ -202,3 +202,34 @@ export function LinePage({
     </Page>
   );
 }
+
+/** The question page before the machine has been read: a quiet line and Back, so the page is never blank. */
+export function LookingPage({
+  onBack,
+  failed,
+  onTry,
+}: {
+  readonly onBack: () => void;
+  /** The read is over and gave nothing: the page says so and offers one more read, never "Looking" for ever. */
+  readonly failed: boolean;
+  readonly onTry: () => void;
+}): ReactNode {
+  return (
+    <Page
+      title={failed ? 'Your computer did not answer' : 'Looking at your computer…'}
+      line={failed ? 'Try again, or go back.' : 'This takes a moment.'}
+      page="express.looking"
+      pose="think"
+      back={{ onClick: onBack }}
+      next={{ label: 'Next', hidden: true }}
+    >
+      <div data-express-looking="">
+        {failed ? (
+          <Button variant="primary" onClick={onTry} data-express-try="">
+            Try again
+          </Button>
+        ) : null}
+      </div>
+    </Page>
+  );
+}
