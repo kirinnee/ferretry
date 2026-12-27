@@ -11,6 +11,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   browserWebRtcDialer,
+  OWN_TRAFFIC_BYTES,
   WEBRTC_CHANNEL_OPEN_DEADLINE_MS,
   WEBRTC_NO_PATH_REASON,
   WebRtcCarrier,
@@ -63,6 +64,7 @@ class ManualTimers implements WebRtcTimers {
 class FakeChannel implements WebRtcDataChannelLike {
   readyState = 'connecting';
   binaryType = 'blob';
+  bufferedAmount = 0;
   readonly sent: Array<ArrayBuffer | string> = [];
   closed = false;
   onopen: (() => void) | null = null;
@@ -1038,6 +1040,53 @@ describe('the WebRTC dialer', () => {
     should(requests).have.length(1);
   });
 
+  it('should say that the page’s own traffic was in the way of an answer, and only while it was', async () => {
+    // Arrange
+    const built = harness();
+    const { subject, timers } = built;
+    const nothingYet = subject.busy(3_000);
+    const socket = await connected(built);
+    timers.advance(60_000);
+    const channel = built.peers[0]?.channels[0] as FakeChannel;
+    const answered = (after: number): boolean => {
+      socket.sendText('fy-ping');
+      timers.advance(after);
+      channel.onmessage?.({ data: 'fy-pong' });
+      return subject.busy(after);
+    };
+
+    // Act
+    const quiet = answered(3_000);
+    timers.advance(60_000);
+    channel.bufferedAmount = OWN_TRAFFIC_BYTES;
+    socket.sendText('fy-ping');
+    channel.bufferedAmount = 0;
+    timers.advance(3_000);
+    const uploading = subject.busy(3_000);
+    timers.advance(60_000);
+    for (let part = 0; part < 4; part += 1) {
+      channel.onmessage?.({ data: new ArrayBuffer(OWN_TRAFFIC_BYTES / 4) });
+      timers.advance(1_500);
+    }
+    const downloading = subject.busy(3_000);
+    timers.advance(60_000);
+    const over = answered(3_000);
+    // What waited on a session that ended is in nobody's way.
+    channel.bufferedAmount = OWN_TRAFFIC_BYTES;
+    socket.close();
+    const ended = subject.busy(3_000);
+
+    // Assert
+    should({ nothingYet, quiet, uploading, downloading, over, ended }).deepEqual({
+      nothingYet: false,
+      quiet: false,
+      uploading: true,
+      downloading: true,
+      over: false,
+      ended: false,
+    });
+  });
+
   it('should say a connection stands only while it is up, and only for the daemon it reaches', async () => {
     // Arrange
     const { subject, peers, attempt, connectNewest } = dialer();
@@ -1057,6 +1106,9 @@ describe('the WebRTC dialer', () => {
       true,
       false,
     ]);
+    const channel = peers[0]?.channels[0] as FakeChannel;
+    channel.bufferedAmount = OWN_TRAFFIC_BYTES;
+    should([subject.busy('daemon-a', 3_000), subject.busy('daemon-b', 3_000)]).deepEqual([true, false]);
     subject.release('daemon-a');
     should(peers[0]?.closed).be.true();
     should(subject.standing('daemon-a')).be.false();

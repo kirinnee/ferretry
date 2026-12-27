@@ -52,22 +52,42 @@ describe('a watch file from a computer that skipped releases', () => {
     expect((await second.store.read(PROJECT))?.repos[0]?.repo.name).toBe('demo');
   });
 
-  test('a refusal that is not "too old" stands: a disk error is passed on and a file of a newer Ferretry is never written over', async () => {
-    const broken = createMemoryHostFs();
-    broken.seed(PATH, OLD);
+  test('a disk error is passed on and a readable file stays byte for byte; a file of a newer Ferretry is never written over', async () => {
+    const GOOD = JSON.stringify({ format: 3, repos: [] });
+    const readable = createMemoryHostFs();
+    readable.seed(PATH, GOOD);
     const fails = start({
-      ...broken,
+      ...readable,
       writeAtomic: async () => {
         throw new Error('invented disk fault');
       },
     });
-    await expect(fails.store.write(PROJECT, SNAPSHOT)).rejects.toThrow();
-    expect(await broken.readText(PATH)).toBe(OLD);
+    await expect(fails.store.write(PROJECT, SNAPSHOT)).rejects.toThrow('invented disk fault');
+    expect(await readable.readText(PATH)).toBe(GOOD);
 
     const newer = start();
     const text = JSON.stringify({ format: 4, repos: [] });
     newer.disk.seed(PATH, text);
     await expect(newer.store.write(PROJECT, SNAPSHOT)).rejects.toThrow();
     expect(await newer.disk.readText(PATH)).toBe(text);
+  });
+
+  test('a format 1 file and a disk error: refused, the project then reads as never looked, and the next good write makes format 3', async () => {
+    const disk = createMemoryHostFs();
+    disk.seed(PATH, OLD);
+    let failing = true;
+    const store = start({
+      ...disk,
+      writeAtomic: async (...args) => {
+        if (failing) throw new Error('invented disk fault');
+        return await disk.writeAtomic(...args);
+      },
+    }).store;
+    await expect(store.write(PROJECT, SNAPSHOT)).rejects.toThrow('invented disk fault');
+    // Nobody could read that file, and a missing one reads as never looked too.
+    expect(await store.read(PROJECT)).toBeUndefined();
+    failing = false;
+    await store.write(PROJECT, SNAPSHOT);
+    expect(JSON.parse((await disk.readText(PATH)) ?? '{}').format).toBe(3);
   });
 });

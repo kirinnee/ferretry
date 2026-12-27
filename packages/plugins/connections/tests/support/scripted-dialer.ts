@@ -17,7 +17,7 @@ export function scriptedDialer(network: Pick<BrowserNetwork, 'openSocket'>, time
   const channels: RelayCarrierSocket[] = [];
   const released: string[] = [];
   /** Whether the connection is up: it is from the first channel until it is released, or until a test takes it down. */
-  const peer = { up: false };
+  const peer = { up: false, busy: false };
   const dial = async (attempt: WebRtcAttempt): Promise<RelayCarrierSocket> => {
     attempts.push(attempt);
     if (behaviour === 'fails') throw new Error(NO_PATH);
@@ -38,6 +38,7 @@ export function scriptedDialer(network: Pick<BrowserNetwork, 'openSocket'>, time
         released.push(daemonId);
       },
       standing: () => peer.up,
+      busy: () => peer.busy,
     },
     peer,
     attempts,
