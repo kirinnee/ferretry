@@ -1,7 +1,6 @@
 # Together AI for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint): one key, both CLIs.
 label: Together AI
 summary: Claude Code and Codex on open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.
-group: makers
 docs: https://docs.together.ai/docs/inference/messages-api
 verified: '2026-12-26'
 catalog: together
