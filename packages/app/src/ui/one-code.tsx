@@ -15,7 +15,7 @@ import { type PasteKind, judgePaste } from './paste-judge.ts';
 import { Button } from './primitives.tsx';
 import { SecretInput, useSecretField } from './secret-field.tsx';
 
-export type TakeHow = 'paste' | 'enter' | 'button';
+type TakeHow = 'paste' | 'enter' | 'button';
 
 export interface OneCode {
   /** Judge what is in the field and, when it may go, send it. */
