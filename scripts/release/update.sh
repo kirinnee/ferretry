@@ -529,10 +529,10 @@ take_large_over() {
   plain_dir "${home}/state" && plain_dir "${home}/state/ferrets" && plain_dir "${home}/state/ferrets/sessions" || return 0
   for from in "${folders[@]}"; do
     left=0
-    plain_dir "${from}/state" && plain_dir "${from}/state/ferrets" && plain_dir "${from}/state/ferrets/sessions" || continue
+    if ! { plain_dir "${from}/state" && plain_dir "${from}/state/ferrets" && plain_dir "${from}/state/ferrets/sessions"; }; then continue; fi
     for session in "${from}"/state/ferrets/sessions/*; do
       there="${home}/state/ferrets/sessions/${session##*/}"
-      plain_dir "${session}" && plain_dir "${session}/attachments" && plain_dir "${session}/attachments/large" || continue
+      if ! { plain_dir "${session}" && plain_dir "${session}/attachments" && plain_dir "${session}/attachments/large"; }; then continue; fi
       plain_dir "${there}" || continue
       if [ -L "${there}/attachments" ]; then continue; fi
       if [ ! -e "${there}/attachments" ]; then
