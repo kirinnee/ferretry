@@ -27,8 +27,13 @@ import { HOST_PROGRAMS, type HostProgram } from '../lib/host/protocol.ts';
 /** The descriptor the host's answers leave on: the daemon opens it as the child's extra pipe 0 (`extraPipes: 1`). */
 const FRAME_FD = 3;
 
-/** The host asks to be run a little behind the daemon and the ferrets' own harnesses' foreground work: nice only (docs/voice/host.md). */
-const HOST_NICE = 10;
+/**
+ * What a Mac's host still asks for at its start: a little behind the daemon and the ferrets' work, nice only. On macOS a priority belongs to the
+ * PROCESS, so the host cannot lower one lane alone; its own cure waits for a real Mac run (docs/voice/host.md). On LINUX the host lowers nothing:
+ * a priority belongs to a thread there, the real-time lane (speaking, hearing, voice detection, Opus) stays at the level it was started with, and
+ * only the bulk thread lowers itself at its own start (`bulk.worker.ts`).
+ */
+const MAC_HOST_NICE = 10;
 
 /** The channel number the bulk lane answers under when it ends on its own. */
 const BULK_CHANNEL = 0;
@@ -61,7 +66,7 @@ const isProgram = (value: unknown): value is HostProgram => HOST_PROGRAMS.includ
 
 async function host(): Promise<void> {
   try {
-    setPriority(HOST_NICE);
+    if (process.platform !== 'linux') setPriority(MAC_HOST_NICE);
   } catch {
     // A system that will not say is one that runs the host at its own priority: nothing to do about it.
   }

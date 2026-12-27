@@ -15,6 +15,7 @@ import {
   ConversationSourceSchema,
   HarnessKeySchema,
   RuntimeNameSchema,
+  type StartFailure,
   StartOptionsSchema,
   START_NEVER_RAN,
 } from '@ferretry/core-ferrets/contract';
@@ -101,6 +102,33 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
   });
 }
 
+/** The form a start was sent from, read back out of its body; `undefined` when it is no body this build knows. */
+export function draftOfAttempt(attempt: StartAttempt): NewFerretDraft | undefined {
+  let sent: unknown;
+  try {
+    sent = JSON.parse(attempt.payload);
+  } catch {
+    return undefined;
+  }
+  const body = StartBodySchema.safeParse(sent);
+  if (!body.success) return undefined;
+  const { runtime, folder, model, mode, fast, remoteControl, title, prompt } = body.data;
+  const { harnessConversation, conversationSource, harness } = body.data;
+  return {
+    runtime,
+    folder,
+    model: model ?? '',
+    mode: mode === 'interactive' ? 'interactive' : 'auto',
+    fast: fast === true,
+    remoteControl: remoteControl === true,
+    title: title ?? '',
+    prompt: prompt ?? '',
+    ...(harnessConversation === undefined ? {} : { harnessConversation }),
+    ...(conversationSource === undefined ? {} : { conversationSource }),
+    ...(harness === undefined ? {} : { harness }),
+  };
+}
+
 const StartedSchema = z.object({ id: z.string().min(1), notice: z.string().min(1).optional() });
 
 /** A started ferret: its id, and the daemon's one sentence when it went on without something the start asked for. */
@@ -138,6 +166,25 @@ export function startAttemptFor(draft: NewFerretDraft, held?: StartAttempt): Sta
 export const startIsOver = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && error.code === START_NEVER_RAN;
 
+/** The daemon's own reasons for not starting a ferret (`StartFailure`): with one of these, none came of the request. */
+const START_REFUSALS: ReadonlySet<unknown> = new Set<StartFailure['code'] | typeof START_NEVER_RAN>([
+  'refused',
+  'folder',
+  'unservable_model',
+  'harness_not_installed',
+  'state_home',
+  'state_home_unresolved',
+  'login_unavailable',
+  START_NEVER_RAN,
+]);
+
+/**
+ * Whether the START itself was refused. A 401, 403 or 429 is not that: it is answered before the start is looked at, and the
+ * same request sent a moment before, whose answer was lost, may have started the ferret.
+ */
+export const startWasRefused = (error: unknown): boolean =>
+  error instanceof Error && 'code' in error && START_REFUSALS.has(error.code);
+
 /** Whether a call died without an answer from the daemon (a dropped carrier, a network error, a deadline): the start may still have happened. */
 function lostAnswer(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
@@ -150,6 +197,30 @@ const sha256Hex = async (text: string): Promise<string | undefined> => {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 };
+
+/** The daemon's record of the start that carried this attempt, or `undefined` when it knows none (or did not answer). */
+async function recordOfAttempt(client: FerretsClient, attempt: StartAttempt): Promise<unknown> {
+  const digest = await sha256Hex(attempt.payload).catch(() => undefined);
+  if (digest === undefined) return undefined;
+  return await client
+    .call('GET /v1/ferrets/by-request/:requestId', {
+      params: { requestId: attempt.requestId },
+      query: { payload: digest },
+    })
+    .catch(() => undefined);
+}
+
+/** A ferret that is up. One still `starting` may yet fail, and a `stopped` one may never have run: neither confirms a start. */
+const UpSchema = z.object({
+  id: z.string().min(1),
+  state: z.string().refine(at => at !== 'starting' && at !== 'stopped'),
+});
+
+/** The ferret this attempt started, once it is up. A question only: it never starts one. */
+export async function startedByAttempt(client: FerretsClient, attempt: StartAttempt): Promise<string | undefined> {
+  const up = UpSchema.safeParse(await recordOfAttempt(client, attempt));
+  return up.success ? up.data.id : undefined;
+}
 
 /**
  * Starts the ferret the draft describes and answers its id (and the daemon's notice, when it started without Fast).
@@ -181,14 +252,7 @@ export async function startFerret(
   } catch (error) {
     if (!lostAnswer(error)) throw error;
   }
-  const digest = await sha256Hex(payload).catch(() => undefined);
-  const recovered =
-    digest === undefined
-      ? undefined
-      : await client
-          .call('GET /v1/ferrets/by-request/:requestId', { params: { requestId }, query: { payload: digest } })
-          .then(startedOf)
-          .catch(() => undefined);
-  if (recovered === undefined) throw original;
-  return recovered;
+  const record = StartedSchema.safeParse(await recordOfAttempt(client, { requestId, payload }));
+  if (!record.success) throw original;
+  return startedOf(record.data);
 }

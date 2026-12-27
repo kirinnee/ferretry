@@ -1,0 +1,82 @@
+/**
+ * WHAT IS TYPED ON THE NEW FERRET PAGE OUTLIVES A RELOAD (an update loads an open page again by itself). Kept in this
+ * browser, apart for each machine: the first message, the name and the folder. Runtime, model, mode and the switches are
+ * picked anew, with ONE exception: a start that was sent and not yet confirmed keeps its request id and its exact body, so
+ * the same press after a reload is the same request and never starts a second ferret.
+ *
+ * A machine holds a few of these, the newest first: words another page handed over stand in the box INSTEAD of the kept
+ * ones and never wipe them, and two tabs each write their own. One goes when its ferret has started, when the person
+ * empties the box, or with the machine. A browser that refuses storage simply keeps nothing.
+ *
+ * No React here: the app half's `forget` loads this module.
+ */
+
+import { localKey, type KeyValueStore, readRecord, removeRecord, writeRecord } from '@ferretry/app';
+import { ConversationSourceSchema, HarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { z } from 'zod';
+
+const KeptPickSchema = z.object({
+  key: z.string(),
+  harness: HarnessKeySchema,
+  conversation: z.string(),
+  source: ConversationSourceSchema.optional(),
+  folder: z.string(),
+  title: z.string(),
+});
+
+const KeptFormSchema = z.object({
+  id: z.string().min(1),
+  prompt: z.string(),
+  title: z.string(),
+  folder: z.string(),
+  /** Set while the folder is one that was picked, not typed (see `NewFerretDraft.folderExact`). */
+  folderExact: z.string().optional(),
+  /** Where these words were typed: the place in the browser's history (`fyEntry`) and what its address named. */
+  link: z
+    .object({ entry: z.string().optional(), agent: z.string().optional(), folder: z.string().optional() })
+    .optional(),
+  /** The start that was sent for these words and not confirmed yet, and the conversation it continues. */
+  attempt: z.object({ requestId: z.string().min(1), payload: z.string() }).optional(),
+  picked: KeptPickSchema.optional(),
+});
+export type KeptForm = z.infer<typeof KeptFormSchema>;
+
+/** How many a machine holds; the oldest goes first. */
+const MAX_KEPT_FORMS = 10;
+
+const keyOf = (daemon: string): string => localKey('ferrets', 'new-ferret', daemon);
+
+/** Browser privacy settings may make even touching `localStorage` throw. */
+const browserStorage = (): KeyValueStore | null => {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const readForms = (daemon: string): readonly KeptForm[] =>
+  readRecord(browserStorage(), keyOf(daemon), z.array(KeptFormSchema)) ?? [];
+
+/** What was typed last for this machine and has not started yet. */
+export const keptForm = (daemon: string): KeptForm | undefined => readForms(daemon)[0];
+
+/** Keeps the form as the newest. `false` when the browser took nothing: what was kept before stays as it was. */
+export const keepForm = (daemon: string, form: KeptForm): boolean =>
+  writeRecord(
+    browserStorage(),
+    keyOf(daemon),
+    [form, ...readForms(daemon).filter(each => each.id !== form.id)].slice(0, MAX_KEPT_FORMS),
+  );
+
+/** This one is over: its ferret has started, or its box was emptied. */
+export const dropForm = (daemon: string, id: string): void => {
+  const held = readForms(daemon);
+  const rest = held.filter(each => each.id !== id);
+  if (rest.length === held.length) return;
+  if (rest.length === 0) forgetForms(daemon);
+  else writeRecord(browserStorage(), keyOf(daemon), rest);
+};
+
+/** Every one of a machine this browser is no longer paired with. */
+export const forgetForms = (daemon: string): void => removeRecord(browserStorage(), keyOf(daemon));
