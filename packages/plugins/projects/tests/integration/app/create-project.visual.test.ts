@@ -197,7 +197,7 @@ describe('create a project', () => {
       await noSideways(tab);
       await barIsClean(tab, '390');
       await tab.setViewportSize({ width: 344, height: PHONE.height });
-      await pageSettled(tab);
+      await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => done(null))));
       await noSideways(tab);
       await barIsClean(tab, '344');
 
