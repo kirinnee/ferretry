@@ -84,6 +84,30 @@ describe('the way back (real sh)', () => {
   });
 });
 
+describe('the way back for git (real sh)', () => {
+  test('git gets its ~/.local/bin link exactly as tmux does, only when none is found', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixgit-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const a = profile(root, 'a', ['tmux', 'git']);
+    const now = join(root, 'now');
+    expect(link(a, now, home, `${now}/bin:/usr/bin:/bin`).exitCode).toBe(0);
+    expect(readlinkSync(join(home, '.local/bin/git'))).toBe(`${now}/bin/git`);
+    expect(readlinkSync(join(home, '.local/bin/tmux'))).toBe(`${now}/bin/tmux`);
+  });
+  test('a git the person has elsewhere means no link', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nixgit-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const own = profile(root, 'own', ['git']);
+    const a = profile(root, 'a', ['tmux', 'git']);
+    const now = join(root, 'now');
+    expect(link(a, now, home, `${own}/bin:${now}/bin:/usr/bin:/bin`).exitCode).toBe(0);
+    expect(() => readlinkSync(join(home, '.local/bin/git'))).toThrow();
+    expect(readlinkSync(join(home, '.local/bin/tmux'))).toBe(`${now}/bin/tmux`);
+  });
+});
+
 describe('the limit around each program (real sh, a stand-in nix)', () => {
   const run = (nixBody: string, ids: readonly ToolId[], limit: number) => {
     const home = mkdtempSync(join(tmpdir(), 'nixlimit-'));
@@ -124,7 +148,7 @@ describe('going back moves the Ferretry home away: the link and the program stil
     const home = join(root, 'home');
     mkdirSync(join(home, '.ferretry'), { recursive: true });
     const data = join(home, '.local/share/ferretry/nix');
-    const a = profile(data, 'pin', ['tmux']);
+    const a = profile(data, 'pin', ['tmux', 'git']);
     const now = join(data, 'now');
     expect(link(join(a, ''), now, home).exitCode).toBe(0);
     // going back: the Ferretry home is moved away and an older copy put in its place
@@ -132,6 +156,7 @@ describe('going back moves the Ferretry home away: the link and the program stil
     mkdirSync(join(home, '.ferretry'));
     expect(readlinkSync(join(home, '.local/bin/tmux'))).toBe(`${now}/bin/tmux`);
     expect(existsSync(join(home, '.local/bin/tmux'))).toBe(true);
+    expect(realpathSync(join(home, '.local/bin/git'))).toBe(join(a, 'bin/git'));
     expect(realpathSync(join(home, '.local/bin/tmux'))).toBe(join(a, 'bin/tmux'));
   });
 });

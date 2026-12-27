@@ -37,14 +37,16 @@ export const LINK_SCRIPT = [
   'if [ -d "$now/bin" ]; then for f in "$now"/bin/*; do [ -e "$f" ] || continue; [ -e "$profile/bin/${f##*/}" ] || exit 3; done; fi',
   'ln -s "$profile" "$now.new"',
   'mv -fT "$now.new" "$now" 2>/dev/null || mv -fh "$now.new" "$now"',
-  // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link, only when no tmux is found anywhere and
-  // nothing has that name; it goes away with Nix.
-  // A tmux that lives inside $now does not count as found: the daemon's own path names it, an older build's does not.
-  't=$(command -v tmux 2>/dev/null || true)',
-  'case "$t" in "$now"/*) t="" ;; esac',
-  'if [ -z "$t" ] && [ ! -e "$HOME/.local/bin/tmux" ] && [ ! -L "$HOME/.local/bin/tmux" ] && [ -x "$now/bin/tmux" ]; then',
-  '  mkdir -p "$HOME/.local/bin" && ln -s "$now/bin/tmux" "$HOME/.local/bin/tmux"',
-  'fi',
+  // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link per program the first ferret needs (tmux, git), each
+  // only when that program is found nowhere and nothing has that name; they go away with Nix. A program that lives inside $now does not count
+  // as found: the daemon's own path names it, an older build's does not.
+  'for p in tmux git; do',
+  '  t=$(command -v "$p" 2>/dev/null || true)',
+  '  case "$t" in "$now"/*) t="" ;; esac',
+  '  if [ -z "$t" ] && [ ! -e "$HOME/.local/bin/$p" ] && [ ! -L "$HOME/.local/bin/$p" ] && [ -x "$now/bin/$p" ]; then',
+  '    mkdir -p "$HOME/.local/bin" && ln -s "$now/bin/$p" "$HOME/.local/bin/$p"',
+  '  fi',
+  'done',
 ].join('\n');
 
 /** The fonts of the profile, through `now`: a link in the person's own fonts folder. */
