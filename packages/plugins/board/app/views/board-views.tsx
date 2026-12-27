@@ -50,16 +50,24 @@ export function ShowMore({
   onMore,
   what,
   count,
+  page,
   variant = 'ghost',
 }: {
   readonly onMore: () => void;
   readonly what: string;
   /** How many are still to show, when that is known: the button then says "Show 66 more". */
   readonly count?: number | undefined;
+  /** How many one press reads (50 on a computer, 25 on a phone): with more left than that, the button says so and does not promise them all. */
+  readonly page?: number | undefined;
   readonly variant?: 'ghost' | 'secondary';
 }) {
-  const label =
-    count !== undefined && count > 0 ? `Show ${String(count)} more` : `Show more${what === '' ? '' : ` ${what}`}`;
+  const known = count !== undefined && count > 0;
+  // One press reads one page: with more left than that the button says the page and what is left, never all of it.
+  const label = known
+    ? page !== undefined && count > page
+      ? `Show ${String(page)} more, ${String(count)} left`
+      : `Show ${String(count)} more`
+    : `Show more${what === '' ? '' : ` ${what}`}`;
   return (
     <li className="fy-board-lane__more" data-show-more="">
       <button className="kt-btn" data-variant={variant} onClick={onMore} type="button">
