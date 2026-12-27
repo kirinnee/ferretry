@@ -65,13 +65,11 @@ export interface SignInDrivePorts {
   readonly sleep: (ms: number) => Promise<void>;
   readonly nowMs: () => number;
   /**
-   * Today's phone approval: `present` says whether this page is a provider's "approve on your phone" view (the push reader), and
-   * `raise` raises today's card with the site's number. Absent: no page is read as one.
+   * Today's push reader: whether this page is a provider's "approve on your phone" view, and the number it shows (1 to 3 digits;
+   * none when it could not be read). `undefined`: not such a page. The sign-in's own card shows the number, so no separate phone
+   * card is raised in a run. Absent: no page is read as one.
    */
-  readonly phone?: {
-    readonly present: (look: RecoverySnapshot) => Promise<boolean>;
-    readonly raise: () => Promise<boolean>;
-  };
+  readonly phone?: (look: RecoverySnapshot) => Promise<{ readonly number?: string } | undefined>;
 }
 
 /** The fixed sentences. None carries page text. */
@@ -369,17 +367,17 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       }
 
       if (here.kind === 'person') {
-        if (ports.phone !== undefined && (await ports.phone.present(look).catch(() => false))) {
+        const phone = ports.phone === undefined ? undefined : await ports.phone(look).catch(() => undefined);
+        if (phone !== undefined) {
+          // The sign-in's own card shows the number: no separate phone card is raised, and the drive goes on when the tab moves on.
           if (phoneSince === undefined) {
             phoneSince = ports.nowMs();
-            const raised = await ports.phone.raise().catch(() => false);
-            if (over) return;
-            if (!raised) {
-              await end('unclear', { why: DRIVE_WORDS.notSure });
-              return;
-            }
-            if ((await run.person({ kind: 'phone', origin: here.origin }).catch(() => 'over' as const)) === 'over')
-              return;
+            const said = {
+              kind: 'phone' as const,
+              origin: here.origin,
+              ...(phone.number === undefined ? {} : { number: phone.number }),
+            };
+            if ((await run.person(said).catch(() => 'over' as const)) === 'over') return;
           }
           if (ports.nowMs() - phoneSince > PHONE_WAIT_MS) {
             await end('unclear', { why: DRIVE_WORDS.tooLong });

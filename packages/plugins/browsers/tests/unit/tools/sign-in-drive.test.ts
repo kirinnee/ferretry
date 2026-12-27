@@ -113,14 +113,34 @@ describe('the drive of a sign-in run', () => {
 
   it('should end as unclear when the owner took the tab over after the last value, with no Save question', async () => {
     const world = driveWorld(flow('password', 'home'));
-    world.run.onStep = () => {
-      world.tab.at += 1;
-      world.acts.push({ by: 'owner' });
-      return 'typed';
+    walk(world);
+    world.tab.beforeRead = () => {
+      // After the last value went in, the owner takes the tab over.
+      if (world.tab.at === 1 && world.acts.length === 0) world.acts.push({ by: 'owner' });
     };
     await driveSignIn(world.ports);
     should(world.run.result).equal('unclear');
     should(world.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.ownerTook);
+  });
+
+  it('should look twice, 2 seconds apart, and not end as worked when the second look shows the password box again', async () => {
+    const world = driveWorld([
+      snapshot('password', { doc: 'a' }),
+      snapshot('home', { doc: 'b' }),
+      snapshot('password', { doc: 'c' }),
+    ]);
+    world.run.onStep = (_at, count) => {
+      if (count >= 2) return 'over';
+      world.tab.at = 1;
+      return 'typed';
+    };
+    let looks = 0;
+    world.tab.beforeRead = () => {
+      if (world.tab.at === 1 && ++looks === 3) world.tab.at = 2;
+    };
+    await driveSignIn(world.ports);
+    should(world.run.steps).have.length(2);
+    should(world.run.ended).eql([]);
   });
 
   it('should end as stopped when the tab closes', async () => {
@@ -305,30 +325,20 @@ describe('the drive of a sign-in run', () => {
     should(world.run.yoursSaid).eql([]);
   });
 
-  it("should raise today's phone approval once and tell the Vault it is a phone, then go on when the page moves", async () => {
-    const raised: string[] = [];
+  it('should tell the Vault it is a phone with the number the push reader found, raise no card of its own, and go on when the page moves', async () => {
     const world = driveWorld(
       [snapshot('password', { doc: 'a' }), snapshot('verify', { doc: 'b' }), snapshot('home', { doc: 'c' })],
-      {
-        phone: {
-          present: async look => look.facts.verify,
-          raise: async () => {
-            raised.push('raised');
-            return true;
-          },
-        },
-      },
+      { phone: async look => (look.facts.verify ? { number: '42' } : undefined) },
     );
     world.run.onStep = () => {
       world.tab.at = 1;
       return 'typed';
     };
     world.clock.onSleep = () => {
-      if (raised.length === 1 && world.tab.at === 1) world.tab.at = 2;
+      if (world.run.persons.length === 1 && world.tab.at === 1) world.tab.at = 2;
     };
     await driveSignIn(world.ports);
-    should(raised).eql(['raised']);
-    should(world.run.persons).eql([{ kind: 'phone' }]);
+    should(world.run.persons).eql([{ kind: 'phone', number: '42' }]);
     should(world.tab.handed).eql([]);
     should(world.run.result).equal('worked');
   });

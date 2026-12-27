@@ -16,7 +16,7 @@ import type { RecoverySnapshot, Settled } from '../../daemon/tools/recovery-page
 export class FakeRun implements SignInRun {
   readonly request = 'req_fake' as InputRequestId;
   readonly steps: SignInPageStep[] = [];
-  readonly persons: { readonly kind: string }[] = [];
+  readonly persons: { readonly kind: string; readonly number?: string }[] = [];
   readonly yoursSaid: string[] = [];
   readonly ended: { readonly how: SignInEnd; readonly detail?: SignInEndDetail }[] = [];
   /** What each step answers; the default types it. Called after the step was recorded. */
@@ -42,8 +42,12 @@ export class FakeRun implements SignInRun {
     return this.onStep(at, this.steps.length);
   }
 
-  async person(at: { readonly kind: 'phone' | 'person'; readonly origin: string }): Promise<'noted' | 'over'> {
-    this.persons.push({ kind: at.kind });
+  async person(at: {
+    readonly kind: 'phone' | 'person';
+    readonly origin: string;
+    readonly number?: string;
+  }): Promise<'noted' | 'over'> {
+    this.persons.push({ kind: at.kind, ...(at.number === undefined ? {} : { number: at.number }) });
     return this.onPerson();
   }
 
