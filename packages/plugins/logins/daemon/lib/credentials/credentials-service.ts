@@ -1083,8 +1083,8 @@ export class FleetCredentialsService {
         : {
             // A login that stands at another address than its preset's gets no half by itself, so OpenCode is not offered for it.
             opencodeHalf:
-              (entry.credential.opencode !== undefined || preset.opencode !== undefined) &&
-              opencodeKeyAnswer(entry.credential).kind !== 'other-address',
+              opencodeKeyAnswer(entry.credential).kind !== 'other-address' &&
+              (entry.credential.opencode !== undefined || preset.opencode !== undefined),
           }),
     });
     return LoginViewSchema.parse({
