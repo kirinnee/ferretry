@@ -5,8 +5,8 @@
 import { MAX_GH_ARG_LENGTH } from '../contract/index.ts';
 
 export interface TextPorts {
-  /** The file to read, when the ferret may send it: a regular one, in its own checkout or a temp folder. */
-  readonly ownFile: (path: string) => Promise<string | undefined>;
+  /** The file to read, when the ferret may send it: a regular one, in its own checkout or a temp folder. Absent: the home folder is not known. */
+  readonly ownFile: ((path: string) => Promise<string | undefined>) | undefined;
   /** At most `limit` bytes of a file, or of standard input for `-`. */
   readonly readText: (path: string, limit: number) => Promise<string>;
 }
@@ -35,7 +35,11 @@ export async function withFileTexts(
     }
     const file = inline ?? argv[++at];
     if (file === undefined || file === '') return { refused: `${flag}-file needs a file, or - for standard input.` };
-    const path = file === '-' ? file : await ports.ownFile(file.startsWith('/') ? file : `${cwd}/${file}`);
+    if (file !== '-' && ports.ownFile === undefined)
+      return {
+        refused: `${flag}-file: HOME is not set here, so fy cannot tell this repository from a home folder. Set HOME, or use -.`,
+      };
+    const path = file === '-' ? file : await ports.ownFile?.(file.startsWith('/') ? file : `${cwd}/${file}`);
     if (path === undefined)
       return {
         refused: `${flag}-file: ${file} is no file of this repository or the temp folder, or a link. Write the text there, or use -.`,
