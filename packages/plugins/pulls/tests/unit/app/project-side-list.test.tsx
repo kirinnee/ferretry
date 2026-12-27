@@ -73,7 +73,7 @@ describe('the project panel beside a chat', () => {
         'the row',
       ).click(),
     );
-    expect(navigated).toEqual(['/d/box/1']);
+    expect(navigated).toEqual(['/d/box/pull/1']);
     await mounted.unmount();
   });
 
