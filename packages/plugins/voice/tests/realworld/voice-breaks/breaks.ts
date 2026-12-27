@@ -56,6 +56,8 @@ const LINES = [
   'All of the tests pass now, including the two that were flaky yesterday, and the build is green.',
   'I also tidied the error message, so the next person sees a clear reason when a sign in fails.',
   'Nothing else needs your attention, so I will leave the change ready for you to review whenever you like.',
+  'If you would like, I can also write a short note for the pull request that explains what changed and why it mattered.',
+  'That is everything for now, so I will wait here until you tell me what to do next.',
 ];
 const EXPECTED_PIECES = LINES.reduce((sum, line) => sum + splitForSpeech(line).length, 0);
 
