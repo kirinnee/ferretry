@@ -94,7 +94,6 @@ describe('New ferret with a photo, against a real daemon', () => {
   test('a file in the box and Start: one ferret, and the file is in its attachments folder, named in its first turn', async () => {
     const before = (await ferrets()).length;
     await page.goto(`${world.siteOrigin}${newPage}${encodeURIComponent(world.daemonId)}/new`);
-    await pageSettled(page);
     await fillAndAttach(WORDS_ONE, 'notes.txt', 'line one\nline two');
     await startPressed();
     await page.waitForFunction(() => /\/ferrets\/[^/]+\/chat/u.test(window.location.pathname), null, {
@@ -113,7 +112,6 @@ describe('New ferret with a photo, against a real daemon', () => {
   test('a start whose answer is lost, a reload and the same file again: still ONE ferret for those words', async () => {
     const before = (await ferrets()).length;
     await page.goto(`${world.siteOrigin}${newPage}${encodeURIComponent(world.daemonId)}/new`);
-    await pageSettled(page);
     await fillAndAttach(WORDS_TWO, 'second.txt', 'alpha\nbeta');
     world.blackoutReplies();
     await startPressed();
@@ -122,7 +120,6 @@ describe('New ferret with a photo, against a real daemon', () => {
     world.endBlackout();
     await sleep(3_000);
     await page.reload();
-    await pageSettled(page);
     // The words are back from the kept form; the file is not (it was never kept), and the page says so before Start can be pressed.
     const box = page.locator('[data-new-ferret-composer] textarea');
     await box.waitFor({ timeout: 90_000 });
