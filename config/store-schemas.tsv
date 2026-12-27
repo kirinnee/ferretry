@@ -17,6 +17,7 @@ acp:children/*.json	json	1	0	bd41bef5474a3a586624097adc614374afdfea6022bd46a6e1e
 acp:harness-entries.json	json	1	0	8449ac32590283b9af59895306c45a8271e9ebced606921034c4543eadf0bc09	initial
 acp:highseq/*.json	json	1	0	22ceedc081ed8380c09bebb354a30eaae6a666b4a52f21ab4a2369e5a9d95944	initial
 acp:pending/*.json	json	1	0	3e719f1be5bde58d7ac656236c4bd1d3774f4e6f1412aaa77eea653f6e648350	initial
+acp:runs/*.json	json	1	0	53edb279bbfd4937afe7c076fae6a380592c37c9bc2083bbcfa16fe83852bae6	initial
 acp:tool-ids/*.json	json	1	0	ddf50fb452218619d62df361e406e96179d8b08bb4b0ccfb1389de55ebafffa1	initial
 acp:transcripts/*.jsonl	jsonl	1	0	b1a0930f784288eb5f9b7e8426c7dbb27508117824ab465e3164e6181c77176e	initial
 agenda:buzzes.jsonl	jsonl	1	0	54ad4100dce68434ccddead8a8814cc85e4ce5c326f4009b6a94f500d880ab8d	initial

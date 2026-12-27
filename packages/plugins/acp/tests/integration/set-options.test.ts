@@ -205,3 +205,13 @@ describe('is anything under way (the one answer setOptions and the move gate bot
     expect((await w.runner.setOptions(FERRET, { model: 'm2' })).kind).toBe('set');
   });
 });
+
+describe('setOptions while the daemon lets go', () => {
+  test('a change on its way when the daemon lets go is busy, never refused (Ferrets would restart the ferret with the new model)', async () => {
+    const { w } = await started({ setAnswer: 'echo', setDelayMs: 600 });
+    const changing = w.runner.setOptions(FERRET, { model: 'm2' });
+    await until(async () => (await w.methods()).includes('session/set_config_option'));
+    await w.runner.shutdown();
+    expect(await changing).toEqual({ kind: 'busy' });
+  });
+});

@@ -62,6 +62,8 @@ export type SessionEvent =
   | { readonly t: 'asked'; readonly at: string; readonly tool: string; readonly labels: readonly string[] }
   | { readonly t: 'chose'; readonly at: string; readonly tool: string; readonly label: string; readonly auto: boolean }
   | { readonly t: 'exited'; readonly at: string }
+  /** A line of the agent that makes no record of its own (a request that was refused, cancelled or only joined a line) still ends the message being merged. */
+  | { readonly t: 'closed'; readonly at: string }
   | { readonly t: 'error'; readonly at: string; readonly message: string };
 
 /** A tool's input or output as one bounded string. */
@@ -242,6 +244,8 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
       return { view: closed, records: [...settled, { v: 1, at: event.at, kind: 'error', message: event.message }] };
     case 'exited':
       return { view: bump(closed, { phase: 'exited' }), records: settled };
+    case 'closed':
+      return { view: closed, records: settled };
   }
 }
 

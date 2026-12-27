@@ -193,6 +193,7 @@ const SWEEP: readonly Entry[] = [
   ['accounts', 'login-secrets.json', false],
   ['accounts', 'accounts.json', false],
   ['accounts', 'identity-links.json', false],
+  ['acp', 'run-secrets.json', false],
   ['git-accounts', 'keys.json', false],
   ['git-accounts', 'tokens.json', false],
   ['git-accounts', 'merge-claims', true],
