@@ -749,8 +749,7 @@ describe('agenda option details', () => {
 });
 
 describe('agenda brief answer shapes', () => {
-  const STEPS_ONLY_TODO =
-    /^--step is only for a to-do \(--kind todo\): steps, then Mark as done\. Steps AND a question/u;
+  const STEPS_ONLY_TODO = /^--step is only for a to-do: steps, then Mark as done\. Steps AND a question/u;
   const OPTIONS_ONLY_CHOICE = /^--option is only for a choice: ONE question, 2–3 options, each explained/u;
   const SEVERAL =
     /^several questions → write them as a numbered list for the owner to answer in the reply: .*no --option/u;
