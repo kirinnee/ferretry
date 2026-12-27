@@ -11,10 +11,10 @@ import { type KeyboardEvent, useCallback, useState } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { useFerretPull } from '../ferret-pr/use-ferret-pull.ts';
-import { ProjectPulls } from '../list/project-section.tsx';
 import { PullPageView } from '../pr-page/pr-page.tsx';
 import { escapeClosesPr } from './escape.ts';
 import { usePanelShown } from './panel-shown.ts';
+import { ProjectSideList } from './side-list.tsx';
 import { addressOfLink, setOpenPull } from './open-pr.ts';
 import { useOpenPull } from './use-open-pr.ts';
 
@@ -80,8 +80,7 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
       );
     return (
       <div className="min-w-0 p-xs" data-project-side="list" ref={setFrame}>
-        <ProjectPulls
-          reading={shown ? 'active' : 'passive'}
+        <ProjectSideList
           client={client}
           daemon={daemon}
           onNavigate={to => {
@@ -90,6 +89,7 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
             else setOpenPull(daemon, subject, address, { byPress: true });
           }}
           project={project}
+          shown={shown}
         />
       </div>
     );

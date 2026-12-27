@@ -1,0 +1,109 @@
+/**
+ * THE PROJECT PANEL BESIDE A CHAT, the list: what needs the person (only when something does), the repositories as rows, the open PRs. The
+ * parts are the Overview's own, narrow: no second look. A PR press opens the PR in place (the caller maps the link); every other press goes
+ * where its address says. It reads the one kept overview, and tells the watch a screen is open only while the panel is on show.
+ */
+import { useScreenHref } from '@ferretry/app';
+import { RouteLink } from '@ferretry/app/ui';
+import { AlertCircle, ChevronRight } from 'lucide-react';
+import { useMemo } from 'react';
+import { repoSegment } from '../../../contract/repo-segment.ts';
+import type { PullsClient } from '../../lib/client.ts';
+import { projectPagePath } from '../../lib/paths.ts';
+import { useStoredOverview } from '../list/use-stored-overview.ts';
+import { needsOf } from '../overview/overview-model.ts';
+import { OverviewOpenPulls, OverviewRepositories } from '../overview/overview-parts.tsx';
+
+/** How many things the panel names before the rest is one press away. */
+const NEEDS_SHOWN = 4;
+
+function PanelNeeds({
+  client,
+  daemon,
+  project,
+  shown,
+  onNavigate,
+}: {
+  readonly client: PullsClient;
+  readonly daemon: string;
+  readonly project: string;
+  readonly shown: boolean;
+  readonly onNavigate: (to: string) => void;
+}) {
+  // The panel on show is a screen the watch should know about; a hidden one reads what is kept.
+  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive');
+  const hrefOf = useScreenHref();
+  const view =
+    reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
+  const rows = useMemo(
+    () =>
+      view === undefined
+        ? []
+        : needsOf(view.repos, {
+            ci: `${projectPagePath(daemon, project)}?tab=ci`,
+            pull: (repo, number) =>
+              hrefOf(daemon, 'pulls', 'pull', { project, repo: repoSegment(repo), number: String(number) }),
+          }),
+    [view, daemon, project, hrefOf],
+  );
+  if (rows.length === 0) return null;
+  const more = rows.length - NEEDS_SHOWN;
+  return (
+    <nav
+      aria-label="Needs you"
+      className="mb-xs grid min-w-0 rounded-panel border border-warn px-panel py-xs"
+      data-project-side-needs=""
+    >
+      {rows.slice(0, NEEDS_SHOWN).map(row => (
+        <RouteLink
+          className="flex min-h-[44px] min-w-0 items-center gap-xs text-ui text-fg no-underline"
+          data-project-side-need={row.id}
+          key={row.id}
+          onNavigate={onNavigate}
+          to={row.to}
+        >
+          <AlertCircle
+            aria-hidden="true"
+            className={`shrink-0 ${row.id.startsWith('main-') ? 'text-err' : 'text-warn'}`}
+            size={16}
+          />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{row.words}</span>
+          <ChevronRight aria-hidden="true" className="shrink-0 text-muted" size={16} />
+        </RouteLink>
+      ))}
+      {more > 0 && (
+        <RouteLink
+          className="flex min-h-[44px] items-center text-meta text-muted underline"
+          data-project-side-needs-more=""
+          onNavigate={onNavigate}
+          to={`${projectPagePath(daemon, project)}?tab=overview`}
+        >
+          {more} more
+        </RouteLink>
+      )}
+    </nav>
+  );
+}
+
+export function ProjectSideList({
+  client,
+  daemon,
+  project,
+  shown,
+  onNavigate,
+}: {
+  readonly client: PullsClient;
+  readonly daemon: string;
+  readonly project: string;
+  readonly shown: boolean;
+  readonly onNavigate: (to: string) => void;
+}) {
+  const part = { client, daemon, project, layout: 'narrow', onNavigate } as const;
+  return (
+    <>
+      <PanelNeeds client={client} daemon={daemon} onNavigate={onNavigate} project={project} shown={shown} />
+      <OverviewRepositories {...part} />
+      <OverviewOpenPulls {...part} />
+    </>
+  );
+}
