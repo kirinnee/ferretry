@@ -48,7 +48,7 @@ export function CreateSheet({ onClose, children }: CreateSheetProps) {
             : 'kt-panel relative z-10 flex max-h-[94dvh] min-h-0 w-full max-w-[920px] flex-col overflow-hidden outline-none focus:outline-none focus-visible:outline-none'
         }
       >
-        <div className="flex shrink-0 justify-end px-2 pt-2">
+        <div className="flex shrink-0 justify-end px-2 pb-2 pt-2">
           <button type="button" className="kt-btn min-h-control" onClick={onClose} data-create-close="">
             <X size={14} aria-hidden="true" />
             Close

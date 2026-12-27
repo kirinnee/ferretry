@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { OPEN_TASK_LINKS_SQL } from '../../../../daemon/find/plans.ts';
 import { markOf } from '../../../../contract/v2/index.ts';
+import { asksTheOwner } from '../../../../daemon/lib/topics/new-need.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -104,8 +105,8 @@ test('a to-do of one step is a job for the owner and is no told thing; ticked, i
   expect((await pairs()).find(pair => pair.id === id)?.told).toBe(true);
 });
 
-test('a question the program raised about a task (a plan to approve, a merge) gives its pair, with no ferret', async () => {
-  const id = await ask([]);
+test('a question the program raised ABOUT a task gives its pair, with no ferret', async () => {
+  const id = await ask([], 'ferret-a', 'later');
   await change(
     "UPDATE asks SET about_kind = 'task', about_ref = 'F5901', raised_by = 'daemon', from_ferret = NULL WHERE id = ?",
     id,
@@ -113,6 +114,90 @@ test('a question the program raised about a task (a plan to approve, a merge) gi
   expect(
     (await pairs()).filter(pair => pair.id === id).map(pair => `${pair.task}:${String(pair.from)}:${pair.waiting}`),
   ).toEqual(['F5901:null:owner']);
+});
+
+test('the program’s plan to approve is an agenda about the machine that names its task in its links: one pair, no ferret; answered, none', async () => {
+  const id = await ask(['F5902'], 'ferret-a', 'later');
+  await change("UPDATE asks SET raised_by = 'daemon', from_ferret = NULL WHERE id = ?", id);
+  expect(
+    (await pairs())
+      .filter(pair => pair.id === id)
+      .map(pair => `${pair.task}:${String(pair.from)}:${pair.waiting}:${String(pair.told)}`),
+  ).toEqual(['F5902:null:owner:false']);
+  // The program in a helper's name is still the program's: it is no ferret's question, so it can never be a helper's to its lead.
+  await change("UPDATE asks SET from_ferret = 'helper-b' WHERE id = ?", id);
+  expect((await pairs()).find(pair => pair.id === id)).toMatchObject({ from: 'helper-b', byAgent: false });
+  await change("UPDATE asks SET state = 'answered' WHERE id = ?", id);
+  expect((await pairs()).filter(pair => pair.id === id)).toEqual([]);
+});
+
+test("a helper's Request that names a task is not a question to its lead: it waits for the owner, a plain item of the helper still rests on its lead", async () => {
+  const plain = await ask(['F5904'], 'helper-b', 'later');
+  const request = await ask(['F5905'], 'helper-b', 'later');
+  await change(
+    "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'x', '2099-01-01T00:00:00.000Z', 'k')",
+    request,
+  );
+  const found = await pairs();
+  expect(found.find(pair => pair.id === plain)).toMatchObject({ byAgent: true });
+  expect(found.find(pair => pair.id === request)).toMatchObject({ byAgent: false });
+});
+
+test('a plain Got it about a task is no question by either half, and one that also names the task in its links is still one pair', async () => {
+  const [told, both] = [await ask([], 'ferret-a', 'got-it'), await ask(['F5903'], 'ferret-a', 'later')];
+  await change("UPDATE asks SET about_kind = 'task', about_ref = 'F5903' WHERE id IN (?, ?)", told, both);
+  const found = (await pairs()).filter(pair => pair.id === told || pair.id === both);
+  expect(found.map(pair => `${pair.id === told ? 'told' : 'both'}:${String(pair.told)}`)).toEqual([
+    'told:true',
+    'both:false',
+  ]);
+});
+
+test('TOLD_SQL and asksTheOwner say the same on every case (one rule in two spellings)', async () => {
+  const todo = (steps: readonly string[], done: readonly string[]) =>
+    JSON.stringify({
+      links: { tasks: ['F5950'] },
+      page: {
+        type: 'todo',
+        steps: steps.map(id => ({ id, text: id })),
+        ticks: { done: Object.fromEntries(done.map(id => [id, { at: 'then' }])) },
+      },
+    });
+  const cases: {
+    name: string;
+    action: 'got-it' | 'later' | 'choice' | 'form';
+    body: string;
+    page?: { type: 'todo'; steps: { id: string }[]; ticks: { done: Record<string, unknown> } };
+  }[] = [
+    {
+      name: 'one open step',
+      action: 'got-it',
+      body: todo(['s1'], []),
+      page: { type: 'todo', steps: [{ id: 's1' }], ticks: { done: {} } },
+    },
+    {
+      name: 'all ticked',
+      action: 'got-it',
+      body: todo(['s1'], ['s1']),
+      page: { type: 'todo', steps: [{ id: 's1' }], ticks: { done: { s1: 1 } } },
+    },
+    { name: 'no steps', action: 'got-it', body: todo([], []), page: { type: 'todo', steps: [], ticks: { done: {} } } },
+    { name: 'plain Got it', action: 'got-it', body: JSON.stringify({ links: { tasks: ['F5950'] } }) },
+    { name: 'choice', action: 'choice', body: JSON.stringify({ links: { tasks: ['F5950'] } }) },
+    { name: 'form', action: 'form', body: JSON.stringify({ links: { tasks: ['F5950'] } }) },
+    { name: 'later', action: 'later', body: JSON.stringify({ links: { tasks: ['F5950'] } }) },
+    { name: 'broken document, Got it', action: 'got-it', body: '{"links":{"tasks":["F5950"' },
+  ];
+  for (const one of cases) {
+    const id = await ask([], 'ferret-a', 'later');
+    await change('UPDATE ask_objects SET body_json = ?, action = ? WHERE ask_id = ?', one.body, one.action, id);
+    await change("UPDATE asks SET about_kind = 'task', about_ref = 'F5950' WHERE id = ?", id);
+    const told = (await pairs()).find(pair => pair.id === id)?.told;
+    expect({ case: one.name, told }).toEqual({
+      case: one.name,
+      told: !asksTheOwner({ type: one.action }, one.page as never),
+    });
+  }
 });
 
 test('a broken document gives no task and takes nothing from the others', async () => {

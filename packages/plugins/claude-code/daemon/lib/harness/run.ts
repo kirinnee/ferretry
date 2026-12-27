@@ -10,6 +10,7 @@ import { API_KEY_SEED_SHELL } from './api-key-seed.ts';
 import { isConversationId } from './claude-path.ts';
 import { fenced, requirePrivateChain } from './home-files.ts';
 import {
+  CLAUDE_PACK_ENV,
   CLAUDE_TOKEN_HANDOFF_ENV,
   channelsOn,
   HOME_FILES,
@@ -55,6 +56,7 @@ export function claudeRun({ spec, env, binary, inputs, tokenLogin, conversation 
     conversation,
     readable: spec.readable,
     pin: projectPinOf(spec.parts),
+    helpersOff: packOn(spec.parts),
   });
   // What the pane runs as it execs on: `env`, the seed shell, then Claude (a first turn is typed only into that chain).
   const execChain = [API_KEY_SEED_SHELL, binary].map(path => path.slice(path.lastIndexOf('/') + 1));
@@ -130,3 +132,7 @@ async function answerChannelConfirm(
     );
   }
 }
+
+/** Whether Pack mode told this launch it is on: an environment part carries `FY_PACK=1` (`packs/daemon/lib/hooks.ts`). */
+export const packOn = (parts: LaunchSpec['parts']): boolean =>
+  parts.some(part => (part.kind === 'env' || part.kind === 'pane-env') && part.env[CLAUDE_PACK_ENV] === '1');

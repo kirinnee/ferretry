@@ -152,7 +152,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
           const said = answer.sentence.replace(/[.!?]?\s*$/u, '.');
           setCommitRefusal(
             mode === 'choose'
-              ? `${said} Nothing was chosen: fix the path, or press the x to go back to ${openSpelled}.`
+              ? `${said} Nothing was chosen: fix the path, or press the x to keep\u00a0${openSpelled}.`
               : answer.sentence,
           );
           return answer;
@@ -304,7 +304,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
 
       {up === null && (
         <p className="m-0 text-meta text-faint" data-explorer-fence="">
-          Ferretry can only open folders inside <span className="mono break-all text-muted">{home}</span>.
+          Outside <span className="mono break-all text-muted">{home}</span> a device needs the right to change files
+          here.
         </p>
       )}
 
@@ -352,7 +353,11 @@ export function FolderExplorer(props: FolderExplorerProps) {
           idFor={idFor}
           labelledBy={headingId}
           onKeyDown={onKeyDown}
-          onOpen={entry => open(childPath(listing, entry))}
+          onOpen={entry => {
+            // The tapped row keeps its pressed ground until its list is there (the highlight is dropped when another folder opens).
+            setHighlight({ path: listing.path, name: entry.name });
+            open(childPath(listing, entry));
+          }}
         />
       )}
       {truncated !== null && (
@@ -362,7 +367,12 @@ export function FolderExplorer(props: FolderExplorerProps) {
       )}
 
       {onChoose !== undefined && (
-        <div className="sticky bottom-0 flex">
+        // The foot has the sheet's own ground over the whole width (the host's panel padding is bled over), so a row never
+        // shows under or beside the button; the last row scrolls free above it.
+        <div
+          className="sticky bottom-0 z-10 -mx-[var(--pad-panel,0px)] -mb-[var(--pad-panel,0px)] flex bg-surface px-[var(--pad-panel,0px)] pb-[var(--pad-panel,0px)] pt-2"
+          data-explorer-foot=""
+        >
           <Button
             type="button"
             variant="primary"

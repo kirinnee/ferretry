@@ -361,7 +361,7 @@ describe('Next opens a typed path first', () => {
     const calls: Call[] = [];
     const mounted = await typedNext(calls, (call: Call) => {
       if (call.query?.path === '/home/k/typed')
-        return refusal(403, 'that folder is not there, or cannot be listed', 'folder_refused');
+        return refusal(403, 'that folder is not there, or cannot be read', 'folder_refused');
       return listing(call.query?.path ?? '/home/k/scratch');
     });
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');

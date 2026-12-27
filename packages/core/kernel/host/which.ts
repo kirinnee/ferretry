@@ -19,7 +19,7 @@
  */
 
 /** The most folders one lookup searches, the caller's and `PATH`'s together. */
-export const MAX_SEARCH_DIRECTORIES = 64;
+export const MAX_SEARCH_DIRECTORIES = 256;
 
 /** One plain command name: never a path, never `.` or `..`. */
 const COMMAND_NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$/u;

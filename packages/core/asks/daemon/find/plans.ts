@@ -111,7 +111,8 @@ const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN j
 /**
  * Whether an item only TELLS and asks nothing, over `ask_objects o`: the same rule as `asksTheOwner` (`topics/new-need.ts`): a to-do page asks
  * while one of its steps is open (a Got it with a to-do of one step is a job for the owner), any other item asks unless its one action is Got it.
- * A document that is not JSON has no page, so only its action says. ONE rule for the board's badge and the topic list.
+ * A document that is not JSON has no page, so only its action says. ONE rule for the board's badge and the topic list. Its TypeScript twin is
+ * `asksTheOwner` (`daemon/lib/topics/new-need.ts`): a row in open-task-links.test.ts runs a table of cases through both so they cannot drift apart.
  */
 export const TOLD_SQL = `(NOT CASE WHEN json_valid(o.body_json) AND json_extract(o.body_json, '$.page.type') = 'todo'
     THEN EXISTS (SELECT 1 FROM json_each(o.body_json, '$.page.steps') s
@@ -125,16 +126,16 @@ export const TOLD_SQL = `(NOT CASE WHEN json_valid(o.body_json) AND json_extract
  * Only ids and a state come out, never a word of the document. It takes six values: the keyset and the limit, for each half.
  */
 export const OPEN_TASK_LINKS_SQL = `SELECT * FROM (
-  SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, linked.value AS task, ${TOLD_SQL} AS told
+  SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, asks.raised_by AS raised_by, (asks.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = asks.id)) AS may_rest, linked.value AS task, ${TOLD_SQL} AS told
     FROM asks JOIN ask_objects o ON o.ask_id = asks.id, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
-    WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by = 'agent' AND linked.type = 'text' AND (asks.id, linked.value) > (?, ?)
+    WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by IN ('agent', 'daemon') AND linked.type = 'text' AND (asks.id, linked.value) > (?, ?)
     ORDER BY asks.id, linked.value LIMIT ?)
   UNION
   SELECT * FROM (
-  SELECT id, from_ferret, waiting, snoozed_until, about_ref AS task, 0 AS told
-    FROM asks
-    WHERE state = 'open' AND about_kind = 'task' AND kind <> 'notice' AND raised_by IN ('agent', 'daemon') AND (id, about_ref) > (?, ?)
-    ORDER BY id, about_ref LIMIT ?)
+  SELECT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, asks.raised_by AS raised_by, (asks.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = asks.id)) AS may_rest, asks.about_ref AS task, ${TOLD_SQL} AS told
+    FROM asks LEFT JOIN ask_objects o ON o.ask_id = asks.id
+    WHERE asks.state = 'open' AND asks.about_kind = 'task' AND asks.kind <> 'notice' AND asks.raised_by IN ('agent', 'daemon') AND (asks.id, asks.about_ref) > (?, ?)
+    ORDER BY asks.id, asks.about_ref LIMIT ?)
   ORDER BY id, task LIMIT ?`;
 
 /**

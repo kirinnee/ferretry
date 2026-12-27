@@ -76,6 +76,8 @@ interface OpenTaskLinkRow {
   readonly from_ferret: string | null;
   readonly waiting: 'owner' | 'ferret';
   readonly snoozed_until: string | null;
+  readonly raised_by: 'agent' | 'daemon' | 'human';
+  readonly may_rest: number;
   readonly task: string;
   readonly told: number;
 }
@@ -86,6 +88,8 @@ export interface OpenTaskLinkDb {
   readonly from: string | null;
   readonly task: string;
   readonly waiting: 'owner' | 'ferret' | 'snoozed';
+  /** Whether a ferret raised it: only such a question may be a helper's to its lead (the program's, in a helper's name, waits for the owner). */
+  readonly byAgent: boolean;
   /** An item whose only action is Got it: it tells and asks nothing. */
   readonly told: boolean;
 }
@@ -155,6 +159,8 @@ export class FindReader {
       from: row.from_ferret,
       task: row.task,
       told: row.told === 1,
+      // Only a ferret's own item with no Request may rest on its lead (the topic overview reads the same rule).
+      byAgent: row.may_rest === 1,
       waiting: waitingOf({ state: 'open', waiting: row.waiting, snoozed_until: row.snoozed_until }, now),
     }));
     const last = rows.at(-1);
