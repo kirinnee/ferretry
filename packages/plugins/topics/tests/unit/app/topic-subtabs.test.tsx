@@ -161,6 +161,10 @@ describe('a group of pages', () => {
   it('looks the tab up itself: a tab that is drawn a moment later still gives the list its place', async () => {
     const group = groupTabs([page('plan', 'Plan'), page('costs', 'Plan / Costs')])[0];
     if (group === undefined || group.kind !== 'group') throw new Error('no group');
+    // The frames are held here and run by hand: a unit test may not wait on a real clock.
+    const frames: FrameRequestCallback[] = [];
+    const realFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = callback => frames.push(callback);
     const shown = await mount(
       <TopicPageList
         anchorId="late-tab"
