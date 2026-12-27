@@ -251,7 +251,7 @@ export function StatusLogins({
                   {`${row.words ?? 'not known yet'}`}
                   {to === undefined ? null : (
                     <>
-                      {' '}
+                      {' · '}
                       <RouteLink className="fy-status__link" to={to}>
                         {row.needs === 'key' ? 'Add key' : 'Sign in'}
                       </RouteLink>
