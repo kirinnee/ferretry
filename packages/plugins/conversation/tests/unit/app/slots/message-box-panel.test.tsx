@@ -21,6 +21,11 @@ afterEach(() => writeMdComposePref('on'));
 
 let daemons = 0;
 let view: Mounted | null = null;
+/** Takes the open box away (a function, so the type does not remember the last assignment). */
+const leave = async (): Promise<void> => {
+  await must(view, 'the view').unmount();
+  view = null;
+};
 afterEach(async () => {
   await view?.unmount();
   view = null;
@@ -230,12 +235,10 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     const first = await open({ words: 'x', formKey: 'first-ferret-step' });
     const firstComputer = daemons;
     await addFiles(first.root, [new File(['abc'], 'a.txt')]);
-    await must(view, 'the view').unmount();
-    view = null;
+    await leave();
     // Another computer, the very same form key: its empty box tells nothing is held, which must not drop the first computer's bytes.
     await open({ words: 'x', formKey: 'first-ferret-step' });
-    await must(view, 'the view').unmount();
-    view = null;
+    await leave();
     // Back on the first computer: the chip is there and the send carries the file.
     daemons = firstComputer - 1;
     const back = await open({ words: 'x', formKey: 'first-ferret-step' });
