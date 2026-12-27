@@ -1,6 +1,14 @@
 import { err, ok, type Result } from '@ferretry/std';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
-import { PULLS_CODES, WatchedPullSchema, type RepoRef, type WatchedPull } from '../../../contract/index.ts';
+import {
+  PULLS_CODES,
+  WatchedPullSchema,
+  type RepoRef,
+  type WatchedMain,
+  type WatchedPull,
+  type WatchedRelease,
+  type WatchedRun,
+} from '../../../contract/index.ts';
 import type { GithubClient, PagedAnswer, ReadAnswer, ReadFailure, Reading } from '../../adapters/github/client.ts';
 import { nextPagePath } from '../../adapters/github/link.ts';
 import { fingerprintChecks, foldCi, isActiveSignal, type CiSignal } from './ci-fold.ts';
@@ -9,10 +17,10 @@ import {
   parseEach,
   RawPullSchema,
   RawReviewSchema,
-  RepoRunsSchema,
   WorkflowRunsSchema,
   type RawPull,
 } from './github-shapes.ts';
+import { readParts, rawRunsOf, runsOf, MAX_RUNS } from './main-read.ts';
 import { foldReviews } from './review-fold.ts';
 
 /** How many open PRs one repository's watch looks at: the most recently updated. A bound, not a promise of all. */
@@ -47,6 +55,26 @@ export interface Observation {
   readonly ended: readonly Ended[];
   /** Workflow runs queued or running in the repository now, whether or not a PR is open for them. */
   readonly activeRuns: number;
+  /** The newest runs of any branch from the SAME read as `activeRuns` (no second question). Held as they were when that read failed. */
+  readonly runs?: readonly WatchedRun[];
+  readonly runsAt?: string;
+  readonly runsProblem?: string;
+  readonly main?: WatchedMain;
+  readonly release?: WatchedRelease;
+}
+
+/** What an earlier look held of the parts a failed read must keep, and what this look may ask. Absent: main and release are not read. */
+export interface LookContext {
+  readonly held: {
+    readonly runs?: readonly WatchedRun[] | undefined;
+    readonly runsAt?: string | undefined;
+    readonly activeRuns?: number | undefined;
+    readonly main?: WatchedMain | undefined;
+    readonly release?: WatchedRelease | undefined;
+  };
+  readonly nowIso: string;
+  /** The default branch name and the newest release are asked now (at most every five minutes). */
+  readonly slowDue: boolean;
 }
 
 type Reader = Pick<GithubClient, 'get' | 'getAll'>;
@@ -202,11 +230,15 @@ async function resolveBranches(
   return ok({ pulls, ended });
 }
 
-/** Workflow runs queued or running now, any branch, from ONE conditional read of the repository's latest runs. */
-async function activeRunsOf(github: Reader, target: WatchTarget): Promise<Result<number, ReadFailure>> {
-  const read = await objectOf(github, target, `${base(target)}/actions/runs?per_page=20`);
+/** The newest runs of ANY branch, from ONE conditional read of the repository's latest runs: the count that keeps it hot and the rows the CI tab draws. */
+async function runsRead(
+  github: Reader,
+  target: WatchTarget,
+): Promise<Result<{ readonly active: number; readonly runs: readonly WatchedRun[] }, ReadFailure>> {
+  const read = await objectOf(github, target, `${base(target)}/actions/runs?per_page=${MAX_RUNS}`);
   if (!read.ok) return err(read.error);
-  return ok((RepoRunsSchema.safeParse(read.value).data?.workflow_runs ?? []).filter(isActiveSignal).length);
+  const raws = rawRunsOf(read.value);
+  return ok({ active: raws.filter(isActiveSignal).length, runs: runsOf(raws) });
 }
 
 /**
@@ -225,6 +257,7 @@ export async function observeRepo(
   previous: readonly WatchedPull[],
   linked: LinkGuard,
   branches: readonly string[] = [],
+  context?: LookContext,
 ): Promise<Result<Observation, ReadFailure>> {
   const github = guarded(client, linked);
   const list = await github.get({
@@ -253,8 +286,8 @@ export async function observeRepo(
   if (!named.ok) return err(named.error);
   pulls.push(...named.value.pulls);
   // CI where no PR is open: one conditional read of the latest runs, for every repository.
-  const active = await activeRunsOf(github, target);
-  if (!active.ok) return err(active.error);
+  // A failed read of it keeps the runs held before and says why: the PRs are never stopped by it.
+  const runsLook = await runsRead(github, target);
 
   // An own PR that is no longer in the list: closed, merged, or only past the first page. Ask GitHub which.
   const open = new Set([...raws.map(raw => raw.number), ...named.value.pulls.map(pull => pull.number)]);
@@ -292,5 +325,21 @@ export async function observeRepo(
     pulls.length > MAX_RETAINED_PULLS
       ? [...pulls].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, MAX_RETAINED_PULLS)
       : pulls;
-  return ok({ pulls: kept, ended, activeRuns: active.value });
+  const scope = { project: target.project, account: target.account, owner: target.repo.owner, name: target.repo.name };
+  const parts =
+    context === undefined ? {} : await readParts(github, scope, context.held, context.slowDue, context.nowIso);
+  const runsPart = runsLook.ok
+    ? { runs: runsLook.value.runs, ...(context === undefined ? {} : { runsAt: context.nowIso }) }
+    : {
+        ...(context?.held.runs === undefined ? {} : { runs: context.held.runs }),
+        ...(context?.held.runsAt === undefined ? {} : { runsAt: context.held.runsAt }),
+        runsProblem: runsLook.error.code.slice(0, 60),
+      };
+  return ok({
+    pulls: kept,
+    ended,
+    activeRuns: runsLook.ok ? runsLook.value.active : (context?.held.activeRuns ?? 0),
+    ...runsPart,
+    ...parts,
+  });
 }

@@ -24,8 +24,8 @@ export interface ReleaseScope {
 }
 
 /** Only what is read of each answer: a field of another purpose missing or new must not drop the entry. */
-const RepoFactsSchema = z.object({ default_branch: z.string().min(1).max(255) });
-const ReleaseFactsSchema = z.object({
+export const RepoFactsSchema = z.object({ default_branch: z.string().min(1).max(255) });
+export const ReleaseFactsSchema = z.object({
   tag_name: z.string().min(1).max(255),
   name: z.string().nullable().optional(),
   published_at: z.iso.datetime().nullable().optional(),

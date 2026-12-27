@@ -146,6 +146,11 @@ export const WatchedRunSchema = z.strictObject({
   /** The run's title (a commit line or a PR title), cleaned and cut. */
   title: z.string().max(200),
   branch: z.string().max(255),
+  /** The commit the run is for: runs of one commit and branch are ONE row in the CI tab. */
+  headSha: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/u)
+    .optional(),
   event: z.string().max(40),
   /** Our one CI word for the run. */
   ci: z.enum(CI_STATES),

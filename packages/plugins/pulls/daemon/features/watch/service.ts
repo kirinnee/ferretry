@@ -19,6 +19,7 @@ import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts'
 import { intervalFor, isViewed } from './cadence.ts';
 import { eventsOf, type WatchEventLine } from './events.ts';
 import { observeRepo, type Observation } from './observe.ts';
+import { SLOW_EVERY_MS } from './main-read.ts';
 import { Pacer } from './pacing.ts';
 import { PokeBook } from './pokes.ts';
 import { hasReader, reposOf, type WatchedRepoRef } from './repos.ts';
@@ -65,9 +66,14 @@ interface Hold {
   readonly untilMs: number;
 }
 
+/** A repository without the times of its looks: a look that found nothing new is not a move (and writes nothing, tells nobody). */
+const steady = ({ checkedAt: _at, runsAt: _runs, main, release, ...rest }: WatchedRepo) => ({
+  ...rest,
+  ...(main === undefined ? {} : { main: { ...main, lookedAt: undefined } }),
+  ...(release === undefined ? {} : { release: { ...release, lookedAt: undefined } }),
+});
 const samePulls = (a: readonly WatchedRepo[], b: readonly WatchedRepo[]): boolean =>
-  JSON.stringify(a.map(({ checkedAt: _at, ...rest }) => rest)) ===
-  JSON.stringify(b.map(({ checkedAt: _at, ...rest }) => rest));
+  JSON.stringify(a.map(steady)) === JSON.stringify(b.map(steady));
 
 /**
  * One repository AS ONE ACCOUNT reads it: what a look, a due time and a poke are each kept under. Two projects that link the
@@ -102,7 +108,7 @@ const sameRepo = (
   b: { readonly owner: string; readonly name: string },
 ): boolean => a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
 
-const withoutTime = ({ checkedAt: _at, ...rest }: WatchedRepo) => rest;
+const withoutTime = steady;
 
 /** The PR numbers whose summary differs between two looks (one side missing counts), in ascending order. */
 function changedNumbers(before: readonly WatchedPull[], after: readonly WatchedPull[]): number[] {
@@ -159,6 +165,8 @@ interface DueLook {
 export class WatchService {
   /** When each repository of each project was last asked about (by {@link lookKey}). */
   readonly #lastLook = new Map<string, number>();
+  /** When each repository's default branch name and newest release were last asked: they are asked at most every five minutes. */
+  readonly #slowAsked = new Map<string, number>();
   /** The looks the edge asked for ({@link WatchService.poke}). */
   readonly #pokes = new PokeBook();
   /** What the background watch has spent per account this hour. */
@@ -367,6 +375,8 @@ export class WatchService {
       const askedAt = this.deps.nowMs();
       // Read BEFORE the look is marked met: the burst's branches are asked for in every look of it.
       const branches = this.#pokes.branchesOf(key);
+      const slowDue = askedAt - (this.#slowAsked.get(key) ?? Number.NEGATIVE_INFINITY) >= SLOW_EVERY_MS;
+      if (slowDue) this.#slowAsked.set(key, askedAt);
       this.#lastLook.set(key, askedAt);
       this.#pokes.looked(key, askedAt);
       // One read for every project that links this account and repository in this pass.
@@ -378,6 +388,17 @@ export class WatchService {
           earlier?.pulls ?? [],
           linked,
           branches,
+          {
+            held: {
+              runs: earlier?.runs,
+              runsAt: earlier?.runsAt,
+              activeRuns: earlier?.activeRuns,
+              main: earlier?.main,
+              release: earlier?.release,
+            },
+            nowIso: new Date(askedAt).toISOString(),
+            slowDue,
+          },
         );
         shared.set(key, asked);
       }
@@ -395,6 +416,11 @@ export class WatchService {
         login: account.login,
         pulls: [...seen.value.pulls],
         ...(seen.value.activeRuns > 0 ? { activeRuns: seen.value.activeRuns } : {}),
+        ...(seen.value.runs === undefined ? {} : { runs: [...seen.value.runs] }),
+        ...(seen.value.runsAt === undefined ? {} : { runsAt: seen.value.runsAt }),
+        ...(seen.value.runsProblem === undefined ? {} : { runsProblem: seen.value.runsProblem }),
+        ...(seen.value.main === undefined ? {} : { main: seen.value.main }),
+        ...(seen.value.release === undefined ? {} : { release: seen.value.release }),
         checkedAt: now,
       };
       repos.push(entry);
@@ -504,7 +530,10 @@ export class WatchService {
     this.#backoff.delete(account);
     this.#pacer.forget(account);
     for (const key of [...this.#lastLook.keys()])
-      if (key.startsWith(`${account.toLowerCase()}|`)) this.#lastLook.delete(key);
+      if (key.startsWith(`${account.toLowerCase()}|`)) {
+        this.#lastLook.delete(key);
+        this.#slowAsked.delete(key);
+      }
     this.#pokes.forget(`${account.toLowerCase()}|`);
     await this.#exclusive(async () => {
       for (const project of await this.deps.store.projects()) {

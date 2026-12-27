@@ -39,9 +39,6 @@ const Signal = z.object({
 export const CheckRunsSchema = z.object({ check_runs: z.array(Signal) });
 export const WorkflowRunsSchema = z.object({ workflow_runs: z.array(Signal) });
 
-/** The repository's most recent workflow runs, any branch: all the watch reads to know CI is going where no PR is open. */
-export const RepoRunsSchema = z.object({ workflow_runs: z.array(Signal) });
-
 /** The items of a list that parse, in order. */
 export function parseEach<T>(items: readonly unknown[], schema: z.ZodType<T>): T[] {
   const out: T[] = [];
@@ -58,6 +55,7 @@ export const RawRunSchema = z.object({
   name: z.string().nullable().optional(),
   display_title: z.string().nullable().optional(),
   head_branch: z.string().nullable().optional(),
+  head_sha: z.string().nullable().optional(),
   event: z.string().nullable().optional(),
   status: z.string().nullable().optional(),
   conclusion: z.string().nullable().optional(),
