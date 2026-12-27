@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
+import { ferretPrFor } from './features/ferret-pr/ferret-pr-line.ts';
 import { lazyComponent } from './lazy.ts';
 import { forgetPullsOf } from './lib/forget.ts';
 
@@ -64,6 +65,8 @@ const RELEASES_HOOK = 'projects.releases';
 const PHONE_NEWS_HOOK = 'projects.phone-news';
 const PR_COUNT_HOOK = 'projects.pr-count';
 const OVERVIEW_PARTS_HOOK = 'projects.overview-parts';
+/** The line under a ferret on a project's Overview: its PR and checks (Projects' hook, given by name). */
+const FERRET_PR_HOOK = 'projects.ferret-pr';
 
 const projectRuns = (client: PullsClient) => {
   const Runs = lazyComponent<SectionProps>(async () => {
@@ -166,6 +169,7 @@ export default provideToShell(
       [CHECKS_HOOK]: ({ client }) => projectChecks(client),
       [OVERVIEW_PARTS_HOOK]: ({ client }) => overviewParts(client),
       [PR_COUNT_HOOK]: ({ client }) => projectPrCount(client),
+      [FERRET_PR_HOOK]: ({ client }) => ferretPrFor(client),
       [ISSUES_HOOK]: ({ client }) => projectPart(client, 'Issues', 'ProjectIssuesInShell'),
       [RELEASES_HOOK]: ({ client }) => projectPart(client, 'Releases', 'ProjectReleasesInShell'),
       [PHONE_NEWS_HOOK]: ({ client }) => projectPart(client, 'News on your phone', 'ProjectPhoneNewsInShell'),
