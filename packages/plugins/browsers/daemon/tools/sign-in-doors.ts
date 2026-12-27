@@ -59,18 +59,15 @@ export interface SignInDoorDeps {
  * lands. A write on no page of its own (an `open`) is keyed by the ferret and counts against every tab of that ferret.
  */
 export class TabActs {
-  /** The acts that ENDED, in the order they ended: the list only ever grows (a run keeps a place in it). */
-  private readonly done: { readonly n: number; readonly key: string; readonly act: TabAct }[] = [];
+  /** The acts that ENDED, each with its running number (from 1): the list only ever grows, and a number never slips. */
+  private done: { readonly n: number; readonly key: string; readonly act: TabAct }[] = [];
   /** The acts that are running now. */
   private readonly flying = new Set<{ readonly key: string; readonly act: TabAct }>();
-  private next = 0;
+  private last = 0;
   private static readonly MAX = 4_096;
 
   /** `key` is what the act was made on: a page id, or the ferret's id for an act on its whole browser (an `open`). */
   record(key: string, act: TabAct): void {
-    // A person's keystrokes arrive one by one: one entry stands for a run of them on the same page.
-    const last = this.done.at(-1);
-    if (act.by === 'owner' && last?.act.by === 'owner' && last.key === key && this.flying.size === 0) return;
     this.begin(key, act).end();
   }
 
@@ -81,9 +78,10 @@ export class TabActs {
     return {
       end: () => {
         if (!this.flying.delete(flying)) return;
-        this.done.push({ n: this.next++, ...flying });
-        // A run only reads what came after it began; a long-lived daemon keeps the newest entries.
-        if (this.done.length > TabActs.MAX) this.done.splice(0, this.done.length - TabActs.MAX);
+        this.last += 1;
+        this.done.push({ n: this.last, ...flying });
+        // A run reads by number; a long-lived daemon keeps the newest entries, and no number is ever reused.
+        if (this.done.length > TabActs.MAX) this.done = this.done.slice(-TabActs.MAX);
       },
     };
   }
@@ -104,13 +102,17 @@ export class TabActs {
     };
   }
 
-  /** What was done to this ferret's page from now on, read through the function this answers. */
-  since(ferret: string, page: string): () => readonly TabAct[] {
-    const from = this.next;
-    return () =>
-      this.done
-        .filter(entry => entry.n >= from && (entry.key === page || entry.key === ferret))
-        .map(entry => entry.act);
+  /** What was done to this ferret's page after act number `after`, and the newest number there is (of any page). */
+  since(
+    ferret: string,
+    page: string,
+  ): (after: number) => { readonly list: readonly TabAct[]; readonly newest: number } {
+    return after => ({
+      list: this.done
+        .filter(entry => entry.n > after && (entry.key === page || entry.key === ferret))
+        .map(entry => entry.act),
+      newest: this.last,
+    });
   }
 }
 

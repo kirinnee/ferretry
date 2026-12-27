@@ -42,6 +42,7 @@ import { browserKernel } from '../../support/kernel.ts';
 import { HIDDEN_FRAGMENT, withAddressRule } from '../../../daemon/address-rule.ts';
 import { slicedRedaction, type SlicedCalls } from '../../support/sliced-redaction.ts';
 import { workRoots } from '../../support/work-root.ts';
+import { actsSince } from '../../support/sign-in-run.ts';
 
 const SECRET = 'hunter2';
 const agent: ToolCaller = { kind: 'agent', sessionId: 's1' };
@@ -1632,7 +1633,7 @@ describe('the browser tools — every write is counted at the one gate, for a si
       ...world,
       acts,
       page,
-      since: acts.since('s1', page),
+      since: actsSince(acts, 's1', page),
       busy: acts.busy('s1', page, 'https://login.example.com'),
       writes: () => world.kernel.acts.filter(act => act.outcome === 'ran' && WRITE_OPS.has(act.op)).length,
     };
@@ -1697,7 +1698,7 @@ describe('the browser tools — every write is counted at the one gate, for a si
 
   it('should give a page the ferret opened its address, on the ferret and not on a tab of its own', async () => {
     const { tools, acts } = await counted();
-    const elsewhere = acts.since('s1', 'p-none');
+    const elsewhere = actsSince(acts, 's1', 'p-none');
     await tools.call(agent, { tool: 'browser.open', name: 'other', url: 'https://elsewhere.example.net/news' });
     should(elsewhere()).eql([{ by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' }]);
   });
@@ -1753,7 +1754,7 @@ describe('the one gate that counts the writes, by who made them', () => {
     const acts = new TabActs();
     const { kernel } = browserKernel({ actor });
     const gate = withCountedActs(kernel as unknown as KernelPorts, acts);
-    return { gate, since: acts.since('s1', 'p9'), acts };
+    return { gate, since: actsSince(acts, 's1', 'p9'), acts };
   };
   const nothing = async () => ({ status: 'done' }) as never;
 

@@ -3,7 +3,7 @@ import { holdSentence } from '../../../daemon/holds/index.ts';
 import should from 'should';
 import { DRIVE_WORDS } from '../../../daemon/tools/sign-in-drive.ts';
 import { FRESH_NO_STEP, OFFER_WORDS, SignInDoors, TabActs } from '../../../daemon/tools/sign-in-doors.ts';
-import { FakeRun, FakeTab, snapshot, StepClock } from '../../support/sign-in-run.ts';
+import { actsSince, FakeRun, FakeTab, snapshot, StepClock } from '../../support/sign-in-run.ts';
 
 /**
  * THE TWO DOORS INTO A SIGN-IN RUN: `browser_request_input` on a ferret's page, and `sign_in` with no saved account. Every
@@ -219,7 +219,7 @@ describe('what is done to a tab while a run holds it', () => {
   it("should count a ferret's write on this tab and on its whole browser, and the owner's takeover, from the moment a run began", () => {
     const acts = new TabActs();
     acts.record('p1', { by: 'ferret', what: 'click' });
-    const since = acts.since('f1', 'p1');
+    const since = actsSince(acts, 'f1', 'p1');
     acts.record('p1', { by: 'ferret', what: 'click' });
     acts.record('f1', { by: 'ferret', what: 'other' });
     acts.record('p2', { by: 'ferret', what: 'other' });
@@ -228,13 +228,45 @@ describe('what is done to a tab while a run holds it', () => {
     should(since()).eql([{ by: 'ferret', what: 'click' }, { by: 'ferret', what: 'other' }, { by: 'owner' }]);
   });
 
-  it("should keep one entry for a run of the owner's keystrokes on the same tab", () => {
+  it("should list every one of the owner's keystrokes, never bundling one into an older one", () => {
     const acts = new TabActs();
-    const since = acts.since('f1', 'p1');
+    const since = actsSince(acts, 'f1', 'p1');
     for (let n = 0; n < 5; n += 1) acts.record('p1', { by: 'owner' });
     acts.record('p2', { by: 'owner' });
     acts.record('p1', { by: 'owner' });
-    should(since()).eql([{ by: 'owner' }, { by: 'owner' }]);
+    should(since()).have.length(6);
+  });
+
+  it('should count the owner typing during a run although the owner also typed there before it began', () => {
+    const acts = new TabActs();
+    acts.record('p1', { by: 'owner' });
+    const since = actsSince(acts, 'f1', 'p1');
+    should(since()).eql([]);
+    acts.record('p1', { by: 'owner' });
+    should(since()).eql([{ by: 'owner' }]);
+  });
+
+  it("should count the owner typing again, unasked, after a person's step the owner was asked for", () => {
+    const acts = new TabActs();
+    const read = acts.since('f1', 'p1');
+    let seen = read(Number.POSITIVE_INFINITY).newest;
+    // The person's step: the owner typed there because the run asked for it, and the run took that act into account.
+    acts.record('p1', { by: 'owner' });
+    const asked = read(seen);
+    should(asked.list).eql([{ by: 'owner' }]);
+    seen = asked.newest;
+    // Unasked, after the mark.
+    acts.record('p1', { by: 'owner' });
+    should(read(seen).list).eql([{ by: 'owner' }]);
+  });
+
+  it("should still count an act on this tab after more than 4096 acts of another ferret's tab were listed", () => {
+    const acts = new TabActs();
+    const read = acts.since('f1', 'p1');
+    const mark = read(Number.POSITIVE_INFINITY).newest;
+    for (let n = 0; n < 5_000; n += 1) acts.record('p9', { by: 'ferret', what: 'other' });
+    acts.record('p1', { by: 'ferret', what: 'click', selector: '#now' });
+    should(read(mark).list).eql([{ by: 'ferret', what: 'click', selector: '#now' }]);
   });
 
   it("should keep the drive's words fixed", () => {
@@ -271,7 +303,7 @@ describe('an act that is still running on a tab', () => {
 
   it('should list an act only when it ENDS, in the order they ended, so the list only grows', () => {
     const acts = new TabActs();
-    const read = acts.since('f1', 'p1');
+    const read = actsSince(acts, 'f1', 'p1');
     const first = acts.begin('p1', { by: 'ferret', what: 'click', selector: '#a' });
     should(read()).eql([]);
     first.end();

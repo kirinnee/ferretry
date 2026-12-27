@@ -196,7 +196,7 @@ export interface DriveWorld {
 /** The drive's ports over fakes. `pages[0]` is where the run began. */
 export function driveWorld(
   pages: RecoverySnapshot[],
-  over: Partial<Pick<SignInDrivePorts, 'began' | 'opener' | 'ferretTab' | 'phone' | 'busy'>> = {},
+  over: Partial<Pick<SignInDrivePorts, 'began' | 'opener' | 'ferretTab' | 'phone' | 'busy' | 'acts'>> = {},
 ): DriveWorld {
   const run = new FakeRun();
   const tab = new FakeTab(pages);
@@ -216,7 +216,7 @@ export function driveWorld(
         opener: over.opener ?? over.began ?? LOGIN,
         ferretTab: over.ferretTab ?? true,
         names: [],
-        acts: () => acts,
+        acts: over.acts ?? ((after: number) => ({ list: acts.slice(after), newest: acts.length })),
         turn: () => world.turn,
         sleep: clock.sleep,
         nowMs: clock.nowMs,
@@ -226,4 +226,20 @@ export function driveWorld(
     },
   };
   return world;
+}
+
+/** What a run watching the tab would read from this list since now, as the list of acts after a mark taken here. */
+export function actsSince(
+  acts: {
+    since(
+      ferret: string,
+      page: string,
+    ): (after: number) => { readonly list: readonly TabAct[]; readonly newest: number };
+  },
+  ferret: string,
+  page: string,
+): () => readonly TabAct[] {
+  const read = acts.since(ferret, page);
+  const mark = read(Number.POSITIVE_INFINITY).newest;
+  return () => read(mark).list;
 }
