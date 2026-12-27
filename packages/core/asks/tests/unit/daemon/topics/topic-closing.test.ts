@@ -170,17 +170,56 @@ describe('the owner closes a topic', () => {
     });
     expect(again).not.toBe(item);
   });
-  test("a part's next word on its own item, and the owner's own write on it, leave the topic shut and are never refused with the sentence", async () => {
+  test("a part's next round on its own answered item, written after the close, goes through and leaves the topic shut", async () => {
     const topic = await made();
-    const item = await topics.raiseAgenda('board', agenda(topic.id), {
-      ...meta('board'),
-      raiseKey: `k:${crypto.randomUUID()}`,
-    });
+    const choice = agenda(topic.id);
+    const item = await topics.raiseAgenda(
+      'board',
+      {
+        ...choice,
+        agenda: {
+          ...choice.agenda,
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'a', label: 'A' },
+                  { id: 'b', label: 'B' },
+                ],
+                recommended: 'a',
+                why: 'Because.',
+              },
+              after: 'Then.',
+            },
+          ],
+        },
+      } as never,
+      { ...meta('board'), raiseKey: `k:${crypto.randomUUID()}` },
+    );
+    const asked = await topics.readAgenda(item as AskId, { existing: false });
+    if (asked === undefined) throw new Error('no agenda');
+    await topics.answerAgenda(
+      'asks',
+      item as AskId,
+      { etag: asked.etag, reply: { type: 'choice', choice: 'a' } } as never,
+      meta('device:phone'),
+    );
+    await raw("UPDATE asks SET state = 'answered' WHERE id = ?", [Number(item.slice(1))]);
     tick += 1;
     await topics.closeTopic('host', topic.id, 'done');
     const read = await topics.readAgenda(item as AskId, { existing: false });
     if (read === undefined) throw new Error('no agenda');
-    const next = { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Moved on.' } };
+    const next = {
+      etag: read.etag,
+      agenda: {
+        ...read.agenda,
+        rounds: [
+          ...read.agenda.rounds.map(({ action, after }) => ({ action, after })),
+          { action: { type: 'got-it' }, after: 'More.' },
+        ],
+      },
+    };
     const done = await topics.replaceAgenda('board', item as AskId, next as never, meta('board'));
     expect(done.changed).toBe(true);
     expect(await stateOf(topic.id)).toBe('archived');
