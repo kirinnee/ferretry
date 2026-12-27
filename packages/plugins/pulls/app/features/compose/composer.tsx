@@ -23,6 +23,10 @@ export function Composer({
   title,
   autoFocus = false,
   onPosted,
+  onSending,
+  onFailed,
+  onUnknown,
+  clearsItself,
   onClose,
   closeLabel = 'Close',
   blocked,
@@ -36,6 +40,11 @@ export function Composer({
   readonly autoFocus?: boolean;
   /** The post is on GitHub (the draft has been cleared). */
   readonly onPosted?: () => void;
+  readonly onSending?: (() => void) | undefined;
+  readonly onFailed?: ((message: string) => void) | undefined;
+  readonly onUnknown?: (() => void) | undefined;
+  /** The owner of the words empties them itself when GitHub says yes (it knows what was sent): the box does not. */
+  readonly clearsItself?: boolean | undefined;
   readonly onClose?: () => void;
   readonly closeLabel?: string;
   /** Why this cannot be posted as it stands (the lines were picked on an older commit): said, and the button is off. */
@@ -50,8 +59,11 @@ export function Composer({
     onChanged: changed,
     onThreadsChanged: reloadThreads,
     onAccountChanged: recheckPoster,
+    ...(onSending === undefined ? {} : { onSending }),
+    ...(onFailed === undefined ? {} : { onFailed }),
+    ...(onUnknown === undefined ? {} : { onUnknown }),
     onPosted: () => {
-      onChange('');
+      if (clearsItself !== true) onChange('');
       // The next thing to see is the empty box to write in, not an empty preview.
       setPreview(false);
       onPosted?.();

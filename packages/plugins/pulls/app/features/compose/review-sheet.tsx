@@ -38,7 +38,26 @@ export function ReviewSheet({
   onClose,
   headSha,
   onSubmitted,
+  onSending,
+  onFailed,
+  onUnknown,
+  held,
+  words,
 }: {
+  readonly onUnknown?: (() => void) | undefined;
+  /** The summary and verdict, kept by their owner (kept-words.ts) so they outlive this sheet; without it the sheet keeps its own. */
+  readonly words?:
+    | {
+        readonly body: string;
+        readonly event: ReviewEvent;
+        readonly set: (next: { body?: string; event?: ReviewEvent }) => void;
+      }
+    | undefined;
+  /** The send starts / was refused: the dock keeps the words by this (kept-words.ts). */
+  readonly onSending?: (() => void) | undefined;
+  readonly onFailed?: ((message: string) => void) | undefined;
+  /** A review of this PR is on its way (sent before the page was left): no second Send, and it says so. */
+  readonly held?: string | undefined;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly headSha: string;
@@ -47,8 +66,12 @@ export function ReviewSheet({
 }) {
   const { client, address, poster, recheckPoster, changed, reloadThreads, author, pending, removePending } =
     useCompose();
-  const [event, setEvent] = useState<ReviewEvent>('COMMENT');
-  const [body, setBody] = useState('');
+  const [ownEvent, setOwnEvent] = useState<ReviewEvent>('COMMENT');
+  const [ownBody, setOwnBody] = useState('');
+  const event = words?.event ?? ownEvent;
+  const body = words?.body ?? ownBody;
+  const setEvent = (next: ReviewEvent): void => (words === undefined ? setOwnEvent(next) : words.set({ event: next }));
+  const setBody = (next: string): void => (words === undefined ? setOwnBody(next) : words.set({ body: next }));
   const login = poster === undefined || poster === null ? poster : poster.login;
   const own = typeof login === 'string' && author !== '' && author.toLowerCase() === login.toLowerCase();
   const stale = staleEntries(pending, headSha);
@@ -65,9 +88,15 @@ export function ReviewSheet({
     onChanged: changed,
     onThreadsChanged: reloadThreads,
     onAccountChanged: recheckPoster,
+    ...(onSending === undefined ? {} : { onSending }),
+    ...(onFailed === undefined ? {} : { onFailed }),
+    ...(onUnknown === undefined ? {} : { onUnknown }),
     onPosted: () => {
-      setBody('');
-      setEvent('COMMENT');
+      // With kept words their owner spends what was sent; a sheet that keeps its own empties it.
+      if (words === undefined) {
+        setOwnBody('');
+        setOwnEvent('COMMENT');
+      }
       onSubmitted();
     },
   });
@@ -80,6 +109,7 @@ export function ReviewSheet({
     login !== undefined &&
     login !== null &&
     !busy &&
+    held === undefined &&
     !over &&
     stale.length === 0 &&
     (verdict === 'APPROVE' || hasWords);
@@ -100,6 +130,11 @@ export function ReviewSheet({
     >
       <section className="grid gap-sm p-panel font-ui" data-review-sheet="">
         <h2 className="m-0 text-ui font-semibold text-fg">Review this pull request</h2>
+        {held === undefined ? null : (
+          <p className="m-0 text-meta text-warn" data-review-held="" role="status">
+            {held}
+          </p>
+        )}
 
         <fieldset className="m-0 grid gap-xs border-0 p-0">
           <legend className="sr-only">Your verdict</legend>

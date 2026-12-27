@@ -27,6 +27,11 @@ export interface PostHooks {
   /** The daemon says the account this project posts as is not the one that was shown: read it again. */
   readonly onAccountChanged: () => void;
   readonly onPosted?: () => void;
+  /** The send starts (the daemon may already have it), and the send ended with a refusal that sent nothing. */
+  readonly onSending?: () => void;
+  readonly onFailed?: (message: string) => void;
+  /** The answer is not known (the carrier went, or the daemon cannot say): it may be on GitHub. */
+  readonly onUnknown?: () => void;
 }
 
 /** One id per tap's worth of text, minted when there is none: a repeat of the same tap carries the same one. */
@@ -105,22 +110,24 @@ export function usePost(
   const [phase, setPhase] = useState<PostPhase>({ status: 'idle' });
   const busy = useRef(false);
   const held = useRef<{ readonly key: string; readonly id: string } | undefined>(undefined);
-  const { onChanged, onThreadsChanged, onAccountChanged, onPosted } = hooks;
+  const { onChanged, onThreadsChanged, onAccountChanged, onPosted, onSending, onFailed, onUnknown } = hooks;
 
   /** The follow-up after an unknown: both places are read again, and the phase says whether the thread could be read. */
   const check = useCallback(async (): Promise<void> => {
     setPhase({ status: 'unknown', check: 'reading' });
+    onUnknown?.();
     onChanged();
     onThreadsChanged();
     const read = await readWhereItWouldBe(client, address, payload);
     setPhase({ status: 'unknown', check: read ? 'read' : 'unread' });
-  }, [client, address, payload, onChanged, onThreadsChanged]);
+  }, [client, address, payload, onChanged, onThreadsChanged, onUnknown]);
 
   const post = useCallback(
     async (body: string, postAnyway = false): Promise<void> => {
       if (busy.current || account === undefined || account === null) return;
       busy.current = true;
       setPhase({ status: 'posting' });
+      onSending?.();
       const key = JSON.stringify([address, payload, account.id, body]);
       if (held.current?.key !== key) held.current = { key, id: mintRequestId() };
       try {
@@ -139,20 +146,38 @@ export function usePost(
         } else await check();
       } catch (cause) {
         const failure = failureOf(cause);
-        if (isSecretStop(failure)) setPhase({ status: 'secret', message: failure.message });
-        else if (isAccountChanged(failure)) {
+        if (isSecretStop(failure)) {
+          setPhase({ status: 'secret', message: failure.message });
+          onFailed?.(failure.message);
+        } else if (isAccountChanged(failure)) {
           // Nothing was sent: the daemon's sentence says who it would post as now, and the button is re-labelled.
           onAccountChanged();
           setPhase({ status: 'failed', message: failure.message });
+          onFailed?.(failure.message);
         }
         // A call that died on the carrier may have reached the daemon: it is not "failed", it is "not known".
         else if (failure.carrier || isReceiptUnsure(failure)) await check();
-        else setPhase({ status: 'failed', message: failure.message });
+        else {
+          setPhase({ status: 'failed', message: failure.message });
+          onFailed?.(failure.message);
+        }
       } finally {
         busy.current = false;
       }
     },
-    [client, address, payload, account, onChanged, onThreadsChanged, onAccountChanged, onPosted, check],
+    [
+      client,
+      address,
+      payload,
+      account,
+      onChanged,
+      onThreadsChanged,
+      onAccountChanged,
+      onPosted,
+      onSending,
+      onFailed,
+      check,
+    ],
   );
 
   /** "Post again" after an unknown: the person has looked and it is not there, so this is a new post. */

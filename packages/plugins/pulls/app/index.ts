@@ -6,6 +6,7 @@ import manifest from '../manifest.ts';
 import type { PullsClient } from './lib/client.ts';
 import { pullsCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
+import { forgetPullsOf } from './lib/forget.ts';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which is also why the
@@ -16,6 +17,7 @@ const loadCiRun = (): Promise<Record<string, unknown>> => import(`./features/ci-
 const loadList = (): Promise<Record<string, unknown>> => import(`./features/list/${'screen'}.tsx`);
 const loadIssue = (): Promise<Record<string, unknown>> => import(`./features/issues/${'screen'}.tsx`);
 const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/ferret-pr/${'screen'}.tsx`);
+const loadProjectSide = (): Promise<Record<string, unknown>> => import(`./features/project-side/${'screen'}.tsx`);
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 
@@ -96,11 +98,15 @@ export default provideToShell(
         'ferret-pr': lazyComponent<PanelProps>(async () =>
           ((await loadFerretPr()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
         ),
+        'project-side': lazyComponent<PanelProps>(async () =>
+          ((await loadProjectSide()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
+        ),
       },
     }),
   }),
   {
     commands: pullsCommands,
+    forget: forgetPullsOf,
     hooks: {
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
       [RUNS_HOOK]: ({ client }) => projectRuns(client),

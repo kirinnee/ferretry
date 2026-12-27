@@ -15,6 +15,7 @@ import {
   usePanelRevealMark,
 } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
+import { requestSidePanel } from '../../../src/shell/side-panel-request.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -267,6 +268,16 @@ describe('on the phone', () => {
     await hear(app, 'zoe', 'p7');
     expect(page.querySelector('[data-phone-workspace]')?.getAttribute('data-phone-tab')).toBe('ferretpage.browser');
     expect(intents.at(-1)).toMatchObject({ action: 'show-page', target: 'p7' });
+  });
+
+  test('a request for the chat (a panel\u2019s "Go there") chooses the Chat tab again, whose box is hidden behind any other', async () => {
+    const app = await boot('phone');
+    const page = app.view.container;
+    await hear(app, 'zoe', 'p7');
+    expect(page.querySelector('[data-phone-workspace]')?.getAttribute('data-phone-tab')).toBe('ferretpage.browser');
+    await interact(() => requestSidePanel({ daemon: 'd1', ferret: 'zoe', panelId: 'chat' }));
+    await settle();
+    expect(page.querySelector('[data-phone-workspace]')?.getAttribute('data-phone-tab')).toBe('chat');
   });
 
   test('with a sign-in card modal open it does not move: the ferret is marked instead, and the mark clears once the panel is seen', async () => {
