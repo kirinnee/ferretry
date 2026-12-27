@@ -113,11 +113,16 @@ async function main(): Promise<void> {
 
     const token = (await Bun.file(join(env.paths.fyHome, 'api-token')).text()).trim();
     const connection = { FY_URL: env.httpUrl(), FY_TOKEN: token };
-    const attention = async (ferret: string, args: string[]): Promise<void> => {
+    const attention = async (ferret: string, args: string[]): Promise<string> => {
       const done = await env.runFy(['attention', 'add', ...args], { ...connection, FY_SESSION_ID: ferret });
       log(
         `attention add ${args[0]} -> ${done.code} ${done.out.trim().slice(0, 600)} ERR: ${done.err.trim().slice(0, 300).replace(/\n/gu, ' / ')}`,
       );
+      return `${String(done.code)} ${done.out.trim().slice(0, 300)} ${done.err.trim().slice(0, 900)}`;
+    };
+    const fy = async (args: string[], ferret?: string): Promise<string> => {
+      const done = await env.runFy(args, ferret === undefined ? connection : { ...connection, FY_SESSION_ID: ferret });
+      return `${String(done.code)} ${done.out.trim().slice(0, 1500)} ${done.err.trim().slice(0, 800)}`;
     };
     const [garden, picnic, budget] = FERRETS.map(f => f.id) as [string, string, string];
     const common = (): string[] => [
@@ -310,10 +315,11 @@ async function main(): Promise<void> {
             'noPasskey',
             'attention',
             'ids',
+            'fy',
             text,
           );
           result = String(
-            await run(page, snap, clickText, Bun.sleep, OUT, log, noPasskey, attention, { garden, picnic, budget }),
+            await run(page, snap, clickText, Bun.sleep, OUT, log, noPasskey, attention, { garden, picnic, budget }, fy),
           );
         } catch (error) {
           result = `ERROR ${String(error)}`;
