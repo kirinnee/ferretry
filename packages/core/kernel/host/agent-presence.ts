@@ -53,7 +53,7 @@ export type AgentPresence =
   | { readonly kind: 'unproved'; readonly why: 'table_unreadable' | 'too_many' };
 
 /** What a look needs to know: who the agent may be (by name or by the folder it is installed into) and whose HOME counts. */
-export interface LookAsk {
+interface LookAsk {
   readonly uid: number;
   /** This ferret's home folder, spelled as the kernel names it and by its real path (an agent's HOME may be either): HOME equal to one or below one is `inside`. */
   readonly homes: readonly string[];
