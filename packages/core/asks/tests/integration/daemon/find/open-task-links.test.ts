@@ -90,6 +90,20 @@ test('a thing that only tells (its one action is Got it) is no question: its pai
   expect(markOf({ waiting: 'owner', raisedByHelper: false, told: true })).toBeNull();
 });
 
+test('a to-do of one step is a job for the owner and is no told thing; ticked, it is told', async () => {
+  const id = await ask(['F5802'], 'ferret-a', 'got-it');
+  const page = (done: Record<string, unknown>) =>
+    JSON.stringify({
+      links: { tasks: ['F5802'] },
+      rounds: [],
+      page: { type: 'todo', steps: [{ id: 's1', text: 'Restart the laptop' }], ticks: { done } },
+    });
+  await change('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', page({}), id);
+  expect((await pairs()).find(pair => pair.id === id)?.told).toBe(false);
+  await change('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', page({ s1: { at: 'then' } }), id);
+  expect((await pairs()).find(pair => pair.id === id)?.told).toBe(true);
+});
+
 test('a question the program raised about a task (a plan to approve, a merge) gives its pair, with no ferret', async () => {
   const id = await ask([]);
   await change(
@@ -149,7 +163,7 @@ test('reads by its index and looks into one document a row: no scan of asks or a
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
   const lines = read.value.map(row => row.detail);
   const bad = lines.filter(
-    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
+    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each|s|d) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
   );
   expect({ lines, bad }).toEqual({ lines, bad: [] });
 });
