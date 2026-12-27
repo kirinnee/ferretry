@@ -632,6 +632,7 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     await settle();
 
     // Assert — the said words once, whatever else the screen shows.
+    console.log(`PROBE6 box=${JSON.stringify(box.shown())} machine=${JSON.stringify(machine.text)} offered=${box.offered()}`);
     expect(box.shown().split('and the second form').length).toBe(2);
     expect(machine.text.split('and the second form').length).toBe(2);
     await box.unmount();
