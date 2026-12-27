@@ -713,9 +713,23 @@
     height: auto;
     margin: 0;
   }
+  /* The name stands on the FIRST line of its words (the head is a flex row that would centre it in a tall part), and a long name wraps inside its column. */
+  .fy-ask-part__box .fy-ask-part__head {
+    align-self: start;
+    min-width: 0;
+  }
   .fy-ask-part__box .fy-ask-part__label {
+    align-items: flex-start;
+    min-width: 0;
     font-size: 14px;
     line-height: 23px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The small sign stands in the middle of the FIRST line of the name (one line tall), not at the top of it. */
+  .fy-ask-part__box .fy-ask-part__sign {
+    align-items: center;
+    height: 23px;
   }
   .fy-ask-part__prose,
   .fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {

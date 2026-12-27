@@ -6,7 +6,7 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
-import { agreesToBuild, type HisPress, saysBuild } from '../lib/work/his-press.ts';
+import { agreesToBuild, type HisPress, type SaidBeside, saysBuild } from '../lib/work/his-press.ts';
 
 type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
 type Item = AskFull['id'];
@@ -74,6 +74,32 @@ export class OwnerAnswers {
     const since = Date.parse(task.createdAt);
     const own = page.rows.filter(row => row.raiser === ferret && Date.parse(row.at) >= since);
     return (await Promise.all(own.map(async row => await this.pressOn(row.id, row.at)))).flat();
+  }
+
+  /**
+   * The words beside EVERY "build it" he pressed on an item of this ferret, for the look that brakes ({@link besideWarning}): in any state, whatever
+   * came after it. Wider than {@link presses} on purpose: a press that is in doubt is no yes, but its words still warn.
+   */
+  async besides(ferret: string): Promise<readonly SaidBeside[]> {
+    const page = await this.asks.find({
+      in: `ferret:${ferret}`,
+      state: ['open', 'answered', 'dismissed', 'archived'],
+      sort: '-at',
+      limit: MAX_ITEMS,
+    });
+    const own = page.rows.filter(row => row.raiser === ferret);
+    return (await Promise.all(own.map(async row => await this.besidesOn(row.id, ferret)))).flat();
+  }
+
+  private async besidesOn(id: Item, ferret: string): Promise<readonly SaidBeside[]> {
+    const agenda = (await this.asks.readAgenda?.(id))?.agenda;
+    return (agenda?.rounds ?? []).flatMap(({ action, reply }) => {
+      if (action.type !== 'choice' || reply === undefined || !isOwner(reply.by)) return [];
+      const beside = (reply.answer.text ?? '').trim();
+      const builds = action.options.some(option => option.id === reply.answer.choice && saysBuild(option.label));
+      if (!builds || beside === '') return [];
+      return [{ item: id, ferret, names: agenda?.links.tasks ?? [], at: reply.at, beside }];
+    });
   }
 
   private async pressOn(id: Item, raisedAt: string): Promise<readonly HisPress[]> {
