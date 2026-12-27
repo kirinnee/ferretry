@@ -36,7 +36,9 @@ interface Call {
   readonly env: Readonly<Record<string, string>> | undefined;
 }
 
-export async function copyWorld(options: { readonly commit?: boolean; readonly files?: number } = {}) {
+export async function copyWorld(
+  options: { readonly commit?: boolean; readonly files?: number; readonly lfs?: boolean } = {},
+) {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'fy-copy-')));
   const user = join(parent, 'user');
   const outside = join(parent, 'outside');
@@ -49,6 +51,14 @@ export async function copyWorld(options: { readonly commit?: boolean; readonly f
     await mkdir(join(work, 'sub'));
     await writeFile(join(work, 'a.txt'), 'from the repository');
     await writeFile(join(work, 'sub', 'b.txt'), 'b');
+    // A repository that keeps big files with git-lfs: .gitattributes names the filter, and what is stored in git is the POINTER text.
+    if (options.lfs === true) {
+      await writeFile(join(work, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+      await writeFile(
+        join(work, 'big.bin'),
+        'version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n',
+      );
+    }
     // A big repository: names long enough that git's status of the empty folder is several MiB of lines.
     for (let n = 0; n < (options.files ?? 0); n += 1) {
       const dir = join(work, 'big', String(Math.floor(n / 100)));

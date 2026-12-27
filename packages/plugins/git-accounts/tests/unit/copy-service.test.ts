@@ -52,6 +52,8 @@ interface Options {
   names?: string[];
   /** Folders (by name) that read as empty when opened. */
   empty?: string[];
+  /** Folders (by last name) the gate refuses to open. */
+  refused?: string[];
   repos?: GitRepository[];
   accounts?: string[];
   platform?: NodeJS.Platform;
@@ -90,21 +92,24 @@ function world(options: Options = {}) {
   const ran: CopyRun[] = [];
   const gate: FolderGate = {
     verdict: async () => undefined,
-    open: async path => ({
-      ok: true,
-      folder: {
-        real: path,
-        entries: async () => ({
-          entries: (options.empty ?? []).includes(path.split('/').pop() ?? '')
-            ? []
-            : names.map(name => ({ name, kind: 'directory' as const })),
-          more: false,
-        }),
-        lookup: async name => (names.includes(name) ? 'present' : 'missing'),
-        device: async () => '1',
-        close: async () => undefined,
-      },
-    }),
+    open: async path =>
+      (options.refused ?? []).includes(path.split('/').pop() ?? '')
+        ? { ok: false as const, reason: 'refused' as const }
+        : {
+            ok: true as const,
+            folder: {
+              real: path,
+              entries: async () => ({
+                entries: (options.empty ?? []).includes(path.split('/').pop() ?? '')
+                  ? []
+                  : names.map(name => ({ name, kind: 'directory' as const })),
+                more: false,
+              }),
+              lookup: async name => (names.includes(name) ? 'present' : 'missing'),
+              device: async () => '1',
+              close: async () => undefined,
+            },
+          },
   };
   const endFor = async (run: CopyRun): Promise<CopyEnd> => {
     ran.push(run);
@@ -510,6 +515,13 @@ describe('a press', () => {
     expect((await without.service.read(ANNA, PROJECT, without.outside)).words).toContain(
       'git read-tree HEAD and then git checkout-index -a',
     );
+  });
+  test('a .git that cannot be looked into: the cut-short words name no command', async () => {
+    const part = '.fy-copy-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const w = world({ names: [part, '.git'], empty: [part], refused: ['.git'] });
+    const words = (await w.service.read(ANNA, PROJECT, w.outside)).words;
+    expect(words).toContain('copy was cut short');
+    expect(words).not.toMatch(/git (read-tree|checkout-index)/u);
   });
   test('two presses at the same moment: the same repository is copied once', async () => {
     const w = world();

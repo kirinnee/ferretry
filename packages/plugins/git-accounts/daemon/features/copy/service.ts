@@ -524,15 +524,20 @@ export class CopyService {
         const ours = new Set([...this.#jobs.values()].map(job => `${PART_PREFIX}${job.id}`));
         const left = (listing?.entries ?? []).filter(entry => NAMED_FOLDER.test(entry.name) && !ours.has(entry.name));
         const hasGit = (listing?.entries ?? []).some(entry => entry.name === '.git');
-        let hasIndex = false;
+        // undefined = .git could not be looked into (refused, gone, an error): no command is then named.
+        let hasIndex: boolean | undefined;
         if (hasGit) {
-          const git = await (await this.#gate(outsideHome)).open(`${opened.folder.real}/.git`);
-          if (git.ok) {
-            try {
-              hasIndex = (await git.folder.lookup('index')) === 'present';
-            } finally {
-              await git.folder.close();
+          try {
+            const git = await (await this.#gate(outsideHome)).open(`${opened.folder.real}/.git`);
+            if (git.ok) {
+              try {
+                hasIndex = (await git.folder.lookup('index')) === 'present';
+              } finally {
+                await git.folder.close();
+              }
             }
+          } catch {
+            hasIndex = undefined;
           }
         }
         const sentences: string[] = [];
