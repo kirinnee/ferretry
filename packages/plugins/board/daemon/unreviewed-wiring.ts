@@ -34,6 +34,7 @@ import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
 import { fourAtTheEnd } from './lib/work/never-tiny.ts';
 import { quickDoneOwed } from './lib/work/quick-path.ts';
+import { isFinished, standsAt } from './lib/work/step-back.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/work/review-gate.ts';
 
 type Ferrets = Pick<FerretsApi, 'get' | 'workFolder'>;
@@ -281,12 +282,17 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     /**
      * A ferret said done on a task the gate keeps at work: raises what the owner has to be asked. Answers the sentence to say INSTEAD of
      * the gate's own when that would not be true (the owner answered already, the item could not be raised), and for a case that is
-     * the owner's a key of its own for each done, so a later one is never silent. Never rejects.
+     * the owner's a key of its own for each done, so a later one is never silent; `ended` when the owner had taken the same work before and
+     * the task ended on that. Never rejects.
      */
-    afterDone: async (id: TaskId): Promise<{ readonly words?: string; readonly key?: string }> => {
+    afterDone: async (
+      id: TaskId,
+    ): Promise<{ readonly words?: string; readonly key?: string; readonly ended?: true }> => {
       const key = String(Date.parse(needs.ports.clock.now()));
       try {
-        return (await service.beforeRefusal(id)) ? { key } : {};
+        if (!(await service.beforeRefusal(id))) return {};
+        const task = await needs.ports.store.get(id);
+        return task === undefined || !isFinished(standsAt(task)) ? { key } : { ended: true };
       } catch (error) {
         return { key, words: error instanceof Error ? error.message : String(error) };
       }
