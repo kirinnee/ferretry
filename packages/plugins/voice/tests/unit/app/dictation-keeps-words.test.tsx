@@ -211,4 +211,16 @@ describe('the page goes to the background mid-take (a phone locked, another app)
     expect(view.container.querySelector('textarea[aria-label^="Dictated text"]')).not.toBeNull();
     await view.unmount();
   });
+
+  it('Stop pressed and the page hidden before the engine ends: the take is not dropped, the words stand when it ends', async () => {
+    const { rec, view } = await begun({ endsOnStop: false });
+    await interact(() => rec.speak('said then stop then lock'));
+    await interact(() => press(view.container, 'Stop').click());
+    await interact(() => rec.hide());
+    expect(rec.recognition.aborts).toBe(0);
+    await interact(() => rec.end());
+    await later(20);
+    expect(view.container.querySelector('textarea[aria-label^="Dictated text"]')).not.toBeNull();
+    await view.unmount();
+  });
 });
