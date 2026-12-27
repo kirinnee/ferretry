@@ -217,6 +217,7 @@ export function buildConnect(
     },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
+    askForLife: () => router.askForLife(),
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {

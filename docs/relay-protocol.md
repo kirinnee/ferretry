@@ -4089,8 +4089,10 @@ negotiates, every later one opens another channel on the same connection with no
 channel's first message can arrive in the same task as its `open` (measured in Chrome, on a peer that
 is already connected), so a channel buffers from the moment it is created and the socket is announced
 to the session only after the dial has resolved. A connection that `failed` or `closed`, or that
-cannot open a new channel within 4 seconds, is dropped; so is every connection when the device comes
-back online or its network type changes. The next dial negotiates afresh over the network the device
+cannot open a new channel within 4 seconds while nothing at all is heard on it, is dropped; so is every connection when
+the device comes back online or its network type changes. A browser's "change" that names no other type of network is only
+a new estimate of the line (Chrome fires it many times an hour): the held sessions are pinged and nothing is dropped. A
+session that is given up while its channel opens ends that channel alone. The next dial negotiates afresh over the network the device
 is on now — the renegotiation that stands in for the ICE restart libdatachannel refuses.
 
 ### The engine

@@ -364,6 +364,78 @@ describe('the WebRTC carrier, browser side', () => {
     await should(dial).be.rejectedWith('the WebRTC attempt was cancelled');
   });
 
+  it('should go on with a negotiation another dial still waits for when the first one is given up', async () => {
+    // Arrange
+    const built = harness();
+    const abort = new AbortController();
+    const first = built.subject.dial(abort.signal);
+    const second = built.subject.dial(new AbortController().signal);
+    await settle();
+
+    // Act
+    abort.abort();
+    await should(first).be.rejectedWith('the WebRTC attempt was cancelled');
+    built.peers[0]?.gatherComplete();
+    await settle();
+    built.peers[0]?.connect();
+    await second;
+
+    // Assert
+    should(built.peers.map(peer => peer.closed)).deepEqual([false]);
+    should(built.offers).have.length(1);
+  });
+
+  it('should start its own negotiation after one everybody gave up, and never keep the given-up one', async () => {
+    // Arrange — given up in the very moment its channel opened.
+    const built = harness();
+    const abort = new AbortController();
+    const first = built.subject.dial(abort.signal);
+    await settle();
+    built.peers[0]?.gatherComplete();
+    await settle();
+    built.peers[0]?.connect();
+
+    // Act
+    abort.abort();
+    await should(first).be.rejectedWith('the WebRTC attempt was cancelled');
+    await connected(built);
+
+    // Assert
+    should(built.peers.map(peer => peer.closed)).deepEqual([true, false]);
+  });
+
+  it('should give a running negotiation up when the connection is closed', async () => {
+    // Arrange
+    const built = harness();
+    const dial = built.subject.dial(new AbortController().signal);
+    await settle();
+    built.peers[0]?.gatherComplete();
+    await settle();
+
+    // Act
+    built.subject.close();
+
+    // Assert
+    await should(dial).be.rejectedWith('the WebRTC attempt was cancelled');
+    should(built.peers[0]?.closed).be.true();
+  });
+
+  it('should keep a connection that was heard while one more channel would not open', async () => {
+    // Arrange — a slow line: the new channel waits, the session beside it still hears the daemon.
+    const built = harness();
+    await connected(built);
+    const slow = built.subject.dial(new AbortController().signal);
+
+    // Act
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+    built.timers.advance(WEBRTC_CHANNEL_OPEN_DEADLINE_MS);
+
+    // Assert
+    await should(slow).be.rejectedWith('the peer-to-peer connection was too slow to open another channel');
+    should(built.peers.map(peer => peer.closed)).deepEqual([false]);
+    should(built.peers[0]?.channels.map(channel => channel.closed)).deepEqual([false, true]);
+  });
+
   it('should open every later session as a new channel on the same connection, with no signalling', async () => {
     // Arrange
     const built = harness();
@@ -727,22 +799,26 @@ describe('the WebRTC dialer', () => {
     },
   );
 
-  it('should close a daemon’s connection when the router abandons its attempt', async () => {
-    // Arrange
-    const { subject, peers, attempt, connectNewest } = dialer();
-    const abort = new AbortController();
-    const dialled = subject.dial(attempt('daemon-a', abort.signal));
+  it('should end only the attempt the router abandons: the other sessions keep their connection', async () => {
+    // Arrange — a chat is left while its channel is still opening.
+    const { subject, peers, requests, attempt, connectNewest } = dialer();
+    const dialled = subject.dial(attempt('daemon-a'));
     await connectNewest();
     await dialled;
+    const abort = new AbortController();
+    const left = subject.dial(attempt('daemon-a', abort.signal));
 
     // Act
     abort.abort();
+    await should(left).be.rejectedWith('the WebRTC attempt was cancelled');
     const next = subject.dial(attempt('daemon-a'));
-    await connectNewest();
+    peers[0]?.channels[2]?.open();
     await next;
 
     // Assert
-    should(peers.map(peer => peer.closed)).deepEqual([true, false]);
+    should(peers.map(peer => peer.closed)).deepEqual([false]);
+    should(peers[0]?.channels.map(channel => channel.closed)).deepEqual([false, true, false]);
+    should(requests).have.length(1);
   });
 
   it('should release one daemon’s connection and no other, and release nothing it never held', async () => {
@@ -878,12 +954,11 @@ describe('the browser’s own WebRTC dialer', () => {
         }
       },
     });
-    const abort = new AbortController();
 
     // Act
     const dial = subject?.dial({
       daemon: { daemonId: 'daemon-a' },
-      signal: abort.signal,
+      signal: new AbortController().signal,
       request: async () => new Response(JSON.stringify({ sdp: 'answer' })),
     });
     await settle();
@@ -898,7 +973,7 @@ describe('the browser’s own WebRTC dialer', () => {
     // Assert — announced on the real clock, after the dial resolved.
     await opened;
     should(made[0]?.iceServers).deepEqual([{ urls: 'stun:stun.cloudflare.com:3478' }]);
-    abort.abort();
+    subject?.release('daemon-a');
     should(made[0]?.closed).be.true();
   });
 });

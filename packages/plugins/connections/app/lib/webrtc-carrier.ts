@@ -19,6 +19,10 @@
  * A PATH THAT DIED IS RENEGOTIATED, NEVER RESTARTED. libdatachannel refuses an ICE restart (§16, "When
  * the network changes"), so a connection that failed, closed, or could not open a new channel in time
  * is dropped, and the next dial negotiates a fresh one over the network the device is on now.
+ *
+ * ONE SESSION NEVER ENDS THE OTHERS. A dial that is given up ends its own channel; a negotiation several dials wait for is
+ * given up with the last of them; and a channel that will not open drops the connection only when nothing at all was heard
+ * on it meanwhile, because a path that still carries the other sessions is alive.
  */
 
 import {
@@ -122,7 +126,12 @@ function holdMessages(channel: WebRtcDataChannelLike): unknown[] {
 }
 
 /** Wraps one open data channel as the socket the session runs on; `held` is what arrived before it. */
-function channelSocket(channel: WebRtcDataChannelLike, timers: WebRtcTimers, held: unknown[]): RelayCarrierSocket {
+function channelSocket(
+  channel: WebRtcDataChannelLike,
+  timers: WebRtcTimers,
+  held: unknown[],
+  hear: () => void,
+): RelayCarrierSocket {
   let ended = false;
   let announced = false;
   const socket: RelayCarrierSocket = {
@@ -158,6 +167,7 @@ function channelSocket(channel: WebRtcDataChannelLike, timers: WebRtcTimers, hel
     }
   };
   channel.onmessage = event => {
+    hear();
     if (announced) deliver(event.data);
     else held.push(event.data);
   };
@@ -175,6 +185,13 @@ function channelSocket(channel: WebRtcDataChannelLike, timers: WebRtcTimers, hel
   return socket;
 }
 
+/** One negotiation, and the dials that wait for it: it is given up with the last of them. */
+interface Negotiation {
+  readonly done: Promise<Negotiated>;
+  readonly abort: AbortController;
+  waiting: number;
+}
+
 interface Negotiated {
   readonly peer: WebRtcPeerLike;
   readonly first: WebRtcDataChannelLike;
@@ -185,7 +202,9 @@ interface Negotiated {
 /** The peer-to-peer path to ONE daemon: the connection it is on now, and the dials that use it. */
 export class WebRtcCarrier {
   #peer: WebRtcPeerLike | undefined;
-  #negotiating: Promise<Negotiated> | undefined;
+  #negotiating: Negotiation | undefined;
+  /** Counts every message on every channel of this carrier: whether the path spoke while something else was waited for. */
+  #heard = 0;
 
   constructor(private readonly deps: WebRtcCarrierDependencies) {}
 
@@ -198,24 +217,67 @@ export class WebRtcCarrier {
     if (peer !== undefined && peer.connectionState === 'connected') {
       const channel = peer.createDataChannel(WEBRTC_SESSION_CHANNEL_LABEL, { ordered: true });
       const held = holdMessages(channel);
-      await this.#opened(channel, WEBRTC_CHANNEL_OPEN_DEADLINE_MS, signal, () => {
-        // A connection that cannot open a channel in time is presumed dead (a changed network, often,
-        // which its state has not caught up with): drop it so the next dial negotiates afresh.
-        this.#drop(peer);
-        return 'the peer-to-peer connection stopped answering';
-      });
-      return channelSocket(channel, this.deps.timers, held);
+      const before = this.#heard;
+      try {
+        await this.#opened(channel, WEBRTC_CHANNEL_OPEN_DEADLINE_MS, signal, () => {
+          // The other sessions were heard meanwhile: the path is alive, and only this channel is slow.
+          if (this.#heard !== before) return 'the peer-to-peer connection was too slow to open another channel';
+          // A connection that cannot open a channel in time is presumed dead (a changed network, often,
+          // which its state has not caught up with): drop it so the next dial negotiates afresh.
+          this.#drop(peer);
+          return 'the peer-to-peer connection stopped answering';
+        });
+      } catch (error) {
+        channel.close();
+        throw error;
+      }
+      return channelSocket(channel, this.deps.timers, held, this.#hear);
     }
-    this.#negotiating ??= this.#negotiate(signal).finally(() => {
-      this.#negotiating = undefined;
-    });
-    const negotiated = await this.#negotiating;
+    const negotiated = await this.#negotiated(signal);
     if (this.#peer === negotiated.peer && !this.#claimed.has(negotiated.first)) {
       this.#claimed.add(negotiated.first);
-      return channelSocket(negotiated.first, this.deps.timers, negotiated.held);
+      return channelSocket(negotiated.first, this.deps.timers, negotiated.held, this.#hear);
     }
     // Another dial took the channel the negotiation opened; this one opens its own on the same peer.
     return await this.dial(signal);
+  }
+
+  readonly #hear = (): void => {
+    this.#heard += 1;
+  };
+
+  /** The one negotiation, joined by every dial that arrives while it runs; a dial given up leaves it to the others. */
+  async #negotiated(signal: AbortSignal): Promise<Negotiated> {
+    let running = this.#negotiating;
+    if (running === undefined) {
+      const abort = new AbortController();
+      const started: Negotiation = {
+        abort,
+        waiting: 0,
+        done: this.#negotiate(abort.signal).finally(() => {
+          if (this.#negotiating === started) this.#negotiating = undefined;
+        }),
+      };
+      running = started;
+      this.#negotiating = started;
+    }
+    const joined = running;
+    joined.waiting += 1;
+    return await new Promise<Negotiated>((resolve, reject) => {
+      const leave = (): void => {
+        joined.waiting -= 1;
+        if (joined.waiting === 0) this.#giveUp(joined);
+        reject(new Error(WEBRTC_CANCELLED_REASON));
+      };
+      signal.addEventListener('abort', leave, { once: true });
+      joined.done.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave));
+    });
+  }
+
+  /** Nobody waits for it any more: the next dial starts its own rather than joining one that is ending. */
+  #giveUp(negotiation: Negotiation): void {
+    if (this.#negotiating === negotiation) this.#negotiating = undefined;
+    negotiation.abort.abort();
   }
 
   /** The round trip of the path in use, in milliseconds, or `undefined` when there is none to measure. */
@@ -268,6 +330,7 @@ export class WebRtcCarrier {
 
   /** Close the connection: the device was unpaired, or the person chose a carrier without WebRTC. */
   close(): void {
+    if (this.#negotiating !== undefined) this.#giveUp(this.#negotiating);
     const peer = this.#peer;
     if (peer !== undefined) this.#drop(peer);
   }
@@ -300,6 +363,7 @@ export class WebRtcCarrier {
       const deadline = this.#opened(first, WEBRTC_CONNECT_DEADLINE_MS, signal, () => WEBRTC_NO_PATH_REASON);
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       await deadline;
+      if (signal.aborted) throw new Error(WEBRTC_CANCELLED_REASON);
       this.#peer = peer;
       return { peer, first, held };
     } catch (error) {
@@ -400,9 +464,9 @@ export interface WebRtcAttempt {
 /**
  * The composition root's WebRTC dialer: one {@link WebRtcCarrier} per daemon, reused by every session.
  *
- * An attempt the router abandons — the pairing was replaced or removed, or the person chose a carrier
- * without WebRTC — closes that daemon's connection, so nothing keeps a peer-to-peer path open to a
- * machine this browser no longer means to reach. `rttMs` is what the Connection status reads.
+ * An attempt the router abandons ends that attempt alone. When the pairing was replaced or removed, or the person chose a
+ * carrier without WebRTC, the router says so ({@link release}) and that daemon's connection closes, so nothing keeps a
+ * peer-to-peer path open to a machine this browser no longer means to reach. `rttMs` is what the Connection status reads.
  */
 export class WebRtcDialer {
   readonly #carriers = new Map<string, WebRtcCarrier>();
@@ -416,10 +480,7 @@ export class WebRtcDialer {
       carrier = new WebRtcCarrier({ ...this.deps, signal: webrtcSignaller(attempt.request) });
       this.#carriers.set(daemonId, carrier);
     }
-    const held = carrier;
-    if (!attempt.signal.aborted)
-      attempt.signal.addEventListener('abort', () => this.#forget(daemonId, held), { once: true });
-    return await held.dial(attempt.signal);
+    return await carrier.dial(attempt.signal);
   };
 
   /** The round trip of this daemon's peer-to-peer path, or `undefined` when it has none. */
