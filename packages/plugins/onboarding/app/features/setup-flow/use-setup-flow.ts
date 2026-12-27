@@ -445,7 +445,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
-  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current);
+  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current, pages, answered);
   const live = offerPassed ? markNotNeeded(run, pages, answered, run.at) : run;
   runNow.current = live;
   useEffect(() => {

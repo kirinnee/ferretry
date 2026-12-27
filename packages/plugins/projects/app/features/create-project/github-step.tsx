@@ -48,10 +48,12 @@ export function GithubStep({
   const readFailed = accounts.accounts === null && (accounts.error !== null || accounts.stepUp);
   const nothingFound = (accounts.accounts !== null && accounts.accounts.length === 0) || readFailed;
   const reading = accounts.accounts === null && !readFailed;
-  const finished = setup.nothingToDo || nothingFound || setup.link.phase === 'done';
+  // A pick not yet pressed holds Next: it would be dropped silently. With no repo there is nothing that needs an account, so an untouched page just goes on.
+  const unpressed = setup.chosen !== undefined && setup.changed && setup.link.phase !== 'done';
+  const finished = (setup.nothingToDo && !unpressed) || nothingFound || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
   const listed = accounts.accounts !== null && accounts.accounts.length > 0;
-  const done = setup.nothingToDo || setup.link.phase === 'done';
+  const done = setup.link.phase === 'done';
   // What is left to do, said under the button it speaks of (as on the MCP page): never over Next, never as a box.
   const todo =
     done || reading || readFailed

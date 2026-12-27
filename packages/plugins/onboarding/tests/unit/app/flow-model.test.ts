@@ -8,6 +8,7 @@ import {
   END,
   markNotNeeded,
   pagesOf,
+  passesOffer,
   progressOf,
   retreat,
   startRun,
@@ -221,6 +222,30 @@ describe('the progress counter: ONE reading for the words and the bar', () => {
       const answered = new Set(everyOther);
       answered.delete(last);
       expect(progressOf(offered, withOffer, answered, none, last)).toMatchObject({ step: 1, of: 2 });
+    });
+  });
+
+  describe('an offer page asked before the last page (Connect GitHub, order before the first ferret)', () => {
+    const base = pagesOf(flowOf());
+    const offerPage = { key: 'projects.github', plugin: 'projects', id: 'github', phase: 'client' };
+    const pages = [...base.slice(0, -1), offerPage, base.at(-1)] as never as typeof base;
+    const lastKey = base.at(-1)?.key ?? '';
+    const beforeOffer = new Set(base.slice(0, -1).map(page => page.key));
+
+    test('a person who closed the browser right before it comes back to it as the first page of the run', () => {
+      expect(startRun(pages, beforeOffer).at).toBe('projects.github');
+      expect(passesOffer('projects.github', new Set(), pages, beforeOffer)).toBe(false);
+    });
+
+    test('a finished setup stays closed: nothing else is unanswered, so no run starts and the offer is passed over', () => {
+      const finished = new Set(base.map(page => page.key));
+      expect(startRun(pages, finished).at).toBe(END);
+      expect(passesOffer('projects.github', new Set(), pages, finished)).toBe(true);
+    });
+
+    test('an offer skipped once is not asked again', () => {
+      const skipped = new Set([...beforeOffer, 'projects.github']);
+      expect(startRun(pages, skipped).at).toBe(lastKey);
     });
   });
 

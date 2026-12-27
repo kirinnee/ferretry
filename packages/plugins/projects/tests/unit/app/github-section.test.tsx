@@ -463,10 +463,11 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
-  it('is only Next for a project with no GitHub repos, and never links one', async () => {
+  it('with no GitHub repos says so, still draws the account area, and Next goes on without linking', async () => {
     const nexts: string[] = [];
     const { mounted, calls } = await open({}, { repos: [{ path: 'x' }], nexts });
-    expect(mounted.container.querySelector('[data-github="none"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-github-no-repos]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-github-connect], [data-github-accounts]')).not.toBeNull();
     await press(button(mounted, 'Next'));
     expect(nexts).toEqual(['next']);
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);

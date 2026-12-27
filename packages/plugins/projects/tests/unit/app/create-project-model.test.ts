@@ -88,5 +88,9 @@ describe('create-project model', () => {
     for (const step of CREATE_STEPS) expect(nextLine(step, 'folder').length).toBeGreaterThan(10);
     expect(nextLine('name', 'folder')).toContain('Nothing in the folder changes');
     expect(nextLine('name', 'clone', '/work/p')).toContain('clones the repo into /work/p');
+    // The Repos page promises what the GitHub page really does: pick or connect an account, or skip.
+    expect(nextLine('repos', 'folder')).toContain('connect one');
+    expect(nextLine('repos', 'clone')).toBe(nextLine('repos', 'folder'));
+    expect(nextLine('github', 'folder')).toContain('defaults');
   });
 });

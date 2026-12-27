@@ -49,5 +49,10 @@ export const pushLine = (login: string): string => `Ferrets here push as @${logi
 export const SKIP_LINE = 'Until you set this up, ferrets here push with your own SSH setup, unchecked.';
 /** Said beside a saved pick: the push check is on. */
 export const CHECK_LINE = "Ferretry checks this project's pushes and GitHub writes against its repos.";
-export const NO_GITHUB_LINE = "No GitHub repos here. You can set this later in the project's settings.";
+export const NO_GITHUB_LINE = 'No GitHub repos here yet. The account you pick is used when one comes.';
+/** Said BEFORE the press: linking an account makes a key at GitHub, with or without a repo here; skipping makes none. */
+export const keyNoticeLine = (login: string): string =>
+  `Pressing Use this account makes a key for this project on @${login} at GitHub. Skipping makes none.`;
 export const NO_ACCOUNT_LINE = 'No GitHub account is connected yet. Connect one to pick it.';
+/** For a person with no GitHub account at all: GitHub itself makes it; Ferretry never does. */
+export const GITHUB_SIGNUP_URL = 'https://github.com/signup';
