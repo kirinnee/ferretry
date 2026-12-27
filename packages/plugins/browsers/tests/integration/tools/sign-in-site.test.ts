@@ -160,6 +160,16 @@ function doors(tab: SiteTab, run: SiteRun) {
     profileOf: async () => 'agent',
     secure: async () => false,
     acts: new TabActs(),
+    // This site's boxes are named by id: the same text is the same box.
+    boxes: async (_ferret, _page, named) => ({
+      lifetime: 'life',
+      navigationId: `n${String(tab.navigation)}`,
+      boxes: named.map(box => ({
+        frameId: 'main',
+        backendNodeId: [...JSON.stringify(box)].reduce((sum, ch) => sum + ch.charCodeAt(0), 1),
+      })),
+    }),
+    why: () => undefined,
     tabOf: () => tab,
     sleep: time.sleep,
     nowMs: time.nowMs,
@@ -185,7 +195,11 @@ describe('a made-up site of three pages, signed in to through both doors', () =>
     const run = new SiteRun(tab);
     const { world, log, done } = doors(tab, run);
 
-    const offered = await world.offer({ ferret: 'f1', page: { id: 'page1' }, selectors: ['#u'] });
+    const offered = await world.offer({
+      ferret: 'f1',
+      page: { id: 'page1' },
+      boxes: [{ kind: 'selector', selector: '#u' }],
+    });
     expect(offered?.request).toBe('req_fake');
     expect(world.holds('page1')).toBe(true);
     await done;
@@ -210,7 +224,11 @@ describe('a made-up site of three pages, signed in to through both doors', () =>
     const run = new SiteRun(tab);
     const { world, log } = doors(tab, run);
 
-    const offered = await world.offer({ ferret: 'f1', page: { id: 'page1' }, selectors: ['#somewhere-else'] });
+    const offered = await world.offer({
+      ferret: 'f1',
+      page: { id: 'page1' },
+      boxes: [{ kind: 'selector', selector: '#somewhere-else' }],
+    });
 
     expect(offered).toBeUndefined();
     expect(received).toEqual([]);

@@ -608,6 +608,21 @@ export function buildBrowsers(
       const number = read.number?.value;
       return number !== undefined && /^\d{1,3}$/u.test(number) ? { number } : {};
     },
+    // Both looks go through the page input target, the one that types: the same frame and node id is the same box.
+    boxes: async (ferret, page, named) => {
+      const seen = await target.adapter.observe(
+        ferret as FerretId,
+        { kind: 'page', key: page },
+        named.map((element, at) => ({ id: `f${at}`, element })),
+      );
+      if (!seen.ok || seen.facts.kind !== 'page') return undefined;
+      return {
+        lifetime: seen.facts.pageLifetime,
+        navigationId: seen.facts.navigationId,
+        boxes: seen.facts.fields.map(field => ({ frameId: field.frameId, backendNodeId: field.backendNodeId })),
+      };
+    },
+    why: word => kernel.log.info(`sign-in: no run opened: ${word}`, {}),
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
     nowMs: () => kernel.clock.nowMs(),
     window: machineWindow,

@@ -128,7 +128,7 @@ function Address({ origin, big = false }: { readonly origin: string; readonly bi
         )}
       </span>
       {view.ascii === undefined ? null : (
-        <span className="break-all font-mono text-meta text-muted" data-sign-in-ascii="">
+        <span className="break-all font-mono text-meta text-fg" data-sign-in-ascii="">
           {view.ascii}
         </span>
       )}
