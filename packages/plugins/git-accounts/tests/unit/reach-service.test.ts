@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { ApiError } from '@ferretry/kernel/contract';
 import type { GitAccount, GitApiAnswer, GitApiCall, GitRepositoryList } from '../../contract/index.ts';
 import { ReachService } from '../../daemon/features/reach/service.ts';
 
@@ -63,10 +64,60 @@ describe('reach: four words, never a token', () => {
     expect(calls.map(call => call.path)).toEqual(['/repos/anna/api']);
   });
 
-  it('a 200 with no permissions is unknown (forbidden), never push', async () => {
+  it('a 200 with no permissions is unknown with no cause, never push', async () => {
     const { service } = make([account('a1', 'anna')], () => answer(200, {}));
     const out = await service.reach([A]);
-    expect(out.accounts[0]).toMatchObject({ reach: ['unknown'], cause: 'forbidden' });
+    expect(out.accounts[0]?.reach).toEqual(['unknown']);
+    expect(out.accounts[0]?.cause).toBeUndefined();
+  });
+
+  it('accounts.api throwing a 401 is signed-out (and stops that account), not unreachable', async () => {
+    const { service, calls } = make([account('a1', 'anna')], () => new ApiError(401, 'no', 'x'));
+    const out = await service.reach([A, B]);
+    expect(out.accounts[0]).toMatchObject({ reach: ['unknown', 'unknown'], cause: 'signed-out' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a renamed repository (301) is unknown with no cause and the rest goes on', async () => {
+    const { service, calls } = make([account('a1', 'anna')], (_id, call) =>
+      call.path.endsWith('/shop') ? answer(301) : answer(200, { permissions: { push: true } }),
+    );
+    const out = await service.reach([A, B]);
+    expect(out.accounts[0]?.reach).toEqual(['unknown', 'push']);
+    expect(out.accounts[0]?.cause).toBeUndefined();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('"." and ".." and a leading "-" are never put into a path', async () => {
+    const { service, calls } = make([account('a1', 'anna')], () => answer(404));
+    const out = await service.reach([
+      { owner: 'anna', name: '..' },
+      { owner: '-x', name: 'a' },
+      { owner: '.', name: 'a' },
+    ]);
+    expect(out.accounts[0]?.reach).toEqual(['unknown', 'unknown', 'unknown']);
+    expect(calls).toEqual([]);
+  });
+
+  it('an api that never answers: the first account stops at its first timeout, a second unreachable account stops all, one limit for the question', async () => {
+    const asked: string[] = [];
+    const service = new ReachService({
+      accounts: {
+        list: async () => [account('a1', 'anna'), account('a2', 'u2'), account('a3', 'u3')],
+        api: async (id, call) => {
+          asked.push(`${id} ${call.path}`);
+          return await new Promise<GitApiAnswer>(() => {});
+        },
+      },
+      peek: () => undefined,
+      timeoutMs: 30,
+    });
+    const started = Date.now();
+    const out = await service.reach([A, B, { owner: 'anna', name: 'c' }]);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(asked).toEqual(['a1 /repos/anna/shop', 'a2 /repos/anna/shop']);
+    expect(out.accounts.map(row => row.cause)).toEqual(['unreachable', 'unreachable', 'unreachable']);
+    expect(out.accounts.every(row => row.reach.every(word => word === 'unknown'))).toBe(true);
   });
 
   it('signed out (401) is unknown with its cause beside the account, and the rest of that account is not asked', async () => {

@@ -11,6 +11,12 @@ export const PROJECT_REMOVED_AUDIT = policyRef('audit', 'project.removed');
 /** Listing the folders under the owner's home, for the project picker: a read, so the `use` axis. */
 export const filesystemUse: CapabilityDemand = { capability: FILESYSTEM, axis: 'use' };
 
+/**
+ * The right to SEE the connected Git accounts (Git accounts' own `list` demand is this same capability and axis). A folder answer names logins
+ * and what each may do, so it asks Git accounts only for a caller that holds it.
+ */
+export const secretsUse: CapabilityDemand = { capability: policyRef('capability', 'secrets'), axis: 'use' };
+
 /** Audit kind for a folder made from the picker. */
 export const PROJECT_FOLDER_CREATED_AUDIT = policyRef('audit', 'project.folder-created');
 

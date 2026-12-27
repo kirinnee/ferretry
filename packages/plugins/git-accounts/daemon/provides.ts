@@ -1,3 +1,4 @@
+import { perNeeder } from '@ferretry/kernel/manifest';
 import type { GitAccountsApi } from '../contract/port.ts';
 import type { ProjectKeyService } from './features/project-keys/service.ts';
 import { ReachService } from './features/reach/service.ts';
@@ -25,4 +26,15 @@ export function gitAccountsProvides(
     knownHostsFile: () => agents.knownHostsFile(),
     reach: repositories => reach.reach(repositories),
   };
+}
+
+/** Every plugin that needs the port gets it; `reach` (which names logins and what each may do) goes to Projects alone. */
+export function gitAccountsPerNeeder(
+  service: GitAccountsService,
+  keyService: ProjectKeyService,
+  agents: KeyAgents,
+  repositories: Pick<RepositoryService, 'peek'>,
+) {
+  const api = gitAccountsProvides(service, keyService, agents, repositories);
+  return perNeeder((needer): GitAccountsApi => (needer.id === 'projects' ? api : { ...api, reach: undefined }));
 }

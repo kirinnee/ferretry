@@ -7,12 +7,14 @@
  * Never a token, an address or a remote in the answer. A word is `none` only for a 404 (GitHub does not tell hidden from missing, neither do
  * we); a 401, a limit, a 403, no answer is `unknown` with its cause beside the ACCOUNT, never `none`.
  */
+import { ApiError } from '@ferretry/kernel/contract';
 import {
   type GitAccount,
   type GitAccountId,
   type GitApiAnswer,
   type GitApiCall,
   type GitRepositoryList,
+  GitHubNameSchema,
   MAX_REACH_ACCOUNTS,
   MAX_REACH_REPOSITORIES,
   type Reach,
@@ -21,7 +23,8 @@ import {
   type ReachRepository,
 } from '../../../contract/index.ts';
 
-const NAME = /^[A-Za-z0-9._-]{1,100}$/u;
+/** The whole question gets one time limit (as the folder scan has): what was not asked is `unknown`, with its cause. */
+export const REACH_TIMEOUT_MS = 8000;
 
 export interface ReachDeps {
   readonly accounts: {
@@ -30,6 +33,8 @@ export interface ReachDeps {
   };
   /** What is held for an account right now; GitHub is never asked by it. */
   readonly peek: (id: GitAccountId) => GitRepositoryList | undefined;
+  /** The one time limit of a question (tests make it short). */
+  readonly timeoutMs?: number;
 }
 
 const keyOf = (repository: ReachRepository): string => `${repository.owner}/${repository.name}`.toLowerCase();
@@ -46,7 +51,12 @@ export class ReachService {
   async reach(repositories: readonly ReachRepository[]): Promise<ReachAnswer> {
     // At most MAX_REACH_REPOSITORIES are answered; the answer has exactly as many words as were asked, at the same places.
     const asked = repositories.slice(0, MAX_REACH_REPOSITORIES);
-    const fits = (repository: ReachRepository): boolean => NAME.test(repository.owner) && NAME.test(repository.name);
+    const fits = (repository: ReachRepository): boolean =>
+      GitHubNameSchema.safeParse(repository.owner).success && GitHubNameSchema.safeParse(repository.name).success;
+    const limit = this.deps.timeoutMs ?? REACH_TIMEOUT_MS;
+    const startedAt = Date.now();
+    const timeLeft = (): number => limit - (Date.now() - startedAt);
+    let unreachableAccounts = 0;
     const distinct = [...new Map(asked.filter(fits).map(repository => [keyOf(repository), repository])).values()];
     const everyone = await this.deps.accounts.list();
     // The accounts whose login is an owner asked about come first, then the order of the list; only MAX_REACH_ACCOUNTS are asked.
@@ -62,6 +72,7 @@ export class ReachService {
       const words = new Map<string, Reach>();
       let cause: ReachCause | undefined;
       let stopped: ReachCause | undefined;
+      let broken = false;
       const held = this.deps.peek(account.id);
       for (const repository of distinct) {
         const key = keyOf(repository);
@@ -70,15 +81,22 @@ export class ReachService {
           words.set(key, row.canPush ? 'push' : 'read');
           continue;
         }
-        if (stopped !== undefined) {
+        if (stopped !== undefined || unreachableAccounts >= 2 || timeLeft() <= 0) {
+          if (stopped === undefined) cause ??= 'unreachable';
           words.set(key, 'unknown');
           continue;
         }
-        const got = await this.#ask(account.id, repository);
+        const got = await this.#ask(account.id, repository, Math.max(timeLeft(), 1));
         words.set(key, got.word);
         if (got.cause !== undefined) {
           cause ??= got.cause;
+          // Only a sign-in that is refused or a used-up limit says the rest of THIS account is the same; "no answer" stops it after the first.
           if (got.cause === 'signed-out' || got.cause === 'limit') stopped = got.cause;
+          if (got.cause === 'unreachable') {
+            stopped = 'unreachable';
+            if (!broken) unreachableAccounts += 1;
+            broken = true;
+          }
         }
         if (got.until !== undefined) limitUntil ??= got.until;
       }
@@ -99,21 +117,30 @@ export class ReachService {
   async #ask(
     id: GitAccountId,
     repository: ReachRepository,
+    withinMs: number,
   ): Promise<{ word: Reach; cause?: ReachCause; until?: string }> {
     let answer: GitApiAnswer;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      answer = await this.deps.accounts.api(id, {
-        method: 'GET',
-        path: `/repos/${repository.owner}/${repository.name}`,
+      const never = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('no answer in time')), withinMs);
       });
-    } catch {
+      answer = await Promise.race([
+        this.deps.accounts.api(id, { method: 'GET', path: `/repos/${repository.owner}/${repository.name}` }),
+        never,
+      ]);
+    } catch (error) {
+      // `accounts.api` throws a 401 for a signed-out account (as the repository list reads it).
+      if (error instanceof ApiError && error.status === 401) return { word: 'unknown', cause: 'signed-out' };
       return { word: 'unknown', cause: 'unreachable' };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
     if (answer.status === 200) {
       const permissions = (answer.body as { permissions?: { push?: unknown } } | null | undefined)?.permissions;
       if (permissions?.push === true) return { word: 'push' };
       if (permissions?.push === false) return { word: 'read' };
-      return { word: 'unknown', cause: 'forbidden' };
+      return { word: 'unknown' };
     }
     if (answer.status === 404) return { word: 'none' };
     if (answer.status === 401) return { word: 'unknown', cause: 'signed-out' };
@@ -121,6 +148,9 @@ export class ReachService {
     if (answer.status === 429 || (answer.status === 403 && answer.headers.rateLimitRemaining === '0'))
       return { word: 'unknown', cause: 'limit', ...(until === undefined ? {} : { until }) };
     if (answer.status === 403) return { word: 'unknown', cause: 'forbidden' };
+    // A repository renamed at GitHub answers 301: unknown, no cause, the rest goes on.
+    if (answer.status === 301 || answer.status === 302 || answer.status === 307 || answer.status === 308)
+      return { word: 'unknown' };
     return { word: 'unknown', cause: 'unreachable' };
   }
 }

@@ -1,5 +1,6 @@
 import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import { FolderReposRequestSchema } from '../../../contract/index.ts';
+import { secretsUse } from '../../../contract/policy.ts';
 import { parseBody } from '../../lib/body.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
@@ -27,22 +28,23 @@ export const folderReposRoute =
     // (a link higher up, a slash at the end). A folder that is not there keeps the spelling it was sent in; the scan then sees nothing.
     const path = await realFolder(scan.browser, sent);
     // Bounded like the plain `GET .../repos`: a person picks "Documents" too, so the walk stops at the same time and says so (`truncated`).
+    // The folder part is `filesystem.use`; the accounts (logins, what each may do) need the right to SEE them too, else none is asked.
+    const mayReach = call.governance?.decide(secretsUse).allowed === true;
     const started = now();
     const result = await scanRepos(path, {
       ...scan,
       outsideHome: outsideHomeGate(call),
       expired: () => now() - started >= PLAIN_SCAN_MS,
     });
-    return jsonResponse(
-      await folderRepos({
-        folder: path,
-        rows: result.repos,
-        truncated: result.truncated,
-        projects: await registry.list(),
-        home: await home(),
-        reach: pairs => reach()(pairs),
-      }),
-    );
+    const answer = await folderRepos({
+      folder: path,
+      rows: result.repos,
+      truncated: result.truncated,
+      projects: await registry.list(),
+      home: await home(),
+      reach: mayReach ? pairs => reach()(pairs) : async () => undefined,
+    });
+    return jsonResponse(mayReach ? answer : { ...answer, accountsHidden: true });
   };
 
 /** The folder with its links resolved and no slash at the end; the spelling it was sent in when it cannot be resolved. */

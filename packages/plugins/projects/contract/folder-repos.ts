@@ -82,6 +82,8 @@ export const FolderReposAnswerSchema = z.strictObject({
   accountsNotAsked: z.number().int().min(0),
   /** Set when a limit was used up: when GitHub says it is back. */
   limitUntil: z.string().optional(),
+  /** True when this device may not see the connected GitHub accounts: none was asked ("This device may not see your GitHub accounts."). */
+  accountsHidden: z.boolean().optional(),
   /** Present when the folder already is, or lies inside, a project (the home project only as `same`). */
   project: FolderProjectSchema.optional(),
 });

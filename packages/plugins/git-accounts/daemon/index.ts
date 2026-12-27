@@ -13,7 +13,7 @@ import {
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
-import { gitAccountsProvides } from './provides.ts';
+import { gitAccountsPerNeeder } from './provides.ts';
 import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
@@ -407,7 +407,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, repositories) },
+        provides: { gitAccounts: gitAccountsPerNeeder(service, keyService, agents, repositories) },
       };
     },
   });
