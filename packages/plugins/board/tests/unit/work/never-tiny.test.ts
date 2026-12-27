@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { requiredSections, type Task, type TaskId, type TriageRecord } from '../../../contract/index.ts';
 import type { LoopAnswer } from '../../../contract/loops-file.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
-import { neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
+import { neverTinyBeside, neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 import { planFirst } from '../../../daemon/lib/work/never-tiny.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
@@ -225,6 +225,52 @@ describe('what a wish asks to be done', () => {
       expect(speaksOfMoney(line)).toBe(true);
     for (const line of ['The cost of a lookup is one read.', 'Each token is read once.', 'The shell gets `$1`.'])
       expect(speaksOfMoney(line)).toBe(false);
+  });
+});
+
+describe('the few words beside "Build it"', () => {
+  test.each([
+    'and drop the old table',
+    'get rid of the old accounts',
+    'empty the trash',
+    'buy the domain',
+    'clear out the old entries',
+    'in blue. And buy the domain',
+    'drop all the old guest records',
+    'and clean out the archive',
+    'and delete the old accounts',
+    'put it online',
+  ])('are one of the four: %s', words => expect(neverTinyBeside(words)).toBeDefined());
+
+  test.each([
+    'in blue, please',
+    'drop the shadow',
+    'drop the files here should be larger',
+    'drop the table header',
+    'an empty list should say so',
+    'show the empty table as a hint',
+    'get rid of the grey line',
+    'get rid of the extra space',
+    'get rid of the table lines',
+    'get rid of the photo border',
+    'get rid of the old header',
+    'the buy button in green',
+    'clear the search box',
+    'empty the search field after sending',
+    'the empty bin icon in grey',
+    'remove the empty line',
+    'reset the filter',
+    'drop the word old',
+    'drop the second sentence',
+    'do not delete anything',
+  ])('are harmless: %s', words => expect(neverTinyBeside(words)).toBeUndefined());
+
+  test('say what they are about, in his words', () => {
+    expect(neverTinyBeside('and drop the old table')).toEqual({
+      what: 'deleting something',
+      words: 'drop the old table',
+    });
+    expect(neverTinyBeside('please buy the domain')).toEqual({ what: 'money', words: 'please buy' });
   });
 });
 

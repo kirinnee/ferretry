@@ -6,7 +6,7 @@
  */
 import { formatTaskRef, specSection, type Task, type TriageRecord } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { type NeverTiny, neverTinyIn } from './never-small.ts';
+import { type NeverTiny, neverTinyBeside, neverTinyIn } from './never-small.ts';
 import { isHisAsk } from './triage-first.ts';
 
 type Wish = Pick<Task, 'title' | 'ask' | 'askedBy'> & {
@@ -18,7 +18,7 @@ type Wish = Pick<Task, 'title' | 'ask' | 'askedBy'> & {
 export const neverTiny = (task: Wish): ReturnType<typeof neverTinyIn> =>
   neverTinyIn(task.title) ??
   (isHisAsk(task) ? neverTinyIn(task.ask.text) : undefined) ??
-  neverTinyIn(task.beside ?? '');
+  neverTinyBeside(task.beside ?? '');
 
 /** A plan says the sign-in like this too; read in its Risk part alone, a wish may mean a door. */
 const WHO_GETS_IN = /\bwho (?:gets|can get) in\b/iu;

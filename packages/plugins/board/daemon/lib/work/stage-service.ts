@@ -68,7 +68,7 @@ import {
   loopChange,
   OWNER_WANTS_LOOP,
 } from './loop-decisions.ts';
-import { neverTinyIn } from './never-small.ts';
+import { neverTinyBeside } from './never-small.ts';
 import { besideUnread, heldToTheFour, neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type CourseRead, courseUnreadWords } from './course.ts';
@@ -365,7 +365,7 @@ export class WorkService {
     const { triage, spec, stage } = task.work;
     if (triage?.size !== 'tiny' || spec !== undefined || stage === 'work') return;
     const read = await this.withBesideOf(task, triage, task.history.findLast(event => event.type === 'triaged')?.at);
-    if (neverTinyIn(read.beside ?? '') === undefined) return;
+    if (neverTinyBeside(read.beside ?? '') === undefined) return;
     const never = neverTinyRefusal(read, triage, this.ports.loops?.asked() === true);
     if (never !== undefined) throw new BoardError('invalid', never);
   }
