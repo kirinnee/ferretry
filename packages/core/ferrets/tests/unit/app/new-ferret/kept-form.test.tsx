@@ -374,12 +374,15 @@ describe('a reload in the middle of a start', () => {
     expect(requestOf(posts(again)[0])).toBe(requestOf(posts(h)[0]));
   });
 
+  /** How often the page has asked which ferret its request started, and was answered. */
+  let answered = 0;
   const answering = (record: unknown, during?: Promise<void>): PageOptions => ({
     props: {
       client: scripted({
         'GET /v1/ferrets': [],
         'GET /v1/ferrets/by-request/:requestId': async () => {
           await during;
+          answered += 1;
           return record;
         },
       }) as never,
@@ -407,11 +410,15 @@ describe('a reload in the middle of a start', () => {
 
   it('keeps the words while that ferret is still starting, or never ran', async () => {
     const h = await sentAndLost();
+    answered = 0;
     const starting = reload(h, answering({ id: 'f7', state: 'starting' }));
     await settle();
+    // Nothing changes here, so the row proves first that the page has asked and heard.
+    expect(answered).toBe(1);
     expect(shown(starting, 'prompt')).toBe('Port the page');
     const stopped = reload(starting, answering({ id: 'f7', state: 'stopped' }));
     await settle();
+    expect(answered).toBe(2);
     expect(shown(stopped, 'prompt')).toBe('Port the page');
     expect(marked(stopped, 'data-new-ferret-notice')).toBe(0);
   });
