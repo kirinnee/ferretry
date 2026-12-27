@@ -27,9 +27,12 @@ export interface AskDeskPorts {
    * on the disk; on the old way, when the record is made. A rejection means nothing was committed.
    */
   readonly step: (event: SessionEvent | undefined, line: AskLine) => Promise<void>;
-  /** The agent's own answer to its request `rpcId` (a no-op when the agent is gone). */
-  readonly respond: (rpcId: string | number, result: JsonValue) => void;
-  readonly respondError: (rpcId: string | number, code: number, message: string) => void;
+  /**
+   * The agent's own answer to its request `rpcId`. `true` only when it was WRITTEN to the agent: after a detach or when the agent is gone
+   * nothing is written and it says `false`, and then nothing is committed that says the answer was given.
+   */
+  readonly respond: (rpcId: string | number, result: JsonValue) => boolean;
+  readonly respondError: (rpcId: string | number, code: number, message: string) => boolean;
   /** The held request as the card shows it, masked: the runner's `holdRequest` inside its masker. */
   readonly hold: (rpcId: string | number, params: PermissionParams) => Promise<HeldRequest>;
   /** What the runner knows of this agent now. */
@@ -157,7 +160,8 @@ export class AskDesk {
     // Not while the handshake is open: the session id is set early (so a resumed agent's re-sends are placed), but nothing can be asked
     // of the person yet. The agent is told no and goes on to answer the handshake.
     if (state.starting || !parsed.success || parsed.data.sessionId !== state.sessionId) {
-      this.ports.respondError(id, -32602, 'invalid params');
+      // Written first; not written (a restart is letting go) = nothing is committed, so the line is read again after the join.
+      if (!this.ports.respondError(id, -32602, 'invalid params')) return Promise.resolve();
       return this.#commit({ t: 'closed', at: state.at }, this.#line).catch(() => undefined);
     }
     return this.#handle(id, parsed.data).catch(error => {
@@ -176,14 +180,11 @@ export class AskDesk {
     if (chosen !== undefined) {
       // The agent's one-time allow, taken because the launch said so: never an `always`, and written down that it was.
       const option = params.options.find(candidate => candidate.optionId === chosen);
-      await this.#commit({ t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true }, this.#line);
-      // A Stop that came while this was being saved has cancelled the turn: no allow goes out after it.
-      if (this.#epoch !== epoch) {
-        this.ports.respond(id, CANCELLED);
-        return;
-      }
-      this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } });
+      // The answer goes first and at once (nothing can come between the request and it: no Stop), and only a WRITTEN answer is recorded:
+      // not written (a restart is letting go) = no commit, so the line is read again after the join and allowed then.
+      if (!this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } })) return;
       this.ports.log.info('an ACP request was allowed once by the launch mode');
+      await this.#commit({ t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true }, this.#line);
       return;
     }
     // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
@@ -193,14 +194,13 @@ export class AskDesk {
     if (now.exited) return;
     if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {
       // A Stop came while the card was being made, or the request this ask belonged to already ended: nobody is asked.
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
-      this.ports.respond(id, CANCELLED);
+      if (this.ports.respond(id, CANCELLED)) await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     const early = this.#finished.get(held.toolKey);
     if (early !== undefined && early.at > arrived) {
       // The tool finished while the card was still being made: the agent went on before it could be asked, so nobody is asked now.
-      this.ports.respond(id, CANCELLED);
+      if (!this.ports.respond(id, CANCELLED)) return;
       if (early.status === 'completed') {
         this.ports.audit({ requestId: held.requestId });
         this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
@@ -211,8 +211,8 @@ export class AskDesk {
     if (!fitsRun(held)) {
       // A question the run file could not keep is refused here, never held: a run that does not fit would wait for ever.
       this.ports.log.warn('an ACP permission request was refused: it does not fit what a run keeps');
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
-      this.ports.respondError(id, -32602, 'invalid params');
+      if (this.ports.respondError(id, -32602, 'invalid params'))
+        await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     const next = this.#line.add({ request: held, forExtension, answering: false });
@@ -222,8 +222,8 @@ export class AskDesk {
     }
     if (next === 'full') {
       // Sixteen wait already: this one gets the answer a malformed one does, never silence.
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
-      this.ports.respondError(id, -32602, 'invalid params');
+      if (this.ports.respondError(id, -32602, 'invalid params'))
+        await this.#commit({ t: 'closed', at: now.at }, this.#line);
       return;
     }
     this.#line = next;
@@ -256,7 +256,8 @@ export class AskDesk {
     }
     const still = this.#line.head;
     if (still === undefined || still.request.requestId !== requestId || !still.answering) return 'gone';
-    this.ports.respond(head.rpcId, outcomeOf(choice));
+    // Only a WRITTEN answer settles the card: after a detach nothing was written, so "answering" stays saved and the join says "not sure".
+    if (!this.ports.respond(head.rpcId, outcomeOf(choice))) return 'gone';
     this.#unsure.delete(head.toolKey);
     const after = this.#line.settle(requestId);
     this.#line = after;

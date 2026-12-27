@@ -34,6 +34,8 @@ interface Rig {
   readonly fail: { step: boolean; hold: boolean };
   /** How many times the step port was CALLED (before it waits for anything). */
   readonly calls: { step: number };
+  /** While `on` is false the port writes nothing (a detach is letting go) and says so. */
+  readonly written: { on: boolean };
   /** While set, a step (or the making of a card) waits for it: the disk (or the masker) is slow, and an act comes in meanwhile. */
   readonly gate: { step: Promise<void> | undefined; hold: Promise<void> | undefined };
 }
@@ -51,6 +53,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
   };
   const fail = { step: false, hold: false };
   const calls = { step: 0 };
+  const written = { on: true };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
   const sink: Log = {
     debug: () => undefined,
@@ -72,8 +75,14 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
           .join(',')}`,
       );
     },
-    respond: (rpcId, result) => void log.push(`respond ${rpcId} ${JSON.stringify(result)}`),
-    respondError: (rpcId, code) => void log.push(`error ${rpcId} ${code}`),
+    respond: (rpcId, result) => {
+      log.push(`${written.on ? 'respond' : 'unwritten'} ${rpcId} ${JSON.stringify(result)}`);
+      return written.on;
+    },
+    respondError: (rpcId, code) => {
+      log.push(`${written.on ? 'error' : 'unwritten error'} ${rpcId} ${code}`);
+      return written.on;
+    },
     hold: async (rpcId, asked) => {
       await gate.hold;
       if (fail.hold) throw new Error('masker');
@@ -83,7 +92,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, calls, gate };
+  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, calls, written, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -223,11 +232,11 @@ describe('a question comes in', () => {
     expect(broken.log).toContain('warn an ACP permission request could not be handled');
   });
 
-  test('the launch mode that allows once answers at once, after the step that records it, and holds no card', async () => {
+  test('the launch mode that allows once answers at once, before the step that records it, and holds no card', async () => {
     const r = rig();
     r.state.permissions = 'allow-once';
     await ask(r, 1);
-    expect(r.log).toEqual(['step chose ', 'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}']);
+    expect(r.log).toEqual(['respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}', 'step chose ']);
     expect(r.steps[0]?.event).toMatchObject({ t: 'chose', auto: true, label: 'Allow' });
     expect(r.desk.head).toBeUndefined();
   });
@@ -248,10 +257,10 @@ describe('a question comes in', () => {
 describe('an app call asks', () => {
   const appAsk = (r: Rig, rpc: number): Promise<void> => ask(r, rpc, `app_call_${rpc}`);
 
-  test('with no app request waiting, nobody is asked: the agent is told cancelled after the message is closed', async () => {
+  test('with no app request waiting, nobody is asked: the agent is told cancelled, then the message is closed', async () => {
     const r = rig();
     await appAsk(r, 1);
-    expect(r.log).toEqual(['step closed ', `respond 1 ${cancelled}`]);
+    expect(r.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
   });
 
   test('with one waiting it is a card marked for the extension, and it leaves with that request, cancelled', async () => {
@@ -572,16 +581,61 @@ describe('an act that comes in while a step is being saved', () => {
     nothingYes(r);
   });
 
-  test('the allow-once launch: a Stop that comes while the choice is being saved turns the allow into a cancel', async () => {
+  test('the allow-once launch: the allow is written FIRST and at once, then the one commit; a Stop during the save changes nothing sent', async () => {
     const r = rig();
     r.state.permissions = 'allow-once';
     const step = hold(r, 'step');
     r.desk.request(1, 'session/request_permission', params('t1'));
     await tick();
+    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([
+      'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}',
+    ]);
+    expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
     r.desk.cancelAll();
     step.release();
     await settle(r.desk);
-    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([`respond 1 ${cancelled}`]);
+    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([
+      'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}',
+    ]);
+  });
+
+  test('the allow-once launch with nothing written (a restart is letting go): no commit, so the line is read again and allowed then', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    r.written.on = false;
+    await ask(r, 1);
+    expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
+    expect(r.log.filter(line => line.startsWith('unwritten'))).toHaveLength(1);
+  });
+
+  test('a person\'s answer that was not written: the card is not settled, it stays marked, and a join says "not sure your answer arrived"', async () => {
+    const r = rig();
+    await ask(r, 1);
+    r.written.on = false;
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('gone');
+    await settle(r.desk);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    expect(r.steps.filter(step => step.event?.t === 'chose')).toEqual([]);
+    expect(r.steps.at(-1)?.asks.map(open => open.answering)).toEqual([true]);
+    expect(r.desk.reopen()).toBe(true);
+  });
+
+  test('a question refused or cancelled while nothing can be written leaves no "closed" commit behind it', async () => {
+    const r = rig();
+    const making = hold(r, 'hold');
+    r.desk.request(1, 'session/request_permission', params('t1'));
+    await tick();
+    r.desk.cancelAll();
+    r.written.on = false;
+    making.release();
+    await settle(r.desk);
+    expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
+    expect(r.log.filter(line => line.startsWith('unwritten'))).toHaveLength(1);
+    r.log.length = 0;
+    r.desk.request(2, 'session/request_permission', { nonsense: true });
+    await settle(r.desk);
+    expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
+    expect(r.log).toContain('unwritten error 2 -32602');
   });
 
   test('a question still being made when Stop comes is never shown: it is answered cancelled', async () => {
