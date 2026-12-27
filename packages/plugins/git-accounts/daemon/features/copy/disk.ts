@@ -293,6 +293,8 @@ export class CopyDisk {
       const there = await this.identity(base, run.name);
       if (there === held.id && (await this.identity(base, part)) === undefined) {
         await held.root.close();
+        // Copies run one at a time: an empty part folder of an earlier, cut-short copy is nobody's now and goes (rmdir takes only an empty one).
+        await this.#oldParts(base, run);
         return { kind: 'here', path: place, words: hereWords };
       }
       return await this.ended(base, held, run, part, 'failed', undefined, 'The copy could not be moved into place.');
