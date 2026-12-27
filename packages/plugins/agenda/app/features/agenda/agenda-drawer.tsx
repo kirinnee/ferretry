@@ -46,9 +46,11 @@ const useDim = (layer: React.RefObject<HTMLDivElement | null>) => {
   const dim = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const at = layer.current;
-    const log = at?.closest('.kt-chat-surface')?.querySelector(':scope > .fy-chat-log') ?? null;
+    const log = [...(at?.closest('.kt-chat-surface')?.children ?? [])].find(each =>
+      each.classList.contains('fy-chat-log'),
+    );
     const mark = dim.current;
-    if (at === null || mark === null || log === null) return undefined;
+    if (at === undefined || at === null || mark === null || log === undefined) return undefined;
     const place = (): void => {
       const from = at.getBoundingClientRect();
       const box = log.getBoundingClientRect();
@@ -59,12 +61,12 @@ const useDim = (layer: React.RefObject<HTMLDivElement | null>) => {
       mark.hidden = false;
     };
     place();
-    const watch = new ResizeObserver(place);
-    watch.observe(log);
-    watch.observe(at);
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    watch?.observe(log);
+    watch?.observe(at);
     window.addEventListener('resize', place);
     return () => {
-      watch.disconnect();
+      watch?.disconnect();
       window.removeEventListener('resize', place);
     };
   }, [layer]);
