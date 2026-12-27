@@ -6,12 +6,14 @@ import {
   errorResponse,
   jsonResponse,
   type PlainApiResponse,
+  type UpdateHostPort,
   parseBody,
 } from '@ferretry/kernel/contract';
 import { claimOwnerOnly, isFerretCall } from '@ferretry/core-gate/contract';
 import {
   DaemonUpdateSettingsPatchSchema,
   DaemonUpdateStartRequestSchema,
+  DeleteUpdateCopiesRequestSchema,
   type DaemonUpdateView,
   UPDATE_HOST_CODES,
   UPDATES_CONFIG,
@@ -117,6 +119,42 @@ export function updateRoutes(
         });
       const view = await subsystem.view();
       return written.kind === 'held' ? jsonResponse({ held: written.sentences, view }, 202) : jsonResponse(view);
+    },
+  };
+}
+
+/** The largest list a computer could show: a thousand dates. */
+const COPIES_LIMIT = { maxBytes: 32 * 1024 } as const;
+
+/**
+ * The copies the updates left (docs/updating.md, "The copies stay"). A press deletes exactly the ones the person was shown, as the owner's
+ * own act; it waits for an update that runs, because that one is making a copy.
+ */
+export function copiesRoutes(
+  host: Pick<UpdateHostPort, 'homeCopies' | 'deleteOlderCopies' | 'previewRun'>,
+  hostReady: () => Promise<boolean>,
+) {
+  return {
+    'GET /v1/daemon/update/copies': async () =>
+      !(await hostReady()) ? hostUnavailable() : jsonResponse(await host.homeCopies()),
+
+    'POST /v1/daemon/update/copies/delete': async (call: CallContext) => {
+      const { stamps } = await parseBody(call.request, DeleteUpdateCopiesRequestSchema, COPIES_LIMIT);
+      const refused = claimOwnerOnly(call, 'delete older copies of the data');
+      if (refused !== undefined) return refused;
+      if (!(await hostReady())) return hostUnavailable();
+      if ((await host.previewRun())?.alive === true)
+        return errorResponse(409, 'an update runs now. Try again when it is done', UPDATE_HOST_CODES.copiesBusy);
+      const { kind } = await host.deleteOlderCopies(stamps);
+      if (kind === 'busy')
+        return errorResponse(409, 'the older copies are being deleted already', UPDATE_HOST_CODES.copiesBusy);
+      if (kind === 'changed')
+        return errorResponse(
+          409,
+          'the copies have changed since this page showed them. Nothing was deleted: look again',
+          UPDATE_HOST_CODES.copiesChanged,
+        );
+      return jsonResponse(await host.homeCopies(), 202);
     },
   };
 }
