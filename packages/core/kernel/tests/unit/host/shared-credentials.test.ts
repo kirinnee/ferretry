@@ -377,9 +377,11 @@ describe('host Antigravity sign-in shared in place', () => {
     const folder = `${w.homePath('antigravity')}/home/.gemini/antigravity-cli`;
     await mkdir(folder, { recursive: true });
     await writeFile(`${folder}/${AGY_FILE}`, 'unrelated');
+    // A file that is not what agy writes itself (mode 0644 here, not 0600) is refused as before, with its own reason; a plain 0600 file is
+    // moved aside instead (antigravity's renewed-sign-in rows).
     expect(
       await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
-    ).toBe('root:outside');
+    ).toBe('root:sign_in_not_plain');
     await rm(folder, { recursive: true });
     await mkdir(`${w.parent}/outside`);
     await symlink(`${w.parent}/outside`, folder);

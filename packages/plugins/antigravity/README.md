@@ -124,6 +124,9 @@ required` (`You are not logged into Antigravity`), even with the token linked. T
    and a copy would fork the login (a rotating refresh token then signs one of them out). So: one symlink per ferret to the host's token
    file, resolved at the host's real path. **Declared GAP:** two ferrets refreshing at once race on the rename (last writer wins; both
    write a valid token).
+   **Over the link as well (agy 1.5.32, seen on the day of the second try).** The same version also put a regular file of its OWN where the
+   link had been (a new inode at the name, mode 0600, the person's file untouched). Both ways happen; why it is the one or the other is
+   NOT KNOWN. Ferretry's answer to the second is below (Known gaps 1): it never writes, replaces or deletes the person's own file.
 4. **The pane route also needs `~/.gemini/antigravity-cli/cache/onboarding.json`** (three booleans: `consumerOnboardingComplete`,
    `enterpriseOnboardingComplete`, `onboardingComplete`). In a home without it the signed-in TUI first asks to choose a colour scheme and then
    to agree to Google's data-use terms, which a ferret must not click through for the owner; the ACP route does not read it. The
@@ -191,9 +194,21 @@ is returned through the API.
 
 0. **File sign-in only.** The host unified token must exist as a regular file with one name and no linked parent below
    the kernel's host root. Missing files refuse launch as not signed in; linked or second-named files refuse as unshareable.
-1. **Same-user sharing.** The agy child and its shell can read or rewrite the shared token and onboarding record. A
-   future agy refresh that replaces the private symlink with a regular file will make revive refuse that file; Ferretry
-   never copies it back or deletes it automatically. The owner must remove that private file to restore host sharing.
+1. **Same-user sharing, and a renewed sign-in.** The agy child and its shell can read or rewrite the shared token and onboarding record, and can
+   put another account's sign-in there (true through the link as well: no new door). When agy renews its sign-in it may leave a plain file
+   of its own where our link belongs. At the NEXT start of that ferret the kernel (`linkCredential`, this plugin only) MOVES that file aside,
+   inside the ferret's own home, to ONE fixed name beside the link (`.<token name>.set-aside`, 0600, never read, never logged; a newer one
+   replaces the older in the same rename) and makes the link again. It does so only when what stands there is a plain file of our user,
+   one name, small, mode 0600 (onboarding.json: nobody else may write it); only when the person's own sign-in file exists (the check runs
+   first); only when no program of this ferret's home runs (the kernel reads `/proc` for a process of our user that IS agy, by its program,
+   with this ferret's HOME or with an environment it cannot read; an unreadable `systemd` or a left-over dev server does not count); and
+   all of it under one lock for that home. Anything else at the name is refused in words ("Start a new Antigravity ferret; this one's chat
+   stays."), and a running agy is named by program and number. The set-aside of the sign-in is KEPT until a real try has shown that the
+   person's own file still signs in after a ferret renewed (**NOT KNOWN:** Google's side may end the older sign-in when a renewal is made);
+   the set-aside of onboarding.json is removed at once. If the person's sign-in is dead, the pane says "Antigravity is signed out on this
+   computer. Sign in again." and the ordinary sign-in is the way back. Declared GAPS: one agy that starts between the proof and the link is
+   not covered (a start of one ferret is already one at a time); a configured agy under another program name is not recognised as agy;
+   macOS has no file sign-in and is refused as before; the ACP route's dead-sign-in words are agy's own.
    **Messages and Stop, per route.** A message to a ferret is sent by Ferrets the way it always was for a pane ferret, and by the ACP runner's own `session/prompt` for an ACP ferret: this harness offers no `inject`, because Ferrets chooses how a message goes by whether the harness has one, and one would change every send to a default pane ferret (answered busy and queued, a Retry at an idle pane refused). **Stop is named for every ferret, not per route**: Ferrets reads `turnStop` as a property with no ferret to ask, so it cannot follow the ferret's own runner. An ACP ferret keeps Stop (`session/cancel`) whatever its runtime says; a **default pane ferret now also gets Stop** (Escape, pressed only while its pane shows work, never at an idle prompt), where on base Stop was refused. A per-ferret `turnStop` needs a Ferrets contract change and is not made here.
 
 **Both routes require the host token file.** A host whose agy sign-in exists only in the OS keyring (macOS) is refused

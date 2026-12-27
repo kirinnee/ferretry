@@ -34,7 +34,7 @@ test('a real process named agy with HOME inside the asked home is found, by prog
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const dir = await mkdtemp(join(tmpdir(), 'agy-presence-'));
-  const children: { kill(signal?: string): void }[] = [];
+  const children: { kill(): void }[] = [];
   try {
     const run = async (program: string, home: string) => {
       await copyFile(Bun.which('sleep') as string, join(dir, program));
@@ -53,23 +53,23 @@ test('a real process named agy with HOME inside the asked home is found, by prog
     };
     const mine = '/made/up/agent-homes/real-a';
     const agy = await run('agy', `${mine}/home`);
-    const seen = await procTable.look(agy.pid, mine);
-    console.log(`TABLE|look|${JSON.stringify(seen)} wanted uid ${uid}`);
-    expect(await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] })).toEqual({
-      kind: 'running',
-      program: 'agy',
-      pid: agy.pid,
-    });
-    expect(
-      await agentMayRun({ table: procTable, uid, home: '/made/up/agent-homes/real-b', programs: ['agy'] }),
-    ).toEqual({ kind: 'clear' });
-    agy.kill('SIGKILL');
+    const found = await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] });
+    console.log(
+      `TABLE|scan|${JSON.stringify(found)} pid=${agy.pid} listed=${(await procTable.pids()).includes(agy.pid)} look=${JSON.stringify(await procTable.look(agy.pid, mine))}`,
+    );
+    expect(found).toEqual({ kind: 'running', program: 'agy', pid: agy.pid });
+    const other = await agentMayRun({ table: procTable, uid, home: '/made/up/agent-homes/real-b', programs: ['agy'] });
+    console.log(`TABLE|other home|${JSON.stringify(other)}`);
+    expect(other).toEqual({ kind: 'clear' });
+    agy.kill();
     await agy.exited;
     const server = await run('devserver', `${mine}/home`);
-    expect(await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] })).toEqual({ kind: 'clear' });
-    server.kill('SIGKILL');
+    const left = await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] });
+    console.log(`TABLE|devserver|${JSON.stringify(left)}`);
+    expect(left).toEqual({ kind: 'clear' });
+    server.kill();
   } finally {
-    for (const child of children) child.kill('SIGKILL');
+    for (const child of children) child.kill();
     await rm(dir, { recursive: true, force: true });
   }
 });

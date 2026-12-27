@@ -51,7 +51,7 @@ function mcpServer(name: string, value: JsonValue): JsonValue {
  * what happened, that nothing was changed, and what to do. `detail` is `agent_running:<program>:<number>` or `not_proved` for a program of this
  * ferret that may still run, `not_plain` for anything but a plain file of ours. The program is plain characters and the number a process number.
  */
-export function renewedFileWords(error: unknown, consent: boolean): string | undefined {
+function renewedFileWords(error: unknown, consent: boolean): string | undefined {
   if (typeof error !== 'object' || error === null || !('refusal' in error)) return undefined;
   const detail = 'detail' in error && typeof error.detail === 'string' ? error.detail : '';
   const what = consent ? 'consent record' : 'sign-in';

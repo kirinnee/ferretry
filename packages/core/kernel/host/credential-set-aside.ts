@@ -30,10 +30,10 @@ export const setAsideName = (leaf: string): string => `.${leaf}.set-aside`;
  * Keep the sign-in's set-aside until Sunday's try has shown that the person's own file still signs in after a renewal; then ONE line
  * (this constant) deletes it right after the link stands. The consent record holds no sign-in and is never kept.
  */
-export const KEEP_SIGN_IN_SET_ASIDE = true;
+const KEEP_SIGN_IN_SET_ASIDE = true;
 
 /** Refusal words carried in `RootError.detail`: what a person is told is the plugin's, these only say which case it was. */
-export const SET_ASIDE_DETAIL = {
+const SET_ASIDE_DETAIL = {
   notPlain: 'not_plain',
   /** `agent_running:<program>:<number>`; the program is plain characters, the number a process number. */
   agentRunning: 'agent_running',
@@ -57,7 +57,7 @@ export class OneAtATime {
 }
 
 /** The base names agy runs under (its program, from where the harness knows it: the one binary it installs is `agy`). */
-export const AGENT_PROGRAMS: readonly string[] = ['agy'];
+const AGENT_PROGRAMS: readonly string[] = ['agy'];
 
 export interface RenewedFile {
   readonly fs: Pick<HostFs, 'identity' | 'rename' | 'unlink'>;
