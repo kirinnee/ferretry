@@ -2,7 +2,7 @@
  * The Git account a checkout gets, read from the ONE ownership rule (`decideFolder` in the Projects contract: its decision table
  * is there). This file only reads the folder's common directory and shapes the answer; it ranks no project of its own.
  */
-import { decideFolder, type ProjectInfo } from '@ferretry/plugin-projects/contract';
+import { decideFolder, type ProjectInfo, type RepoBelow } from '@ferretry/plugin-projects/contract';
 import type { GitAccountId } from '../../contract/index.ts';
 
 export type CommonDirectory = (folder: string) => Promise<string | undefined>;
@@ -12,6 +12,8 @@ export interface FolderAccount {
   readonly project: string;
   readonly available: boolean;
   readonly repo?: NonNullable<ProjectInfo['repos']>[number];
+  /** Set when the folder is in no repository and stands above these (table line 8a). `repo` is then the only one with a remote, if there is only one. */
+  readonly below?: readonly RepoBelow[];
 }
 
 /**
@@ -28,6 +30,17 @@ export interface FolderConflict {
  */
 export interface FolderUnlisted {
   readonly unlisted: ProjectInfo;
+  /** Not empty when the folder is no clone itself but stands above these, one of them cut short (table line 8a). */
+  readonly below: readonly RepoBelow[];
+}
+
+/**
+ * Table line 8a: a folder in no repository, above repositories of its project that do not all have the same account. A launch gives it no
+ * identity (what Git gets is fixed at the start, and nobody guesses); `gh` names them, and works once it is run inside one.
+ */
+export interface FolderSeveral {
+  readonly several: ProjectInfo;
+  readonly below: readonly RepoBelow[];
 }
 
 /** The account the ownership rule names for a folder, or `undefined` (no account: the owner's own Git setup, owner Q7). */
@@ -54,22 +67,25 @@ export async function decideAccountForFolder(
   exists: (account: string) => boolean,
   commonDirectory: CommonDirectory,
   home?: string,
-): Promise<FolderAccount | FolderConflict | FolderUnlisted | undefined> {
+): Promise<FolderAccount | FolderConflict | FolderUnlisted | FolderSeveral | undefined> {
   const common = await commonDirectory(folder);
-  if (common === undefined) return undefined;
   const decided = decideFolder({ projects, folder, commonDirectory: common, home });
   const { account, project } = decided;
   if (account.kind === 'conflict')
     return {
       conflict: (decided.claimants.length > 0 ? decided.claimants : [project]).flatMap(each => each?.name ?? []),
     };
-  if (account.kind === 'unlisted') return { unlisted: account.project };
+  if (account.kind === 'unlisted') return { unlisted: account.project, below: decided.below };
+  if (account.kind === 'several') return { several: account.project, below: decided.below };
   if (account.kind === 'none' || project === undefined) return undefined;
-  const repo = decided.via === 'attached' ? undefined : (decided.repo as FolderAccount['repo']);
+  const named = decided.below.filter(each => each.repo.remote !== undefined);
+  const above = named.length === 1 ? named[0]?.repo : undefined;
+  const repo = decided.via === 'attached' ? undefined : ((decided.repo as FolderAccount['repo']) ?? above);
   return {
     account: account.account as GitAccountId,
     project: project.id,
     available: exists(account.account),
     ...(repo === undefined ? {} : { repo }),
+    ...(decided.below.length === 0 ? {} : { below: decided.below }),
   };
 }
