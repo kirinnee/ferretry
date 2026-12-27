@@ -146,10 +146,9 @@ take_kept_programs() {
 }
 
 update_programs() {
-  # The installer needs both, also for files that are here: it would ask for them, and for a password, after the stop.
-  for tool in curl tmux; do
-    command -v "${tool}" >/dev/null || fail "${tool} is not installed. Install it (on Ubuntu and Debian: sudo apt install ${tool}), then run this line again"
-  done
+  # The installer needs curl, also for files that are here: it would ask for it, and for a password, after the stop. tmux is NOT asked for:
+  # without it no ferret runs here, so there is nothing to end, and an update must not need what only ferrets need.
+  command -v curl >/dev/null || fail "curl is not installed. Install it (on Ubuntu and Debian: sudo apt install curl), then run this line again"
   copy="${home}-before-${stamp}"
   echo "📝 This Ferretry was installed with the install line."
   echo "📝 1. It downloads the newest version while Ferretry goes on running."
