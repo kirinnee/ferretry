@@ -547,19 +547,20 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
         () => 'moved',
         (error: unknown) => String(error),
       );
-      // The table of moves wants its plan then; that is another sentence, and not about his words.
-      expect(moved).toContain('cannot move to work');
+      // It wants its plan then; that is another sentence, and not about his words.
+      expect(moved).toContain('has no approved spec');
       expect(moved).not.toContain('always gets a plan first');
     }
-    // One that was at work, was parked and goes on: it began before those words, and a triage is not taken there.
-    const parked = waits('and delete the old accounts', {
-      work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never,
-    });
-    const back = await parked.work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD).then(
-      () => 'moved',
-      (error: unknown) => String(error),
-    );
-    expect(back).toBe('moved');
+    // One that was at work, was parked and goes on: a triage is not taken there, so it gets its plan; with harmless words it goes on.
+    const goesOn = async (words: string) =>
+      await waits(words, { work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never })
+        .work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD)
+        .then(
+          () => 'moved',
+          (error: unknown) => String(error),
+        );
+    expect(await goesOn('and delete the old accounts')).toContain('fy task stage F8 spec');
+    expect(await goesOn('in blue, please')).toBe('moved');
 
     // The owner moves their own task as they like.
     const his = await waits('and delete the old accounts')
