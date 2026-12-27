@@ -29,7 +29,8 @@ setDefaultTimeout(180_000);
  * A → B is asserted point by point below, and every request and answer the device saw is searched for any secret value.
  */
 const ROOT = path.resolve(import.meta.dir, '../../../../..');
-const STAMP = '2026-11-27T00:00:00.000Z';
+/** A day ago by the REAL clock the daemons run on: a device or passkey idle for 30 days is refused, so a fixed date turns this red one day. */
+const STAMP = new Date(Date.now() - 86_400_000).toISOString();
 const CONVERSATION = '0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21';
 /** Synthetic values: the secret B's login holds, and an attachment that is not text. */
 const LOGIN_SECRET = 'SYNTHETIC-LOGIN-VALUE-u16-5c1e9a';
