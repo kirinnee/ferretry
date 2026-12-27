@@ -508,7 +508,9 @@ function setup(options: {
           return options.installProgress?.() ?? { running: false, items: [] };
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
-        if (route === 'GET /v1/git-accounts' && options.gitAccounts !== undefined) {
+        if (route === 'GET /v1/git-accounts') {
+          // Nothing answers by default: the closing page's read is quiet and is never an answer of the flow.
+          if (options.gitAccounts === undefined) return null;
           if (options.gitAccounts === 'hang') return new Promise(() => undefined);
           if (options.gitAccounts === 'passkey')
             throw Object.assign(new Error('passkey first'), { status: 403, code: 'grant_step_up_required' });
