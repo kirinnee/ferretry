@@ -210,10 +210,9 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
-/** "Sort quickly" stands in the "…" of the Inbox's one line. */
+/** "Answer quickly" stands as a button in the Inbox's one line. */
 const sortQuickly = async (): Promise<void> => {
-  await page.locator('[data-agenda-more]').click();
-  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-answer-quickly]').click();
 };
 
 const laterBar = () => page.locator('[data-deck-later]');
@@ -223,7 +222,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(3_000);
   await closeBanners();
   await sortQuickly();
@@ -396,7 +395,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // X goes back to the list.
   await page.locator('[data-deck] [data-deck-close]').click();
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 20_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 20_000 });
 });
 
 test('an item rewritten in the middle of a drag is not put off', async () => {
@@ -404,7 +403,7 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await raise('r', 'Fruit for the picnic', opts('Apples', 'Pears', 'Plums'));
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
@@ -488,7 +487,7 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   await page.setViewportSize({ width: 390, height: 844 });
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
@@ -538,7 +537,7 @@ for (const size of [
     await page.setViewportSize({ width: size.width, height: size.height });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: size.touch });
     await page.goto(agendaUrl());
-    await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
     await sleep(3_000);
     await closeBanners();
     await sortQuickly();
@@ -675,7 +674,7 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await sortQuickly();
@@ -785,7 +784,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await sortQuickly();
@@ -812,7 +811,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
 
 const settingsUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/agenda`;
 
-/** The mode is set the owner's way: Settings > Agenda, "In Sort quickly, show Skip and Later as". */
+/** The mode is set the owner's way: Settings > Agenda, "In Answer quickly, show Skip and Later as". */
 const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
   await page.goto(settingsUrl());
   const pick = page.locator('[data-choice]', { hasText: new RegExp(`^${label}$`, 'u') }).first();
@@ -930,7 +929,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await setMode(mode);
     await page.goto(agendaUrl());
-    await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
     await sleep(1_500);
     await closeBanners();
     await sortQuickly();
@@ -1025,7 +1024,7 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await setMode('Swipe');
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await sortQuickly();

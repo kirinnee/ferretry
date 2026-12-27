@@ -1,5 +1,5 @@
 /**
- * THE ORDER OF THE DECK (docs/agenda.md "Sort quickly"): the questions, then the Got its; inside each the most urgent first and, among equals, the one waiting longest. The deck
+ * THE ORDER OF THE DECK (docs/agenda.md "Answer quickly"): the questions, then the Got its; inside each the most urgent first and, among equals, the one waiting longest. The deck
  * takes its list ONCE when it opens ({@link openDeck}); after that an item answered or closed elsewhere is dropped
  * ({@link keepOpen}) and an item raised since waits for "All sorted" ({@link arrivals}). Pure: nothing here reads or draws.
  */

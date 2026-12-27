@@ -1,5 +1,5 @@
 /**
- * THE SEAM between the deck and the ask page (docs/agenda.md "Sort quickly"). A card IS the ask page of that item. The deck never
+ * THE SEAM between the deck and the ask page (docs/agenda.md "Answer quickly"). A card IS the ask page of that item. The deck never
  * answers for it: a swipe is only Skip (nothing sent) or Later (the page's own snooze), and a pressed answer goes out through the
  * page's own path. So the seam is small: what the page reads (one fact), and how a press ended.
  */
