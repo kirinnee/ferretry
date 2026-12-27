@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { type AsksApiV2, oneOffHash, oneOffTopicKey } from '@ferretry/core-asks/contract/v2';
 import { oneOffAsksRig } from '../../../../../../../scripts/test-support/one-off-asks.ts';
-import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles, InputSetFiles, InputSignInFiles } from '../../../../contract/index.ts';
 import { InputAsksAdapter, inputRaiseKey, openInputCard } from '../../../../daemon/adapters/inputs/asks.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
-import type { InputCard } from '../../../../daemon/lib/inputs/ports.ts';
+import { type InputCard, SIGN_IN_TITLE } from '../../../../daemon/lib/inputs/ports.ts';
 import { type AgendaId, type InputRequest, INPUT_JOURNAL_EVENT_TYPES } from '../../../../daemon/lib/inputs/wire.ts';
 
 const ID = 'c'.repeat(32);
@@ -26,7 +26,7 @@ async function fixture() {
   const connect = () => {
     const { asks, topics } = system.connect();
     const records = new InputStateJournal(
-      folder.port([InputRequestFiles, InputSetFiles]),
+      folder.port([InputRequestFiles, InputSetFiles, InputSignInFiles]),
       async () => undefined,
       () => AT,
       async request => await adapter.reconcile(request),
@@ -81,6 +81,18 @@ const successful = (result: Awaited<ReturnType<InputAsksAdapter['raise']>>): Age
 };
 
 describe('producer-driven one-off reconciliation with real Vault and Asks SQLite', () => {
+  test('a sign-in stands in Asks by its fixed title and one word, with no sentence that sends the owner elsewhere', async () => {
+    const f = await fixture();
+    try {
+      const { adapter, asks } = f.connect();
+      const id = successful(await adapter.raise('f1', card({ title: SIGN_IN_TITLE, ask: 'Sign in' })));
+      const item = await asks.show(id as never);
+      expect([item?.title, item?.why, item?.howToResolve]).toEqual([SIGN_IN_TITLE, 'Sign-in', undefined]);
+    } finally {
+      await f.rig.dispose();
+    }
+  });
+
   test('an ended unpublished producer intent stays ended when its Asks projection cannot be read', async () => {
     const f = await fixture();
     try {

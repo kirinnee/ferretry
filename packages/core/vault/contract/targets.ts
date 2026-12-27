@@ -89,6 +89,9 @@ const SecretsTargetSchema = z.strictObject({
   rows: z.array(SecretRowSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
 });
 
+/** One sign-in on a ferret's tab as ONE request (`sign-in-run.ts`): the page is the run's own, never named by the ferret here. */
+export const SignInRunTargetSchema = z.strictObject({ kind: z.literal('sign-in'), key: z.literal('run') });
+
 /**
  * The targets an ORDINARY request names, exactly as the release before many secrets knew them. The stored ordinary record
  * (`input-requests/`) is judged by THIS union alone, so its stored shape never moved and a step back to that release reads it.
@@ -108,8 +111,18 @@ export const OrdinaryTargetSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-/** Every target a request can name: the ordinary ones and the card of many secrets (kept in its own folder). */
-export const InputTargetSchema = z.discriminatedUnion('kind', [SecretsTargetSchema, ...OrdinaryTargetSchema.options]);
+/**
+ * The targets of the folder of many-secrets cards (`input-set-requests/`): exactly as that folder was first written. A
+ * sign-in is NOT among them, because a release that does not know the kind fails closed on a file it cannot read there.
+ */
+export const SetTargetSchema = z.discriminatedUnion('kind', [SecretsTargetSchema, ...OrdinaryTargetSchema.options]);
+
+/** Every target a request can name: the ordinary ones, the card of many secrets and a sign-in (each kept in its own folder). */
+export const InputTargetSchema = z.discriminatedUnion('kind', [
+  SecretsTargetSchema,
+  SignInRunTargetSchema,
+  ...OrdinaryTargetSchema.options,
+]);
 export type InputTarget = z.infer<typeof InputTargetSchema>;
 
 // ─── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -192,7 +205,14 @@ export const PageFieldFactsSchema = z.strictObject({
 });
 export type PageFieldFacts = z.infer<typeof PageFieldFactsSchema>;
 
+/** What a ferret may RAISE as one request of values: it asks for at most this many. */
 export const INPUT_MAX_FIELDS = 4;
+/**
+ * What the Vault may SEE on a page: as many boxes as the longest split code a sign-in step names (the same number
+ * `SignInPageStep` allows), so a code of six small boxes parses. A look at more than this is refused; what a ferret may
+ * raise stays at `INPUT_MAX_FIELDS`.
+ */
+export const INPUT_MAX_PAGE_FIELDS = 12;
 export const PageChallengeProviderSchema = z.enum([
   'cloudflare',
   'recaptcha',
@@ -212,7 +232,7 @@ export const PageFactsSchema = z.strictObject({
   origin: boundedLine(256),
   secure: z.boolean(),
   navigationId: boundedLine(128),
-  fields: z.array(PageFieldFactsSchema).min(1).max(INPUT_MAX_FIELDS),
+  fields: z.array(PageFieldFactsSchema).min(1).max(INPUT_MAX_PAGE_FIELDS),
   challenge: z.strictObject({ provider: PageChallengeProviderSchema }).optional(),
 });
 export type PageFacts = z.infer<typeof PageFactsSchema>;

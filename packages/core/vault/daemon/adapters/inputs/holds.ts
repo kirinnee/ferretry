@@ -82,16 +82,23 @@ export interface BoundInputHolds extends InputHolds {
  */
 export class InputHoldsOverService implements BoundInputHolds {
   constructor(
-    private readonly service: Pick<InputRequestService, 'openSessions' | 'pendingOn'>,
+    private readonly service: Pick<InputRequestService, 'openSessions' | 'pendingOn'> & {
+      readonly signIns?: Pick<InputRequestService['signIns'], 'hold'>;
+    },
     private readonly acts?: HeardActs,
   ) {}
 
   decide(target: TargetRef, op: Op, actor: Actor): HoldDecision {
     // The owner's own delivery is what the holds protect; nothing holds it.
     if (actor === 'owner-input') return 'allow';
+    // One sign-in on this tab: from the first typed value EVERY act is refused (reads, pictures, scripts and the live stream
+    // too), except the owner's own; before it, writes are refused as under any card. It opens in the moment the run ends.
+    const signIn = this.service.signIns?.hold(target);
+    if (signIn === 'closed') return actor === 'owner-viewer' ? 'allow' : { refused: 'input_pending' };
     // An op the table does not name is refused here, as the kernel refuses it before asking.
     if (!Object.hasOwn(OP_EFFECTS, op)) return { refused: 'unknown_op' };
     const effects: readonly string[] = OP_EFFECTS[op];
+    if (signIn === 'frozen' && effects.includes('writes')) return { refused: 'input_pending' };
     if (!effects.includes('writes')) return 'allow';
     // Only a TERMINAL lets a ferret type under a code-only card (it may type a code it read). A PAGE tab is frozen
     // whole while a card waits on it: typing too, so no code goes into another box.

@@ -77,6 +77,17 @@ describe('own folder', () => {
     expect(names(base)).toEqual(['.git']);
     expect(w.calls.some(call => call.program === 'git')).toBe(false);
   });
+  test('the FINAL folder name is judged by the gate too: a repository called .ssh in a place whose own .ssh is refused is not copied, nothing is made', async () => {
+    const w = await make();
+    const base = join(w.user, 'projects');
+    mkdirSync(base);
+    const end = await w.disk.ownFolder(
+      w.run(base, { name: '.ssh', verdict: async real => (real.endsWith('/.ssh') ? 'private' : undefined) }),
+    );
+    expect(end).toEqual({ kind: 'failed', words: 'That folder holds keys or sign-ins, so nothing is copied into it.' });
+    expect(names(base)).toEqual([]);
+    expect(w.calls.some(call => call.program === 'git')).toBe(false);
+  });
   test('a name taken by a folder of the person: nothing is copied and their folder is untouched', async () => {
     const w = await make();
     const base = join(w.user, 'projects');

@@ -3,7 +3,7 @@
  * with the other plugins' hooks stood in by small fakes (a plugin's tests may not import another plugin's views; the real
  * Board and PRs panels are proved in their own suites). No network.
  *
- *   ?tab=<board|prs|ferrets|files|runs|more>   the tab the address names
+ *   ?tab=<overview|prs|ci|board|files|ferrets|issues|releases|settings>   the tab the address names
  *   ?needs=<both|asks|failed|none>             which "needs you" sources answer (default both); failed: the PRs read failed
  *   ?plugins=<all|none>                        whether Board and PRs & CI are provided (default all)
  *   ?theme=<family>-<mode>
@@ -16,8 +16,10 @@ import {
   ProjectInfoSchema,
   PROJECTS_BOARD_HOOK,
   PROJECTS_INSIGHTS_HOOK,
+  PROJECTS_ISSUES_HOOK,
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
+  PROJECTS_RELEASES_HOOK,
   PROJECTS_RUNS_HOOK,
   type ProjectsNeedsSourceProps,
 } from '../../../../contract/index.ts';
@@ -117,7 +119,9 @@ const provided: Record<string, unknown> = {
     ? {
         [PROJECTS_BOARD_HOOK]: rows('Board'),
         [PROJECTS_INSIGHTS_HOOK]: rows('PRs & CI'),
-        [PROJECTS_RUNS_HOOK]: rows('Runs'),
+        [PROJECTS_RUNS_HOOK]: rows('CI'),
+        [PROJECTS_ISSUES_HOOK]: rows('Issues'),
+        [PROJECTS_RELEASES_HOOK]: rows('Releases'),
       }
     : {}),
   ...(needs === 'none' || plugins === 'none'

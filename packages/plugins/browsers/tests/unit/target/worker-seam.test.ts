@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PushNumberPage } from '../../../daemon/challenges/push-number-read.ts';
+import { INPUT_MAX_PAGE_FIELDS } from '@ferretry/core-vault/contract';
 import { BROWSER_INPUT_TEXT_MAX_CHARS, type BrowserInputFacts } from '../../../daemon/target/lib/contracts.ts';
 import { elementParam } from '../../../daemon/target/lib/element.ts';
 import { workerInputFields } from '../../../daemon/target/lib/worker-port.ts';
@@ -213,7 +214,7 @@ describe('the worker side of the page input seam', () => {
       { navigationId: 'n', fields: [{ frameId: 'f', backendNodeId: 1.5 }] },
       { navigationId: 'n', fields: [{ frameId: 'f', backendNodeId: 0 }] },
       { navigationId: 'n', fields: [] },
-      { navigationId: 'n', fields: Array.from({ length: 9 }, () => fieldOf) },
+      { navigationId: 'n', fields: Array.from({ length: INPUT_MAX_PAGE_FIELDS + 1 }, () => fieldOf) },
     ])
       expect(await serve('inputClear', { pageId, job: bad })).toEqual({ outcome: 'unknown' });
   });
@@ -433,5 +434,53 @@ describe('a write that blows up before it begins', () => {
     expect(await serveInputMethod(broken, 'inputType', { pageId, expected: facts, values: [] })).toEqual({
       outcome: 'uncertain',
     });
+  });
+});
+
+describe('a code of many small boxes through the worker seam', () => {
+  const codeWorld = (count: number) => {
+    const world = new FakeWorld();
+    const ids = Array.from({ length: count }, (_, index) => `c${String(index + 1)}`);
+    for (const [index, id] of ids.entries())
+      world.element(`#${id}`, 20 + index, ['type', 'text', 'name', id, 'autocomplete', 'one-time-code']);
+    const pageId = world.subject.pageId;
+    const pages: InputWorkerPages = {
+      subject: () => world.subject,
+      session: async () => world.session('page-target'),
+      pushPage: () => ({ evaluate: async <R>() => undefined as R, url: () => 'https://login.example.test/code' }),
+    };
+    const serve = async (method: string, params: Record<string, unknown>) =>
+      wire(await serveInputMethod(pages, method, wire(params)));
+    return { ids, pageId, serve };
+  };
+
+  test('should read six boxes through the page target’s own parse', async () => {
+    const { ids, pageId, serve } = codeWorld(6);
+    const seen = await workerInputFields((method, params) => serve(method, { ...params })).inputObserve(
+      pageId,
+      ids.map(pointer),
+    );
+
+    expect(seen.ok).toBe(true);
+    expect(seen.ok ? seen.facts.fields.length : 0).toBe(6);
+  });
+
+  test('should empty as many boxes as the longest split code, and no more', async () => {
+    const { ids, pageId, serve } = codeWorld(INPUT_MAX_PAGE_FIELDS);
+    const facts = await pageFacts(serve, pageId, ids);
+    const job = (count: number) => ({
+      navigationId: facts.navigationId,
+      fields: facts.fields
+        .slice(0, count)
+        .map(field => ({ frameId: field.frameId, backendNodeId: field.backendNodeId })),
+    });
+
+    expect(facts.fields.length).toBe(INPUT_MAX_PAGE_FIELDS);
+    // The worker reads a job of that many boxes (the page here has moved on, so it says so); one box more is refused as unknown.
+    expect(await serve('inputClear', { pageId, job: job(INPUT_MAX_PAGE_FIELDS) })).toEqual({ outcome: 'moved' });
+    const more = job(INPUT_MAX_PAGE_FIELDS);
+    expect(
+      await serve('inputClear', { pageId, job: { ...more, fields: [...more.fields, ...more.fields.slice(0, 1)] } }),
+    ).toEqual({ outcome: 'unknown' });
   });
 });

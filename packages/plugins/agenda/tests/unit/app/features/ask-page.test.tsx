@@ -4,6 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { holdRequestOnScreen, isRequestOnScreen } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -675,6 +676,89 @@ describe('an input ask', () => {
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Send')).toBe(false);
     expect(root.querySelector('[data-ask-more]')).not.toBeNull();
     expect(await table.backend.all()).toEqual([]);
+  });
+
+  it('says its card is coming from the first frame, for as long as the page stands, so the Requests window never stands over it', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const daemon = table.runtime.connection.daemonId;
+    expect(isRequestOnScreen(daemon, 'A1')).toBe(false);
+    await open(table);
+    // No card is drawn here (Vault is absent), yet the page has said which ask it is about to draw.
+    expect(isRequestOnScreen(daemon, 'A1')).toBe(true);
+    expect(isRequestOnScreen(daemon, 'A2')).toBe(false);
+    await mounted?.unmount();
+    mounted = null;
+    expect(isRequestOnScreen(daemon, 'A1')).toBe(false);
+  });
+
+  it('does not say it for an ask that is no input: the window may show anything else at once', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { type: 'task' } as never);
+    const table = tableOf(world);
+    await open(table);
+    expect(isRequestOnScreen(table.runtime.connection.daemonId, 'A1')).toBe(false);
+  });
+
+  it('with its own card on the page, takes the card’s words for the title and leaves the list’s sentences out', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const release = holdRequestOnScreen(table.runtime.connection.daemonId, 'A1', undefined, 'Hadi needs a password');
+    try {
+      mounted = await mount(
+        <ShellContext.Provider value={shellWithInputOwner([])}>
+          <RouterProvider>
+            <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+          </RouterProvider>
+        </ShellContext.Provider>,
+      );
+      await spin();
+      const root = mounted.container;
+      expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
+      expect(root.querySelector('h1')?.textContent).toBe('Hadi needs a password');
+      expect(root.textContent).not.toContain('Answer it in its input form');
+      expect(root.textContent).not.toContain('Why 1');
+    } finally {
+      release();
+    }
+  });
+
+  it('with its card on the page but no words from it, keeps the ask’s own title and still leaves the sentences out', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const release = holdRequestOnScreen(table.runtime.connection.daemonId, 'A1');
+    try {
+      mounted = await mount(
+        <ShellContext.Provider value={shellWithInputOwner([])}>
+          <RouterProvider>
+            <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+          </RouterProvider>
+        </ShellContext.Provider>,
+      );
+      await spin();
+      const root = mounted.container;
+      expect(root.querySelector('h1')?.textContent).toBe('Enter the value');
+      expect(root.textContent).not.toContain('Answer it in its input form');
+    } finally {
+      release();
+    }
+  });
+
+  it('with its card on ANOTHER machine, keeps the sentences: nothing is drawn here to say them', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const release = holdRequestOnScreen('some-other-machine', 'A1', undefined, 'Hadi needs a password');
+    try {
+      const root = await open(table);
+      expect(root.querySelector('h1')?.textContent).toBe('Enter the value');
+      expect(root.textContent).toContain('Answer it in its input form');
+    } finally {
+      release();
+    }
   });
 
   it('with Vault present, the PAGE mounts Vault’s input form for the ferret the ask is ABOUT (a real Vault ask has no `from`)', async () => {

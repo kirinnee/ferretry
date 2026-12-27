@@ -408,18 +408,19 @@ const suite = (label: string, pinner: SessionRootPinner) =>
         await writeFile(path.join(outside, 'src', 'a.ts'), 'OUTSIDE\n');
 
         // Act
-        const error = await refusalFrom(
-          async () =>
-            await filesystem.readFile(root, 'src/a.ts', {
-              afterValidation: async () => {
-                await rename(path.join(root, 'src'), path.join(root, 'src-real'));
-                await symlink(path.join(outside, 'src'), path.join(root, 'src'));
-              },
-            }),
-        );
+        const view = await filesystem.readFile(root, 'src/a.ts', {
+          afterValidation: async () => {
+            await rename(path.join(root, 'src'), path.join(root, 'src-real'));
+            await symlink(path.join(outside, 'src'), path.join(root, 'src'));
+          },
+        });
 
-        // Assert
-        should(error.code).eql('not_found');
+        // Assert: the look for a repository on the way meets the link first, so the file is closed there and no byte of either tree comes out.
+        should(view.ignored).eql(true);
+        should(view.rule).match(/could not confirm/);
+        should(view.content).be.undefined();
+        should(view.bytes).be.undefined();
+        should(view.base64).be.undefined();
       });
 
       it('should refuse a LISTING whose directory was swapped inside the window', async () => {

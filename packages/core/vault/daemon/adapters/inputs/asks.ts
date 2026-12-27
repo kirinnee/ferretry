@@ -20,6 +20,7 @@ import {
   type InputAgendaPort,
   type InputAgentNotifier,
   type InputCard,
+  SIGN_IN_TITLE,
   type InputCardResult,
   PASTE_TITLE,
 } from '../../lib/inputs/ports.ts';
@@ -122,7 +123,17 @@ const titleOf = (title: string): string => {
   return clipAtWord(said, NOTICE_TITLE_LENGTH) || 'Input request';
 };
 
+/**
+ * A sign-in's card says as little as Asks allows: "A ferret signs in", the one word Asks needs for a reason, and no sentence that
+ * sends the owner anywhere. Its title is read on a locked phone, so it holds neither a name nor an address or an id.
+ */
+const signInWords = (card: Pick<InputCard, 'title'>): { title: string; why: string } => ({
+  title: titleOf(card.title),
+  why: 'Sign-in',
+});
+
 const wordsOf = (card: Pick<InputCard, 'title' | 'ask'>): { title: string; why: string; whole?: string } => {
+  if (card.title === SIGN_IN_TITLE) return signInWords(card);
   const ask = oneLine(card.ask);
   // A paste says first what is pasted and where; its source, size and reference follow, one sentence to a line.
   const pasteEnd = card.title === PASTE_TITLE ? ask.indexOf('. It is ') : -1;
@@ -155,10 +166,14 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
       title: words.title,
       why: words.why,
       context: contextOf(card, words.whole),
-      howToResolve:
-        card.title === PASTE_TITLE
-          ? 'Open the request, then allow or cancel it. You type nothing.'
-          : 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+      ...(card.title === SIGN_IN_TITLE
+        ? {}
+        : {
+            howToResolve:
+              card.title === PASTE_TITLE
+                ? 'Open the request, then allow or cancel it. You type nothing.'
+                : 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+          }),
       about: { kind: 'ferret', ref: sessionId },
       urgency: card.blocking ? BLOCKING_URGENCY : 1,
       raisedBy: 'daemon',

@@ -63,6 +63,53 @@ describe('workViewFacts', () => {
     expect(workViewFacts(doing, inputs(doing)).lane).toBe('doing');
   });
 
+  describe('a task held by a wait for the owner', () => {
+    const block = (kind: string, over: Record<string, unknown> = {}) => ({
+      kind,
+      on: null,
+      freedBy: 'by-hand',
+      since: NOW,
+      note: 'waiting',
+      ...over,
+    });
+    const badgesOf = (...blocks: ReturnType<typeof block>[]) => {
+      const task = workTask({ stage: 'work' }, { worldBlocks: blocks as never });
+      return workViewFacts(task, inputs(task)).badges;
+    };
+
+    test.each(['decision', 'owner-action', 'approval'])('%s reads "needs you" and never "blocked"', kind => {
+      expect(badgesOf(block(kind))).toEqual(['needs-you']);
+    });
+
+    test('a decision whose question lies with the ferret does not say "needs you"', () => {
+      const task = workTask({ stage: 'work' }, { worldBlocks: [block('decision')] as never });
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual([]);
+      expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
+    });
+
+    test('an open owner-action wait always says "needs you", whatever Asks says', () => {
+      const task = workTask({ stage: 'work' }, { worldBlocks: [block('owner-action')] as never });
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual(['needs-you']);
+    });
+
+    test('a wait for someone else is blocked and does not need you', () => {
+      expect(badgesOf(block('someone-else'))).toEqual(['blocked']);
+    });
+
+    test('an owner wait and a stuck one together wear both', () => {
+      expect(badgesOf(block('decision'), block('event'))).toEqual(['blocked', 'needs-you']);
+    });
+
+    test('a wait the owner already freed wears nothing', () => {
+      expect(badgesOf(block('decision', { freedAt: NOW }))).toEqual([]);
+    });
+
+    test('the old external wait is someone else, not the owner', () => {
+      const task = workTask({ stage: 'work' }, { blocked: { reason: 'outside', since: NOW } as never });
+      expect(workViewFacts(task, inputs(task)).badges).toEqual(['blocked']);
+    });
+  });
+
   test('blocks, open asks and a deadline show as badges', () => {
     const task = workTask({ stage: 'stalled', deadline: NOW });
     const facts = workViewFacts(task, inputs(task, { blockedBy: [{ id: 'F2' }], openAsks: [TOPIC] }));
@@ -72,5 +119,27 @@ describe('workViewFacts', () => {
   test('an external wait is a block', () => {
     const task = boardTask({ blocked: { on: 'external', reason: 'waiting on legal', since: NOW } });
     expect(workViewFacts(task, inputs(task)).badges).toEqual(['blocked']);
+  });
+});
+
+describe('the needs-you badge reads who a question waits on', () => {
+  const facts = (inputs: { ownerWaits?: boolean; openAsks?: readonly { ferret: string; id: string }[] }) =>
+    workViewFacts(workTask({}, { id: 'F1' }), {
+      index: index(workTask({}, { id: 'F1' })),
+      blockedBy: [],
+      dangling: false,
+      openAsks: (inputs.openAsks ?? []) as never,
+      ...(inputs.ownerWaits === undefined ? {} : { ownerWaits: inputs.ownerWaits }),
+    }).badges;
+
+  test('a question on the page that waits for no one now (put off, a helper’s) does not call it', () => {
+    expect(facts({ openAsks: [OTHER], ownerWaits: false })).not.toContain('needs-you');
+  });
+  test('a question that waits for the owner now does, even one with no ferret on the page (the program’s)', () => {
+    expect(facts({ openAsks: [OTHER], ownerWaits: true })).toContain('needs-you');
+    expect(facts({ openAsks: [], ownerWaits: true })).toContain('needs-you');
+  });
+  test('with no word on it the old rule stands: an open ask calls it', () => {
+    expect(facts({ openAsks: [OTHER] })).toContain('needs-you');
   });
 });

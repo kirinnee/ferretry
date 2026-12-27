@@ -5,9 +5,12 @@ import {
   type AccountList,
   AccountListSchema,
   type IdentityLink,
+  type IdentityLinksDocument,
   type Place,
   type SignInChain,
 } from '../../../contract/routes/index.ts';
+import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
+import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, SignInResultSchema } from '../../../contract/sign-in-tool.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import { DEFAULT_SIGN_IN_PROFILE, homeProfileOfFerret } from '../../../daemon/adapters/pending-reads.ts';
@@ -212,7 +215,10 @@ describe('sign_in: the answer is one of three', () => {
       switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
       machine: async () => ({ status: 'waiting', request: 'in_123' }),
     });
-    should(await tool.run('f1', { site: 'vercel.example' })).eql({ status: 'waiting', request: 'in_123' });
+    should(await tool.run('f1', { site: 'vercel.example' })).eql({
+      status: 'waiting',
+      request: 'in_123',
+    });
     should(open()).have.length(0);
   });
 
@@ -531,6 +537,79 @@ describe('sign_in: the tool door', () => {
 
   it('should word each of the three answers and mark a stop as an error', () => {
     should(signInWords({ status: 'waiting', request: 'ask1' })).containEql('ask1');
+    should(signInWords({ status: 'waiting', request: 'ask1' })).containEql('call sign_in again after they answer');
+    should(signInWords({ status: 'waiting', request: 'ask1', window: 'machine' })).equal(
+      'Waiting on the owner: request ask1 is open for them to answer. Wait with input_wait, then open the site with browser_open; its page is signed in.',
+    );
     should(signInWords({ status: 'stopped', login: 'x.example', step: 'run', why: 'because' })).containEql('because');
+  });
+});
+
+describe('sign_in after a sign-in the Vault ran and saved (the signed-in report, through the real graph)', () => {
+  const EMPTY: IdentityLinksDocument = { format: 1, links: [], proposals: [] };
+  const graph = (nowMs: () => number) => {
+    let document = EMPTY;
+    const links = new IdentityLinks({
+      store: {
+        read: async () => document,
+        write: async next => {
+          document = next;
+        },
+      },
+      accounts: { listing: async () => LISTING },
+      clock: { now: () => AT },
+      redact: async text => text,
+    });
+    const observer = new IdentityObserver({ links, accounts: { list: async () => LISTING }, nowMs });
+    const edit = (change: (current: IdentityLinksDocument) => IdentityLinksDocument): void => {
+      document = change(document);
+    };
+    return { links, observer, edit };
+  };
+  const SAVED = (over: Record<string, unknown> = {}) => ({
+    kind: 'signed-in',
+    account: WORK,
+    page: 'agent-pg-1',
+    lifetime: 'life-1',
+    host: 'github.example',
+    at: AT,
+    ...over,
+  });
+  const ASK = { site: 'github.example', words: 'work' };
+  const now = Date.parse(AT);
+
+  it('should refuse the next sign_in with the route words before the report, and say SIGNED IN after it', async () => {
+    const g = graph(() => now);
+    const before = await world({ links: [...(await g.links.links())] }).tool.run('f1', ASK);
+    should(before).match({ status: 'stopped', step: 'run' });
+    should(signInWords(before)).containEql('belongs to a different account or route');
+
+    await g.observer.noticed(SAVED());
+    const after = await world({ links: [...(await g.links.links())] }).tool.run('f1', ASK);
+
+    should(after).eql({ status: 'signed-in', account: { id: WORK, label: 'Work GitHub' }, profile: 'agent' });
+    should(signInWords(after)).not.containEql('belongs to a different account or route');
+  });
+
+  it('should give a page of another profile no edge in this one, so this profile is still refused', async () => {
+    const g = graph(() => now);
+    await g.observer.noticed(SAVED({ page: 'other-pg-1' }));
+    const answer = await world({ links: [...(await g.links.links())] }).tool.run('f1', ASK);
+
+    should(answer).match({ status: 'stopped', step: 'run' });
+  });
+
+  it('should clear the route after a later sign-out, and ask the owner again', async () => {
+    const g = graph(() => now);
+    await g.observer.noticed(SAVED());
+    g.edit(document => ({
+      ...document,
+      links: document.links.map(link => ({ ...link, lastSeenSignedOut: '2026-12-27T11:00:00.000Z' as never })),
+    }));
+    const { tool, open } = world({ links: [...(await g.links.links())], switches: { [WORK]: 'ask-first' } });
+    const answer = await tool.run('f1', ASK);
+
+    should(answer.status).equal('waiting');
+    should(open()).have.length(1);
   });
 });

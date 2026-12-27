@@ -139,8 +139,8 @@ describe('the PRs screen reads', () => {
       await interact(() => reads[2]?.answer.reject(new Error('late failure')));
       expect(mounted.container.textContent).not.toContain('late failure');
       expect(rows(mounted)).toEqual(['1']);
-      // One timer waits for the next minute, not one per read: the overview's, and the Releases section's own (P4).
-      expect(timers.pending()).toBe(2);
+      // One timer waits for the next minute, not one per read: the overview's (the Releases section left this screen for its own tab).
+      expect(timers.pending()).toBe(1);
       await mounted.unmount();
       expect(timers.pending()).toBe(0);
     } finally {

@@ -242,6 +242,9 @@ export async function placementOf(
   };
 }
 
+/** A folder name that starts with a dot, or is `node_modules`, is never a final name: the gate would refuse the folder (`.ssh`, `.github`). */
+const isHiddenOrModules = (name: string): boolean => name.startsWith('.') || name.toLowerCase() === 'node_modules';
+
 /** The first free folder name: the repository's own, else `<owner>-<name>`, else with `-2`, `-3`…, asked of the disk itself. */
 async function freeName(
   folder: FolderNamesView,
@@ -249,7 +252,10 @@ async function freeName(
   used: ReadonlySet<string>,
 ): Promise<{ readonly name: string; readonly renamed: boolean }> {
   const free = async (name: string): Promise<boolean> =>
-    !used.has(name.toLowerCase()) && !PART_NAME.test(name) && (await folder.lookup(name)) === 'missing';
+    !used.has(name.toLowerCase()) &&
+    !PART_NAME.test(name) &&
+    !isHiddenOrModules(name) &&
+    (await folder.lookup(name)) === 'missing';
   if (await free(row.name)) return { name: row.name, renamed: false };
   const owned = `${row.owner}-${row.name}`;
   for (let n = 1; n < 1000; n += 1) {
