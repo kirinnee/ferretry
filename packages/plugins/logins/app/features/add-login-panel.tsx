@@ -148,6 +148,7 @@ function PresetForm({
   lock,
   spenderTool,
   carry,
+  toolNames,
   onAdded,
   onCancel,
 }: {
@@ -155,6 +156,8 @@ function PresetForm({
   readonly preset: ProviderPresetView;
   /** A key typed in the quick form, for the first key field; `taken` forgets it the moment it is placed. */
   readonly carry?: { readonly value: string; readonly taken: () => void };
+  /** The tools' own names by key, from the daemon's list of tools: the choice row says OpenCode, never opencode. */
+  readonly toolNames?: Readonly<Record<string, string>>;
   /** The tool the panel is locked to: the form is for that tool and never asks which. */
   readonly lock?: HarnessKind;
   /** Keys for a tool that spends the login by its provider variables (not one CLI's half): every half, and no "Listed under" picker. */
@@ -386,7 +389,13 @@ function PresetForm({
         </p>
       )}
       {harnesses.length > 1 && lock === undefined && spenderTool !== true ? (
-        <HarnessChoice label="Listed under" harnesses={harnesses} value={harness} onChange={setHarness} />
+        <HarnessChoice
+          label="Listed under"
+          harnesses={harnesses}
+          value={harness}
+          onChange={setHarness}
+          {...(toolNames === undefined ? {} : { names: toolNames })}
+        />
       ) : null}
       {addressOnly !== undefined ? (
         <p className="m-0 text-cell leading-base text-muted" data-add-login-another-address="">
@@ -763,6 +772,7 @@ function AddAnyLogin({
               {...(held === undefined || held.presetId !== picked.id ? {} : { prefill: held.prefill })}
               {...(lock === undefined ? {} : { lock })}
               {...(spenderTool ? { spenderTool } : {})}
+              toolNames={Object.fromEntries((catalog?.tools ?? []).map(tool => [tool.key, tool.label]))}
               {...(carried.current === ''
                 ? {}
                 : {
