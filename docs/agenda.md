@@ -317,7 +317,9 @@ ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mo
 
 With it on, the chip above the composer says how many of the ferret's
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
-of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
+of the chip, over the dimmed messages and never over the message box. With exactly ONE open item, needing the owner, and nothing
+else in the list (not cut short, no new answer, nothing resting), the tap opens that item itself at once, over the chat: a list of one row is
+one press too many (lizzette, 2026-12-26: "one open item opens directly from the number"); the number's spoken name then ends "open it". The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog
 the chat itself shows is left out of the chip. A topic is no item ([topics.md](topics.md#topic)): it is never counted or listed there.
 The box "What I need from you" is drawn only when something stands in it.
