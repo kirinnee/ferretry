@@ -43,6 +43,13 @@ export interface HisPress {
   readonly unchanged: boolean;
 }
 
+/** What he wrote beside a "build it", with where and when: all the brake needs ({@link besideWarning}). */
+export interface SaidBeside extends Pick<HisPress, 'item' | 'names' | 'at'> {
+  /** Who raised the item. */
+  readonly ferret: string;
+  readonly beside: string;
+}
+
 const plain = (words: string): string =>
   words
     .toLowerCase()
@@ -212,6 +219,36 @@ export const hisPressFor = (
   if (press === undefined || more.length > 0) return undefined;
   // At least one of them on what he pressed: the words around it may be about anything.
   return sentencesIn(press.option) >= 1 && sentencesIn(press.shown) >= MIN_SENTENCES ? press : undefined;
+};
+
+/**
+ * What he wrote beside his presses that may be about `task`, to be CAREFUL with; `undefined` when there is nothing. The opposite of
+ * {@link hisPressFor}: that one is a yes, so in doubt there is none; this one only brakes, so IN DOUBT THE WORDS COUNT. Left out is only
+ * what is clearly about another task: its item names others and not this one, or it was the yes to another's plan, or he pressed before
+ * this task was made and that ferret made another one in between. `since`: only what he pressed from then on.
+ */
+export const besideWarning = (
+  task: Pick<Task, 'id' | 'createdAt'>,
+  said: readonly SaidBeside[],
+  cards: readonly Task[],
+  since?: string,
+): string | undefined => {
+  const others = cards.filter(card => card.id !== task.id);
+  const made = Date.parse(task.createdAt);
+  const mine = said.filter(({ item, names, at, ferret }) => {
+    const pressed = Date.parse(at);
+    if (since !== undefined && pressed < Date.parse(since)) return false;
+    if (names.length > 0) return names.includes(task.id);
+    if (others.some(other => usedBy(other, item))) return false;
+    return !others.some(
+      other =>
+        (other.owner === ferret || effectiveAssignee(other) === ferret) &&
+        Date.parse(other.createdAt) > pressed &&
+        Date.parse(other.createdAt) <= made,
+    );
+  });
+  // Each press is a sentence of its own, never one that runs on into the next.
+  return mine.length === 0 ? undefined : mine.map(each => each.beside).join('\n- ');
 };
 
 /** How much of his words beside the press a line holds; all of them stand in the plan ({@link missingFrom}). */

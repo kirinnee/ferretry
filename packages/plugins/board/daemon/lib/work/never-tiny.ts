@@ -63,6 +63,14 @@ export const fourAtTheEnd = (task: Wish & Pick<Task, 'work'>): { readonly what: 
 const about = (task: Wish & Pick<Task, 'id'>, found: { readonly what: NeverTiny; readonly words: string }): string =>
   `${formatTaskRef(task)} is about ${found.what} ("${found.words}")`;
 
+/** Whether a triage may be refused for one of the four at all. In an emergency the harm is stopped first, and the task made to stop it ("Mitigate: Login is down") is no wish of its own. */
+export const heldToTheFour = (task: Pick<Task, 'work'>, record: Pick<TriageRecord, 'kind' | 'emergency'>): boolean =>
+  !record.emergency && task.work.origin?.kind !== 'mitigation' && (record.kind === 'make' || record.kind === 'act');
+
+/** The sentence when his words beside "Build it" cannot be read: not knowing them is not "there are none". */
+export const besideUnread = (task: Pick<Task, 'id' | 'work' | 'title'>, error: unknown): string =>
+  `what the owner wrote beside "Build it" cannot be read right now (${error instanceof Error ? error.message : String(error)}), so ${formatTaskRef(task)} is not started as a tiny task: run the same command again in a moment`;
+
 /** The sentence a refused triage shows, with the command to run; `undefined` when nothing is refused. */
 export const neverTinyRefusal = (
   task: Wish & Pick<Task, 'id' | 'work'>,
@@ -72,9 +80,7 @@ export const neverTinyRefusal = (
   /** The title this triage gives the task: a new name neither hides what it asks for nor may ask for more. */
   title?: string,
 ): string | undefined => {
-  // In an emergency the harm is stopped first, and the task made to stop it ("Mitigate: Login is down") is no wish of its own.
-  if (record.emergency || task.work.origin?.kind === 'mitigation') return undefined;
-  if (record.kind !== 'make' && record.kind !== 'act') return undefined;
+  if (!heldToTheFour(task, record)) return undefined;
   if (record.size !== 'tiny' && record.risk.level !== 'low') return undefined;
   const found = neverTiny(task) ?? (title === undefined ? undefined : neverTinyIn(title));
   if (found === undefined) return undefined;
