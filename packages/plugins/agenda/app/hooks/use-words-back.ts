@@ -1,0 +1,121 @@
+/**
+ * WORDS THAT CAME BACK FROM AN EARLIER ROUND GO INTO THE MESSAGE BOX when no field of the open round takes them (`lib/carry-words.ts` decides what
+ * that is). They are written THROUGH the box on the screen, as an edit, after what stands there, and what this device keeps is forgotten only
+ * once the box itself has held them for a moment: a reload in between, or a slow machine, finds them again, and never twice.
+ */
+
+import type { ComposerQuoteTarget } from '@ferretry/app';
+import { useEffect, useRef } from 'react';
+import { boxWords, carryWords, type EarlierRound, leftTyped, withoutLeft } from '../lib/carry-words.ts';
+import type { AgendaRound } from '../lib/agenda-round.ts';
+import { currentRound, type ItemPageView, itemDraftKey } from '../lib/item-page.ts';
+import { fitsKept, forgetKept, peekKept, rewriteKept } from './use-kept.ts';
+
+/** The box has saved its own draft by then (`use-saved-draft.ts` writes well within a second). */
+const HELD_MS = 1_500;
+
+/** Where the open round keeps what is typed for it: a long form's own place, else the form's (a round that is no form has it too). */
+const keyOf = (
+  daemon: string,
+  read: AgendaRound,
+  page: ItemPageView | undefined,
+  round = currentRound(read),
+): string => (page?.type === 'long-form' ? itemDraftKey(daemon, read.id, round) : `${daemon}/${read.id}/form/${round}`);
+
+const takenIn = (read: AgendaRound, round: number): Readonly<Record<string, unknown>> => {
+  const reply = (
+    read.agenda.rounds[round - 1] as
+      | { readonly reply?: { readonly answer?: { readonly values?: unknown } } }
+      | undefined
+  )?.reply;
+  const values = reply?.answer?.values;
+  return typeof values === 'object' && values !== null ? (values as Record<string, unknown>) : {};
+};
+
+/**
+ * Brings what the earlier rounds of an OPEN item still hold into the open round, once, before its form is first drawn. Safe to call again: the
+ * earlier entries are gone then.
+ */
+export const bringForward = (input: {
+  readonly owner: object;
+  readonly daemon: string;
+  readonly read: AgendaRound;
+  readonly page: ItemPageView | undefined;
+  /** The fingerprint of a long form's section (`wordsOf`). */
+  readonly wordsOf: (section: { readonly title: string; readonly body: string }) => string;
+}): void => {
+  const { owner, daemon, read, page, wordsOf } = input;
+  const round = currentRound(read);
+  const found: (EarlierRound & { readonly key: string })[] = [];
+  for (let at = round - 1; at >= 1; at -= 1)
+    for (const key of [`${daemon}/${read.id}/form/${at}`, itemDraftKey(daemon, read.id, at)]) {
+      const raw = peekKept(owner, key);
+      if (raw !== '') found.push({ key, raw, taken: takenIn(read, at) });
+    }
+  if (found.length === 0) return;
+  const key = keyOf(daemon, read, page);
+  const sections = page?.type === 'long-form' ? page.sections : undefined;
+  const next = carryWords({
+    fields: read.action.type === 'form' ? read.action.fields : [],
+    ...(sections === undefined
+      ? {}
+      : {
+          sections: {
+            sig: Object.fromEntries(sections.map(each => [each.id, wordsOf(each)])),
+            titles: Object.fromEntries(sections.map(each => [each.id, each.title])),
+          },
+        }),
+    current: peekKept(owner, key),
+    earlier: found,
+  });
+  // More than this device keeps in one place: everything stays where it lies, rather than live only as long as the page.
+  if (next !== undefined && !fitsKept(next)) return;
+  if (next !== undefined) rewriteKept(owner, key, next);
+  for (const each of found) forgetKept(owner, each.key);
+};
+
+/** Puts what is left into the message box; `box` is the box when it may take them now, else `null`. */
+export function useWordsBack(input: {
+  readonly owner: object;
+  readonly daemon: string;
+  readonly read: AgendaRound | undefined;
+  readonly page: ItemPageView | undefined;
+  /** Whether this item may put words into the box now: never beside a choice, whose yes may allow something and which words would undo. */
+  readonly may: boolean;
+  readonly composer: () => ComposerQuoteTarget | null;
+  /** Changes whenever the words in the box do. */
+  readonly heard: unknown;
+}): void {
+  const { owner, daemon, read, page, may, composer, heard } = input;
+  /** What this page put into the box: never put there again, also when he took it out. */
+  const put = useRef<{ readonly key: string; readonly words: string } | null>(null);
+  const key = read === undefined || !may ? undefined : keyOf(daemon, read, page);
+  const raw = key === undefined ? '' : peekKept(owner, key);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `heard` says the box changed; it is what makes this look again
+  useEffect(() => {
+    if (key === undefined || raw === '') return undefined;
+    const words = boxWords(leftTyped(raw));
+    if (words === '') return undefined;
+    const box = composer();
+    if (box === null) return undefined;
+    const mine = put.current?.key === key && put.current.words === words;
+    if (!mine && !box.draft().includes(words)) {
+      // He is typing there right now: the words wait until he is done, so nothing moves under his hands.
+      if (box.draft().trim() !== '' && document.activeElement?.closest('[data-ask-reply]') != null) return undefined;
+      put.current = { key, words };
+      box.replaceDraft([box.draft().trimEnd(), words].filter(part => part !== '').join('\n\n'), {
+        focus: false,
+        note: 'From an earlier question, not sent yet.',
+        takeOut: 'Take it out',
+      });
+      // `heard` comes back once the box holds them.
+      return undefined;
+    }
+    put.current = { key, words };
+    const timer = setTimeout(() => {
+      const now = peekKept(owner, key);
+      if (boxWords(leftTyped(now)) === words) rewriteKept(owner, key, withoutLeft(now));
+    }, HELD_MS);
+    return () => clearTimeout(timer);
+  }, [key, raw, heard, composer, owner]);
+}
