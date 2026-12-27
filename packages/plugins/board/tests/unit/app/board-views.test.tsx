@@ -312,6 +312,16 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(root.querySelector('[data-task="F2"] .fy-board-list__word')?.textContent).toBe('blocked');
   });
 
+  it('a task that waits for the owner and is blocked draws the tag AND the word, side by side in one place', async () => {
+    const model = await boardModelOf([
+      boardTask('F3', { laneId: 'proving', lane: 'proving', blockedBy: [{ id: 'F9' }] }),
+    ]);
+    view = await mount(list(model));
+    const marks = must(view.container.querySelector('[data-task="F3"] .fy-board-list__marks'), 'the marks');
+    expect(marks.querySelector('.fy-board-list__tag')?.textContent).toBe('Proving');
+    expect(marks.querySelector('.fy-board-list__word')?.textContent).toBe('blocked');
+  });
+
   it('a row opens the task, says what it is in one spoken line, and has no button that moves a task', async () => {
     const model = await boardModelOf([boardTask('F1', { laneId: 'doing', lane: 'doing', title: 'Prices for groups' })]);
     view = await mount(list(model));
@@ -381,7 +391,9 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     const root = view.container;
     expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
     expect(shown(root)).toEqual(['F1']);
-    expect([...root.querySelectorAll('button')].map(button => button.textContent)).toContain('Show more');
+    const labels = [...root.querySelectorAll('button')].map(button => button.textContent);
+    // The number still to read is said: 60 in the stage, 1 read. (Done starts folded, so it has no button yet.)
+    expect(labels).toContain('Show 59 more');
     // Folded, the number is the same.
     await interact(() => must(root.querySelector<HTMLElement>('[data-fold="doing"]'), 'fold').click());
     expect(heads(root)).toEqual(['Doing:60', 'Done:300']);
