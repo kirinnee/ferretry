@@ -33,6 +33,8 @@ export type ScriptedHost =
       readonly when?: Promise<void>;
       /** Answers a ping, as every real carrier does; without it a session only lives until its next ping is due. */
       readonly pongs?: true;
+      /** Runs before a pong goes: a test moves its clock on there, so the answer took that long. */
+      readonly onPing?: () => void;
     }
   | { readonly kind: 'dead' }
   | { readonly kind: 'silent' }
@@ -78,6 +80,7 @@ export class BrowserNetwork {
         if (typeof data === 'string') {
           if (script.kind === 'carries' && script.pongs === true && data === HEARTBEAT_REQUEST)
             void tick().then(() => {
+              script.onPing?.();
               if (!closed) socket.onmessage?.({ data: HEARTBEAT_RESPONSE });
             });
           return;

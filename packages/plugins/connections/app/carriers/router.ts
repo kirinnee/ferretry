@@ -171,10 +171,18 @@ const TUNNEL_LOOKUP_TIMEOUT_MS = 10_000;
 const WEBRTC_LEG_DEADLINE_MS = WEBRTC_GATHER_CAP_MS + WEBRTC_CONNECT_DEADLINE_MS + DIRECT_SESSION_DEADLINE_MS;
 /** How long a better way may take to say `ready` and answer one ping before it counts as none. */
 export const BETTER_WAY_ANSWERS_MS = 5_000;
+/**
+ * Whether a way that answered one ping in `ms` is worth the move from a relay whose last round trip was `relayMs`: not when it
+ * is clearly slower. Nothing known about the relay speaks for the move.
+ */
+export const worthMoving = (ms: number, relayMs: number | undefined): boolean =>
+  relayMs === undefined || ms <= 1.5 * relayMs + 100;
 /** Sessions still on the relay this long after the page moved are asked once more to follow. */
 export const STRAGGLERS_MS = 30_000;
 /** Said when WebRTC opened a channel and the machine said nothing on it. */
 const WEBRTC_SILENT = 'the peer-to-peer connection opened and the machine did not answer on it';
+/** Said when WebRTC answered, and clearly later than the relay does. */
+const WEBRTC_SLOWER = 'the peer-to-peer connection answered, and slower than the relay';
 /** What the panel says after a page moved from a relay to the machine's tunnel. */
 const MOVED_TO_TUNNEL =
   'Connected over Cloudflare tunnel — it answered while a relay carried this page, so the page moved.';
@@ -838,7 +846,7 @@ export class CarrierRouter {
 
   /**
    * ONE LOOK FOR A BETTER WAY, beside the relay that carries: the machine's tunnel, and where it has none (or that one says
-   * nothing) WebRTC. A way counts only once the machine itself said `ready` on it and answered a ping. Nothing of any
+   * nothing) WebRTC. A way counts only once the machine itself said `ready` on it and answered a ping, not clearly slower than the relay does. Nothing of any
    * session crosses it yet, and why WebRTC did not come is told beside the relay's name.
    */
   async #lookForBetter(daemonId: string, signal: AbortSignal): Promise<LookOutcome> {
@@ -846,15 +854,18 @@ export class CarrierRouter {
     if (daemon === undefined) return 'nothing';
     const tunnel = this.#tunnelOf(daemon);
     const url = tunnel === undefined ? null : carrierSocketUrl(tunnel, daemonId);
-    if (url !== null && (await this.#answers(this.#dial(url), signal))) return 'tunnel';
+    const worth = (ms: number): boolean => worthMoving(ms, this.deps.machineRtt?.last(daemonId));
+    const overTunnel = url === null ? undefined : await this.#answers(this.#dial(url), signal);
+    if (overTunnel !== undefined && worth(overTunnel)) return 'tunnel';
     const dialer = this.deps.webrtc;
     if (dialer === undefined || signal.aborted) return 'nothing';
     // Asked before the browser gathers anything: a page may have no client of Connections yet.
     if (this.deps.introduce?.(daemonId) === undefined) return 'nobody';
     try {
       const socket = await dialer.dial({ daemon: { daemonId }, request: this.#offer(daemonId), signal });
-      if (await this.#answers(socket, signal)) return 'webrtc';
-      throw new Error(WEBRTC_SILENT);
+      const overWebRtc = await this.#answers(socket, signal);
+      if (overWebRtc !== undefined && worth(overWebRtc)) return 'webrtc';
+      throw new Error(overWebRtc === undefined ? WEBRTC_SILENT : WEBRTC_SLOWER);
     } catch (error) {
       if (signal.aborted) return 'nothing';
       dialer.release(daemonId);
@@ -863,33 +874,40 @@ export class CarrierRouter {
     }
   }
 
-  /** Whether the machine speaks on this socket: its `ready` and its answer to one ping, within {@link BETTER_WAY_ANSWERS_MS}. */
-  #answers(socket: RelayCarrierSocket, signal: AbortSignal): Promise<boolean> {
-    return new Promise<boolean>(resolve => {
+  /**
+   * Whether the machine speaks on this socket: its `ready` and its answer to one ping, within {@link BETTER_WAY_ANSWERS_MS}. How
+   * long that answer took, or `undefined` when it does not.
+   */
+  #answers(socket: RelayCarrierSocket, signal: AbortSignal): Promise<number | undefined> {
+    return new Promise<number | undefined>(resolve => {
       let over = false;
       let ready = false;
-      let ponged = false;
-      const settle = (answers: boolean): void => {
+      let askedAt = 0;
+      let took: number | undefined;
+      const settle = (answers: number | undefined): void => {
         if (over) return;
         over = true;
         signal.removeEventListener('abort', abandoned);
         socket.close(1000, ONLY_ASKED);
         resolve(answers);
       };
-      const abandoned = (): void => settle(false);
+      const abandoned = (): void => settle(undefined);
       signal.addEventListener('abort', abandoned);
-      this.deps.after(BETTER_WAY_ANSWERS_MS, () => settle(false));
-      socket.onOpen = () => socket.sendText(HEARTBEAT_REQUEST);
+      this.deps.after(BETTER_WAY_ANSWERS_MS, () => settle(undefined));
+      socket.onOpen = () => {
+        askedAt = this.deps.now();
+        socket.sendText(HEARTBEAT_REQUEST);
+      };
       socket.onText = text => {
-        ponged ||= text === HEARTBEAT_RESPONSE;
-        if (ready && ponged) settle(true);
+        if (text === HEARTBEAT_RESPONSE) took ??= this.deps.now() - askedAt;
+        if (ready && took !== undefined) settle(took);
       };
       socket.onBinary = bytes => {
-        if (rendezvousRefusal(bytes) !== undefined) settle(false);
+        if (rendezvousRefusal(bytes) !== undefined) settle(undefined);
         ready = true;
-        if (ponged) settle(true);
+        if (took !== undefined) settle(took);
       };
-      socket.onClose = () => settle(false);
+      socket.onClose = () => settle(undefined);
     });
   }
 
