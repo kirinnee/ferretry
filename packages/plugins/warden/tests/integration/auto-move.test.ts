@@ -825,7 +825,7 @@ describe('the warden waiting for a limit to reset, with nowhere to move to', () 
 });
 
 describe('owner-held surfaces protecting moves', () => {
-  for (const surfaces of ['viewed', 'terminals-fail', 'browsers-fail', 'terminals-off'] as const) {
+  for (const surfaces of ['viewed', 'terminals-fail', 'terminals-off'] as const) {
     it(`should leave the ferret and its requests untouched with ${surfaces}`, async () => {
       const w = world({ held: false, surfaces });
       await w.sweep();
@@ -1091,10 +1091,19 @@ describe('a browser page and the owner’s Approve, on the composed Warden', () 
     should(w.ferrets.moves).be.empty();
     should(await w.proposals()).be.empty();
     w.setSurfaces('page');
-    await w.clock.advance(10 * 60_000);
+    // Inside the thirty seconds a login's reading counts as fresh: a later look would make it a question, not a move.
+    await w.clock.advance(5_000);
     await w.sweep();
     should(w.ferrets.moves).have.length(1);
     should(await w.proposals()).be.empty();
+  });
+
+  it('should ask about an unmarked pair when the Browsers read fails (the Approve asks nothing of pages), and never move it before the Approve', async () => {
+    const w = world({ held: false, surfaces: 'browsers-fail' });
+    await w.sweep();
+    await w.sweep();
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
   });
 
   it('should hold a marked pair, move nothing and ask nothing, when the Browsers read fails', async () => {

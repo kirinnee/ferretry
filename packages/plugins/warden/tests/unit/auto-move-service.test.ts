@@ -645,7 +645,9 @@ describe('WardenAutoMoveService.run', () => {
     const outcome = await approve();
 
     // Assert
-    should(outcome).deepEqual({ refused: 'not moved: it has an input card open' });
+    should(outcome).deepEqual({
+      refused: 'Not moved yet: it has an input card open. When that is done, press Approve again.',
+    });
     should(recorded.moves).deepEqual([]);
   });
 
