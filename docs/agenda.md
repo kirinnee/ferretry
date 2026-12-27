@@ -1671,7 +1671,7 @@ unique (`1`, `region`); a pick-one or pick-many needs 2–12 options, a text fie
 
 ## Clearing the agent ferrets' backlog
 
-Agent ferrets (sessions with `mode: auto`, the same fact as the Inbox's **Agents** filter) can leave a long backlog
+Agent ferrets (sessions with `mode: auto`, but for one a person started: its items are the owner's to answer) can leave a long backlog
 the owner never meant to read. One owner action dismisses every open item on their boards.
 
 - **Route:** `POST /v1/agenda/clear-agents` → `{ cleared, sessions }`. `{ "dryRun": true }` returns the same counts

@@ -216,11 +216,12 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     // One of two ready: lit, and the other can wait.
     const one = rowsOf(TOOLS, both, list(login('a', 'claude-code'), waiting('b', 'codex')));
     expect(nextIsDark(one)).toBe(false);
-    expect(missingLine(one)).toBe('Codex can be signed in later in Settings.');
+    expect(missingLine(one)).toBe('Codex can wait.');
     // A missing tool beside a ready one: lit.
     const gone: HarnessView = { ...CODEX, install: { found: false, reason: 'no' } };
     const missing = rowsOf([CLAUDE, gone], both, list(login('a', 'claude-code')));
     expect(nextIsDark(missing)).toBe(false);
+    expect(missingLine(missing)).toBe('');
     // Everything ready: lit and nothing to say.
     const all = rowsOf(TOOLS, both, list(login('a', 'claude-code'), login('b', 'codex')));
     expect(nextIsDark(all)).toBe(false);

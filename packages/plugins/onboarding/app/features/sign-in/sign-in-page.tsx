@@ -332,7 +332,7 @@ export function SignInPage({
   const hiddenHoldsCurrent = hidden.some(row => row.key === current);
 
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-onboarding-step-body="sign-in">
+    <div className="flex min-w-0 flex-col gap-3" data-onboarding-step-body="sign-in" data-ready-check="">
       <ChoiceList
         mode="one"
         label="Sign in to your AI tools"

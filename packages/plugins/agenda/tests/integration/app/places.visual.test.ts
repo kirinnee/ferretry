@@ -400,31 +400,55 @@ for (const width of [390, 1280]) {
     );
 }
 
-/** "Answer quickly" shows its words from 640 px of the head's OWN width and the sign alone below, and is a button in the line (no "…" menu). */
-for (const [width, words] of [
+/**
+ * "Answer quickly" (natalie's drawing): WIDE the words and the sign in the head's one line, on a PHONE the first line of the list, 44 px, as wide as it (never both),
+ * and the tabs are real tabs: a 3 px line under the chosen one, no fill, the number in a round ground.
+ */
+for (const [width, wide] of [
   [390, false],
   [1280, true],
 ] as const)
   check(
-    `Answer quickly: ${words ? 'words and sign' : 'the sign alone'} at ${width}, a button in the head's one line`,
+    `Answer quickly is ${wide ? 'in the head' : 'the first line of the list'} and the tabs have their line, at ${width}`,
     () =>
       scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
         await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
-        await page.waitForSelector('[data-answer-quickly]');
+        await page.waitForSelector(wide ? '[data-answer-quickly="head"]' : '[data-answer-quickly="line"]');
         await settled(page);
         const seen = await page.evaluate(() => {
-          const button = document.querySelector('[data-answer-quickly]') as HTMLElement | null;
-          const word = document.querySelector('.fy-inbox-head__quick-words') as HTMLElement | null;
-          const head = document.querySelector('.fy-inbox-head')?.getBoundingClientRect();
-          const box = button?.getBoundingClientRect();
+          const shown = (selector: string): DOMRect | null => {
+            const node = document.querySelector(selector);
+            if (node === null || getComputedStyle(node).display === 'none') return null;
+            return node.getBoundingClientRect();
+          };
+          const head = shown('.fy-inbox-head');
+          const inHead = shown('[data-answer-quickly="head"]');
+          const line = shown('[data-answer-quickly="line"]');
+          const page = shown('.fy-inbox-row');
+          const chosen = document.querySelector('.fy-inbox-head__filters .kt-tab[aria-pressed="true"]');
+          const number = chosen?.querySelector('.fy-inbox-head__n');
+          const style = chosen === null ? null : getComputedStyle(chosen);
           return {
-            label: button?.getAttribute('aria-label'),
-            words: word === null ? null : getComputedStyle(word).display !== 'none',
-            inLine: head !== undefined && box !== undefined && box.top >= head.top - 1 && box.bottom <= head.bottom + 1,
+            head: inHead !== null && head !== null && inHead.top >= head.top - 1 && inHead.bottom <= head.bottom + 1,
+            line:
+              line === null
+                ? null
+                : { height: Math.round(line.height), wide: page !== null && Math.abs(line.width - page.width) <= 1 },
             menu: document.querySelector('[data-agenda-more]') !== null,
+            underline: style === null ? null : `${style.borderBottomWidth} ${style.backgroundColor}`,
+            round: number === null || number === undefined ? null : getComputedStyle(number).borderTopLeftRadius,
           };
         });
-        expect(seen).toEqual({ label: 'Answer quickly', words, inLine: true, menu: false });
+        expect(seen.menu, 'no "…" menu in the head').toBe(false);
+        expect(seen.head, 'the words stand in the head only on a wide page').toBe(wide);
+        if (wide) expect(seen.line).toBeNull();
+        else
+          expect(seen.line, 'a phone: the first line of the list, 44 px, as wide as the page').toEqual({
+            height: 44,
+            wide: true,
+          });
+        expect(seen.underline, 'a 3 px line under the chosen tab and no fill').toBe('3px rgba(0, 0, 0, 0)');
+        expect(seen.round, 'the number sits in a round ground').toBe('9px');
         expect(run.errors).toEqual([]);
       }),
   );
@@ -640,6 +664,8 @@ check(
     scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
       await run.goto(`/?${topicQuery}&long=1`);
       await page.waitForSelector('[data-agenda="A73"] .fy-topic__answers .kt-btn', { timeout: 15_000 });
+      for (const id of ['A71', 'A74', 'A75'])
+        await page.waitForSelector(`[data-agenda="${id}"] .fy-topic__answers .kt-btn`, { timeout: 15_000 });
       await settled(page);
       const cards = await page.evaluate(() =>
         ['A71', 'A73', 'A74', 'A75'].map(id => {
@@ -680,13 +706,19 @@ check(
 
 // A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
 // name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
-for (const width of [390, 1280])
+for (const [width, big] of [
+  [390, false],
+  [344, false],
+  [390, true],
+  [1280, false],
+] as const)
   check(
-    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}`,
+    `a ferret's item with a page: the segments, 8 px apart, the name's column, the answers in the first screen, at ${width}${big ? ' with a big text size' : ''}`,
     () =>
       scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
         await run.goto('/?theme=watercolour-light&style=paint&item=3');
         await page.waitForSelector('.fy-ask-choice');
+        if (big) await page.evaluate(() => document.documentElement.style.setProperty('font-size', '22px'));
         await settled(page);
         const seen = await page.evaluate(() => {
           const rect = (element: Element | null | undefined) => element?.getBoundingClientRect();
@@ -720,6 +752,12 @@ for (const width of [390, 1280])
             nameFirst: text?.firstElementChild === head,
             // a phone: the second line of the words begins at the left edge of the box, under the name
             secondLineUnder: lines.length < 2 ? null : Math.abs((lines.at(1)?.left ?? 0) - (box?.left ?? 0)) <= 1,
+            // words that begin with a list: the first point stands UNDER the name, not touching it
+            listUnder: (() => {
+              const part = document.querySelector('[data-seg="around"]');
+              const [name, point] = [rect(part?.querySelector('.fy-ask-part__head')), rect(part?.querySelector('li'))];
+              return name === undefined || point === undefined ? null : point.top >= name.bottom;
+            })(),
             firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
@@ -732,7 +770,9 @@ for (const width of [390, 1280])
           cut: seen.cut,
           firstScreen: seen.firstScreen,
           sideways: seen.sideways,
-          ...(width === 390 ? { secondLineUnder: seen.secondLineUnder } : { column: seen.column }),
+          ...(width < 640
+            ? { secondLineUnder: seen.secondLineUnder, listUnder: seen.listUnder }
+            : { column: seen.column }),
         }).toEqual({
           names: ['wanted', 'based', 'around', 'where'],
           gapsAreEight: true,
@@ -740,10 +780,41 @@ for (const width of [390, 1280])
           cut: true,
           firstScreen: true,
           sideways: false,
-          ...(width === 390 ? { secondLineUnder: true } : { column: 156 }),
+          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 184 }),
         });
         expect(run.errors).toEqual([]);
       }),
+  );
+
+// EVERY name (also "The ferret's own idea", the longest) ends at least 8 px left of its words, on a wide page and in a box just over 640 px (a side panel).
+for (const boxed of [false, true])
+  check(`every name stands 8 px or more left of its words at 1280${boxed ? ', in a box just over 640 px' : ''}`, () =>
+    scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&item=3');
+      await page.waitForSelector('.fy-ask-choice');
+      if (boxed)
+        await page.evaluate(() => {
+          const column = document.querySelector('.fy-ask-page') as HTMLElement | null;
+          if (column !== null) Object.assign(column.style, { width: '690px', maxWidth: '690px' });
+        });
+      await settled(page);
+      const seen = await page.evaluate(() => {
+        const parts = [...document.querySelectorAll('[data-seg]')].map(part => {
+          const label = part.querySelector('.fy-ask-part__label');
+          const words = part.querySelector('.fy-ask-part__prose');
+          const range = document.createRange();
+          if (label !== null) range.selectNodeContents(label);
+          return {
+            name: label?.textContent ?? '',
+            gap: Math.round((words?.getBoundingClientRect().left ?? 0) - range.getBoundingClientRect().right),
+          };
+        });
+        return { names: parts.map(each => each.name), least: Math.min(...parts.map(each => each.gap)) };
+      });
+      expect(seen.names).toContain('The ferret\u2019s own idea');
+      expect(seen.least).toBeGreaterThanOrEqual(8);
+      expect(run.errors).toEqual([]);
+    }),
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.

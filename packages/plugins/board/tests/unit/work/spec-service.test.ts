@@ -1688,6 +1688,44 @@ describe('SpecService.write with his “Build it” behind it', () => {
     should(notes[1]).containEql('"Build it" on ^A9');
   });
 
+  it('should take the press with words beside it once the plan holds them, and store nothing of a plan that leaves them out', async () => {
+    const { world } = looked({ ...PRESS, beside: 'and bold on phones' });
+    const missing = await refusal(world.spec.write(F1, { markdown: spec(small) }, LEAD));
+    should(missing.message).containEql('wrote beside it: "and bold on phones"');
+    should(stored(world, F1).work.spec).be.undefined();
+
+    const markdown = spec(small, { Decisions: '- And bold on phones (owner)' });
+    const answer = await world.spec.write(F1, { markdown }, LEAD);
+    const task = stored(world, F1);
+    should(task.work.spec?.approved?.via).equal('owner');
+    should(world.raised.approvals).be.empty();
+    // Whoever builds it reads the plan, and the history says it as well.
+    should(task.work.spec?.markdown).containEql('And bold on phones (owner)');
+    const notes = task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    should(notes.filter(text => text.includes('He wrote beside it: "and bold on phones"'))).have.length(1);
+    should(answer.approval.reasons[0]?.text).containEql('"and bold on phones" (part of the order)');
+  });
+
+  it('should hold a plan nobody is asked about to his words beside the press as well', async () => {
+    const task = atSpec(small, { askedBy: 'agent' }, { topic: TOPIC });
+    const world = workWorld([task], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+      hisPress: async () => ({ ...PRESS, beside: 'and bold on phones' }),
+    });
+    const missing = await refusal(world.spec.write(F1, { markdown: spec(small) }, LEAD));
+    should(missing.message).containEql('wrote beside it: "and bold on phones"');
+    await world.spec.write(F1, { markdown: spec(small, { Decisions: '- And bold on phones (owner)' }) }, LEAD);
+    should(stored(world, F1).work.spec?.approved).be.ok();
+    should(world.raised.approvals).be.empty();
+  });
+
+  it('should show him the plan when his words beside the press speak of deleting', async () => {
+    const { world } = looked({ ...PRESS, beside: 'and delete the old accounts' });
+    await world.spec.write(F1, { markdown: spec(small) }, LEAD);
+    should(stored(world, F1).work.spec?.approved).be.undefined();
+    should(world.raised.approvals).have.length(1);
+  });
+
   it('should tell him of a new detail in the history and in the answer, and ask nothing', async () => {
     const { world } = looked(PRESS);
     const decisions = '- the date is short (new)\n- the time is bold (new)';

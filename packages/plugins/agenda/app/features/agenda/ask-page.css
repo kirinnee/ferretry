@@ -448,10 +448,6 @@
 .fy-ask-reply > .fy-page-strip {
   margin-inline: var(--ask-dock-gutter);
 }
-/* They touch the box: its own room above it is theirs. */
-.fy-dock-answers:not([data-measure]) ~ * .fy-chat-input {
-  padding-top: 0;
-}
 /* OVER ITS OWN CHAT the item's box stands exactly where the chat's stands: no room of the sheet's or the page's own around it, nothing jumps. */
 .fy-overlay--over-chat .fy-overlay__body:has(.fy-ask-page) {
   padding: 0;
@@ -464,41 +460,6 @@
   .fy-overlay__body .fy-ask-reply.fy-ask-reply {
     padding: 0;
   }
-}
-.fy-dock-answers {
-  display: flex;
-  gap: var(--gap-sm);
-  min-width: 0;
-  margin: 0;
-  padding: 0 var(--ask-dock-gutter) 6px;
-  border: 0;
-}
-.fy-dock-answers[data-measure] {
-  height: 0;
-  padding-block: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-.kt-btn.fy-dock-answer {
-  flex: 0 1 auto;
-  gap: var(--gap-sm);
-  min-width: 7.5rem;
-  max-width: 20rem;
-  height: 36px;
-  min-height: 36px;
-  white-space: nowrap;
-}
-.fy-dock-answer__label {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: var(--weight-strong);
-}
-.fy-dock-answer__pick {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 .fy-dock-note:not(:empty) {
   padding: var(--gap-xs) var(--ask-dock-gutter);
@@ -556,17 +517,6 @@
   }
   .fy-ask-reply {
     padding: var(--gap-xs) var(--gap-sm);
-  }
-  /* 8 px between an answer and the box, so that nobody answers who means Send. */
-  .fy-dock-answers:not([data-measure]) {
-    padding-bottom: 8px;
-  }
-  .kt-btn.fy-dock-answer {
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: none;
-    height: 44px;
-    min-height: 44px;
   }
   .fy-ask-page__title {
     font-size: var(--text-md);
@@ -698,13 +648,18 @@
 .fy-ask-part__box .fy-ask-part__text {
   line-height: 25px;
 }
+/* The floated name is one EM tall, its words stand out of it (overflow visible): one em is always less than a line of the words, at every text size, so the second line
+   goes under the name and is never held beside it by a fraction of a pixel. */
 .fy-ask-part__box .fy-ask-part__head {
   float: inline-start;
+  height: 1em;
   min-height: 0;
   margin: 0 9px 0 0;
+  overflow: visible;
 }
 .fy-ask-part__box > .fy-ask-part__head {
   float: none;
+  height: auto;
   margin: 0;
 }
 .fy-ask-part__box .fy-ask-part__label {
@@ -719,10 +674,16 @@
 .fy-ask-part__prose {
   display: contents;
 }
-/* Words that begin with a list, a table or a heading start UNDER the name. */
-.fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
+/* The prose's own box is a block formatting context (`flow-root`), which nothing flows round a float outside it: while the part is narrow its words must flow
+   under the name, so that box is a plain block here. */
+.fy-ask-part__prose > [data-fy-work-prose] {
   display: block;
-  clear: inline-start;
+}
+/* Words that begin with a list, a table or a heading start UNDER the name: there the name does not float at all. */
+.fy-ask-part__text:has(.fy-ask-part__prose :is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child)
+.fy-ask-part__head {
+  float: none;
+  height: auto;
 }
 .fy-ask-part__sign {
   display: inline-flex;
@@ -736,15 +697,20 @@
   .fy-ask-part__box {
     padding-block: 7px;
   }
-  /* A wide box: the name in a column of its own, 156 px, the words beside it. */
+  /* A wide box: the name in a column of its own, one fixed width for every part (so the words stand below each other) that holds the longest name, "The ferret's own idea",
+     with room to spare; the "More" button of a folded part stands in line with the words. */
+  .fy-ask-part__box {
+    --seg-column: 184px;
+  }
   .fy-ask-part__box .fy-ask-part__text {
     display: grid;
-    grid-template-columns: 156px minmax(0, 1fr);
+    grid-template-columns: var(--seg-column) minmax(0, 1fr);
     font-size: 15px;
     line-height: 23px;
   }
   .fy-ask-part__box .fy-ask-part__head {
     float: none;
+    height: auto;
     margin: 0;
   }
   .fy-ask-part__box .fy-ask-part__label {
@@ -757,6 +723,6 @@
     min-width: 0;
   }
   .fy-ask-part__box > .fy-ask-part__more {
-    margin-inline-start: 156px;
+    margin-inline-start: var(--seg-column);
   }
 }

@@ -6,7 +6,9 @@ import { bootRealDaemon, type RealDaemon } from './real-daemon.ts';
 export const bootAgendaDaemon = async (): Promise<RealDaemon> =>
   await bootRealDaemon(
     [
-      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'p1'].map(id => ({ id, mode: 'auto' as const })),
+      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f8', 'f9', 'p1'].map(id => ({ id, mode: 'auto' as const })),
+      // The one whose items `clear --agents` takes: it may still raise, and is not known to be started by a person.
+      { id: 'f7', mode: 'auto', unknownBirth: true },
       { id: 'i1', mode: 'interactive' },
       // Boards named like sub-verbs: a target said before the sub-verb must never be read as one.
       { id: 'done', mode: 'auto' },

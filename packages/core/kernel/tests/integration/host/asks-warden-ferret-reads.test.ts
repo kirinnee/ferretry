@@ -82,8 +82,8 @@ const world = async () => {
     ],
     gate: new StandInAdmission(request => {
       const caller = request.headers.get(CALLER_HEADER);
-      if (caller !== null) return ferretStanding(caller as FerretId);
-      return request.headers.get(PERSON_HEADER) === null ? ownerStanding() : deviceStanding('phone');
+      if (caller !== undefined) return ferretStanding(caller as FerretId);
+      return request.headers.get(PERSON_HEADER) === undefined ? ownerStanding() : deviceStanding('phone');
     }),
     fakes: {
       gate: new FakeGate(),

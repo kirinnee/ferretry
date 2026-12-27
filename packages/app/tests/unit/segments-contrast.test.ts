@@ -42,12 +42,21 @@ describe('the four segments', () => {
     expect(mapOf('dark').get('seg-based')).toBe('#d58ac0');
   });
 
-  it('draws the name into the first line of a narrow segment, in a 156 px column of its own on a wide one, 8 px apart', () => {
+  it('draws the name into the first line of a narrow segment, in a 184 px column of its own on a wide one, 8 px apart', () => {
     expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*float: inline-start/u);
-    expect(css).toMatch(/@container \(min-width: 640px\) \{[^@]*grid-template-columns: 156px minmax\(0, 1fr\)/u);
+    expect(css).toMatch(
+      /@container \(min-width: 640px\) \{[^@]*grid-template-columns: var\(--seg-column\) minmax\(0, 1fr\)/u,
+    );
+    // One variable for the column: the grid and the "More" button of a folded part use it, nothing else says a number of pixels for it.
+    expect(css).toMatch(/--seg-column: 184px/u);
+    expect(css.match(/var\(--seg-column\)/gu)).toHaveLength(2);
+    expect(css).not.toMatch(/156px/u);
     expect(css).toMatch(/\.fy-ask-part\[data-seg\] \{[^}]*container-type: inline-size/u);
-    // Words that begin with a list, a table or a heading start under the name.
-    expect(css).toMatch(/:has\(:is\(ul, ol, table, pre, h1[^)]*\):first-child\) \{[^}]*clear: inline-start/u);
+    // The name is one em tall (the second line goes under it at every text size); where the words begin with a list, a table or a heading it does not float at all.
+    expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*height: 1em/u);
+    expect(css).toMatch(
+      /:has\(\.fy-ask-part__prose :is\(ul, ol, table, pre, h1[^)]*\):first-child\)\s*\.fy-ask-part__head \{\s*float: none/u,
+    );
     expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 8px/u);
   });
 

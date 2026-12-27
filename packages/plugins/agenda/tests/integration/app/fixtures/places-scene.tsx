@@ -207,17 +207,25 @@ const RISKY = {
   },
 };
 /** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+const PAGED_ACTION = { ...ITEM_ACTION, recommended: 'wall' };
 const PAGED = {
   ...ITEM,
+  action: PAGED_ACTION,
   page: {
     type: 'choice',
     need: 'Pick the place for the table.',
     basis: 'Forty neighbours said they will come, and the plan has room for one long table.',
-    around: 'Last year the table stood in the sun, and nobody sat there before five.',
+    around: '- Last year the table stood in the sun.\n- Nobody sat there before five.',
+    idea: true,
     leftOut: [],
     tabs: [],
   },
-  agenda: { ...ITEM.agenda, whereWeAre: 'The north side and the wall are free; the middle is not.', context: '' },
+  agenda: {
+    ...ITEM.agenda,
+    whereWeAre: 'The north side and the wall are free; the middle is not.',
+    context: '',
+    rounds: [{ action: PAGED_ACTION, after: 'I draw it on the plan.' }],
+  },
 };
 const itemOf = (): typeof ITEM => {
   const which = new URLSearchParams(location.search).get('item');
@@ -231,7 +239,13 @@ const LONG_WORDS =
   'where the long table of the garden party stands this year, so that nobody sits in the sun before five and the wind stays off the cake';
 const longAnswers = (count: number): { id: string; label: string }[] =>
   Array.from({ length: count }, (_, at) => ({ id: `o${at}`, label: `Choice ${at + 1}: ${LONG_WORDS}`.slice(0, 120) }));
-const TOPIC_ROWS: { id: string; title: string; recommended: string; options?: { id: string; label: string }[] }[] = [
+const TOPIC_ROWS: {
+  id: string;
+  title: string;
+  recommended: string;
+  single?: true;
+  options?: { id: string; label: string }[];
+}[] = [
   { id: 'A71', title: 'Where shall the long table stand this year?', recommended: 'middle' },
   { id: 'A72', title: 'Paint the shed door', recommended: 'green' },
   ...(params.get('long') === '1'
@@ -240,14 +254,14 @@ const TOPIC_ROWS: { id: string; title: string; recommended: string; options?: { 
         {
           id: 'A74',
           title: 'Three answers, one long',
-          recommended: 'a',
+          recommended: 'yes',
           options: [
-            { id: 'a', label: 'Yes' },
-            { id: 'b', label: 'No' },
-            { id: 'c', label: LONG_WORDS },
+            { id: 'yes', label: 'Yes' },
+            { id: 'no', label: 'No' },
+            { id: 'longer', label: LONG_WORDS.slice(0, 120) },
           ],
         },
-        { id: 'A75', title: 'One single answer', recommended: 'only', options: [{ id: 'only', label: 'Go ahead' }] },
+        { id: 'A75', title: 'One single answer', recommended: '', single: true },
       ]
     : []),
 ];
@@ -266,7 +280,8 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
         title: each.title,
         state: 'open',
         waiting: 'owner',
-        action: 'choice',
+        // The list and the item say the same kind: a card draws no answers while they differ (the round moved on).
+        action: each.single === true ? 'got-it' : 'choice',
         urgency: 1,
         at: ago(30),
       })),
@@ -278,23 +293,26 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
       id: found.id,
       etag: `${found.id}.v1`,
       agenda: { title: found.title, premise: 'p', whereWeAre: 'It is open.', links: { tasks: [] } },
-      action: {
-        type: 'choice',
-        options:
-          found.options ??
-          (found.id === 'A71'
-            ? [
-                { id: 'north', label: 'On the north side, where the shade lasts until four' },
-                { id: 'middle', label: 'In the middle' },
-                { id: 'wall', label: 'Along the wall' },
-              ]
-            : [
-                { id: 'green', label: 'Green' },
-                { id: 'blue', label: 'Blue' },
-              ]),
-        recommended: found.recommended,
-        why: 'It is cheaper.',
-      },
+      action:
+        found.single === true
+          ? { type: 'got-it' }
+          : {
+              type: 'choice',
+              options:
+                found.options ??
+                (found.id === 'A71'
+                  ? [
+                      { id: 'north', label: 'On the north side, where the shade lasts until four' },
+                      { id: 'middle', label: 'In the middle' },
+                      { id: 'wall', label: 'Along the wall' },
+                    ]
+                  : [
+                      { id: 'green', label: 'Green' },
+                      { id: 'blue', label: 'Blue' },
+                    ]),
+              recommended: found.recommended,
+              why: 'It is cheaper.',
+            },
     };
   return route === 'GET /v1/agenda/asks/:ask'
     ? { ...row(71, { type: 'agenda', title: 'Ask' }), why: 'Ask', howToResolve: 'Which?', version: 1 }

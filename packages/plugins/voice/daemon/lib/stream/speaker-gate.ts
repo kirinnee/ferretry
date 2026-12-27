@@ -70,6 +70,8 @@ export interface SpeakerGateParts {
 export class SpeakerGate {
   private mode: Mode = 'inactive';
   private lock: SpeakerLock | undefined;
+  /** The level in force, as the word the log names (`loose`, `normal`, `strict`): never a bar, never a number. */
+  private level: SpeakerLevel = 'normal';
   private session: string | undefined; // this stream's voice-mode session: its print is kept for the next stream
   /** The page sent `speaker` in its start record, so it reads the snapshot key; an older page gets none. */
   private reports = false;
@@ -154,13 +156,17 @@ export class SpeakerGate {
     else {
       this.mode = 'active';
       this.session = start.session;
+      this.level = start.speakerLevel ?? 'normal';
       this.lock = lockAt(this.parts.prints?.take(start.session), start.speakerLevel);
     }
   }
 
   /** The person changed how strict the lock is during the call: the next window is judged at that level. */
   setLevel(level: SpeakerLevel): void {
-    if (this.lock !== undefined) this.lock.t = barsOf(level);
+    if (this.lock === undefined) return;
+    this.lock.t = barsOf(level);
+    this.level = level;
+    this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, level });
   }
 
   /** Loads the model now (the stream is about to listen), so the first turn does not pay for it. */
@@ -436,6 +442,7 @@ export class SpeakerGate {
       stream: this.parts.streamId,
       turn: this.turn,
       lock: lock.state,
+      level: this.level,
       verdict: judgement.verdict,
       score: Math.round(best * 100) / 100,
       windows: this.windows.length,
