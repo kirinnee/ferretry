@@ -102,13 +102,26 @@ function KeyField({
   vaultName,
   handles,
   disabled,
+  carry,
 }: {
   readonly vaultName: string;
   readonly handles: RefObject<Map<string, KeyHandle>>;
   readonly disabled: boolean;
+  readonly carry?: { readonly value: string; readonly taken: () => void } | undefined;
 }) {
   const field = useSecretField();
   const id = useId();
+  // A key typed in the quick form is placed in the field's own value once, and forgotten at once (never kept in state or HTML).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: placed once, when the field first stands
+  useEffect(() => {
+    if (carry === undefined) return;
+    const input = document.getElementById(id);
+    if (input instanceof HTMLInputElement) {
+      input.value = carry.value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    carry.taken();
+  }, []);
   useEffect(() => {
     const map = handles.current;
     map.set(vaultName, field);
@@ -134,11 +147,14 @@ function PresetForm({
   prefill,
   lock,
   spenderTool,
+  carry,
   onAdded,
   onCancel,
 }: {
   readonly client: LoginsClient;
   readonly preset: ProviderPresetView;
+  /** A key typed in the quick form, for the first key field; `taken` forgets it the moment it is placed. */
+  readonly carry?: { readonly value: string; readonly taken: () => void };
   /** The tool the panel is locked to: the form is for that tool and never asks which. */
   readonly lock?: HarnessKind;
   /** Keys for a tool that spends the login by its provider variables (not one CLI's half): every half, and no "Listed under" picker. */
@@ -180,6 +196,8 @@ function PresetForm({
       preset.variables.filter(variable => variable.kind === 'secret').map(variable => variable.secret ?? variable.name),
     ),
   ];
+  /** The first key field of the form is the one a key typed in the quick form goes to. */
+  const firstKey = vaultNames[0];
   /** The first slot of each Vault name: its key field is drawn right under it. */
   const firstOfName = new Map<string, string>();
   for (const variable of preset.variables)
@@ -402,7 +420,12 @@ function PresetForm({
                 </span>
               </label>
               {variable.kind === 'secret' && firstOfName.get(vaultName) === variable.name ? (
-                <KeyField vaultName={vaultName} handles={handles} disabled={asking !== null} />
+                <KeyField
+                  vaultName={vaultName}
+                  handles={handles}
+                  disabled={asking !== null}
+                  carry={firstKey === vaultName ? carry : undefined}
+                />
               ) : null}
             </Fragment>
           );
@@ -629,6 +652,8 @@ function AddAnyLogin({
   const [only, setOnly] = useState<string | null>(null);
   // The provider whose full form was asked for from its quick form (More fields…).
   const [more, setMore] = useState<string | null>(null);
+  /** The key typed in the quick field when More fields… was pressed: in this page's memory only, taken the moment the full form uses it. */
+  const carried = useRef<string>('');
   // The fold around the other tools and the provider list (full page only).
   const [moreOpen, setMoreOpen] = useState(false);
   const fold = useRef<HTMLDetailsElement>(null);
@@ -724,7 +749,10 @@ function AddAnyLogin({
               addresses={keyFields.addresses}
               onAdded={done}
               onCancel={close}
-              onMore={() => setMore(picked.id)}
+              onMore={typedKey => {
+                carried.current = typedKey;
+                setMore(picked.id);
+              }}
               {...(lock === undefined ? {} : { lock })}
               {...(spenderTool ? { spenderTool } : {})}
             />
@@ -735,6 +763,16 @@ function AddAnyLogin({
               {...(held === undefined || held.presetId !== picked.id ? {} : { prefill: held.prefill })}
               {...(lock === undefined ? {} : { lock })}
               {...(spenderTool ? { spenderTool } : {})}
+              {...(carried.current === ''
+                ? {}
+                : {
+                    carry: {
+                      value: carried.current,
+                      taken: () => {
+                        carried.current = '';
+                      },
+                    },
+                  })}
               onAdded={done}
               onCancel={close}
             />
