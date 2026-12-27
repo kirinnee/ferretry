@@ -151,7 +151,10 @@ for (const [width, mode] of [
     `opened over a page there is ONE head line and ONE X, the first row within 72 px, a row within 64 px with a mouse and no tab cut, at ${width} paint ${mode}`,
     () =>
       offScene.open({ width, scheme: mode }, async (page, run) => {
-        await run.goto(`/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}`);
+        // At 390 every tab carries a number (Needs you 30, Updates 12, Later 3): the four must still be seen at once.
+        await run.goto(
+          `/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}${width === 390 ? '&counts=three' : ''}`,
+        );
         await page.waitForSelector('[data-sbar-session]', { timeout: 60_000 });
         await page.evaluate(() => {
           window.history.pushState({}, '', '/d/ws/agenda');

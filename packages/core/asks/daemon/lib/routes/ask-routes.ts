@@ -61,9 +61,21 @@ import type { AskDb } from '../store/rows.ts';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
-import { GONE_ACTIONS, gone } from './gone.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
+
+/** The actions of the old board that no longer exist: refused before any handler (the schema still names some of them). */
+const REMOVED_ACTIONS: ReadonlySet<string> = new Set([
+  'edit',
+  'progress',
+  'needs-info',
+  'discuss',
+  'surface',
+  'rest',
+  'log',
+  'merge',
+  'split',
+]);
 
 /** What the routes read of the daemon beyond the store: who exists, who leads whom, the focus task. */
 export interface AskRouteContext {
@@ -712,10 +724,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const apply: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
-    const raw = await parseBody(
-      call.request,
-      z.looseObject({ action: z.string().optional(), confirms: z.unknown().optional() }),
-    );
+    const raw = await parseBody(call.request, z.looseObject({ action: z.string().optional() }));
     const by = actorId(call);
     requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
@@ -726,10 +735,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         'gone',
       );
-    // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
-    if (raw.action !== undefined && (GONE_ACTIONS as readonly string[]).includes(raw.action))
-      return gone(`"${raw.action}"`);
-    if (raw.confirms !== undefined) return gone('"--confirms"');
+    // The verbs of the old board are not verbs of this build: refused as an invalid request (never reaching a handler), whatever the body says.
+    if (raw.action !== undefined && REMOVED_ACTIONS.has(raw.action))
+      throw new NoEffectError(400, `"${raw.action}" is not a verb of this build`, 'invalid_request');
     const parsed = AgendaActionRequestSchema.safeParse(raw);
     if (!parsed.success)
       throw new NoEffectError(
@@ -803,6 +811,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
+      // Only `unsnooze` arrives here: the nine removed verbs the schema still names were refused above, before parsing
+      // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
       await asks.snooze(ref, { until: null }, meta);
     }
     return jsonResponse(await snapshotFor(call, ferret));

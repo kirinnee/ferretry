@@ -70,7 +70,14 @@ export default provideToShell(
       const screen = (id: 'board' | 'task' | 'card') =>
         lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
       const panel = (
-        id: 'cards-of-ferret' | 'card-progress' | 'topic-tasks' | 'topic-health' | 'decision-action' | 'item-work',
+        id:
+          | 'cards-of-ferret'
+          | 'ferret-work-mode'
+          | 'card-progress'
+          | 'topic-tasks'
+          | 'topic-health'
+          | 'decision-action'
+          | 'item-work',
       ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
       const renderer = (key: 'reference:&' | 'reference:&board') =>
         lazyComponent<RendererProps>(async () => (await surfacesOf()).renderers[key] as AppComponent<RendererProps>);
@@ -78,6 +85,7 @@ export default provideToShell(
         screens: { board: screen('board'), task: screen('task'), card: screen('card') },
         panels: {
           'cards-of-ferret': panel('cards-of-ferret'),
+          'ferret-work-mode': panel('ferret-work-mode'),
           'card-progress': panel('card-progress'),
           'topic-tasks': panel('topic-tasks'),
           'topic-health': panel('topic-health'),

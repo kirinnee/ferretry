@@ -3245,6 +3245,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/topics-mode",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/transcript-images/:handle",
       "minimum": "operator",
       "caller": "any",
@@ -3257,6 +3265,14 @@
         "capability": "fleet",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/work-mode",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
@@ -3456,6 +3472,14 @@
         "capability": "terminal",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/instructions/:part",
+      "minimum": "authenticated",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
     },
     {
       "table": "route",
@@ -6164,6 +6188,40 @@
       "demand": {
         "capability": "terminal",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PATCH /v1/ferrets/:ferretId/topics-mode",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "PATCH /v1/ferrets/:ferretId/work-mode",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
       }
     },
     {

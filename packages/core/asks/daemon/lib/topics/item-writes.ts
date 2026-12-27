@@ -104,7 +104,7 @@ export async function createItem(
   input: ItemCreate,
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
-  options: { readonly near?: boolean } = {},
+  options: { readonly near?: boolean; readonly topicsOff?: true } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -113,7 +113,7 @@ export async function createItem(
   checkRaiseAuthority(who, by, caller);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
   // Asked once: one write never sees topics both on and off.
-  const off = topicsOff(ctx);
+  const off = topicsOff(ctx) || options.topicsOff === true;
   const newTopic = off ? undefined : parsed.item.newTopic;
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);

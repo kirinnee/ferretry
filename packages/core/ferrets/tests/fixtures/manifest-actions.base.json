@@ -1001,6 +1001,10 @@
         {
           "flag": "--json",
           "help": "print the report as JSON"
+        },
+        {
+          "flag": "--text <part>",
+          "help": "print the text of one part (agenda, work or topics) as this computer has it now"
         }
       ],
       "summary": "which of its own instruction sections this ferret launched with",
@@ -2043,6 +2047,20 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/fs"
+    },
+    {
+      "audit": {
+        "skip": "a read of Ferretry’s own instruction text: it changes nothing"
+      },
+      "caller": "any",
+      "guard": {
+        "none": "Ferretry’s own instruction text for one part; never a value"
+      },
+      "key": "GET /v1/instructions/:part",
+      "method": "GET",
+      "minimum": "authenticated",
+      "noStore": true,
+      "path": "/v1/instructions/:part"
     },
     {
       "audit": {

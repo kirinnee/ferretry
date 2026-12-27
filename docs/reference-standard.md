@@ -131,7 +131,7 @@ named (`listed-proof.ts`). **GAPs:** a file another device sent is listed after 
 back), not at once; the list has icons and no thumbnails; `@` does not yet complete a file by part of its name (the +
 menu's list does).
 
-### The attention sigil is `^`, and `!A3` is only an alias
+### The attention sigil is `^`, and `!A3` is no reference
 
 An agenda item is `^AN`. The first spelling was `!AN`, but a line that starts with `!` is a **shell
 command** in Claude Code and Codex, and an agent that typed one there ran it. The composers were checked
@@ -143,9 +143,8 @@ command** in Claude Code and Codex, and an agent that typed one there ran it. Th
   `ASK_REFERENCE_SIGIL` (`packages/core/asks/contract/snapshot/ask-reference.ts`, the one place the
   sigil is spelled); the grammar in `packages/app/src/references/grammar.ts` imports the same constants.
   A scan test fails any source file that writes a literal `!A<n>`.
-- **Readers accept `!AN` as an alias**: it is parsed, proved and rendered as the same link, because the
-  transcripts, agenda messages and notes already written carry it. It is never offered by a picker and
-  never emitted, and it is read-only forever rather than "for one release".
+- **Readers accept only `^AN`.** `!AN` and `?AN` are plain words: no link, no proof, and a command that gets one
+  refuses it ("is not an agenda reference"). Old transcripts and notes that carry `!AN` keep their words.
 
 ### The topic sigil is `#T`
 
@@ -185,7 +184,7 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 
 ### What is NOT a reference
 
-- `#F12` and `?A3` — the pre-Ferretry sigils. Gone as output; use `&F12` and `^A3`. The CLI still
+- `#F12`, `!A3` and `?A3` — the older sigils. Gone as output; use `&F12` and `^A3`. The CLI still
   accepts `#F12` as input for one release, and nothing prints it.
 - A bare path (`src/api.ts`) — a path is only a reference with `@` in front of it.
 - `@@`, `@@@`, `@@@@` — those are composer **triggers** (section 5), not authored syntax.

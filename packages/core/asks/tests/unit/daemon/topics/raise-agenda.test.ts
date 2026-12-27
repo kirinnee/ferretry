@@ -158,7 +158,7 @@ test('the owner’s answer to an autonomy AGENDA is the proof setTopicAutonomy n
     'asks',
     id,
     { etag: read.etag, reply: { type: 'choice', choice: 'own' } },
-    { ...meta(), by: 'host' },
+    { ...meta(), by: 'device:phone' },
   );
   const answer = (await view.answers({ ask: id })).rows[0];
   if (answer === undefined) throw new Error('the answer was not recorded');
@@ -186,7 +186,7 @@ test('an agenda answer grants nothing when the agenda has no such option now, no
     'asks',
     id,
     { etag: read.etag, reply: { type: 'choice', choice: 'own' } },
-    { ...meta(), by: 'host' },
+    { ...meta(), by: 'device:phone' },
   );
   const answer = (await rig.service().view('board').answers({ ask: id })).rows[0];
   if (answer === undefined) throw new Error('the answer was not recorded');

@@ -1694,12 +1694,6 @@ const AddAgendaRequestSchema = z.strictObject({
   /** `fy notify --no-ack`: this notice only tells, so the owner has nothing to press and it does not count. Only a notice can say it. */
   ack: z.literal(false).optional(),
   /**
-   * 4.x only (5.0 answers 410). The configuration file whose HELD change this item asks the owner to confirm (`--confirms`). The daemon
-   * records the held edit's digest and words and writes the task's ask and answers; refused when the file has
-   * no held change.
-   */
-  confirms: singleLine(MAX_AGENDA_CONFIRMS_PATH_LENGTH).optional(),
-  /**
    * The board task the item belongs to. A daemon released before this field (4.111 and every older one)
    * refuses an add that carries it, so a client sends it only to a daemon that reports
    * `DAEMON_FEATURES.agendaTask`.
@@ -1722,7 +1716,6 @@ const SplitAgendaItemSchema = AddAgendaRequestSchema.omit({
   action: true,
   source: true,
   sourceRef: true,
-  confirms: true,
   notice: true,
   ping: true,
   task: true,

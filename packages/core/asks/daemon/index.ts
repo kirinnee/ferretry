@@ -26,6 +26,7 @@ import {
   TopicActivity,
   AgendaModes,
   TopicsLive,
+  TopicsModes,
   type AskRef,
   type RequestMeta,
   type StandingTopicInput,
@@ -128,6 +129,11 @@ export default implementDaemon(manifest, {
       const modes = hooks.provider(AgendaModes, 'agenda');
       return modes === 'unavailable' || (await modes.on(ferret));
     };
+    /** Topics mode of one ferret, asked at each topic a ferret makes; on while the Topics plugin is not there to ask. */
+    const topicsOn = async (ferret: string): Promise<boolean> => {
+      const modes = hooks.provider(TopicsModes, 'topics');
+      return modes === 'unavailable' || (await modes.on(ferret));
+    };
     const topics = new TopicsService({
       topicsLive,
       store,
@@ -157,6 +163,7 @@ export default implementDaemon(manifest, {
       asks: v2,
       clock: { now },
       publish: { changed: payload => v2.changed(payload) },
+      topicsOn,
     });
     /** The ferret's CALL NAME for a sentence on an item, never its session id: no name (Ferrets off, a throw, the id back, empty) = `undefined`, and the sentence says "The ferret". */
     const callName = async (ferret: string): Promise<string | undefined> => {
@@ -295,6 +302,7 @@ export default implementDaemon(manifest, {
         true,
         context.subFerrets,
         agendaOn,
+        topicsOn,
       ),
     );
     return {
@@ -357,6 +365,8 @@ export default implementDaemon(manifest, {
           requestPush: ref => requests.push(ref),
           // The permission gate: with the Topics plugin off, no topic has a stored permission to read (it counts as `ask`) and none is applied.
           topicFields: async topic => (topicsLive() ? await fields.topicFields(topic) : undefined),
+          // For a right the switch reads the other way from a raise: one that cannot be read is off (nothing is granted on a guess).
+          topicsOnFor: async ferret => await topicsOn(ferret).catch(() => false),
           // ABSENT while the plugin is not live (asked at each call): Board then refuses the owner's press ("this build cannot record a
           // topic's word"), nothing is recorded and the question stays open. Never a quiet no-op (the answer would be swallowed) and
           // never a throw (an answer that throws is tried again for 30 minutes and holds up every later one).

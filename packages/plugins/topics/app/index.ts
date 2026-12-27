@@ -23,6 +23,13 @@ const half = implementApp(manifest, {
       topic: lazyComponent<PanelProps>(async () =>
         ((await loadSurfaces()).createFerretTopicPanel as (client: PluginClient) => AppComponent<PanelProps>)(client),
       ),
+      'ferret-topics-mode': lazyComponent<PanelProps>(async () =>
+        (
+          (await import(`./views/${'topics-mode-panel'}.tsx`)) as {
+            createTopicsModePanel: (client: PluginClient) => AppComponent<PanelProps>;
+          }
+        ).createTopicsModePanel(client),
+      ),
       'item-topic-page': lazyComponent<PanelProps>(async () =>
         ((await loadSurfaces()).createItemTopicPage as (client: PluginClient) => AppComponent<PanelProps>)(client),
       ),
