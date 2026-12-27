@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { OWNER, SESSION, SUDO_RAISE, world } from './world.ts';
+import { SESSION } from './grant-fixtures.ts';
+import { OWNER, SUDO_RAISE, world } from './world.ts';
 
 /**
  * The list of open requests tells its listeners when it REALLY holds a new state. The ask is announced (by the agenda) a moment
