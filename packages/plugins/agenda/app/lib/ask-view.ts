@@ -160,9 +160,9 @@ export const recommendedOf = (recommendation: string | undefined, labels: readon
   return why === '' ? { label } : { label, why };
 };
 
-/** Longer than this, the background starts closed: the question and its options stay near. */
-const LONG_TEXT = 240;
-const LONG_LINES = 5;
+/** Words that FOLD behind "More": only what is longer than 16 lines (about 640 characters on a phone); a permission, a merge, a push and a sign-in never fold (`allows`, the page decides). */
+const LONG_TEXT = 640;
+const LONG_LINES = 16;
 export const isLong = (text: string): boolean => text.length > LONG_TEXT || text.split('\n').length > LONG_LINES;
 
 /** How much of a part is quoted into the composer: one line, enough to know which part is meant, and room left to write. */

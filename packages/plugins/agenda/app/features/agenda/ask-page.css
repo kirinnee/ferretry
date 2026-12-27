@@ -206,7 +206,8 @@
 
 /* The first lines of a long part, and "More": what stands under it is in the first screen. A key's focus in the hidden lines shows them. */
 .fy-ask-part__text[data-brief] {
-  max-height: 7.5em;
+  /* 16 lines at the words' line height of 1.5: only longer words fold. */
+  max-height: 24em;
   overflow: hidden;
 }
 .fy-ask-part__text[data-brief='cut'] {

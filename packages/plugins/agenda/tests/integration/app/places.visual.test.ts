@@ -744,8 +744,8 @@ for (const [width, big] of [
           const answers = rect(document.querySelector('.fy-ask-page__answers'));
           return {
             names: segs.map(each => each.getAttribute('data-seg')),
-            // Between the segments that touch one another (what you wanted / based on, context / where we are)
-            gapsAreEight: gaps.filter(each => each === 8).length >= 2 && gaps.every(each => each === 8 || each > 8),
+            // Between two cards: 12 px on a phone, 10 px on a wide page (natalie's drawing)
+            gapsAreEight: gaps.length >= 3 && gaps.every(each => each === (window.innerWidth < 640 ? 12 : 10)),
             column: Math.round((rect(prose)?.left ?? 0) - (box?.left ?? 0)),
             cut: text?.getAttribute('data-brief') === 'cut',
             // the name is the first piece inside the (cut) box
@@ -774,13 +774,13 @@ for (const [width, big] of [
             ? { secondLineUnder: seen.secondLineUnder, listUnder: seen.listUnder }
             : { column: seen.column }),
         }).toEqual({
-          names: ['wanted', 'based', 'around', 'where'],
+          names: ['need', 'after', 'wanted', 'based', 'around', 'where'],
           gapsAreEight: true,
           nameFirst: true,
           cut: true,
           firstScreen: true,
           sideways: false,
-          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 184 }),
+          ...(width < 640 ? { secondLineUnder: true, listUnder: true } : { column: 266 }),
         });
         expect(run.errors).toEqual([]);
       }),
@@ -799,7 +799,11 @@ for (const boxed of [false, true])
         });
       await settled(page);
       const seen = await page.evaluate(() => {
-        const parts = [...document.querySelectorAll('[data-seg]')].map(part => {
+        // The cards that stand on words of their own (what you wanted, based on, context, where we are): the need and what follows have no column of their own.
+        const withWords = [...document.querySelectorAll('[data-seg]')].filter(
+          part => part.querySelector('.fy-ask-part__prose') !== null,
+        );
+        const parts = withWords.map(part => {
           const label = part.querySelector('.fy-ask-part__label');
           const words = part.querySelector('.fy-ask-part__prose');
           const range = document.createRange();
@@ -810,12 +814,12 @@ for (const boxed of [false, true])
           };
         });
         // the name stands on the FIRST line of its words, never in the middle of a part of several lines
-        const top = [...document.querySelectorAll('[data-seg]')].map(part => {
+        const top = withWords.map(part => {
           const [label, words] = [part.querySelector('.fy-ask-part__label'), part.querySelector('.fy-ask-part__prose')];
           return Math.abs((label?.getBoundingClientRect().top ?? 0) - (words?.getBoundingClientRect().top ?? 0));
         });
         // the small sign is centred on the first line of the name (23 px tall)
-        const sign = [...document.querySelectorAll('[data-seg]')].map(part => {
+        const sign = withWords.map(part => {
           const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
           const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
           return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + 11.5));
@@ -836,7 +840,7 @@ for (const boxed of [false, true])
   );
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
-check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 15, at 1280', () =>
+check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 17, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=watercolour-light&style=paint&item=3');
     await page.waitForSelector('.fy-ask-choice');
@@ -853,7 +857,7 @@ check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is
         mark: of('.fy-ask-choice__mark'),
       };
     });
-    expect(size).toEqual({ name: 15, detail: 14, needed: 15, mark: 13 });
+    expect(size).toEqual({ name: 15, detail: 14, needed: 17, mark: 13 });
     expect(run.errors).toEqual([]);
   }),
 );
