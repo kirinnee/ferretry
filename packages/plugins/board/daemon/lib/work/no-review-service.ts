@@ -276,7 +276,7 @@ export class NoReviewService {
         // They took this very work before (the same plan, the same newest commit), and the board was put right since: that yes still says what
         // it said. Not for one of the four: a deed that went back is another one.
         if (state === 'accepted' && why !== 'unseen' && back !== undefined)
-          return await this.acceptedBefore(task, why, entry, back.at);
+          return await this.acceptedBefore(task, why, entry, back.seq);
         if (state !== 'again' && state !== 'accepted') break;
         if (time >= MAX_AGAIN) throw new Error(`it was asked ${String(MAX_AGAIN)} times already`);
         entry = again(first, time);
@@ -306,11 +306,11 @@ export class NoReviewService {
   }
 
   /** The owner's own yes to the same work, counted again: the task ends as their act, and nobody is asked a second time. */
-  private async acceptedBefore(task: Task, why: AskedWhy, entry: string, since: string): Promise<AskedWhy> {
+  private async acceptedBefore(task: Task, why: AskedWhy, entry: string, since: number): Promise<AskedWhy> {
     await this.ports.moveAsOwner(
       task.id,
       { stage: endOf(task), reason: 'the owner accepted the same work without a review before' },
-      `board.no-review.${entry}.${since}`,
+      `board.no-review.${entry}.${String(since)}`,
     );
     return why;
   }
