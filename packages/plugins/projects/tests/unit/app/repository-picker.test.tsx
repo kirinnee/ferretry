@@ -57,6 +57,13 @@ const tick = (mounted: Mounted, id: number) =>
   interact(async () =>
     must(mounted.container.querySelector<HTMLInputElement>(`[data-choice="${id}"] input`), `row ${id}`).click(),
   );
+const menuItem = (label: string): HTMLElement =>
+  must(
+    [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node =>
+      (node.textContent ?? '').includes(label),
+    ),
+    label,
+  );
 const text = (mounted: Mounted) => mounted.container.textContent ?? '';
 const type = (mounted: Mounted, value: string) =>
   interact(async () => {
@@ -171,7 +178,7 @@ describe('the repository picker', () => {
     await settled(mounted, c => c.querySelector('[data-choice="1"]') !== null, 'the first list');
     await tick(mounted, 1);
     await press(must(mounted.container.querySelector('[data-repo-account]'), 'the account menu'));
-    await press(must(mounted.container.querySelector('[data-repo-account-option="github-2"]'), 'the second account'));
+    await press(menuItem('@harbour'));
     await settled(mounted, c => c.querySelector('[data-choice="101"]') !== null, 'the second list');
     expect(must(mounted.container.querySelector('[data-repo-add]'), 'the button').textContent).toContain(
       'Add 1 repository',
@@ -255,7 +262,7 @@ describe('the repository picker', () => {
       ],
     );
     await press(must(mounted.container.querySelector('[data-repo-account]'), 'the account menu'));
-    await press(must(mounted.container.querySelector('[data-repo-account-option="github-2"]'), 'the second account'));
+    await press(menuItem('@harbour'));
     await settled(mounted, c => c.querySelector('[data-choice="101"]') !== null, 'the second list');
     await interact(async () => releaseAnna(answer('github-1', 'anna', many(2))));
     expect(mounted.container.querySelector('[data-choice="1"]')).toBeNull();
@@ -307,11 +314,11 @@ describe('the repository picker', () => {
     expect(text(out.mounted)).toContain('@anna is signed out.');
     await out.mounted.unmount();
     const limit = await open({
-      [READ]: Object.assign(new Error('x'), { status: 429, body: { details: { until: '2026-12-27T11:40:00.000Z' } } }),
+      [READ]: Object.assign(new Error('x'), { status: 429, body: { until: '2026-12-27T11:40:00.000Z' } }),
     });
     await settled(limit.mounted, c => c.querySelector('[data-repo-problem]') !== null, 'the words');
     expect(text(limit.mounted)).toMatch(/GitHub's limit is used up\. The list is back at /u);
-    expect(limit.mounted.container.querySelector('[data-repo-retry]')).toBeNull();
+    expect(limit.mounted.container.querySelector('[data-repo-retry]')).not.toBeNull();
     await limit.mounted.unmount();
   });
 
@@ -344,11 +351,30 @@ describe('the repository picker', () => {
     await mounted.unmount();
   });
 
+  it('a refresh that failed keeps the older rows and says why in one quiet line (limit, signed out, unreachable)', async () => {
+    for (const [kind, expected] of [
+      ['limit-used-up', /limit is used up/u],
+      ['signed-out', /@anna is signed out\./u],
+      ['unreachable', /GitHub cannot be reached\./u],
+    ] as const) {
+      const { mounted } = await open({
+        [READ]: answer('github-1', 'anna', many(2), {
+          problem: { kind, words: kind === 'signed-out' ? '@anna is signed out.' : 'GitHub cannot be reached.' },
+        }),
+      });
+      await settled(mounted, c => c.querySelector('[data-repo-partial]') !== null, kind);
+      expect(mounted.container.querySelector('[data-repo-partial]')?.textContent).toMatch(expected);
+      expect(mounted.container.querySelectorAll('[data-choice]')).toHaveLength(2);
+      if (kind === 'signed-out') expect(mounted.container.querySelector('[data-repo-sign-in]')).not.toBeNull();
+      await mounted.unmount();
+    }
+  });
+
   it('has Connect another account inside the account menu', async () => {
     const { mounted } = await open({ [READ]: answer('github-1', 'anna', many(1)) });
     await settled(mounted, c => c.querySelector('[data-choice]') !== null, 'the rows');
     await press(must(mounted.container.querySelector('[data-repo-account]'), 'the account menu'));
-    expect(mounted.container.querySelector('[data-repo-connect-another]')).not.toBeNull();
+    expect(menuItem('Connect another account')).not.toBeNull();
     await mounted.unmount();
   });
 

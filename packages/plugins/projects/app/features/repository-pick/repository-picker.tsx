@@ -16,9 +16,8 @@
  * - Before the press, one grey text says where each copy will lie (the daemon's word, passed in) and the key (naming every account ticked).
  * - The press hands the ticked repositories (with their account) to `onAdd`; the copy and its rows are `RepositoryCopies`.
  */
-import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
-import { ChevronDown, Lock } from 'lucide-react';
+import { Button, ContextMenu, type ContextMenuItem } from '@ferretry/app/ui';
+import { Check, ChevronDown, Lock, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectsConnectAccount } from '../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
@@ -26,6 +25,7 @@ import type { GitAccountRow } from '../create-project/accounts-api.ts';
 import { ConnectCard } from '../create-project/connect-card.tsx';
 import type { GitAccountsState } from '../create-project/use-git-accounts.ts';
 import {
+  alreadyThere,
   beforePress,
   buttonLabel,
   failureWords,
@@ -35,7 +35,7 @@ import {
   type Placement,
   problemWords,
   searchPlan,
-  sincePush,
+  sincePushShort,
   smallWord,
 } from './pick-model.ts';
 import {
@@ -81,6 +81,8 @@ const SEARCH_PAUSE_MS = 300;
 /** A finger needs 44 px. */
 const TEXT_BUTTON = 'm-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline';
 
+const TEXT_BUTTON_PLAIN = 'm-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-ui text-accent';
+
 /** Ticked ids, each with the account it came from. */
 type Ticks = ReadonlyMap<number, string>;
 
@@ -114,7 +116,7 @@ const writeMemory = (key: string | undefined, ticks: Ticks): void => {
   }
 };
 
-/** The account on top: a small menu, with the others and "Connect another account" inside it. */
+/** The account on top of the card: a round letter, the name and an arrow; the app's own menu holds the others and "Connect another account". */
 function AccountMenu({
   rows,
   current,
@@ -126,56 +128,102 @@ function AccountMenu({
   readonly onPick: (id: string) => void;
   readonly onConnectAnother: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const items: readonly ContextMenuItem[] = [
+    ...rows
+      .filter(row => row.id !== current.id)
+      .map(row => ({ key: row.id, label: `@${row.login}`, onSelect: () => onPick(row.id) })),
+    {
+      key: 'connect-another',
+      label: 'Connect another account',
+      onSelect: onConnectAnother,
+      separatorBefore: rows.length > 1,
+    },
+  ];
   return (
-    <div className="grid gap-xs" data-repo-account-menu="">
+    <div data-repo-account-menu="">
       <button
+        ref={trigger}
         type="button"
-        className="kt-btn justify-between"
+        className="flex min-h-[44px] w-full items-center gap-2 border-0 bg-transparent px-3 text-start text-fg"
         aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(value => !value)}
+        aria-expanded={at !== null}
+        onClick={() => {
+          const box = trigger.current?.getBoundingClientRect();
+          setAt(at === null ? { x: box?.left ?? 0, y: (box?.bottom ?? 0) + 4 } : null);
+        }}
         data-repo-account=""
       >
-        <span>
-          @{current.login} <span className="text-muted">· GitHub</span>
+        <span
+          className="inline-flex size-6 items-center justify-center rounded-full bg-accent text-meta font-semibold text-on-accent"
+          aria-hidden="true"
+        >
+          {current.login.slice(0, 1).toUpperCase()}
         </span>
+        <span className="flex-1 font-medium">@{current.login}</span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>
-      {open ? (
-        <div role="menu" aria-label="GitHub account" className="grid gap-xs rounded-md border border-border-soft p-1">
-          {rows
-            .filter(row => row.id !== current.id)
-            .map(row => (
-              <button
-                type="button"
-                role="menuitem"
-                key={row.id}
-                className="kt-btn kt-btn--sm min-h-[44px] justify-start"
-                onClick={() => {
-                  setOpen(false);
-                  onPick(row.id);
-                }}
-                data-repo-account-option={row.id}
-              >
-                @{row.login}
-              </button>
-            ))}
-          <button
-            type="button"
-            role="menuitem"
-            className="kt-btn kt-btn--sm min-h-[44px] justify-start"
-            onClick={() => {
-              setOpen(false);
-              onConnectAnother();
-            }}
-            data-repo-connect-another=""
-          >
-            Connect another account
-          </button>
-        </div>
-      ) : null}
+      <ContextMenu
+        anchor={at ?? { x: 0, y: 0 }}
+        ariaLabel="GitHub account"
+        items={items}
+        onClose={() => setAt(null)}
+        open={at !== null}
+        triggerRef={trigger}
+      />
     </div>
+  );
+}
+
+/** One row, ONE line: tick, name bold, owner grey, then (right edge) the lock when private and the short time. A special word goes under the name. */
+function RepositoryRow({
+  row,
+  word,
+  ticked,
+  now,
+  onToggle,
+}: {
+  readonly row: PickableRepository;
+  readonly word: string | undefined;
+  readonly ticked: boolean;
+  readonly now: number;
+  readonly onToggle: () => void;
+}) {
+  const locked = alreadyThere(word);
+  return (
+    <label
+      className="flex min-h-[44px] items-center gap-3 border-0 px-3 py-1 aria-disabled:opacity-60"
+      data-choice={String(row.id)}
+      data-selected={ticked}
+      aria-disabled={locked || undefined}
+      style={{ cursor: locked ? 'default' : 'pointer' }}
+    >
+      <input
+        type="checkbox"
+        className="sr-only"
+        checked={ticked}
+        disabled={locked}
+        onChange={onToggle}
+        aria-label={row.name}
+      />
+      <span
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded border border-border-soft data-[on=true]:border-accent data-[on=true]:bg-accent data-[on=true]:text-on-accent"
+        data-on={ticked}
+        aria-hidden="true"
+      >
+        {ticked ? <Check size={14} /> : null}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2">
+          <span className="truncate font-semibold">{row.name}</span>
+          <span className="shrink-0 truncate text-meta text-muted">{row.owner}</span>
+        </span>
+        {word === undefined ? null : <span className="block text-meta text-muted">{word}</span>}
+      </span>
+      {row.private ? <Lock size={14} className="shrink-0 text-muted" aria-label="private" /> : null}
+      <span className="w-10 shrink-0 text-end text-meta text-muted">{sincePushShort(row.pushedAt, now)}</span>
+    </label>
   );
 }
 
@@ -304,21 +352,14 @@ export function RepositoryPicker({
   const shownRows = [...here, ...(hits?.repositories ?? []).filter(row => !known.has(row.id))];
   const shownIds = new Set(shownRows.map(row => row.id));
   const hiddenTicks = [...ticks.keys()].filter(id => !shownIds.has(id)).length;
-  const optionsList: readonly ChoiceListOption[] = shownRows.map(row => {
-    const word = smallWord(row, new Set(ticks.keys()), shownRows, context);
-    return {
-      id: String(row.id),
-      title: row.name,
-      value: [row.owner, sincePush(row.pushedAt, now()), ...(word === undefined ? [] : [word])].join(' · '),
-      ...(row.private ? { icon: <Lock size={14} aria-label="private" /> } : {}),
-    };
-  });
   const problem = list?.problem;
   const partial = problem !== undefined && problem.kind === 'partial' ? problem : undefined;
+  // A problem with no rows to show says itself in the place of the rows; beside rows it is one quiet line (below).
   const listProblem =
     problem !== undefined && problem.kind !== 'partial' && list !== undefined && list.repositories.length === 0
       ? problemWords(problem, now())
       : undefined;
+  const beside = problem !== undefined && listProblem === undefined ? problemWords(problem, now()) : undefined;
   const failure =
     read.phase === 'failed' ? failureWords(read.cause, account.login, now(), reasonOf(read.cause)) : listProblem;
   const logins = [...new Set([...ticks.values()].map(id => rows.find(row => row.id === id)?.login ?? account.login))];
@@ -347,7 +388,98 @@ export function RepositoryPicker({
 
   return (
     <div className="grid gap-md" data-repo-picker="list">
-      <AccountMenu rows={rows} current={account} onPick={setAccountId} onConnectAnother={() => setConnecting(true)} />
+      <div className="overflow-hidden rounded-md border border-border-soft" data-repo-card="">
+        <AccountMenu rows={rows} current={account} onPick={setAccountId} onConnectAnother={() => setConnecting(true)} />
+        <label className="flex items-center gap-2 border-t border-border-soft px-3">
+          <Search size={16} className="shrink-0 text-muted" aria-hidden="true" />
+          <input
+            className="min-h-[44px] w-full border-0 bg-transparent text-fg outline-none"
+            type="search"
+            aria-label="Search repositories"
+            placeholder="Search repositories"
+            value={text}
+            onChange={event => setText(event.target.value)}
+            data-repo-search=""
+          />
+        </label>
+        {read.phase === 'reading' ? (
+          <p
+            className="m-0 border-t border-border-soft px-3 py-3 text-ui text-muted"
+            role="status"
+            data-repo-reading=""
+          >
+            Reading @{account.login}&apos;s repositories…
+          </p>
+        ) : failure !== undefined ? (
+          <div
+            className="grid gap-xs border-t border-border-soft px-3 py-3"
+            data-repo-problem={read.phase === 'failed' ? 'failed' : (problem?.kind ?? 'failed')}
+            role="alert"
+          >
+            <p className="m-0 text-ui text-warn">{failure.words}</p>
+            {failure.action === 'sign-in' ? (
+              <div>
+                <ConnectCard
+                  provided={connectAccount}
+                  connected={rows.length}
+                  onConnected={() => load('refresh', account)}
+                />
+              </div>
+            ) : failure.action === 'retry' ? (
+              <div>
+                <Button size="sm" className="min-h-[44px]" onClick={() => load('refresh', account)} data-repo-retry="">
+                  Try again
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : shownRows.length === 0 ? (
+          <p className="m-0 border-t border-border-soft px-3 py-3 text-ui text-muted" data-repo-none="">
+            {searching ? `Nothing named ${text.trim()}.` : 'No repositories are shown for this account.'}
+          </p>
+        ) : (
+          <div className="max-h-[22rem] overflow-y-auto border-t border-border-soft" data-repo-rows="">
+            {shownRows.map(row => (
+              <RepositoryRow
+                key={row.id}
+                row={row}
+                word={smallWord(row, new Set(ticks.keys()), shownRows, context)}
+                ticked={ticks.has(row.id)}
+                now={now()}
+                onToggle={() =>
+                  setTicks(current => {
+                    const next = new Map(current);
+                    if (next.has(row.id)) next.delete(row.id);
+                    else next.set(row.id, seen.current.get(row.id)?.account.id ?? account.id);
+                    return next;
+                  })
+                }
+              />
+            ))}
+          </div>
+        )}
+        {list === undefined ? null : (
+          <div
+            className="flex items-center justify-between gap-2 border-t border-border-soft px-3 text-meta text-muted"
+            data-repo-foot=""
+          >
+            <span>
+              {read.phase === 'ready' && read.refreshing
+                ? 'Reading again…'
+                : footLine(list, shownRows.length, hiddenTicks, searching, searchFailed)}
+            </span>
+            <button
+              type="button"
+              className="inline-flex size-11 shrink-0 items-center justify-center border-0 bg-transparent text-muted"
+              aria-label="Refresh"
+              onClick={() => load('refresh', account, true)}
+              data-repo-refresh=""
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
       {connecting ? (
         <div data-repo-connect="">
           <ConnectCard
@@ -361,89 +493,17 @@ export function RepositoryPicker({
           />
         </div>
       ) : null}
-      <input
-        className="kt-input min-h-control w-full"
-        type="search"
-        aria-label="Search repositories"
-        placeholder="Search repositories"
-        value={text}
-        onChange={event => setText(event.target.value)}
-        data-repo-search=""
-      />
-      {read.phase === 'reading' ? (
-        <p className="m-0 text-ui text-muted" role="status" data-repo-reading="">
-          Reading @{account.login}&apos;s repositories…
-        </p>
-      ) : failure !== undefined ? (
-        <div
-          className="grid gap-xs"
-          data-repo-problem={read.phase === 'failed' ? 'failed' : (problem?.kind ?? 'failed')}
-          role="alert"
-        >
-          <p className="m-0 text-ui text-warn">{failure.words}</p>
-          {failure.action === 'sign-in' ? (
-            <div>
-              <ConnectCard
-                provided={connectAccount}
-                connected={rows.length}
-                onConnected={() => load('refresh', account)}
-              />
-            </div>
-          ) : failure.action === 'retry' ? (
-            <div>
-              <Button size="sm" className="min-h-[44px]" onClick={() => load('refresh', account)} data-repo-retry="">
-                Try again
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : shownRows.length === 0 ? (
-        <p className="m-0 text-ui text-muted" data-repo-none="">
-          {searching ? `Nothing named ${text.trim()}.` : 'No repositories are shown for this account.'}
-        </p>
-      ) : (
-        <div className="max-h-[22rem] overflow-y-auto" data-repo-rows="">
-          <ChoiceList
-            mode="many"
-            label="Repositories"
-            groups={[{ id: 'repos', label: 'Repositories', options: optionsList }]}
-            value={[...ticks.keys()].filter(id => shownIds.has(id)).map(String)}
-            onChange={ids => {
-              // The set of ids is the page's truth: a row toggled here is added or removed; hidden ticks stay.
-              const ticked = new Set(ids.map(Number));
-              setTicks(current => {
-                const next = new Map(current);
-                for (const row of shownRows) {
-                  if (ticked.has(row.id) && !next.has(row.id))
-                    next.set(row.id, seen.current.get(row.id)?.account.id ?? account.id);
-                  if (!ticked.has(row.id) && next.has(row.id)) next.delete(row.id);
-                }
-                return next;
-              });
-            }}
-          />
-        </div>
-      )}
-      {list === undefined ? null : (
-        <p className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted" data-repo-foot="">
-          <span>
-            {read.phase === 'ready' && read.refreshing
-              ? 'Reading again…'
-              : footLine(list, shownRows.length, hiddenTicks, searching, searchFailed)}
-          </span>
-          <button
-            type="button"
-            className={TEXT_BUTTON}
-            onClick={() => load('refresh', account, true)}
-            data-repo-refresh=""
-          >
-            Refresh
-          </button>
-        </p>
-      )}
-      {partial === undefined ? null : (
+      {partial === undefined && beside === undefined ? null : (
         <p className="m-0 text-meta text-muted" data-repo-partial="">
-          {partial.words}
+          {partial === undefined ? beside?.words : partial.words}
+          {beside?.action === 'sign-in' ? (
+            <>
+              {' '}
+              <button type="button" className={TEXT_BUTTON} onClick={() => setConnecting(true)} data-repo-sign-in="">
+                Sign in again
+              </button>
+            </>
+          ) : null}
         </p>
       )}
       {list?.organisations
@@ -466,6 +526,7 @@ export function RepositoryPicker({
       <div>
         <Button
           variant="primary"
+          className="min-h-[44px] w-full sm:w-auto"
           disabled={ticks.size === 0}
           busy={busy || pressing}
           onClick={() => void press()}
@@ -475,8 +536,8 @@ export function RepositoryPicker({
         </Button>
       </div>
       {onPasteLink === undefined ? null : (
-        <p className="m-0 text-meta">
-          <button type="button" className={TEXT_BUTTON} onClick={onPasteLink} data-repo-paste="">
+        <p className="m-0 text-ui">
+          <button type="button" className={TEXT_BUTTON_PLAIN} onClick={onPasteLink} data-repo-paste="">
             Paste a link
           </button>
         </p>

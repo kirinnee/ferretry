@@ -66,6 +66,27 @@ export const sincePush = (pushedAt: string | null, now: number): string => {
   return 'just now';
 };
 
+/** The short time at the row's right edge: "2 d", "2 w", "3 mo", "1 y". */
+export const sincePushShort = (pushedAt: string | null, now: number): string => {
+  if (pushedAt === null) return 'never';
+  const seconds = Math.max(0, Math.floor((now - Date.parse(pushedAt)) / 1000));
+  const steps: readonly (readonly [number, string])[] = [
+    [365 * 24 * 3600, 'y'],
+    [30 * 24 * 3600, 'mo'],
+    [7 * 24 * 3600, 'w'],
+    [24 * 3600, 'd'],
+    [3600, 'h'],
+    [60, 'm'],
+  ];
+  for (const [size, unit] of steps) if (seconds >= size) return `${Math.floor(seconds / size)} ${unit}`;
+  return 'now';
+};
+
+/** A row that cannot be ticked: the repository is in the project already (its small word says so). */
+export const alreadyThere = (word: string | undefined): boolean => word === IN_PROJECT;
+
+const IN_PROJECT = 'in this project';
+
 const sizeWords = (kb: number): string => {
   const gb = kb / (1024 * 1024);
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(kb / 1024)} MB`;
@@ -75,13 +96,15 @@ const sizeWords = (kb: number): string => {
 export interface PickContext {
   /** GitHub ids of repositories this project already has (linked, never copied again). */
   readonly here: ReadonlySet<number>;
+  /** GitHub ids of repositories whose copy lies on this computer already (linked, not copied again; they can be ticked). */
+  readonly onComputer?: ReadonlySet<number>;
   /** Folder names already taken in the place a copy would lie. */
   readonly takenFolders: ReadonlySet<string>;
 }
 
 /**
  * The ONE small word of a row, only when something is special. The same name from two owners, or a folder of that name that is
- * there already, is decided here before the press and said ("app is there already", "will be called two-app"), never in the middle.
+ * there already, is decided here before the press and says what COMES OUT ("will be anna-app", "on this computer", "in this project").
  */
 export const smallWord = (
   row: PickableRepository,
@@ -89,11 +112,12 @@ export const smallWord = (
   all: readonly PickableRepository[],
   context: PickContext,
 ): string | undefined => {
-  if (context.here.has(row.id)) return 'on this computer';
-  const clash = context.takenFolders.has(row.name);
-  if (clash) return `${row.name} is there already`;
+  if (context.here.has(row.id)) return IN_PROJECT;
+  if (context.onComputer?.has(row.id) === true) return 'on this computer';
+  // A folder of that name lies there and is another thing: the word says what comes out, from the start.
+  if (context.takenFolders.has(row.name)) return `will be ${row.owner}-${row.name}`;
   const twin = all.find(other => other.id !== row.id && other.name === row.name && ticked.has(other.id));
-  if (twin !== undefined && ticked.has(row.id)) return `will be called ${row.owner}-${row.name}`;
+  if (twin !== undefined && ticked.has(row.id)) return `will be ${row.owner}-${row.name}`;
   if (row.archived) return 'archived';
   if (row.sizeKb !== undefined && row.sizeKb * 1 >= BIG_KB) return sizeWords(row.sizeKb);
   return undefined;
@@ -139,18 +163,16 @@ const limitWords = (until: string | undefined, now: number): string =>
 
 /** The words in the place of the rows when the list came with a problem (never an empty list for a failure). */
 export const problemWords = (problem: RepositoryProblem, now: number): ProblemWords => {
-  if (problem.kind === 'limit-used-up') return { words: limitWords(problem.until, now), action: 'none' };
+  if (problem.kind === 'limit-used-up') return { words: limitWords(problem.until, now), action: 'retry' };
   if (problem.kind === 'signed-out') return { words: problem.words, action: 'sign-in' };
   return { words: problem.words, action: 'retry' };
 };
 
-/** The `until` an error may carry (its body's `details.until` or `until`), when it is a time. */
+/** The `until` an error may carry (its body's `until`: the ApiError's extra is spread into the answer), when it is a time. */
 const untilOf = (cause: unknown): string | undefined => {
   const body = (cause as { body?: unknown } | null)?.body;
   if (typeof body !== 'object' || body === null) return undefined;
-  const direct = (body as { until?: unknown }).until;
-  const nested = (body as { details?: { until?: unknown } }).details?.until;
-  const until = typeof nested === 'string' ? nested : direct;
+  const until = (body as { until?: unknown }).until;
   return typeof until === 'string' ? until : undefined;
 };
 
@@ -161,7 +183,7 @@ const untilOf = (cause: unknown): string | undefined => {
 export const failureWords = (cause: unknown, login: string, now: number, plain: string): ProblemWords => {
   const status = (cause as { status?: unknown } | null)?.status;
   if (status === 401) return { words: `@${login} is signed out.`, action: 'sign-in' };
-  if (status === 429) return { words: limitWords(untilOf(cause), now), action: 'none' };
+  if (status === 429) return { words: limitWords(untilOf(cause), now), action: 'retry' };
   return { words: plain, action: 'retry' };
 };
 

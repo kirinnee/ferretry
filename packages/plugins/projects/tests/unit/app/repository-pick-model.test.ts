@@ -1,6 +1,8 @@
 /** The pure half of the repository list: what a search means, which rows match, the small word, the button, the foot, the words before the press. */
 import { describe, expect, it } from 'bun:test';
 import {
+  alreadyThere,
+  sincePushShort,
   beforePress,
   buttonLabel,
   failureWords,
@@ -66,12 +68,15 @@ describe('a row', () => {
     ];
     expect(smallWord(rows[0] as PickableRepository, new Set(), rows, NONE)).toBeUndefined();
     expect(smallWord(rows[0] as PickableRepository, new Set([1]), rows, { ...NONE, here: new Set([1]) })).toBe(
+      'in this project',
+    );
+    expect(smallWord(rows[0] as PickableRepository, new Set(), rows, { ...NONE, onComputer: new Set([1]) })).toBe(
       'on this computer',
     );
     expect(smallWord(rows[0] as PickableRepository, new Set(), rows, { ...NONE, takenFolders: new Set(['app']) })).toBe(
-      'app is there already',
+      'will be anna-app',
     );
-    expect(smallWord(rows[1] as PickableRepository, new Set([1, 2]), rows, NONE)).toBe('will be called harbour-app');
+    expect(smallWord(rows[1] as PickableRepository, new Set([1, 2]), rows, NONE)).toBe('will be harbour-app');
     expect(smallWord(rows[2] as PickableRepository, new Set(), rows, NONE)).toBe('archived');
     expect(smallWord(rows[3] as PickableRepository, new Set(), rows, NONE)).toBe('1.2 GB');
   });
@@ -150,6 +155,22 @@ const listAnswer = (repositories: unknown[]) => ({
   organisations: [],
 });
 
+describe('short time and rows that cannot be ticked', () => {
+  it('writes 2 d, 2 w, 3 mo, 1 y', () => {
+    const at = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
+    expect(sincePushShort(at(2), NOW)).toBe('2 d');
+    expect(sincePushShort(at(15), NOW)).toBe('2 w');
+    expect(sincePushShort(at(100), NOW)).toBe('3 mo');
+    expect(sincePushShort(at(400), NOW)).toBe('1 y');
+    expect(sincePushShort(null, NOW)).toBe('never');
+  });
+  it('only "in this project" is not tickable', () => {
+    expect(alreadyThere('in this project')).toBe(true);
+    expect(alreadyThere('on this computer')).toBe(false);
+    expect(alreadyThere(undefined)).toBe(false);
+  });
+});
+
 describe('a read that fails wholly comes as an error', () => {
   const error = (status: number, body?: unknown) => Object.assign(new Error('plain'), { status, body });
   it('401 is signed out with the way to sign in again', () => {
@@ -159,9 +180,9 @@ describe('a read that fails wholly comes as an error', () => {
     });
   });
   it('429 names the time it opens, from details.until or until', () => {
-    const nested = failureWords(error(429, { details: { until: '2026-12-27T11:40:00.000Z' } }), 'anna', NOW, 'plain');
+    const nested = failureWords(error(429, { until: '2026-12-27T11:40:00.000Z' }), 'anna', NOW, 'plain');
     expect(nested.words).toMatch(/^GitHub's limit is used up\. The list is back at /u);
-    expect(nested.action).toBe('none');
+    expect(nested.action).toBe('retry');
     expect(failureWords(error(429, { until: '2026-12-27T11:40:00.000Z' }), 'anna', NOW, 'plain').words).toContain(
       'back at',
     );
