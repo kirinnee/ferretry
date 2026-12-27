@@ -25,6 +25,8 @@ import { PanelSlot, usePluginOff, useSlotHasUsablePanels, WorkProse } from '../s
 /** What a tab of a topic is given: the topic as it was read, the items open on it, and the one thing a body may ask the page to do. */
 export interface TopicTabPlaceProps {
   readonly daemon: string;
+  /** The topics half's client (the fleet reader of `:ferret` and `@file` reads through it). */
+  readonly client?: object | undefined;
   /** The topic's ask id. */
   readonly id: string;
   readonly read: TopicReadView;
@@ -68,11 +70,11 @@ function SlotTab({
   );
 }
 
-function NowBody({ daemon, read }: TopicTabPlaceProps) {
+function NowBody({ daemon, client, read }: TopicTabPlaceProps) {
   const { topic } = read;
   // The tab every topic opens on: its words get the chat's readers too, scoped to the topic's lead (the same wrapper as a page tab).
   return (
-    <TopicReferences daemon={daemon} lead={read.lead}>
+    <TopicReferences client={client} daemon={daemon} lead={read.lead}>
       <div className="fy-topic__now" data-now="">
         <section className="fy-topic__section">
           <h2 className="fy-topic__label">What is wanted</h2>
