@@ -82,3 +82,87 @@ describe('what changed on an item, in the words of the page', () => {
     expect(itemChanges(b, a)).toEqual([{ key: 'basis', label: 'Based on', before: 'fresh' }]);
   });
 });
+
+describe('what changed on an item names the first part as the page does, and misses no word', () => {
+  const plain = (extra: Partial<ItemDoc['agenda']> = {}, top: Partial<ItemDoc> = {}): ItemDoc => ({
+    ...doc({ type: 'got-it' }, extra),
+    ...top,
+  });
+  const page = (extra: Record<string, unknown> = {}) => ({
+    type: 'got-it',
+    leftOut: [],
+    tabs: [],
+    ticks: { round: 1, done: {} },
+    ...extra,
+  });
+
+  it('calls it the ferret’s own idea when it is one, and never what you wanted', () => {
+    const a = plain({ premise: 'Old.' }, { page: page({ idea: true }) });
+    const b = plain({ premise: 'New.' }, { page: page({ idea: true }) });
+    expect(itemChanges(a, b)).toEqual([
+      { key: 'premise', label: 'The ferret’s own idea', before: 'Old.', after: 'New.' },
+    ]);
+    const asked = plain({ premise: 'Not asked by you: a tidy-up.' }, { page: page() });
+    expect(
+      itemChanges(asked, plain({ premise: 'Not asked by you: a bigger tidy-up.' }, { page: page() }))[0]?.label,
+    ).toBe('The ferret’s own idea');
+  });
+
+  it('calls it what this is about for an item with no page and for a request', () => {
+    expect(itemChanges(plain({ premise: 'A' }), plain({ premise: 'B' }))[0]?.label).toBe('What this is about');
+    const ask = (premise: string) => plain({ premise }, { page: page(), request: {} });
+    expect(itemChanges(ask('A'), ask('B'))[0]?.label).toBe('What this is about');
+  });
+
+  it('says when an idea became a wish', () => {
+    const changes = itemChanges(plain({}, { page: page({ idea: true }) }), plain({}, { page: page() }));
+    expect(changes).toEqual([
+      { key: 'whose', label: 'Whose idea', before: 'The ferret’s own idea', after: 'What you wanted' },
+    ]);
+  });
+
+  it('shows what comes after the answer, the words under a choice with the ferret’s picks, and a tab by its title', () => {
+    const form = (description: string, recommended: string) => ({
+      type: 'form',
+      fields: [
+        { id: 'size', label: 'Which size?', recommended, options: [{ label: 'S', description }, { label: 'M' }] },
+      ],
+    });
+    const withAfter = (after: string, description: string, recommended: string, title: string, tab?: object) => ({
+      ...doc(
+        form(description, recommended),
+        {},
+        { tabs: [{ id: 'p', title, body: 'Same.' }, ...(tab === undefined ? [] : [tab])] },
+      ),
+      agenda: {
+        ...doc(form(description, recommended)).agenda,
+        rounds: [{ action: form(description, recommended), after }],
+      },
+    });
+    const changes = itemChanges(
+      withAfter('I install it.', 'small', 'S', 'Plan'),
+      withAfter('I install it later.', 'tiny', 'M', 'Notes', { id: 'q', fromTopic: 'status' }),
+    );
+    const all = JSON.stringify(changes);
+    expect(all).toContain('After your answer');
+    expect(all).toContain('I install it later.');
+    expect(all).toContain('S (tiny)');
+    expect(all).toContain('My pick: M');
+    expect(all).toContain('A page was renamed');
+    expect(all).toContain('A page of the topic is shown here: status');
+  });
+
+  it('never says nothing differs when the versions are not the same', () => {
+    const a = plain({}, { page: page({ idea: undefined, extraUnknown: 1 }) });
+    const b = plain({ links: { tasks: [], artifacts: [] } }, { page: page({ extraUnknown: 2 }) });
+    expect(itemChanges(a, b)).toEqual([
+      { key: 'small', label: 'Other', after: 'Something small changed that this list does not name.' },
+    ]);
+  });
+
+  it('leaves his ticks and the stamp of a reply out of it', () => {
+    const a = plain({}, { page: page({ ticks: { round: 1, done: {} } }) });
+    const b = plain({}, { page: page({ ticks: { round: 1, done: { s1: '2026-12-27T00:00:00.000Z' } } }) });
+    expect(itemChanges(a, b)).toEqual([]);
+  });
+});

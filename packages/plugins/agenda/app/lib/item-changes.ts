@@ -6,8 +6,9 @@
  * both have one; when only one version has a page it compares the plain fields of both (never a page with nothing).
  */
 
-import { itemPageOf } from './item-page.ts';
 import { segmentById } from '../shell.ts';
+import { afterLine } from './after-line.ts';
+import { itemPageOf } from './item-page.ts';
 
 /** One version of an item as "What changed" reads it: the plain document and, when it was written as an item, its page. */
 export interface ItemDoc {
@@ -16,13 +17,15 @@ export interface ItemDoc {
     readonly premise: string;
     readonly context: string;
     readonly whereWeAre: string;
-    readonly rounds: readonly { readonly action: unknown }[];
+    readonly rounds: readonly { readonly action: unknown; readonly after?: string | undefined }[];
     readonly links: {
       readonly tasks: readonly string[];
       readonly artifacts: readonly { readonly kind: string; readonly title: string; readonly ref: string }[];
     };
   };
   readonly page?: unknown;
+  /** Set when the item asks for a permission or a merge: its first part is then named by what it is about, as the page does. */
+  readonly request?: unknown;
 }
 
 /** One part that differs; a side that is missing was not there in that version. */
@@ -43,7 +46,22 @@ const words = (text: string | undefined): string | undefined => {
   return plain === undefined || plain === '' || plain === NOT_NEEDED ? undefined : plain;
 };
 
+const NOT_ASKED = /^\s*not asked by you\s*:/iu;
+
 const name = (id: 'wanted' | 'based' | 'around' | 'where'): string => segmentById(id).name;
+
+/** The first part is named as the page names it: the ferret's own idea, what this is about (no page, or a request), or what Kirin wanted. */
+const wantedName = (doc: ItemDoc): string => {
+  const segment = segmentById('wanted');
+  if (doc.request !== undefined || itemPageOf({ page: doc.page }) === undefined)
+    return segment.otherName ?? segment.name;
+  const idea = (doc.page as { idea?: unknown }).idea === true || NOT_ASKED.test(doc.agenda.premise);
+  return idea ? (segment.ownIdeaName ?? segment.name) : segment.name;
+};
+
+/** What comes after the answer, as the page says it, minus its "Then: " (nothing when the words say that nothing happens). */
+const afterText = (doc: ItemDoc): string | undefined =>
+  afterLine(doc.agenda.rounds.at(-1)?.after)?.replace(/^Then: /u, '');
 
 interface Action {
   readonly type?: string;
@@ -53,6 +71,7 @@ interface Action {
   readonly fields?: readonly {
     readonly id: string;
     readonly label: string;
+    readonly recommended?: unknown;
     readonly options?: readonly { readonly label: string; readonly description?: string }[];
   }[];
 }
@@ -86,10 +105,21 @@ const answerLines = (action: Action | undefined): readonly Line[] => {
     case 'form':
       return (action.fields ?? []).map(field => ({
         key: `field:${field.id}`,
-        text: bold(
-          field.label,
-          (field.options ?? []).length === 0 ? undefined : (field.options ?? []).map(option => option.label).join(', '),
-        ),
+        text: [
+          bold(
+            field.label,
+            (field.options ?? []).length === 0
+              ? undefined
+              : (field.options ?? [])
+                  .map(option =>
+                    option.description === undefined ? option.label : `${option.label} (${option.description})`,
+                  )
+                  .join(', '),
+          ),
+          ...(typeof field.recommended === 'string' && field.recommended !== ''
+            ? [`My pick: ${field.recommended}`]
+            : []),
+        ].join('\n\n'),
       }));
     default:
       return [];
@@ -122,7 +152,7 @@ const part = (key: string, label: string, before: string | undefined, after: str
 
 const linksText = (links: ItemDoc['agenda']['links']): string | undefined => {
   const lines = [
-    ...(links.tasks.length === 0 ? [] : [`Tasks: ${links.tasks.join(', ')}`]),
+    ...(links.tasks.length === 0 ? [] : [`Tasks on this: ${links.tasks.join(', ')}`]),
     ...links.artifacts.map(artifact => `${artifact.title} — ${artifact.ref}`),
   ];
   return lines.length === 0 ? undefined : lines.join('\n\n');
@@ -130,11 +160,25 @@ const linksText = (links: ItemDoc['agenda']['links']): string | undefined => {
 
 const lastAction = (doc: ItemDoc): Action | undefined => doc.agenda.rounds.at(-1)?.action as Action | undefined;
 
+/** A tab as the page shows it: its title and what it holds (a page of the topic or the plan of a task is named, not its ids). */
+const tabsOf = (page: NonNullable<ReturnType<typeof itemPageOf>>) =>
+  page.tabs.map(tab => ({
+    id: tab.id,
+    title: tab.kind === 'own' || tab.kind === 'unknown' ? tab.title : undefined,
+    text:
+      tab.kind === 'own'
+        ? tab.body
+        : tab.kind === 'topic'
+          ? `A page of the topic is shown here: ${tab.topicTab}`
+          : tab.kind === 'work'
+            ? `The ${tab.work === 'spec' ? 'plan' : 'task list'} of ${tab.task} is shown here`
+            : undefined,
+  }));
+
 /** What the item's own page adds to the plain fields: the parts a ferret wrote on their own. */
 const pageText = (doc: ItemDoc) => {
   const page = itemPageOf({ page: doc.page });
   if (page === undefined) return undefined;
-  const own = page.tabs.flatMap(tab => (tab.kind === 'own' ? [tab] : []));
   return {
     about: page.leftOut.has('about') ? undefined : words(doc.agenda.premise),
     basis: words(page.basis),
@@ -149,47 +193,71 @@ const pageText = (doc: ItemDoc) => {
       page.sections.length === 0
         ? undefined
         : page.sections.map(section => `**${section.title}**\n\n${section.body}`).join('\n\n'),
-    tabs: own,
+    tabs: tabsOf(page),
   };
 };
+
+/** The two versions without what is not a change of words: his ticks (they make no version) and the stamp of a reply. */
+const sameWords = (before: ItemDoc, after: ItemDoc): boolean => {
+  const bare = (doc: ItemDoc): string =>
+    JSON.stringify(doc, (key, value: unknown) => (key === 'ticks' || key === 'reply' ? undefined : value));
+  return bare(before) === bare(after);
+};
+
+/** What Kirin is told when nothing in the list names what moved. */
+const SMALL = 'Something small changed that this list does not name.';
 
 /**
  * What changed between two versions of an item, in the order the item's page draws its parts. Both versions have a page: its parts are compared
  * one by one (Based on and Context are two parts, and only the one that changed is shown). Otherwise the plain fields of both are compared under
- * the same names wherever they fit.
+ * the same names wherever they fit. When the two versions differ in something this list names nothing of, it says so rather than "nothing differs".
  */
 export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChange[] => {
   const was = pageText(before);
   const now = pageText(after);
-  const head = part('title', 'Title', before.agenda.title, after.agenda.title);
+  const head = [
+    ...part('title', 'Title', before.agenda.title, after.agenda.title),
+    ...(wantedName(before) === wantedName(after)
+      ? []
+      : part('whose', 'Whose idea', wantedName(before), wantedName(after))),
+  ];
   const tail = [
     ...answersChange(lastAction(before), lastAction(after)),
+    ...part('after', 'After your answer', afterText(before), afterText(after)),
     ...part('links', 'Links', linksText(before.agenda.links), linksText(after.agenda.links)),
   ];
-  if (was === undefined || now === undefined)
-    return [
-      ...head,
-      ...part('premise', name('wanted'), words(before.agenda.premise), words(after.agenda.premise)),
-      ...part('around', name('around'), words(before.agenda.context), words(after.agenda.context)),
-      ...part('where-we-are', name('where'), words(before.agenda.whereWeAre), words(after.agenda.whereWeAre)),
-      ...tail,
-    ];
-  const tabIds = [...new Set([...now.tabs, ...was.tabs].map(tab => tab.id))];
-  return [
-    ...head,
-    ...part('premise', name('wanted'), was.about, now.about),
-    ...part('basis', name('based'), was.basis, now.basis),
-    ...part('around', name('around'), was.around, now.around),
-    ...part('where-we-are', name('where'), was.where, now.where),
-    ...part('need', 'What I need', was.need, now.need),
-    ...part('steps', 'Steps', was.steps, now.steps),
-    ...part('sections', 'Sections', was.sections, now.sections),
-    ...tabIds.flatMap(id => {
-      const old = was.tabs.find(tab => tab.id === id);
-      const next = now.tabs.find(tab => tab.id === id);
-      const shown = next ?? old;
-      return part(`tab:${id}`, `Page: ${shown?.title ?? id}`, old?.body, next?.body);
-    }),
-    ...tail,
-  ];
+  const wanted = wantedName(after);
+  const listed: readonly ItemChange[] =
+    was === undefined || now === undefined
+      ? [
+          ...head,
+          ...part('premise', wanted, words(before.agenda.premise), words(after.agenda.premise)),
+          ...part('around', name('around'), words(before.agenda.context), words(after.agenda.context)),
+          ...part('where-we-are', name('where'), words(before.agenda.whereWeAre), words(after.agenda.whereWeAre)),
+          ...tail,
+        ]
+      : [
+          ...head,
+          ...part('premise', wanted, was.about, now.about),
+          ...part('basis', name('based'), was.basis, now.basis),
+          ...part('around', name('around'), was.around, now.around),
+          ...part('where-we-are', name('where'), was.where, now.where),
+          ...part('need', 'What I need', was.need, now.need),
+          ...part('steps', 'Steps', was.steps, now.steps),
+          ...part('sections', 'The parts', was.sections, now.sections),
+          ...[...new Set([...now.tabs, ...was.tabs].map(tab => tab.id))].flatMap(id => {
+            const old = was.tabs.find(tab => tab.id === id);
+            const next = now.tabs.find(tab => tab.id === id);
+            const shown = next ?? old;
+            const title = shown?.title ?? id;
+            return [
+              ...(old !== undefined && next !== undefined && old.title !== next.title
+                ? part(`tab-title:${id}`, 'A page was renamed', old.title, next.title)
+                : []),
+              ...part(`tab:${id}`, `Tab: ${title}`, old?.text, next?.text),
+            ];
+          }),
+          ...tail,
+        ];
+  return listed.length === 0 && !sameWords(before, after) ? [{ key: 'small', label: 'Other', after: SMALL }] : listed;
 };

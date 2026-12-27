@@ -24,6 +24,7 @@ const AgendaReadSchema = z.object({
   previous: z.object({ etag: z.string(), at: z.string() }).optional(),
   agenda: AgendaDocSchema,
   page: z.unknown().optional(),
+  request: z.unknown().optional(),
 });
 const AgendaPreviousSchema = z.object({
   etag: z.string(),
@@ -61,11 +62,15 @@ const agendaVersions = (client: AgendaCall, id: string) => {
   return {
     current: async () => {
       const read = AgendaReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params }));
-      return { etag: read.etag, previous: read.previous, document: { agenda: read.agenda, page: read.page } };
+      return {
+        etag: read.etag,
+        previous: read.previous,
+        document: { agenda: read.agenda, page: read.page, request: read.request },
+      };
     },
     previous: async () => {
       const read = AgendaPreviousSchema.parse(await agendaCall(client, AGENDA_PREVIOUS, { params }));
-      return { of: read.of, at: read.at, document: { agenda: read.agenda, page: read.page } };
+      return { of: read.of, at: read.at, document: { agenda: read.agenda, page: read.page, request: read.request } };
     },
     changes: itemChanges,
   };
