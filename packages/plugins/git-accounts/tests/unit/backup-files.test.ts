@@ -14,7 +14,7 @@ import {
   tildePath,
   backupYaml,
 } from '../../daemon/features/backup/files.ts';
-import { BACKUP_FILE_MAX_BYTES } from '../../contract/index.ts';
+import { BACKUP_FILE_MAX_BYTES, blobBody, GITHUB_DOOR_BODY_MAX_CHARS } from '../../contract/index.ts';
 import { HOME, project } from '../support/backup-world.ts';
 
 const keysOf = (value: unknown, path: string[] = []): string[] => {
@@ -169,6 +169,19 @@ describe('the secret-shape scan', () => {
       ],
       HOME,
     );
+    // A file of about 300 KB passes the 1 MiB reading line but NOT our own GitHub door (256 KB of JSON): left out and named too,
+    // never sent to be refused in the middle of the commit.
+    const door = buildBackup(
+      [
+        { project: project({ repos: many(500, 'x'.repeat(250)) }), settings: undefined },
+        { project: project({ id: '33333333-3333-4333-8333-333333333333', name: 'fine' }), settings: undefined },
+      ],
+      HOME,
+    );
+    expect(door.left.large).toHaveLength(1);
+    expect([...door.files.keys()].some(path => path.includes('fine'))).toBe(true);
+    const sent = [...built.files.values()].map(text => JSON.stringify(blobBody(text)).length);
+    expect(Math.max(...sent)).toBeLessThanOrEqual(GITHUB_DOOR_BODY_MAX_CHARS);
     expect(mixed.left.large).toHaveLength(1);
     expect([...mixed.files.keys()].some(path => path.includes('small'))).toBe(true);
   });

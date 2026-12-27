@@ -33,6 +33,17 @@ export const BACKUP_PROJECTS_FOLDER = 'projects';
 export const BACKUP_MAX_PROJECTS = 200;
 /** One backup file is small (a project of 500 repositories and 500 more from elsewhere is a few hundred KB); a bigger one is not ours. */
 export const BACKUP_FILE_MAX_BYTES = 1024 * 1024;
+/**
+ * The most our own GitHub door lets out as ONE request body (JSON characters). A backup file is written as a blob inside such a body, so
+ * the line for WRITING is this one, measured on the body the write really sends; the 1 MiB line above is only what a restore will read.
+ * One fact: the door (daemon/lib/service.ts) takes its limit from here.
+ */
+export const GITHUB_DOOR_BODY_MAX_CHARS = 256 * 1024;
+/** The request body the backup sends to create one file's blob. */
+export const blobBody = (text: string) => ({ content: text, encoding: 'utf-8' }) as const;
+/** Whether one file would pass the door when written. */
+export const fitsTheDoor = (text: string): boolean =>
+  JSON.stringify(blobBody(text)).length <= GITHUB_DOOR_BODY_MAX_CHARS;
 /** The remotes a restore names for one project: every repository it can hold. */
 export const BACKUP_MAX_REMOTES = 1000;
 /** A change is written this long after the last one, so a burst of edits is one commit. */
