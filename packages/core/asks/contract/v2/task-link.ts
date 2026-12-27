@@ -3,6 +3,7 @@
  * group and a topic's waiting count all read THIS one, never a second rule. A mark is a hint to show, never a right: no gate, no start
  * and no yes may read it (any ferret can name any task).
  *
+ * - nothing (`null`): it only TELLS (its one action is Got it), so it asks nothing and is no question.
  * - `owner`: it waits for the owner now.
  * - `owner-later`: the owner put it off; it comes back by the clock.
  * - `lead`: a helper asked its lead (or it rests on its ferret's turn): the owner is not asked.
@@ -12,8 +13,15 @@ export type TaskLinkMark = 'owner' | 'owner-later' | 'lead';
 export const markOf = (item: {
   readonly waiting: 'owner' | 'ferret' | 'snoozed';
   readonly raisedByHelper: boolean;
-}): TaskLinkMark =>
-  item.raisedByHelper || item.waiting === 'ferret' ? 'lead' : item.waiting === 'snoozed' ? 'owner-later' : 'owner';
+  readonly told: boolean;
+}): TaskLinkMark | null =>
+  item.told
+    ? null
+    : item.raisedByHelper || item.waiting === 'ferret'
+      ? 'lead'
+      : item.waiting === 'snoozed'
+        ? 'owner-later'
+        : 'owner';
 
 /** One (open question, task) pair: the question's id, the ferret that raised it, the task it names and its mark. */
 export interface OpenTaskLink {

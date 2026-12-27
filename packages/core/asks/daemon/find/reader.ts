@@ -77,6 +77,7 @@ interface OpenTaskLinkRow {
   readonly waiting: 'owner' | 'ferret';
   readonly snoozed_until: string | null;
   readonly task: string;
+  readonly told: number;
 }
 
 /** One pair as the reader gives it: the item's number, the ferret that raised it, the task it names and who it waits on now. */
@@ -85,6 +86,8 @@ export interface OpenTaskLinkDb {
   readonly from: string | null;
   readonly task: string;
   readonly waiting: 'owner' | 'ferret' | 'snoozed';
+  /** An item whose only action is Got it: it tells and asks nothing. */
+  readonly told: boolean;
 }
 
 const idNumber = (id: string): number => Number(id.slice(1));
@@ -144,13 +147,14 @@ export class FindReader {
     const size = Math.max(1, Math.min(limit, OPEN_TASK_LINKS_PAGE));
     const read = await store.rows<OpenTaskLinkRow>({
       sql: OPEN_TASK_LINKS_SQL,
-      params: [after?.id ?? 0, after?.task ?? '', size + 1],
+      params: [after?.id ?? 0, after?.task ?? '', size + 1, after?.id ?? 0, after?.task ?? '', size + 1, size + 1],
     });
     const now = clock.now();
     const rows = read.slice(0, size).map(row => ({
       id: row.id,
       from: row.from_ferret,
       task: row.task,
+      told: row.told === 1,
       waiting: waitingOf({ state: 'open', waiting: row.waiting, snoozed_until: row.snoozed_until }, now),
     }));
     const last = rows.at(-1);

@@ -381,13 +381,12 @@ export default implementDaemon(manifest, {
               return found;
             };
             const links: OpenTaskLink[] = [];
-            for (const row of page.rows)
-              links.push({
-                ask: `A${String(row.id)}`,
-                from: row.from ?? undefined,
-                task: row.task,
-                mark: markOf({ waiting: row.waiting, raisedByHelper: await helper(row.from) }),
-              });
+            for (const row of page.rows) {
+              const mark = markOf({ waiting: row.waiting, raisedByHelper: await helper(row.from), told: row.told });
+              // A thing that only tells is no question: it gives no pair.
+              if (mark !== null)
+                links.push({ ask: `A${String(row.id)}`, from: row.from ?? undefined, task: row.task, mark });
+            }
             return { links, next: page.next };
           },
           decisionOf: ref =>

@@ -21,7 +21,11 @@ const topic = await topics.createTopic(
 );
 let raised = 0;
 /** An agenda item on the topic, raised by a ferret (as a ferret's `fy agenda add` leaves it), naming these tasks in its links. */
-const ask = async (tasks: readonly string[], ferret = 'ferret-a'): Promise<number> => {
+const ask = async (
+  tasks: readonly string[],
+  ferret = 'ferret-a',
+  action: 'later' | 'got-it' = 'later',
+): Promise<number> => {
   raised += 1;
   const agenda = {
     title: `question ${String(raised)}`,
@@ -29,7 +33,7 @@ const ask = async (tasks: readonly string[], ferret = 'ferret-a'): Promise<numbe
     premise: 'It waits.',
     context: '',
     whereWeAre: 'Waiting.',
-    rounds: [{ action: { type: 'got-it' as const }, after: 'It is put away.' }],
+    rounds: [{ action: { type: action }, after: 'It is put away.' }],
     links: { tasks: [...tasks], artifacts: [] },
   };
   const meta = { requestId: `ask-${String(raised)}`, by: 'host' as const };
@@ -42,7 +46,7 @@ const change = async (sql: string, ...params: readonly unknown[]): Promise<void>
 };
 /** Every pair, page by page, the way a reader walks it. */
 const pairs = async (size = 200) => {
-  const found: { id: number; task: string; waiting: string; from: string | null }[] = [];
+  const found: { id: number; task: string; waiting: string; from: string | null; told: boolean }[] = [];
   let after: { id: number; task: string } | undefined;
   do {
     const page = await rig.service().openTaskLinks(after, size);
@@ -59,6 +63,12 @@ test('an agenda item on a topic names its task in its links, and one read gives 
   expect(await of(id)).toEqual([`${id}:F5001:owner`]);
 });
 
+test('an ask ABOUT a task (the old way) gives its pair too, once, with the same mark', async () => {
+  const id = await ask([]);
+  await change("UPDATE asks SET about_kind = 'task', about_ref = 'F5701' WHERE id = ?", id);
+  expect(await of(id)).toEqual([`${id}:F5701:owner`]);
+});
+
 test('one question that names three tasks is three pairs, and each task once', async () => {
   const id = await ask(['F5101', 'F5102', 'F5103', 'F5101']);
   expect((await of(id)).sort()).toEqual([`${id}:F5101:owner`, `${id}:F5102:owner`, `${id}:F5103:owner`]);
@@ -71,6 +81,24 @@ test('an answered question, a notice and an item nobody’s ferret raised give n
   const notice = await ask(['F5201']);
   await change("UPDATE asks SET kind = 'notice' WHERE id = ?", notice);
   expect(await of(over, human, notice)).toEqual([]);
+});
+
+test('a thing that only tells (its one action is Got it) is no question: its pair carries the told flag, and markOf gives it no mark', async () => {
+  const [told, asks] = [await ask(['F5801'], 'ferret-a', 'got-it'), await ask(['F5801'])];
+  const found = (await pairs()).filter(pair => pair.id === told || pair.id === asks);
+  expect(found.map(pair => `${pair.id}:${String(pair.told)}`).sort()).toEqual([`${asks}:false`, `${told}:true`].sort());
+  expect(markOf({ waiting: 'owner', raisedByHelper: false, told: true })).toBeNull();
+});
+
+test('a question the program raised about a task (a plan to approve, a merge) gives its pair, with no ferret', async () => {
+  const id = await ask([]);
+  await change(
+    "UPDATE asks SET about_kind = 'task', about_ref = 'F5901', raised_by = 'daemon', from_ferret = NULL WHERE id = ?",
+    id,
+  );
+  expect(
+    (await pairs()).filter(pair => pair.id === id).map(pair => `${pair.task}:${String(pair.from)}:${pair.waiting}`),
+  ).toEqual(['F5901:null:owner']);
 });
 
 test('a broken document gives no task and takes nothing from the others', async () => {
@@ -96,11 +124,12 @@ test('says who the question waits on: the owner now, put off for later (and back
 });
 
 test('markOf: owner, owner-later, and lead for a helper’s question or the ferret’s turn', () => {
-  expect(markOf({ waiting: 'owner', raisedByHelper: false })).toBe('owner');
-  expect(markOf({ waiting: 'snoozed', raisedByHelper: false })).toBe('owner-later');
-  expect(markOf({ waiting: 'ferret', raisedByHelper: false })).toBe('lead');
-  expect(markOf({ waiting: 'owner', raisedByHelper: true })).toBe('lead');
-  expect(markOf({ waiting: 'snoozed', raisedByHelper: true })).toBe('lead');
+  const q = { told: false };
+  expect(markOf({ waiting: 'owner', raisedByHelper: false, ...q })).toBe('owner');
+  expect(markOf({ waiting: 'snoozed', raisedByHelper: false, ...q })).toBe('owner-later');
+  expect(markOf({ waiting: 'ferret', raisedByHelper: false, ...q })).toBe('lead');
+  expect(markOf({ waiting: 'owner', raisedByHelper: true, ...q })).toBe('lead');
+  expect(markOf({ waiting: 'snoozed', raisedByHelper: true, ...q })).toBe('lead');
 });
 
 test('walks in pages with no silent limit: more than one page gives every pair once, in order', async () => {
@@ -114,10 +143,35 @@ test('walks in pages with no silent limit: more than one page gives every pair o
 });
 
 test('reads by its index and looks into one document a row: no scan of asks or ask_objects', async () => {
-  const read = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201]);
+  const read = await rig
+    .db()
+    .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201, 0, '', 201, 201]);
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
-  const scans = read.value.map(row => row.detail).filter(line => /^SCAN /u.test(line));
-  expect(scans.filter(line => !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN asks USING INDEX/u.test(line))).toEqual(
-    [],
+  const lines = read.value.map(row => row.detail);
+  const bad = lines.filter(
+    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
   );
+  expect({ lines, bad }).toEqual({ lines, bad: [] });
+});
+
+test('time: 1,000 open items on 300 tasks, a read, then ten answers one after the other, each read again, stays far under a second', async () => {
+  const ids: number[] = [];
+  for (let at = 0; at < 1000; at += 1)
+    ids.push(await ask([`F${String(7000 + (at % 300))}`, `F${String(7000 + ((at * 7) % 300))}`]));
+  const times: number[] = [];
+  const timed = async (): Promise<number> => {
+    const from = performance.now();
+    const found = await pairs();
+    times.push(performance.now() - from);
+    return found.length;
+  };
+  const before = await timed();
+  expect(before).toBeGreaterThan(1000);
+  for (const id of ids.slice(0, 10)) {
+    await change("UPDATE asks SET state = 'answered' WHERE id = ?", id);
+    await timed();
+  }
+  const worst = Math.max(...times);
+  console.log(`open-task-links: ${String(before)} pairs, reads in ms: ${times.map(time => time.toFixed(0)).join(' ')}`);
+  expect(worst).toBeLessThan(1000);
 });
