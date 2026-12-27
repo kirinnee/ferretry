@@ -10,7 +10,8 @@ import type { SessionSendService } from '../../../lib/session/peers/send.ts';
  * With no Mailbox (`'unavailable'`: a daemon composed without one) the wake goes through `fallback`, today's harness
  * seam (`FerretMonitorSend`), so a ferret is still woken. A refusal from the Mailbox is NOT then sent through the
  * fallback: the Mailbox answered, so a second route would double the wake. It throws, and the tick records it against
- * the session as it does any failed wake.
+ * the session as it does any failed wake. A wake that was typed and is NOT PROVED to have landed (`unproven`) throws the same
+ * way: a ferret taken for woken that is not would stand still with nothing on record.
  */
 export class MailboxMonitorSend implements Pick<SessionSendService, 'send'> {
   constructor(
@@ -28,6 +29,7 @@ export class MailboxMonitorSend implements Pick<SessionSendService, 'send'> {
       key: request.sendId,
       text: request.message,
     });
-    if (receipt.kind === 'refused') throw new Error(`the wake was not accepted: ${receipt.reason}`);
+    const failed = receipt.kind === 'refused' ? receipt.reason : receipt.unproven;
+    if (failed !== undefined) throw new Error(`the wake was not accepted: ${failed}`);
   }
 }

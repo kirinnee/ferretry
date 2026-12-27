@@ -1,4 +1,5 @@
 import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
+import { TurnQuestionHeld } from '../../daemon/lib/over-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -79,6 +80,8 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     askFails: false,
     /** The internet went between the check and the act: the port refuses with an OfflineRefusedError. */
     refuse: false,
+    /** The over-without-done judge holds this idle's one question: the port throws TurnQuestionHeld. */
+    judgeHolds: false,
     stopThrows: false,
     stopOutcome: undefined as 'moved' | 'noop' | undefined,
     beforeFacts: undefined as (() => void) | undefined,
@@ -128,6 +131,7 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     composerEmpty: async () => state.composerEmpty,
     ask: async (id, message) => {
       if (state.refuse) throw new OfflineRefusedError();
+      if (state.judgeHolds) throw new TurnQuestionHeld();
       if (state.askFails) throw new Error('refused');
       asked.push(`${id}:${message}`);
       return { delivered: state.delivered };
@@ -1503,6 +1507,22 @@ describe('what the done check never touches', () => {
     // Assert
     should(w.stopCalls).eql([]);
     should(w.stopped).eql([]);
+  });
+});
+
+describe('the done check while the judge holds the idle’s one question', () => {
+  it('should write nothing and ask nothing, then ask at the tick where the judge no longer holds it', async () => {
+    const w = world();
+    w.state.judgeHolds = true;
+    await w.look();
+    await w.look();
+    should(w.asked).eql([]);
+    should(w.phase('f1')).be.undefined();
+    should(w.actions).eql([]);
+    w.state.judgeHolds = false;
+    await w.look();
+    should(w.asked).eql([`f1:${DONE_ASK_MESSAGE}`]);
+    should(w.phase('f1')).equal('asked');
   });
 });
 

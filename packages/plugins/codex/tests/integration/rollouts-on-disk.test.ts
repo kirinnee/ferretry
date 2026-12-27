@@ -141,6 +141,42 @@ describe('Codex rollouts on a real folder', () => {
     expect(await w.rollouts.usage.turns('f1' as FerretId)).toEqual([]);
   });
 
+  test('the reader of what runs in the background gives the own rollout and one sub-agent’s by its id, and nothing on any doubt', async () => {
+    const w = await world();
+    const reader = async () => await w.rollouts.rolloutReader('f1' as FerretId);
+    await w.rollouts.launched(w.specOf('f1'));
+    expect(await reader()).toBeUndefined();
+    const own = `${header('native-a', w.agent('f1'))}${said('own')}`;
+    const sub = `${header('sub-agent', '/elsewhere')}${said('sub')}`;
+    await w.write('f1', 'rollout-a.jsonl', own);
+    await w.write('f1', 'rollout-b.jsonl', sub);
+    const read = await reader();
+
+    expect(await read?.main()).toBe(own);
+    expect(await read?.child('sub-agent')).toBe(sub);
+    expect(await read?.child('nobody')).toBeUndefined();
+    // Two files that both say they are that sub-agent: neither is taken.
+    await w.write('f1', 'rollout-c.jsonl', sub);
+    expect(await read?.child('sub-agent')).toBeUndefined();
+    // The whole folder went after the proof: no text, and nothing throws.
+    await rm(join(w.agent('f1'), 'sessions'), { recursive: true });
+    expect(await read?.main()).toBeUndefined();
+    expect(await read?.child('sub-agent')).toBeUndefined();
+  });
+
+  test('the reader of what runs in the background reads no rollout over 16 MiB', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    const long = said('x'.repeat(17 * 1024 * 1024));
+    await w.write('f1', 'rollout-a.jsonl', `${header('native-a', w.agent('f1'))}${long}`);
+    await w.write('f1', 'rollout-b.jsonl', `${header('sub-agent', '/elsewhere')}${long}`);
+    const read = await w.rollouts.rolloutReader('f1' as FerretId);
+
+    expect(read).toBeDefined();
+    expect(await read?.main()).toBeUndefined();
+    expect(await read?.child('sub-agent')).toBeUndefined();
+  });
+
   test('a rollout that vanishes between its proof and its read reads as nothing, never as another file', async () => {
     const w = await world();
     await w.rollouts.launched(w.specOf('f1'));

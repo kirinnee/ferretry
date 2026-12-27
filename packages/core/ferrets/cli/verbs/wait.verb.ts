@@ -25,6 +25,8 @@ export default defineVerbs(({ api, clock, sleep, exists, verb, first }) => ({
           if (api.result === undefined) throw new Error('this fy has no result read');
           return await api.result(reference, signal);
         },
+        // Renews this wait's lease and reads "over without done".
+        waited: async (reference, seconds, signal) => await api.waited(reference, seconds, signal),
         events: async (reference, after, signal) => await api.eventsAfter(reference, after, signal),
         // The deadline is the shell's cancellable sleep: its signal aborts when the time is up, and a finished wait drops it.
         startDeadline: milliseconds => {

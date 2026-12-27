@@ -24,6 +24,7 @@ export {
   pageTabId,
   RouteLink,
   SegmentSign,
+  segmentById,
   segmentOfPart,
   SelectBox,
   Textarea,
