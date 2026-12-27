@@ -777,7 +777,8 @@ describe('the rows of a saved fill and of a save', () => {
         OWNER,
       ),
     );
-    should(terminalError.message).containEql('a saved password is at least');
+    // A sudo password is never kept at any length: that refusal comes first.
+    should(terminalError.message).equal(NEVER_SAVED_SENTENCE);
     should([prompt.writes, prompt.saves]).eql([[], []]);
     // The line is the minimum itself: a password of exactly that length is kept.
     const { w, request } = await raised();

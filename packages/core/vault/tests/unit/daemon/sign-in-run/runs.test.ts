@@ -411,7 +411,9 @@ describe('SignInRuns: the Save question', () => {
   });
 
   it('should update the account of that username that already signs in at the password address, and add the username address', async () => {
-    const accounts = [{ id: 'WORK_SAM', label: 'Work', username: NAME }];
+    const accounts = [
+      { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+    ];
     const signIns = [
       { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: ['accounts.example.com'], match: [] } },
     ];

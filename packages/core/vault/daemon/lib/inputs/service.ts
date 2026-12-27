@@ -1199,7 +1199,8 @@ export class InputRequestService {
    */
   private async savedView(held: Held): Promise<InputRequest['saved']> {
     const { logins } = this.deps;
-    if (logins === undefined || held.request.state !== 'pending') return undefined;
+    if (logins === undefined || held.request.state !== 'pending' || held.request.target.kind === 'sign-in')
+      return undefined;
     const listing = (await this.listingOf(held)) ?? NO_ACCOUNTS;
     return savedForFields(loginFields(held), held.matchKey, listing, {
       ...(await this.choiceOf(held.request.sessionId)),
