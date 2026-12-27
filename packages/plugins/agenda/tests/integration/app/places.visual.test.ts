@@ -520,6 +520,7 @@ const topicLook = (page: import('playwright-core').Page) =>
       widths: rects.map(each => each.width),
       sameRow: new Set(rects.map(each => Math.round(each.top))).size === 1,
       fills: [...new Set(fills)],
+      answerFont: Number.parseFloat(getComputedStyle(answers[0] as Element).fontSize),
       badge: { text: badge.content, above: px(badge.top) < 0 },
       badgeFill: badge.backgroundColor,
       later: (() => {
@@ -578,6 +579,7 @@ for (const [width, panel, gap, padding, stacked] of [
           inRow: false,
         });
         if (stacked) expect(look.stackGap, 'under each other, 11 px between').toBe(11);
+        expect(look.answerFont, 'the words of an answer are 15 px').toBeGreaterThanOrEqual(15);
         expect(look.fills, 'all filled alike: the pick is a badge, not another fill').toHaveLength(1);
         expect(look.badge.text).toBe('"My pick"');
         expect(look.badge.above, 'the badge sits on the upper edge').toBe(true);

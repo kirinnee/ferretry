@@ -236,16 +236,16 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
       })),
       updatedAt: ago(10),
     };
-  const row = TOPIC_ROWS.find(each => each.id === id);
-  if (route === 'GET /v1/agendas/:id' && row !== undefined)
+  const found = TOPIC_ROWS.find(each => each.id === id);
+  if (route === 'GET /v1/agendas/:id' && found !== undefined)
     return {
-      id: row.id,
-      etag: `${row.id}.v1`,
-      agenda: { title: row.title, premise: 'p', whereWeAre: 'It is open.', links: { tasks: [] } },
+      id: found.id,
+      etag: `${found.id}.v1`,
+      agenda: { title: found.title, premise: 'p', whereWeAre: 'It is open.', links: { tasks: [] } },
       action: {
         type: 'choice',
         options:
-          row.id === 'A71'
+          found.id === 'A71'
             ? [
                 { id: 'north', label: 'On the north side, where the shade lasts until four' },
                 { id: 'middle', label: 'In the middle' },
@@ -255,7 +255,7 @@ const topicAnswerFor = (route: string, id: string | undefined): unknown => {
                 { id: 'green', label: 'Green' },
                 { id: 'blue', label: 'Blue' },
               ],
-        recommended: row.recommended,
+        recommended: found.recommended,
         why: 'It is cheaper.',
       },
     };

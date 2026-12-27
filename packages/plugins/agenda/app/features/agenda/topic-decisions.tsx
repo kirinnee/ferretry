@@ -344,7 +344,7 @@ function Decision({
             key={choice.key}
             onClick={() => void press(choice.key)}
             type="button"
-            variant="outline"
+            variant="primary"
           >
             {choice.label}
           </Button>

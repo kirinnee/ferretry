@@ -59,13 +59,14 @@
   line-height: 1.25;
   clip-path: none;
   overflow: visible;
+  font-size: 15px;
   font-weight: 700;
-  background: color-mix(in srgb, var(--accent) 30%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 62%, var(--surface));
-  color: var(--fg);
 }
-.fy-topic__answers .fy-topic__answer.kt-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 42%, var(--surface));
+/* ONE single answer is no bar over the whole card: 160 to 240 px, at the start, and it has no badge. */
+.fy-topic__answers:has(> .fy-topic__answer:only-child) {
+  grid-auto-flow: row;
+  grid-auto-columns: minmax(160px, 240px);
+  justify-content: start;
 }
 .fy-topic__answers .fy-topic__answer .kt-btn__label {
   display: -webkit-box;

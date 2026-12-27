@@ -175,3 +175,14 @@
 .fy-topic__section[data-seg='where'] {
   --seg: var(--seg-where);
 }
+/* Wide (the page's own width): the words of the parts and of the choices are 15 px, the grey lines 14. */
+@container topic (min-width: 521px) {
+  .fy-topic {
+    --md-font-size: 15px;
+  }
+  .fy-topic__muted,
+  .fy-topic__meta,
+  .fy-topic__why {
+    font-size: 14px;
+  }
+}
