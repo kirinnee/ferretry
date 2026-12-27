@@ -76,7 +76,7 @@ describe('Settings › Updates › copies of your data', () => {
     await settle();
     await press(v.container, 'Delete older copies, 2.0 GB');
     expect(v.container.textContent).toContain(
-      'This deletes 2 copies, from Dec 23, 12:11 to Dec 24, 12:11, 2.0 GB. It cannot be undone. The newest three stay, and Ferretry can go back to the one of Dec 27, 12:11.',
+      'This deletes 2 copies, from Dec 23, 12:11 to Dec 24, 12:11, 2.0 GB. It cannot be undone. The newest three stay, and Ferretry can go back to the one of Dec 27, 12:11. A copy you want to keep for good: move it to another folder first.',
     );
     await press(v.container, 'Keep them');
     expect(v.container.textContent).toContain('Delete older copies');
