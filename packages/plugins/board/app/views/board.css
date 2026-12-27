@@ -1420,6 +1420,25 @@
 .fy-board-list__age {
   text-align: end;
 }
+/* Wide: every part has its own column, so a row with no tag or small word keeps who and age at the right edge. */
+.fy-board-list__sign {
+  grid-column: 1;
+}
+.fy-board-list__link {
+  grid-column: 2;
+}
+.fy-board-list__tag {
+  grid-column: 3;
+}
+.fy-board-list__word {
+  grid-column: 4;
+}
+.fy-board-list__who {
+  grid-column: 5;
+}
+.fy-board-list__age {
+  grid-column: 6;
+}
 /* Narrow (a phone, the side panel): two lines, the whole row is the button. */
 @container board-list (max-width: 639px) {
   .fy-board-list__row {

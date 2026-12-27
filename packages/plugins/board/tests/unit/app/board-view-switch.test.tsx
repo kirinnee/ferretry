@@ -180,3 +180,14 @@ describe('a narrow List row stays two lines high', () => {
     expect(narrow).toMatch(/\.fy-board-list__link \{\s*grid-area: link;\s*(?:\/\*[\s\S]*?\*\/\s*)?min-height: 0;/u);
   });
 });
+
+describe('a wide List row keeps every part in its own column', () => {
+  it('places sign, link, tag, word, who and age in columns 1 to 6, so who and age stand at the right edge with or without a tag', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    const wide = css.slice(0, css.indexOf('@container board-list (max-width: 639px)'));
+    const columns = ['sign', 'link', 'tag', 'word', 'who', 'age'];
+    columns.forEach((part, at) => {
+      expect(wide).toMatch(new RegExp(`\\.fy-board-list__${part} \\{\\s*grid-column: ${String(at + 1)};`, 'u'));
+    });
+  });
+});
