@@ -41,11 +41,28 @@ afterAll(async () => {
 describe('tools the launch mode allows by itself, over a restart (SIT)', () => {
   it('ten quick tools in a row: each is allowed once, none hangs, the reply comes once', async () => {
     const quick = (from: number, to: number) =>
-      Array.from({ length: to - from + 1 }, (_, n) => [ask(`quick-${from + n}`), done(`quick-${from + n}`)]).flat();
+      Array.from({ length: to - from + 1 }, (_, n) => [
+        { permission: ask(`quick-${from + n}`) },
+        done(`quick-${from + n}`),
+      ]).flat();
     await rig.script([[...quick(1, 5), { wait: 6_000 }, ...quick(6, 10), say('J-DONE-ALL'), { end: 'end_turn' }]]);
     const agents = await heldAgents(rig);
     const answersBefore = await inLog(rig, 'permissionAnswer');
     const id = await startFerret(rig, 'Run ten tools.');
+    await Bun.sleep(5_000);
+    console.log(
+      'DEBUGJ',
+      JSON.stringify({
+        log: (
+          await Bun.file(rig.logPath)
+            .text()
+            .catch(() => 'nolog')
+        ).slice(0, 1500),
+        card: await cardOf(rig, id),
+        state: await stateOf(rig, id),
+        daemon: rig.daemon.logs().slice(-1500),
+      }),
+    );
     await waitFor(
       rig,
       'five tools were allowed',
