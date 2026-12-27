@@ -770,7 +770,7 @@ describe('a screen the side column holds', () => {
   };
   const drawn = (word: string): number => text().split(word).length - 1;
 
-  test('ferrets list: on the page that IS the held screen the wide drawer holds it ALONE and the page points at it (one list)', async () => {
+  test('ferrets list: on the page that IS the held screen the wide drawer holds it ALONE and the same address shows the computer’s Home (one list)', async () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', storage: holdingInbox() });
     view = app.view;
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
@@ -778,9 +778,10 @@ describe('a screen the side column holds', () => {
     // Another screen in the slot is not the ferret list either.
     expect(app.view.container.querySelector('.fy-drawer__list')?.hasAttribute('data-holds')).toBe(false);
     expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('inbox page');
-    expect(app.view.container.querySelector('[data-slot="main"]')?.textContent).toContain(
-      'Your ferrets are in the side bar',
-    );
+    const main = app.view.container.querySelector('[data-slot="main"]');
+    expect(main?.querySelector('.fy-home')).not.toBeNull();
+    expect(main?.textContent).not.toContain('Your ferrets are in the side bar');
+    expect(main?.textContent).not.toContain('inbox page');
   });
 
   test('ferrets list: a collapsed rail draws no list, so the page keeps its own copy', async () => {

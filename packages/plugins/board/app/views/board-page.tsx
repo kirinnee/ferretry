@@ -11,7 +11,7 @@
 import { type BoardActivityFilter, type BoardProjectId, UNFILED_PROJECT_ID } from '../../contract/index.ts';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
+import { EmptyFerret, Loading, SelectBox, StaleMark } from '@ferretry/app/ui';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
 import { useWayBack } from '../hooks/use-way-back.ts';
@@ -45,7 +45,7 @@ import {
 import { boardTaskPath } from '../lib/paths.ts';
 import { BoardCountsBar } from './board-counts.tsx';
 import { DEFAULT_SUMMARY_WINDOW, parseSummaryWindow, type SummaryWindow } from '../lib/board-summary.ts';
-import { BoardFilterBar, BoardFilterSheet } from './board-filters.tsx';
+import { BoardFilterPanel, BoardFilterSheet, BoardFilterToggle } from './board-filters.tsx';
 import { BoardNotice } from './board-notice.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
 import { PhoneKanban } from './board-phone.tsx';
@@ -172,6 +172,8 @@ export function BoardPage({
   );
   const [filters, setFilters] = useBoardFilters(filterSearch, writeFilters);
   const scoped = scopeFerret !== null && filters.ferret === scopeFerret;
+  // The big screen's Filters button sits on the toolbar line; its fields open under that line.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const setView = (next: BoardViewId): void => {
     const nextParams = new URLSearchParams(params);
     if (next === 'kanban') nextParams.delete('view');
@@ -426,43 +428,28 @@ export function BoardPage({
   const newerFile = failed && board.machines.some(machine => machine.error === NEWER_FILE_WORDS);
 
   return (
-    <section aria-label="Board" className="fy-board" data-phone={phone ? '' : undefined} data-view={view} ref={pageRef}>
-      <header className="fy-board__head">
-        {/* Inside a project the project page's own tab already says "Board" (J1): the title is for screen readers only there. */}
-        {phone ? null : <h1 className={pinProject === null ? 'fy-board__title' : 'sr-only'}>Board</h1>}
-        <nav aria-label="Board views" className="fy-board__views">
-          {BOARD_VIEWS.map(option => (
-            <button
-              aria-current={view === option ? 'page' : undefined}
-              className="fy-board__view"
-              data-view-tab={option}
-              key={option}
-              onClick={() => setView(option)}
-              title={BOARD_VIEW_HINT[option]}
-              type="button"
-            >
-              {BOARD_VIEW_LABEL[option]}
-            </button>
-          ))}
-        </nav>
-        {phone ? null : <div className="fy-board__tools">{scopeToggle}</div>}
-      </header>
-      {/* Inside a project its sentence goes too (each view's words stay in its tab's tooltip). */}
-      {pinProject === null ? (
-        <p className="fy-board__hint" data-board-hint={view}>
-          {BOARD_VIEW_HINT[view]}
-        </p>
-      ) : null}
+    <section
+      aria-label="Board"
+      className="fy-board"
+      data-phone={phone ? '' : undefined}
+      data-pinned={pinProject === null ? undefined : ''}
+      data-view={view}
+      ref={pageRef}
+    >
+      {/* ONE toolbar line. Each view's own words are its tab's tooltip (the sentence under the tabs is gone). */}
       {phone ? (
         <div className="fy-board__phone-bar">
-          <BoardFilterSheet
-            archive={archive}
-            choices={choices}
-            filters={filters}
-            onChange={next => setFilters(next)}
-            pinnedProject={pinProject}
-            quietFerret={scopeFerret}
-            splitsAgents={model.splitsAgents}
+          <SelectBox
+            className="fy-board__view-select"
+            label="Board view"
+            onChange={next => setView(parseBoardView(next))}
+            options={BOARD_VIEWS.map(option => ({
+              value: option,
+              label: BOARD_VIEW_LABEL[option],
+              hint: BOARD_VIEW_HINT[option],
+            }))}
+            searchable="never"
+            value={view}
           />
           {scopeToggle}
           <BoardCountsBar
@@ -472,26 +459,66 @@ export function BoardPage({
             onActivity={pressCount}
             onOpenArchive={() => setView('archive')}
           />
-        </div>
-      ) : (
-        <>
-          <BoardCountsBar
-            activity={filters.activity}
-            counts={model.counts}
-            finished={finished}
-            onActivity={pressCount}
-            onOpenArchive={() => setView('archive')}
-          />
-          <BoardFilterBar
+          <BoardFilterSheet
             archive={archive}
             choices={choices}
-            defaultOpen={false}
             filters={filters}
             onChange={next => setFilters(next)}
             pinnedProject={pinProject}
             quietFerret={scopeFerret}
             splitsAgents={model.splitsAgents}
           />
+        </div>
+      ) : (
+        <>
+          <header className="fy-board__head">
+            {/* Inside a project the project page's own tab already says "Board" (J1): the title is for screen readers only there. */}
+            <h1 className={pinProject === null ? 'fy-board__title' : 'sr-only'}>Board</h1>
+            <nav aria-label="Board views" className="fy-board__views">
+              {BOARD_VIEWS.map(option => (
+                <button
+                  aria-current={view === option ? 'page' : undefined}
+                  className="fy-board__view"
+                  data-view-tab={option}
+                  key={option}
+                  onClick={() => setView(option)}
+                  title={BOARD_VIEW_HINT[option]}
+                  type="button"
+                >
+                  {BOARD_VIEW_LABEL[option]}
+                </button>
+              ))}
+            </nav>
+            <div className="fy-board__tools">
+              <BoardCountsBar
+                activity={filters.activity}
+                counts={model.counts}
+                finished={finished}
+                onActivity={pressCount}
+                onOpenArchive={() => setView('archive')}
+              />
+              {scopeToggle}
+              <BoardFilterToggle
+                filters={filters}
+                onChange={next => setFilters(next)}
+                onToggle={() => setFiltersOpen(open => !open)}
+                open={filtersOpen}
+                pinnedProject={pinProject}
+                quietFerret={scopeFerret}
+                splitsAgents={model.splitsAgents}
+              />
+            </div>
+          </header>
+          {filtersOpen ? (
+            <BoardFilterPanel
+              archive={archive}
+              choices={choices}
+              filters={filters}
+              onChange={next => setFilters(next)}
+              pinnedProject={pinProject}
+              splitsAgents={model.splitsAgents}
+            />
+          ) : null}
         </>
       )}
       {board.machines.map(machine =>
@@ -549,6 +576,7 @@ export function BoardPage({
               <BoardProject
                 count={0}
                 focus={projectFocus}
+                headed={pinProject === null}
                 machine={null}
                 name={projectNames.get(filters.project) ?? filters.project.slice(0, 8)}
                 projectId={filters.project}
@@ -572,6 +600,7 @@ export function BoardPage({
               onLane={setLane}
               projectName={projectName}
               focus={projectFocus}
+              headed={pinProject === null}
             />
           </>
         ) : (
@@ -580,6 +609,7 @@ export function BoardPage({
             <KanbanView
               env={env}
               focus={projectFocus}
+              headed={pinProject === null}
               hideClosed={hideClosed}
               model={kanbanModel}
               projectName={projectName}

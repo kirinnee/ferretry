@@ -1,5 +1,5 @@
 /**
- * THE BOARD'S HEADER NUMBERS: the health chips (stale, orphaned, active) and "N closed hidden", which opens the Archive.
+ * THE BOARD'S HEADER NUMBERS: the health chips (stale, orphaned, active) that are not 0, and "N closed hidden" when N is over 0, which opens the Archive.
  * What waits on the owner is the Agenda's, so the board draws no To test or Waiting on you pill.
  *
  * Every number is the daemon's own count (`BoardCounts`), summed over the machines read, less the agent cards the
@@ -36,9 +36,12 @@ const pills = (counts: BoardCounts): readonly Pill[] => [
 ];
 
 export function BoardCountsBar({ counts, activity, onActivity, onOpenArchive, finished = 'closed' }: BoardCountsProps) {
+  // A count of 0 is not drawn (it stays while it is the pressed filter, or nobody could lift it); nothing to draw, no bar.
+  const shown = pills(counts).filter(pill => pill.count > 0 || activity === pill.filter);
+  if (shown.length === 0 && counts.closedHidden === 0) return null;
   return (
     <div aria-label="Board totals" className="fy-board-counts" role="toolbar">
-      {pills(counts).map(pill => {
+      {shown.map(pill => {
         const pressed = activity === pill.filter;
         return (
           <button
@@ -46,7 +49,6 @@ export function BoardCountsBar({ counts, activity, onActivity, onOpenArchive, fi
             aria-pressed={pressed}
             className="fy-board-count"
             data-count={pill.filter}
-            data-empty={pill.count === 0 ? '' : undefined}
             data-kind={pill.tone}
             key={pill.filter}
             onClick={() => onActivity(pressed ? null : pill.filter)}
@@ -60,9 +62,11 @@ export function BoardCountsBar({ counts, activity, onActivity, onOpenArchive, fi
           </button>
         );
       })}
-      <button className="fy-board-counts__closed" data-count="closed" onClick={onOpenArchive} type="button">
-        {counts.closedHidden} {finished} hidden
-      </button>
+      {counts.closedHidden > 0 ? (
+        <button className="fy-board-counts__closed" data-count="closed" onClick={onOpenArchive} type="button">
+          {counts.closedHidden} {finished} hidden
+        </button>
+      ) : null}
     </div>
   );
 }

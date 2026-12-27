@@ -60,7 +60,7 @@ test('the composed startup, held-delivery and archive jobs retain an ask by refe
     await transport.answer(
       approval,
       { effect: 'choose', choice: 'Keep going on its own' },
-      { requestId: 'composition-answer', by: 'host' },
+      { requestId: 'composition-answer', by: 'device:phone' },
     );
     const answer = (await transport.answers({ ask: approval })).rows[0];
     if (answer === undefined) throw new Error('no composed owner answer');

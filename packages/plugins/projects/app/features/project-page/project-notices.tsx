@@ -7,7 +7,7 @@ import {
   PROJECTS_CONNECT_ACCOUNT_HOOK,
 } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectPath, projectSettingsScreenPath } from '../../lib/paths.ts';
+import { projectPath } from '../../lib/paths.ts';
 import { isBroadRootSpelling } from '../../lib/registration-model.ts';
 import { HomeFolderWarning } from '../../views/home-folder-warning.tsx';
 import { ArchivedBanner } from '../archive/archived-banner.tsx';
@@ -69,11 +69,7 @@ export function ProjectNotices({
       {moveNote === null ? null : <MovedNotice answer={moveNote} />}
 
       {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
-        <SetupBanner
-          name={project.name}
-          onOpenSteps={() => setFinishing(true)}
-          onOpenSettings={() => onNavigate(projectSettingsScreenPath(daemon, project.id))}
-        />
+        <SetupBanner name={project.name} onOpenSteps={() => setFinishing(true)} />
       )}
       {finishing && (
         <CreateProjectFlow

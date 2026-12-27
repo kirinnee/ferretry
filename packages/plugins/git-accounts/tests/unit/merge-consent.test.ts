@@ -20,6 +20,9 @@ import {
 const ACCOUNT = 'github-4242';
 const PROJECT = '00000000-0000-4000-8000-000000000001';
 const HEAD = 'a'.repeat(40);
+/** What a person's press on the question stores: it is raised as a yes-or-no, so the label they pressed, never `approve` (that hid once that no yes was heard). */
+const YES = { effect: 'choose', choice: 'Yes' } as const;
+const NO = { effect: 'choose', choice: 'No' } as const;
 const BASE_MS = Date.parse('2026-12-08T12:00:00.000Z');
 
 const base64 = (text: string): string => Buffer.from(text).toString('base64');
@@ -410,10 +413,170 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y1', by: 'host' });
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'y1', by: 'device:phone' });
     expect(await w.consent.decide(target())).toEqual({
       allowed: true,
       source: { kind: 'owner-yes', ask: ask!.full.id },
+    });
+  });
+
+  test.each([
+    ['the label a press stores', YES, NO],
+    ['the option’s id', { effect: 'choose', choice: 'yes' }, { effect: 'choose', choice: 'no' }],
+    ['a permission’s words', { effect: 'approve' }, { effect: 'reject' }],
+  ] as const)('a yes is a yes and a no is a no: %s', async (_name, yes, no) => {
+    for (const [said, allowed] of [
+      [yes, true],
+      [no, false],
+    ] as const) {
+      const w = world();
+      await w.consent.decide(target());
+      const [ask] = [...w.store.asks.values()];
+      await owner(w).answer(ask!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+      const verdict = await w.consent.decide(target());
+      expect(verdict.allowed).toBe(allowed);
+      if (!verdict.allowed) expect(verdict.sentence).toContain('The owner said no to merging');
+    }
+  });
+
+  test.each([
+    ['another choice', { effect: 'choose', choice: 'YES' }],
+    ['a choice that only holds the word', { effect: 'choose', choice: 'Yes, later' }],
+    ['no choice', { effect: 'choose' }],
+    ['a Done', { effect: 'done' }],
+    ['a good', { effect: 'good' }],
+  ] as const)('anything else is never a yes, and the ferret still waits: %s', async (_name, said) => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    await owner(w).answer(ask!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(w.store.asks.size).toBe(1);
+  });
+
+  test.each([
+    ['a yes', { ...YES, text: 'yes, but first fix the title' }],
+    ['an approve', { effect: 'approve', text: 'yes, but first fix the title' }],
+    ['no button', { effect: 'clarify', text: 'yes, but first fix the title' }],
+  ] as const)('words beside %s merge nothing: the ferret hears them once and then asks anew', async (_name, said) => {
+    const w = world();
+    await w.consent.decide(target());
+    const [first] = [...w.store.asks.values()];
+    await owner(w).answer(first!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('They said: “yes, but first fix the title”'),
+    });
+    // The words were heard: the next try is a new question, and a plain yes to THAT one merges.
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(w.store.asks.size).toBe(2);
+    const second = [...w.store.asks.values()].at(-1);
+    await owner(w).answer(second!.full.id, YES, { requestId: 'a2', by: 'device:phone' });
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: true,
+      source: { kind: 'owner-yes', ask: second!.full.id },
+    });
+  });
+
+  test('words beside a no: it is a no, and the ferret hears why; very long words are cut', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    await owner(w).answer(
+      ask!.full.id,
+      { ...NO, text: `the tests are red ${'x '.repeat(900)}` },
+      { requestId: 'a1', by: 'host' },
+    );
+    const verdict = await w.consent.decide(target());
+    const sentence = verdict.allowed ? 'allowed' : verdict.sentence;
+    expect(sentence).toContain('The owner said no to merging');
+    expect(sentence).toContain('They said: “the tests are red');
+    expect(sentence.length).toBeLessThan(1_000);
+  });
+
+  test('a question asked back first: the question stays open, and the yes that comes after it is heard', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    await owner(w).answer(
+      ask!.full.id,
+      { effect: 'needs-info', text: 'what is in it?' },
+      { requestId: 'q1', by: 'host' },
+    );
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'a1', by: 'device:phone' });
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: true,
+      source: { kind: 'owner-yes', ask: ask!.full.id },
+    });
+  });
+
+  test.each([
+    ['still open', undefined],
+    ['a yes on it', YES],
+    ['an approve on it', { effect: 'approve' }],
+    ['a no on it', NO],
+  ] as const)(
+    'a question from before a press was heard is asked anew, whatever lies on it: %s',
+    async (_name, said) => {
+      const w = world();
+      await w.consent.decide(target());
+      const [old] = [...w.store.asks.values()];
+      // As it was raised then: the same question under the old key, minutes ago.
+      Object.assign(old!.full, { raiseKey: old!.full.raiseKey?.replace(/^merge-press:/u, 'merge:') });
+      expect(old!.full.raiseKey).toStartWith('merge:');
+      if (said !== undefined) await owner(w).answer(old!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+      for (const consent of [w.consent, w.restart()])
+        expect(await consent.decide(target())).toMatchObject({
+          allowed: false,
+          sentence: expect.stringContaining('Still waiting'),
+        });
+      expect(w.store.asks.size).toBe(2);
+      expect((await w.store.view('agenda').show(old!.full.id))?.state).not.toBe('open');
+      const fresh = [...w.store.asks.values()].at(-1);
+      await owner(w).answer(fresh!.full.id, YES, { requestId: 'a2', by: 'device:phone' });
+      expect(await w.consent.decide(target())).toMatchObject({
+        allowed: true,
+        source: { kind: 'owner-yes', ask: fresh!.full.id },
+      });
+    },
+  );
+
+  test.each(['host', 'warden', 'ferret-2'])(
+    'a yes that is no paired device’s is refused where it is given, and nothing is stored: %s',
+    async by => {
+      const w = world();
+      await w.consent.decide(target());
+      const [ask] = [...w.store.asks.values()];
+      for (const said of [YES, { effect: 'approve' }] as const)
+        expect(
+          await owner(w)
+            .answer(ask!.full.id, said, { requestId: crypto.randomUUID(), by })
+            .catch((error: unknown) => (error as Error).name),
+        ).toBe('AskForbiddenError');
+      expect(w.store.answers).toEqual([]);
+      expect((await w.store.view('agenda').show(ask!.full.id))?.state).toBe('open');
+    },
+  );
+
+  test('and once more where it is read: a yes stored as the machine’s own merges nothing', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'a1', by: 'device:phone' });
+    Object.assign(w.store.answers[0]!, { by: 'host' });
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Answer this one in the Ferretry app.'),
     });
   });
 
@@ -421,7 +584,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y1', by: 'host' });
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'y1', by: 'device:phone' });
     expect((await w.consent.decide(target())).allowed).toBe(true);
     const yes = await w.consent.decide(target());
     if (!yes.allowed) throw new Error('expected approval');
@@ -437,7 +600,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y1', by: 'host' });
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'y1', by: 'device:phone' });
     // The judge passed the new head too: the old yes is still not for it.
     w.passed = 'b'.repeat(40);
     const moved = await w.consent.decide(target({ headSha: 'b'.repeat(40) }));
@@ -449,7 +612,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, { effect: 'reject' }, { requestId: 'n1', by: 'host' });
+    await owner(w).answer(ask!.full.id, NO, { requestId: 'n1', by: 'host' });
     expect(await w.consent.decide(target())).toMatchObject({
       allowed: false,
       sentence: expect.stringContaining('said no'),
@@ -460,7 +623,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y1', by: 'device:phone' });
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'y1', by: 'device:phone' });
     expect((await w.consent.decide(target())).allowed).toBe(true);
   });
 
@@ -468,7 +631,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y1', by: 'host' });
+    await owner(w).answer(ask!.full.id, YES, { requestId: 'y1', by: 'device:phone' });
     w.clock.now += 31 * 60_000;
     const later = await w.consent.decide(target());
     expect(later).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
@@ -497,7 +660,7 @@ describe('the judge’s pass on the current head gates every ferret merge, whoev
   const answeredYes = async (w: World) => {
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'yes', by: 'host' });
+    await w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'yes', by: 'device:phone' });
     const yes = await w.consent.decide(target());
     if (!yes.allowed) throw new Error('expected approval');
     return yes.source;
@@ -682,7 +845,7 @@ describe('review regressions: merge authority at dispatch', () => {
   const approve = async (w: World, gh: ReturnType<typeof ferretRunner>) => {
     await gh.ferret(['pr', 'merge', '12']);
     const ask = [...w.store.asks.values()].at(-1)!;
-    await w.store.view('agenda').answer(ask.full.id, { effect: 'approve' }, { requestId: 'approved', by: 'host' });
+    await w.store.view('agenda').answer(ask.full.id, YES, { requestId: 'approved', by: 'device:phone' });
     return ask.full.id;
   };
 
@@ -823,7 +986,7 @@ describe('review regressions: merge authority at dispatch', () => {
     w.clock.now += 31 * 60_000;
     // The late yes is refused where it is given: the owner is told, and nothing is approved.
     await expect(
-      w.store.view('agenda').answer(second.full.id, { effect: 'approve' }, { requestId: 'late', by: 'host' }),
+      w.store.view('agenda').answer(second.full.id, YES, { requestId: 'late', by: 'device:phone' }),
     ).rejects.toThrow('expired');
     expect((await w.consent.decide(target())).allowed).toBe(false);
     expect(w.store.asks.size).toBe(3);
@@ -862,7 +1025,7 @@ describe('an unanswered ask ends at its deadline, with nobody running the comman
     const [ask] = [...w.store.asks.values()];
     w.clock.now += 31 * MIN;
     await expect(
-      w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'late', by: 'host' }),
+      w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'late', by: 'device:phone' }),
     ).rejects.toThrow('expired');
     expect(w.store.answers).toHaveLength(0);
     // The close that was queued runs when the clock next ticks.
@@ -875,7 +1038,7 @@ describe('an unanswered ask ends at its deadline, with nobody running the comman
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
     w.clock.now += 29 * MIN;
-    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y', by: 'host' });
+    await w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'y', by: 'device:phone' });
     expect(await w.consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'owner-yes' } });
   });
 
@@ -1135,7 +1298,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     const gh = ferretRunner(w);
     await gh.ferret(['pr', 'merge', '12']);
     const [ask] = [...w.store.asks.values()];
-    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y', by: 'host' });
+    await w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'y', by: 'device:phone' });
     expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
     expect(gh.ran).toEqual([immediateMergeArgs('acme/app', 12, 'squash', HEAD)]);
     expect(gh.audits.at(-1)?.detail).toMatchObject({ consent: 'owner-yes', consentRef: ask!.full.id });
@@ -1159,7 +1322,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     const gh = ferretRunner(w);
     await gh.ferret(['pr', 'merge', '12']);
     const [ask] = [...w.store.asks.values()];
-    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y', by: 'host' });
+    await w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'y', by: 'device:phone' });
     expect(await gh.ferret(['pr', 'merge', '12', '--auto'])).toMatchObject({
       refused: expect.stringContaining('--auto'),
     });
@@ -1264,7 +1427,7 @@ describe('consent is looked at again as the last step before the send', () => {
     const gh = ferretRunner(w);
     await gh.ferret(['pr', 'merge', '12']);
     const [ask] = [...w.store.asks.values()];
-    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y', by: 'host' });
+    await w.store.view('agenda').answer(ask!.full.id, YES, { requestId: 'y', by: 'device:phone' });
     const paused = ferretRunner(w, {
       duringAudit: async event => {
         if (event.includes('merge')) w.setting = 'never';
@@ -1484,9 +1647,9 @@ describe('a direct push to the default branch asks the owner about that push (D1
     newSha: NEW,
     ...extra,
   });
-  const answer = async (w: World, effect: 'approve' | 'reject'): Promise<void> => {
+  const answer = async (w: World, said: typeof YES | typeof NO): Promise<void> => {
     const ask = [...w.store.asks.values()].at(-1);
-    await w.store.view('agenda').answer(ask!.full.id, { effect }, { requestId: `push-${ask!.full.id}`, by: 'host' });
+    await w.store.view('agenda').answer(ask!.full.id, said, { requestId: `push-${ask!.full.id}`, by: 'device:phone' });
   };
 
   test('a topic grant does not cover a push: the owner is asked, and the call does not wait', async () => {
@@ -1523,7 +1686,7 @@ describe('a direct push to the default branch asks the owner about that push (D1
   test('his yes is one push of those commits, and no other', async () => {
     const w = world();
     await w.consent.decidePush(push());
-    await answer(w, 'approve');
+    await answer(w, YES);
     expect(await w.consent.decidePush(push())).toMatchObject({ allowed: true, source: { kind: 'owner-yes' } });
     // Spent: the same push asked again is a new question, never the old yes.
     expect(await w.consent.decidePush(push())).toMatchObject({
@@ -1539,7 +1702,7 @@ describe('a direct push to the default branch asks the owner about that push (D1
   test('his no is a no', async () => {
     const w = world();
     await w.consent.decidePush(push());
-    await answer(w, 'reject');
+    await answer(w, NO);
     expect(await w.consent.decidePush(push())).toMatchObject({
       allowed: false,
       sentence: expect.stringContaining('said no'),

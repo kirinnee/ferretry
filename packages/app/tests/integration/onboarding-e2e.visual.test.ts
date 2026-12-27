@@ -768,38 +768,17 @@ describe('the first run, end to end', () => {
         // A machine that is already set up opens no setup flow by itself (it lands on its home); the Pair journey is opened for
         // what only this machine carries.
         await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-        // "Connected" is a toast over the machine's home, not a page; it goes by itself, and a person can send it away.
-        await tab.locator('[data-paired-toast]').waitFor();
-        expect(await tab.locator('[data-paired-toast]').innerText(), 'the toast names the machine').toContain(
+        // "Connected" is said, not drawn, on the machine's own home (its title says whose page it is): the status line stays in the page for a
+        // screen reader, one pixel, clipped, with no close button; it goes by itself.
+        await tab.locator('[data-paired-toast]').waitFor({ state: 'attached' });
+        expect(await tab.locator('[data-paired-toast]').textContent(), 'the toast names the machine').toContain(
           MACHINE_B.name,
         );
-        // The toast sits at the TOP on a phone and a computer alike, so it never covers the step footer, the pinned Next or a bar.
-        const toastBox = await tab.evaluate(chrome => {
-          const rect = (el: Element) => el.getBoundingClientRect();
-          const toast = rect(document.querySelector('[data-paired-toast]') as Element);
-          const over = [...document.querySelectorAll(chrome)]
-            .filter(el => {
-              const box = rect(el);
-              const style = getComputedStyle(el);
-              return (
-                box.width > 0 &&
-                box.height > 0 &&
-                style.visibility !== 'hidden' &&
-                box.left < toast.right &&
-                box.right > toast.left &&
-                box.top < toast.bottom &&
-                box.bottom > toast.top
-              );
-            })
-            .map(
-              el =>
-                `${el.getAttribute('data-slot') ?? el.className} ${Math.round(rect(el).top)}-${Math.round(rect(el).bottom)}`,
-            );
-          return { top: toast.top, bottom: toast.bottom, height: innerHeight, over };
-        }, CHROME);
-        expect(toastBox.top, `the toast is at the top (${JSON.stringify(toastBox)})`).toBeLessThan(toastBox.height / 4);
-        expect(toastBox.over, 'the toast covers no bar').toEqual([]);
-        await tab.getByRole('button', { name: 'Dismiss' }).click();
+        const toastBox = await tab.locator('[data-paired-toast]').evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return { width: box.width, height: box.height };
+        });
+        expect(toastBox.width <= 1 && toastBox.height <= 1, 'the toast is not drawn on the home').toBe(true);
         await tab.evaluate(path => {
           history.pushState(null, '', path);
           dispatchEvent(new PopStateEvent('popstate'));

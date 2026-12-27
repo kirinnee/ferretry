@@ -92,11 +92,11 @@ export const AskRowSchema = z.strictObject({
   harnessPromptKind: z.enum(['permission', 'dialog']).optional(),
   /** With `harnessPrompt`: the prompt's own id, the one the card's panel reports (`harnessPromptIdOfKey`); absent when the key names none. */
   harnessPromptId: z.string().max(200).optional(),
-  /** Present only on a Request (`own`) and on what was made beside one (`twin`): `requestMark`. Absent: an item or a notice. */
-  request: z.enum(['own', 'twin']).optional(),
+  /** Present only on a Request (`own`): `requestMark`. Absent: an item or a notice. */
+  request: z.literal('own').optional(),
   /** Present (`true`) on a Request the owner may put away himself (an ended login, a signed-out GitHub account): `canPutAway`. */
   putAway: z.literal(true).optional(),
-  /** With `request`: the short name a Request and its twins share (`withoutTwins`); absent when it was raised with no key. */
+  /** With `request`: a short name of the Request's key; absent when it was raised with no key. */
   requestKey: z
     .string()
     .regex(/^[0-9a-f]{16}$/u)

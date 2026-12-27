@@ -4,7 +4,6 @@
  * command to allow stands still just as one with a question does. Nothing is known to be all until BOTH lists are read.
  */
 
-import { withoutTwins } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaCall } from './agenda-call.ts';
 import { ME_QUERY, ME_REQUESTS_QUERY } from './ask-find.ts';
@@ -39,7 +38,7 @@ function waitingOf(items: AskList, requests: AskList): WaitingLists {
   const known = made.get(items)?.get(requests);
   if (known !== undefined) return known;
   const ownItems = items.held ? [] : items.rows.filter(row => row.request === undefined);
-  const ownRequests = requests.held ? [] : withoutTwins(requests.rows.filter(row => row.request !== undefined));
+  const ownRequests = requests.held ? [] : requests.rows.filter(row => row.request !== undefined);
   const value: WaitingLists = {
     items: ownItems,
     requests: ownRequests,

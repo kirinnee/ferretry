@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AgendaContext, AskDeliveries } from '../../contract/index.ts';
+import { AgendaContext, AgendaModes, AskDeliveries, TopicsModes } from '../../contract/index.ts';
 import manifest from '../../manifest.ts';
 
 describe('the hooks Asks offers', () => {
@@ -10,6 +10,13 @@ describe('the hooks Asks offers', () => {
     expect(AgendaContext.key.safeParse('board').success).toBe(true);
     expect(AgendaContext.key.safeParse('machine').success).toBe(false);
     expect(manifest.hooks?.offers?.map(o => o.hook)).toContain(AgendaContext);
+  });
+
+  test('both per-ferret switches are declared: a hook Asks asks without declaring throws at every question', () => {
+    const offered = manifest.hooks?.offers?.map(o => o.hook) ?? [];
+    expect(offered).toContain(AgendaModes);
+    expect(offered).toContain(TopicsModes);
+    expect(TopicsModes.takers).toEqual(['topics']);
   });
 
   test('ask.delivery types into a ferret, so one named plugin (conversation) may provide it', () => {

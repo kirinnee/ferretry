@@ -29,6 +29,8 @@ export interface MergeGrantFacts {
   task(id: string): Promise<GrantTask | undefined>;
   /** The owner's word on the topic (Asks). Only `own` grants anything. */
   autonomy(topic: string): Promise<'own' | 'ask' | undefined>;
+  /** Whether Topics is on for the ferret that wants to merge. Off, or a switch that cannot be read: no topic grant (the stored word is not touched). */
+  topicsOn(ferret: string): Promise<boolean>;
   /** Whether the judge passed the task on exactly this commit (Loops). */
   judgePassed(task: string, head: string): Promise<boolean>;
   /** Loops is off, so nothing here passes a commit: the refusal stands and says no word of rounds. Absent: it is on. */

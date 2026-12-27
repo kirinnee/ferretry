@@ -63,6 +63,7 @@ import {
   type RequestMeta,
   RequestMetaSchema,
   requireOwner,
+  requireDeviceForRight,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
@@ -309,6 +310,7 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+        requireDeviceForRight(by, { raiser: ask.raiser, raiseKey: ask.full.raiseKey }, answer);
         if (answer.effect === 'dismiss') {
           // The real store lists a dismissal among the owner's acts (its effect says so); `apply` is not run for it.
           store.sequence += 1;
