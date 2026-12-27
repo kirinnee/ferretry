@@ -4,6 +4,7 @@ import {
   link,
   lstat,
   mkdir,
+  copyFile,
   mkdtemp,
   readFile,
   readlink,
@@ -11,14 +12,16 @@ import {
   rm,
   stat,
   symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
+import { internalRootFolder, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import { ensureInternalRootBases, nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { antigravityHomes } from '../../daemon/lib/home.ts';
+import { ANTIGRAVITY_MEMBER, ANTIGRAVITY_PROGRAM } from '../../daemon/lib/release.ts';
 
 // Antigravity renews its sign-in at its own start and may leave a regular file of its own where Ferretry's link belongs (agy 1.5.32, seen
 // Dec 26). The stand-in agy below does exactly that, by tmp + rename, with made-up words, and every folder is a throwaway one under tmpdir:
@@ -381,4 +384,77 @@ test('by the table: unreadable systemd and (sd-pam) are cured; an agy of this HO
       expect(await exists(join(dirname(w.place()), ASIDE))).toBe(false);
     }
   }
+});
+
+/**
+ * THE INSTALLED agy is not called agy: Ferretry unpacks it as <downloads>/<key>/<version>/<member> (its file is "antigravity"). The path below
+ * is built from the plugin's own facts, so a new member name, key, or folder turns these rows red. A REAL program of that path (a copy of a
+ * shell that waits on its input; a link would show the runtime's path instead), with this ferret's HOME.
+ */
+async function runningInstalled(w: Awaited<ReturnType<typeof world>>, version: string, where?: string) {
+  const file =
+    where ??
+    join(
+      w.parent,
+      'private',
+      internalRootFolder('antigravity', 'downloads'),
+      ANTIGRAVITY_PROGRAM.key,
+      version,
+      ANTIGRAVITY_MEMBER,
+    );
+  await mkdir(dirname(file), { recursive: true });
+  await copyFile(Bun.which('bash') as string, file);
+  await chmod(file, 0o755);
+  const child = Bun.spawn([file, '-c', 'read -t 300 line'], {
+    env: { HOME: at(w.root(), 'home'), PATH: '/nonexistent' },
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  survivors.push({ kill: () => child.kill('SIGKILL') });
+  for (let waited = 0; waited < 5_000; waited += 25) {
+    if ((await readlink(`/proc/${child.pid}/exe`).catch(() => '')).startsWith(file)) break;
+    await Bun.sleep(25);
+  }
+  return { child, file };
+}
+const MAY_RUN = (pid: number) =>
+  `Antigravity renewed its sign-in in this ferret's home, and an Antigravity of this ferret (antigravity, number ${pid}) may still be running. Stop it, then start the ferret again. Nothing was changed.`;
+
+test('the INSTALLED agent (its file is called antigravity, in Ferretry’s own downloads folder) is found: refused, named; also once its file was replaced, and in an older version', async () => {
+  const w = await world();
+  await w.start();
+  await w.agyRenews();
+  const now = await runningInstalled(w, ANTIGRAVITY_PROGRAM.version);
+  expect(await w.start()).toEqual({ ok: false, message: MAY_RUN(now.child.pid) });
+  await unlink(now.file);
+  expect(await w.start()).toEqual({ ok: false, message: MAY_RUN(now.child.pid) });
+  expect((await lstat(w.place())).isFile()).toBe(true);
+  expect(await exists(join(dirname(w.place()), ASIDE))).toBe(false);
+  now.child.kill('SIGKILL');
+  await now.child.exited;
+  const older = await runningInstalled(w, '0.0.1');
+  expect(await w.start()).toEqual({ ok: false, message: MAY_RUN(older.child.pid) });
+  older.child.kill('SIGKILL');
+  await older.child.exited;
+  expect(await w.start()).toEqual({ ok: true });
+});
+
+test('an editor that is called antigravity somewhere else does not strand the ferret, and neither does a table row of one whose environment cannot be read', async () => {
+  const w = await world();
+  await w.start();
+  await w.agyRenews();
+  await runningInstalled(w, ANTIGRAVITY_PROGRAM.version, join(w.parent, 'editor', 'antigravity'));
+  expect(await w.start()).toEqual({ ok: true });
+  const uid = process.getuid?.() ?? 0;
+  const hidden = await world({
+    pids: async () => [11],
+    look: async () => ({
+      owner: uid,
+      programs: ['antigravity'],
+      path: '/opt/editor/antigravity',
+      home: 'unreadable' as const,
+    }),
+  });
+  await hidden.start();
+  await hidden.agyRenews();
+  expect(await hidden.start()).toEqual({ ok: true });
 });

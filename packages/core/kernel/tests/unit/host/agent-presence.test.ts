@@ -9,12 +9,19 @@ import {
 
 const UID = 1000;
 const HOME = '/made/up/agent-homes/ferret-a';
-const look = (programs: string[], home: ProcessLook['home'], owner = UID): ProcessLook => ({ owner, programs, home });
+const look = (programs: string[], home: ProcessLook['home'], owner = UID, path?: string): ProcessLook => ({
+  owner,
+  programs,
+  ...(path === undefined ? {} : { path }),
+  home,
+});
+const FOLDER = '/made/up/home/state/antigravity/downloads/agy';
 const table = (rows: Record<number, ProcessLook | undefined>): ProcessTable => ({
   pids: async () => Object.keys(rows).map(Number),
   look: async pid => rows[pid],
 });
-const ask = (t: ProcessTable) => agentMayRun({ table: t, uid: UID, homes: [HOME], programs: ['agy'] });
+const ask = (t: ProcessTable) =>
+  agentMayRun({ table: t, uid: UID, homes: [HOME], programs: ['agy'], folders: [FOLDER] });
 
 test('an unreadable systemd and (sd-pam) of our own user never count, whatever they hide', async () => {
   const result = await ask(table({ 1: look(['systemd'], 'unreadable'), 2: look(['(sd-pam)'], 'unreadable') }));
@@ -74,4 +81,27 @@ test('a program may be said to a person only in plain characters', () => {
   expect(sayableProgram('a b/../ü')).toBe('ab..');
   expect(sayableProgram('///')).toBe('?');
   expect(sayableProgram('x'.repeat(100))).toHaveLength(32);
+});
+
+test('the installed agent is not called agy: a program whose whole path is in the install folder counts, in any version, also once its file was replaced', async () => {
+  const installed = (version: string) => look(['antigravity'], 'inside', UID, `${FOLDER}/${version}/antigravity`);
+  expect(await ask(table({ 20: installed('1.5.32') }))).toEqual({ kind: 'running', program: 'antigravity', pid: 20 });
+  expect(await ask(table({ 21: installed('1.0.0') }))).toEqual({ kind: 'running', program: 'antigravity', pid: 21 });
+  expect(await ask(table({ 22: look(['antigravity'], 'unreadable', UID, `${FOLDER}/1.5.32/antigravity`) }))).toEqual({
+    kind: 'running',
+    program: 'antigravity',
+    pid: 22,
+  });
+  expect(await ask(table({ 23: look(['antigravity'], 'elsewhere', UID, `${FOLDER}/1.5.32/antigravity`) }))).toEqual({
+    kind: 'clear',
+  });
+});
+
+test('an editor that is called antigravity elsewhere never counts, whatever it hides; a path that only starts like the folder does not either', async () => {
+  expect(await ask(table({ 24: look(['antigravity'], 'unreadable', UID, '/opt/editor/antigravity') }))).toEqual({
+    kind: 'clear',
+  });
+  expect(await ask(table({ 25: look(['antigravity'], 'inside', UID, `${FOLDER}-other/1/antigravity`) }))).toEqual({
+    kind: 'clear',
+  });
 });

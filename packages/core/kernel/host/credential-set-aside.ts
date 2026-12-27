@@ -62,6 +62,13 @@ export async function homeSpellings(fs: Pick<HostFs, 'realpath'>, named: string)
   return real === named ? [named] : [named, real];
 }
 
+/** The folders the agent is installed into (any version below), for each spelling of the daemon's home: `<home>/<plugin downloads folder>/<program>`. */
+export function agentFolders(daemonHomes: readonly string[], downloads: string): readonly string[] {
+  return daemonHomes.flatMap(home =>
+    AGENT_PROGRAMS.map(program => `${home.replace(/\/+$/u, '')}/${downloads}/${program}`),
+  );
+}
+
 /** The base names agy runs under (its program, from where the harness knows it: the one binary it installs is `agy`). */
 const AGENT_PROGRAMS: readonly string[] = ['agy'];
 
@@ -76,6 +83,8 @@ export interface RenewedFile {
   readonly kind: SetAsideKind;
   /** This ferret's home folder as the kernel names it and by its real path: the HOME the agent runs with is one of them or below it. */
   readonly ferretHomes: readonly string[];
+  /** The folders the agent is installed into (`agentFolders`). */
+  readonly agentFolders: readonly string[];
   readonly table: ProcessTable;
 }
 
@@ -96,6 +105,7 @@ export async function moveAsideRenewed(input: RenewedFile): Promise<{ readonly f
     uid: uid as number,
     homes: input.ferretHomes,
     programs: AGENT_PROGRAMS,
+    folders: input.agentFolders,
   });
   if (presence.kind === 'running')
     throw new RootError(

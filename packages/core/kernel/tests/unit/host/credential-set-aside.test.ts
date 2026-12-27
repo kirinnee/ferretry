@@ -5,6 +5,7 @@ import {
   OneAtATime,
   plainEnough,
   SET_ASIDE_MAX_BYTES,
+  agentFolders,
   homeSpellings,
   setAsideName,
   type RenewedFile,
@@ -87,6 +88,7 @@ function setup(
     uid: UID,
     kind: over.kind ?? 'sign-in',
     ferretHomes: ['/made/up/home'],
+    agentFolders: [],
     table: over.table ?? clearTable,
   };
   return { input, there, calls };
@@ -159,5 +161,13 @@ test('the spellings of a home: the name the kernel uses, and its real path when 
   expect(await homeSpellings({ realpath: async () => '/real/home' }, '/a/home')).toEqual(['/a/home', '/real/home']);
   expect(await homeSpellings({ realpath: async () => Promise.reject(new Error('gone')) }, '/a/home')).toEqual([
     '/a/home',
+  ]);
+});
+
+test("the install folders: the agent's folder under the plugin's downloads, once for each spelling of the daemon's home", () => {
+  expect(agentFolders(['/h/'], 'state/antigravity/downloads')).toEqual(['/h/state/antigravity/downloads/agy']);
+  expect(agentFolders(['/a', '/real/a'], 'state/p/downloads')).toEqual([
+    '/a/state/p/downloads/agy',
+    '/real/a/state/p/downloads/agy',
   ]);
 });

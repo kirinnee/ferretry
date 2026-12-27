@@ -80,6 +80,7 @@ import {
 import { identityKey, type TruncationWatcher } from './fence-index.ts';
 import { procTable, type ProcessTable } from './agent-presence.ts';
 import {
+  agentFolders,
   homeSpellings,
   moveAsideRenewed,
   OneAtATime,
@@ -2843,6 +2844,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
               uid: setup.daemonUid,
               kind,
               ferretHomes: await homeSpellings(fs, absolute(root, 'a root')),
+              agentFolders: agentFolders(await homeSpellings(fs, setup.home), internalRootFolder(plugin, 'downloads')),
               table: setup.processTable ?? procTable,
             });
             afterLink = moved.finish;

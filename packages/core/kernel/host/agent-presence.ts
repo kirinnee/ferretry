@@ -10,7 +10,11 @@ import { basename } from 'node:path';
  *  - only a process of the daemon's OWN user, and only one that IS the agent: judged by its program (the link `exe`, else `comm`,
  *    else the first word of `cmdline`). Clearly not the agent = never counts, whatever its environment says or hides (the user's
  *    own `systemd` and `(sd-pam)`, whose environment nobody may read, and a dev server an agent left behind with the same HOME);
- *  - the agent, with HOME inside THIS ferret's home, or with an environment that cannot be read = counts; another HOME = no;
+ *  - "the agent" is a program NAMED `agy`, or one whose whole path (its `exe`, else the first word of its command line; "(deleted)" after an
+ *    update cut off) lies in the folder Ferretry installs it into (`<plugin downloads>/agy/<any version>/`): the installed one is not called agy
+ *    (its file is `antigravity`, and Google's own editor has that name too and hides its environment, so the name alone is never enough);
+ *  - the agent, with HOME inside THIS ferret's home, or with an environment that cannot be read (or is empty while the program still lives) = counts;
+ *    another HOME = no. The environment is read ONLY of a process that is the agent or cannot be told: of any other, and of another user's, nothing;
  *  - nothing at all can be read of a process that still lives = counts (it could be the agent);
  *  - a process that ends while it is looked at, or a zombie, does not count;
  *  - `/proc` itself unreadable, or more than {@link OWN_PROCESS_CAP} processes of our own user = not proved.
@@ -31,14 +35,16 @@ export interface ProcessLook {
   readonly owner: number;
   /** Program names found (exe, comm, first word of cmdline), base names only; empty when none could be read. */
   readonly programs: readonly string[];
+  /** The program's whole path: its `exe` ("(deleted)" cut off), else the first word of its command line; `undefined` when neither could be read. */
+  readonly path?: string;
   /** HOME against the asked-for home: `inside` / `elsewhere` / `unreadable` (the environment could not be read or has no HOME in its head). */
   readonly home: 'inside' | 'elsewhere' | 'unreadable';
 }
 export interface ProcessTable {
   /** Every process number, or a rejection when the table cannot be read. */
   pids(): Promise<readonly number[]>;
-  /** One process, or `undefined` once it is gone. `homes` are the spellings of the ferret's home folder (as the kernel names it, and its real path): HOME equal to one or below one is `inside`. */
-  look(pid: number, homes: readonly string[]): Promise<ProcessLook | undefined>;
+  /** One process, or `undefined` once it is gone. The environment is read only of a process of `ask.uid` that is the agent or cannot be told. */
+  look(pid: number, ask: LookAsk): Promise<ProcessLook | undefined>;
 }
 
 export type AgentPresence =
@@ -46,13 +52,23 @@ export type AgentPresence =
   | { readonly kind: 'running'; readonly program: string; readonly pid: number }
   | { readonly kind: 'unproved'; readonly why: 'table_unreadable' | 'too_many' };
 
-export interface PresenceQuestion {
-  readonly table: ProcessTable;
+/** What a look needs to know: who the agent may be (by name or by the folder it is installed into) and whose HOME counts. */
+export interface LookAsk {
   readonly uid: number;
-  /** This ferret's home folder, spelled as the kernel names it and by its real path (an agent's HOME may be either). */
+  /** This ferret's home folder, spelled as the kernel names it and by its real path (an agent's HOME may be either): HOME equal to one or below one is `inside`. */
   readonly homes: readonly string[];
   /** The base names the agent runs under. */
   readonly programs: readonly string[];
+  /** The folders the agent is installed into (any version below): a program whose whole path lies in one IS the agent whatever its name. */
+  readonly folders: readonly string[];
+}
+
+const isTheAgent = (names: readonly string[], path: string | undefined, ask: LookAsk): boolean =>
+  names.some(name => ask.programs.includes(name)) ||
+  (path !== undefined && ask.folders.some(folder => path.startsWith(`${folder}/`)));
+
+export interface PresenceQuestion extends LookAsk {
+  readonly table: ProcessTable;
 }
 
 export async function agentMayRun(question: PresenceQuestion): Promise<AgentPresence> {
@@ -68,7 +84,7 @@ export async function agentMayRun(question: PresenceQuestion): Promise<AgentPres
     let looks: { pid: number; look: ProcessLook | undefined }[];
     try {
       looks = await Promise.all(
-        pids.slice(at, at + AT_ONCE).map(async pid => ({ pid, look: await question.table.look(pid, question.homes) })),
+        pids.slice(at, at + AT_ONCE).map(async pid => ({ pid, look: await question.table.look(pid, question) })),
       );
     } catch {
       // A look that failed for any reason but "the process is gone" is a table that could not be read: not proved.
@@ -78,12 +94,16 @@ export async function agentMayRun(question: PresenceQuestion): Promise<AgentPres
       if (look === undefined || look.owner !== question.uid) continue;
       own += 1;
       if (own > OWN_PROCESS_CAP) return { kind: 'unproved', why: 'too_many' };
-      const isAgent = look.programs.some(name => question.programs.includes(name));
+      const isAgent = isTheAgent(look.programs, look.path, question);
       // Nothing at all could be read of it: it could be the agent. A readable program that is not the agent never counts.
-      const cannotTell = look.programs.length === 0;
+      const cannotTell = look.programs.length === 0 && look.path === undefined;
       if (!isAgent && !cannotTell) continue;
       if (look.home === 'elsewhere') continue;
-      return { kind: 'running', program: look.programs.find(name => question.programs.includes(name)) ?? '?', pid };
+      return {
+        kind: 'running',
+        program: look.programs.find(name => question.programs.includes(name)) ?? look.programs[0] ?? '?',
+        pid,
+      };
     }
   }
   return { kind: 'clear' };
@@ -123,7 +143,7 @@ export const procTable: ProcessTable = {
     const names = await readdir('/proc');
     return names.filter(name => /^[0-9]+$/u.test(name)).map(Number);
   },
-  async look(pid, homes) {
+  async look(pid, ask) {
     const root = `/proc/${pid}`;
     let owner: number;
     try {
@@ -132,30 +152,45 @@ export const procTable: ProcessTable = {
       if (isGone(error)) return undefined;
       throw error;
     }
-    const [comm, cmdline, exe, environ] = await Promise.all([
+    // Another user's process is never read further: nothing of it is wanted.
+    if (owner !== ask.uid) return { owner, programs: [], home: 'elsewhere' };
+    const [comm, cmdline, exe] = await Promise.all([
       head(`${root}/comm`, COMM_BYTES),
       head(`${root}/cmdline`, CMDLINE_BYTES),
       readlink(`${root}/exe`).catch(error => (isGone(error) ? undefined : ('denied' as const))),
-      head(`${root}/environ`, ENVIRON_BYTES),
     ]);
     // Gone while it was looked at: everything it had answered "not there".
-    if (comm === undefined && cmdline === undefined && environ === undefined && exe === undefined) return undefined;
+    if (comm === undefined && cmdline === undefined && exe === undefined) return undefined;
     const programs: string[] = [];
-    if (typeof exe === 'string') programs.push(basename(exe.replace(/ \(deleted\)$/u, '')));
+    let path: string | undefined;
+    if (typeof exe === 'string') {
+      path = exe.replace(/ \(deleted\)$/u, '');
+      programs.push(basename(path));
+    }
     if (comm !== undefined && comm !== 'denied' && comm.text.trim() !== '') programs.push(comm.text.trim());
     if (cmdline !== undefined && cmdline !== 'denied') {
       const first = cmdline.text.split('\0')[0] ?? '';
-      if (first !== '') programs.push(basename(first));
+      if (first !== '') {
+        programs.push(basename(first));
+        path ??= first;
+      }
     }
+    const withPath = path === undefined ? {} : { path };
+    // The environment is read only of the agent, or of a process nothing is known of: of any other, nothing.
+    if (!isTheAgent(programs, path, ask) && (programs.length > 0 || path !== undefined))
+      return { owner, programs, ...withPath, home: 'elsewhere' };
+    const environ = await head(`${root}/environ`, ENVIRON_BYTES);
     const homeLook = ((): ProcessLook['home'] => {
       if (environ === undefined || environ === 'denied') return 'unreadable';
       const found = environ.text.split('\0').find(entry => entry.startsWith('HOME='));
       // A zombie's environment is empty and read cleanly: no HOME, so it is no agent's home. A big environment cut at the head with no
       // HOME in it is not proved either way.
-      if (found === undefined) return environ.full ? 'unreadable' : 'elsewhere';
+      // An empty one of a program that still lives (it may write over its own) is not proved either; a dead one has no program left.
+      if (found === undefined)
+        return environ.full || (environ.text === '' && typeof exe === 'string') ? 'unreadable' : 'elsewhere';
       const value = found.slice('HOME='.length);
-      return homes.some(home => value === home || value.startsWith(`${home}/`)) ? 'inside' : 'elsewhere';
+      return ask.homes.some(home => value === home || value.startsWith(`${home}/`)) ? 'inside' : 'elsewhere';
     })();
-    return { owner, programs, home: homeLook };
+    return { owner, programs, ...withPath, home: homeLook };
   },
 };

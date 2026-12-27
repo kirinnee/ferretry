@@ -200,14 +200,16 @@ is returned through the API.
    inside the ferret's own home, to ONE fixed name beside the link (`.<token name>.set-aside`, 0600, never read, never logged; a newer one
    replaces the older in the same rename) and makes the link again. It does so only when what stands there is a plain file of our user,
    one name, small, mode 0600 (onboarding.json: nobody else may write it); only when the person's own sign-in file exists (the check runs
-   first); only when no program of this ferret's home runs (the kernel reads `/proc` for a process of our user that IS agy, by its program,
-   with this ferret's HOME or with an environment it cannot read; an unreadable `systemd` or a left-over dev server does not count); and
+   first); only when no program of this ferret's home runs (the kernel reads `/proc` for a process of our user that IS agy: one named `agy`, or one whose whole
+   path lies in Ferretry's own `downloads/agy/` folder in any version, also after its file was replaced, because the installed file is called
+   `antigravity`; with this ferret's HOME or with an environment it cannot read; an unreadable `systemd`, a left-over dev server and Google's
+   own editor, which has the same name and hides its environment, do not count; the environment is read only of such a process); and
    all of it under one lock for that home. Anything else at the name is refused in words ("Start a new Antigravity ferret; this one's chat
    stays."), and a running agy is named by program and number. The set-aside of the sign-in is KEPT until a real try has shown that the
    person's own file still signs in after a ferret renewed (**NOT KNOWN:** Google's side may end the older sign-in when a renewal is made);
    the set-aside of onboarding.json is removed at once. If the person's sign-in is dead, the pane says "Antigravity is signed out on this
    computer. Sign in again." and the ordinary sign-in is the way back. Declared GAPS: one agy that starts between the proof and the link is
-   not covered (a start of one ferret is already one at a time); a configured agy under another program name is not recognised as agy;
+   not covered (a start of one ferret is already one at a time); a configured agy of the person's own, under another name and outside the downloads folder, is not recognised as agy;
    macOS has no file sign-in and is refused as before; the ACP route's dead-sign-in words are agy's own.
    **Messages and Stop, per route.** A message to a ferret is sent by Ferrets the way it always was for a pane ferret, and by the ACP runner's own `session/prompt` for an ACP ferret: this harness offers no `inject`, because Ferrets chooses how a message goes by whether the harness has one, and one would change every send to a default pane ferret (answered busy and queued, a Retry at an idle pane refused). **Stop is named for every ferret, not per route**: Ferrets reads `turnStop` as a property with no ferret to ask, so it cannot follow the ferret's own runner. An ACP ferret keeps Stop (`session/cancel`) whatever its runtime says; a **default pane ferret now also gets Stop** (Escape, pressed only while its pane shows work, never at an idle prompt), where on base Stop was refused. A per-ferret `turnStop` needs a Ferrets contract change and is not made here.
 
