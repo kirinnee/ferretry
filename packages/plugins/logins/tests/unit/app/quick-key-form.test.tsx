@@ -658,8 +658,14 @@ describe('the tile', () => {
   });
 
   it('sends a preset that needs more than a key to the full form straight away', async () => {
-    const [url, ...rest] = ZAI.variables;
-    const needy = { ...ZAI, variables: [{ ...url, value: undefined }, ...rest] };
+    // A model nothing fills in is a value only the person knows (an address would be asked in the quick form).
+    const needy = {
+      ...ZAI,
+      variables: [
+        ...ZAI.variables,
+        { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
+      ],
+    };
     const client = scripted({ 'GET /v1/logins/presets': { presets: [needy] }, [LIST]: loginList(login()) });
     const view = await mount(<AddLoginPanel client={client} />);
     const c = view.container;
