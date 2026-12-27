@@ -23,10 +23,11 @@ import { type Call, clickEvent, PROJECT, refusal, scripted } from './support/cli
 
 const LIST = 'GET /v1/projects';
 const FERRETS = 'GET /v1/ferrets';
-/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal goes on to the Name page, where the person presses again. */
-const afterNext = async (mounted: Mounted): Promise<void> => {
+/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal lands on the Name page, which already shows it. */
+const afterNext = async (mounted: Mounted, waitForNext = true): Promise<void> => {
   await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
   await press(buttonNamed(mounted, 'Make it a project'));
+  if (!waitForNext) return;
   await settled(
     mounted,
     c =>

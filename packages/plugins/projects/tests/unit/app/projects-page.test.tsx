@@ -17,10 +17,11 @@ import { ProjectsPage } from '../../../app/views/projects-page.tsx';
 import { ANSWERED, type Call, clickEvent, ferret, PROJECT, refusal, scripted } from './support/client.ts';
 
 const LIST = 'GET /v1/projects';
-/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal goes on to the Name page, where the person presses again. */
-const afterNext = async (mounted: Mounted): Promise<void> => {
+/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal lands on the Name page, which already shows it. */
+const afterNext = async (mounted: Mounted, waitForNext = true): Promise<void> => {
   await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
   await press(buttonNamed(mounted, 'Make it a project'));
+  if (!waitForNext) return;
   await settled(
     mounted,
     c =>
@@ -122,11 +123,11 @@ const buttonNamed = (mounted: Mounted, text: string): Element =>
   );
 
 /** Drives the Create-a-project flow to its registration: open it, pick the open folder, name step, create. */
-const registerByHand = async (mounted: Mounted, _path: string): Promise<void> => {
+const registerByHand = async (mounted: Mounted, _path: string, waitForNext = true): Promise<void> => {
   await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
   await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
   await press(buttonNamed(mounted, 'Next'));
-  await afterNext(mounted);
+  await afterNext(mounted, waitForNext);
 };
 
 const registry = (rows: readonly ProjectInfo[], ferrets: readonly FerretRow[] = []) =>
@@ -597,7 +598,7 @@ describe('ProjectsPage', () => {
 
     const mounted = await mount(page(workstation, 'workstation'));
     await settled(mounted, c => c.querySelector('h3') !== null, 'the workstation registry');
-    await registerByHand(mounted, '/home/k/scratch');
+    await registerByHand(mounted, '/home/k/scratch', false);
 
     // The reader moves to the OTHER daemon while the write is still open.
     await mounted.render(page(laptop, 'laptop'));
@@ -635,7 +636,7 @@ describe('ProjectsPage', () => {
 
     const mounted = await mount(page(before, 'workstation'));
     await settled(mounted, c => c.querySelector('[data-registered-state="empty"]') !== null, 'the empty registry');
-    await registerByHand(mounted, '/home/k/scratch');
+    await registerByHand(mounted, '/home/k/scratch', false);
 
     // Same daemon id, a new client: a re-pair, not a different machine. The status must still be dropped, because the
     // refusal belongs to a credential that no longer exists.
