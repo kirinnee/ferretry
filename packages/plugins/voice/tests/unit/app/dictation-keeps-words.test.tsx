@@ -90,7 +90,33 @@ describe('a box that goes while its take runs keeps the words said', () => {
     expect(kept).toEqual(['ready to read']);
   });
 
-  it('an engine that never answers: after the guard the words heard so far land and the engine is ended', async () => {
+  it('an engine that shows nothing while it hears and answers seconds after Stop (Parakeet): the whole answer lands, once', async () => {
+    const { kept, rec, view } = await begun({ endsOnStop: false });
+    await view.unmount();
+    // Everything due inside a few seconds runs (the microphone's second included); the engine has not answered, nothing is landed or given up.
+    await interact(() => rec.fireTimers(3_000));
+    await later(20);
+    expect(kept).toEqual([]);
+    await interact(() => rec.speak('the whole answer after stop'));
+    await interact(() => rec.end());
+    await later(20);
+    expect(kept).toEqual(['the whole answer after stop']);
+  });
+
+  it('live words so far, then the answer comes later: the ANSWER lands, not the beginning', async () => {
+    const { kept, rec, view } = await begun({ endsOnStop: false });
+    await interact(() => rec.speak('the beginning'));
+    await view.unmount();
+    await interact(() => rec.fireTimers(3_000));
+    await later(20);
+    expect(kept).toEqual([]);
+    await interact(() => rec.result([{ text: 'the beginning and the rest of it', final: true }]));
+    await interact(() => rec.end());
+    await later(20);
+    expect(kept).toEqual(['the beginning and the rest of it']);
+  });
+
+  it('an engine that never answers: after its limit the words heard so far land and the engine is ended', async () => {
     const { kept, rec, view } = await begun({ endsOnStop: false });
     await interact(() => rec.speak('heard so far'));
     await view.unmount();

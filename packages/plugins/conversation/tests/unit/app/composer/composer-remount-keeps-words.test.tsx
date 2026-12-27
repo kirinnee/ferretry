@@ -413,4 +413,114 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     await second.unmount();
     outbox.stop();
   });
+
+  test('a snapshot that comes AFTER the stream opened (first contact later than the open) never takes them away', async () => {
+    // Arrange — typed with the signal up; the box goes; the signal goes; the words arrive; the box is drawn in the dark.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+    machine.dark();
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+    await settle();
+    expect(second.shown()).toBe('Please add the second form');
+
+    // Act — the machine's snapshot (its older draft) comes only now.
+    machine.light();
+    await settle();
+
+    // Assert
+    expect(second.shown()).toBe('Please add the second form');
+    expect(machine.text).toBe('Please add the second form');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('words that arrive while the box is already drawn but not yet greeted stand after the snapshot too', async () => {
+    // Arrange — the box is drawn in the dark with the older words.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+    machine.dark();
+    const second = await draw();
+    expect(second.shown()).toBe('Please add');
+
+    // Act — the words come into the box on screen, then the machine greets it.
+    keepWords(drafts, scope, 'the second form');
+    await settle();
+    expect(second.shown()).toBe('Please add the second form');
+    machine.light();
+    await settle();
+
+    // Assert
+    expect(second.shown()).toBe('Please add the second form');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('words he sent before the machine greeted the box do not come back', async () => {
+    // Arrange — the words are in the box (no signal); the person sends the message.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+    machine.dark();
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+    expect(second.shown()).toBe('Please add the second form');
+    await second.send();
+    expect(second.shown()).toBe('');
+
+    // Act — the signal comes back.
+    machine.light();
+    await settle();
+
+    // Assert — the message waits once, and the box stays empty: nothing is added a second time.
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add the second form']);
+    expect(second.shown()).toBe('');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('a short word is not taken as present because it stands inside another: "yes" after "yesterday"', async () => {
+    // Arrange — the machine holds "yesterday"; a late "yes" arrives while the box is gone.
+    const machine = new Machine();
+    machine.text = 'yesterday';
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'yesterday');
+
+    // Act
+    keepWords(drafts, scope, 'yes');
+    const box = await draw();
+    await settle();
+
+    // Assert
+    expect(box.shown()).toBe('yesterday yes');
+    expect(machine.text).toBe('yesterday yes');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('guard: a message sent while a take runs takes only the sent words; the words that land after stand once', async () => {
+    // Arrange — "Please add" is in the box and is sent (no signal, so it waits as a message).
+    const { drafts, scope, outbox, draw } = await setup();
+    const box = await draw();
+    await box.type('Please add');
+    await box.send();
+
+    // Act — the words of the take that ran meanwhile land.
+    keepWords(drafts, scope, 'the second form');
+    await settle();
+
+    // Assert
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add']);
+    expect(box.shown()).toBe('the second form');
+    await box.unmount();
+    outbox.stop();
+  });
 });
