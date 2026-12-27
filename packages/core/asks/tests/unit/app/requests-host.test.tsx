@@ -7,8 +7,11 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import {
   type BackgroundViewProps,
+  COMING_MS,
+  expectRequestOnScreen,
   holdRequestOnScreen,
   openRequest,
+  settleRequestComing,
   type RequestCard,
   type RequestKind,
   useRegisterRequestKind,
@@ -368,6 +371,92 @@ describe('the Requests modal', () => {
       release();
       await mounted.unmount();
     }
+  });
+
+  describe('while the page says its card is coming', () => {
+    /** Counts every moment a dialog is in the document, as the page opens: a window that stands for one frame is a flash. */
+    const watchDialogs = () => {
+      const seen = { windows: 0 };
+      const observer = new MutationObserver(records => {
+        for (const record of records)
+          for (const node of record.addedNodes)
+            if (node instanceof Element && (node.matches('[role="dialog"]') || node.querySelector('[role="dialog"]')))
+              seen.windows += 1;
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      return { seen, stop: () => observer.disconnect() };
+    };
+
+    it('never opens the window, in any render, when the window reads its list first and the card reads later', async () => {
+      const world = rig([card('a')]);
+      const watch = watchDialogs();
+      const leave = expectRequestOnScreen('m', 'A1');
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      let release: (() => void) | undefined;
+      try {
+        await settle();
+        expect(dialogs()).toBe(0);
+        // The card has read: it holds the ask, and what was coming has come.
+        release = holdRequestOnScreen('m', 'A1');
+        await settle();
+        expect(dialogs()).toBe(0);
+        expect(watch.seen.windows).toBe(0);
+      } finally {
+        release?.();
+        leave();
+        watch.stop();
+        await mounted.unmount();
+      }
+    });
+
+    it('opens the window at once when the card says it will not come (a page that fails)', async () => {
+      const world = rig([card('a')]);
+      expectRequestOnScreen('m', 'A1');
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        expect(shown()).toBeNull();
+        await interact(() => settleRequestComing('m', 'A1'));
+        await settle();
+        expect(shown()).toBe('a');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('opens the window after 3 seconds when nothing ever comes (a page that hangs)', async () => {
+      const world = rig([card('a')]);
+      expectRequestOnScreen('m', 'A1');
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => clock.advance(COMING_MS - 100));
+        await settle();
+        expect(shown()).toBeNull();
+        await interact(() => clock.advance(200));
+        await settle();
+        expect(shown()).toBe('a');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('holds back only its own ask: another id, or the same id on another machine, still shows', async () => {
+      const world = rig([card('a'), card('b')]);
+      const away = expectRequestOnScreen('other', 'A1');
+      const leave = expectRequestOnScreen('m', 'A2');
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        // B (A2) is coming; A (A1) is not coming here, though it is on another machine.
+        expect(shown()).toBe('a');
+        expect(document.body.querySelector('[data-requests-more]')).toBeNull();
+      } finally {
+        away();
+        leave();
+        await mounted.unmount();
+      }
+    });
   });
 
   it('opens no window when the app was opened by a tap on an ask whose card is already on the page', async () => {

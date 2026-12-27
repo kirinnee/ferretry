@@ -1,18 +1,22 @@
 /** The request seam: a plugin's background view registers its kind for one machine, and the Requests modal reads it back. */
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
+  COMING_MS,
+  expectRequestOnScreen,
   holdRequestOnScreen,
   isRequestOnScreen,
   openRequest,
   type RequestKind,
   requestOpens,
+  settleRequestComing,
   useRegisterRequestKind,
+  useRequestHeld,
   useRequestKinds,
   useRequestOnScreen,
   useRequestOnScreenTitle,
   useRequestsOnScreen,
 } from '../../../src/index.ts';
-import { ensureDom, interact, mount } from '../../../src/testing/index.ts';
+import { ensureDom, installManualClock, interact, type ManualClock, mount } from '../../../src/testing/index.ts';
 
 ensureDom();
 
@@ -182,6 +186,79 @@ describe('an ask whose own card is on the page', () => {
     await other.unmount();
     expect(isRequestOnScreen('own-h', 'A4')).toBe(false);
     await holder.unmount();
+    await reader.unmount();
+  });
+});
+
+describe('an ask whose card is COMING (its page knows the address, the card has not read yet)', () => {
+  let clock: ManualClock;
+  beforeEach(() => {
+    clock = installManualClock();
+  });
+  afterEach(() => clock.restore());
+
+  it('is on the screen for the window but not held by a card, and only for its own machine and ask', () => {
+    const leave = expectRequestOnScreen('soon-m', 'A1');
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(true);
+    expect(isRequestOnScreen('soon-m', 'A2')).toBe(false);
+    expect(isRequestOnScreen('elsewhere', 'A1')).toBe(false);
+    leave();
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(false);
+  });
+
+  it('ends after 3 seconds in any case: an ask is never hidden by a page that does not draw it', () => {
+    expectRequestOnScreen('soon-m', 'A1');
+    clock.advance(COMING_MS - 1);
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(true);
+    clock.advance(1);
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(false);
+  });
+
+  it('ends at once when a card holds the ask, and the hold then stands for itself until it goes', () => {
+    const leave = expectRequestOnScreen('soon-m', 'A1');
+    const release = holdRequestOnScreen('soon-m', 'A1');
+    // The page leaving does not matter now, and the 3 seconds are not waited for: the hold is what keeps the ask on screen.
+    clock.advance(COMING_MS + 1);
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(true);
+    release();
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(false);
+    leave();
+  });
+
+  it('ends at once when the card says it will not come (no request, gone, failed)', () => {
+    const leave = expectRequestOnScreen('soon-m', 'A1');
+    settleRequestComing('soon-m', 'A2');
+    settleRequestComing('elsewhere', 'A1');
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(true);
+    settleRequestComing('soon-m', 'A1');
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(false);
+    leave();
+  });
+
+  it('is counted: one page leaving does not take away another that still says it is coming', () => {
+    const first = expectRequestOnScreen('soon-m', 'A1');
+    const second = expectRequestOnScreen('soon-m', 'A1');
+    first();
+    first();
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(true);
+    second();
+    expect(isRequestOnScreen('soon-m', 'A1')).toBe(false);
+  });
+
+  it('is not HELD: the page draws by the card it really has, never by one that is only coming', async () => {
+    const Held = () => <span data-held="">{String(useRequestHeld('soon-m', 'A1'))}</span>;
+    const reader = await mount(<Held />);
+    const read = (): string | null | undefined => reader.container.querySelector('[data-held]')?.textContent;
+    const leave = expectRequestOnScreen('soon-m', 'A1');
+    await interact(() => undefined);
+    expect(read()).toBe('false');
+    const release = holdRequestOnScreen('soon-m', 'A1');
+    await interact(() => undefined);
+    expect(read()).toBe('true');
+    release();
+    leave();
+    await interact(() => undefined);
+    expect(read()).toBe('false');
     await reader.unmount();
   });
 });
