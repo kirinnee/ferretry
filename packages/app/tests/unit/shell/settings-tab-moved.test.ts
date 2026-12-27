@@ -1,0 +1,44 @@
+import { describe, expect, test } from 'bun:test';
+import { MOVED_SETTINGS_TABS, resolveSettingsTab } from '../../../src/shell/settings-tab.ts';
+
+/** The tabs a machine lists: the kernel's own Plugins tab, and another plugin's tab of the same name. */
+const tabs = [
+  { plugin: 'kernel', id: 'name' },
+  { plugin: 'kernel', id: 'plugins' },
+  { plugin: 'accounts', id: 'plugins' },
+] as const;
+
+describe('a settings tab that moved opens the tab that took its place', () => {
+  test('the old Machine › Plugins address opens the kernel\u2019s one Plugins tab', () => {
+    expect(resolveSettingsTab(tabs, 'plugin-host', 'plugins')).toEqual({
+      kind: 'tab',
+      tab: { plugin: 'kernel', id: 'plugins' },
+    });
+  });
+
+  test('it holds with Plugin Host off: the shell answers, nothing asks the plugin that is gone', () => {
+    // The listed tabs never name plugin-host here, which is exactly the machine with it off.
+    expect(tabs.some(tab => tab.plugin === 'plugin-host')).toBe(false);
+    expect(resolveSettingsTab(tabs, 'plugin-host', 'plugins').kind).toBe('tab');
+  });
+
+  test('the table is the one place, and holds exactly the one move', () => {
+    expect(MOVED_SETTINGS_TABS).toEqual({ 'plugin-host/plugins': { plugin: 'kernel', id: 'plugins' } });
+  });
+
+  test('a name nothing answers to is still said as missing, a bare plugin name is not moved', () => {
+    expect(resolveSettingsTab(tabs, 'plugin-host', undefined)).toEqual({ kind: 'missing', name: 'plugin-host' });
+    expect(resolveSettingsTab(tabs, 'plugin-host', 'other')).toEqual({ kind: 'missing', name: 'plugin-host/other' });
+  });
+
+  test('the kernel\u2019s own address and another plugin\u2019s tab of the same id are unchanged', () => {
+    expect(resolveSettingsTab(tabs, 'kernel', 'plugins')).toEqual({
+      kind: 'tab',
+      tab: { plugin: 'kernel', id: 'plugins' },
+    });
+    expect(resolveSettingsTab(tabs, 'accounts', 'plugins')).toEqual({
+      kind: 'tab',
+      tab: { plugin: 'accounts', id: 'plugins' },
+    });
+  });
+});
