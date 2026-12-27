@@ -353,6 +353,22 @@ describe('the segments an item with a page draws', () => {
     );
   });
 
+  it('draws Context once for a page with around, never the item\u2019s own context beside it, and no Context part for a page without around', async () => {
+    const both = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (both.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={both} />);
+    const names = [...mounted.container.querySelectorAll('.fy-ask-part__label')].map(each => each.textContent);
+    expect(names.filter(each => each === 'Context')).toHaveLength(1);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+    await mounted.unmount();
+    const none = withPage({ type: 'got-it', leftOut: [], tabs: [] });
+    (none.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={none} />);
+    expect(mounted.container.querySelector('[data-seg="around"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+  });
+
   it('reads basis, around and idea from the page, and none of them from an item without them', () => {
     const words = roundWords(
       withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
