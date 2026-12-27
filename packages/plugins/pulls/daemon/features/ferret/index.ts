@@ -100,6 +100,8 @@ export const ferretPullRoutes = (deps: FerretPullDeps) => {
       const tree = place.trees.find(each => standsIn(each.path, place.folder));
       // The branch the folder is on NOW (its own `.git/HEAD`), so a ferret in a hand-made checkout, or one that switched
       // branch, gets the right PR. Only when Ferrets cannot read it do we fall back to the branch a managed worktree was made on.
+      // Of another folder than the ferret's own, only what `fy` read there and sent is its branch: never the own folder's.
+      if (asked[0] === undefined && place !== own) return unavailable('no-branch');
       const live = asked[0] === undefined ? await ferrets?.workBranch?.(ferret) : undefined;
       if (asked[0] === undefined && live?.state === 'not-git') return unavailable('not-git');
       const branch =

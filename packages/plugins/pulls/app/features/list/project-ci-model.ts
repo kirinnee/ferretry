@@ -61,27 +61,40 @@ export const checksReading = (reading: Reading, need: CheckNeed): ChecksReading 
 const WORST: readonly CiState[] = ['failing', 'running', 'queued', 'cancelled', 'passing', 'none'];
 const rank = (ci: CiState): number => WORST.indexOf(ci);
 
+export type CiStateFilter = 'running' | 'failed';
+
 export interface CiScope {
   /** `owner/name` of the one repository the tab is narrowed to. */
   readonly repo?: string;
   readonly branch?: string;
+  /** The chips: running (or waiting) commits only, or failed ones only. Absent = all. */
+  readonly state?: CiStateFilter;
 }
 
 export const readCiScope = (search: string): CiScope => {
   const params = new URLSearchParams(search);
   const repo = params.get('repo');
   const branch = params.get('branch');
-  return { ...(repo === null || repo === '' ? {} : { repo }), ...(branch === null || branch === '' ? {} : { branch }) };
+  const state = params.get('state');
+  return {
+    ...(state === 'running' || state === 'failed' ? { state } : {}),
+    ...(repo === null || repo === '' ? {} : { repo }),
+    ...(branch === null || branch === '' ? {} : { branch }),
+  };
 };
 
 /** The address after `changes` (a key set to `undefined` is cleared); every other parameter (`?tab=runs`) stays. */
 export const withCiScope = (
   pathname: string,
   search: string,
-  changes: { readonly repo?: string | undefined; readonly branch?: string | undefined },
+  changes: {
+    readonly repo?: string | undefined;
+    readonly branch?: string | undefined;
+    readonly state?: CiStateFilter | undefined;
+  },
 ): string => {
   const params = new URLSearchParams(search);
-  for (const key of ['repo', 'branch'] as const) {
+  for (const key of ['repo', 'branch', 'state'] as const) {
     if (!(key in changes)) continue;
     const value = changes[key];
     if (value === undefined) params.delete(key);
@@ -98,6 +111,8 @@ export interface CiMainCard {
   readonly facts: RepoFacts;
   /** The repository has no CI at all: Actions off or never used, and main's newest commit has no run. */
   readonly noCi: boolean;
+  /** The row of main's newest commit (its workflows), when the held runs include it: a press opens it in place. */
+  readonly row?: CiCommitRow;
 }
 
 /** ONE commit on ONE branch: its workflows (each one's newest try) as a single row with the worst state. */
@@ -116,6 +131,8 @@ export interface CiCommitRow {
   readonly open: WatchedRun;
   readonly workflows: readonly WatchedRun[];
   readonly onMain: boolean;
+  /** The held open PR whose branch and commit this is, when there is one. */
+  readonly pr?: number;
 }
 
 export interface CiTab {
@@ -124,6 +141,8 @@ export interface CiTab {
   /** What the filters can name. */
   readonly repos: readonly string[];
   readonly branches: readonly string[];
+  /** Commits running or waiting, and failed ones, before the chips narrow the list. */
+  readonly counts: { readonly running: number; readonly failed: number };
 }
 
 const newestTry = (runs: readonly WatchedRun[]): WatchedRun[] => {
@@ -147,47 +166,102 @@ export function ciTab(view: WatchProjectView, scope: CiScope = {}): CiTab {
     const facts = repoFacts(watched);
     const runs = watched.runs ?? [];
     for (const run of runs) if (run.branch !== '') branches.add(run.branch);
-    if (scope.repo !== undefined && scope.repo !== name) continue;
     const noCi = facts.mainState === 'read' && facts.runsState === 'empty' && facts.ci.code === 'none';
-    mains.push({ repo: watched.repo, facts, noCi });
     const groups = new Map<string, WatchedRun[]>();
     for (const run of runs) {
-      if (scope.branch !== undefined && run.branch !== scope.branch) continue;
       const key = `${name}|${run.branch}|${run.headSha ?? `run-${run.id}`}`;
       groups.set(key, [...(groups.get(key) ?? []), run]);
     }
+    const mine: CiCommitRow[] = [];
     for (const [key, all] of groups) {
       const tries = newestTry(all);
       const worst = [...tries].sort(
         (a, b) => rank(a.ci) - rank(b.ci) || b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id,
       )[0];
       if (worst === undefined) continue;
-      const ci = worst.ci;
       const going = tries.some(each => each.ci === 'running' || each.ci === 'queued');
       const updatedAt = tries.reduce((at, each) => (each.updatedAt > at ? each.updatedAt : at), '');
-      const startedAt = tries.reduce((at, each) => (each.startedAt < at ? each.startedAt : at), worst.startedAt);
       const commit = watched.main?.commits.find(each => each.sha === worst.headSha);
-      rows.push({
+      const pr = watched.pulls.find(each => each.headRef === worst.branch && each.headSha === worst.headSha);
+      mine.push({
         key,
         repo: watched.repo,
         branch: worst.branch,
         ...(worst.headSha === undefined ? {} : { sha: worst.headSha }),
         title: commit?.line ?? worst.title,
         ...(worst.by === undefined ? {} : { by: worst.by }),
-        ci,
+        ci: worst.ci,
         updatedAt,
-        ...(going ? {} : { minutes: runMinutes({ startedAt, updatedAt }) }),
+        // The longest SINGLE workflow, never first start to last end: a nightly or a run started again next day is not 1,440 min.
+        ...(going ? {} : { minutes: Math.max(...tries.map(each => runMinutes(each))) }),
         open: worst,
-        workflows: tries,
+        workflows: [...tries].sort((a, b) => rank(a.ci) - rank(b.ci) || a.name.localeCompare(b.name)),
         onMain: worst.branch === watched.main?.branch,
+        ...(pr === undefined ? {} : { pr: pr.number }),
       });
     }
+    const newest = watched.main?.commits[0];
+    const row = newest === undefined ? undefined : mine.find(each => each.sha === newest.sha && each.onMain);
+    if (scope.repo !== undefined && scope.repo !== name) continue;
+    mains.push({ repo: watched.repo, facts, noCi, ...(row === undefined ? {} : { row }) });
+    for (const each of mine) if (scope.branch === undefined || each.branch === scope.branch) rows.push(each);
   }
-  rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.key.localeCompare(b.key));
+  const counts = {
+    running: rows.filter(each => each.ci === 'running' || each.ci === 'queued').length,
+    failed: rows.filter(each => each.ci === 'failing').length,
+  };
+  const shown =
+    scope.state === 'running'
+      ? rows.filter(each => each.ci === 'running' || each.ci === 'queued')
+      : scope.state === 'failed'
+        ? rows.filter(each => each.ci === 'failing')
+        : rows;
+  shown.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.key.localeCompare(b.key));
   return {
     mains,
-    rows,
+    rows: shown,
+    counts,
     repos: view.repos.map(each => repoName(each.repo)),
     branches: [...branches].sort(),
   };
+}
+
+// ─── words of the CI tab's rows ───────────────────────────────────────────────────────────────────────────────────
+
+/** "3 min", "2 h", "4 d": how long ago, in the one short form the CI rows use ("now" under a minute). */
+export function ageWords(now: number, instant: string): string {
+  const at = Date.parse(instant);
+  if (Number.isNaN(at)) return instant;
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
+}
+
+/** Whole minutes a running workflow has been going (at least 1), the longest of those still going in `workflows`. */
+export const runningMinutes = (workflows: readonly WatchedRun[], now: number): number =>
+  Math.max(
+    1,
+    ...workflows
+      .filter(each => each.ci === 'running')
+      .map(each => Math.max(1, Math.round((now - Date.parse(each.startedAt)) / 60_000))),
+  );
+
+/** The one word at the right of a row: Fails, Runs 3 min, Waits, Cancelled, or how long a passing one took. */
+export function rowWord(ci: CiState, minutes: number | undefined, running: number): string {
+  switch (ci) {
+    case 'failing':
+      return 'Fails';
+    case 'running':
+      return `Runs ${running} min`;
+    case 'queued':
+      return 'Waits';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'passing':
+      return minutes === undefined ? 'Passes' : `${minutes} min`;
+    case 'none':
+      return 'No CI';
+  }
 }

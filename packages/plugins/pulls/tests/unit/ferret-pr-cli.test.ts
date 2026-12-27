@@ -94,6 +94,9 @@ describe('fy pr status', () => {
     expect(statusLines({ outcome: 'none', ...where, fetchedAt: red.fetchedAt }).join('\n')).toContain(
       'gh pr create --head feat/x',
     );
+    expect(statusLines({ outcome: 'none', ...where, branch: 'x;id', fetchedAt: red.fetchedAt }).join('\n')).toContain(
+      'gh pr create --head <branch>',
+    );
     expect(
       statusLines({ outcome: 'unknown', ...where, code: 'pulls_paused', fetchedAt: red.fetchedAt }).join(' '),
     ).toContain('paused');
@@ -132,6 +135,21 @@ describe('the branch of a folder', () => {
       ENV,
     );
     expect(await branchOfFolder('/wt/x', linked.context as never)).toBe('wt-branch');
+    const deep = world(red, { '/w/.git/HEAD': 'ref: refs/heads/feat/x\n' }, ENV);
+    expect(
+      await branchOfFolder('/w/src/main/java/com/acme/shop/apples/sorted/by/size/big', deep.context as never),
+    ).toBe('feat/x');
+    // Git allows more in a name than letters: what a call may carry is sent as it is.
+    for (const [name, sent] of [
+      ['fix#12', 'fix#12'],
+      ['feat/ü', 'feat/ü'],
+      ['a b', undefined],
+      ['x'.repeat(300), undefined],
+    ] as const)
+      expect(
+        await branchOfFolder('/w', world(red, { '/w/.git/HEAD': `ref: refs/heads/${name}\n` }, ENV).context as never),
+        name,
+      ).toBe(sent as never);
   });
 
   test('a detached head or no repository answers nothing', async () => {
