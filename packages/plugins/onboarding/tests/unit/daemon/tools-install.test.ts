@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';
 import { addDuration, instantFromEpochMs, minutes, type Instant } from '@ferretry/std';
 import { type InstallJob, type ToolId, type ToolsView, ToolsInstallRequestSchema } from '../../../contract/index.ts';
 import { type InstallChild, ToolsInstaller, ToolsRefused } from '../../../daemon/lib/tools-install.ts';
@@ -7,6 +8,11 @@ import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
 import { scriptFor } from '../../../daemon/lib/tool-recipes.ts';
 
 const BY = { kind: 'host' } as const;
+const TUNNEL_MISSING: TunnelProgramView = {
+  state: 'missing',
+  waiting: true,
+  release: { version: '9.9.9', url: 'https://github.com/x', sizeMb: 40 },
+};
 
 const textStream = (chunks: string[]): ReadableStream<Uint8Array> =>
   new ReadableStream({
@@ -54,6 +60,8 @@ function setup(options: {
   readonly startThrows?: boolean;
   readonly auditThrows?: boolean;
   readonly readFailsAfterPress?: boolean;
+  /** Connections says the tunnel's program is missing, and this is what its install answers. */
+  readonly load?: () => Promise<{ installed: true } | { installed: false; sentence: string } | undefined>;
 }) {
   const box = machine({ 'apt-get': '/usr/bin/apt-get', ...options.programs });
   const runs: Run[] = [];
@@ -88,8 +96,14 @@ function setup(options: {
     read: async (): Promise<ToolsView> => {
       reads += 1;
       if (options.readFailsAfterPress === true && reads > 1) throw new Error('the machine did not answer');
-      return await readTools({ probe: box.probe, privilege, fonts: async () => 'present' });
+      return await readTools({
+        probe: box.probe,
+        privilege,
+        fonts: async () => 'present',
+        ...(options.load === undefined ? {} : { tunnel: async () => TUNNEL_MISSING }),
+      });
     },
+    ...(options.load === undefined ? {} : { load: options.load }),
     privilege,
     audit: async entry => {
       if (options.auditThrows === true) throw new Error('the log cannot be written');
@@ -430,5 +444,60 @@ describe('the install job', () => {
     const { installer, runs } = setup({ script: () => [] });
     await expect(installer.start([] as unknown as ToolId[], BY)).rejects.toBeInstanceOf(ToolsRefused);
     expect(runs).toEqual([]);
+  });
+});
+
+describe('the tunnel program: Ferretry loads it itself', () => {
+  test('alone: no child, no sudo, no password, whatever way the page names; "here" comes from its owner', async () => {
+    let loads = 0;
+    const { installer, runs, audits } = setup({
+      privilege: 'asks',
+      script: () => [],
+      load: async () => {
+        loads += 1;
+        return { installed: true };
+      },
+    });
+    const job = await finished(installer, await installer.start(['cloudflared'], BY, undefined, 'nix'));
+    expect(states(job)).toEqual({ cloudflared: 'here' });
+    expect(runs).toEqual([]);
+    expect(loads).toBe(1);
+    expect(JSON.stringify(audits)).toContain('"here":"cloudflared"');
+  });
+
+  test('a failure says its owner’s one sentence, and a throw or an owner that is off never leaves it "installing"', async () => {
+    const run = async (load: NonNullable<Parameters<typeof setup>[0]['load']>) => {
+      const { installer } = setup({ script: () => [], load });
+      return (await finished(installer, await installer.start(['cloudflared'], BY))).tools[0];
+    };
+    expect(await run(async () => ({ installed: false, sentence: 'It was not the file we expect.' }))).toEqual({
+      id: 'cloudflared',
+      state: 'failed',
+      why: 'It was not the file we expect.',
+    });
+    expect((await run(async () => undefined))?.state).toBe('failed');
+    expect((await run(async () => await Promise.reject(new Error('x'))))?.state).toBe('failed');
+  });
+
+  test('another install on this computer holds back the others, not this one', async () => {
+    const { installer } = setup({ script: () => ['@@busy\n'], load: async () => ({ installed: true }) });
+    const job = await finished(installer, await installer.start(['tmux', 'cloudflared'], BY));
+    expect(states(job)).toEqual({ tmux: 'failed', cloudflared: 'here' });
+  });
+
+  test('a refused password says "Nothing was changed", so this one is not loaded either', async () => {
+    let loads = 0;
+    const { installer } = setup({
+      privilege: 'asks',
+      script: () => [],
+      load: async () => {
+        loads += 1;
+        return { installed: true };
+      },
+    });
+    const job = await finished(installer, await installer.start(['tmux', 'cloudflared'], BY, 'not-it'));
+    expect(job.refused).toBe('wrong-password');
+    expect(states(job)).toEqual({ tmux: 'failed', cloudflared: 'failed' });
+    expect(loads).toBe(0);
   });
 });

@@ -4,7 +4,7 @@
  * One object owns the whole life of this daemon's tunnel, in order:
  *
  * 1. **Plan.** The `{ kind: 'tunnel', source: 'discovery' }` entry switched off — written so, or implied
- *    so because the tunnel is opt-in — means release a held tunnel and stop. Otherwise `cloudflared` must be found (it is a dependency, never a download) and
+ *    so because the tunnel is opt-in — means release a held tunnel and stop. Otherwise `cloudflared` must be found (nothing here ever installs it: that is a person's press) and
  *    the hosted service must advertise `available: true`; either missing turns the carrier off, said
  *    once with the reason and the remedy.
  * 2. **Listen.** A second listener on `127.0.0.1:0` serving only this daemon's session route, every
@@ -123,6 +123,8 @@ const TURN_ON = 'turn on with `fy tunnel on`';
 
 export class TunnelCarrier {
   #stopped = false;
+  /** Taken down for good: an answer still on its way from the service changes nothing any more. */
+  #down = false;
   #work: Promise<void> = Promise.resolve();
   #decided: Promise<void> = Promise.resolve();
   #client: TunnelProvisioningClient | undefined;
@@ -179,7 +181,7 @@ export class TunnelCarrier {
       this.#decided = decided.then(NOTHING, NOTHING);
       this.#track(
         decided.then(async location => {
-          if (!this.#stopped && location.kind === 'found') await this.#bringUp(location.path);
+          if (!this.#stopped && location.kind === 'found') await this.#bringUp(location);
         }),
       );
       return;
@@ -188,7 +190,7 @@ export class TunnelCarrier {
       this.#unavailable(cloudflaredRemedy(located.reason));
       return;
     }
-    this.#track(this.#bringUp(located.path));
+    this.#track(this.#bringUp(located));
   }
 
   /**
@@ -233,7 +235,7 @@ export class TunnelCarrier {
     this.#work = this.#work.then(() => guarded);
   }
 
-  async #bringUp(executable: string): Promise<void> {
+  async #bringUp(program: Extract<CloudflaredLocation, { kind: 'found' }>): Promise<void> {
     const availability = await this.deps.service.read();
     if (this.#stopped) return;
     if (availability.kind === 'unavailable') {
@@ -263,7 +265,11 @@ export class TunnelCarrier {
       `127.0.0.1:${String(listener.port)}, serving only this daemon’s session route to the tunnel`,
     );
     this.#supervisor = new ConnectorSupervisor({
-      executable,
+      // Ferretry's own copy is looked at before every start; the person's own is theirs to judge.
+      executable: program.via === 'ferretry' ? async () => await this.deps.cloudflared.locate() : program.path,
+      refused: reason => {
+        if (!this.#stopped) this.#track(this.#takeDown(cloudflaredRemedy(reason)));
+      },
       processes: this.deps.processes,
       scheduler: this.deps.scheduler,
       random: this.deps.random,
@@ -281,7 +287,7 @@ export class TunnelCarrier {
     const client = this.#client as TunnelProvisioningClient;
     const listener = this.#listener as TunnelListenerHandle;
     const outcome = await client.provision(listener.port);
-    if (this.#stopped) return;
+    if (this.#stopped || this.#down) return;
     if (outcome.kind === 'done') {
       await this.#provisioned(outcome.value);
       return;
@@ -294,7 +300,14 @@ export class TunnelCarrier {
       this.#schedule(delay);
       return;
     }
-    this.#unavailable(outcome.reason);
+    await this.#takeDown(outcome.reason);
+  }
+
+  /** Off for good, with its reason: no connector, no address, no listener and no renewal. */
+  async #takeDown(reason: string): Promise<void> {
+    this.#down = true;
+    this.#cancelTimer();
+    this.#unavailable(reason);
     await this.#supervisor?.stop();
     this.#publishAs(undefined);
     await this.#listener?.close();
@@ -305,7 +318,7 @@ export class TunnelCarrier {
     this.#attempts = 0;
     // `#origin` was set beside the client this answer came through.
     await this.deps.holding.record({ origin: this.#origin as string, tunnelUrl: provision.tunnelUrl });
-    if (this.#stopped) return;
+    if (this.#stopped || this.#down) return;
     if (!this.#announced || this.#tunnelUrl !== provision.tunnelUrl)
       this.deps.notices.step(
         'tunnel provisioned',
