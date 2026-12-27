@@ -62,7 +62,8 @@ export const workViewFacts = (
         hasDeadline: task.work.deadline !== undefined,
         blocked: inputs.blockedBy.length > 0 || stuck,
         dangling: inputs.dangling,
-        asksOwner: (inputs.ownerWaits ?? inputs.openAsks.length > 0) || ownerBlock,
+        // Where Asks says whose turn it is, that word stands (a decision whose question lies with the ferret does not say "needs you"); without it, an open ask or an owner wait does.
+        asksOwner: inputs.ownerWaits ?? (inputs.openAsks.length > 0 || ownerBlock),
         review: inputs.review,
       }),
     ],

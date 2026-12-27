@@ -81,6 +81,12 @@ describe('workViewFacts', () => {
       expect(badgesOf(block(kind))).toEqual(['needs-you']);
     });
 
+    test('a decision whose question lies with the ferret does not say "needs you"', () => {
+      const task = workTask({ stage: 'work' }, { worldBlocks: [block('decision')] as never });
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual([]);
+      expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
+    });
+
     test('a wait for someone else is blocked and does not need you', () => {
       expect(badgesOf(block('someone-else'))).toEqual(['blocked']);
     });
