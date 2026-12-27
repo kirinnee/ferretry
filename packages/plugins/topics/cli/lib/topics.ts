@@ -141,6 +141,27 @@ export class TopicsController {
     this.#put(id, await this.#send('PUT /v1/topics/:id', written, { id }, true));
   }
 
+  /** The owner closes a topic; the daemon says who may. */
+  async closeTopic(id: string, why: string | undefined): Promise<void> {
+    if (!this.owner) throw new Error("Closing a topic is the owner's; a ferret may not close it.");
+    const done = (await this.#send('POST /v1/topics/:id/close', why === undefined ? {} : { why }, { id })) as {
+      closed?: boolean;
+    };
+    this.io.success(
+      done.closed === true ? `${topicReference(id)} is closed` : `${topicReference(id)} is not open: nothing to close`,
+    );
+  }
+
+  async openTopic(id: string): Promise<void> {
+    if (!this.owner) throw new Error("Opening a closed topic is the owner's; a ferret may not open it.");
+    const done = (await this.#send('POST /v1/topics/:id/open', {}, { id })) as { opened?: boolean };
+    this.io.success(
+      done.opened === true
+        ? `${topicReference(id)} is open again`
+        : `${topicReference(id)} was not closed by the owner: left as it is`,
+    );
+  }
+
   async listTopics(): Promise<void> {
     if (this.ferret !== undefined) return await this.#listOwnTopics(this.ferret);
     const page = (await this.client.call('GET /v1/topics')) as {

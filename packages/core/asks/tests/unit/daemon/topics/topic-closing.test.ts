@@ -5,6 +5,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AgendaCreate, AskId } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { human, jsonBody, routeDispatcher } from '../routes/support.ts';
 import { wakeTopic } from '../../../../daemon/lib/topics/statements.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -192,6 +194,17 @@ describe('the owner closes a topic', () => {
     clock.now = real;
     const words = await refusal(topics.createAgenda('asks', agenda(topic.id), meta('ferret-a')));
     expect(words).toContain('on 2026-12-26');
+  });
+  test('the route: the owner closes and opens, with a reason', async () => {
+    const dispatch = routeDispatcher(topicRoutes(topics, undefined, false));
+    const topic = await made();
+    const call = async (path: string, body: unknown, headers: unknown = human) =>
+      await dispatch({ method: 'POST', path, body: JSON.stringify(body), headers } as never);
+    const closedNow = await call(`/v1/topics/${topic.id}/close`, { why: 'finished' });
+    expect(jsonBody(closedNow)).toEqual({ closed: true });
+    expect(await stateOf(topic.id)).toBe('archived');
+    expect(jsonBody(await call(`/v1/topics/${topic.id}/open`, {}))).toEqual({ opened: true });
+    expect(await stateOf(topic.id)).toBe('open');
   });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
