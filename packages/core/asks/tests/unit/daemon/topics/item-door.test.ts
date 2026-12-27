@@ -66,6 +66,7 @@ const todo = (topic: string, over: Record<string, unknown> = {}) => ({
   title: 'Three jobs on the frame',
   type: 'todo',
   about: 'The frame needs three jobs.',
+  context: 'The shed in the garden is being built. Its base stands, the frame comes next.',
   where: 'The base is level.',
   need: 'Tick them as you finish.',
   tabs: 'not-needed',
@@ -612,6 +613,7 @@ describe('the checks a ferret meets (checks on)', () => {
     const topic = await makeTopic('Heard shed');
     const asked = todo(topic.id, {
       type: 'form',
+      context: undefined,
       steps: undefined,
       fields: [{ id: 'colour', type: 'text', label: 'Which colour?' }],
     });

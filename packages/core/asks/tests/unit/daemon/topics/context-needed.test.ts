@@ -25,7 +25,7 @@ afterAll(async () => await rig.dispose());
 const LEAD = 'ctx-lead';
 const CONTEXT = 'The shed keeps the bikes dry. It got a new roof last week. Only the colour of the door is open.';
 let made = 0;
-const choice = (over: Record<string, unknown> = {}) => {
+const choice = (over: Record<string, unknown> = {}): Record<string, unknown> => {
   made += 1;
   return {
     ...{
@@ -41,7 +41,8 @@ const choice = (over: Record<string, unknown> = {}) => {
 };
 const send = async (method: string, path: string, who: object, body: object) =>
   await routes({ method, path, headers: who as never, body: JSON.stringify(body) });
-const add = async (item: object, who: object = agentIn(LEAD)) => await send('POST', '/v1/agendas', who, { item });
+const add = async (item: object, who: object = agentIn(LEAD)) =>
+  await send('POST', '/v1/agendas', who, { item, newItem: { reason: 'fixture' } });
 const sentence = (response: Awaited<ReturnType<typeof add>>) => (jsonBody(response) as { error: string }).error;
 
 describe('an item that asks needs its context', () => {
@@ -52,7 +53,7 @@ describe('an item that asks needs its context', () => {
       expect(sentence(refused)).toStartWith('context is missing: this item asks something');
       expect(sentence(refused)).toContain('what this is, what happened until now, why it comes up now');
     }
-    expect(await topics.ownTopics(LEAD)).toEqual([]);
+    expect((await topics.ownTopics(LEAD)).topics).toEqual([]);
   });
 
   test('a form and a to-do ask as well; a Got it and "Commit it" may go without', async () => {

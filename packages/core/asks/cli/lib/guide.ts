@@ -35,7 +35,7 @@ Good, anybody can answer after it:
 
 A topic is one report, for somebody who opens it today. When the state really changes, read all of its pages, then write the whole anew:
 
-1. What is true now comes first, on the first page.
+1. What is true now comes first, on the first page (\`type: status\`). Its first sentence says where it stands: the list of topics shows exactly that.
 2. Two places that say the same become one.
 3. What is settled becomes one line, or goes out.
 4. Pages stand in the order of what matters now. A page with two lines left goes into another.

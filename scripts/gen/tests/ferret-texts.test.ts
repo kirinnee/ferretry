@@ -29,10 +29,10 @@ const WORK_PARTS = [
   'loops',
 ];
 /**
- * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 770 for two things the owner asked for on
+ * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 905 for two things the owner asked for on
  * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. A new rule folds an old one first.
  */
-const LIMIT = 10_888;
+const LIMIT = 11_023;
 
 const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops'] },
