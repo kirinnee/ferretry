@@ -42,7 +42,7 @@ import {
   WebRtcOfferAnswerSchema,
   WebRtcOfferRequestSchema,
 } from '../../contract/index.ts';
-import { NO_HEARTBEAT, NO_SESSION, RTT_WINDOW, silentAfterMs } from './keepalive-timing.ts';
+import { KEEPALIVE_DEADLINE_CAP_MS, NO_HEARTBEAT, NO_SESSION, RTT_WINDOW, silentAfterMs } from './keepalive-timing.ts';
 export interface RelayCarrierSocket {
   send(bytes: Uint8Array): void;
   sendText(text: string): void;
@@ -167,9 +167,15 @@ class Path {
     this.#settled();
   }
 
-  /** A pong came: how long it took. */
+  /** A pong came: how long it took. One that took longer than any ping may wait measured a page that slept, not the line. */
   measured(ms: number): void {
+    if (ms > KEEPALIVE_DEADLINE_CAP_MS) return;
     this.#rtts = [...this.#rtts, ms].slice(-RTT_WINDOW);
+  }
+
+  /** What was asked last is open for longer than this line ever takes. */
+  get isSilent(): boolean {
+    return this.#question?.old === true;
   }
 
   /** Something the daemon answers at once went out. */
@@ -195,7 +201,7 @@ class Path {
   /** A session is over; `waited`: because its own deadline passed, not because somebody left it. */
   left(end?: () => void, waited = false): void {
     if (end !== undefined) this.#ends.delete(end);
-    if ((waited || this.#ends.size === 0) && this.#question?.old === true) this.silent();
+    if ((waited || this.#ends.size === 0) && this.isSilent) this.silent();
   }
 
   /** The connection is gone: so is every session still on it. */
@@ -322,8 +328,9 @@ export class WebRtcCarrier {
       path.asked();
       try {
         await this.#opened(channel, WEBRTC_CHANNEL_OPEN_DEADLINE_MS, signal, () => {
-          // The other sessions were heard meanwhile: the path is alive, and only this channel is slow.
-          if (path.heardCount !== before) return 'the peer-to-peer connection was too slow to open another channel';
+          // The other sessions were heard meanwhile, or the line always takes this long: only this channel is too slow.
+          if (path.heardCount !== before || !path.isSilent)
+            return 'the peer-to-peer connection was too slow to open another channel';
           // A connection that cannot open a channel in time is presumed dead (a changed network, often,
           // which its state has not caught up with): drop it so the next dial negotiates afresh.
           this.#drop(peer);
@@ -441,6 +448,11 @@ export class WebRtcCarrier {
     if (this.#negotiating !== undefined) this.#giveUp(this.#negotiating);
     const peer = this.#peer;
     if (peer !== undefined) this.#drop(peer);
+  }
+
+  /** Whether there is a connection now that a session needs no offer for. */
+  standing(): boolean {
+    return this.#peer?.connectionState === 'connected';
   }
 
   readonly #claimed = new WeakSet<WebRtcDataChannelLike>();
@@ -591,6 +603,11 @@ export class WebRtcDialer {
     }
     return await carrier.dial(attempt.signal);
   };
+
+  /** Whether this daemon's connection is up: a session over it costs no offer and no wait. */
+  standing(daemonId: string): boolean {
+    return this.#carriers.get(daemonId)?.standing() === true;
+  }
 
   /** The round trip of this daemon's peer-to-peer path, or `undefined` when it has none. */
   async rttMs(daemonId: string): Promise<number | undefined> {

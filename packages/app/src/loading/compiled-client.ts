@@ -115,6 +115,7 @@ export class CompiledClient {
       {
         ...(listeners.confirm === undefined ? {} : { confirm: listeners.confirm }),
         ...(listeners.extra === undefined ? {} : { extra: listeners.extra }),
+        ...(listeners.moves === undefined ? {} : { moves: listeners.moves }),
         onOpen: () => {
           if (!ended && !this.#closed) listeners.onOpen?.();
         },
