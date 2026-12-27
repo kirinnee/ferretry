@@ -47,6 +47,7 @@ import {
   WEBRTC_GATHER_CAP_MS,
 } from '../../contract/index.ts';
 import { type BrowserSocket, createBrowserRelayDial, type RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
+import { DIRECT_BLOCKED, opensFromHere } from '../lib/direct-address.ts';
 import { rendezvousRefusal } from '../lib/rendezvous-refusal.ts';
 import { Ascent, type LookOutcome } from './ascent.ts';
 import {
@@ -329,6 +330,15 @@ function pairedDirect(daemon: PairedDaemon): ConnectionMethod | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * Every address of the machine itself, for "Direct only": the ones it published, or else the one in this device's pairing. That
+ * last one is tried although nothing proves that this device ever reached it, because the person asked for exactly that.
+ */
+export function directAddresses(daemon: PairedDaemon): readonly string[] {
+  const published = daemonCarriers(daemon).flatMap(method => (method.kind === 'direct' ? [method.daemonUrl] : []));
+  return published.length > 0 ? published : [daemon.address];
+}
+
 /** A winner the daemon's republished set can never name, and so is not withdrawn by omitting it. */
 const outlivesRepublish = (method: ConnectionMethod): boolean => method.kind === 'direct' || method.kind === 'webrtc';
 
@@ -433,7 +443,7 @@ const choiceFor = (probes: readonly ConnectionProbe[], plan: WalkPlan): Connecti
   const passedOver: readonly ConnectionSkip[] = chosen.passedOver;
   // Nobody chose Relay here, so it is not called "Relay only": the sentence must not claim a choice that was not made.
   const label = plan.fallsBackToPairedDirect ? 'Relay' : CARRIER_PREFERENCE_LABEL[plan.preference];
-  return { ok: false, reason: `${label} — ${plan.why}.`, passedOver };
+  return { ok: false, reason: `${label} — ${plan.why.replace(/\.$/u, '')}.`, passedOver };
 };
 
 const HOSTED_ONLY_CODES: ReadonlySet<number> = new Set([
@@ -1410,6 +1420,15 @@ export class CarrierRouter {
       if (kind === 'relay') {
         for (const method of await relayMethods())
           if (first === undefined || !sameCarrier(method, first)) yield this.#leg(daemon, method, plan);
+        continue;
+      }
+      if (plan.preference === 'direct') {
+        const open = directAddresses(daemon).filter(address => opensFromHere(address));
+        if (open.length === 0) plan.why = DIRECT_BLOCKED;
+        for (const daemonUrl of open) {
+          const method: ConnectionMethod = { kind: 'direct', daemonUrl };
+          if (first === undefined || !sameCarrier(method, first)) yield this.#leg(daemon, method, plan);
+        }
         continue;
       }
       const ofKind = authored.filter(method => method.kind === kind);
