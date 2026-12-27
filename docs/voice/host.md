@@ -97,8 +97,12 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   against the daemon's 100) the host at +10 and at 0 showed no difference we could measure (3 runs each: first sound 1.1 to 2.6 s and 1.1 to 1.2 s, gaps 0, 2 and 9
   at +10, 0, 2 and 0 at 0; the one run with 9 gaps, 1.4 s in all, did not come back), but where they are NOT (limits off, no user manager, a bare `fy start` whose `systemd-run` fails,
   macOS) a host at +10 against ferret threads at 0 gets about one part in nine of a core beside each busy thread: the reply made 5 seconds of work for
-  one second of speech and nothing reached the phone in 240 s (3 runs of 3); with the host level with the ferrets (nice 0) the same computer made 0.82 s of work per second of speech, first sound 2.0 s and gaps of 44 to 89 ms (3 runs of 3). **macOS keeps what it had** (the host lowers itself to +10 at its start): a priority
-  belongs to the process there, one lane cannot be lowered alone, and its own cure waits for a real Mac run. The voice slice
+  one second of speech and nothing reached the phone in 240 s (3 runs of 3); with the host level with the ferrets (nice 0) the same computer made 0.82 s of work per second of speech, first sound 2.0 s and gaps of 44 to 89 ms (3 runs of 3). **macOS lowers nothing either** (a priority belongs to the process there, so one lane cannot be lowered alone and the bulk lane runs level with speech;
+  `fix/voice-priority-mac`). **What speaks against it, and what we know:** (1) a 700 MB hash or a download beside speech may leave holes in the voice or slow the daemon on a Mac:
+  nobody has measured it there; the Linux rows only show the thread levels. (2) A Mac schedules by quality-of-service class, not by nice: Apple's archived Energy Efficiency
+  Guide names QoS classes (user-interactive down to background) as what the system uses for CPU, I/O and timer priority, and its Apple-silicon tuning page tells code that
+  sets thread priority by hand to use `pthread_set_qos_class_self_np` instead; so how far nice +10 ever mattered there is unknown (read, not tried). (3) NOBODY HAS RUN THIS ON
+  A MAC. A proper cure would put the bulk thread in the background QoS class, which Bun does not expose. The voice slice
   `<product>_voice.slice` at weight 200 stays unbuilt: placing the host in it needs `systemd-run` (a kernel `SpawnOptions.slice` or the Terminals
   cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for component-map P-3**
   (`limits.yaml` components + kernel `SpawnOptions.slice`, another lane). Until then the slice's CPU weight and memory ceiling do not apply to the host.

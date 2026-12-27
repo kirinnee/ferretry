@@ -18,8 +18,7 @@ declare const self: {
 /**
  * The bulk lane lowers ITSELF, once, here at its own start: a 700 MB hash or a download must not run level with speech (`docs/voice/host.md`).
  * On Linux a priority belongs to a thread: `setPriority(0, ...)` lowers the calling thread (and what it starts later), nothing else of the host.
- * On macOS it belongs to the process: this would lower the whole host, so a Mac keeps what it had (the host lowered itself at its start, as
- * before) until its own cure has a real Mac run. A normal process can never raise itself again, so there is no way back and none is tried.
+ * On macOS it belongs to the process: this would lower the whole host, so a Mac lowers nothing and the bulk lane runs level with speech there. A normal process can never raise itself again, so there is no way back and none is tried.
  */
 const BULK_BEHIND = 10;
 if (!isMainThread && process.platform === 'linux') {

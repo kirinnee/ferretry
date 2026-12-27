@@ -19,7 +19,6 @@
  * is there): started as a worker thread it answers the check's probe and does nothing else.
  */
 import { writeSync } from 'node:fs';
-import { setPriority } from 'node:os';
 import { isMainThread } from 'node:worker_threads';
 import { encodeFrame, FrameError, FrameReader } from '../lib/native/frames.ts';
 import { HOST_PROGRAMS, type HostProgram } from '../lib/host/protocol.ts';
@@ -27,13 +26,9 @@ import { HOST_PROGRAMS, type HostProgram } from '../lib/host/protocol.ts';
 /** The descriptor the host's answers leave on: the daemon opens it as the child's extra pipe 0 (`extraPipes: 1`). */
 const FRAME_FD = 3;
 
-/**
- * What a Mac's host still asks for at its start: a little behind the daemon and the ferrets' work, nice only. On macOS a priority belongs to the
- * PROCESS, so the host cannot lower one lane alone; its own cure waits for a real Mac run (docs/voice/host.md). On LINUX the host lowers nothing:
- * a priority belongs to a thread there, the real-time lane (speaking, hearing, voice detection, Opus) stays at the level it was started with, and
- * only the bulk thread lowers itself at its own start (`bulk.worker.ts`).
- */
-const MAC_HOST_NICE = 10;
+// The host lowers nothing at its start, on any system: speech, hearing, voice detection and Opus stay at the level it was started with. On Linux the
+// bulk thread lowers itself (`bulk.worker.ts`); on a Mac a priority belongs to the whole process, so the bulk lane cannot be put behind alone and
+// runs level with speech (docs/voice/host.md says what speaks against that, and what is not known).
 
 /** The channel number the bulk lane answers under when it ends on its own. */
 const BULK_CHANNEL = 0;
@@ -65,11 +60,6 @@ if (!isMainThread) {
 const isProgram = (value: unknown): value is HostProgram => HOST_PROGRAMS.includes(value as HostProgram);
 
 async function host(): Promise<void> {
-  try {
-    if (process.platform !== 'linux') setPriority(MAC_HOST_NICE);
-  } catch {
-    // A system that will not say is one that runs the host at its own priority: nothing to do about it.
-  }
   const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
   const workers = new Map<number, Worker>();
   let bulk: Worker | undefined;
