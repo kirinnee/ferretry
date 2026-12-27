@@ -34,7 +34,7 @@ export interface ToolsPlan {
   /** Nix is there already: the card says "with the Nix on this computer". */
   readonly nixThere: boolean;
   /** A /nix is there but no Nix answers: the card says it is left alone. */
-  readonly halfNix: boolean;
+  readonly halfNix: { readonly began: boolean } | undefined;
   readonly chrome: boolean;
   /** sudo asks for a password. */
   readonly asks: boolean;
@@ -73,7 +73,7 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
     manager: WAYS[view.manager],
     via: viaOf(view),
     nixThere: view.nix?.there === true,
-    halfNix: view.nix?.half !== undefined,
+    halfNix: view.nix?.half,
     chrome: ids.includes('chrome'),
     asks: needsPassword(view, ids, viaOf(view)),
   };
@@ -92,7 +92,9 @@ export function installLine(plan: ToolsPlan | undefined): string | undefined {
     return `Installs ${andList(['Nix', ...names])}. ${time}${pass}.`;
   }
   const system = `Installs ${andList(names)}${plan.manager === undefined ? '' : ` with ${plan.manager}`}. ${time}${pass}.`;
-  return plan.halfNix ? `${system} ${halfWords(plan.manager ?? 'the system')}` : system;
+  return plan.halfNix !== undefined
+    ? `${system} ${halfWords(plan.manager ?? 'the system', plan.halfNix.began)}`
+    : system;
 }
 
 /** The sentence under the password page's title. */

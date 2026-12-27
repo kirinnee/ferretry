@@ -167,16 +167,19 @@ describe('one way: what runs and what is sent never differ', () => {
 describe('a broken Nix is left alone, said on both pages', () => {
   const half = look({
     fits: false,
-    half: { began: false },
+    half: { began: true },
     reason: 'Nix is half installed on this computer.',
     way: 'system',
   });
   it('says so in Custom and on the Express card, and finds a Nix that is only in the person’s own profile', () => {
-    expect(noBoxLine('apt', half.reason, true)).toBe(
-      'A Nix that does not work is on this computer. We leave it alone and use apt.',
+    expect(noBoxLine('apt', half.reason, { began: true })).toBe(
+      'Nix is half installed on this computer, so we use apt.',
     );
     expect(installLine(planOf(view(half, [row('tmux')])))).toBe(
-      'Installs tmux with apt. A minute or two. A Nix that does not work is on this computer. We leave it alone and use apt.',
+      'Installs tmux with apt. A minute or two. Nix is half installed on this computer, so we use apt.',
+    );
+    expect(noBoxLine('apt', half.reason, { began: false })).toBe(
+      'Nix is half installed on this computer, so nothing is installed for you. Its own line is below.',
     );
     expect(NIX_SEARCH_PATH).toContain('$HOME/.nix-profile/bin');
   });
