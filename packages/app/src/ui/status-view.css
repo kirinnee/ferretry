@@ -238,3 +238,65 @@
 .fy-status__glance-row > :nth-child(n + 4) {
   grid-column: 1 / -1;
 }
+
+/* HOW FAST THE WEEK IS SPENT: two rows of bars (last 24 hours, last 14 days) inside a maker's block. Tokens only; the numbers are
+   always said in words beside the bars, so colour and height are never the only way to read it. */
+.fy-status__spend {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+.fy-status__sub {
+  margin: 0;
+  font-size: max(13px, var(--text-sm));
+  font-weight: 650;
+}
+.fy-status__burn {
+  display: grid;
+  gap: 4px;
+}
+.fy-status__burn-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: max(13px, var(--text-sm));
+}
+.fy-status__bars {
+  display: grid;
+  align-items: end;
+  gap: 2px;
+  height: 56px;
+}
+.fy-status__bar {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  min-width: 0;
+  border-radius: 2px;
+  background: var(--track, var(--border-soft));
+}
+.fy-status__bar i {
+  display: block;
+  width: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.fy-status__bar[data-mark]::after {
+  content: '';
+  position: absolute;
+  inset: -3px auto -3px 50%;
+  width: 1px;
+  background: var(--fg);
+}
+.fy-status__burn-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}

@@ -4,7 +4,7 @@
  * Every login name and every number here is invented; each expected sum is worked out by hand in the comment above its rows.
  */
 import { describe, expect, it } from 'bun:test';
-import { barsOf, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
+import { barsOf, markIndexes, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
 
 const HOUR = 3_600_000;
 /** An invented Pacific midnight (the viewer's zone below), 2026-12-10 00:00 PST. */
@@ -152,5 +152,17 @@ describe('ultrasNeeded', () => {
       have: 3,
     });
     expect(ultrasNeeded({ days: [] }, 2)).toBeUndefined();
+  });
+});
+
+describe('markIndexes', () => {
+  const now = Date.parse('2026-12-11T12:30:00-08:00');
+  it('finds the hour bar and the day bar that hold an instant, the last bar being now', () => {
+    expect(markIndexes(now - 2 * HOUR, now, ZONE)).toEqual({ hour: 21, day: 13 });
+    expect(markIndexes(now - 3 * 24 * HOUR, now, ZONE)).toEqual({ day: 10 });
+  });
+  it('says nothing for an instant outside the bars, ahead or behind', () => {
+    expect(markIndexes(now + 24 * HOUR, now, ZONE)).toEqual({});
+    expect(markIndexes(now - 20 * 24 * HOUR, now, ZONE)).toEqual({});
   });
 });

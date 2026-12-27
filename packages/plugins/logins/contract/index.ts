@@ -71,6 +71,7 @@ export * from './renewal-words.ts';
 export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';
+export { barsOf, DOUBLE_QUOTA_ENDS, markIndexes, ultrasNeeded } from './quota-burn.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
 export * from './plan-rules.ts';

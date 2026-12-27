@@ -7,9 +7,15 @@
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
 import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
-import { ActionButton, readAgoWords, StatusMakers } from '@ferretry/app/ui';
+import { ActionButton, readAgoWords, type StatusBurnView, StatusMakers } from '@ferretry/app/ui';
 import {
+  barsOf,
   checkTogetherKind,
+  DOUBLE_QUOTA_ENDS,
+  type LoginBurn,
+  LoginBurnSchema,
+  markIndexes,
+  ultrasNeeded,
   type LoginList,
   LoginListSchema,
   type LoginView,
@@ -28,6 +34,39 @@ type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
 export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
   LoginListSchema.parse(await client.call('GET /v1/logins'));
 
+/** The default read of how fast the weeks are spent: this daemon's own `GET /v1/logins/burn`. */
+export const fetchBurn = async (client: UsageClient): Promise<LoginBurn> =>
+  LoginBurnSchema.parse(await client.call('GET /v1/logins/burn'));
+
+/** What the bars say for each maker, in the viewer's own hours and days (the daemon sends the climbs, not the bars). */
+export function burnViews(burn: LoginBurn, now: number, zone?: string): ReadonlyMap<string, StatusBurnView> {
+  const views = new Map<string, StatusBurnView>();
+  for (const maker of burn.makers) {
+    const { hours, days } = barsOf(maker.rises, now, zone);
+    // The double quota is Claude's: only its bars carry the mark.
+    const marks = maker.kind === 'claude' ? markIndexes(DOUBLE_QUOTA_ENDS, now, zone) : {};
+    const claude = maker.kind === 'claude';
+    const speed = ultrasNeeded({ days }, maker.held);
+    const needed = speed === undefined ? undefined : Math.round(speed.needed * 10) / 10;
+    views.set(maker.kind, {
+      hours,
+      days,
+      unit: claude ? 'one Ultra week' : 'one week',
+      unknown: maker.unknownSize,
+      ...(needed === undefined || needed === 0 || maker.held <= 0
+        ? {}
+        : {
+            line: claude
+              ? `At this speed the week needs ${String(needed)} ${needed === 1 ? 'Ultra' : 'Ultras'}; you have ${String(Math.round(maker.held * 10) / 10)}.`
+              : `At this speed the week needs ${String(needed)} ${needed === 1 ? 'week' : 'weeks'}; you have ${String(maker.held)}.`,
+          }),
+      ...(marks.hour === undefined ? {} : { hourMark: marks.hour }),
+      ...(marks.day === undefined ? {} : { dayMark: marks.day }),
+    });
+  }
+  return views;
+}
+
 /** A person's "Check now" on one login of one computer: `POST /v1/logins/:loginId/check`. Only a press calls it. */
 type LoginCheck = (connection: DaemonConnection, loginId: string) => Promise<LoginView>;
 
@@ -45,13 +84,16 @@ export interface StatusSectionProps {
   readonly connection: DaemonConnection;
   readonly request: LoginsRequest;
   readonly checkLogin: LoginCheck;
+  /** Reads how fast the weeks are spent; absent: no bars. A failed read draws none and says nothing else. */
+  readonly readBurn?: (connection: DaemonConnection) => Promise<LoginBurn>;
   readonly now: () => Date;
   /** The zone times are said in. */
   readonly timeZone?: string;
 }
 
-export function StatusSection({ connection, request, checkLogin, now, timeZone }: StatusSectionProps) {
+export function StatusSection({ connection, request, checkLogin, readBurn, now, timeZone }: StatusSectionProps) {
   const [read, setRead] = useState<Read>({ status: 'reading' });
+  const [burn, setBurn] = useState<LoginBurn | undefined>(undefined);
   const [said, setSaid] = useState<ReactNode>(undefined);
   const daemonId = connection.daemonId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: another computer starts the read over
@@ -67,6 +109,21 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
       live = false;
     };
   }, [daemonId, request]);
+
+  // The spending is read once with the page, and again when a person presses Check now: a failed read draws no bars.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another computer starts the read over
+  useEffect(() => {
+    if (readBurn === undefined) return;
+    let live = true;
+    setBurn(undefined);
+    readBurn(connection).then(
+      value => live && setBurn(value),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [daemonId, readBurn]);
 
   // An app left open does not keep an old number: when the tab is shown again, or the computer comes back, what was read before that
   // moment is read again. The old list stays on screen meanwhile, with its time on it.
@@ -129,6 +186,7 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
   if (together.rows.length === 0) return <p className="m-0 text-meta text-muted">No logins yet. Add one in Logins.</p>;
   return (
     <StatusMakers
+      burn={burn === undefined ? undefined : burnViews(burn, now().getTime(), timeZone)}
       action={
         checkIds === undefined || checkIds.length === 0 ? undefined : (
           <ActionButton busyLabel="Checking…" onAction={check} variant="secondary">
