@@ -151,6 +151,49 @@ test('the check takes the project’s key from the one launchKit(account, projec
   });
 });
 
+describe('a ferret above its repositories', () => {
+  const above = (repos: ProjectInfo['repos'], asked: string[] = []) => {
+    const holder = { ...project, repos };
+    return new GitSshCheck({
+      commonDirectory: fakeCheckouts([holder]),
+      accounts: { list: async () => [account, other] },
+      projects: async () => [holder],
+      workFolder: async () => '/work',
+      kit: async id => {
+        asked.push(id);
+        return kit;
+      },
+      ssh: async () => '/usr/bin/ssh',
+      decidePush: async () => ({ allowed: false, sentence: 'main needs a yes' }),
+      audit: async () => {},
+      defaultBranch: async () => 'main',
+    });
+  };
+  const app = { path: 'app', remote: 'https://github.com/acme/app' };
+  const push = (repo: string) => ({ argv: ['git@github.com', `git-receive-pack '${repo}'`] });
+
+  test('pushes as the project’s account, and main is held for the question', async () => {
+    const asked: string[] = [];
+    const answer = await above([app], asked).check('mine', push('acme/app'));
+    expect(answer).toMatchObject({ pushed: true, protect: ['refs/heads/main'] });
+    expect(asked).toEqual([account.id]);
+  });
+
+  test('another repository is refused as from inside one, and so is another host', async () => {
+    const host = { argv: ['git@gitlab.com', "git-receive-pack 'acme/app'"] };
+    const inside = await above([{ ...app, path: '.' }]).check('mine', host);
+    expect(await above([app]).check('mine', push('acme/else'))).toHaveProperty('refused');
+    expect(await above([app]).check('mine', host)).toEqual(inside);
+    expect(inside).toEqual({ refused: expect.stringContaining('Git over ssh reaches only github.com') });
+  });
+
+  test('two accounts below: refused, and both repositories are named', async () => {
+    const two = [app, { path: 'api', remote: 'https://github.com/acme/api', account: other.id }];
+    const answer = await above(two).check('mine', push('acme/app'));
+    expect(answer).toEqual({ refused: expect.stringContaining('acme/app as @octo, acme/api as @right') });
+  });
+});
+
 test('repo account pins refuse the wrong identity', () => {
   const pinned = { ...project, repos: [{ ...project.repos?.[0], path: '.', account: other.id }] };
   expect(projectWriteRefusal('acme/app', pinned, account, [account, other])).toBe(
@@ -419,6 +462,10 @@ describe('gh writes use the project fence', () => {
     ['POST', 'actions/runs/1/cancel'],
     ['POST', 'actions/jobs/1/rerun'],
     ['POST', 'check-runs/1/rerequest'],
+    ['PUT', 'pulls/1/update-branch'],
+    ['POST', 'labels'],
+    ['PATCH', 'labels/bug'],
+    ['PUT', 'issues/1/lock'],
   ])
     test(`REST ${method} ${endpoint} stays in the project`, () => {
       expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', method as string])).toBeUndefined();
@@ -426,7 +473,8 @@ describe('gh writes use the project fence', () => {
     });
   test('REST allow-list is method-specific and unsupported endpoints remain readable', () => {
     expect(judge(['api', 'repos/acme/app/pulls/1/merge', '-X', 'POST'])).toContain('not a supported');
-    expect(judge(['api', 'repos/acme/app/pulls/1/update-branch', '-X', 'PUT'])).toContain('not a supported');
+    expect(judge(['api', 'repos/acme/app/releases', '-X', 'POST'])).toContain('"Make or change a release" is not open');
+    expect(judge(['api', 'user/repos', '-f', 'name=x'])).toContain('"Make a repository" is not open');
     expect(judge(['api', 'repos/acme/other/hooks', '-X', 'GET'])).toBeUndefined();
     expect(judge(['api', 'graphql', '-f', 'query=mutation {addComment}'])).toBeDefined();
   });

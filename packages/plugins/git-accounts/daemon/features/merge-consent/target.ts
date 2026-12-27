@@ -164,6 +164,12 @@ export function pullOf(
     ? { branch: selector }
     : { number: n, repo: `${url[1]}/${url[2]}`.toLowerCase() };
 }
+/** The pull request of a branch, when exactly one is open. */
+export const branchPull = (body: unknown): number | undefined => {
+  const rows = Array.isArray(body) ? (body as { number?: unknown }[]) : [];
+  const only = rows.length === 1 ? rows[0]?.number : undefined;
+  return typeof only === 'number' && Number.isSafeInteger(only) && only > 0 ? only : undefined;
+};
 /** Immediate REST merge never silently enables auto-merge or queues another head. */
 export const immediateMergeArgs = (repo: string, number: number, method: MergeMethod, sha: string): string[] => [
   'api',

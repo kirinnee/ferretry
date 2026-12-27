@@ -7,7 +7,7 @@ import {
   NOTICE_TITLE_LENGTH,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
-import { type ItemState, LEAVE_OPEN, type OpenItem, REVIEW_IT } from '../lib/work/no-review-service.ts';
+import { ACCEPT, type ItemState, LEAVE_OPEN, type OpenItem, REVIEW_IT } from '../lib/work/no-review-service.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 /** One press of the item, and what it does in a few words. */
@@ -86,7 +86,8 @@ export class UnreviewedAsks {
       answer?.effect === 'dismiss' ||
       answer?.choice === LEAVE_OPEN ||
       answer?.choice === REVIEW_IT;
-    return settled ? 'answered' : 'again';
+    if (settled) return 'answered';
+    return answer?.choice === ACCEPT ? 'accepted' : 'again';
   }
 
   /** The open items whose entry starts with `prefix`, each with its close. */
