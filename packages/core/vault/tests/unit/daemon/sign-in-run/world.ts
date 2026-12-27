@@ -15,8 +15,7 @@ export const SECRET = 'correct-horse-battery-9';
 export const ONE_TIME = '482913';
 export const FERRET = 'mvv6b4qw-49d0158d' as FerretId;
 export const OTHER = 'mvv6b4qw-0000aaaa' as FerretId;
-const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
-export const ASK = { page: 'page-1', start: ORIGIN };
+export const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
 
 export const flush = async (): Promise<void> => {
   for (let tick = 0; tick < 30; tick += 1) await Promise.resolve();
@@ -55,6 +54,8 @@ export const step = (kind: 'username' | 'password' | 'login' | 'code'): SignInPa
     selector: `#${role}`,
   })),
 });
+
+export const ASK = { page: 'page-1', start: ORIGIN, first: step('login') };
 
 export function build(
   options: { logins?: boolean; signIns?: readonly unknown[]; scripts?: { running?: boolean } } = {},

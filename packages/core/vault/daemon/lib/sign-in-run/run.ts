@@ -47,6 +47,8 @@ export interface RunSurface {
   type(values: readonly InputFieldValue[], expected: PageFacts, proceed: () => boolean): Promise<TypeResult>;
   /** Empties each typed field that still holds a value and says what it found (`ClearJob` of the typed nodes). */
   clear(job: ClearJob): Promise<ClearOutcome>;
+  /** Whether a page script ever ran on this address, or one runs now: the sign-in is not typed there. Asked at every step. */
+  scripted(origin: string): boolean;
 }
 
 /** What the owner's request shows right now. Names, states and the fields' labels: never a value. */
@@ -69,11 +71,16 @@ export interface RunBoard {
   show(view: RunView): Promise<void>;
   /** The ferret reads the end now (the Save question may still be open for the owner); the request ends when `final`. */
   settle(end: RunSettle, final: boolean): Promise<void>;
+  /** The ferret is told it must press or look (`yours`), or no longer (`undefined`): what its wait reads while the tab is open. */
+  yours(why: string | undefined): void;
 }
 
 /** The ferret's tab: closed to every actor but the owner's own from the first typed value, open the moment the run ends. */
 export interface RunTab {
+  /** Closed to every act but the owner's own: a typed secret may stand in the tab. */
   close(): void;
+  /** Before the first typed value: reads stay open and writes are refused, as under any card. */
+  freeze(): void;
   open(): void;
 }
 
@@ -108,8 +115,7 @@ const ROLES_OF: Readonly<Record<'username' | 'password' | 'login' | 'code', read
 export const RUN_SENTENCES = {
   stoppedByOwner: 'You stopped the sign-in.',
   boxElsewhere: 'A box on this page belongs to another address, so nothing was typed. The sign-in stopped.',
-  boxNotRight:
-    'Ferretry could not tell that a box is the one it was asked to fill, so nothing was typed. The sign-in stopped.',
+  scripted: 'A page script ran on this site, so nothing was typed. The sign-in stopped.',
   tooManySteps: 'The sign-in has more steps than Ferretry follows, so it stopped.',
   refusedThrice: 'The site did not take the sign-in three times, so Ferretry stopped.',
   notWorked: 'Ferretry could not see whether the sign-in worked. Read the page.',
@@ -160,10 +166,21 @@ export class VaultSignInRun implements SignInRun {
   #closed = false;
   #everTyped = false;
   #refusals = 0;
-  /** The last step that was typed: the same kind on the same address again means the site refused it. */
-  #lastTyped:
-    | { readonly origin: string; readonly kind: SignInStepKind; readonly roles: readonly HeldRole[] }
-    | undefined;
+  /**
+   * The steps that were typed, in order. A step (address and kind) that comes AGAIN means the site began again: what was typed
+   * from there on is refused, and the card and the way are cut back to it.
+   */
+  readonly #typed: {
+    readonly origin: string;
+    readonly kind: SignInStepKind;
+    readonly roles: readonly HeldRole[];
+    readonly rowIndex: number;
+    readonly wayIndex: number;
+  }[] = [];
+  /** A write that has begun: a later call waits for it to be written down. */
+  #writing: Promise<void> | undefined;
+  /** How many boxes a code is typed into, when the page shows one for each character. */
+  #codeLength: number | undefined;
   /** The typed secret fields of the last write, for the clear that gives the tab back. */
   #stands: ClearJob | undefined;
   #usernameShown: string | undefined;
@@ -184,17 +201,22 @@ export class VaultSignInRun implements SignInRun {
 
   // ─── what the drive calls ────────────────────────────────────────────────────────────────────────────────────────
 
-  async step(at: SignInPageStep): Promise<'typed' | 'over' | 'moved'> {
+  async step(at: SignInPageStep): Promise<'typed' | 'over' | 'moved' | 'by_hand'> {
     if (await this.#timedOut()) return 'over';
     const epoch = this.#takeTurn();
+    // A write that has begun is finished and written down first.
+    await this.#writing;
+    if (this.#ended) return 'over';
+    if (epoch !== this.#epoch) return 'moved';
+    this.#holdTab();
     const roles = ROLES_OF[at.kind];
-    // The same kind on the same address again is the site saying no to what was typed.
-    if (this.#lastTyped !== undefined && this.#lastTyped.origin === at.origin && this.#lastTyped.kind === at.kind) {
-      const refused = this.#lastTyped;
-      this.#lastTyped = undefined;
-      for (const role of refused.roles) this.#deps.holder.refused(role);
+    // A step typed before that comes again is the site saying no: it began again, so what was typed from there on is refused.
+    const again = this.#typed.findIndex(each => each.origin === at.origin && each.kind === at.kind);
+    if (again >= 0) {
+      const refused = this.#typed.splice(again);
+      for (const each of refused) for (const role of each.roles) this.#deps.holder.refused(role);
+      this.#cutBackTo(refused[0] as (typeof refused)[number]);
       this.#refusals += 1;
-      this.#markRefused(at);
       if (this.#refusals >= REFUSALS_BEFORE_STOP) {
         await this.#stop(RUN_SENTENCES.refusedThrice);
         return 'over';
@@ -215,12 +237,23 @@ export class VaultSignInRun implements SignInRun {
         (facts.pageLifetime ?? '') !== this.#deps.lifetime
       )
         return 'moved';
-      const fits = fitOf(at, facts);
-      if (fits !== 'fits') {
-        // A frame from elsewhere or a box that is not what its role says: nothing is typed, nothing held stays.
+      // A page script on ANY address of the sign-in stops it: asked at every step, not only at the start.
+      if (this.#deps.surface.scripted(at.origin)) {
         this.#deps.holder.letGoUnused();
-        await this.#stop(fits === 'elsewhere' ? RUN_SENTENCES.boxElsewhere : RUN_SENTENCES.boxNotRight);
+        await this.#stop(RUN_SENTENCES.scripted);
         return 'over';
+      }
+      const fits = fitOf(at, facts);
+      if (fits === 'elsewhere') {
+        // A box in a frame from ANOTHER address: nothing is typed, nothing held stays, and the sign-in ends.
+        this.#deps.holder.letGoUnused();
+        await this.#stop(RUN_SENTENCES.boxElsewhere);
+        return 'over';
+      }
+      if (fits === 'by_hand') {
+        // A captcha, a box the Vault cannot tell or see: nothing is typed, and the owner does this step on the tab.
+        this.#deps.holder.letGoUnused();
+        return 'by_hand';
       }
       const missing = roles.filter(role => !this.#deps.holder.has(role));
       if (missing.length > 0) {
@@ -236,9 +269,11 @@ export class VaultSignInRun implements SignInRun {
   async person(at: SignInPersonStep): Promise<'noted' | 'over'> {
     if (await this.#timedOut()) return 'over';
     this.#takeTurn();
+    await this.#writing;
+    if (this.#ended) return 'over';
+    this.#holdTab();
     // The owner does this step by hand, so nothing held is typed any more without asking anew.
     this.#deps.holder.letGoUnused();
-    this.#lastTyped = undefined;
     this.#enter(at.origin, at.kind);
     this.#remember(at.origin, at.kind, false);
     this.#phase = 'person';
@@ -247,9 +282,11 @@ export class VaultSignInRun implements SignInRun {
     return this.#ended ? 'over' : 'noted';
   }
 
-  async yours(_why: string): Promise<'open' | 'closed' | 'over'> {
+  async yours(why: string): Promise<'open' | 'closed' | 'over'> {
     if (await this.#timedOut()) return 'over';
     this.#takeTurn();
+    await this.#writing;
+    if (this.#ended) return 'over';
     // Only once no typed secret stands in the tab: the page is asked to empty the nodes this run typed into.
     if (this.#closed && this.#stands !== undefined) {
       const outcome = await this.#deps.surface.clear(this.#stands).catch((): ClearOutcome => 'unknown');
@@ -259,12 +296,16 @@ export class VaultSignInRun implements SignInRun {
     }
     this.#closed = false;
     this.#deps.tab.open();
+    // The ferret's wait reads that it must look or press, for as long as the tab is open to it.
+    this.#deps.board.yours(why);
     return 'open';
   }
 
   async end(how: SignInEnd, detail?: SignInEndDetail): Promise<void> {
     if (this.#ended) return;
     this.#takeTurn();
+    await this.#writing;
+    if (this.#ended) return;
     this.#finish();
     if (how === 'stopped') {
       this.#deps.holder.drop();
@@ -303,11 +344,15 @@ export class VaultSignInRun implements SignInRun {
    * THE OWNER'S PRESS on an ask. `typed` is each box's text by its field id; the service checked the card's digest and the
    * length rules. The origin each value is taken for is the one on the card the owner pressed Send on, never the page's now.
    */
-  answer(typed: ReadonlyMap<string, string>): 'taken' | 'not_asked' | 'wrong_boxes' {
+  answer(typed: ReadonlyMap<string, string>): 'taken' | 'not_asked' | 'wrong_boxes' | 'wrong_length' {
     const asking = this.#asking;
     if (asking === undefined || this.#phase !== 'ask') return 'not_asked';
     if (typed.size !== this.#fieldIds.size || [...typed.keys()].some(id => !this.#fieldIds.has(id)))
       return 'wrong_boxes';
+    // One box for each character of a code: another length is refused before anything is taken.
+    const code = typed.get('code');
+    if (code !== undefined && this.#codeLength !== undefined && [...code].length !== this.#codeLength)
+      return 'wrong_length';
     for (const [id, text] of typed) {
       const role = this.#fieldIds.get(id) as HeldRole;
       if (!this.#deps.holder.take(role, asking.at.origin, text)) return 'wrong_boxes';
@@ -316,6 +361,16 @@ export class VaultSignInRun implements SignInRun {
     this.#asking = undefined;
     asking.resolve('answered');
     return 'taken';
+  }
+
+  /** The run has ended (the Save question may still be open): it no longer counts as the ferret's open sign-in. */
+  get finished(): boolean {
+    return this.#ended;
+  }
+
+  /** How many characters the code boxes on this step take, when the page shows one box for each. */
+  get codeLength(): number | undefined {
+    return this.#codeLength;
   }
 
   /** Whether a Save question is open, and its card. */
@@ -389,13 +444,14 @@ export class VaultSignInRun implements SignInRun {
   async #stop(why: string): Promise<void> {
     this.#finish();
     this.#deps.holder.drop();
+    this.#settleOver();
     await this.#deps.board.settle({ how: 'stopped', why }, true);
   }
 
   async #look(at: SignInPageStep): ReturnType<RunSurface['look']> {
-    const fields = at.fields.map(field => ({
-      id: field.role,
-      element: { kind: 'selector' as const, selector: field.selector },
+    const fields = boxIdsOf(at).map(box => ({
+      id: box.id,
+      element: { kind: 'selector' as const, selector: box.selector },
     }));
     return await this.#deps.surface.look(fields).catch(() => ({ ok: false as const }));
   }
@@ -404,6 +460,8 @@ export class VaultSignInRun implements SignInRun {
   async #ask(at: SignInPageStep, roles: readonly HeldRole[], epoch: number): Promise<Answered> {
     this.#phase = 'ask';
     this.#fieldIds = new Map(roles.map(role => [role, role]));
+    const codeBoxes = boxIdsOf(at).filter(box => box.role === 'code').length;
+    this.#codeLength = codeBoxes > 1 ? codeBoxes : undefined;
     this.#lastFields = roles.map(role => fieldOf(role));
     const answered = new Promise<Answered>(resolve => {
       this.#asking = { at, resolve };
@@ -424,30 +482,64 @@ export class VaultSignInRun implements SignInRun {
     const here = { page: facts.pageId, lifetime: facts.pageLifetime ?? '', origin: facts.origin };
     const proceed = (): boolean => !this.#ended && epoch === this.#epoch;
     const wasClosed = this.#closed;
+    const boxes = boxIdsOf(at);
+    let scripted = false;
+    let begun = (): void => undefined;
+    this.#writing = new Promise<void>(resolve => {
+      begun = resolve;
+    });
     // Every value is handed over in ONE call and marked used before the one write; a write the target refused before the
     // first key answers `false`, and the values are held and unused again.
     const outcome = await this.#deps.holder.spendAll(roles, here, async texts => {
+      // A script that ran meanwhile stops it: asked again, right before the write.
+      if (this.#deps.surface.scripted(at.origin)) {
+        scripted = true;
+        return false;
+      }
       this.#phase = 'typing';
       this.#closed = true;
       this.#deps.tab.close();
-      const values = roles.map((role): InputFieldValue => ({ field: role, text: texts.get(role) as string }));
+      const values = valuesOf(boxes, roles, texts);
+      if (values === undefined) return false;
       const result = await this.#deps.surface.type(values, facts, proceed);
       // Only these three are known to have written nothing; `uncertain` may have typed, so it counts as typed.
       return result !== 'target_gone' && result !== 'target_changed' && result !== 'guard_refused';
     });
     if (outcome === 'untouched' && !wasClosed && this.#stands === undefined && !this.#everTyped) {
-      // Nothing reached the page and nothing was typed before: the tab was never closed over a secret.
+      // Nothing reached the page and nothing was typed before: the tab was never closed over a secret, and stays as it was.
       this.#closed = false;
-      this.#deps.tab.open();
+      this.#deps.tab.freeze();
     }
-    if (this.#ended) return 'over';
-    if (epoch !== this.#epoch) return 'moved';
+    if (this.#ended) {
+      begun();
+      this.#writing = undefined;
+      return 'over';
+    }
+    // A write that began is written down whatever was called meanwhile: it typed, so it counts, and it is answered `typed`.
+    if (outcome === 'typed') {
+      this.#everTyped = true;
+      this.#markDone(at);
+      this.#stands = secretJob(
+        facts,
+        boxes.map(box => box.id),
+      );
+      this.#remember(at.origin, at.kind, true);
+      this.#typed.push({
+        origin: at.origin,
+        kind: at.kind,
+        roles,
+        rowIndex: this.#rows.length - 1,
+        wayIndex: this.#way.length - 1,
+      });
+    }
+    begun();
+    this.#writing = undefined;
+    if (scripted) {
+      this.#deps.holder.letGoUnused();
+      await this.#stop(RUN_SENTENCES.scripted);
+      return 'over';
+    }
     if (outcome !== 'typed') return 'moved';
-    this.#everTyped = true;
-    this.#lastTyped = { origin: at.origin, kind: at.kind, roles };
-    this.#markDone(at);
-    this.#stands = secretJob(facts, roles);
-    this.#remember(at.origin, at.kind, true);
     await this.#show();
     return 'typed';
   }
@@ -541,14 +633,23 @@ export class VaultSignInRun implements SignInRun {
     else this.#way.push({ origin, kind, typed });
   }
 
-  #markRefused(at: SignInPageStep): void {
+  /** The tab as it is held while this run waits on the owner or types: closed once a value was typed, else frozen. */
+  #holdTab(): void {
+    this.#closed = this.#everTyped;
+    if (this.#everTyped) this.#deps.tab.close();
+    else this.#deps.tab.freeze();
+    this.#deps.board.yours(undefined);
+  }
+
+  /** The site began again at `first`: the card and the way are cut back to it, and its row says it was refused. */
+  #cutBackTo(first: { readonly rowIndex: number; readonly wayIndex: number }): void {
+    this.#rows.length = first.rowIndex + 1;
+    this.#way.length = first.wayIndex;
     for (const row of this.#rows) if (row.state === 'now') row.state = 'done';
-    const row = [...this.#rows].reverse().find(each => each.origin === at.origin && each.kind === at.kind);
-    if (row === undefined) this.#rows.push({ origin: at.origin, kind: at.kind, state: 'now', problem: 'refused' });
-    else {
-      row.state = 'now';
-      row.problem = 'refused';
-    }
+    const row = this.#rows[first.rowIndex];
+    if (row === undefined) return;
+    row.state = 'now';
+    row.problem = 'refused';
   }
 
   #markDone(at: SignInPageStep): void {
@@ -578,8 +679,8 @@ function nameOf(origins: NonNullable<SignInCard['save']>['uses'], username: stri
 }
 
 /** The nodes of the password and code boxes this write typed into, for the clear that gives the tab back. */
-function secretJob(facts: PageFacts, roles: readonly HeldRole[]): ClearJob | undefined {
-  const ids = roles.filter(role => role !== 'username');
+function secretJob(facts: PageFacts, boxIds: readonly string[]): ClearJob | undefined {
+  const ids = boxIds.filter(id => id !== 'username');
   if (ids.length === 0) return undefined;
   const fields = facts.fields
     .filter(field => (ids as readonly string[]).includes(field.fieldId))
@@ -587,36 +688,75 @@ function secretJob(facts: PageFacts, roles: readonly HeldRole[]): ClearJob | und
   return fields.length === 0 ? undefined : { navigationId: facts.navigationId, fields };
 }
 
-/**
- * Whether every box the drive named is what its role says, on the very address of the step: `elsewhere` when a box's frame
- * is another address, `not_right` when it is not what its role says (a password into a code or a card box), else `fits`.
- */
-export function fitOf(at: SignInPageStep, facts: PageFacts): 'fits' | 'elsewhere' | 'not_right' {
-  const roles = ROLES_OF[at.kind];
-  if (at.fields.length !== roles.length || !roles.every(role => at.fields.some(field => field.role === role)))
-    return 'not_right';
-  if (facts.challenge !== undefined) return 'not_right';
-  const siblings = facts.fields.map(field => field.field);
+/** The boxes of a step, each with the id it is looked at and typed by: one box for a role, or `code-1`…`code-n` when the page has a box for each character. */
+export function boxIdsOf(at: SignInPageStep): { id: string; role: HeldRole; selector: string }[] {
+  const codes = at.fields.filter(field => field.role === 'code');
+  let next = 0;
+  return at.fields.map(field => {
+    if (field.role !== 'code' || codes.length < 2)
+      return { id: field.role, role: field.role, selector: field.selector };
+    next += 1;
+    return { id: `code-${String(next)}`, role: field.role, selector: field.selector };
+  });
+}
+
+/** What goes into each box: a value into its box, and a code of n boxes one character into each, in the order of the boxes. */
+function valuesOf(
+  boxes: readonly { id: string; role: HeldRole }[],
+  roles: readonly HeldRole[],
+  texts: ReadonlyMap<HeldRole, string>,
+): InputFieldValue[] | undefined {
+  const values: InputFieldValue[] = [];
   for (const role of roles) {
-    const found = facts.fields.find(field => field.fieldId === role);
-    if (found === undefined || !found.visible || found.covered === true || found.unread === true) return 'not_right';
+    const mine = boxes.filter(box => box.role === role);
+    const text = texts.get(role) as string;
+    if (mine.length === 1) {
+      values.push({ field: (mine[0] as { id: string }).id, text });
+      continue;
+    }
+    const characters = [...text];
+    if (mine.length === 0 || characters.length !== mine.length) return undefined;
+    for (const [index, box] of mine.entries()) values.push({ field: box.id, text: characters[index] as string });
+  }
+  return values;
+}
+
+/**
+ * Whether every box the drive named is what its role says, on the very address of the step: `elsewhere` when a box's frame is
+ * another address, `by_hand` when the Vault will not type here (a captcha, a box it cannot see or tell, a password for a code or
+ * card box), else `fits`. A box that is only COVERED (a banner, below the edge) is no reason: it is typed into.
+ */
+export function fitOf(at: SignInPageStep, facts: PageFacts): 'fits' | 'elsewhere' | 'by_hand' {
+  const roles = ROLES_OF[at.kind];
+  const boxes = boxIdsOf(at);
+  const single = (role: HeldRole): boolean => role === 'code' || boxes.filter(box => box.role === role).length === 1;
+  if (
+    boxes.some(box => !roles.includes(box.role)) ||
+    !roles.every(role => boxes.some(box => box.role === role) && single(role))
+  )
+    return 'by_hand';
+  if (facts.challenge !== undefined) return 'by_hand';
+  const siblings = facts.fields.map(field => field.field);
+  for (const box of boxes) {
+    const found = facts.fields.find(field => field.fieldId === box.id);
+    if (found === undefined || !found.visible || found.unread === true) return 'by_hand';
     if (found.frameOrigin !== at.origin) return 'elsewhere';
-    const box = found.field;
-    if (role === 'password') {
-      const typedPassword = box.type?.toLowerCase() === 'password' || /password/iu.test(box.autocomplete ?? '');
+    const element = found.field;
+    if (box.role === 'password') {
+      const typedPassword = element.type?.toLowerCase() === 'password' || /password/iu.test(element.autocomplete ?? '');
       if (
         !typedPassword ||
-        barredFromLoginPassword(facts, { id: role, label: FIELD_LABELS.secret, sensitivity: 'secret' })
+        barredFromLoginPassword(facts, { id: box.id, label: FIELD_LABELS.secret, sensitivity: 'secret' })
       )
-        return 'not_right';
-    } else if (role === 'code') {
-      if (pageFieldKind(box, undefined, siblings) !== 'code') return 'not_right';
+        return 'by_hand';
+    } else if (box.role === 'code') {
+      if (pageFieldKind(element, undefined, siblings) !== 'code') return 'by_hand';
     } else if (
-      box.type?.toLowerCase() === 'password' ||
-      pageFieldKind(box, undefined, siblings) !== undefined ||
-      passwordSignalled(box)
+      element.type?.toLowerCase() === 'password' ||
+      pageFieldKind(element, undefined, siblings) !== undefined ||
+      passwordSignalled(element)
     )
-      return 'not_right';
+      return 'by_hand';
   }
   return 'fits';
 }

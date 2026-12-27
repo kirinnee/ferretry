@@ -2,13 +2,12 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { OP_EFFECTS, type Op } from '@ferretry/kernel/contract';
 import { OPEN_REFUSALS } from '../../../../daemon/lib/sign-in-run/runs.ts';
-import { RUN_SENTENCES, type VaultSignInRun } from '../../../../daemon/lib/sign-in-run/run.ts';
+import { RUN_SENTENCES } from '../../../../daemon/lib/sign-in-run/run.ts';
 import { padInputValue } from '../../../../contract/index.ts';
 import { InputRequestService, type InputRequestServiceDependencies } from '../../../../daemon/lib/inputs/service.ts';
 import {
   ASK,
   build,
-  type Built,
   FERRET,
   flush,
   HOST,
@@ -91,6 +90,51 @@ describe('SignInRuns: opening', () => {
     should(other.ok).equal(true);
     should((await t.service.list(HOST)).length).equal(2);
     should((await t.service.list(HOST, FERRET)).map(request => request.target)).eql([{ kind: 'sign-in', key: 'run' }]);
+  });
+});
+
+describe('SignInRuns: opening is refused for what would not be typed, and an ended run is not open', () => {
+  it('should refuse a first step whose boxes the Vault would not type into, and raise nothing', async () => {
+    const t = build();
+    t.world.facts = pageFacts([]);
+    const opened = await t.service.signIns.open(FERRET, ASK);
+
+    should(opened.ok ? '' : opened.error).equal(OPEN_REFUSALS.notTyped);
+    should(await t.service.list(HOST, FERRET)).eql([]);
+  });
+
+  it('should let the ferret open its next sign-in while the Save question of the last one is still open', async () => {
+    const t = build();
+    const run = await signedIn(t);
+    await run.end('worked');
+    const next = await t.service.signIns.open(FERRET, ASK);
+
+    should(next.ok).equal(true);
+  });
+});
+
+describe('SignInRuns: the ferret is told to look or press', () => {
+  it('should wake the ferret wait at yours and read the sentence while the tab is open, then the owner signing in again', async () => {
+    const t = build();
+    const run = await signedIn(t);
+    const [request] = await t.service.list(HOST, FERRET);
+    const id = request?.agendaItemId as never;
+    let got: { note?: string } | undefined;
+    void t.service.agentView(FERRET, id, 5000).then(view => {
+      got = view;
+    });
+    await flush();
+    should(got).equal(undefined);
+    await run.yours('The page needs a press.');
+    await flush();
+
+    should(got?.note).equal('The page needs a press.');
+    should((await t.service.agentView(FERRET, id, 0)).note).equal('The page needs a press.');
+    const next = run.step(step('code'));
+    await flush();
+    should((await t.service.agentView(FERRET, id, 0)).note?.includes('The owner is signing in')).equal(true);
+    await run.end('unclear');
+    await next;
   });
 });
 

@@ -91,11 +91,14 @@ function build() {
     typeResult: 'typed' as TypeResult,
     clearResult: 'moved' as ClearOutcome,
     typeGate: undefined as Promise<void> | undefined,
+    scriptedFrom: undefined as number | undefined,
+    scriptedCalls: 0,
   };
   const typed: { values: readonly InputFieldValue[]; proceeded: boolean }[] = [];
   const shown: RunView[] = [];
   const settled: { end: RunSettle; final: boolean }[] = [];
-  const tab = { opened: 0, closed: 0 };
+  const tab = { opened: 0, closed: 0, frozen: 0 };
+  const yoursNotes: (string | undefined)[] = [];
   const kept: unknown[] = [];
   const run = new VaultSignInRun({
     request: 'req-1' as never,
@@ -111,14 +114,22 @@ function build() {
         return world.typeResult;
       },
       clear: async (_job: ClearJob) => world.clearResult,
+      scripted: () => {
+        world.scriptedCalls += 1;
+        return world.scriptedFrom !== undefined && world.scriptedCalls >= world.scriptedFrom;
+      },
     },
     board: {
       show: async view => void shown.push(view),
       settle: async (end, final) => void settled.push({ end, final }),
+      yours: why => void yoursNotes.push(why),
     },
     tab: {
       close: () => {
         tab.closed += 1;
+      },
+      freeze: () => {
+        tab.frozen += 1;
       },
       open: () => {
         tab.opened += 1;
@@ -129,7 +140,7 @@ function build() {
       keep: async way => void kept.push(way),
     },
   });
-  return { run, holder, world, typed, shown, settled, tab, kept, values, clock };
+  return { run, holder, world, typed, shown, settled, tab, kept, values, clock, yoursNotes };
 }
 
 /** Drives one step to the ask, answers it, and returns the step's answer. */
@@ -243,21 +254,23 @@ describe('VaultSignInRun: nothing typed unless every fact holds (each is red wit
     });
   });
 
-  it('should stop and type nothing for a password aimed at a code box', async () => {
+  it('should hand a password aimed at a code box to the owner and type nothing', async () => {
     const t = build();
     held(t);
     t.world.facts = page(['password'], { passwordBox: 'code' });
 
-    should(await t.run.step(stepOf('password'))).equal('over');
+    should(await t.run.step(stepOf('password'))).equal('by_hand');
     should(t.typed).eql([]);
+    should(t.holder.has('password')).equal(false);
+    should(t.settled).eql([]);
   });
 
-  it('should stop and type nothing for a password aimed at a plain text box', async () => {
+  it('should hand a password aimed at a plain text box to the owner and type nothing', async () => {
     const t = build();
     held(t);
     t.world.facts = page(['password'], { passwordBox: 'text' });
 
-    should(await t.run.step(stepOf('password'))).equal('over');
+    should(await t.run.step(stepOf('password'))).equal('by_hand');
     should(t.typed).eql([]);
   });
 
@@ -300,8 +313,9 @@ describe('VaultSignInRun: nothing typed unless every fact holds (each is red wit
 
     should(await t.run.step(stepOf('password'))).equal('moved');
     should(t.holder.has('password')).equal(true);
-    // Never closed over a secret that was not typed: the tab is the ferret's again.
-    should(t.tab.opened).equal(t.tab.closed);
+    // Never closed over a secret that was not typed: the tab stays as it was (frozen), and is not opened to the ferret.
+    should(t.tab.opened).equal(0);
+    should(t.tab.frozen).be.aboveOrEqual(1);
   });
 
   it('should count an uncertain write as typed and never type that value again', async () => {
@@ -638,5 +652,231 @@ describe('VaultSignInRun: the card shows the steps in order', () => {
     for (const row of t.run.view().card.steps) kinds.push(row.kind);
 
     should(kinds).eql(['username', 'password']);
+  });
+});
+
+const covered = (facts: PageFacts): PageFacts => ({
+  ...facts,
+  fields: facts.fields.map(field => ({ ...field, covered: true })),
+});
+
+/** The page with one single-character box for each character of a code, as the reader gives them. */
+function codeBoxes(count: number): PageFacts {
+  const base = page(['code']);
+  const template = base.fields[0] as PageFacts['fields'][number];
+  return {
+    ...base,
+    fields: Array.from({ length: count }, (_, index) => ({
+      ...template,
+      fieldId: `code-${String(index + 1)}`,
+      backendNodeId: index + 1,
+    })),
+  };
+}
+
+const codeStep = (count: number): SignInPageStep => ({
+  kind: 'code',
+  origin: ORIGIN,
+  fields: Array.from({ length: count }, (_, index) => ({ role: 'code' as const, selector: `#c${String(index)}` })),
+});
+
+describe('VaultSignInRun: what the ferret reads and what the tab does around a hand-back', () => {
+  it('should tell the ferret at yours that it must look or press, and stop telling it at the next step', async () => {
+    const t = build();
+    t.world.facts = page(['username', 'password']);
+    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET });
+
+    should(await t.run.yours('The page needs a press.')).equal('open');
+    should(t.yoursNotes.at(-1)).equal('The page needs a press.');
+    t.world.facts = page(['code']);
+    const next = t.run.step(stepOf('code'));
+    await flush();
+
+    should(t.yoursNotes.at(-1)).equal(undefined);
+    await t.run.end('unclear');
+    await next;
+  });
+
+  it('should close the tab again at the next step after yours once a value was typed', async () => {
+    const t = build();
+    t.world.facts = page(['username', 'password']);
+    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET });
+    await t.run.yours('The page needs a press.');
+    const closedBefore = t.tab.closed;
+    t.world.facts = page(['code']);
+    const next = t.run.step(stepOf('code'));
+    await flush();
+
+    should(t.tab.closed).be.above(closedBefore);
+    await t.run.end('unclear');
+    await next;
+  });
+
+  it('should freeze the tab, not open it, at the next step after yours when nothing was typed yet', async () => {
+    const t = build();
+    should(await t.run.yours('The page needs a press.')).equal('open');
+    const opened = t.tab.opened;
+    const frozen = t.tab.frozen;
+    const next = t.run.step(stepOf('username'));
+    await flush();
+
+    should(t.tab.frozen).be.above(frozen);
+    should(t.tab.opened).equal(opened);
+    await t.run.end('unclear');
+    await next;
+  });
+
+  it('should finish a write that has begun and write it down when a later call arrives meanwhile', async () => {
+    const t = build();
+    t.world.facts = page(['username', 'password']);
+    let release: () => void = () => undefined;
+    t.world.typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const first = t.run.step(stepOf('login'));
+    await flush();
+    t.run.answer(
+      new Map([
+        ['username', NAME],
+        ['password', SECRET],
+      ]),
+    );
+    await flush();
+    const later = t.run.person({ kind: 'person', origin: ORIGIN });
+    await flush();
+    release();
+
+    should(await first).equal('typed');
+    should(await later).equal('noted');
+    await t.run.end('worked');
+    should(t.kept.length).equal(1);
+    should((t.kept[0] as { steps: { kind: string }[] }).steps.map(step => step.kind)).eql(['login', 'person']);
+    should(t.shown.some(view => view.card.phase === 'save')).equal(true);
+  });
+});
+
+describe('VaultSignInRun: a step typed before that comes again means the site began again', () => {
+  it('should refuse everything typed from that step on, cut the card and the way back, and count one refusal', async () => {
+    const t = build();
+    t.world.facts = page(['username']);
+    await answerStep(t, stepOf('username'), { username: NAME });
+    t.world.facts = page(['password']);
+    await answerStep(t, stepOf('password'), { password: SECRET });
+    // The site shows the username page again: the password was wrong.
+    t.world.facts = page(['username']);
+    const again = t.run.step(stepOf('username'));
+    await flush();
+
+    should(t.holder.canKeep()).equal(false);
+    should(t.shown.at(-1)?.card.steps).eql([{ origin: ORIGIN, kind: 'username', state: 'now', problem: 'refused' }]);
+    should(t.shown.at(-1)?.card.phase).equal('ask');
+    t.run.answer(new Map([['username', NAME]]));
+    await again;
+    t.world.facts = page(['password']);
+    await answerStep(t, stepOf('password'), { password: SECRET_2 });
+    await t.run.end('worked');
+
+    should((t.kept[0] as { steps: { kind: string }[] }).steps.map(step => step.kind)).eql(['username', 'password']);
+    should(t.typed.map(call => call.values[0]?.text)).eql([NAME, SECRET, NAME, SECRET_2]);
+  });
+});
+
+describe('VaultSignInRun: what the Vault will not type goes to the owner by hand', () => {
+  it('should answer by_hand and type nothing for a captcha, and go on without stopping', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    t.world.facts = { ...page(['password']), challenge: { provider: 'recaptcha' } };
+
+    should(await t.run.step(stepOf('password'))).equal('by_hand');
+    should(t.typed).eql([]);
+    should(t.settled).eql([]);
+    should(await t.run.person({ kind: 'person', origin: ORIGIN })).equal('noted');
+  });
+
+  it('should answer by_hand for a box that cannot be seen', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    const hidden = page(['password']);
+    t.world.facts = { ...hidden, fields: hidden.fields.map(field => ({ ...field, visible: false })) };
+
+    should(await t.run.step(stepOf('password'))).equal('by_hand');
+    should(t.typed).eql([]);
+  });
+
+  it('should type into a box that is only covered (a banner, below the edge of the screen)', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    t.world.facts = covered(page(['password']));
+
+    should(await t.run.step(stepOf('password'))).equal('typed');
+    should(t.typed.length).equal(1);
+  });
+
+  it('should still stop for a box in a frame from another address', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    t.world.facts = page(['password'], { frameOrigin: 'https://ads.example.net' });
+
+    should(await t.run.step(stepOf('password'))).equal('over');
+    should(t.typed).eql([]);
+    let over = false;
+    void t.run.over.then(() => {
+      over = true;
+    });
+    await flush();
+    // The run's own stop settles `over` too.
+    should(over).equal(true);
+  });
+});
+
+describe('VaultSignInRun: a code with one box for each character', () => {
+  it('should type one character into each box in ONE write and show one box on the card', async () => {
+    const t = build();
+    t.world.facts = codeBoxes(6);
+    const pending = t.run.step(codeStep(6));
+    await flush();
+
+    should(t.shown.at(-1)?.fields.map(field => field.id)).eql(['code']);
+    should(t.run.answer(new Map([['code', ONE_TIME]]))).equal('taken');
+    should(await pending).equal('typed');
+    should(t.typed.length).equal(1);
+    should(t.typed[0]?.values).eql([...ONE_TIME].map((text, index) => ({ field: `code-${String(index + 1)}`, text })));
+  });
+
+  it('should refuse a code of another length with the count and take nothing', async () => {
+    const t = build();
+    t.world.facts = codeBoxes(6);
+    const pending = t.run.step(codeStep(6));
+    await flush();
+
+    should(t.run.answer(new Map([['code', '48291']]))).equal('wrong_length');
+    should(t.run.codeLength).equal(6);
+    should(t.holder.has('code')).equal(false);
+    should(t.run.answer(new Map([['code', ONE_TIME]]))).equal('taken');
+    should(await pending).equal('typed');
+  });
+});
+
+describe('VaultSignInRun: a page script on any address of the sign-in', () => {
+  it('should stop at a step whose address a script ran on, and type nothing', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    t.world.facts = page(['password']);
+    t.world.scriptedFrom = 1;
+
+    should(await t.run.step(stepOf('password'))).equal('over');
+    should(t.typed).eql([]);
+    should(t.settled.at(-1)).eql({ end: { how: 'stopped', why: RUN_SENTENCES.scripted }, final: true });
+  });
+
+  it('should stop and type nothing when a script ran between the look and the write', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    t.world.facts = page(['password']);
+    t.world.scriptedFrom = 2;
+
+    should(await t.run.step(stepOf('password'))).equal('over');
+    should(t.typed).eql([]);
+    should(t.settled.at(-1)).eql({ end: { how: 'stopped', why: RUN_SENTENCES.scripted }, final: true });
   });
 });

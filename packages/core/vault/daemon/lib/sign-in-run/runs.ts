@@ -25,7 +25,7 @@ import {
   type InputRequest,
 } from '../inputs/wire.ts';
 import { SignInHolder } from './holder.ts';
-import { RUN_SENTENCES, VaultSignInRun, type RunSettle } from './run.ts';
+import { boxIdsOf, fitOf, RUN_SENTENCES, VaultSignInRun, type RunSettle } from './run.ts';
 
 /**
  * THE SIGN-IN RUNS OF ONE INPUT SERVICE (docs/input-requests.md, "A sign-in is one request"): it opens a run when Browsers
@@ -47,6 +47,7 @@ export const OPEN_REFUSALS = {
   accountsOff: 'Saved sign-ins are off on this machine, so the sign-in was not started as one request.',
   runOpen: 'This ferret already has a sign-in open.',
   badAddress: 'The page is not at an address a sign-in can be typed into.',
+  notTyped: 'Ferretry would not type into this page, so the sign-in was not started as one request.',
   scripted: 'A page script ran on this site, so the sign-in was not started as one request.',
   noSharedProfile: 'This page is not on the machine’s shared browser profile, so the sign-in was not started.',
   savedHere: 'A saved account signs in here, so the sign-in was not started as one request.',
@@ -64,6 +65,8 @@ interface Active {
   readonly sessionId: string;
   /** `frozen`: nothing typed yet, writes refused as under any card. `closed`: from the first typed value, every act refused. `open`: given back. */
   tab: 'frozen' | 'closed' | 'open';
+  /** What the ferret reads while the tab is open to it and it must look or press (`yours`). */
+  yours: string | undefined;
   /** Who pressed Send last, for the outcome the ferret reads. */
   by: InputActor | undefined;
   /** The ferret was already told it worked (the Save question is still open), so the end does not tell it again. */
@@ -96,8 +99,11 @@ export class SignInRuns {
     if (held.request.target.kind !== 'sign-in') return undefined;
     const request = held.agentSees ?? held.request;
     const base = { id: request.agendaItemId, state: request.state } as const;
-    if (request.state === 'pending')
-      return { ...base, note: `The owner is signing in on this tab (${request.agendaItemId}).` };
+    if (request.state === 'pending') {
+      // The tab was given back to the ferret for a look or a press: it reads that, not "the owner is signing in".
+      const yours = this.#active.get(request.id)?.yours;
+      return { ...base, note: yours ?? `The owner is signing in on this tab (${request.agendaItemId}).` };
+    }
     const sentence = this.#sentences.get(request.id);
     return sentence === undefined ? base : { ...base, note: sentence };
   }
@@ -111,12 +117,12 @@ export class SignInRuns {
     const sessionId = ferret as string;
     const { deps } = host;
     if (deps.logins === undefined) return err(OPEN_REFUSALS.accountsOff);
-    if ([...this.#active.values()].some(each => each.sessionId === sessionId)) return err(OPEN_REFUSALS.runOpen);
+    // A run that has ended (only its Save question is open) is not the ferret's open sign-in any more.
+    if ([...this.#active.values()].some(each => each.sessionId === sessionId && !each.run.finished))
+      return err(OPEN_REFUSALS.runOpen);
     if (!isSignInOrigin(ask.start)) return err(OPEN_REFUSALS.badAddress);
     const hostKey = new URL(ask.start).host.toLowerCase();
-    const scripts = deps.scripts?.scriptedOrigins();
-    if (scripts !== undefined && (scripts.running === true || scriptedSince(scripts, [hostKey as PlaceKey], undefined)))
-      return err(OPEN_REFUSALS.scripted);
+    if (this.#scriptedAt(ask.start)) return err(OPEN_REFUSALS.scripted);
     await host.sweep();
     const now = deps.clock.now();
     const target: InputTarget = { kind: 'sign-in', key: 'run' };
@@ -127,15 +133,33 @@ export class SignInRuns {
       throw error;
     }
     const page: InputTarget = { kind: 'page', key: ask.page };
-    const seen = await deps.target.observe(sessionId, page, []).catch(() => undefined);
+    const looked = boxIdsOf(ask.first).map(box => ({
+      id: box.id,
+      element: { kind: 'selector' as const, selector: box.selector },
+    }));
+    const seen = await deps.target.observe(sessionId, page, looked).catch(() => undefined);
     if (seen === undefined || !seen.ok || seen.facts.kind !== 'page') return err(OPEN_REFUSALS.cannotLook);
     if (seen.noSavedSignIns === true) return err(OPEN_REFUSALS.noSharedProfile);
     if (seen.facts.origin !== ask.start || seen.facts.pageId !== ask.page) return err(OPEN_REFUSALS.cannotLook);
+    // What the Vault would not type into opens no run: nothing is raised, and Browsers raises today's request.
+    if (fitOf(ask.first, seen.facts) !== 'fits') return err(OPEN_REFUSALS.notTyped);
     const listing = await deps.logins.listing().catch(() => undefined);
     // Fails closed: a store that cannot tell is a store that may hold an account for this place.
     if (listing === undefined || matchedSignIns(hostKey as PlaceKey, listing.signIns).length > 0)
       return err(OPEN_REFUSALS.savedHere);
     return ok(await this.#raise(sessionId, ask, seen.facts.pageLifetime ?? '', now));
+  }
+
+  /** Whether a page script ever ran on `origin`'s site, or one runs now. Asked at the start and at every step. */
+  #scriptedAt(origin: string): boolean {
+    const scripts = this.host.deps.scripts?.scriptedOrigins();
+    if (scripts === undefined) return false;
+    try {
+      const host = new URL(origin).host.toLowerCase();
+      return scripts.running === true || scriptedSince(scripts, [host as PlaceKey], undefined);
+    } catch {
+      return true;
+    }
   }
 
   async #raise(sessionId: string, ask: SignInRunAsk, lifetime: string, now: number): Promise<SignInRun> {
@@ -189,6 +213,7 @@ export class SignInRuns {
       page: ask.page,
       sessionId,
       tab: 'frozen',
+      yours: undefined,
       by: undefined,
       told: false,
       scheduled: false,
@@ -211,6 +236,7 @@ export class SignInRuns {
         type: async (values, expected, proceed) =>
           await deps.target.type(sessionId, pageTarget, values, true, expected, { proceed, armClear: 'try' }),
         clear: async job => (await deps.target.clear?.(sessionId, pageTarget, job)) ?? 'unknown',
+        scripted: origin => this.#scriptedAt(origin),
       },
       board: {
         show: async view => {
@@ -218,10 +244,20 @@ export class SignInRuns {
           await host.journal(held.request, 'requested').catch(() => undefined);
         },
         settle: async (end, final) => await this.#settle(active, end, final),
+        yours: why => {
+          if (active.yours === why) return;
+          active.yours = why;
+          // The ferret's wait wakes and reads that it must look or press (or that the owner is signing in again).
+          for (const wake of held.waiters) wake();
+          held.waiters.clear();
+        },
       },
       tab: {
         close: () => {
           active.tab = 'closed';
+        },
+        freeze: () => {
+          active.tab = 'frozen';
         },
         open: () => {
           active.tab = 'open';
@@ -277,6 +313,8 @@ export class SignInRuns {
     if (taken === 'not_asked') throw new InputRequestError('conflict', NOT_ASKING);
     if (taken === 'wrong_boxes')
       throw new InputRequestError('bad_request', 'send exactly the values the card asks for');
+    if (taken === 'wrong_length')
+      throw new InputRequestError('bad_request', `The site asks for ${String(active.run.codeLength)} digits.`);
     active.by = by;
     this.#scheduleEnd(active);
     return { id: held.request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false };
