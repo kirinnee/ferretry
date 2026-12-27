@@ -1,5 +1,5 @@
 /**
- * THE CONNECTION PREFERENCE FOR ONE MACHINE — Auto, WebRTC only, Tunnel only or Relay only
+ * THE CONNECTION PREFERENCE FOR ONE MACHINE — Auto, Direct only, WebRTC only, Tunnel only or Relay only
  * (`docs/relay-protocol.md` §15 "The choice").
  *
  * One labelled radio group, used in two places so the two cannot drift: Settings › This device lists
@@ -27,6 +27,7 @@ import {
   type CarrierSetting,
   DEFAULT_SETTING_LABEL,
 } from '../../lib/carrier-preference.ts';
+import type { DirectNote } from '../../lib/direct-address.ts';
 import { cn } from '../../lib/class-names.ts';
 import {
   TUNNEL_APPROVE_AT_MACHINE,
@@ -42,15 +43,16 @@ type TunnelSwitchState = { readonly kind: 'unknown' } | { readonly kind: 'known'
 import { Button } from '../../shell/primitives.tsx';
 import { TunnelProgram } from './tunnel-program.tsx';
 
-/** What each preference does, in one line. WebRTC's says the relay only introduces — §15's own words. */
+/** What each preference does, in plain words and as few as will do. */
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
   default:
-    'Through the Cloudflare tunnel when this machine has one; if the tunnel is slow to answer, a relay is tried alongside it and the first to answer carries. If neither can be reached, this device uses the direct connection it was paired over, and says so.',
-  auto: 'Opens on whatever answers first: direct, this machine’s Cloudflare tunnel or a relay. From a relay it moves once, to the tunnel or to WebRTC, as soon as that works.',
-  webrtc: 'Peer to peer. The relay is used only to introduce the two ends.',
-  tunnel: 'Through this machine’s Cloudflare tunnel, and nothing else.',
-  relay:
-    'Through a relay — the machine’s own, or Ferretry’s hosted one — and nothing else, even when it can’t be reached.',
+    'This machine’s Cloudflare tunnel if it has one, else a relay: the first to answer. If neither answers, the address this device paired over.',
+  auto: 'Opens on what answers first. From a relay it moves once, to the tunnel or to WebRTC, as soon as that works.',
+  direct: 'Straight to this machine’s own address. Works on the same network or over a VPN.',
+  webrtc:
+    'Straight from this device to the machine, also from elsewhere. A relay only introduces the two. It waits until that works.',
+  tunnel: 'Through this machine’s Cloudflare tunnel.',
+  relay: 'Through a relay server, which cannot read what passes. Nothing else, even when it can’t be reached.',
 };
 
 /** What a selector needs to know about one machine to say what each option would do. */
@@ -68,6 +70,8 @@ export interface CarrierPreferenceAvailability {
    * "not known", which refuses nothing. A device already on "Tunnel only" keeps it ticked (and can change it).
    */
   readonly tunnelPublished?: boolean | undefined;
+  /** What is said under "Direct only" for this machine, and whether this page can choose it at all. */
+  readonly directNote?: DirectNote | undefined;
   /** What the machine says about its own tunnel switch, once it has said anything. */
   readonly tunnel?: TunnelSwitchOffer | undefined;
 }
@@ -169,9 +173,12 @@ export interface CarrierPreferenceSelectorProps {
 
 /**
  * Why this preference cannot be SAVED right now, or `undefined` when it can: "Tunnel only" while the machine publishes
- * no tunnel carries nothing, and a device that saved it could not even reach the machine to change it back.
+ * no tunnel carries nothing, and a device that saved it could not even reach the machine to change it back. "Direct only" the
+ * same, where the browser blocks the machine's address.
  */
 const refusalFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
+  if (preference === 'direct')
+    return availability.directNote?.blocked === true ? availability.directNote.note : undefined;
   if (preference !== 'tunnel' || availability.tunnelPublished !== false) return undefined;
   return availability.tunnel?.off === true
     ? TUNNEL_ONLY_OFF_REFUSAL
@@ -186,6 +193,7 @@ const TUNNEL_ONLY_NONE_REFUSAL = 'This machine has no tunnel yet.';
 
 const noteFor = (preference: CarrierSetting, availability: CarrierPreferenceAvailability): string | undefined => {
   if (preference === 'webrtc' && !availability.webrtc) return WEBRTC_UNAVAILABLE_NOTE;
+  if (preference === 'direct') return availability.directNote?.note;
   if (preference === 'tunnel') return availability.tunnel?.off === true ? TUNNEL_OFF_NOTE : availability.tunnelNote;
   return undefined;
 };
