@@ -1718,7 +1718,7 @@ describe('the browser tools — every write is counted at the one gate, for a si
       { tool: 'browser.dialog', name: 'app', action: 'accept' },
       { tool: 'browser.emulate', name: 'app', reset: true },
       { tool: 'browser.hover', name: 'app', selector: '#a' },
-      { tool: 'browser.drag', name: 'app', from: { selector: '#a' }, to: { selector: '#b' } },
+      { tool: 'browser.drag', name: 'app', fromSelector: '#a', toSelector: '#b' },
       { tool: 'browser.mouse', name: 'app', action: 'move', x: 1, y: 2 },
       { tool: 'browser.press', name: 'app', keys: ['Tab'] },
       { tool: 'browser.scroll', name: 'app', deltaY: 100 },
