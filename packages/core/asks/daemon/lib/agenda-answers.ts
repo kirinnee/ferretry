@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type AnswerId, type AnswerInput, AskRefusedError } from '../../contract/v2/index.ts';
+import {
+  agendaAnswerPreimage,
+  type AnswerId,
+  type AnswerInput,
+  answerIdFromDigest,
+  AskRefusedError,
+} from '../../contract/v2/index.ts';
 
 /**
  * ONE ATTEMPT AT A TIME (the Work model: an agenda is answered once per round, whatever the requests that try).
@@ -11,7 +17,7 @@ import { type AnswerId, type AnswerInput, AskRefusedError } from '../../contract
  * its own reply, or open again, and a client reads the agenda to learn which.
  */
 export const agendaAnswerId = (agenda: string, round: number): AnswerId =>
-  `an_${createHash('sha256').update(`agenda\u0000${agenda}\u0000${round}`).digest('hex').slice(0, 24)}` as AnswerId;
+  answerIdFromDigest(createHash('sha256').update(agendaAnswerPreimage(agenda, round)).digest('hex')) as AnswerId;
 
 /** The attempt a round is applying (see above): its id, its giver, its time, the request it came under, its words and the etag read. */
 export interface PendingAnswer {
