@@ -1328,6 +1328,32 @@ describe('route-security', () => {
     ];
     expect(messages(looseningFindings(open, answered, 'origin/base', []))).toBe('');
   });
+  test('a passkey demand that now names its one act is a tightening, and nothing else about a demand is', () => {
+    const asks = { capability: 'fleet', axis: 'configure' };
+    const named = { ...asks, act: 'loosen-config' };
+    const judge = (before: object | undefined, after: object | undefined) => {
+      const row = { table: 'route' as const, key: 'POST /v1/c', guard: 'none', capability: asks };
+      return messages(looseningFindings([{ ...row, demand: before }], [{ ...row, demand: after }], 'origin/base', []));
+    };
+    expect(judge(asks, named)).toBe('');
+    const red = 'route POST /v1/c: loosened against origin/base: demand';
+    const refused: readonly (readonly [string, object | undefined, object | undefined])[] = [
+      ['the act removed', named, asks],
+      ['the act swapped for another', named, { ...asks, act: 'add-device' }],
+      ['the act without a name', asks, { ...asks, act: '' }],
+      ['the passkey dropped with the act named', asks, { ...named, grantOnly: true }],
+      ['a narrowing with the act named', asks, { ...named, narrowing: true }],
+      ['the proof left to the handler', asks, { ...named, boundProof: true }],
+      ['the owner’s switch may skip it', asks, { ...named, promptsAsUse: true }],
+      ['another capability', asks, { ...named, capability: 'terminal' }],
+      ['another axis', asks, { ...named, axis: 'use' }],
+      ['a use that names an act', { ...asks, axis: 'use' }, { ...named, axis: 'use' }],
+      ['a demand that asked for no passkey', { ...asks, grantOnly: true }, { ...named, grantOnly: true }],
+      ['no demand any more', asks, undefined],
+    ];
+    for (const [what, before, after] of refused)
+      expect([what, judge(before, after)]).toEqual([what, expect.stringContaining(red)]);
+  });
   test('the base snapshot catches a loosening that was also written into the committed snapshot', () => {
     const now = [{ ...snapshot[0]!, minimum: 'authenticated' }];
     expect(routeSecurityFindings(now, now, [])).toEqual([]);
