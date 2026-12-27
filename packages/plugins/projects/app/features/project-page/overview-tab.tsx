@@ -1,5 +1,6 @@
 import { useAppHook } from '@ferretry/app';
 import { RouteLink, useLayoutMode } from '@ferretry/app/ui';
+import { AlertCircle, CircleDashed, Moon } from 'lucide-react';
 import { createElement, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   isProjectsOverviewParts,
@@ -8,7 +9,7 @@ import {
   PROJECTS_OVERVIEW_PARTS_HOOK,
 } from '../../../contract/index.ts';
 import type { FerretRow } from '../../lib/ferrets.ts';
-import { ferretPath } from '../../lib/paths.ts';
+import { ferretPath, projectPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
 import type { FerretsPhase } from './ferrets-tab.tsx';
 import { NeedsStrip } from './needs-strip.tsx';
@@ -62,20 +63,30 @@ export function OverviewTab({
   // A ferret that asks is named ONCE in "Needs you" ("Tansy asks you"); the ferrets part below shows it first without repeating the words.
   const asking: readonly ProjectNeedItem[] = active
     .filter(ferret => needing.has(ferret.id))
-    .map(ferret => ({ id: `ask-${ferret.id}`, words: `${ferret.name} asks you`, to: ferretPath(daemon, ferret.id) }));
+    .map(ferret => {
+      const ask = needing.get(ferret.id)?.ask.trim() ?? '';
+      return {
+        id: `ask-${ferret.id}`,
+        words: ask === '' ? `${ferret.name} asks you` : `${ferret.name} asks: ${ask}`,
+        to: ferretPath(daemon, ferret.id),
+      };
+    });
   const draw = (part: ((p: typeof props) => unknown) | undefined, key: string) =>
     part === undefined ? null : createElement(part as never, { key, ...props });
   return (
-    <div className="grid min-w-0 content-start gap-panel px-[16px] md:px-0" data-project-overview="">
+    <div className="grid min-w-0 content-start gap-[22px] px-[16px] md:px-0" data-project-overview="">
       <NeedsStrip extra={asking} key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
       {parts === undefined ? <OverviewRepositoriesStandIn /> : draw(parts.repositories, 'repositories')}
-      <div className="grid min-w-0 gap-panel lg:grid-cols-5">
-        <div className="grid min-w-0 content-start gap-panel lg:col-span-3">{draw(parts?.openPulls, 'open-pulls')}</div>
-        <div className="grid min-w-0 content-start gap-panel lg:col-span-2">
+      <div className="grid min-w-0 gap-[22px] lg:grid-cols-5">
+        <div className="grid min-w-0 content-start lg:col-span-3 gap-[22px]">
+          {draw(parts?.openPulls, 'open-pulls')}
+        </div>
+        <div className="grid min-w-0 content-start gap-[22px] lg:col-span-2">
           <OverviewFerrets
             active={active}
             daemon={daemon}
             folder={project.path}
+            projectId={project.id}
             needing={needing}
             onNavigate={onNavigate}
             phase={phase}
@@ -87,10 +98,24 @@ export function OverviewTab({
   );
 }
 
-/** FERRETS: name and what it does (or "asks you"); four, those that ask first. A press opens its chat. Nothing open says so, with Start a ferret. */
+/** The sign of a ferret: asks (amber), runs, rests. */
+function FerretSign({ asks, state }: { readonly asks: boolean; readonly state: FerretRow['state'] }) {
+  if (asks) return <AlertCircle aria-hidden="true" className="shrink-0 text-warn" size={16} />;
+  return state === 'working' || state === 'starting' ? (
+    <CircleDashed aria-hidden="true" className="shrink-0 text-muted" size={16} />
+  ) : (
+    <Moon aria-hidden="true" className="shrink-0 text-faint" size={16} />
+  );
+}
+
+/**
+ * FERRETS: the sign at the left (asks, runs, rests), the name, under it what it does, and at the right only "asks you". Four, the one
+ * that asks FIRST; "All N" at the heading's right. A press opens its chat. Nothing open says so, with Start a ferret.
+ */
 function OverviewFerrets({
   folder,
   daemon,
+  projectId,
   phase,
   active,
   needing,
@@ -98,6 +123,7 @@ function OverviewFerrets({
 }: {
   readonly folder: string;
   readonly daemon: string;
+  readonly projectId: string;
   readonly phase: FerretsPhase;
   readonly active: readonly FerretRow[];
   readonly needing: ReadonlyMap<string, { readonly count: number; readonly ask: string }>;
@@ -107,8 +133,20 @@ function OverviewFerrets({
   const shown = askingFerrets(active, needing, OVERVIEW_FERRETS);
   const lines = useDoingLines(doing, shown.map(each => each.ferret.id).join(' '));
   return (
-    <section aria-label="Ferrets" className="grid min-w-0 gap-xs" data-overview-part="ferrets">
-      <h2 className="m-0 text-title font-semibold text-fg">Ferrets</h2>
+    <section aria-label="Ferrets" className="grid min-w-0 gap-[8px]" data-overview-part="ferrets">
+      <div className="flex h-[24px] min-w-0 items-center justify-between gap-sm">
+        <h2 className="m-0 text-title font-semibold leading-none text-fg">Ferrets</h2>
+        {active.length > shown.length && (
+          <RouteLink
+            className="relative inline-flex items-center text-meta text-muted no-underline before:absolute before:-inset-x-2 before:-inset-y-[10px] before:content-['']"
+            data-overview-all="ferrets"
+            onNavigate={onNavigate}
+            to={`${projectPath(daemon, projectId)}?tab=ferrets`}
+          >
+            All {active.length}
+          </RouteLink>
+        )}
+      </div>
       {phase === 'unread' ? (
         <p className="m-0 text-meta text-muted">Reading the ferrets…</p>
       ) : phase === 'failed' ? (
@@ -131,21 +169,20 @@ function OverviewFerrets({
           {shown.map(({ ferret, asks }) => (
             <li className="flex min-w-0" key={ferret.id}>
               <RouteLink
-                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-sm px-panel py-xs no-underline"
+                className="flex min-h-[44px] min-w-0 flex-1 items-start gap-xs px-panel py-xs no-underline"
                 onNavigate={onNavigate}
                 to={ferretPath(daemon, ferret.id)}
               >
-                <span className="grid min-w-0 gap-0.5">
+                <span className="mt-0.5">
+                  <FerretSign asks={asks !== undefined} state={ferret.state} />
+                </span>
+                <span className="grid min-w-0 flex-1 gap-0.5">
                   <span className="min-w-0 truncate text-ui font-medium text-fg">{ferret.name}</span>
-                  {(asks !== undefined || lines.get(ferret.id) !== undefined) && (
-                    <span className="min-w-0 truncate text-meta text-muted">
-                      {asks === undefined ? lines.get(ferret.id) : asks === '' ? 'asks you' : `asks you: ${asks}`}
-                    </span>
+                  {lines.get(ferret.id) !== undefined && (
+                    <span className="min-w-0 truncate text-meta text-muted">{lines.get(ferret.id)}</span>
                   )}
                 </span>
-                <span className="mono shrink-0 text-2xs text-muted">
-                  {asks === undefined ? ferret.state : 'asks you'}
-                </span>
+                {asks !== undefined && <span className="shrink-0 text-meta text-warn">asks you</span>}
               </RouteLink>
             </li>
           ))}

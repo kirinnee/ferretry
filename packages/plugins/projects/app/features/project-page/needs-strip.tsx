@@ -84,7 +84,11 @@ export function NeedsStrip({
               type="button"
               onClick={() => onNavigate(row.to)}
             >
-              <AlertCircle aria-hidden="true" className="shrink-0 text-warn" size={16} />
+              <AlertCircle
+                aria-hidden="true"
+                className={`shrink-0 ${row.id.startsWith('main-') ? 'text-err' : 'text-warn'}`}
+                size={16}
+              />
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{row.words}</span>
               <ChevronRight aria-hidden="true" className="shrink-0 text-muted" size={16} />
             </button>

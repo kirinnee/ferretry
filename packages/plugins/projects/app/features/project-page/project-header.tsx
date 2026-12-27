@@ -82,7 +82,7 @@ export function ProjectHeader({
     </div>
   );
   return (
-    <div className="grid min-w-0 gap-xs" data-project-head="">
+    <div className="grid min-w-0 gap-xs px-[16px] pt-[8px] md:px-0 md:pt-0" data-project-head="">
       <div className="flex min-w-0 items-center gap-sm">
         {wayAndName}
         {phone ? null : tabs}
@@ -100,7 +100,7 @@ export function ProjectHeader({
         >
           {/* A phone has no room for the whole name beside the arrow, the name and the dots: "Start"; the whole name stays the button's own (aria-label). */}
           <span aria-hidden="true" className="sm:hidden">
-            Start
+            {project.name.length <= 14 ? 'Start a ferret' : 'Start'}
           </span>
           <span className="hidden sm:inline">Start a ferret here</span>
         </button>

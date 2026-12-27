@@ -59,13 +59,13 @@ const NARROW_PULLS = 5;
 export const pullsShown = (layout: OverviewLayout): number => (layout === 'wide' ? WIDE_PULLS : NARROW_PULLS);
 
 /**
- * Whether a PR is waiting for the person's Yes to merge: ready (not a draft), CI passing (the project's rule asks only after CI passes), and
- * either asked of the person or their own and approved. A red or draft PR is never "waiting for your Yes", whoever asked.
+ * Whether somebody WAITS for the person on this PR: GitHub asks this person's review (a ready PR). A ferret's open merge question is the
+ * other source; it cannot be read from here yet, so it is not guessed. A PR that is green and approved by itself is nobody's question
+ * (its word is "ready", grey, and it is not in "Needs you").
  */
-const waitsForYes = (pull: WatchedPull): boolean =>
-  !pull.draft && pull.ci === 'passing' && (pull.requestedMe || (pull.mine && pull.review === 'approved'));
+const waitsForYes = (pull: WatchedPull): boolean => !pull.draft && pull.requestedMe;
 
-/** The one word at the end of a PR row, the first that is true in this order: needs your Yes, CI fails, draft, N comments. */
+/** The word at the end of a PR row: the first that is true in this order: needs your Yes, CI fails, draft, N comments, ready. */
 export const pullWord = (pull: WatchedPull): string | undefined =>
   waitsForYes(pull)
     ? 'needs your Yes'
@@ -77,7 +77,13 @@ export const pullWord = (pull: WatchedPull): string | undefined =>
           ? pull.comments === 1
             ? '1 comment'
             : `${pull.comments} comments`
-          : undefined;
+          : pull.mine && pull.review === 'approved' && pull.ci === 'passing'
+            ? 'ready'
+            : undefined;
+
+/** The colour of that word: "needs your Yes" amber, "CI fails" red, the rest grey. */
+export const pullWordTone = (word: string): 'warn' | 'err' | 'muted' =>
+  word === 'needs your Yes' ? 'warn' : word === 'CI fails' ? 'err' : 'muted';
 
 export interface LatestItem {
   readonly kind: 'commit' | 'release';
@@ -179,7 +185,7 @@ export const needsOf = (
         : [
             {
               id: `yes-${repo.owner}/${repo.name}#${pull.number}`,
-              words: `#${pull.number} needs your Yes to merge`,
+              words: `#${pull.number} needs your Yes`,
               to,
             },
           ];

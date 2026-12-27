@@ -157,7 +157,7 @@ describe('the needs source (what needs the person in this project)', () => {
     });
   const NEEDS = [
     { id: 'main-octo/demo', words: 'demo: CI fails on main', to: `/d/box/projects/${PROJECT}?tab=ci` },
-    { id: 'yes-octo/demo#1', words: '#1 needs your Yes to merge', to: '/d/box/pull/1' },
+    { id: 'yes-octo/demo#1', words: '#1 needs your Yes', to: '/d/box/pull/1' },
   ];
 
   it('starts as loading, then NAMES what needs the person: CI of main failing and a PR waiting for their Yes', async () => {
@@ -175,14 +175,15 @@ describe('the needs source (what needs the person in this project)', () => {
     await mounted.unmount();
   });
 
-  it('leaves out what a press would not solve: a red PR check, a draft, a PR whose CI is red or running', async () => {
+  it('leaves out what a press would not solve: a red PR check, a draft asked of the person, a green approved PR of their own (nobody waits)', async () => {
     const seen: unknown[] = [];
     const answer = overview(
       withMain(
         'passing',
-        pull(1, { mine: true, ci: 'failing', requestedMe: true }),
-        pull(2, { ci: 'running', requestedMe: true }),
+        pull(1, { mine: true, ci: 'failing' }),
+        pull(2, { ci: 'running', mine: true, review: 'approved' }),
         pull(3, { draft: true, ci: 'passing', requestedMe: true }),
+        pull(4, { mine: true, review: 'approved', ci: 'passing' }),
       ),
     );
     const mounted = await mount(

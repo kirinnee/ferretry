@@ -37,7 +37,7 @@ export function ProjectTabList({
         <button
           aria-controls="project-tabpanel"
           aria-selected={tab === selected}
-          className="kt-tab min-h-[44px] shrink-0 gap-1 md:min-h-0"
+          className="kt-tab min-h-[44px] !min-w-0 shrink-0 gap-1 md:min-h-0"
           data-project-tab={tab}
           id={`project-tab-${tab}`}
           key={tab}

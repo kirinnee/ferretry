@@ -155,7 +155,9 @@ describe('the project page', () => {
         expect(m.dotsHidden, `${name}: the extras are behind the three dots`).toBe(true);
         expect(m.dotsDrawn, `${name}: the closed panel is not drawn at all`).toBe(false);
         process.stdout.write(`J1 ${name}: name ${JSON.stringify(m.nameBox)} start ${JSON.stringify(m.startText)}\n`);
-        expect(m.startText.seen, `${name}: on a phone the button says "Start"`).toEqual(['Start']);
+        expect(m.startText.seen, `${name}: on a phone, with a short name, the button says "Start a ferret"`).toEqual([
+          'Start a ferret',
+        ]);
         if (name === 'board') {
           await tab.click('[data-project-more]');
           const open = await tab.evaluate(() => {
