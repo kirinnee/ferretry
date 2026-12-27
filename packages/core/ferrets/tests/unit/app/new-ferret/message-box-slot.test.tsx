@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps, type ChosenFerretAccount } from '@ferretry/core-ferrets/contract';
 import { WithSlotPanels } from '@ferretry/app/testing';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { run, runAsync } from '../support/react.ts';
 import { page, type Harness, type PageOptions } from './page-support.tsx';
@@ -19,7 +19,7 @@ const stub = (props: Record<string, unknown>): ReactNode => {
 };
 const wrapped =
   (view: (props: Record<string, unknown>) => ReactNode = stub) =>
-  (tree: ReactNode): ReactNode => (
+  (tree: ReactElement): ReactElement => (
     <WithSlotPanels slots={{ [MESSAGE_BOX_SLOT]: [{ plugin: 'conversation', id: 'message-box', view }] }}>
       {tree}
     </WithSlotPanels>

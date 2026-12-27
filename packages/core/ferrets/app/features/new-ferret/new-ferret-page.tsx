@@ -458,9 +458,10 @@ export function NewFerretPage({
         async (failure: unknown) => {
           // The daemon proved that id's ferret failed at its start and is over: the same words go once more, as a new start.
           if (!startIsOver(failure)) throw failure;
-          const again = await sealedAttempt(
-            startAttemptFor(sent, attempt.current === tried ? undefined : attempt.current, initial),
-          );
+          // Taken before anything is awaited: a second press at once finds this attempt and is the same request.
+          const next = startAttemptFor(sent, attempt.current === tried ? undefined : attempt.current, initial);
+          attempt.current = next;
+          const again = await sealedAttempt(next);
           attempt.current = again;
           kept.sending(again);
           return await startFerret(client, sent, again, initial);

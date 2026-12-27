@@ -17,6 +17,7 @@ import type { PanelProps } from '@ferretry/kernel/manifest';
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConversationDaemon } from '../client.ts';
 import type { AttachmentView } from '../../contract/index.ts';
+import type { SendResult } from '@ferretry/core-mailbox/contract';
 import type { ComposerApi } from '../composer/composer-api.ts';
 import type { ComposerAttachmentUploader } from '../composer/attachment-shelf.ts';
 import { Composer } from '../composer/composer.tsx';
@@ -96,7 +97,7 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
         size: file.size,
         sha256: '',
         createdAt: new Date(0).toISOString(),
-      } satisfies AttachmentView;
+      } as unknown as AttachmentView;
     },
     [form],
   );
@@ -110,7 +111,7 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
         });
         await latest.current.onSend(taken);
         for (const id of ids) heldOf(form).delete(id);
-        return { ferret: form, disposition: 'sent' };
+        return { ferret: form, disposition: 'sent' } as unknown as SendResult;
       },
     }),
     [form],

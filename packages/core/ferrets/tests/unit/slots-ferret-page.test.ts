@@ -67,7 +67,13 @@ describe('the ferret page’s slots', () => {
 });
 
 describe('the message box slot of a first message', () => {
-  const base = { words: '', onWords: () => undefined, sendLabel: 'Start', onSend: async () => undefined };
+  const base = {
+    formKey: 'form-1',
+    words: '',
+    onWords: () => undefined,
+    sendLabel: 'Start',
+    onSend: async () => undefined,
+  };
 
   it('reads only a host that holds the words, tells their change, names the send and takes the answer as a promise', () => {
     expect(isMessageBoxSlotProps(base)).toBe(true);
@@ -75,6 +81,7 @@ describe('the message box slot of a first message', () => {
       isMessageBoxSlotProps({ ...base, files: { max: 16, maxTotalBytes: 20 * 1024 * 1024 }, blocked: 'No folder yet' }),
     ).toBe(true);
     expect(isMessageBoxSlotProps({ ...base, words: undefined })).toBe(false);
+    expect(isMessageBoxSlotProps({ ...base, formKey: undefined })).toBe(false);
     expect(isMessageBoxSlotProps({ ...base, onWords: undefined })).toBe(false);
     expect(isMessageBoxSlotProps({ ...base, sendLabel: undefined })).toBe(false);
     expect(isMessageBoxSlotProps({ ...base, onSend: undefined })).toBe(false);

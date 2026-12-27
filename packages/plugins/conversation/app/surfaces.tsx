@@ -63,6 +63,7 @@ export interface ConversationSurfaces {
     readonly 'stuck-messages-row': AppComponent<PanelProps>;
     readonly 'agenda-conversation': AppComponent<PanelProps>;
     readonly 'new-ferret-continue': AppComponent<PanelProps>;
+    readonly 'message-box': AppComponent<PanelProps>;
   };
   readonly settings: { readonly conversation: AppComponent<SettingsProps> };
   readonly renderers: { readonly 'ask:question': AppComponent<RendererProps> };

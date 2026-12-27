@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil, WithSlotPanels } from '@ferretry/app/testing';
 import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import {
   RuntimeCatalogSchema,
   RuntimeLabelSchema,
@@ -74,7 +74,7 @@ const home = { path: '/home/k', crumbs: [{ name: '~', path: '/home/k' }], entrie
 const open = async (
   routes: Record<string, unknown>,
   calls: Call[] = [],
-  wrap: (node: ReactNode) => ReactNode = node => node,
+  wrap: (node: ReactElement) => ReactElement = node => node,
 ) => {
   const recorder = stepRecorder('client');
   const client = scripted(
@@ -544,7 +544,7 @@ describe('the First ferret step and the message box slot', () => {
     holder.props = props as unknown as MessageBoxSlotProps;
     return <section data-stub-box="" />;
   };
-  const withBox = (node: ReactNode): ReactNode => (
+  const withBox = (node: ReactElement): ReactElement => (
     <WithSlotPanels slots={{ [MESSAGE_BOX_SLOT]: [{ plugin: 'conversation', id: 'message-box', view: stub }] }}>
       {node}
     </WithSlotPanels>

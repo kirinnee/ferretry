@@ -555,7 +555,8 @@ export function Composer({
     filesTold.current?.(
       attachments.entries.map(entry => ({ name: entry.file.name, size: entry.size ?? entry.file.size })),
     );
-    heldTold.current?.(attachments.readyIds);
+    // Only while nothing is still being taken in: a file on its way has its bytes held but no id on the shelf yet.
+    if (!attachments.uploading) heldTold.current?.(attachments.readyIds);
   }, [heldFiles]);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const photoInput = useRef<HTMLInputElement | null>(null);
@@ -1034,8 +1035,9 @@ export function Composer({
       // notice's taps — or an edit — start from what they wrote.
       if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
       // A host with a Start of its own says a refusal beside that Start; the promise still rejects, words and files stay.
-      else if (held === undefined && detached?.sendFromHost === undefined) setError(sendFailure(end.cause));
-      else setOccupied({ draft: held, busy: false });
+      else if (held === undefined) {
+        if (detached?.sendFromHost === undefined) setError(sendFailure(end.cause));
+      } else setOccupied({ draft: held, busy: false });
     };
     if (instant) {
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a

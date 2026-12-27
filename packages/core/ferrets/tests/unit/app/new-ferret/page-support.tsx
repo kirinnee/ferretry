@@ -1,5 +1,5 @@
 import type { ChosenFerretAccount, NewFerretAccountSlotProps } from '@ferretry/core-ferrets/contract';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactElement, type ReactNode, useEffect } from 'react';
 import { render } from '../support/react.ts';
 import { scripted, type Call } from '../support/client.ts';
 import { NewFerretPage, type NewFerretPageProps } from '../../../../app/features/new-ferret/new-ferret-page.tsx';
@@ -32,7 +32,7 @@ export interface PageOptions {
   /** More routes the scripted daemon answers. */
   readonly routes?: Readonly<Record<string, unknown>>;
   /** Draws the page inside something (a shell's slot panels), as the app does. */
-  readonly wrap?: (page: ReactNode) => ReactNode;
+  readonly wrap?: (page: ReactElement) => ReactElement;
   /** Open on what the browser kept, as after a reload. Absent, the page opens on a browser that kept nothing. */
   readonly reloaded?: boolean;
 }
