@@ -18,13 +18,16 @@ export function ChooseFromGithub({
   client,
   project,
   onCloned,
+  initiallyOpen = false,
 }: {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
   /** The daemon cloned something: the page reads the registry again. */
   readonly onCloned: () => void;
+  /** The list stands open from the start (the empty project's question). */
+  readonly initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [busy, setBusy] = useState(false);
   // The address each ticked repository is cloned from, by GitHub id (Try again clones that one anew).
   const addresses = useRef(new Map<number, string>());

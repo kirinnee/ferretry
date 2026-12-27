@@ -314,7 +314,10 @@ export function RepositoryPicker({
         .sort((a, b) => a - b),
     [ticks, account?.id],
   );
-  const questionKey = account === undefined ? undefined : `${account.id}:${askKey}:${tickedHere.join(',')}`;
+  const questionKey =
+    account === undefined
+      ? undefined
+      : `${account.id}:${askKey}:${tickedHere.join(',')}:${ticks.size - tickedHere.length}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key names everything the question depends on.
   useEffect(() => {
     if (ask === undefined || account === undefined || questionKey === undefined) return undefined;
@@ -324,7 +327,7 @@ export function RepositoryPicker({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const run = (): void => {
       if (!live) return;
-      void askPlacement(client, account.id, ask, tickedHere).then(
+      void askPlacement(client, account.id, ask, tickedHere, ticks.size - tickedHere.length).then(
         answer => {
           if (!live || mine !== placementTurn.current) return;
           setPlaced({ for: questionKey, answer });

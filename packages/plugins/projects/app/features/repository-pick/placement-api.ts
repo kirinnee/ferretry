@@ -47,6 +47,8 @@ export const askPlacement = async (
   accountId: string,
   target: PlacementTarget,
   ids: readonly number[],
+  /** How many more are ticked at OTHER accounts (more than 0 forces an own folder for each). */
+  alsoTicked = 0,
 ): Promise<Placed> =>
   PlacementSchema.parse(
     await client.call(PLACEMENT_ROUTE, {
@@ -55,6 +57,7 @@ export const askPlacement = async (
         ...(target.project === undefined ? {} : { project: target.project }),
         ...(target.folder === undefined ? {} : { folder: target.folder }),
         ids,
+        ...(alsoTicked > 0 ? { alsoTicked } : {}),
       },
     }),
   );

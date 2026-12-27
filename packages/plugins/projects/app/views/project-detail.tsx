@@ -11,6 +11,7 @@ import { useProjectSettings } from '../features/project-setup/use-project-settin
 import { type FerretsPhase, FerretsTab } from '../features/project-page/ferrets-tab.tsx';
 import { FilesTab } from '../features/project-page/files-tab.tsx';
 import { MoreTab } from '../features/project-page/more-tab.tsx';
+import { EmptyProjectQuestion } from '../features/repository-pick/empty-project-question.tsx';
 import { NeedsStrip } from '../features/project-page/needs-strip.tsx';
 import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
 import { PluginTab } from '../features/project-page/plugin-tab.tsx';
@@ -104,6 +105,10 @@ function ProjectDetailView({
         onNavigate={onNavigate}
       />
       <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
+      {/* A project with no repository opens on the question; More holds the same list for every other project. */}
+      {offered.selected !== 'more' && (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0 ? (
+        <EmptyProjectQuestion key={project.id} client={client} project={project} onChanged={onAccountsSaved} />
+      ) : null}
       <ProjectTabPanel selected={offered.selected}>
         {offered.selected === 'board' && panel(offered.board)}
         {offered.selected === 'prs' && panel(offered.prs)}
