@@ -42,7 +42,10 @@ const plugin = entryOf(
 
 const layoutOf = (id: 'default' | 'compact') => {
   const storage = memoryStore();
-  const list = BUILT_IN_LAYOUTS.find(layout => layout.id === id)?.panels['ferret.side'] ?? [];
+  // The REAL built-in list says whether the layout holds the panel; only the panels this scene provides are handed on (the shell refuses one it cannot draw).
+  const list = (BUILT_IN_LAYOUTS.find(layout => layout.id === id)?.panels['ferret.side'] ?? []).filter(
+    panel => panel === 'project-side',
+  );
   writeRecord(
     storage,
     APP_STORAGE.layout,
