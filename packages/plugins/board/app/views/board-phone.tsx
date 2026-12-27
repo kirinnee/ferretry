@@ -31,6 +31,8 @@ export interface PhoneKanbanProps {
   readonly at: string | null;
   readonly onLane: (laneId: string) => void;
   readonly focus?: BoardProjectFocus | undefined;
+  /** False inside a project (its own page names it): no row "name N tasks" over the strip. */
+  readonly headed?: boolean;
 }
 
 interface Touch {
@@ -176,7 +178,16 @@ function PhoneBoard({
 }
 
 /** One headed strip per project (and machine). */
-export function PhoneKanban({ model, env, projectName, hideClosed, at, onLane, focus }: PhoneKanbanProps) {
+export function PhoneKanban({
+  model,
+  env,
+  projectName,
+  hideClosed,
+  at,
+  onLane,
+  focus,
+  headed = true,
+}: PhoneKanbanProps) {
   const several = model.groups.length > 1;
   return (
     <div className="fy-board-rows">
@@ -188,6 +199,7 @@ export function PhoneKanban({ model, env, projectName, hideClosed, at, onLane, f
           machine={model.multiMachine ? group.machine : null}
           name={projectName(group)}
           projectId={group.projectId}
+          headed={headed}
           several={several}
         >
           <PhoneBoard
