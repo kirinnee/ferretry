@@ -75,29 +75,21 @@ describe('the landing page', () => {
       expect(page, dark[1]).toContain(`/landing/ui/${dark[1]}-${dark[2]}-light.webp`);
   });
 
-  it('shows the marks of what it works with, the early ones as early, and says whose they are', () => {
+  it('names what it works with as text only, the early ones as early, and says whose names they are', () => {
     // whitespace between tags is the formatter's business, not the page's
     const tight = page.replace(/\s+>/g, '>').replace(/>\s+</g, '><');
     const row = (title: string): string => tight.split(`<b>${title}</b>`)[1]?.split('</ul>')[0] ?? '';
-    const named = (html: string, name: string): boolean =>
-      html.includes(`alt="${name}"`) || new RegExp(`<span class="nm[^"]*">${name}</span>`).test(html);
+    const named = (html: string, name: string): boolean => new RegExp(`<span class="nm tx">${name}</span>`).test(html);
     for (const name of ['Claude Code', 'Codex', 'Ferretry’s own agent'])
       expect(named(row('Works with'), name), name).toBe(true);
     for (const early of ['OpenCode', 'GitHub Copilot', 'Kiro', 'Google Antigravity', 'DeepSeek dsh'])
       expect(named(row('Early'), early), early).toBe(true);
-    // a name is never printed twice for the same tile: a mark that holds its name has no label under it
-    expect(tight).not.toMatch(
-      /alt="(Claude Code|Codex|Google Antigravity|MiniMax|OpenRouter)"[^>]*><\/span><span class="nm">/,
-    );
-    expect(tight).toContain('Names and logos belong to their owners.');
+    for (const more of ['GLM', 'MiniMax', 'OpenRouter', 'Vertex AI', 'Ollama'])
+      expect(named(row('Your provider, and more'), more), more).toBe(true);
+    // owner decision (Sat 10:05 AM, A1564): names only for now, so no page loads a logo file
+    expect(tight).not.toContain('/landing/logos/');
+    expect(tight).toContain('Names belong to their owners.');
     expect(tight).not.toMatch(/class="chip"/);
-  });
-
-  it('keeps the marks that ask first behind one switch, with the plain name as the default twin', () => {
-    const tight = page.replace(/\s+>/g, '>').replace(/>\s+</g, '><');
-    expect(tight).toMatch(/<section class="logos" data-marks="(on|off)"/);
-    for (const name of ['Codex', 'Kiro']) expect(tight).toContain(`<span class="nm tx pl">${name}</span>`);
-    expect(tight.match(/<li class="[^"]*\bask\b/g)).toHaveLength(2);
   });
 
   it('lets a phone show one program at a time in the first segment, with a press and no timer', () => {
