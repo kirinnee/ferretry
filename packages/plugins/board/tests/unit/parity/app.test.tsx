@@ -160,6 +160,7 @@ describe('the app half the shell builds', () => {
       'card-progress',
       'cards-of-ferret',
       'decision-action',
+      'ferret-work-mode',
       'item-work',
       'topic-health',
       'topic-tasks',

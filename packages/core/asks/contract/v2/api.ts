@@ -212,6 +212,11 @@ export interface AsksApiV2 {
   ): Promise<
     { autonomy: 'own' | 'ask' | undefined; pinned: readonly { id: string; text: string }[]; title: string } | undefined
   >;
+  /**
+   * Whether topics are on for ONE ferret, read for a RIGHT (a merge, a plan): off, or a switch that cannot be read, is false, so the stored word counts as "ask".
+   * Absent while the Topics plugin is not live (then no topic has a stored word to read at all).
+   */
+  topicsOnFor?(ferret: string): Promise<boolean>;
   /** Applies the owner's matching board.autonomy answer once by answerId; a caller cannot assert a grant. */
   setTopicAutonomy?:
     | ((topic: AskRef, autonomy: 'own' | 'ask', proof: { answerId: string }, meta: RequestMeta) => Promise<void>)

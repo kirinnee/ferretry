@@ -48,13 +48,20 @@ export class TopicFieldsService {
       readonly asks: { exclusive<T>(ref: AskRef, run: () => Promise<T>): Promise<T> };
       readonly clock: { now(): string };
       readonly publish: { changed(payload: { readonly ask: ReturnType<typeof AskIdSchema.parse> }): void };
+      /** Whether topics are on for the topic's lead ferret. Off, or a switch that cannot be read: a stored "own" counts as "ask" (the right stays shut). */
+      readonly topicsOn?: (ferret: string) => Promise<boolean>;
     },
   ) {}
 
   async topicFields(topic: AskRef) {
     const read = await this.deps.topics.readTopic(AskIdSchema.parse(topic), { existing: false });
     if (read === undefined || read.state !== 'open') return undefined;
-    return { autonomy: read.topic.autonomy, pinned: read.topic.pinned, title: read.topic.title };
+    // A right never outlives the switch: while the topic's lead has topics off, "own" is read as "ask" here, the one place every reader asks.
+    const shut =
+      read.lead !== undefined &&
+      this.deps.topicsOn !== undefined &&
+      !(await this.deps.topicsOn(read.lead).catch(() => false));
+    return { autonomy: shut ? 'ask' : read.topic.autonomy, pinned: read.topic.pinned, title: read.topic.title };
   }
 
   async setTopicAutonomy(

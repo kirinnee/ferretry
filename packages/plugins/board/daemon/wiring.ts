@@ -143,6 +143,8 @@ export interface BoardWiringNeeds {
   /** Whoever takes part in a task beside its own ferret (`board.course`); empty: nobody. */
   readonly course: () => readonly TaskCourse[];
   readonly defs: BoardDefs;
+  /** Whether work is on for a ferret (`work-mode`); absent, on. */
+  readonly workOn?: (ferret: string) => Promise<boolean>;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
   /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
@@ -391,6 +393,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     adoption: { adopt: async ferret => await adoption.adopt(ferret) },
     helpers,
     optIn,
+    ...(needs.workOn === undefined ? {} : { workOn: needs.workOn }),
     // What the owner said to a ferret, read through Conversation (strict for a ferret's private choice, F-0001).
     ownerWords: new ConversationOwnerWords(needs.conversation),
     threads: new AsksThreads(asks),
@@ -607,6 +610,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   const boardOn = async (ferret: string): Promise<boolean> =>
     await switches.isOn(await projectBoards.projectOf(ferret));
+  // The turn-end check alone reads the Work switch (no nudge to make tasks the ferret may not make); built-first keeps boardOn: a task it still holds is still reviewed.
+  const turnBoardOn = async (ferret: string): Promise<boolean> =>
+    (await (needs.workOn?.(ferret) ?? true)) && (await boardOn(ferret));
   const readable = async (): Promise<boolean> => needs.conversation() !== undefined;
   const checkSend = async (ferret: string, sendId: string, message: string): Promise<void> => {
     await messages.send(ferret, message, sendId);
@@ -614,7 +620,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const turnCheck = new BoardTurnCheck(
     {
       readable,
-      boardOn,
+      boardOn: turnBoardOn,
       tail: tailEvents,
       focus: {
         focusOf: async ferret => await focus.focusOf(ferret),
