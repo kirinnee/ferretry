@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { WatchSnapshotSchema, type WatchOverview } from '../../contract/index.ts';
+import { addMainRunsRelease } from '../../contract/watch.upgrade.ts';
 import daemon from '../../daemon/index.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
 
@@ -205,6 +206,9 @@ describe('watch: main, runs and release', () => {
       ],
     };
     expect(WatchSnapshotSchema.safeParse(old).success).toBe(true);
+    // The format 1 -> 2 step hands the body on (every new part is optional) and refuses what is not a snapshot.
+    expect(WatchSnapshotSchema.safeParse(addMainRunsRelease(old)).success).toBe(true);
+    expect(() => addMainRunsRelease({ nothing: true })).toThrow();
   });
 
   test('COST: a quiet repository costs 7 questions on the first look and 7 on a later one, all later ones conditional (before: 2)', async () => {

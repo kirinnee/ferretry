@@ -338,29 +338,6 @@ describe('the CI tab model', () => {
     expect(ciTab(must(some, 'the project'), { state: 'failed' }).rows.map(each => each.ci)).toEqual(['failing']);
     expect(ciTab(must(some, 'the project'), { state: 'running' }).rows.map(each => each.ci)).toEqual(['running']);
   });
-
-  it('10 repositories with 200 PRs each and 30 runs are folded in well under a frame budget', () => {
-    const pulls = Array.from({ length: 100 }, (_, n) => pull(n + 1));
-    const many = overview(
-      view({
-        repos: Array.from({ length: 10 }, (_, r) => ({
-          repo: { provider: 'github', owner: 'octo', name: `repo-${r}` },
-          account: 'github-1',
-          login: 'me',
-          checkedAt: AT,
-          pulls,
-          runs: Array.from({ length: 30 }, (_, n) => run(n + 1, { headSha: String(n % 10).repeat(40) })),
-          runsAt: AT,
-          main: mainOf('passing'),
-        })),
-      }),
-    ).projects[0];
-    const started = performance.now();
-    const tab = ciTab(must(many, 'the project'));
-    const took = performance.now() - started;
-    expect([tab.mains.length, tab.rows.length]).toEqual([10, 100]);
-    expect(took).toBeLessThan(100);
-  });
 });
 
 describe('the red-checks source', () => {

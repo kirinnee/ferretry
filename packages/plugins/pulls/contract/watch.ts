@@ -7,6 +7,7 @@
  */
 import { defineConfig, defineEvent, defineState, neverLoosens, type ConfigFileDef } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { addMainRunsRelease } from './watch.upgrade.ts';
 import { CI_STATES, PullSummarySchema, RepoRefSchema } from './wire.ts';
 
 // ─── what can notify ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -232,7 +233,9 @@ export const WATCH_STATE = defineState({
   name: 'watch',
   path: 'watch/*.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  // Format 1 had no runs, main or release: all optional now, so the step passes the body on (docs/upgrade-step.md).
+  upgrade: { from: 1, run: addMainRunsRelease },
   schema: WatchSnapshotSchema,
   // 8 MiB. The 50 repos x 100 PRs bound is THIS schema's own (`max(50)`, `max(100)` above), not GitHub's. At those counts a snapshot
   // is 6.4 MB with GitHub's own string limits (M, tests/unit/watch-size.test.ts); the reviewer's estimate with the longest real PR
