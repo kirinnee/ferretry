@@ -144,7 +144,7 @@ describe('the cards', () => {
     expect(cards[1]?.querySelector('[data-card-waits]')?.textContent).toContain('1 waits for you');
     expect(cards[0]?.textContent).toContain('4 decisions');
     expect(cards[0]?.textContent).toContain('Changed 12 min ago');
-    expect(cards[0]?.textContent).toContain('zoe');
+    expect(cards[0]?.textContent).toContain('Zoe');
     expect(cards[0]?.hasAttribute('data-waiting')).toBe(true);
     expect(cards[2]?.hasAttribute('data-waiting')).toBe(false);
     expect(cards[2]?.querySelector('[data-line="premise"]')?.textContent).toBe('The lake is the plan.');
