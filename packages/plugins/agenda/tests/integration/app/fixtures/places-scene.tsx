@@ -8,12 +8,15 @@
  *   ?notices=1                         notices that wait for a Got it, that only tell, and older ones; what the page sends is in `window.noticesSent`
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
  *   ?item=1&wide=readable|balanced     one open item instead of the list, at this conversation width (none: full)
+ *   ?topic=1[&panel=1]                a topic page's Decisions tab and its "What changed" line (panel=1: 400 px wide in any window)
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
-import { deviceControls } from '@ferretry/app';
+import { type ChangeReads, ChangesSince, deviceControls } from '@ferretry/app';
+import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { TopicPage as TopicPageHost } from '../../../support/app/topic-page-host.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -206,7 +209,67 @@ const RISKY = {
 const itemOf = (): typeof ITEM =>
   new URLSearchParams(location.search).get('item') === '2' ? (RISKY as unknown as typeof ITEM) : ITEM;
 
+/** `?topic=1` (and `&panel=1`): a topic's Decisions tab and its "What changed" line, drawn by the real panel and the real shared control. */
+const topicScene = params.get('topic') === '1';
+const TOPIC_ROWS = [
+  { id: 'A71', title: 'Where shall the long table stand this year?', recommended: 'middle' },
+  { id: 'A72', title: 'Paint the shed door', recommended: 'green' },
+];
+const topicAnswerFor = (route: string, id: string | undefined): unknown => {
+  const refuse = (status: number): never => {
+    throw Object.assign(new Error('refused'), { status, code: 'refused' });
+  };
+  if (route === 'GET /v1/topics/:id')
+    return {
+      id,
+      etag: 'e1',
+      state: 'open',
+      topic: { title: 'The garden party', premise: 'Everybody comes.', context: '', tabs: [], pinned: [] },
+      agendas: TOPIC_ROWS.map(each => ({
+        id: each.id,
+        title: each.title,
+        state: 'open',
+        waiting: 'owner',
+        action: 'choice',
+        urgency: 1,
+        at: ago(30),
+      })),
+      updatedAt: ago(10),
+    };
+  const row = TOPIC_ROWS.find(each => each.id === id);
+  if (route === 'GET /v1/agendas/:id' && row !== undefined)
+    return {
+      id: row.id,
+      etag: `${row.id}.v1`,
+      agenda: { title: row.title, premise: 'p', whereWeAre: 'It is open.', links: { tasks: [] } },
+      action: {
+        type: 'choice',
+        options:
+          row.id === 'A71'
+            ? [
+                { id: 'north', label: 'On the north side, where the shade lasts until four' },
+                { id: 'middle', label: 'In the middle' },
+                { id: 'wall', label: 'Along the wall' },
+              ]
+            : [
+                { id: 'green', label: 'Green' },
+                { id: 'blue', label: 'Blue' },
+              ],
+        recommended: row.recommended,
+        why: 'It is cheaper.',
+      },
+    };
+  return route === 'GET /v1/agenda/asks/:ask'
+    ? { ...row(71, { type: 'agenda', title: 'Ask' }), why: 'Ask', howToResolve: 'Which?', version: 1 }
+    : refuse(404);
+};
+const CHANGES: ChangeReads = {
+  previous: async () => ({ at: '2026-12-20T23:42:00.000Z' }),
+  changes: async () => ({ at: '2026-12-20T23:42:00.000Z', changes: [] }),
+};
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
+  if (topicScene) return topicAnswerFor(route, id);
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
       ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
@@ -322,7 +385,21 @@ if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceContro
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    params.get('item') === '1' || params.get('item') === '2' ? (
+    topicScene ? (
+      <RouterProvider>
+        <div className="fy-main" style={params.get('panel') === '1' ? { width: 400 } : undefined}>
+          <div className="fy-topic-box">
+            <div className="fy-topic">
+              <h1 className="fy-topic__title">The garden party</h1>
+              <section className="fy-topic__panel">
+                <TopicPageHost onBack={() => undefined} runtime={runtime} tab="decisions" topic="A40" />
+              </section>
+              <ChangesSince compare={diffBlocks} id="A40" reads={CHANGES} subject="topic:A40" version="e1" />
+            </div>
+          </div>
+        </div>
+      </RouterProvider>
+    ) : params.get('item') === '1' || params.get('item') === '2' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
