@@ -36,6 +36,7 @@ describe('withSignedIn', () => {
     const out = await withSignedIn(
       [AGY],
       runtimeOf(() => new Promise(() => undefined)),
+      20,
     );
     expect(out[0]?.signedIn).toBe('unknown');
   });

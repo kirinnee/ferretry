@@ -25,6 +25,7 @@ const LOOK_MS = 1500;
 export async function withSignedIn(
   views: readonly HarnessView[],
   ferrets: Pick<FerretsApi, 'harnessRuntime'> | undefined,
+  lookMs: number = LOOK_MS,
 ): Promise<readonly HarnessView[]> {
   if (ferrets === undefined) return views;
   return Promise.all(
@@ -33,7 +34,7 @@ export async function withSignedIn(
       if (look === undefined) return view;
       const seen = await Promise.race([
         look().catch(() => 'unknown' as const),
-        new Promise<'unknown'>(resolve => setTimeout(() => resolve('unknown'), LOOK_MS)),
+        new Promise<'unknown'>(resolve => setTimeout(() => resolve('unknown'), lookMs)),
       ]);
       return { ...view, signedIn: seen };
     }),
