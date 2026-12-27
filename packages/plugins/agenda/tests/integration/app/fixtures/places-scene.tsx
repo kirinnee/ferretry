@@ -13,6 +13,7 @@
 import { createRoot } from 'react-dom/client';
 import { deviceControls } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing/router';
+import { RequestRows as CoreRequestRows } from '../../../../../../core/asks/app/features/asks/requests-rows.tsx';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
@@ -184,6 +185,28 @@ const ITEM = {
   },
 };
 
+/** `?item=2`: the same item, but its yes needs a typed word (the typed-yes look: one warning edge, locked and awake). */
+const RISKY_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'allow', label: 'Overwrite the plan' },
+    { id: 'deny', label: 'Keep the plan' },
+  ],
+  recommended: 'deny',
+};
+const RISKY_REQUEST = { yes: ['allow'], match: { yes: 'allow', text: 'garden-plan' } };
+const RISKY = {
+  ...ITEM,
+  action: RISKY_ACTION,
+  request: RISKY_REQUEST,
+  agenda: {
+    ...ITEM.agenda,
+    rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
+  },
+};
+const itemOf = (): typeof ITEM =>
+  new URLSearchParams(location.search).get('item') === '2' ? (RISKY as unknown as typeof ITEM) : ITEM;
+
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
@@ -193,7 +216,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       version: 1,
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
-  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return ITEM;
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
   if (route === 'GET /v1/ferrets')
     return answered || notices
       ? [
@@ -297,10 +320,41 @@ const runtime = {
 const wide = params.get('wide');
 if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceControls({ chatWidth: wide });
 
+/** `?core=1`: core's own Inbox page with the same two Requests as the Agenda's. */
+const coreView = <T,>(read: T) => ({ read, refresh: () => undefined, answer: async () => undefined }) as never;
+const coreRequests = {
+  read: {
+    status: 'ready',
+    open: OPEN_ALL.filter(each => each.request !== undefined),
+    later: [],
+    ended: [],
+    moreOpen: false,
+    unreadable: 0,
+  },
+  names: new Map([['ferret-1', 'ferret-1']]),
+  refresh: () => undefined,
+  later: async () => undefined,
+  bringBack: async () => undefined,
+  putAway: async () => undefined,
+} as never;
+
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    params.get('item') === '1' ? (
+    params.get('core') === '1' ? (
+      <RouterProvider>
+        <div data-edge-to-edge="" style={{ height: '100vh' }}>
+          <CoreRequestRows
+            asks={coreView({ status: 'ready', asks: [], unread: [] })}
+            cards={new Set<string>()}
+            daemon={undefined}
+            ferretLink={() => null}
+            questions={coreView({ status: 'ready', questions: [], more: false })}
+            requests={coreRequests}
+          />
+        </div>
+      </RouterProvider>
+    ) : params.get('item') === '1' || params.get('item') === '2' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
