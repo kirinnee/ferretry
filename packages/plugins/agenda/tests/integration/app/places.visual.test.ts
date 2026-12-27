@@ -639,9 +639,18 @@ check(
   () =>
     scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
       await run.goto(`/?${topicQuery}&long=1`);
-      await page.waitForSelector('[data-agenda="A73"] .fy-topic__answers .kt-btn', { timeout: 15_000 });
-      for (const id of ['A71', 'A74', 'A75'])
-        await page.waitForSelector(`[data-agenda="${id}"] .fy-topic__answers .kt-btn`, { timeout: 15_000 });
+      for (const id of ['A71', 'A73', 'A74', 'A75'])
+        await page
+          .waitForSelector(`[data-agenda="${id}"] .fy-topic__answers .kt-btn`, { timeout: 15_000 })
+          .catch(async () => {
+            throw new Error(
+              `no answers on ${id}: ${await page.evaluate(
+                (each: string) =>
+                  (document.querySelector(`[data-agenda="${each}"]`) as HTMLElement | null)?.innerText ?? 'no card',
+                id,
+              )}`,
+            );
+          });
       await settled(page);
       const cards = await page.evaluate(() =>
         ['A71', 'A73', 'A74', 'A75'].map(id => {
