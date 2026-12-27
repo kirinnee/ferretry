@@ -1203,8 +1203,15 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
+**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Around it**, `where` is
+**Where we are**. `basis` and `around` (1 to 320 characters, or `not-needed`) are optional: not written, there is no key in the store and nothing is
+drawn, so an item from before has the parts it has. In the store `about` stays `premise`; `basis`, `around` and `idea` are three optional keys of
+`page`, and the plain version carries the first two in its `context` under their headings. `--still-true` knows them by these names. `done --result`
+drops `basis` and `around` (the result is one line) and keeps `idea`.
+
 What `about` says is also fixed by the start text, not by the program: one short line, **the owner's wish** as it is (nothing before it: "You
-asked: …" is no longer taught, 26 December 2026) or "Not asked by you: …" when it is the ferret's own idea. Only what the owner wrote counts as a
+asked: …" is no longer taught, 26 December 2026). When it is the ferret's own idea the item says `idea: true`, a fact and never a way to begin a
+sentence; an item from before may still begin with "Not asked by you: …". Only what the owner wrote counts as a
 wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
 line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
 

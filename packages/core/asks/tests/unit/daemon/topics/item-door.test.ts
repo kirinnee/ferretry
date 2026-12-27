@@ -643,6 +643,31 @@ describe('the checks a ferret meets (checks on)', () => {
     expect((await put({}, named)).status).toBe(200);
   });
 
+  test('basis and around are compared by their own names, and stay until the ferret takes them out', async () => {
+    const topic = await makeTopic('Based shed');
+    const parts = { basis: 'The old frame was measured.', around: 'The roof comes later.', idea: true };
+    const made = await makeItem(topic.id, todo(topic.id, parts));
+    const current = await read(made.id);
+    expect(current.page).toMatchObject(parts);
+    const next = { ...todo(topic.id, parts), about: 'The frame stands.', where: 'The braces are next.', need: 'Tick it.' };
+    const put = async (stillTrue?: readonly string[]) =>
+      await send(
+        'PUT',
+        `/v1/agendas/${made.id}`,
+        agentIn(LEAD),
+        { etag: current.etag, item: next, ...(stillTrue && { stillTrue }) },
+        { strict: true },
+      );
+    const refused = await put();
+    expect(refused.status).toBe(400);
+    expect(jsonBody(refused).error).toContain('--still-true basis,around,steps');
+    expect((await put(['basis', 'around', 'fields'])).status).toBe(200);
+    // finished: one result line, still marked as the ferret's own idea
+    await topics.finishAgenda(made.id as never, 'The frame is done.', { requestId: 'based-done', by: LEAD });
+    const done = (await read(made.id)).page;
+    expect([done.basis, done.around, done.idea]).toEqual([undefined, undefined, true]);
+  });
+
   test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
     const topic = await makeTopic('Near shed');
     await makeItem(topic.id);

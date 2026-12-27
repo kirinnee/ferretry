@@ -316,7 +316,7 @@ export async function finishAgenda(
   // A to-do he answered while steps are still open is not finished by a ferret's word: it names them and changes nothing.
   const page = (
     read as {
-      page?: { type: string; steps?: { id: string; text: string }[]; ticks: { done: Record<string, string> } };
+      page?: { type: string; idea?: true; steps?: { id: string; text: string }[]; ticks: { done: Record<string, string> } };
     }
   ).page;
   if (answered && page?.type === 'todo') {
@@ -344,6 +344,8 @@ export async function finishAgenda(
     title: read.agenda.title,
     type: 'got-it' as const,
     about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
+    // whose wish it was stays said; what it was based on and what lay around it belonged to the question, and the result is one line
+    ...(page?.idea === undefined ? {} : { idea: page.idea }),
     where,
     need: NOT_NEEDED,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
