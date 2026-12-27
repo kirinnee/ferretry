@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FsError, SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
+import { FsError, InsideSubmodule, SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
 import { directory, FakeRootPinner, FakeSessionGit, type SessionGitScript, textFile, treeOf } from './support.ts';
 
 /**
@@ -118,18 +118,78 @@ describe('a border that cannot be judged', () => {
     should(view.rule).match(/could not confirm.*could not be read/u);
   });
 
-  it('should take a .git it may not open for a repository, never for "there is none"', async () => {
-    const git = new FakeSessionGit({
-      ignoredPaths: (_cwd, _rels, _call, _noIndex, below) => {
-        if (below !== undefined) throw new Error('no answer');
-        return new Set();
-      },
-    });
+  it('should keep the file closed, and ask no repository below, when a .git may not be looked at', async () => {
+    const git = new FakeSessionGit({ ignoredPaths: () => new Set() });
     const tree = treeOf(
       ['shop/.git', { error: new FsError('escapes_root', 'a link that leaves the folder') }],
       ['shop/a.txt', textFile('shop')],
     );
     const filesystem = new SessionFilesystem(new FakeRootPinner({ tree }), git);
+
+    const view = await filesystem.readFile(CWD, 'shop/a.txt');
+
+    should([view.ignored, view.content]).eql([true, undefined]);
+    should(askedBelow(git)).eql([]);
+  });
+});
+
+describe('a submodule of the held folder’s repository', () => {
+  /** Git refuses a question with a name inside the submodule `shop`, and answers one about `shop` itself. */
+  const submodule =
+    (ignored: readonly string[]): SessionGitScript['ignoredPaths'] =>
+    (_cwd, rels, _call, _noIndex, below) => {
+      const inside = rels.find(rel => rel.startsWith('shop/'));
+      if (below === undefined && inside !== undefined) throw new InsideSubmodule(inside);
+      return new Set(rels.filter(rel => below === undefined && ignored.includes(rel)));
+    };
+  const askedOfHeld = (git: FakeSessionGit) => git.ignoreCalls.filter(call => call.below === undefined);
+
+  it('should be asked about as a whole, and open its files', async () => {
+    const { filesystem, git } = world({}, { ignoredPaths: submodule([]) });
+
+    should((await filesystem.readFile(CWD, 'shop/a.txt')).content).eql('shop');
+    should(
+      askedOfHeld(git)
+        .slice(0, 2)
+        .map(call => call.rels),
+    ).eql([['shop/a.txt'], ['shop']]);
+  });
+
+  it('should stay closed as a whole when the outer repository ignores it', async () => {
+    const { filesystem } = world({}, { ignoredPaths: submodule(['shop']) });
+
+    const view = await filesystem.readFile(CWD, 'shop/a.txt');
+
+    should([view.ignored, view.content]).eql([true, undefined]);
+  });
+
+  it('should stay closed when Git refuses the question about the submodule itself, or names one nobody found', async () => {
+    const again = world(
+      {},
+      {
+        ignoredPaths: () => {
+          throw new InsideSubmodule('shop/a.txt');
+        },
+      },
+    );
+    const unknown = world(
+      {},
+      {
+        ignoredPaths: () => {
+          throw new InsideSubmodule('notes.txt');
+        },
+      },
+    );
+
+    should((await again.filesystem.readFile(CWD, 'shop/a.txt')).content).be.undefined();
+    should((await unknown.filesystem.readFile(CWD, 'notes.txt')).content).be.undefined();
+    should(askedOfHeld(unknown.git).length).be.belowOrEqual(2);
+  });
+});
+
+describe('a name the outer repository ignores', () => {
+  it('should stay closed inside a repository below that does not ignore it', async () => {
+    const { filesystem } = world({ '.': ['shop/a.txt'] });
 
     const view = await filesystem.readFile(CWD, 'shop/a.txt');
 

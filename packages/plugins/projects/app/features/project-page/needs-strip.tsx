@@ -67,6 +67,10 @@ export function NeedsStrip({
   ];
   const notes = shown.flatMap(item => (item.note === undefined ? [] : [{ id: item.id, note: item.note }]));
   const visible = all ? rows : rows.slice(0, NEEDS_SHOWN);
+  const more = !all && rows.length > NEEDS_SHOWN;
+  // Two columns on a wide screen: an odd last thing takes both, so its arrow stands at the end of the strip and not in the middle.
+  const total = visible.length + (more ? 1 : 0) + notes.length;
+  const wide = (index: number): string => (index === total - 1 && total % 2 === 1 ? ' md:col-span-2' : '');
   return (
     <>
       {sources}
@@ -76,9 +80,9 @@ export function NeedsStrip({
           className="grid min-w-0 rounded-panel border border-warn px-[16px] py-xs md:grid-cols-2 md:gap-x-panel"
           data-project-needs=""
         >
-          {visible.map(row => (
+          {visible.map((row, index) => (
             <button
-              className="flex min-h-[44px] min-w-0 items-center gap-xs border-0 bg-transparent p-0 text-left text-ui text-fg"
+              className={`flex min-h-[44px] min-w-0 items-center gap-xs border-0 bg-transparent p-0 text-left text-ui text-fg${wide(index)}`}
               data-project-need={row.id}
               key={row.id}
               type="button"
@@ -93,9 +97,9 @@ export function NeedsStrip({
               <ChevronRight aria-hidden="true" className="shrink-0 text-muted" size={16} />
             </button>
           ))}
-          {!all && rows.length > NEEDS_SHOWN && (
+          {more && (
             <button
-              className="flex min-h-[44px] items-center border-0 bg-transparent p-0 text-left text-meta text-muted underline"
+              className={`flex min-h-[44px] items-center border-0 bg-transparent p-0 text-left text-meta text-muted underline${wide(visible.length)}`}
               data-project-needs-more=""
               type="button"
               onClick={() => setAll(true)}
@@ -103,9 +107,9 @@ export function NeedsStrip({
               {rows.length - NEEDS_SHOWN} more
             </button>
           )}
-          {notes.map(({ id, note }) => (
+          {notes.map(({ id, note }, index) => (
             <span
-              className="min-h-[44px] self-center text-meta text-muted"
+              className={`min-h-[44px] self-center text-meta text-muted${wide(visible.length + (more ? 1 : 0) + index)}`}
               data-project-need-note={id}
               key={id}
               role="status"

@@ -423,6 +423,28 @@ const suite = (label: string, pinner: SessionRootPinner) =>
         should(view.base64).be.undefined();
       });
 
+      it('should refuse when a PARENT directory is swapped for another real folder of the root inside the window', async () => {
+        // Arrange
+        const { root } = await fixture();
+        await mkdir(path.join(root, 'other'));
+        await writeFile(path.join(root, 'other', 'a.ts'), 'OTHER\n');
+
+        // Act
+        const error = await refusalFrom(
+          async () =>
+            await filesystem.readFile(root, 'src/a.ts', {
+              afterValidation: async () => {
+                await rename(path.join(root, 'src'), path.join(root, 'src-real'));
+                await rename(path.join(root, 'other'), path.join(root, 'src'));
+              },
+            }),
+        );
+
+        // Assert
+        should(error.code).eql('not_found');
+        should(error.message).match(/changed while its secrets policy/);
+      });
+
       it('should refuse a LISTING whose directory was swapped inside the window', async () => {
         // Arrange
         const { root, outside } = await fixture();

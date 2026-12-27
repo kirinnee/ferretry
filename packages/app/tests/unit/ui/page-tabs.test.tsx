@@ -30,7 +30,7 @@ afterEach(async () => {
     else Object.defineProperty(HTMLElement.prototype, name, own);
 });
 
-const draw = async (tabs = TABS, first = 'now') => {
+const draw = async (tabs = TABS, first = 'now', sideways = false) => {
   const picked: string[] = [];
   const Host = () => {
     const [current, setCurrent] = useState(first);
@@ -44,6 +44,7 @@ const draw = async (tabs = TABS, first = 'now') => {
           picked.push(key);
           setCurrent(key);
         }}
+        sideways={sideways}
         tabs={tabs}
       />
     );
@@ -115,5 +116,14 @@ describe('a row of pages', () => {
     for (const key of ['ArrowRight', 'End', 'ArrowRight', 'ArrowLeft', 'Home', 'ArrowDown']) await press(root, key);
     expect(picked).toEqual(['plan', 'log', 'now', 'log', 'now']);
     expect(document.activeElement?.id).toBe('t-tab-now');
+  });
+
+  test('a sideways row keeps every page in the row, whatever the room, and never offers More', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    expect(names(root)).toEqual(['Now', 'Plan', 'Costs', 'Route', 'Log']);
+    expect(root.querySelector('[data-page-tabs-more]')).toBeNull();
+    expect(root.querySelector('.kt-page-tabs')?.hasAttribute('data-sideways')).toBe(true);
+    expect(root.querySelector('.kt-page-tabs')?.hasAttribute('data-close')).toBe(false);
   });
 });

@@ -33,12 +33,25 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
 /** A machine with these topics; every other read is the scripted topic world's. */
 const machine = (open: readonly unknown[], archived: readonly unknown[] = []) => {
   const topics = topicWorld();
-  const world = { open, archived, asked: [] as string[], refuse: false, refuseEarlier: false, pages: 1 };
+  const world = {
+    open,
+    archived,
+    asked: [] as string[],
+    refuse: false,
+    refuseEarlier: false,
+    pages: 1,
+    cards: undefined as unknown,
+  };
   const client = {
     call: async (route: string, init?: { query?: Record<string, string>; params?: Record<string, string> }) => {
       const earlier = init?.query?.state === 'archived';
       world.asked.push(earlier ? `${route} archived` : route);
       if (route === 'GET /v1/topics/:id') return topicRead({ id: init?.params?.id as never });
+      if (route === 'GET /v1/topic-overview') {
+        if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
+        if (world.cards !== undefined) return world.cards;
+        throw Object.assign(new Error('no such address'), { status: 404 });
+      }
       if (route !== 'GET /v1/topics') return topics.client.call(route as never, init as never);
       if (earlier ? world.refuseEarlier : world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
       const at = Number(init?.query?.cursor ?? 0);
@@ -324,5 +337,42 @@ describe('while another tab is on show', () => {
     (off as () => void)();
     expect([events.size, heard.size]).toEqual([0, 0]);
     expect(quietClient({ call: async () => ({}) }, shown).subscribe).toBeUndefined();
+  });
+});
+
+describe('the cards of one ferret', () => {
+  it('asks for its own cards and draws them without a ferret name', async () => {
+    const { client, world } = machine([]);
+    world.cards = {
+      cards: [
+        {
+          id: 'A5',
+          title: 'Topic 5',
+          line: null,
+          waiting: 2,
+          decisions: 0,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: { id: 'zoe' },
+        },
+        {
+          id: 'A6',
+          title: 'Topic 6',
+          line: null,
+          waiting: 0,
+          decisions: 1,
+          changedAt: '2026-01-02T11:48:00.000Z',
+          lead: null,
+        },
+      ],
+      more: false,
+      total: 2,
+      asOf: '2026-01-02T12:00:00.000Z',
+    };
+    const root = await draw(client);
+    const cards = [...root.querySelectorAll('[data-topic-card]')];
+    expect(cards.map(each => each.getAttribute('data-topic-card'))).toEqual(['A5', 'A6']);
+    expect(root.querySelector('[data-topic-row]')).toBeNull();
+    expect(cards[0]?.textContent).toContain('2 wait for you');
+    expect(cards[0]?.textContent).not.toContain('zoe');
   });
 });

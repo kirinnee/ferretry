@@ -698,6 +698,8 @@ describe('VaultSignInRun: the end', () => {
     release();
 
     should(await pending).equal('over');
+    // The late write was told to type nothing: no password goes into a page once the tab is the ferret's again.
+    should(t.typed.at(-1)?.proceeded).equal(false);
   });
 
   it('should put where the sign-in landed into the Save question, beside what was pressed', async () => {

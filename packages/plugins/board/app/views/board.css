@@ -1371,7 +1371,8 @@
   display: grid;
   min-height: 36px;
   align-items: center;
-  grid-template-columns: 16px minmax(0, 1fr) auto auto 120px 56px;
+  /* The tag and the small word have a fixed column each, so a badge never moves because a word stands beside it. */
+  grid-template-columns: 16px minmax(0, 1fr) 6rem 5.5rem 120px 56px;
   column-gap: var(--gap-sm);
   padding: 0 var(--gap-xs);
   border-top: var(--stroke) solid var(--border-soft);
@@ -1411,8 +1412,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fy-board-list__marks {
+  display: contents;
+}
 .fy-board-list__tag {
   justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fy-board-list__word {
   color: var(--muted);
@@ -1420,7 +1428,9 @@
   white-space: nowrap;
 }
 .fy-board-list__word[data-word='blocked'] {
-  color: var(--warn);
+  /* Darker than the status colour: at least 4.5 : 1 on the cream ground of the light theme, and still amber in the dark one. */
+  color: color-mix(in srgb, var(--warn) 65%, var(--fg));
+  font-weight: var(--weight-medium);
 }
 .fy-board-list__who,
 .fy-board-list__age {
@@ -1459,7 +1469,7 @@
     grid-template-columns: 16px minmax(0, 1fr) auto auto;
     grid-template-areas:
       'sign link link age'
-      '. who tag word';
+      '. who marks marks';
     row-gap: 0;
     padding-block: 4px;
   }
@@ -1479,19 +1489,14 @@
   .fy-board-list__who {
     grid-area: who;
   }
-  /* The tag and the small word each have their own place, so a blocked task that waits for the owner draws both and neither lies on the other. */
-  .fy-board-list__word {
-    grid-area: word;
+  /* The tag and the small word stand side by side at the end of the second line: both are drawn, neither lies on the other. */
+  .fy-board-list__marks {
+    display: flex;
+    grid-area: marks;
     justify-self: end;
-  }
-  .fy-board-list__tag {
-    grid-column: 3 / -1;
-    grid-row: 2;
-    justify-self: end;
-  }
-  /* A task in Waits for you waits for the owner; that it is also blocked stays in its spoken name, and the wide form draws both. */
-  .fy-board-list__tag + .fy-board-list__word {
-    display: none;
+    align-items: center;
+    gap: var(--gap-sm);
+    min-width: 0;
   }
   .fy-board-list__link::after {
     position: absolute;
@@ -1500,6 +1505,17 @@
   }
   .fy-board-list__row {
     position: relative;
+  }
+}
+
+/* The narrowest (344 px): a long title may take a second line instead of being cut. */
+@container board-list (max-width: 360px) {
+  .fy-board-list__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

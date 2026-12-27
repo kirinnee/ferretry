@@ -232,7 +232,7 @@ describe('a page of a topic inside an item', () => {
         <ItemRound onRefresh={() => undefined} read={read} runtime={world.runtime} />
       </>,
     );
-    await click(root, '[data-item-tab="garden"]');
+    // One page alone has no row of tabs: it stands open, named by a heading.
     return { root, world };
   };
 
@@ -288,7 +288,7 @@ describe('a page of a topic inside an item', () => {
       const line = lines(root)[0];
       expect(line?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
       expect((line as Element).compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-      for (const tab of ['notes', 'garden', ':now']) {
+      for (const tab of ['notes', 'garden']) {
         await click(root, `[data-item-tab="${tab}"]`);
         expect(root.querySelector(`[data-item-tab="${tab}"]`)?.getAttribute('aria-selected')).toBe('true');
         expect(lines(root)).toHaveLength(1);
@@ -302,7 +302,7 @@ describe('a page of a topic inside an item', () => {
         ['off', [NOTES]],
       ] as const) {
         const root = await whole(says, tabs, where);
-        expect(root.querySelector('[data-item-tab="notes"]')).not.toBeNull();
+        expect(root.textContent).toContain('Bring gloves.');
         expect(lines(root)).toEqual([]);
         await mounted?.unmount();
         mounted = null;

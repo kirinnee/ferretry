@@ -28,7 +28,7 @@ const moveBetweenRows = (event: KeyboardEvent<HTMLElement>): void => {
 };
 import { RouteLink } from '@ferretry/app/ui';
 import { formatTaskRef } from '../../contract/index.ts';
-import type { BoardModel } from '../lib/board-model.ts';
+import { type BoardModel, DESKTOP_PAGE, PHONE_PAGE } from '../lib/board-model.ts';
 import { type ListGroup, listGroups } from '../lib/board-list.ts';
 import { type BoardListFolds, boardListFolds } from '../lib/board-list-folds.ts';
 import { ageLabel, peopleLabel, taskSegments } from '../lib/board-present.ts';
@@ -93,16 +93,19 @@ function ListLine({
       >
         <span className="fy-board-list__title">{task.title}</span>
       </RouteLink>
-      {waits ? (
-        <span className="fy-board-list__tag fy-board-pill" data-category={row.category ?? 'unplaced'}>
-          {row.laneName}
-        </span>
-      ) : null}
-      {word === null ? null : (
-        <span className="fy-board-list__word" data-word={word === 'blocked' ? 'blocked' : ''}>
-          {word}
-        </span>
-      )}
+      {/* The stage tag and the small word: both are drawn at every width, each with a place of its own. */}
+      <span className="fy-board-list__marks">
+        {waits ? (
+          <span className="fy-board-list__tag fy-board-pill" data-category={row.category ?? 'unplaced'}>
+            {row.laneName}
+          </span>
+        ) : null}
+        {word === null ? null : (
+          <span className="fy-board-list__word" data-word={word === 'blocked' ? 'blocked' : ''}>
+            {word}
+          </span>
+        )}
+      </span>
       <span className="fy-board-list__who">{who}</span>
       <span className="fy-board-list__age">{age}</span>
     </li>
@@ -215,8 +218,13 @@ export function BoardList({
                   ? null
                   : group.more.map(more => (
                       <ShowMore
+                        count={
+                          group.more.length === 1 && !group.incomplete ? group.total - group.rows.length : undefined
+                        }
                         key={`${more.group.key}/${more.laneId}`}
                         onMore={() => env.loadMore?.(more.group, more.laneId)}
+                        page={env.touch === true ? PHONE_PAGE : DESKTOP_PAGE}
+                        variant="secondary"
                         what=""
                       />
                     ))}

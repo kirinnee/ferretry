@@ -117,6 +117,7 @@ export * from './install-rows-model.ts';
 export { InTitleBar } from './in-title-bar.tsx';
 export {
   SEGMENTS,
+  TOPIC_SEGMENTS,
   type SegmentId,
   type SegmentSpec,
   SegmentSign,
