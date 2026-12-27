@@ -181,6 +181,16 @@ describe('a narrow List row stays two lines high', () => {
   });
 });
 
+describe('a narrow List row gives the tag and the small word their own places', () => {
+  it('never puts both in one grid area (a blocked task that waits for the owner would draw them on top of each other)', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    const narrow = css.slice(css.indexOf('@container board-list (max-width: 639px)'));
+    expect(narrow).toMatch(/\.fy-board-list__word \{\s*grid-area: word;/u);
+    expect(narrow).toMatch(/\.fy-board-list__tag \{\s*grid-area: tag;/u);
+    expect(narrow).toContain("'. who tag word'");
+  });
+});
+
 describe('a wide List row keeps every part in its own column', () => {
   it('places sign, link, tag, word, who and age in columns 1 to 6, so who and age stand at the right edge with or without a tag', async () => {
     const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();

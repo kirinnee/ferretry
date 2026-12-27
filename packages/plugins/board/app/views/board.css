@@ -1443,10 +1443,10 @@
 @container board-list (max-width: 639px) {
   .fy-board-list__row {
     min-height: 52px;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
     grid-template-areas:
-      'sign link age'
-      '. who  word';
+      'sign link link age'
+      '. who tag word';
     row-gap: 0;
     padding-block: 6px;
   }
@@ -1466,9 +1466,13 @@
   .fy-board-list__who {
     grid-area: who;
   }
-  .fy-board-list__word,
-  .fy-board-list__tag {
+  /* The tag and the small word each have their own place, so a blocked task that waits for the owner draws both and neither lies on the other. */
+  .fy-board-list__word {
     grid-area: word;
+    justify-self: end;
+  }
+  .fy-board-list__tag {
+    grid-area: tag;
     justify-self: end;
   }
   .fy-board-list__link::after {
