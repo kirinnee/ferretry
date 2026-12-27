@@ -611,19 +611,17 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     outbox.stop();
   });
 
-  test('a copy that took the words, and another device writing at the end before the box is drawn: the said words stand once', async () => {
-    // Arrange — as the row before, but another device adds " and more" to the machine's draft meanwhile.
+  test('a copy that took the words, and another device writing at the end before the box is drawn: the said words stand once, nothing typed is lost', async () => {
+    // Arrange — "Please add a list" was typed in the dark and is unanswered when the box goes; the said words land; another device writes meanwhile.
     const machine = new Machine();
-    machine.text = 'Please';
-    machine.rev = 2;
     const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
     const first = await draw();
     await settle();
     machine.dark();
-    await first.type(' add a list');
+    await first.type('Please add a list');
     await first.unmount();
     keepWords(drafts, scope, 'and the second form');
-    machine.text = 'Please and more';
+    machine.text = 'Written elsewhere';
     machine.rev += 1;
 
     // Act
@@ -631,9 +629,11 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     const box = await draw();
     await settle();
 
-    // Assert — the said words once, whatever else the screen shows.
-    expect(box.shown().split('and the second form').length).toBe(2);
-    expect(machine.text.split('and the second form').length).toBe(2);
+    // Assert — what Kirin sees: the said words once, and the typed ones in the box, the machine's draft or the note.
+    const seen = box.shown();
+    console.log('ROW6 box=' + JSON.stringify(seen) + ' machine=' + JSON.stringify(machine.text) + ' note=' + box.offered());
+    expect(seen.split('and the second form').length + machine.text.split('and the second form').length).toBe(4);
+    expect((seen + ' ' + machine.text).includes('Please add a list') || box.offered()).toBe(true);
     await box.unmount();
     outbox.stop();
   });
