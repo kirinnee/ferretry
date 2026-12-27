@@ -51,7 +51,9 @@ export function FolderPicker({
     if (openPath !== undefined) onOpened?.(openPath);
   }, [openPath, onOpened]);
 
-  const busy = state.loading;
+  // A typed path being read for a press is busy too: a stepper's Next waits for it.
+  const [committing, setCommitting] = useState(false);
+  const busy = state.loading || committing;
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
@@ -70,11 +72,12 @@ export function FolderPicker({
       {...(chooseLabel === undefined ? {} : { chooseLabel })}
       {...(warnBroad === undefined ? {} : { warnBroad })}
       {...(commitRef === undefined ? {} : { commitRef })}
+      onCommitBusyChange={setCommitting}
       onResolveTyped={async typed => {
         try {
-          // The daemon reads it and decides what may be opened, exactly as for Enter; the page only asks.
+          // The daemon reads it and decides what may be opened, exactly as for Enter; the page only asks. The explorer opens
+          // the folder itself, and only if the answer is still wanted.
           const read = await listFolder(client, typed, showHidden);
-          setPath(read.path);
           return { ok: true, path: read.path };
         } catch (cause) {
           return { ok: false, sentence: reasonOf(cause) };

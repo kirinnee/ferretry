@@ -78,7 +78,8 @@ export const normaliseTyped = (typed: string): string => {
 /** What a press that must first open a typed path answers: the folder that was opened, or the daemon's sentence. */
 export type CommitResult =
   | { readonly ok: true; readonly path: string }
-  | { readonly ok: false; readonly sentence: string };
+  /** `stale`: the answer came late (another folder was opened, the person typed on or went back, a press was already under way) and must do nothing. */
+  | { readonly ok: false; readonly sentence: string; readonly stale?: true };
 
 /** A listing's own path the way the path box shows it. */
 export const displayPath = (listing: FolderListing): string => spellPath(listing.crumbs, listing.path);

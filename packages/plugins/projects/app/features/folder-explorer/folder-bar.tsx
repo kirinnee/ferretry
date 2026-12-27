@@ -11,8 +11,8 @@
  * menu (the last two always stand); the last folder never shrinks before the ones in front of it. The tick that replaces the
  * pencil while typing sends the path; a refused path keeps its text until Escape, also when the field is left.
  */
-import { ArrowUp, Check, ChevronRight, Ellipsis, Pencil } from 'lucide-react';
-import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
+import { ArrowUp, Check, ChevronRight, Ellipsis, Pencil, X } from 'lucide-react';
+import { type MouseEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ContextMenu, type MenuAnchor, cn } from '@ferretry/app/ui';
 import { normaliseTyped, spellPath } from './explorer-model.ts';
 
@@ -27,8 +27,19 @@ export interface BarCrumb {
 /** What the bar draws for a crumb list: the crumbs that show, and the ones folded into "…" (in path order). */
 export const foldCrumbs = (
   crumbs: readonly BarCrumb[],
+  /** Too little room for the one before the last: only the last one stands, everything above it is in the menu. */
+  compact = false,
 ): { readonly folded: readonly BarCrumb[]; readonly tail: readonly BarCrumb[] } =>
-  crumbs.length > FOLD_AFTER ? { folded: crumbs.slice(0, -2), tail: crumbs.slice(-2) } : { folded: [], tail: crumbs };
+  compact && crumbs.length > 1
+    ? { folded: crumbs.slice(0, -1), tail: crumbs.slice(-1) }
+    : crumbs.length > FOLD_AFTER
+      ? { folded: crumbs.slice(0, -2), tail: crumbs.slice(-2) }
+      : { folded: [], tail: crumbs };
+
+/** A name narrower than this (a sliver of a letter between two arrows) is not drawn: it goes into the menu. */
+const MIN_NAME_PX = 48;
+const CHEVRON_PX = 14;
+const FOLD_BUTTON_PX = 30;
 
 export interface FolderBarProps {
   readonly crumbs: readonly BarCrumb[];
@@ -39,7 +50,8 @@ export interface FolderBarProps {
   /** The folder above, or `null` at the home folder (no Up is drawn). */
   readonly up: string | null;
   readonly onOpen: (path: string) => void;
-  readonly onGo: (typed: string) => void;
+  /** Opens a typed path the way a choosing press does and answers how it went: the bar closes its field only on `went`. */
+  readonly onGo: (typed: string) => Promise<'went' | 'refused' | 'stale'>;
   /** Escape: the field goes back to `current`, and a refusal is cleared by the caller. */
   readonly onRestore: () => void;
   /** The path typed and not yet opened (changed words), or `null`: the folder that is open is what a press on a choosing button takes. */
@@ -61,14 +73,18 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
   // An edit belongs to the folder it was typed in: the moment another folder is open the edit is dropped and the crumbs return.
   const [seen, setSeen] = useState(current);
   const [edit, setEdit] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const prevNatural = useRef(0);
+  const [compact, setCompact] = useState(false);
   if (seen !== current) {
     setSeen(current);
     setEdit(null);
     setTyping(false);
+    setCompact(false);
   }
   const text = edit ?? current;
   typingRef.current = typing;
-  const { folded, tail } = foldCrumbs(crumbs);
+  const { folded, tail } = foldCrumbs(crumbs, compact);
   // The whole path is readable without typing: a title on the bar and on every crumb says the path up to it, the way the field spells it.
   const shown = (path: string): string => spellPath(crumbs, path);
 
@@ -106,6 +122,34 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     return () => document.removeEventListener('keydown', onKey);
   }, [current]);
 
+  // Room for the one before the last: under MIN_NAME_PX it is a sliver between two arrows, so it goes into the menu too.
+  const measure = useCallback((): void => {
+    const nav = navRef.current;
+    if (nav === null || nav.clientWidth === 0) return;
+    const last = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    const before = [...nav.querySelectorAll<HTMLElement>('button[data-explorer-crumb]')].at(-1);
+    if (last === null) return;
+    if (before !== undefined) prevNatural.current = before.scrollWidth;
+    const lastWidth = Math.min(last.scrollWidth, nav.clientWidth);
+    const room = nav.clientWidth - lastWidth - 2 * CHEVRON_PX - FOLD_BUTTON_PX;
+    if (crumbs.length < 2) return;
+    setCompact(was => {
+      const squeezed = room < MIN_NAME_PX && room < prevNatural.current;
+      if (!was) return squeezed;
+      return !(room >= Math.max(MIN_NAME_PX, prevNatural.current) + 8);
+    });
+  }, [crumbs.length]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compact and current change what is drawn, so the room is measured again
+  useLayoutEffect(() => {
+    if (typing) return;
+    measure();
+    const nav = navRef.current;
+    if (nav === null || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(nav);
+    return () => watch.disconnect();
+  }, [typing, measure, compact, current]);
+
   const stopTyping = (): void => {
     setEdit(null);
     setTyping(false);
@@ -115,8 +159,12 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
     if (typed === '') {
       stopTyping();
       onRestore();
-    } else if (typed !== normaliseTyped(current) || refusal !== null) onGo(typed);
-    else stopTyping();
+    } else if (typed !== normaliseTyped(current) || refusal !== null) {
+      // Answered well = the field closes, whatever the path is (a link to the open folder included). Refused: it stays.
+      void onGo(typed).then(outcome => {
+        if (outcome === 'went') stopTyping();
+      });
+    } else stopTyping();
   };
   const startTyping = (): void => {
     setEdit(current);
@@ -213,6 +261,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
         ) : (
           // biome-ignore lint/a11y/useKeyWithClickEvents: the pencil beside the bar (and Ctrl+L) is the keyboard way to the same state
           <nav
+            ref={navRef}
             aria-label="Folder path"
             className="flex h-full min-w-0 flex-1 cursor-text items-center"
             title={current}
@@ -249,6 +298,23 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
             </ol>
           </nav>
         )}
+        {typing && (changed || refusal !== null) && (
+          <button
+            type="button"
+            className={INNER_BUTTON}
+            aria-label={`Back to ${current}`}
+            title={`Back to ${current}`}
+            data-explorer-bar-back=""
+            // A phone has no Escape key: this does what Escape does, and must not blur the field first.
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              stopTyping();
+              onRestore();
+            }}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className={cn(INNER_BUTTON, typing && 'text-accent')}
@@ -264,7 +330,7 @@ export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestor
       </div>
       {refusal !== null && (
         <p id={errorId} className="m-0 text-meta text-err" role="alert" data-explorer-path-error="">
-          {refusal}
+          {refusal.charAt(0).toUpperCase() + refusal.slice(1)}
         </p>
       )}
       <ContextMenu

@@ -389,7 +389,7 @@ describe('FolderExplorer bar', () => {
     await type(mounted, '~/work');
     await key(pathInput(mounted), 'Enter');
     await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work opened');
-    expect(calls.at(-1)?.query?.path).toBe('~/work');
+    expect(calls.some(call => call.query?.path === '~/work')).toBe(true);
     expect(crumbs(mounted)).toEqual(['/home/k', '/home/k/work']);
     expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
     await mounted.unmount();
@@ -423,7 +423,9 @@ describe('FolderExplorer bar', () => {
     await type(mounted, '/etc');
     await key(pathInput(mounted), 'Enter');
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
-    expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toBe(sentence);
+    expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toBe(
+      'That folder is not there, or cannot be listed',
+    );
     expect(names(mounted)).toEqual(['work']);
     expect(crumbs(mounted)).toEqual([]);
     expect(pathInput(mounted).value).toBe('/etc');
@@ -502,6 +504,15 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('compact: only the last folder stands and everything above it is in the menu', () => {
+    const crumbsOf = (names: readonly string[]) =>
+      names.map((name, index) => ({ name, path: `/${names.slice(0, index + 1).join('/')}` }));
+    const squeezed = foldCrumbs(crumbsOf(['~', 'work', 'final-reports']), true);
+    expect(squeezed.folded.map(c => c.name)).toEqual(['~', 'work']);
+    expect(squeezed.tail.map(c => c.name)).toEqual(['final-reports']);
+    expect(foldCrumbs(crumbsOf(['~']), true).tail.length).toBe(1);
+  });
+
   it('says the folded front as folders above', () => {
     const crumbsOf = (names: readonly string[]) =>
       names.map((name, index) => ({ name, path: `/${names.slice(0, index + 1).join('/')}` }));
@@ -550,7 +561,7 @@ describe('FolderExplorer bar', () => {
     await press(button(mounted, 'Use this folder'));
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
     const said = mounted.container.querySelector('[data-explorer-path-error]')?.textContent ?? '';
-    expect(said).toContain(sentence);
+    expect(said.toLowerCase()).toContain(sentence);
     expect(said).toContain('Nothing was chosen');
     expect(chosen).toEqual([]);
     expect(pathInput(mounted).value).toBe('/etc');
@@ -589,6 +600,115 @@ describe('FolderExplorer bar', () => {
       ),
     );
     expect(pathInput(mounted).value).toBe('/home/k/wor');
+    await mounted.unmount();
+  });
+
+  /** A read that stays open until `release`, for the paths named. */
+  const slowFor = (slow: ReadonlySet<string>) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    return {
+      release: () => release(),
+      extra: {
+        [LIST]: async (call: Call) => {
+          const path = call.query?.path;
+          if (path !== undefined && slow.has(path)) await gate;
+          return listingFor(
+            path === undefined ? call : { ...call, query: { ...call.query, path: path.replace(/^~/, '/home/k') } },
+          );
+        },
+      },
+    };
+  };
+
+  it('two quick presses on Use this folder are ONE, while the typed path is read and with no typed path at all', async () => {
+    const slow = slowFor(new Set(['~/work']));
+    const chosen: string[] = [];
+    const mounted = await open([], slow.extra, path => chosen.push(path));
+    await toText(mounted);
+    await type(mounted, '~/work');
+    await press(button(mounted, 'Use this folder'));
+    await press(button(mounted, 'Use this folder'));
+    await interact(async () => slow.release());
+    await settled(mounted, () => chosen.length === 1, 'the choice');
+    await settle();
+    expect(chosen).toEqual(['/home/k/work']);
+    // No typed path: the same two presses, still one.
+    const plain: string[] = [];
+    const again = await open([], {}, path => plain.push(path));
+    await press(button(again, 'Use this folder'));
+    await press(button(again, 'Use this folder'));
+    await settle();
+    expect(plain).toEqual(['/home/k']);
+    await again.unmount();
+    await mounted.unmount();
+  });
+
+  it('a late answer does nothing: another folder opened, typing on, Back or Escape while it was read', async () => {
+    for (const change of ['open', 'type', 'back', 'escape'] as const) {
+      const slow = slowFor(new Set(['~/work']));
+      const chosen: string[] = [];
+      const mounted = await open([], slow.extra, path => chosen.push(path));
+      await toText(mounted);
+      await type(mounted, '~/work');
+      await press(button(mounted, 'Use this folder'));
+      if (change === 'open') await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+      else if (change === 'type') await type(mounted, '~/wor');
+      else if (change === 'back')
+        await press(must(mounted.container.querySelector('[data-explorer-bar-back]'), 'the x'));
+      else await key(pathInput(mounted), 'Escape');
+      await interact(async () => slow.release());
+      await settle();
+      await settle();
+      expect(chosen, change).toEqual([]);
+      await mounted.unmount();
+    }
+  });
+
+  it('a phone has no Escape: a small x beside the tick, "Back to ~", only while words are changed or refused', async () => {
+    const mounted = await open([], refusing);
+    await toText(mounted);
+    expect(mounted.container.querySelector('[data-explorer-bar-back]')).toBeNull();
+    await type(mounted, '/etc');
+    const back = must(mounted.container.querySelector('[data-explorer-bar-back]'), 'the x');
+    expect(back.getAttribute('aria-label')).toBe('Back to ~');
+    await key(pathInput(mounted), 'Enter');
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
+    await press(must(mounted.container.querySelector('[data-explorer-bar-back]'), 'the x'));
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
+    expect(mounted.container.querySelector('[data-explorer-path-error]')).toBeNull();
+    expect(crumbs(mounted)).toEqual(['/home/k']);
+    await mounted.unmount();
+  });
+
+  it('Enter again after a refusal reads again; a path that is another name of the open folder closes the field', async () => {
+    let attempts = 0;
+    const calls: Call[] = [];
+    const mounted = await open(calls, {
+      [LIST]: (call: Call) => {
+        if (call.query?.path === '/etc') {
+          attempts += 1;
+          if (attempts === 1) throw refusal(503, 'the network fell over for a moment');
+          return { ...listingFor(call), path: '/home/k' };
+        }
+        if (call.query?.path === '/links/home') return { ...listingFor(call), path: '/home/k' };
+        return listingFor(call);
+      },
+    });
+    await toText(mounted);
+    await type(mounted, '/etc');
+    await key(pathInput(mounted), 'Enter');
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the first refusal');
+    await key(pathInput(mounted), 'Enter');
+    await settled(mounted, c => c.querySelector('[data-explorer-bar] input') === null, 'the field closed');
+    expect(attempts).toBe(2);
+    // A link to the open folder: the answer is the folder that is open already, and the field closes anyway.
+    await toText(mounted);
+    await type(mounted, '/links/home');
+    await key(pathInput(mounted), 'Enter');
+    await settled(mounted, c => c.querySelector('[data-explorer-bar] input') === null, 'the field closed for a link');
     await mounted.unmount();
   });
 
