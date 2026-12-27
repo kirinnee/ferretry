@@ -561,6 +561,19 @@ for (const width of [390, 1280])
             nameFirst: text?.firstElementChild === head,
             // a phone: the second line of the words begins at the left edge of the box, under the name
             secondLineUnder: lines.length < 2 ? null : Math.abs((lines.at(1)?.left ?? 0) - (box?.left ?? 0)) <= 1,
+            debug: (() => {
+              const out: string[] = [];
+              for (let node: Element | null = para ?? null; node !== null && node !== text; node = node.parentElement) {
+                const style = getComputedStyle(node);
+                out.push(`${node.tagName}.${node.className} ${style.display} ${style.overflow} ${style.float}`);
+              }
+              const h = rect(head);
+              return [
+                ...out,
+                `head ${Math.round(h?.left ?? 0)} ${Math.round(h?.width ?? 0)}x${Math.round(h?.height ?? 0)} box ${Math.round(box?.left ?? 0)}`,
+                ...lines.map(each => `line ${Math.round(each.left)} ${Math.round(each.top)} ${Math.round(each.width)}`),
+              ];
+            })(),
             firstScreen: (answers?.bottom ?? 9_999) < window.innerHeight,
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
@@ -573,6 +586,7 @@ for (const width of [390, 1280])
           cut: seen.cut,
           firstScreen: seen.firstScreen,
           sideways: seen.sideways,
+          debug: seen.debug,
           ...(width === 390 ? { secondLineUnder: seen.secondLineUnder } : { column: seen.column }),
         }).toEqual({
           names: ['wanted', 'based', 'around', 'where'],
