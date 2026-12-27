@@ -24,6 +24,8 @@ const TOOLS =
     ' ',
   );
 export const ARCHIVE = `fy_linux_${process.arch === 'arm64' ? 'arm64' : 'amd64'}.tar.gz`;
+/** The time of the commit the release here was built from, as `preview.txt` names it. */
+export const STAMP = 1_798_300_000;
 
 const dirs: string[] = [];
 const sockets: { stop(force?: boolean): void }[] = [];
