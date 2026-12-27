@@ -70,15 +70,17 @@ export const readRepoWorktrees = async (
   full = false,
 ): Promise<RepoWorktreeListResponse> =>
   RepoWorktreeListResponseSchema.parse(
-    await client.call(LIST_ROUTE, {
-      query: {
-        ...(source.project === undefined
-          ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
-          : { project: source.project }),
-        ...(full ? { full: '1' } : {}),
-      },
-      ...(full ? { quiet: false } : {}),
-    }),
+    await readerOf(client)(() =>
+      client.call(LIST_ROUTE, {
+        query: {
+          ...(source.project === undefined
+            ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
+            : { project: source.project }),
+          ...(full ? { full: '1' } : {}),
+        },
+        ...(full ? { quiet: false } : {}),
+      }),
+    ),
   );
 
 /** The checkouts Ferrets manages and still holds, each with the repository it was cut from: what joins a ferret's checkout to its project. */
