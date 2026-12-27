@@ -621,6 +621,7 @@ const viewOf = (job: Job): GitCopyJob => ({
   project: job.project,
   account: job.account.id,
   login: job.account.login,
+  ...(job.seen.owner === '' || job.seen.name === '' ? {} : { owner: job.seen.owner, name: job.seen.name }),
   state: job.state,
   ...(job.until === undefined ? {} : { until: job.until }),
   words: job.words.slice(0, 4096),
@@ -667,8 +668,8 @@ function refusedBy(
   status: number,
   until: string | undefined,
   remaining: string | undefined,
-  reset?: string,
-  retryAfter?: string,
+  reset: string | undefined,
+  retryAfter: string | undefined,
   nowMs: number,
 ): { readonly words: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean } | undefined {
   if (status === 404 || status === 410 || status === 451)

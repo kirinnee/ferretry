@@ -193,9 +193,10 @@ export class CopyDisk {
         }
       }
     };
+    let callOff: (() => void) | undefined;
     const onAbort = (): void => {
       child.kill('SIGTERM');
-      this.kernel.clock.after(seconds(10), () => child.kill('SIGKILL'));
+      callOff = this.kernel.clock.after(seconds(10), () => child.kill('SIGKILL'));
     };
     if (run.signal.aborted) onAbort();
     run.signal.addEventListener('abort', onAbort, { once: true });
@@ -204,6 +205,8 @@ export class CopyDisk {
       return { code, keyRefused, hostKey, noNet, notFound };
     } finally {
       run.signal.removeEventListener('abort', onAbort);
+      // git ended by itself: the late SIGKILL is called off, so it never fires at a process that is gone.
+      callOff?.();
     }
   }
 

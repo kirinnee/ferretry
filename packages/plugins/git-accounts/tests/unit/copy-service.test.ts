@@ -246,6 +246,9 @@ describe('a press', () => {
     const done = await w.settled();
     expect(w.linked).toEqual([[BEN, ANNA]]);
     expect(done.jobs.map(job => job.state)).toEqual(['here', 'here']);
+    // a page loaded again in the middle of a copy can name its rows: owner and name are on every job
+    expect(done.jobs.map(job => job.name)).toEqual(['timetable', 'garden']);
+    expect(done.jobs.every(job => job.owner === 'octo-fake')).toBe(true);
     expect(w.ran.map(run => run.name)).toEqual(['timetable', 'garden']);
     // the picked account is not the project's first: its rows are pinned to it
     expect(w.adopted.every(row => row.account === ANNA)).toBe(true);
@@ -306,6 +309,29 @@ describe('a press', () => {
     });
     await failed.press([1, 2, 3]);
     expect((await failed.settled()).jobs.map(job => job.state)).toEqual(['here', 'not-copied', 'here']);
+  });
+  test('fail, press again, read: the NEW job of the repository is first, running and waiting before the ended ones', async () => {
+    const w = world({
+      repos: [repo(1, 'a'), repo(2, 'b')],
+      ends: { a: { kind: 'failed', words: 'The copy did not finish. Check the connection and try again.' } },
+    });
+    await w.press([1]);
+    const failed = await w.settled();
+    expect(failed.jobs.map(job => job.state)).toEqual(['not-copied']);
+    const oldId = failed.jobs[0]?.id;
+    await w.press([1, 2]);
+    const again = await w.service.read(ANNA, PROJECT, w.outside);
+    // The contract's order: the running and waiting ones first, then the ended, the newest first: of one repository the FIRST job counts.
+    const ofOne = again.jobs.filter(job => job.repositoryId === 1);
+    expect(ofOne).toHaveLength(2);
+    expect(ofOne[0]?.id).not.toBe(oldId);
+    expect(ofOne[1]?.id).toBe(oldId);
+    expect(ofOne[1]?.state).toBe('not-copied');
+    const states = again.jobs.map(job => job.state);
+    const firstEnded = states.findIndex(state => state !== 'next' && state !== 'copying');
+    expect(firstEnded === -1 || states.slice(firstEnded).every(state => state !== 'next' && state !== 'copying')).toBe(
+      true,
+    );
   });
   test('GitHub now calls the repository something else: it is not copied, and the new name is said', async () => {
     const w = world({ githubNow: { 1: { owner: 'octo-fake', name: 'timetable-2' } } });

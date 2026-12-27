@@ -2,19 +2,17 @@
  * A real folder, a real git and the kernel's real held roots, for the copy's folder work. Only the transport is a stand-in: the ssh
  * address is handed to a local bare repository, and every child's program, arguments and environment is recorded.
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { KernelPorts, SpawnPort } from '@ferretry/kernel/contract';
+import type { FolderGate, FolderGateVerdict, FolderNamesView } from '@ferretry/plugin-projects/contract';
 import { bunSpawn } from '../../../../core/kernel/host/adapters/process.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { platformRootPinner } from '../../../../core/kernel/host/adapters/pinned/index.ts';
 import { restrictSpawn } from '../../../../core/kernel/host/permissions.ts';
 import { PinRegistry } from '../../../../core/kernel/host/pins.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
-import { kernelBrowser } from '../../../projects/daemon/features/folders/adapter.ts';
-import { isAtOrUnder } from '../../../projects/daemon/features/folders/fence.ts';
-import { folderPolicy } from '../../../projects/daemon/features/folders/policy.ts';
 import { CopyDisk, type CopyRun } from '../../daemon/features/copy/disk.ts';
 
 const ADDRESS = 'git@github.com:octo-fake/home-manager.git';
@@ -121,17 +119,46 @@ export async function copyWorld(
     },
     paths: { home: () => user },
   } as unknown as Pick<KernelPorts, 'roots' | 'spawn' | 'paths' | 'clock'>;
-  const real = kernelBrowser(kernel);
-  const browser = {
-    ...real,
-    holdsSignIn: (path: string) => (isAtOrUnder(path, user) ? real.holdsSignIn(path) : Promise.resolve(false)),
-  };
-  const policy = await folderPolicy(browser, user);
-  const gate = {
-    verdict: policy.verdict,
-    open: async (path: string) => {
-      const opened = await browser.open(path, policy.verdict);
-      return opened.ok ? { ok: true as const, folder: opened.folder } : opened;
+  // A stand-in for the folder explorer's gate (another package's code is not imported): a real folder, held by its real path,
+  // names read from the disk itself; only a place under the user's home is allowed.
+  const verdict: FolderGateVerdict = async real =>
+    real === user || real.startsWith(`${user}/`) ? undefined : 'outside';
+  const viewOf = (real: string): FolderNamesView => ({
+    real,
+    entries: async limit => {
+      const names = await readdir(real, { withFileTypes: true });
+      return {
+        entries: names
+          .slice(0, limit)
+          .map(entry => ({ name: entry.name, kind: entry.isDirectory() ? ('directory' as const) : ('file' as const) })),
+        more: names.length > limit,
+      };
+    },
+    lookup: async name => {
+      try {
+        return (await lstat(join(real, name))).isSymbolicLink() ? 'link' : 'present';
+      } catch {
+        return 'missing';
+      }
+    },
+    device: async rel => {
+      try {
+        return String((await stat(join(real, rel))).dev);
+      } catch {
+        return undefined;
+      }
+    },
+    close: async () => undefined,
+  });
+  const gate: FolderGate = {
+    verdict,
+    open: async path => {
+      const real = await realpath(path).catch(() => undefined);
+      if (real === undefined) return { ok: false, reason: 'refused' };
+      if ((await verdict(real)) !== undefined) return { ok: false, reason: 'outside' };
+      return (await stat(real)).isDirectory()
+        ? { ok: true, folder: viewOf(real) }
+        : { ok: false, reason: 'not_folder' };
     },
   };
   const disk = new CopyDisk(kernel);
@@ -142,7 +169,7 @@ export async function copyWorld(
     job: crypto.randomUUID(),
     address: ADDRESS,
     env: { GIT_ALLOW_PROTOCOL: 'ssh:file' }, // the test transport is a local path; the daemon's own is ssh alone (environment.ts)
-    verdict: policy.verdict,
+    verdict,
     gate,
     signal: new AbortController().signal,
     progress: () => undefined,

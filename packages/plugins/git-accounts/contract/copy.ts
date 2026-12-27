@@ -5,6 +5,7 @@
 import { endpoint, endpoints } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { GIT_COPY_MAX_QUEUED, GitPlacementRequestSchema, GitPlacementSchema } from './placement.ts';
+import { GitHubNameSchema } from './repositories.ts';
 import { GitAccountIdSchema, GitLoginSchema } from './wire.ts';
 
 /**
@@ -85,6 +86,9 @@ export const GitCopyJobSchema = z.strictObject({
    */
   state: z.enum(['next', 'copying', 'here', 'not-copied', 'cancelled', 'incomplete']),
   path: z.string().max(4096).optional(),
+  /** The repository's owner and name as the person saw them, on every job that has them, so a page loaded again in the middle of a copy can name its rows. */
+  owner: GitHubNameSchema.optional(),
+  name: GitHubNameSchema.optional(),
   /** A sentence for the page to show as it stands: no stack, address, token or key material. */
   words: z.string().min(1).max(4096),
   /** A bounded percentage when Git reports one; absent rather than an invented number. */
@@ -95,6 +99,8 @@ export const GitCopyJobSchema = z.strictObject({
 export type GitCopyJob = z.infer<typeof GitCopyJobSchema>;
 
 /**
+ * ORDER OF `jobs`: the running and waiting ones first, then the ended ones, the NEWEST ended first (they are kept for ten minutes). So for one
+ * `repositoryId` the FIRST job in the list is the current one: a page that reads "the job of a repository" takes the FIRST of each id, never the last.
  * A GET answers ALL the jobs of the project whatever account asked (a page with two accounts never sees half), or `jobs: []` with `words`
  * when nothing is running or kept. After a restart the DAEMON looks at the project's folder once, at the first read after boot, only
  * for part folders named `.fy-copy-*`, and says each as `GIT_COPY_WORDS.halfCopied(place)` in `words`; nothing is deleted. A press whose placement changed is

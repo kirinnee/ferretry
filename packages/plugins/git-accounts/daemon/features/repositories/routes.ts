@@ -11,6 +11,7 @@ export function repositoryRoutes(service: RepositoryService) {
   return serveEndpoints(GitRepositoryEndpoints, {
     read: async ({ params }) => await service.read(accountOf(params.id)),
     refresh: async ({ params }) => await service.refresh(accountOf(params.id)),
+    // read-scoped: none — the words are matched against names of repositories, never shown back
     search: async ({ params, body }) => await service.search(accountOf(params.id), body.words),
   });
 }
