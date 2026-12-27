@@ -1,4 +1,5 @@
 /** Copied from the current account fixed layer: machine permission, trust, notices and terminal mode. */
+import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import { FERRETRY_MCP_ARGS, FERRETRY_MCP_ENV_VARS, FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { tomlInline, tomlString } from './toml.ts';
@@ -106,6 +107,37 @@ export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
  */
 export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_QUESTIONS_FEATURE}=false`];
 
+/** The variable Pack sets to `1` at every launch of a ferret in Pack mode (`packs/daemon/lib/hooks.ts`). */
+export const CODEX_PACK_ENV = 'FY_PACK';
+
+/**
+ * The setting that takes Codex's own helper tools away, switched OFF while Pack mode is on (owner point 92): the `agents`
+ * table's `enabled` key, `-c agents.enabled=false`. Found in the source (codex-rs/core/src/config/mod.rs, tag
+ * rust-v0.174.0: `agents_enabled` false makes `multi_agent_version_override` answer `Disabled`, which
+ * `collab_tools_enabled` turns into no tools) and MEASURED with `codex debug prompt-input` on codex-cli 0.174.0 (the
+ * release Ferretry installs on a new computer) AND 0.170.0 (the tests' pin): `spawn_agent`, `wait_agent`, `followup_task`,
+ * `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone, `exec` stays. The features
+ * `multi_agent` and `multi_agent_v2` do NOT do it alone (the tools stay on both versions); `multi_agent_v2` is given only together with `agents.enabled`. An older
+ * release: 0.145.0, 0.156.1 and 0.166.0 start with it and lose the tools; 0.140.0 REFUSES to read its settings with it (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while it starts without (no version gate: a Codex that old is updated; docs/pack-mode.md says so).
+ */
+export const CODEX_HELPERS_OFF_OVERRIDE = 'agents.enabled=false';
+
+/**
+ * The second half: a person's own `features.multi_agent_v2 = true` (plain or as a table) makes `multi_agent_version_override` skip
+ * `agents.enabled` (source, tag rust-v0.174.0), so the helper tools stay. MEASURED on codex-cli 0.174.0 with such a config.toml:
+ * `agents.enabled=false` alone leaves `spawn_agent` (6 hits), together with `features.multi_agent_v2=false` it is gone, for the
+ * plain key and the table alike. Both overrides are given or neither.
+ */
+export const CODEX_MULTI_AGENT_V2_OFF_OVERRIDE = 'features.multi_agent_v2=false';
+
+/** The `-c` pairs, as the argv carries them; one builder for the harness launch and the wrapper. */
+export const codexHelpersOff = (): readonly string[] => [
+  '-c',
+  CODEX_HELPERS_OFF_OVERRIDE,
+  '-c',
+  CODEX_MULTI_AGENT_V2_OFF_OVERRIDE,
+];
+
 /**
  * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
  * Codex ferret has no Ferretry tools at all. The FULL table is pinned (command, args, env_vars and `enabled`): a `-c`
@@ -134,3 +166,7 @@ export function codexToolsServerArguments(fyCommand: string): readonly string[] 
     ...set('enabled', 'true'),
   ];
 }
+
+/** Whether Pack mode told this launch it is on: an environment part carries `FY_PACK=1`. */
+export const codexPackOn = (parts: readonly LaunchPart[]): boolean =>
+  parts.some(part => (part.kind === 'env' || part.kind === 'pane-env') && part.env[CODEX_PACK_ENV] === '1');
