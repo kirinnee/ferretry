@@ -58,7 +58,7 @@ export const aloneRefusal = (what: string): string =>
   `You work in the background and no person started you, so no ${what} was made for the owner, and you have no lead who could ask. ${OWN_RESULT}`;
 
 /** The message the lead reads. It speaks as the ferret whose message it is. */
-export const handedOnText = ({ what, text }: RaisedWords): string =>
+const handedOnText = ({ what, text }: RaisedWords): string =>
   [
     `I tried to put this ${what} before the owner. I work for you, so it comes to you instead.`,
     'Decide it if you can, and tell me. What you cannot decide you ask in your own name, with your pick; several such questions go together.',
