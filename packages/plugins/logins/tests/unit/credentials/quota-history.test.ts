@@ -64,10 +64,42 @@ describe('recordWeeks', () => {
     // A reset time that appears or goes is a change too.
     expect(recordWeeks(once, [week('a', 10)], later)?.logins.a).toHaveLength(2);
   });
-  it('forgets readings older than 16 days, and a login that is gone', () => {
-    const old = { format: 1 as const, logins: { a: [[NOW - 17 * DAY, 5, 0]] as Rows, gone: [[NOW, 1, 0]] as Rows } };
+  it('forgets readings older than 16 days but the newest of them, and a login that is gone', () => {
+    const old = {
+      format: 1 as const,
+      logins: {
+        a: [
+          [NOW - 20 * DAY, 3, 0],
+          [NOW - 17 * DAY, 5, 0],
+        ] as Rows,
+        gone: [[NOW, 1, 0]] as Rows,
+      },
+    };
     const next = recordWeeks(old, [week('a', 7)], NOW);
-    expect(next?.logins).toEqual({ a: [[NOW, 7, 0]] });
+    expect(next?.logins).toEqual({
+      a: [
+        [NOW - 17 * DAY, 5, 0],
+        [NOW, 7, 0],
+      ],
+    });
+  });
+  it('a login that stood still for 20 days keeps its one old reading: nothing is written and its first time stays', () => {
+    const quiet = { format: 1 as const, logins: { a: [[NOW - 20 * DAY, 100, 0]] as Rows } };
+    expect(recordWeeks(quiet, [week('a', 100)], NOW)).toBeUndefined();
+    const still = recordWeeks(quiet, [week('a', 100), week('b', 5)], NOW);
+    expect(still?.logins.a).toEqual([[NOW - 20 * DAY, 100, 0]]);
+  });
+  it('a reading 17 days before and one 2 days before: both are there, so the 20 points between them are counted', () => {
+    const rows = { format: 1 as const, logins: { a: [[NOW - 17 * DAY, 40, 0]] as Rows } };
+    const next = recordWeeks(
+      rows,
+      [week('a', 60, { at: new Date(NOW - 2 * DAY).toISOString() })],
+      NOW - 2 * DAY + 20 * MINUTE,
+    );
+    expect(next?.logins.a).toEqual([
+      [NOW - 17 * DAY, 40, 0],
+      [NOW - 2 * DAY, 60, 0],
+    ]);
   });
   it('keeps at most 2000 readings of a login', () => {
     const many = {
@@ -136,13 +168,22 @@ describe('burnOf', () => {
     expect(burn.makers.find(maker => maker.kind === 'claude')?.held).toBe(1.5);
     expect(burn.makers.find(maker => maker.kind === 'chatgpt')?.held).toBe(1);
   });
-  it('says since when the maker is read: the LATEST of its logins’ first readings', () => {
-    expect(burn.makers.find(maker => maker.kind === 'claude')?.since).toBe(NOW - 3 * HOUR);
+  it('says since when the maker is read: the EARLIEST first reading of its logins', () => {
+    expect(burn.makers.find(maker => maker.kind === 'claude')?.since).toBe(NOW - 5 * HOUR);
     expect(burn.makers.find(maker => maker.kind === 'chatgpt')?.since).toBe(NOW - 3 * HOUR);
   });
-  it('a login with no reading yet leaves "since" to the logins that have one; a maker with none has no since', () => {
+  it('a login added today beside one of 10 days leaves since at 10 days; one with no reading yet leaves it to the others; a maker with none has no since', () => {
+    const beside = {
+      format: 1 as const,
+      logins: { old: [[NOW - 10 * DAY, 5, 0]] as Rows, fresh: [[NOW - HOUR, 2, 0]] as Rows },
+    };
+    const two = [
+      { id: 'old', name: 'Old', kindId: 'claude', size: 10 },
+      { id: 'fresh', name: 'Fresh', kindId: 'claude', size: 10 },
+    ];
+    expect(burnOf(beside, two, NOW).makers[0]?.since).toBe(NOW - 10 * DAY);
     const some = burnOf(history, [...rows, { id: 'new', name: 'New', kindId: 'claude', size: 10 }], NOW);
-    expect(some.makers.find(maker => maker.kind === 'claude')?.since).toBe(NOW - 3 * HOUR);
+    expect(some.makers.find(maker => maker.kind === 'claude')?.since).toBe(NOW - 5 * HOUR);
     expect(burnOf(empty, [rows[3] as (typeof rows)[number]], NOW).makers[0]?.since).toBeUndefined();
   });
   it('a block with no login is not in the answer', () => {

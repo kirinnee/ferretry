@@ -1683,7 +1683,7 @@ export const LoginBurnSchema = z.strictObject({
           .max(20_000)
           .readonly(),
         unknownSize: z.array(NonEmpty).readonly(),
-        /** When this maker's logins were all being read: the latest of their first kept readings. Before it, nothing was read. */
+        /** When this computer first read any of this maker's logins (the earliest kept reading). Before it, nothing was read. */
         since: z.number().int().nonnegative().optional(),
         /** The weeks this maker's counted logins hold, as the unit of its bars (Claude: Ultra weeks; Codex: one each). */
         held: z.number().nonnegative(),
