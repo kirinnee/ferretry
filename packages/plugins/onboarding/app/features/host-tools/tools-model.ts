@@ -20,15 +20,29 @@ export const showsInFirstRun = (view: ToolsView): boolean =>
   view.tools.some(row => row.state === 'missing' && row.need !== 'extra');
 
 /** A missing tool Ferretry can get with its own command (a tool with only a line for a terminal is not tickable). */
-const isTickable = (row: ToolRow): boolean => row.state === 'missing' && row.get !== undefined && 'command' in row.get;
+/**
+ * The way a press takes when the person has not changed it: the read's own (their kept choice first). `undefined` where the read has no Nix
+ * part. `row.get` is the SYSTEM's text wherever the system has one; the Nix text is `row.nixGet`: what is drawn and what is sent follow ONE way.
+ */
+export const defaultWay = (view: ToolsView): ToolWay | undefined =>
+  view.nix === undefined ? undefined : (view.nix.chosen ?? view.nix.way);
+
+/** A missing tool Ferretry can get in this way (a tool with only a line for a terminal is not tickable). */
+export const isTickable = (row: ToolRow, way: ToolWay | undefined): boolean =>
+  row.state === 'missing' && (way === 'nix' ? row.nixGet !== undefined : row.get !== undefined && 'command' in row.get);
 
 /** What is ticked when the page opens: every required and recommended tool Ferretry can get, never an extra. */
 export const initialTicks = (view: ToolsView): readonly ToolId[] =>
-  view.tools.filter(row => isTickable(row) && row.need !== 'extra' && row.offered !== true).map(row => row.id);
+  view.tools
+    .filter(row => isTickable(row, defaultWay(view)) && row.need !== 'extra' && row.offered !== true)
+    .map(row => row.id);
 
 /** The ids a press sends: ticked AND still missing and tickable (a tool that arrived meanwhile is not sent). */
-export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly ToolId[] =>
-  view.tools.filter(row => isTickable(row) && ticked.includes(row.id)).map(row => row.id);
+export const pressIds = (
+  view: ToolsView,
+  ticked: readonly ToolId[],
+  way: ToolWay | undefined = defaultWay(view),
+): readonly ToolId[] => view.tools.filter(row => isTickable(row, way) && ticked.includes(row.id)).map(row => row.id);
 
 export const mainLabel = (count: number): string => `Install ${count} ${count === 1 ? 'tool' : 'tools'}`;
 
@@ -78,8 +92,9 @@ export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string)
     return `${names} ${left.length === 1 ? 'is' : 'are'} not installed. You can get ${left.length === 1 ? 'it' : 'them'} later in Settings, Computer tools.`;
   }
   if (phase === 'failed') return undefined;
-  const tickable = view.tools.some(row => isTickable(row) && row.need !== 'extra');
-  const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));
+  const way = defaultWay(view);
+  const tickable = view.tools.some(row => isTickable(row, way) && row.need !== 'extra');
+  const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row, way));
   if (tickable && byHand)
     return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
   // Nothing is said under the heading while Ferretry can get them: the list says it all.
@@ -112,8 +127,12 @@ export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
  * get (a tick). `extras` picks the extras (gh, jq), which stand in one closed line apart; a missing tool only a terminal line can get is
  * not in it (it has its own line below).
  */
-export const listedRows = (view: ToolsView, extras: boolean): readonly ToolRow[] =>
-  view.tools.filter(row => (row.need === 'extra') === extras && (row.state === 'present' || isTickable(row)));
+export const listedRows = (
+  view: ToolsView,
+  extras: boolean,
+  way: ToolWay | undefined = defaultWay(view),
+): readonly ToolRow[] =>
+  view.tools.filter(row => (row.need === 'extra') === extras && (row.state === 'present' || isTickable(row, way)));
 
 /** Where a tool comes from, in a word or two, said on its row: Chrome from Google's own source, the rest from the way chosen. */
 export function sourceOf(view: ToolsView, row: ToolRow, viaNix: boolean): string {
@@ -159,7 +178,7 @@ export function whatRuns(
   ticked: readonly ToolId[],
   way?: ToolWay,
 ): { readonly from: readonly string[]; readonly lines: string } | undefined {
-  const rows = view.tools.filter(row => isTickable(row) && ticked.includes(row.id));
+  const rows = view.tools.filter(row => isTickable(row, way) && ticked.includes(row.id));
   if (rows.length === 0) return undefined;
   // The way `nix` runs the daemon's Nix text (fixed lines before and after, empty where Nix is there already) and each row's own Nix line.
   if (way === 'nix' && view.nix !== undefined) {
@@ -223,6 +242,6 @@ export const RUN_BY_HAND_THEN_AGAIN = 'Or run this in your own terminal, then pr
 
 /** Whether a needed or recommended tool is still missing that only a terminal line can get (the page then offers "Check again"). */
 export const waitsForHand = (view: ToolsView): boolean =>
-  view.tools.some(row => row.state === 'missing' && row.need !== 'extra' && !isTickable(row));
+  view.tools.some(row => row.state === 'missing' && row.need !== 'extra' && !isTickable(row, defaultWay(view)));
 
 export const COULD_NOT_READ = 'Couldn’t check which tools this machine has. That says nothing about any of them.';

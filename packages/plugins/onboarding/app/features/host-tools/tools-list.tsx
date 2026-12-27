@@ -35,6 +35,7 @@ import {
   COULD_NOT_READ,
   failedIds,
   initialTicks,
+  isTickable,
   isRunning,
   FAILED_WITH_LINE_WORDS,
   FAILED_WORDS,
@@ -273,7 +274,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   }, [read, onRecheck]);
 
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
-  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
+  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked, way)), [view, ticked, way]);
   const finished = job?.state === 'finished' ? job : undefined;
   /** The pause is the DAEMON's: only what the machine's reading says ends it (and a job that says "paused" is a reason to read again). */
   const pausedUntil = view?.password?.pausedUntil;
@@ -284,11 +285,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const sendable: readonly ToolId[] = useMemo(() => {
     if (finished === undefined) return pick;
     const hasCommand = (id: ToolId): boolean => {
-      const get = view?.tools.find(row => row.id === id)?.get;
-      return get !== undefined && 'command' in get;
+      const found = view?.tools.find(row => row.id === id);
+      return found !== undefined && isTickable({ ...found, state: 'missing' }, way);
     };
     return failedIds(finished).filter(hasCommand);
-  }, [finished, pick, view]);
+  }, [finished, pick, view, way]);
   /** The field (and its words and its two minutes) exist only where there is something to press. */
   const askNeeded = view !== undefined && needsPassword(view, sendable, way);
   const fieldPossible =
@@ -520,8 +521,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
                   .filter(word => word !== '' && word !== 'from ')
                   .join(' · '),
         };
-  const mainRows = listedRows(view, false);
-  const extraRows = listedRows(view, true);
+  const mainRows = listedRows(view, false, way);
+  const extraRows = listedRows(view, true, way);
   const pickIds = (rows: readonly MachineRow[]): ReadonlySet<string> => new Set(rows.map(row => row.id));
   /** A choice list changed: its own ticks are replaced, the other list's stay. */
   const tickFrom = (rows: readonly MachineRow[], ids: readonly string[]): void =>

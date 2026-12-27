@@ -28,6 +28,7 @@ const row = (id: string, more: Partial<ToolRow> = {}): ToolRow =>
     need: 'recommended',
     state: 'missing',
     get: { command: 'x', from: [] },
+    nixGet: { command: 'nix x', from: ['x'], root: false },
     ...more,
   }) as ToolRow;
 const view = (nix: NixLook | undefined, tools: ToolRow[], more: Partial<ToolsView> = {}): ToolsView =>
@@ -141,5 +142,23 @@ describe('the password is asked only where something runs as root', () => {
     const lines = whatRuns(v({ prelude: ['A'], end: ['Z'] }, [nixRow('git', false)]), ['git'], 'nix');
     expect(lines?.lines).toBe('A\nnix git\nZ');
     expect(whatRuns(v({ there: true }, [nixRow('git', false)]), ['git'], 'nix')?.lines).toBe('nix git');
+  });
+});
+
+describe('one way: what runs and what is sent never differ', () => {
+  it('draws nixGet in the way nix and get in the way system, and ticks by the way', () => {
+    const both = row('git', {
+      get: { command: 'apt git', from: ['git'] },
+      nixGet: { command: 'nix git', from: ['git'], root: true },
+    });
+    const v = view(look({ prelude: ['P'], end: ['E'] } as Partial<NixLook>), [both]);
+    expect(whatRuns(v, ['git'], 'nix')?.lines).toBe('P\nnix git\nE');
+    expect(whatRuns(v, ['git'], 'system')?.lines).toBe('apt git');
+    const onlyNix = row('git', {
+      get: { byHand: 'sudo apt install git' } as never,
+      nixGet: { command: 'nix git', from: ['git'], root: false },
+    });
+    expect(initialTicks(view(look(), [onlyNix]))).toEqual(['git']);
+    expect(initialTicks(view(look({ way: 'system' }), [onlyNix]))).toEqual([]);
   });
 });
