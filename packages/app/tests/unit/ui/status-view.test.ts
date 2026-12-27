@@ -12,6 +12,21 @@ describe('status-view.css', () => {
   });
 });
 
+describe('status-view.css: a narrow card', () => {
+  const css = readFileSync(new URL('../../../src/ui/status-view.css', import.meta.url), 'utf8');
+  it("puts the plan bar full width under the name and the percent, by the file's own container, not the window", () => {
+    const narrow = css.match(/@container fy-status \(max-width: 460px\) \{([\s\S]*?)\n\}\n/u)?.[1] ?? '';
+    expect(narrow).toContain("grid-template-areas: 'name num' 'bar bar'");
+    expect(narrow).toContain('.fy-status__plan > .fy-status__track');
+    expect(narrow).toContain('.fy-status__plan-none');
+    expect(narrow).not.toContain('@media');
+  });
+  it('keeps the time of a window together', () => {
+    const when = css.match(/\.fy-status__win \.fy-status__when \{([\s\S]*?)\}/u)?.[1] ?? '';
+    expect(when).toContain('white-space: nowrap');
+  });
+});
+
 describe('refreshWords: the one sentence of the next refresh', () => {
   const next = { when: 'Thu 3:00 PM', points: 19, logins: 1, after: 85 };
   it('says the time and the number after it', () => {
