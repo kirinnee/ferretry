@@ -56,6 +56,11 @@ export interface CarrierSocketEvents {
   readonly act?: boolean;
   /** A stream the page can do without for a while: a full link is not dialled again for it (this page keeps its turn). */
   readonly extra?: boolean;
+  /**
+   * The page has moved to a better way, and this accepted session is still on the old one. Its owner opens the next one first
+   * (a dial now goes the new way) and ends this one when nothing is under way on it. Nothing is lost if nobody does.
+   */
+  readonly onMove?: () => void;
 }
 
 /**
@@ -240,6 +245,7 @@ function openSession(
   onData?: (frame: RelayStreamFrame) => void,
   act = false,
   extra = false,
+  onMove?: () => void,
 ): OpenedSession {
   let session: RelayClientSession | undefined;
   const socket = dial({
@@ -249,6 +255,7 @@ function openSession(
     ...(mode.kind === 'stream' ? { stream: true } : {}),
     ...(act ? { act: true } : {}),
     ...(extra ? { extra: true } : {}),
+    ...(onMove === undefined ? {} : { onMove }),
   });
   session = new RelayClientSession({
     crypto: options.crypto,
@@ -270,13 +277,14 @@ async function acceptedSession(
   options: SessionTransportOptions,
   mode: RelayClientSessionDependencies['mode'],
   act: boolean,
+  onMove: (opened: OpenedSession) => void,
 ): Promise<OpenedSession> {
   let dial = options.dial;
   // A refusal seen on ANY leg wins over a later leg's carrier failure (today's `refused ||= deviceRefusal(reason)`):
   // the leg that refused is the one the pending key (R252) must be tried on, and it only is when this walk ends in it.
   let refused: unknown;
   for (;;) {
-    const opened = openSession(options, dial, mode, undefined, act);
+    const opened: OpenedSession = openSession(options, dial, mode, undefined, act, false, () => onMove(opened));
     try {
       await opened.session.ready();
     } catch (reason) {
@@ -293,6 +301,37 @@ async function acceptedSession(
 
 /** Said when the claim reader finds no key for this daemon any more (the pairing was removed under the transport). */
 export const NO_DEVICE_KEY = 'this device no longer holds a key for this machine';
+
+/** Requests under way on each request session, from the moment they chose it, and what happens at its last one. */
+const underWay = new WeakMap<RelayClientSession, { count: number; whenIdle?: () => void }>();
+
+/** Runs `send` as one request under way on `session`: a session the page has moved from ends with its last one. */
+async function counted<T>(session: RelayClientSession, send: () => Promise<T>): Promise<T> {
+  const held = underWay.get(session) ?? { count: 0 };
+  underWay.set(session, held);
+  held.count += 1;
+  try {
+    return await send();
+  } finally {
+    held.count -= 1;
+    if (held.count === 0) held.whenIdle?.();
+  }
+}
+
+/** Ends `session` once no request is under way on it, now or later. */
+function endWhenIdle(session: RelayClientSession): void {
+  const held = underWay.get(session) ?? { count: 0 };
+  underWay.set(session, held);
+  // A turn later: a request that was handed this session in the same moment has begun by then.
+  held.whenIdle = () =>
+    void setTimeout(() => {
+      if (held.count === 0) session.close(MOVED);
+    }, 0);
+  if (held.count === 0) held.whenIdle();
+}
+
+/** Why a session on the way the page has moved from is ended. */
+const MOVED = 'this page moved to another way';
 
 const pairs = (query: Readonly<Record<string, string>> | undefined): readonly (readonly [string, string])[] =>
   Object.entries(query ?? {});
@@ -372,14 +411,14 @@ export class SessionTransport implements DaemonTransport {
   async #openKeyed(act: boolean): Promise<OpenedSession> {
     const device = await this.#claim();
     try {
-      return { ...(await acceptedSession(this.#options, { kind: 'auth', device }, act)), device };
+      return { ...(await acceptedSession(this.#options, { kind: 'auth', device }, act, this.#moved)), device };
     } catch (refused) {
       const { rotation, daemonId } = this.#options;
       const pending = deviceRefusal(refused) ? await rotation?.pending(daemonId).catch(() => undefined) : undefined;
       if (rotation === undefined || pending === undefined) throw refused;
       const rotated = { ...device, key: pending };
       try {
-        const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated }, act);
+        const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated }, act, this.#moved);
         await rotation.promote(daemonId);
         return { ...opened, device: rotated };
       } catch (again) {
@@ -441,6 +480,32 @@ export class SessionTransport implements DaemonTransport {
     if (opened > 1) ready.then(() => this.#announceReconnect()).catch(() => {});
     return ready;
   }
+
+  /**
+   * The page moved, and `old` is still on the way it left. The requests' next session is opened FIRST and takes the lane when
+   * it is there; what is under way on the old one ends on the old one, so nothing is sent twice and nobody waits. Large
+   * bodies open theirs when one comes. A next one that does not open changes nothing.
+   */
+  readonly #moved = (old: OpenedSession): void => {
+    for (const [lane, ready] of [...this.#sessions]) {
+      void ready
+        .then(async opened => {
+          if (opened.session !== old.session || this.#sessions.get(lane) !== ready) return;
+          if (lane === 'bulk') this.#sessions.delete(lane);
+          else {
+            const next = await this.#openKeyed(false);
+            if (this.#sessions.get(lane) !== ready) {
+              next.session.close(MOVED);
+              return;
+            }
+            this.#sessions.set(lane, Promise.resolve(next));
+            this.#accepted = next;
+          }
+          endWhenIdle(opened.session);
+        })
+        .catch(() => undefined);
+    }
+  };
 
   /** The session that carries the requests, while it is open. */
   held(): OpenedSession | undefined {
@@ -539,6 +604,16 @@ export class SessionTransport implements DaemonTransport {
     const lane = requestLane(encodeBody(given.body));
     const act = !['GET', 'HEAD'].includes(given.method.toUpperCase());
     const session = await this.#requestSession(lane, act);
+    return await counted(session.session, () => this.#attemptOn(session, lane, given, onLeaving, onResending));
+  }
+
+  async #attemptOn(
+    session: OpenedSession,
+    lane: RequestLane,
+    given: TransportRequest,
+    onLeaving: () => void,
+    onResending: () => void,
+  ): Promise<TransportAnswer> {
     const rotation = this.#options.rotation;
     const daemon = { daemonId: this.#options.daemonId, deviceId: (session.device ?? this.#options.device).deviceId };
     // AMENDED HERE, on the session that will carry the request (R248), because the rotation proof signs THAT
@@ -579,7 +654,7 @@ export class SessionTransport implements DaemonTransport {
       onResending();
       const fresh = await this.#requestSession(lane);
       try {
-        answer = await fresh.session.request(record, request.signal);
+        answer = await counted(fresh.session, () => fresh.session.request(record, request.signal));
       } catch (again) {
         lostUnder(fresh, again, request.signal);
         throw again;
@@ -596,6 +671,7 @@ export class SessionTransport implements DaemonTransport {
     const path = this.#options.eventsPath ?? BUS_PATH;
     const stream = this.socket(path, {
       ...(onOpen === undefined ? {} : { onOpen }),
+      moves: true,
       onFrame: frame => {
         if (typeof frame !== 'string') return;
         let value: unknown;
@@ -630,6 +706,7 @@ export class SessionTransport implements DaemonTransport {
     ): void => {
       if (closed) return;
       closed = true;
+      coming?.close(MOVED);
       this.#streams.delete(shutdown);
       if (code === RELAY_CLOSE_CODES.rendezvousBusy) turn?.refused();
       else turn?.done();
@@ -661,6 +738,8 @@ export class SessionTransport implements DaemonTransport {
     // is not yet streaming is ended outright (which aborts the handshake), and one that opens afterwards is ended the
     // moment it does ({@link open}). Only a session already carrying the stream says so on the wire.
     let streaming = false;
+    /** The stream's next session, while the page moves and until it carries. */
+    let coming: RelayClientSession | undefined;
     const leave = (code?: number, reason?: string): void => {
       if (session === undefined) return;
       if (streaming) session.closeStream(code, reason);
@@ -679,14 +758,62 @@ export class SessionTransport implements DaemonTransport {
       );
     const { rotation, daemonId } = this.#options;
     let session: RelayClientSession | undefined;
+    /**
+     * The page moved, and this stream's owner can take it up again anywhere (`moves`): the next session is opened first, and
+     * the old one ends once the next one carries. What the next one said before that is handed over after `onOpen`, so
+     * nothing is missed; a stream that does not open again stays where it is.
+     */
+    const moveOver = (): void => {
+      if (closed || !streaming || coming !== undefined || listeners.moves !== true) return;
+      const old = session;
+      void this.#claim().then(
+        device => {
+          if (closed || session !== old || coming !== undefined) return;
+          const held: RelayStreamFrame[] = [];
+          let carries = false;
+          const take = (frame: RelayStreamFrame): void => {
+            if (carries) onData(frame);
+            else held.push(frame);
+          };
+          const next = openSession(this.#options, this.#options.dial, mode(device), take, false, extra, moveOver);
+          coming = next.session;
+          next.session.ready().then(
+            () => {
+              if (coming !== next.session) return;
+              coming = undefined;
+              if (closed || session !== old) {
+                next.session.close(MOVED);
+                return;
+              }
+              next.session.onStreamClosed(closedWith => {
+                if (session === next.session) end(closedWith.reason, closedWith.code);
+              });
+              session = next.session;
+              next.socket.accepted?.();
+              old?.closeStream(NORMAL_CLOSE, MOVED);
+              listeners.onOpen?.();
+              carries = true;
+              for (const frame of held.splice(0)) onData(frame);
+            },
+            () => {
+              if (coming === next.session) coming = undefined;
+            },
+          );
+        },
+        () => undefined,
+      );
+    };
     // A stream the daemon never opened carried nothing (a stream session sends no data before `stream-opened`), so it
     // walks on to a fresh session over the carrier's next leg exactly as a request session does. A stream the device
     // key is REFUSED on is tried once with the pending key, exactly as a request session is (R252, {@link #openKeyed}).
     const open = (dial: CarrierDial, device: SessionDeviceClaim, retry?: { readonly refused: unknown }): void => {
-      const opened = openSession(this.#options, dial, mode(device), onData, false, extra);
+      const opened = openSession(this.#options, dial, mode(device), onData, false, extra, moveOver);
       session = opened.session;
       streaming = false;
-      opened.session.onStreamClosed(closedWith => end(closedWith.reason, closedWith.code));
+      opened.session.onStreamClosed(closedWith => {
+        // Left for its next one when the page moved: the stream goes on there.
+        if (session === opened.session) end(closedWith.reason, closedWith.code);
+      });
       opened.session.ready().then(
         () => {
           if (closed) {

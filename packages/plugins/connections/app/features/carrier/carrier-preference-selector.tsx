@@ -46,7 +46,7 @@ import { TunnelProgram } from './tunnel-program.tsx';
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
   default:
     'Through the Cloudflare tunnel when this machine has one; if the tunnel is slow to answer, a relay is tried alongside it and the first to answer carries. If neither can be reached, this device uses the direct connection it was paired over, and says so.',
-  auto: 'Direct first, then WebRTC, then a Cloudflare tunnel raced against a relay — whichever answers.',
+  auto: 'Opens on whatever answers first: direct, this machine’s Cloudflare tunnel or a relay. From a relay it moves once, to the tunnel or to WebRTC, as soon as that works.',
   webrtc: 'Peer to peer. The relay is used only to introduce the two ends.',
   tunnel: 'Through this machine’s Cloudflare tunnel, and nothing else.',
   relay:

@@ -105,11 +105,11 @@ describe('a tunnel leg gets the direct cap, not the 4 s floor (Auto walks the tu
     r.timers.fireExactly(RACE_HEAD_START_MS);
 
     expect(await pending).toBe(200);
-    expect(r.network.dialled.map(url => new URL(url).host)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The last one is Auto's look at the tunnel beside the relay that carries.
+    expect(r.network.dialled.map(url => new URL(url).host)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
     const choice = r.router.choice(r.fx.daemonId);
     expect(choice).toMatchObject({ ok: true, method: { kind: 'relay' } });
-    // Auto also names WebRTC, which this build never tried; the tunnel is the only carrier that was tried and passed over.
     const tried = choice?.ok === true ? choice.passedOver.filter(skip => skip.untried !== true) : [];
     expect(tried.map(skip => skip.method.kind)).toEqual(['tunnel']);
     expect(tried[0]).toMatchObject({ outraced: true });
