@@ -3,7 +3,7 @@ import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { AcpRun } from '../../contract/index.ts';
-import { MemoryRunJournals } from '../../daemon/adapters/run-journal-memory.ts';
+import { MemoryRunJournals } from '../support/run-journal-memory.ts';
 import { FakeHeldPipes } from '../support/held-pipes.ts';
 import { FERRET, until, type World, world } from '../support/world.ts';
 
