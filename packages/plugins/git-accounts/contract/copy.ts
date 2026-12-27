@@ -28,6 +28,8 @@ export const GIT_COPY_WORDS = {
   /** A refused key or a removed account stops every copy still waiting. */
   restStopped: (login: string): string =>
     `@${login} can no longer be used, so the copies still waiting were not started.`,
+  /** After a good end, when the repository keeps large files with git-lfs: they lie as small pointer files. */
+  lfs: 'Its large files (git-lfs) are pointers so far: run git lfs pull in that folder.',
   /** A used-up GitHub limit stops the rest too, with its own true reason (the instant is the job's `until`, never a clock in words). */
   restLimit: (login: string): string =>
     `GitHub's limit for @${login} is used up, so the copies still waiting were not started.`,

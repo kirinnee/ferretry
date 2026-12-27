@@ -104,6 +104,8 @@ export class CopyService {
   readonly #notes = new Map<string, string>();
   /** project -> the sentence that says a press's account stays linked after no repository was copied. */
   readonly #stays = new Map<string, string>();
+  /** project -> the account that press linked (for the sentence above). */
+  readonly #stayAccount = new Map<string, GitAccountId>();
   /** project -> repository ids whose straight-in copy stopped half way (this daemon run only; after a restart it is only named). */
   readonly #resumable = new Map<string, Set<number>>();
   /** project:repository -> device and inode of the `.git` Ferretry moved (this run only): Try again writes into that one and no other. */
@@ -330,8 +332,10 @@ export class CopyService {
       }
     }
     // The account was linked by this press and nothing came of it: it stays linked, and it is SAID, with the way to take it off.
-    if (press.linked && !press.jobs.some(job => job.state === 'here'))
+    if (press.linked && !press.jobs.some(job => job.state === 'here')) {
       this.#stays.set(press.project.id, GIT_COPY_WORDS.stillLinked(press.account.login));
+      this.#stayAccount.set(press.project.id, press.account.id);
+    }
   }
 
   /** Runs one copy; `true` when the account or its key is refused, which stops the rest of the press. */
@@ -461,6 +465,8 @@ export class CopyService {
           undefined,
           answer.headers.rateLimitRemaining,
           answer.headers.rateLimitReset,
+          answer.headers.retryAfter,
+          this.deps.now(),
         ) ?? {
           words: GITHUB_NOT_ASKED,
           stop: false,
@@ -496,7 +502,15 @@ export class CopyService {
     this.#prune();
     const jobs = [...this.#jobs.values()].filter(job => job.project === project);
     if (!this.#swept.has(project)) await this.#sweep(project, outsideHome);
-    const words = [this.#notes.get(project), this.#stays.get(project), summary(jobs)]
+    // "Still linked" is said only while the project still lists that account (taken off in its settings = not said).
+    const stay = this.#stays.get(project);
+    const record =
+      stay === undefined ? undefined : await this.deps.projects.find(project as ProjectId).catch(() => undefined);
+    const staying =
+      stay !== undefined && record?.accounts?.includes(this.#stayAccount.get(project) as GitAccountId) === true
+        ? stay
+        : undefined;
+    const words = [this.#notes.get(project), staying, summary(jobs)]
       .filter(text => text !== undefined && text !== '')
       .join(' ');
     // Running and waiting copies first, then the newest ended: a hundred old ones never hide a waiting one.
@@ -646,13 +660,24 @@ function refusedBy(
   until: string | undefined,
   remaining: string | undefined,
   reset?: string,
+  retryAfter?: string,
+  nowMs: number = Date.now(),
 ): { readonly words: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean } | undefined {
   if (status === 404 || status === 410 || status === 451)
     return { words: 'This account cannot see that repository any more, so it was not copied.', stop: false };
   if (status === 401)
     return { words: `@${account.login} can no longer be used on GitHub, so nothing was copied.`, stop: true };
-  if (status === 429 || (status === 403 && remaining === '0')) {
-    const at = until !== undefined ? Date.parse(until) / 1000 : reset === undefined ? Number.NaN : Number(reset);
+  // GitHub's second kind of limit: a 403 with retry-after and calls left over is a limit too, not an organisation's own sign-in.
+  if (status === 429 || (status === 403 && (remaining === '0' || retryAfter !== undefined))) {
+    const seconds = retryAfter !== undefined && /^[0-9]{1,6}$/u.test(retryAfter) ? Number(retryAfter) : undefined;
+    const at =
+      until !== undefined
+        ? Date.parse(until) / 1000
+        : seconds !== undefined
+          ? nowMs / 1000 + seconds
+          : reset === undefined
+            ? Number.NaN
+            : Number(reset);
     // The instant goes out as a field; the words carry no time and no zone: the page writes it in the person's own.
     return {
       words: `GitHub's limit for @${account.login} is used up, so the repository was not copied. Try again when it opens again.`,
