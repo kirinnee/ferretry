@@ -5,6 +5,7 @@ import {
   GitAccountIdSchema,
   gitAccountIdOf,
   GitHostUserIdSchema,
+  GitPlacementSchema,
   GitProviderSchema,
   GitAccountListSchema,
   GitAccountRemovedSchema,
@@ -336,5 +337,19 @@ describe('git-accounts manifest', () => {
       'GITHUB_TOKEN',
       'GH_ENTERPRISE_TOKEN',
     ]);
+  });
+});
+
+describe('the placement answer', () => {
+  const answer = (taken: string[]) => ({
+    base: '/home/anna/work',
+    mode: 'own-folder',
+    facts: { taken, inProject: [], onComputer: [] },
+    rows: [],
+    key: { present: false, linked: false },
+  });
+  test('a folder name of the longest length a disk allows (255) is a name, one more is not', () => {
+    expect(GitPlacementSchema.safeParse(answer(['a'.repeat(255)])).success).toBe(true);
+    expect(GitPlacementSchema.safeParse(answer(['a'.repeat(256)])).success).toBe(false);
   });
 });

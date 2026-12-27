@@ -70,6 +70,10 @@ interface Options {
   /** Another registered project (the home project, say) holding repository rows. */
   others?: { id: string; name: string; path: string; repos: { path: string; remote: string }[] }[];
   folder?: string;
+  /** Runs inside the account's repository read: after the press first looked at the project, before it links the account. */
+  onRead?: { run?: () => void };
+  /** The service's clock (milliseconds); a test moves it. */
+  clock?: { at: number };
 }
 
 function world(options: Options = {}) {
@@ -136,16 +140,19 @@ function world(options: Options = {}) {
       },
     },
     repositories: {
-      read: async id => ({
-        account: id,
-        login: 'anna',
-        repositories: list,
-        complete: true,
-        limit: 1000,
-        search: false,
-        readAt: '2026-12-27T08:00:00.000Z',
-        organisations: [],
-      }),
+      read: async id => {
+        options.onRead?.run?.();
+        return {
+          account: id,
+          login: 'anna',
+          repositories: list,
+          complete: true,
+          limit: 1000,
+          search: false,
+          readAt: '2026-12-27T08:00:00.000Z',
+          organisations: [],
+        };
+      },
     },
     projects: {
       find: async id => (id === PROJECT ? (project as never) : undefined),
@@ -173,7 +180,7 @@ function world(options: Options = {}) {
     platform: options.platform ?? 'linux',
     disk,
     newId: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
-    now: () => 1_000_000,
+    now: () => options.clock?.at ?? 1_000_000,
   });
   const outside = async () => undefined;
   const placement = async (ids: number[], extra: Record<string, unknown> = {}) =>
@@ -220,6 +227,12 @@ describe('the placement', () => {
     expect((await world({ folder: '/home/anna/timetable', platform: 'darwin' }).placement([1])).mode).toBe(
       'own-folder',
     );
+  });
+  test('a repository called like a hidden folder or node_modules never gets that name: owner-name, said', async () => {
+    const w = world({ repos: [repo(1, '.github'), repo(2, 'node_modules'), repo(3, '.ssh', 'anna')] });
+    const rows = (await w.placement([1, 2, 3])).rows;
+    expect(rows.map(row => row.folderName)).toEqual(['octo-fake-.github', 'octo-fake-node_modules', 'anna-.ssh']);
+    expect(rows.every(row => row.renamed === true)).toBe(true);
   });
   test('a repository the account cannot see is gone, one with no room is no-room', async () => {
     const w = world({ free: 5 });
@@ -599,6 +612,42 @@ describe('a press', () => {
     expect(done.jobs[0]?.until).toBeDefined();
     expect(done.jobs[0]?.words).not.toContain('organisation');
     expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
+  });
+  test('an account taken off the project while the press waited does not come back: the list is read again before it is written', async () => {
+    const hook: { run?: () => void } = {};
+    const w = world({ accounts: [BEN], onRead: hook });
+    const shown = await w.placement([1]);
+    hook.run = () => {
+      w.project.accounts = [];
+    };
+    await w.service.copy(ANNA, { project: PROJECT, ids: [1], placement: shown }, w.outside);
+    await w.settled();
+    expect(w.linked).toEqual([[ANNA]]);
+  });
+  test('a copy that stopped and left a part folder: the half-copied words stay after the job is forgotten (10 minutes), until a Try again', async () => {
+    const names: string[] = [];
+    const clock = { at: 1_000_000 };
+    const w = world({
+      names,
+      clock,
+      ends: { timetable: { kind: 'failed', words: 'The copy did not finish. Check the connection and try again.' } },
+    });
+    await w.press([1]);
+    const first = await w.settled();
+    const left = `.fy-copy-${first.jobs[0]?.id}`;
+    names.push(left);
+    // while the job is remembered, its own words carry it
+    expect((await w.service.read(ANNA, PROJECT, w.outside)).words).not.toContain('Half copied');
+    clock.at += 11 * 60 * 1000;
+    const later = await w.service.read(ANNA, PROJECT, w.outside);
+    expect(later.jobs).toEqual([]);
+    expect(later.words).toContain(GIT_COPY_WORDS.halfCopied(`${w.project.path}/${left}`));
+    // and it is still said an hour on
+    clock.at += 60 * 60 * 1000;
+    expect((await w.service.read(ANNA, PROJECT, w.outside)).words).toContain('Half copied');
+    // a press of ANOTHER repository drops the note, and the folder A left is still said
+    await w.press([2]);
+    expect((await w.settled()).words).toContain(GIT_COPY_WORDS.halfCopied(`${w.project.path}/${left}`));
   });
   test('"still linked" is not said once the project no longer lists the account', async () => {
     const w = world({ githubStatus: { 1: { status: 404 } } });

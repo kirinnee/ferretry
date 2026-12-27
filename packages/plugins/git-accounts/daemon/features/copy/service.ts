@@ -214,6 +214,8 @@ export class CopyService {
     const { placement: now, project, close } = await this.#place(account, request, gate);
     await close();
     this.#notes.delete(project.id);
+    // The note is dropped at a press, but a folder an earlier copy left is still there: look at it again at the next read.
+    this.#swept.delete(project.id);
     this.#stays.delete(project.id);
     if (changed(request.placement, now))
       throw new ApiError(
@@ -309,7 +311,9 @@ export class CopyService {
 
   /** Appends the account to the project's accounts (the first stays first; a project with none gets it as its first). */
   async #link(account: GitAccount, project: ProjectInfo): Promise<boolean> {
-    const have = project.accounts ?? [];
+    // The list is read AGAIN right before it is written: the project read at the start of the press is minutes old, and an account taken off meanwhile must not come back.
+    const current = (await this.deps.projects.find(project.id).catch(() => undefined)) ?? project;
+    const have = current.accounts ?? [];
     if (have.includes(account.id)) return false;
     const set = await this.deps.projects.setAccounts(project.id, [...have, account.id]);
     if (!set.ok)
@@ -617,7 +621,13 @@ export class CopyService {
 
   #prune(): void {
     const cut = this.deps.now() - COPY_KEEP_MS;
-    for (const [id, job] of this.#jobs) if (job.endedAt !== undefined && job.endedAt < cut) this.#jobs.delete(id);
+    for (const [id, job] of this.#jobs) {
+      if (job.endedAt === undefined || job.endedAt >= cut) continue;
+      this.#jobs.delete(id);
+      // What a stopped copy left on the disk is the DISK's fact, not the job's: once the job is forgotten the folder is looked at again
+      // (the next read), so "half copied" stays said until a Try again clears it, however long the page was away.
+      if (job.state !== 'here') this.#swept.delete(job.project);
+    }
   }
 
   /** Cancel: a waiting copy is ended at once; a running one has git (and its children) ended and WAITED for, then its part folder is dealt with. */

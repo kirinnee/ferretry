@@ -75,7 +75,7 @@ export const GitPlacementSchema = z.strictObject({
   /** For ALL rows of the list, not only the ticked: what the words "will be <name>", "on this computer", "in this project" need. */
   facts: z.strictObject({
     /** Folder names in `base` (compared as the disk does), at most 2,000. */
-    taken: z.array(z.string().max(200)).max(2000),
+    taken: z.array(z.string().max(255)).max(2000),
     /** True when `taken` stopped at 2,000 names: the page then never says "will be <name>" of a name it could not check (the press checks again). */
     takenMore: z.boolean().optional(),
     /** Ids that belong to the project already. */
