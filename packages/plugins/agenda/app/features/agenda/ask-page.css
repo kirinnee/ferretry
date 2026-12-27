@@ -761,3 +761,63 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* "Your answer": the first card of a closed item, in the accent (natalie's drawing, 2026-12-26). */
+.fy-your-answer {
+  --seg: var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--surface));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+:root[data-mode='light'] .fy-your-answer {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+.fy-your-answer__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fy-your-answer__head .fy-ask-part__label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--accent) 70%, var(--fg));
+}
+.fy-your-answer__time {
+  color: var(--muted);
+  font-size: 13px;
+}
+.fy-your-answer__question {
+  color: var(--muted);
+  font-size: 14px;
+  min-width: 0;
+}
+.fy-your-answer__facts {
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.fy-your-answer__facts :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fy-your-answer__text {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@container ask-page (min-width: 640px) {
+  .fy-your-answer {
+    padding: 12px 18px;
+  }
+  .fy-your-answer__text {
+    font-size: 17px;
+  }
+}

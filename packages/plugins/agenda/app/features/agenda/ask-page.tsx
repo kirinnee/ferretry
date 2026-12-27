@@ -119,7 +119,7 @@ import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { answeredLead } from './answered-by.ts';
-import { GivenAnswers } from './given-answers.tsx';
+import { YourAnswer } from './your-answer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -1144,6 +1144,14 @@ export function AskPage({
       olderForm.state !== 'none' ||
       readyRound?.action.type === 'form');
   /** What a program wrote about what it asks (the command, the folder, the repository and number) is read INSIDE the need's card, over the buttons it explains. */
+  /** A closed item opens with the card "Your answer": its question, a program's facts, then what he answered. */
+  const yours =
+    !open &&
+    !owned &&
+    subject.type !== 'input' &&
+    readyRound !== undefined &&
+    readyRound.state !== 'open' &&
+    itemPageOf(readyRound)?.type !== 'long-form';
   const factsInside =
     program && open && shown !== undefined && asksSomething && !itemAnswers && once.about !== undefined;
   /**
@@ -1470,14 +1478,14 @@ export function AskPage({
                 typing={typedWords || text.trim() !== ''}
               />
             )}
-            {open ||
-            owned ||
-            subject.type === 'input' ||
-            readyRound === undefined ||
-            readyRound.state === 'open' ||
-            itemPageOf(readyRound)?.type === 'long-form' ? null : (
-              <GivenAnswers lead={answeredLead(readyRound, names)} round={readyRound} />
-            )}
+            {yours ? (
+              <YourAnswer
+                facts={program ? once.about : undefined}
+                lead={answeredLead(readyRound, names)}
+                question={once.need ?? (asks ? title : undefined)}
+                round={readyRound}
+              />
+            ) : null}
             {read.kind === 'ready' && read.lost === true ? (
               <div className="fy-ask-page__error" data-ask-lost="" role="alert">
                 Couldn’t read this ask again, so this may be out of date.{' '}
@@ -1536,7 +1544,7 @@ export function AskPage({
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {once.need === undefined || open || itemAnswers ? null : (
+                {once.need === undefined || open || itemAnswers || yours ? null : (
                   <AskSection
                     docKey={`agenda:${id}:need`}
                     label="What I needed from you"
