@@ -38,8 +38,8 @@ function fakeDaemon(initially = false) {
     return Response.json({
       ferret: FERRET,
       enabled,
-      restartRequired: true,
-      note: `Agenda mode is ${enabled ? 'on' : 'off'}. This ferret is running, so it takes effect when the ferret restarts.`,
+      restartRequired: false,
+      note: `Agenda mode is ${enabled ? 'on' : 'off'}, from your next message on.`,
     });
   });
   return { calls, refusals, client };
@@ -84,7 +84,7 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'false' && textOf(root).includes('Off'), 'off');
     expect(daemon.calls).toEqual([{ method: 'GET', path: `/v1/ferrets/${FERRET}/agenda-mode`, body: null }]);
     await click(toggleOf(root));
-    await waitFor(() => pageSays('answer').join().includes('takes effect when the ferret restarts'), 'the note');
+    await waitFor(() => pageSays('answer').join().includes('from your next message on'), 'the note');
     expect(daemon.calls.slice(1)).toEqual([
       { method: 'PATCH', path: `/v1/ferrets/${FERRET}/agenda-mode`, body: { enabled: true } },
     ]);
@@ -122,7 +122,7 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     const root = mounted.container;
     await waitFor(() => toggleOf(root).getAttribute('aria-checked') === 'false', 'off');
     await click(toggleOf(root));
-    await waitFor(() => pageSays('answer').join().includes('takes effect when the ferret restarts'), 'the note');
+    await waitFor(() => pageSays('answer').join().includes('from your next message on'), 'the note');
     daemon.refusals.push({ status: 403, body: { error: 'operator access is closed', code: 'forbidden' } });
     await click(toggleOf(root));
     await waitFor(() => pageSays('refused').length === 1, 'the refusal');

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SpeakerLockRequestSchema, SpeakerSnapshotSchema } from './speaker.ts';
+import { SpeakerLevelSchema, SpeakerLockRequestSchema, SpeakerSnapshotSchema } from './speaker.ts';
 
 /**
  * The voice stream (`GET /v1/voice/stream`, design `docs/design/voice-modes.md` §3.1, v2 since V-2): the phone or browser sends
@@ -184,6 +184,12 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
      * that does not gets none (the lock still runs, on).
      */
     speaker: SpeakerLockRequestSchema.optional(),
+    /**
+     * OPTIONAL (additive): how strict the lock is (`speaker.ts`); absent is `normal`. The page sends it only when it is not `normal`.
+     * A machine that does not know the key would refuse this whole record, but it never gets one: the key is inside the voice contract
+     * hash, so a page that has it and a machine that does not never open a stream (see `stream-version-guard.test.ts`).
+     */
+    speakerLevel: SpeakerLevelSchema.optional(),
   }),
   /**
    * Dictation on the machine (V-6a): live words, then the final text once for the whole take, then the stream ends. Nothing is sent

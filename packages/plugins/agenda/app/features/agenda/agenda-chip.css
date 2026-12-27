@@ -121,9 +121,6 @@
   overscroll-behavior: contain;
   padding: var(--gap-sm);
 }
-.fy-agenda-drawer__list .fy-ask-row__title {
-  font-weight: var(--weight-strong);
-}
 /* More rows below: a soft edge at the foot, only while there are. */
 .fy-agenda-drawer__list[data-more]::after {
   position: sticky;

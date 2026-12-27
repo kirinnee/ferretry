@@ -11,22 +11,25 @@ const wordsOf = (failure: unknown): string =>
 
 interface Pressed {
   readonly line: string;
+  readonly nth: number;
   readonly undo: (() => Promise<unknown>) | undefined;
 }
 
 /** What was pressed last, or nothing. */
 const pressedNow = (): Pressed | null => {
   const line = answeredNotice.snapshot();
-  return line === null ? null : { line, undo: answeredNotice.undo() };
+  return line === null ? null : { line, nth: answeredNotice.nth(), undo: answeredNotice.undo() };
 };
 
-function PressedLine({ pressed: { line, undo } }: { readonly pressed: Pressed }) {
+function PressedLine({ pressed: { line, nth, undo } }: { readonly pressed: Pressed }) {
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const wrong = (): string | undefined => answeredNotice.instead(nth);
+  const instead = useSyncExternalStore(answeredNotice.subscribe, wrong, wrong);
   return (
-    <p className="fy-ask-page__line" data-agenda-answered="" role="status">
-      {said ?? line}
-      {undo === undefined || said !== null ? null : (
+    <p className="fy-ask-page__line" data-agenda-answered="" role={instead === undefined ? 'status' : 'alert'}>
+      {said ?? instead ?? line}
+      {undo === undefined || said !== null || instead !== undefined ? null : (
         <>
           {' '}
           <Button
