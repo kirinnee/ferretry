@@ -243,6 +243,32 @@ describe('the words', () => {
     expect(said).toMatchObject({ word: 'CI fails, 1 commit ago', sha: older });
   });
 
+  test('a green out of a run list that was cut is no green for a ferret: CI not read, and no commit beside it', () => {
+    const [newest, older] = ['a'.repeat(40), 'b'.repeat(40)];
+    const later = new Date(Date.parse(AT) + 60_000).toISOString();
+    const held = (runsFull: boolean) =>
+      ferretRepoStatus(
+        watched('web', {
+          main: {
+            branch: 'main',
+            commits: [
+              { sha: newest, line: 'x', at: AT },
+              { sha: older, line: 'y', at: AT },
+            ],
+            ci: 'none',
+            lookedAt: AT,
+          },
+          runs: [{ id: 1, headSha: older, ci: 'passing', startedAt: later } as never],
+          runsFull,
+        }),
+      );
+    expect(held(false)).toMatchObject({ ci: 'passing', word: 'CI passes, 1 commit ago', sha: older });
+    const cut = held(true);
+    expect(cut).toMatchObject({ ci: 'not-read', word: 'CI not read' });
+    expect(cut.sha).toBeUndefined();
+    expect(mainLine(cut)).toStartWith('main: CI not read, looked at');
+  });
+
   test('never looked at, with no account, not on GitHub and not watched are each said', () => {
     const bare = { repo: status.repo, ci: 'not-read', word: 'CI not read' } as const;
     expect(mainLine(bare)).toBe('default branch: CI not read');
