@@ -1494,6 +1494,7 @@ export function AskPage({
             {yours ? (
               <YourAnswer
                 ask={yoursPlain ? shown : undefined}
+                closeReason={shown?.closeReason}
                 facts={program ? once.about : undefined}
                 lead={readyRound === undefined ? answeredByLead(shown, names) : answeredLead(readyRound, names)}
                 question={once.need ?? (asks ? title : undefined)}

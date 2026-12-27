@@ -200,7 +200,16 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Approved');
+    // The card at the top of a closed item says it, in its own name: never "Closed without an answer", never Dismissed.
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Approved');
+    expect(root.textContent).not.toContain('Closed without an answer');
+  });
+
+  it('says Closed without an answer for an ask its writer withdrew', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'withdrawn' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Closed without an answer');
   });
 });
 

@@ -958,12 +958,13 @@
   font-size: 16px;
   font-weight: 400;
 }
-/* Closed at a program's question: the exact command, folder or branch (the question) is clear, the sentence around it (the facts the ferret wrote) is quiet. */
-.fy-your-answer[data-program] .fy-your-answer__question {
+/* Closed at a program's question: the facts it wrote (price, tool, project, command, repository) are clear, the question around them is the quiet line. */
+.fy-your-answer[data-program] .fy-your-answer__facts {
   color: var(--fg);
   font-size: 16px;
 }
-.fy-your-answer[data-program] .fy-your-answer__facts {
-  color: var(--muted);
-  font-size: 14px;
+@container ask-page (min-width: 640px) {
+  .fy-your-answer[data-program] .fy-your-answer__facts {
+    font-size: 15px;
+  }
 }

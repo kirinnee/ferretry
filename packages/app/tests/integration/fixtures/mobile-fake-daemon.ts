@@ -706,8 +706,8 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
           ...CARD_ASK,
           type: 'permission',
           title: 'Run a command in the garden folder',
-          why: 'Approve it to let the ferret push the release branch.',
-          howToResolve: 'Allow: git push origin release/5.0 in /work/garden',
+          why: 'git push origin release/5.0 in /work/garden',
+          howToResolve: 'Approve to let the ferret run it.',
           options: undefined,
           ...(CARD_KIND === 'closed-permission'
             ? {

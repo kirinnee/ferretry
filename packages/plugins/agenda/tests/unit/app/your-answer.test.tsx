@@ -142,6 +142,29 @@ describe('a verdict with a note', () => {
   });
 });
 
+describe('an outcome the owner caused elsewhere', () => {
+  it('names the outcome (Approved, Changes asked, Not now, Refused), for a plain item and for a round, never "Closed without an answer"', async () => {
+    for (const [reason, word] of [
+      ['approved', 'Approved'],
+      ['changes-asked', 'Changes asked'],
+      ['not-now', 'Not now'],
+      ['refused', 'Refused'],
+    ] as const) {
+      const plain = await draw({ ask: { id: 'A1', closeReason: reason } as never, closeReason: reason });
+      expect(plain.querySelector('h2')?.textContent).toBe(word);
+      await mounted?.unmount();
+      const withRound = await draw({
+        round: { ...(round(CHOICE) as object), closedAs: 'dismissed' } as never,
+        closeReason: reason,
+      });
+      expect(withRound.querySelector('h2')?.textContent).toBe(word);
+      await mounted?.unmount();
+    }
+    const withdrawn = await draw({ ask: { id: 'A2', closeReason: 'withdrawn' } as never, closeReason: 'withdrawn' });
+    expect(withdrawn.querySelector('h2')?.textContent).toBe('Closed without an answer');
+  });
+});
+
 describe('an item put away as not needed', () => {
   it('says "Closed without an answer" even when the machine stored a reply for it', async () => {
     const away = { ...(round(CHOICE, { effect: 'choose', choice: 'merge' }) as object), closedAs: 'dismissed' };

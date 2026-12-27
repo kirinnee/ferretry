@@ -5,7 +5,9 @@
  * An item closed without a reply, or put away, says "Closed without an answer" and keeps the rest. A form's answers stand one line a question, its words beside them
  * under them. Where a lead or Warden answered for the owner the name is "The answer". Times are Pacific.
  */
+import { OUTCOME_REASONS } from '@ferretry/core-asks/contract/v2';
 import type { AskFull } from '../../../contract/index.ts';
+import { closedWord } from '../../lib/closed-words.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
@@ -63,13 +65,15 @@ export interface YourAnswerProps {
   readonly ask?: AskFull | undefined;
   /** "You answered", "Answered by <name>"…: who gave it. */
   readonly lead: string;
+  /** Why the whole item closed (an outcome the owner caused elsewhere: Approved, Changes asked, Not now, Refused, or another reason). */
+  readonly closeReason?: string | undefined;
   /** What was asked, in the words the open item had. */
   readonly question: string | undefined;
   /** What a program wrote about what it asked (command, folder, repository, number), word for word. */
   readonly facts: string | undefined;
 }
 
-export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProps) {
+export function YourAnswer({ round, ask, lead, closeReason, question, facts }: YourAnswerProps) {
   const reply =
     round === undefined
       ? undefined
@@ -89,7 +93,10 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
         ? []
         : ask.options.map(option => ({ id: option.label, label: option.label }));
   const lines: { readonly key: string; readonly ask?: string; readonly words: string }[] = [];
-  const closedAway = ask?.closeReason !== undefined || round?.closedAs === 'dismissed';
+  const reason = closeReason ?? ask?.closeReason;
+  /** The owner settled it elsewhere (the task page's Approve, Changes, Not now, Refuse): no answer is stored, and the card says the outcome. */
+  const outcome = reason !== undefined && (OUTCOME_REASONS as readonly string[]).includes(reason);
+  const closedAway = (reason !== undefined && !outcome) || (round?.closedAs === 'dismissed' && !outcome);
   const answered = answer !== undefined && answer.effect !== 'dismiss' && !closedAway;
   if (answered) {
     if (action?.type === 'form') {
@@ -120,7 +127,13 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
     }
   }
   const ownerAnswered = lead === 'You answered';
-  const name = !answered ? 'Closed without an answer' : ownerAnswered ? 'Your answer' : 'The answer';
+  const name = !answered
+    ? outcome
+      ? closedWord({ state: 'dismissed', closeReason: reason })
+      : 'Closed without an answer'
+    : ownerAnswered
+      ? 'Your answer'
+      : 'The answer';
   const time = at === undefined || Number.isNaN(new Date(at).getTime()) ? undefined : pacificMoment(at);
   const formed = action?.type === 'form';
   return (
