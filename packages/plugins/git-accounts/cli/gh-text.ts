@@ -5,8 +5,8 @@
 import { MAX_GH_ARG_LENGTH } from '../contract/index.ts';
 
 export interface TextPorts {
-  /** Whether the ferret may send this file: a regular one, in its own checkout or the temp folder. */
-  readonly isOwnFile: (path: string) => Promise<boolean>;
+  /** The file to read, when the ferret may send it: a regular one, in its own checkout or a temp folder. */
+  readonly ownFile: (path: string) => Promise<string | undefined>;
   /** At most `limit` bytes of a file, or of standard input for `-`. */
   readonly readText: (path: string, limit: number) => Promise<string>;
 }
@@ -15,9 +15,6 @@ export interface TextPorts {
 const TEXT_FLAG: Readonly<Record<string, string>> = { pr: '--body', issue: '--body', release: '--notes' };
 /** UTF-8 spends at most three bytes on one of GitHub's characters (a pair of them is four). */
 const MAX_BYTES = MAX_GH_ARG_LENGTH * 3;
-
-/** How many folders above the one a ferret stands in its checkout is looked for: a source tree is easily ten deep. */
-export const MAX_CLIMB = 40;
 
 /** The argv with every file's text in place of its name, or the sentence that says why not. */
 export async function withFileTexts(
@@ -38,10 +35,10 @@ export async function withFileTexts(
     }
     const file = inline ?? argv[++at];
     if (file === undefined || file === '') return { refused: `${flag}-file needs a file, or - for standard input.` };
-    const path = file === '-' || file.startsWith('/') ? file : `${cwd}/${file}`;
-    if (path !== '-' && !(await ports.isOwnFile(path)))
+    const path = file === '-' ? file : await ports.ownFile(file.startsWith('/') ? file : `${cwd}/${file}`);
+    if (path === undefined)
       return {
-        refused: `${flag}-file: ${file} is no file of this repository or the temp folder. Write the text there, or use -.`,
+        refused: `${flag}-file: ${file} is no file of this repository or the temp folder, or a link. Write the text there, or use -.`,
       };
     const text = await ports.readText(path, MAX_BYTES + 1).catch(() => undefined);
     if (text === undefined) return { refused: `${flag}-file: there is no readable file ${file}.` };

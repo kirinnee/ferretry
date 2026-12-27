@@ -13,7 +13,7 @@ const files: Readonly<Record<string, string>> = {
   '/big': 'x'.repeat(MAX_GH_ARG_LENGTH + 1),
 };
 const ports = {
-  isOwnFile: async (path: string) => path in files || path === '/closed',
+  ownFile: async (path: string) => (path in files || path === '/closed' ? path : undefined),
   readText: async (path: string) => {
     const text = files[path];
     if (text === undefined) throw new Error('closed');

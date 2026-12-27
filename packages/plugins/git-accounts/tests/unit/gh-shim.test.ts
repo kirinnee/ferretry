@@ -141,9 +141,16 @@ describe('fy gh -- <args>', () => {
   });
 
   test('one of its own is sent as the text it holds', async () => {
-    const run = cli({ exitCode: 0, stdout: '', stderr: '' }, { texts: { '/work/app/notes.md': 'Apples\n' } });
-    expect(await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', 'notes.md']))).toBe(0);
-    expect(run.calls[0]?.body).toMatchObject({ argv: ['pr', 'comment', '1', '--body=Apples\n'] });
+    const sent = async (home: string) => {
+      const run = cli(
+        { exitCode: 0, stdout: '', stderr: '' },
+        { exists: ['/work/app/.git'], texts: { '/work/app/notes.md': 'Apples\n' }, read: { HOME: home } },
+      );
+      return [await run.verbs.gh(typed(['--', 'pr', 'comment', '1', '--body-file', 'notes.md'])), run.calls[0]?.body];
+    };
+    expect(await sent('/home/ferret')).toMatchObject([0, { argv: ['pr', 'comment', '1', '--body=Apples\n'] }]);
+    // The shell's own HOME is what is asked: a checkout that is the home folder is none.
+    expect(await sent('/work/app')).toEqual([2, undefined]);
   });
 
   test('a refusal is a sentence on stderr and exit 1; a run ended by a signal exits 124', async () => {

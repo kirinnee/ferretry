@@ -55,7 +55,7 @@ export function ghCli(
   };
   // The made-up paths here are not on the disk: a path is a regular file when the test says it holds text.
   const verbs = ghVerbs(context as never, {
-    isOwnFile: async path => path.startsWith('/work/') && options.texts?.[path] !== undefined,
+    isLink: async () => false,
     isRegularFile: async path => options.exists?.includes(path) === true || options.texts?.[path] !== undefined,
   });
   return { verbs, calls, out, err, read: () => read };
