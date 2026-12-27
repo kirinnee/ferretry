@@ -74,7 +74,8 @@ describe('a group of pages', () => {
     await click(root, '[data-tab="page:flat"]');
     await spin();
     expect(root.querySelector('[data-pagelist]')).toBeNull();
-    expect(label(root, 'page:dates')).toBe('Plan: Dates');
+    // Away from the group its tab says only "Plan", and a press on it goes to the page last read there.
+    expect(label(root, 'page:dates')).toBe('Plan');
     await click(root, '[data-tab="page:dates"]');
     await spin();
     expect(root.querySelector('[data-page-open="dates"]')).not.toBeNull();
