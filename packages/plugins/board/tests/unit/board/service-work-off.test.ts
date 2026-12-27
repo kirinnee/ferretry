@@ -7,6 +7,7 @@ import { world } from './support.ts';
 
 const lead: BoardCaller = { kind: 'ferret', ferret: 'lead' };
 const stranger: BoardCaller = { kind: 'ferret', ferret: 'stranger' };
+const owner: BoardCaller = { kind: 'owner' };
 
 const orchard = CardCreateRequestSchema.parse({
   kind: 'feature',
@@ -41,6 +42,15 @@ describe('a new task while Work is off for the ferret that asks', () => {
     on.now = true;
     await service.create(orchard, lead);
     should(cards.size).equal(2);
+  });
+
+  it('should still make the owner’s own task, also one for that very ferret', async () => {
+    const { service, cards } = boardWhere({ now: false });
+
+    const made = await service.create({ ...orchard, assignee: 'lead' }, owner);
+
+    should(made.card).match({ assignee: 'lead', createdBy: { kind: 'owner' } });
+    should(cards.size).equal(1);
   });
 
   it('should answer a repeat of a task made before the press, never refuse it', async () => {
