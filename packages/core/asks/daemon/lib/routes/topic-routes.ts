@@ -141,7 +141,7 @@ export function topicRoutes(
         }),
       );
     }),
-    'GET /v1/topic-cards': guarded(async call => {
+    'GET /v1/topic-overview': guarded(async call => {
       const ferret = queryValue(call.request, 'ferret');
       return jsonResponse(await service.topicCards('asks', ferret === undefined ? {} : { ferret }));
     }),

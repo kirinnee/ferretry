@@ -102,7 +102,7 @@ export default definePlugin({
       route('GET /v1/topics', read),
       route('GET /v1/topics/:id', read),
       // The cards of the open topics, one small read with no topic body (the list's own row stays for older apps).
-      route('GET /v1/topic-cards', read),
+      route('GET /v1/topic-overview', read),
       // The version a topic's last whole write replaced (E20b): the same read, the same grants.
       route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {

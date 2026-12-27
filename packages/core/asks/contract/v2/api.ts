@@ -37,7 +37,7 @@ import type {
 export const TOPIC_ROUTE_KEYS = [
   'POST /v1/topics',
   'GET /v1/topics',
-  'GET /v1/topic-cards',
+  'GET /v1/topic-overview',
   'GET /v1/topics/:id',
   'GET /v1/topics/:id/previous',
   'PUT /v1/topics/:id',

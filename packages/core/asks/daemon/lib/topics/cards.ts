@@ -1,5 +1,5 @@
 /**
- * THE TOPIC CARDS (`GET /v1/topic-cards`): the open topics with where each stands and what waits for the owner, in ONE read that never
+ * THE TOPIC CARDS (`GET /v1/topic-overview`): the open topics with where each stands and what waits for the owner, in ONE read that never
  * loads a topic whole. The door is the one every list uses (`asks.find` with the caller), so who may see a topic is decided there.
  *
  * Four small reads, none a read per topic: the open topics (Find), the open items on them (columns only), the closed ones counted by

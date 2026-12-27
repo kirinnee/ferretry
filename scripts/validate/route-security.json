@@ -5662,6 +5662,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/topic-overview",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/topics/:id/previous",
       "minimum": "operator",
       "caller": "any",

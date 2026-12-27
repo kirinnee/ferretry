@@ -1,5 +1,5 @@
 /**
- * THE TOPIC CARDS: one small read of the open topics (`GET /v1/topic-cards`), a card per topic with where it stands and what waits for
+ * THE TOPIC CARDS: one small read of the open topics (`GET /v1/topic-overview`), a card per topic with where it stands and what waits for
  * the owner. No body of any topic is in it. The list's own row (`GET /v1/topics`) stays as it is for older apps; an older daemon has no
  * such address (404 or 400) and the app then draws that list.
  *
@@ -42,4 +42,4 @@ export const TopicCardsSchema = z.object({
 export type TopicCards = z.infer<typeof TopicCardsSchema>;
 
 /** The one address of the read. */
-export const TOPIC_CARDS_ROUTE = 'GET /v1/topic-cards';
+export const TOPIC_CARDS_ROUTE = 'GET /v1/topic-overview';

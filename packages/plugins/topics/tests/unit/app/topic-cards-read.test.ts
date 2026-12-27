@@ -38,7 +38,7 @@ describe('reading the cards', () => {
       futureKey: 1,
     }));
     const read = await readTopicCards(world.client, 'my0-abc');
-    expect(world.calls).toEqual([{ route: 'GET /v1/topic-cards', init: { query: { ferret: 'my0-abc' } } }]);
+    expect(world.calls).toEqual([{ route: 'GET /v1/topic-overview', init: { query: { ferret: 'my0-abc' } } }]);
     expect(String(read?.cards[0]?.id)).toBe('A12');
     expect(read?.cards[0]?.waiting).toBe(2);
   });

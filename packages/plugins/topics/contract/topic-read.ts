@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 const TOPIC_ONE = 'GET /v1/topics/:id';
 const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
-const TOPIC_CARDS = 'GET /v1/topic-cards';
+const TOPIC_CARDS = 'GET /v1/topic-overview';
 
 /** The slice of a machine's client these reads call through. */
 export interface TopicCall {
@@ -69,7 +69,7 @@ export const topicVersions = (client: TopicCall, id: string) => {
 // ─── the cards of the open topics ────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The open topics as cards (`GET /v1/topic-cards`, Asks' shape): one small read with no topic body. An OLDER daemon has no such address
+ * The open topics as cards (`GET /v1/topic-overview`, Asks' shape): one small read with no topic body. An OLDER daemon has no such address
  * and answers 404 or 400 THERE: that is `undefined` (the page then draws today's list), and only for this address. Any other failure is
  * thrown, so a failed read is never an empty list. `ferret` asks for that session's own topics (it leads or raised them).
  */
