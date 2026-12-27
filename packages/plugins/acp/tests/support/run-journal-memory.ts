@@ -16,6 +16,8 @@ export class MemoryRunJournals implements RunJournals {
   readonly outcome = new Map<FerretId, 'unreadable' | 'closed' | 'torn'>();
   /** The folder of runs cannot be listed while this is set. */
   listFails = false;
+  /** The last run each ferret had, kept after its end: a late look at `run` (a timer of the runner) gets it back, as the real journal gives it. */
+  readonly #last = new Map<FerretId, AcpRun>();
   /** Creating a run answers `unavailable` while this is set. */
   unavailable = false;
   /** While set, a commit does not resolve until it is released. */
@@ -27,6 +29,7 @@ export class MemoryRunJournals implements RunJournals {
     if (this.unavailable) return 'unavailable';
     const ferret = ferretOf(run);
     this.runs.set(ferret, run);
+    this.#last.set(ferret, run);
     this.secrets.set(ferret, [...secrets]);
     this.chat.set(ferret, this.chat.get(ferret) ?? []);
     return this.#journal(ferret);
@@ -55,11 +58,12 @@ export class MemoryRunJournals implements RunJournals {
     const chat = this.chat;
     const hold = (): Promise<void> | undefined => this.holdWrites?.promise;
     const steps = this.steps;
+    const last = this.#last;
     const secrets = this.secrets;
     const forget = async (): Promise<void> => await this.forget(ferret);
     return {
       get run(): AcpRun {
-        const run = runs.get(ferret);
+        const run = runs.get(ferret) ?? last.get(ferret);
         if (run === undefined) throw new Error('the run is over');
         return run;
       },
@@ -70,6 +74,7 @@ export class MemoryRunJournals implements RunJournals {
         const next = change(run);
         chat.set(ferret, [...(chat.get(ferret) ?? []), ...records]);
         runs.set(ferret, next);
+        last.set(ferret, next);
         steps.push({ ferret, records: [...records], run: next });
       },
       async addSecrets(values): Promise<boolean> {
