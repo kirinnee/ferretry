@@ -246,6 +246,9 @@ describe('a press', () => {
     const done = await w.settled();
     expect(w.linked).toEqual([[BEN, ANNA]]);
     expect(done.jobs.map(job => job.state)).toEqual(['here', 'here']);
+    // a page loaded again in the middle of a copy can name its rows: owner and name are on every job
+    expect(done.jobs.map(job => job.name)).toEqual(['timetable', 'garden']);
+    expect(done.jobs.every(job => job.owner === 'octo-fake')).toBe(true);
     expect(w.ran.map(run => run.name)).toEqual(['timetable', 'garden']);
     // the picked account is not the project's first: its rows are pinned to it
     expect(w.adopted.every(row => row.account === ANNA)).toBe(true);

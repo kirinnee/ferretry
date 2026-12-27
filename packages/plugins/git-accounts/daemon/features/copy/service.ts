@@ -621,6 +621,7 @@ const viewOf = (job: Job): GitCopyJob => ({
   project: job.project,
   account: job.account.id,
   login: job.account.login,
+  ...(job.seen.owner === '' || job.seen.name === '' ? {} : { owner: job.seen.owner, name: job.seen.name }),
   state: job.state,
   ...(job.until === undefined ? {} : { until: job.until }),
   words: job.words.slice(0, 4096),
