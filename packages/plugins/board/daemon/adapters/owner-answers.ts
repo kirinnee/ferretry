@@ -60,7 +60,8 @@ export class OwnerAnswers {
 
   /**
    * His "build it" on the items this ferret raised since `task` was made ({@link HisPress}). The last question on an item counts,
-   * and not when he wrote anything beside it or after it: those words may change what he said yes to.
+   * and not when he wrote anything after it: those words may change what he said yes to. What he wrote BESIDE the press goes along with it as
+   * part of the order (owner, 2026-12-26: "the ferret will decide what to do").
    */
   async presses(ferret: string, task: Task): Promise<readonly HisPress[]> {
     const page = await this.asks.find({
@@ -85,19 +86,18 @@ export class OwnerAnswers {
     const { at, answer } = round.reply;
     const pressed = options.find(option => option.id === answer.choice);
     const builds = options.filter(option => saysBuild(option.label));
-    // Typed instead of pressed: he answers the one option that says so. A press with words beside it is a press with a condition.
+    // Typed instead of pressed: he answers the one option that says so.
     const typed = pressed === undefined && builds.length === 1 && agreesToBuild(answer.text ?? '');
-    const option = typed
-      ? builds[0]
-      : answer.text === undefined && builds.includes(pressed as never)
-        ? pressed
-        : undefined;
+    const option = typed ? builds[0] : builds.find(each => each === pressed);
     if (option === undefined) return [];
     const words = typed ? (answer.text as string) : option.label;
-    const wrote = (await this.talk(id)).some(
+    const beside = typed ? '' : (answer.text ?? '').trim();
+    const later = (await this.talk(id)).filter(
       line => isOwner(line.who) && Date.parse(line.at) >= Date.parse(at) && ![answer.choice, words].includes(line.text),
     );
-    if (wrote) return [];
+    // The words that went WITH the press are one line of the talk, at its very instant. Any other line of his is a word after it.
+    const own = later.findIndex(line => line.text === answer.text && Date.parse(line.at) === Date.parse(at));
+    if (later.some((_, index) => index !== own)) return [];
     // The answer moved the item one version on; any later version is a rewrite, and what it says now he may never have read.
     const unchanged = answer.version !== undefined && agenda.etag === `${id}.v${String(answer.version + 1)}`;
     return [
@@ -107,6 +107,7 @@ export class OwnerAnswers {
         names: agenda.agenda.links.tasks,
         raisedAt,
         words,
+        ...(beside === '' ? {} : { beside }),
         at,
         option: option.detail ?? '',
         shown: [option.detail ?? '', unchanged ? agenda.agenda.context.replace(NEED, '') : ''].join('\n'),

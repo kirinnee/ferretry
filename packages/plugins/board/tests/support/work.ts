@@ -71,6 +71,8 @@ export const workWorld = (
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
     readonly hisPress?: SpecEffects['hisPress'];
+    /** What he wrote beside it, as the tiny check looks it up. */
+    readonly beside?: (task: Task) => Promise<string | undefined>;
     /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
     readonly loops?: MemoryLoopDecisions;
     /** The owner is answering the open plan item just now, so it cannot be taken back. */
@@ -107,6 +109,7 @@ export const workWorld = (
     reviews,
     ...(options.course === undefined ? {} : { course: options.course }),
     rounds: roundRuns,
+    ...(options.beside === undefined ? {} : { beside: options.beside }),
     ...(options.loops === undefined
       ? {}
       : {

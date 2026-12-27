@@ -5,9 +5,12 @@ import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts
 ensureDom();
 let view: Mounted | undefined;
 afterEach(async () => {
-  await view?.unmount();
-  view = undefined;
-  jest.useRealTimers();
+  try {
+    await view?.unmount();
+  } finally {
+    view = undefined;
+    jest.useRealTimers();
+  }
 });
 const rows = (): TranscriptEntry[] =>
   Array.from({ length: 640 }, (_, index) => ({

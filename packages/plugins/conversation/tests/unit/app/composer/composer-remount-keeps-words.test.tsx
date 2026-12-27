@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readLiveDocument, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync } from '@ferretry/app/testing';
 import { Composer } from '../../../../app/composer/composer.tsx';
+import { keepWords } from '../../../../app/composer/keep-words.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import { MemoryOutboxBackend, type OutboxSender } from '../../../../app/composer/send-outbox.ts';
@@ -130,6 +131,8 @@ const setup = async (socket: ReturnType<typeof socketOf> = dark) => {
         await settle();
       },
       shown: (): string => readLiveDocument(element),
+      /** The note that offers words back with Restore. */
+      offered: (): boolean => view.container.querySelector('[data-composer-conflict]') !== null,
       unmount: view.unmount,
     };
   };
@@ -369,6 +372,293 @@ describe('the composer drawn again right after a key (F8188)', () => {
     // Assert — the newer words stay in the box.
     expect(second.shown()).toBe('. and newer words');
     await second.unmount();
+    outbox.stop();
+  });
+});
+
+describe('words that arrive while no box is drawn (a dictation that outlived its box)', () => {
+  test('are in the box when it is drawn again, after the machine has said its draft: nothing older takes their place', async () => {
+    // Arrange — the person typed with the signal up (the machine has "Please add"), then the box went (a sign was pressed).
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    expect(machine.text).toBe('Please add');
+    await first.unmount();
+
+    // Act — the take finishes while NO box is there; then the item is opened again, and the machine greets it with its older draft.
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+    await settle();
+
+    // Assert — the words stand in the box, once, behind what was typed.
+    expect(second.shown()).toBe('Please add the second form');
+    expect(machine.text).toBe('Please add the second form');
+    expect(drafts.load(scope)).toBe('Please add the second form');
+    expect(second.offered()).toBe(false);
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('without a signal too: the words stand behind the typed words', async () => {
+    // Arrange
+    const { drafts, scope, outbox, draw } = await setup();
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+
+    // Act
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+
+    // Assert
+    expect(second.shown()).toBe('Please add the second form');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('a snapshot that comes AFTER the stream opened (first contact later than the open) never takes them away', async () => {
+    // Arrange — typed with the signal up; the box goes; the signal goes; the words arrive; the box is drawn in the dark.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+    machine.dark();
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+    await settle();
+    expect(second.shown()).toBe('Please add the second form');
+
+    // Act — the machine's snapshot (its older draft) comes only now.
+    machine.light();
+    await settle();
+
+    // Assert
+    expect(second.shown()).toBe('Please add the second form');
+    expect(machine.text).toBe('Please add the second form');
+    expect(second.offered()).toBe(false);
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('words that arrive while the box is already drawn but not yet greeted stand after the snapshot too', async () => {
+    // Arrange — the box is drawn in the dark with the older words.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+    machine.dark();
+    const second = await draw();
+    expect(second.shown()).toBe('Please add');
+
+    // Act — the words come into the box on screen, then the machine greets it.
+    keepWords(drafts, scope, 'the second form');
+    await settle();
+    expect(second.shown()).toBe('Please add the second form');
+    machine.light();
+    await settle();
+
+    // Assert
+    expect(second.shown()).toBe('Please add the second form');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('words he sent before the machine greeted the box do not come back', async () => {
+    // Arrange — the words are in the box (no signal); the person sends the message.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+    machine.dark();
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+    expect(second.shown()).toBe('Please add the second form');
+    await second.send();
+    expect(second.shown()).toBe('');
+
+    // Act — the signal comes back.
+    machine.light();
+    await settle();
+
+    // Assert — the message waits once, and the box stays empty: nothing is added a second time.
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add the second form']);
+    expect(second.shown()).toBe('');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('a short word is not taken as present because it stands inside another: "yes" after "yesterday"', async () => {
+    // Arrange — the machine holds "yesterday"; a late "yes" arrives while the box is gone.
+    const machine = new Machine();
+    machine.text = 'yesterday';
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'yesterday');
+
+    // Act
+    keepWords(drafts, scope, 'yes');
+    const box = await draw();
+    await settle();
+
+    // Assert
+    expect(box.shown()).toBe('yesterday yes');
+    expect(machine.text).toBe('yesterday yes');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('guard: a message sent while a take runs takes only the sent words; the words that land after stand once', async () => {
+    // Arrange — "Please add" is in the box and is sent (no signal, so it waits as a message).
+    const { drafts, scope, outbox, draw } = await setup();
+    const box = await draw();
+    await box.type('Please add');
+    await box.send();
+
+    // Act — the words of the take that ran meanwhile land.
+    keepWords(drafts, scope, 'the second form');
+    await settle();
+
+    // Assert
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add']);
+    expect(box.shown()).toBe('the second form');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('after a message was sent before (empty draft, epoch above 0): the words stand once and no Restore note is offered', async () => {
+    // Arrange — the machine's draft is empty because its words were sent; a dictation finishes while no box is drawn.
+    const machine = new Machine();
+    machine.epoch = 1;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    keepWords(drafts, scope, 'the second form');
+
+    // Act
+    const box = await draw();
+    await settle();
+
+    // Assert — once, with no note and nothing kept under the restore key.
+    expect(box.shown()).toBe('the second form');
+    expect(box.offered()).toBe(false);
+    expect(machine.text).toBe('the second form');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('guard: words he typed himself in the dark (not the kept words) are still offered back as a conflict', async () => {
+    // Arrange — the machine's draft moved on while this device typed other words in the dark; no dictation took part.
+    const machine = new Machine();
+    machine.text = 'somebody else wrote this';
+    machine.rev = 3;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'what I typed in the dark');
+
+    // Act
+    const box = await draw();
+    await settle();
+
+    // Assert
+    expect(box.offered()).toBe(true);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('words typed in a weak signal that never reached the machine are not lost beside the said words: they are in the box or in the note', async () => {
+    // Arrange — the machine holds only "Please"; "Please add a list" was typed here and never reached it; the box goes; the said words land in the dark.
+    const machine = new Machine();
+    machine.text = 'Please';
+    machine.rev = 2;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'Please add a list');
+    keepWords(drafts, scope, 'and the second form');
+
+    // Act — the box is drawn and the machine greets it with its older words.
+    const box = await draw();
+    await settle();
+
+    // Assert — the typed words stand in the box or are offered back, and the said words stand once.
+    const everything = box.shown() + ' ' + (box.offered() ? 'OFFERED' : '');
+    expect(box.shown()).toContain('and the second form');
+    expect(box.shown().split('and the second form').length).toBe(2);
+    expect(box.shown().includes('Please add a list') || box.offered(), everything).toBe(true);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('typed words the machine never answered AND said words go to the machine together: the left copy takes the words as an edit', async () => {
+    // Arrange — the machine's draft is empty (and untouched); "Please add a list" was typed in the dark and is unanswered when the box goes; the said words land.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await settle();
+    machine.dark();
+    await first.type('Please add a list');
+    await first.unmount();
+    keepWords(drafts, scope, 'and the second form');
+
+    // Act — the signal is back; the box is drawn again.
+    machine.light();
+    const box = await draw();
+    await settle();
+
+    // Assert — both go to the machine, once; there is no note.
+    expect(machine.text).toBe('Please add a list and the second form');
+    expect(box.shown()).toBe('Please add a list and the second form');
+    expect(box.offered()).toBe(false);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('a copy that took the words, and another device writing at the end before the box is drawn: the said words stand once, nothing typed is lost', async () => {
+    // Arrange — "Please add a list" was typed in the dark and is unanswered when the box goes; the said words land; another device writes meanwhile.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await settle();
+    machine.dark();
+    await first.type('Please add a list');
+    await first.unmount();
+    keepWords(drafts, scope, 'and the second form');
+    machine.text = 'Written elsewhere';
+    machine.rev += 1;
+
+    // Act
+    machine.light();
+    const box = await draw();
+    await settle();
+
+    // Assert — what Kirin sees: the said words once, and the typed ones in the box, the machine's draft or the note.
+    const seen = box.shown();
+    console.log(
+      'ROW6 box=' + JSON.stringify(seen) + ' machine=' + JSON.stringify(machine.text) + ' note=' + box.offered(),
+    );
+    expect(seen.split('and the second form').length + machine.text.split('and the second form').length).toBe(4);
+    expect((seen + ' ' + machine.text).includes('Please add a list') || box.offered()).toBe(true);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('a message sent, the box leaves at once, the words land while its stream still ends: they stand once, the sent words do not come back', async () => {
+    // Arrange
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.send();
+    await first.unmount();
+
+    // Act
+    keepWords(drafts, scope, 'the second form');
+    const box = await draw();
+    await settle();
+
+    // Assert
+    expect(box.shown()).toBe('the second form');
+    expect(machine.text).toBe('the second form');
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add']);
+    await box.unmount();
     outbox.stop();
   });
 });

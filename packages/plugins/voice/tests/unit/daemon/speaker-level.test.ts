@@ -124,6 +124,44 @@ describe('a turn between the bars is decided differently by the levels', () => {
   });
 });
 
+describe('the machine log names the level in force', () => {
+  const lockLines = (logs: readonly { readonly message: string; readonly fields?: Record<string, unknown> }[]) =>
+    logs.filter(line => line.message === 'voice.stream.speaker').map(line => line.fields ?? {});
+
+  test('a judged turn carries the word of the level (normal when none was asked), and a change during the call is a line of its own', async () => {
+    const normal = await started({ words });
+    await turn(normal.r, normal.fake, CALLER);
+    expect(
+      lockLines(normal.r.logs)
+        .filter(fields => typeof fields['turn'] === 'number')
+        .map(fields => fields['level']),
+    ).toEqual(['normal']);
+
+    const { r, fake } = await started({ words }, { ...chat, speakerLevel: 'strict' });
+    await turn(r, fake, CALLER);
+    r.stream.fromClient(encodeLevelFrame({ t: 'level', level: 'loose' }));
+    await r.talk(1_000);
+    await turn(r, fake, CALLER);
+    const lines = lockLines(r.logs);
+    expect(lines.filter(fields => typeof fields['turn'] === 'number').map(fields => fields['level'])).toEqual([
+      'strict',
+      'loose',
+    ]);
+    expect(lines.filter(fields => typeof fields['turn'] !== 'number' && fields['level'] !== undefined)).toEqual([
+      { stream: expect.any(String), level: 'loose' },
+    ]);
+    // Only the word: no bar, no number of the level.
+    expect(JSON.stringify(lines)).not.toMatch(/otherScore|stageTwo/u);
+  });
+
+  test('a level frame on a stream whose lock is off writes no line', async () => {
+    const off = await started({ words }, { ...chat, speaker: 'off' });
+    off.r.stream.fromClient(encodeLevelFrame({ t: 'level', level: 'strict' }));
+    await off.r.talk(500);
+    expect(lockLines(off.r.logs).some(fields => fields['level'] !== undefined)).toBe(false);
+  });
+});
+
 describe('a reopen of the call', () => {
   test('the kept lock takes the level of the NEW stream, whichever it was kept at', async () => {
     const keeper = new PrintKeeper();

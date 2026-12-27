@@ -197,10 +197,14 @@ export const TOTAL_LINE = 'Plans differ in size, so it is a guide.';
 export const averageWords = (counted: number, of: number): string =>
   `Average of ${counted === of ? String(counted) : `${String(counted)} of ${String(of)}`} login${(counted === of ? counted : of) === 1 ? '' : 's'}.`;
 
-/** When a window is fresh again: the time alone if it is today, the short day and time otherwise. */
+/**
+ * When a window is fresh again: the time alone if it is today, the short day and time otherwise. The space before AM or PM does not
+ * break (U+00A0), so a narrow line breaks as "fresh again Sat Jan 2 / 10:00 AM", never before the AM or PM.
+ */
 const freshWords = (at: number, now: number, zone: string | undefined): string => {
   const today = at < startOfDay(now, zone) + DAY_MS;
-  return `fresh again ${today ? quotaWhen(at, now, zone, 'short').replace(/^\S+ /u, '') : quotaWhen(at, now, zone, 'short')}`;
+  const when = today ? quotaWhen(at, now, zone, 'short').replace(/^\S+ /u, '') : quotaWhen(at, now, zone, 'short');
+  return `fresh again ${when.replace(/ (AM|PM)$/u, '\u00a0$1')}`;
 };
 
 export interface QuotaTogether {
