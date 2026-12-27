@@ -16,7 +16,7 @@ export const warmFileList = (client: ProjectsClient, projectId: string): boolean
   WARMED.set(client, done);
   if (done.has(projectId)) return false;
   done.add(projectId);
-  findFiles(client, projectId, '', 1).catch(() => done.delete(projectId));
+  findFiles(client, projectId, '', 1, undefined, false, true).catch(() => done.delete(projectId));
   return true;
 };
 

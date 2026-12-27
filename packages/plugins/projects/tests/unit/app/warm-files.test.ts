@@ -25,6 +25,8 @@ describe('warmFileList', () => {
       [{ id: 'p1' }, { limit: '1' }],
       [{ id: 'p2' }, { limit: '1' }],
     ]);
+    // Nobody pressed for this read: it is quiet, so a locked computer never asks for the passkey because of it.
+    expect(calls.every(call => call.quiet === true)).toBe(true);
     // the failure forgot p1: the next opening tries again
     failing = false;
     expect(warmFileList(client, 'p1')).toBe(true);

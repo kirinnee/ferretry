@@ -11,7 +11,7 @@ import {
   type ProjectNeedItem,
   PROJECTS_OVERVIEW_PARTS_HOOK,
 } from '../../../contract/index.ts';
-import { type FerretRow, ferretNames } from '../../lib/ferrets.ts';
+import { type FerretRow, askName, ferretNames } from '../../lib/ferrets.ts';
 import { ferretPath, projectPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
 import type { FerretsPhase } from './ferrets-tab.tsx';
@@ -70,7 +70,7 @@ export function OverviewTab({
       const ask = needing.get(ferret.id)?.ask.trim() ?? '';
       return {
         id: `ask-${ferret.id}`,
-        words: ask === '' ? `${ferretNames(ferret).title} asks you` : `${ferretNames(ferret).title} asks: ${ask}`,
+        words: ask === '' ? `${askName(ferret)} asks you` : `${askName(ferret)} asks: ${ask}`,
         to: ferretPath(daemon, ferret.id),
       };
     });

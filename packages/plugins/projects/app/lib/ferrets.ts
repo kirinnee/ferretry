@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ProjectsClient } from './client.ts';
-import { FerretTitleSourceSchema, ferretTitles } from '@ferretry/core-ferrets/contract';
+import { FerretTitleSourceSchema, ferretTask, ferretTitles } from '@ferretry/core-ferrets/contract';
 import { type HoldingProject, projectHoldingFolder } from '../../contract/index.ts';
 
 /**
@@ -42,6 +42,15 @@ export const ferretNames = (row: FerretRow): { readonly title: string; readonly 
     title: row.title,
     titleSource: row.titleSource,
   } as Parameters<typeof ferretTitles>[0]);
+
+/**
+ * The name "Needs you" uses in its words. Two ferrets with no task in one folder have the same title (the folder), so the call name goes
+ * beside it there; a ferret with a task is told apart by the task.
+ */
+export const askName = (row: FerretRow): string => {
+  const names = ferretNames(row);
+  return names.ferret === null || ferretTask(row) !== '' ? names.title : `${names.title} (${names.ferret})`;
+};
 
 /** Why a ferret that is not stopped does not move yet, in the machine's own words; null when it does not wait. */
 export const waitLine = (row: FerretRow): string | null => {
