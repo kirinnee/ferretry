@@ -465,7 +465,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       run.at,
       drawn.current,
       resumedHere,
-      pages.some(page => page.key === PROJECT_SETUP_STEP && !answered.has(page.key)),
+      pages.some(page => page.key === PROJECT_SETUP_STEP && !answered.has(page.key) && !passedOver(run).has(page.key)),
     );
   const live = offerPassed ? markNotNeeded(run, pages, answered, run.at) : run;
   runNow.current = live;

@@ -65,8 +65,8 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
   return (
     <div className="grid gap-md" data-projects-step="github">
       <p className="m-0 text-ui text-muted">
-        Ferrets push and sign commits as a GitHub account. Connect one or several here, or skip and do it later from
-        Settings or a project&apos;s own page. To use one for a project, pick it on the project&apos;s page.
+        Ferrets push and sign commits as a GitHub account. Connect one or several, or skip it. You pick one for each
+        project, on the project&apos;s page.
       </p>
       {rows.length > 0 ? (
         <div className="grid gap-xs" data-github-accounts="">
