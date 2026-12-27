@@ -73,6 +73,7 @@ import {
   oneOffProducerKey,
   ownerOnly,
   parseAnswerCursor,
+  requireDeviceForRight,
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
@@ -1354,6 +1355,8 @@ export class AsksService {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+    // BOTH answer doors end here: a yes that gives a right is a paired device's alone (right-questions.ts).
+    requireDeviceForRight(by, { raiser: row.raiser, raiseKey: row.raise_key }, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
       answerId: options.answerId ?? answerIdOf(by, requestId),

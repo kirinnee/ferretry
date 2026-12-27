@@ -99,7 +99,7 @@ export async function deviceClient(url: string, daemon: string, device: string, 
     let sequence = 0;
     return {
       close: () => socket.close(),
-      request: async (method: string, path: string, body?: unknown) => {
+      request: async (method: string, path: string, body?: unknown, headers?: Readonly<Record<string, string>>) => {
         const target = new URL(path, url);
         await send({
           t: 'req',
@@ -107,6 +107,7 @@ export async function deviceClient(url: string, daemon: string, device: string, 
           method,
           path: target.pathname,
           ...(target.search === '' ? {} : { query: [...target.searchParams] }),
+          ...(headers === undefined ? {} : { headers }),
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
         const response = await receive();
