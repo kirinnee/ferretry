@@ -94,6 +94,27 @@ describe('buildStartBody', () => {
   });
 });
 
+describe('the Starts with ticks reach the start body', () => {
+  const ticks = (agenda: boolean, work: boolean, topics: boolean) => ({ modes: { agenda, work, topics } });
+
+  it('all three on: the body names none, a start exactly as before', () => {
+    expect(buildStartBody(draft()).modes).toBeUndefined();
+    expect(buildStartBody(draft(ticks(true, true, true))).modes).toBeUndefined();
+  });
+
+  it('one off: the body says the three, the one off false', () => {
+    expect(buildStartBody(draft(ticks(true, false, true))).modes).toEqual({ agenda: true, work: false, topics: true });
+  });
+
+  it('two off', () => {
+    expect(buildStartBody(draft(ticks(false, true, false))).modes).toEqual({
+      agenda: false,
+      work: true,
+      topics: false,
+    });
+  });
+});
+
 describe('startFerret', () => {
   it('posts the body through the route key and answers the new ferret’s id', async () => {
     const calls: Call[] = [];
