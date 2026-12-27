@@ -77,7 +77,12 @@ export const evictDraftLru = (store: DraftStore, max = MAX_DRAFTS): DraftStore =
   const gone = new Set(droppable(store).slice(0, over));
   return {
     format: RECORD_FORMAT,
-    drafts: Object.fromEntries(Object.entries(store.drafts).filter(([key]) => !gone.has(key))),
+    // Newest first, as this document has always been written.
+    drafts: Object.fromEntries(
+      Object.entries(store.drafts)
+        .filter(([key]) => !gone.has(key))
+        .sort(([, a], [, b]) => b.at - a.at),
+    ),
   };
 };
 
