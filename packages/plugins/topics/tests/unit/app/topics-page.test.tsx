@@ -23,16 +23,32 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
 /** A machine that answers the list with `pages` in turn (a cursor is the number of the page), or refuses. */
 const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
   const asked: Record<string, string>[] = [];
-  const world = { pages, refuse, asked };
+  const world = {
+    pages,
+    refuse,
+    asked,
+    cards: undefined as unknown,
+    listeners: [] as ((...args: never[]) => void)[],
+    ferrets: [{ id: 'zoe-1', name: 'zoe' }] as unknown[],
+  };
   const client = {
     call: async (route: string, init?: { readonly query?: Record<string, string> }) => {
+      if (route === 'GET /v1/topic-overview') {
+        if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
+        if (world.cards !== undefined) return world.cards;
+        throw Object.assign(new Error('no such address'), { status: 404 });
+      }
+      if (route === 'GET /v1/ferrets') return { ferrets: world.ferrets };
       if (route !== 'GET /v1/topics') throw new Error(`not asked for here: ${route}`);
       asked.push({ ...init?.query });
       if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
       const at = Number(init?.query?.cursor ?? 0);
       return { rows: world.pages[at] ?? [], next: at + 1 < world.pages.length ? String(at + 1) : null };
     },
-    subscribe: () => () => undefined,
+    subscribe: (_event: unknown, listener: (...args: never[]) => void) => {
+      world.listeners.push(listener);
+      return () => undefined;
+    },
   };
   return { world, client };
 };
@@ -83,7 +99,7 @@ describe('the page', () => {
 
   it('says so when no topic is open', async () => {
     const root = await draw(machine([[]]).client);
-    expect(root.querySelector('[role="status"]')?.textContent).toBe('No topic is open.');
+    expect(root.querySelector('[role="status"]')?.textContent).toContain('No topic is open.');
     expect(root.querySelector('[data-topic-row]')).toBeNull();
   });
 
@@ -100,5 +116,105 @@ describe('the page', () => {
   it('says when more topics are open than it shows', async () => {
     const root = await draw(machine(Array.from({ length: 12 }, (_, at) => [row(at + 1)])).client);
     expect(root.textContent).toContain('More topics are open than are shown here.');
+  });
+});
+
+const card = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `A${n}`,
+  title: `Topic ${n}`,
+  line: { text: `Topic ${n} stands here.`, kind: 'status' },
+  waiting: 0,
+  decisions: 0,
+  changedAt: '2026-01-02T11:48:00.000Z',
+  lead: null,
+  ...over,
+});
+const cardsOf = (cards: readonly unknown[], over: Record<string, unknown> = {}) => ({
+  cards,
+  more: false,
+  total: cards.length,
+  asOf: '2026-01-02T12:00:00.000Z',
+  ...over,
+});
+
+describe('the cards', () => {
+  it('draws a card for each topic in the order given, and a card opens its topic', async () => {
+    const opened: string[] = [];
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([
+      card(7, { waiting: 2, decisions: 4, lead: { id: 'zoe-1' } }),
+      card(8, { waiting: 1 }),
+      card(9, { line: { text: 'The lake is the plan.', kind: 'premise' } }),
+    ]);
+    const root = await draw(client, topic => opened.push(topic));
+    const cards = [...root.querySelectorAll<HTMLButtonElement>('[data-topic-card]')];
+    expect(cards.map(each => each.getAttribute('data-topic-card'))).toEqual(['A7', 'A8', 'A9']);
+    expect(cards[0]?.textContent).toContain('#T7');
+    expect(cards[0]?.querySelector('[data-card-waits]')?.textContent).toContain('2 wait for you');
+    expect(cards[1]?.querySelector('[data-card-waits]')?.textContent).toContain('1 waits for you');
+    expect(cards[0]?.textContent).toContain('4 decisions');
+    expect(cards[0]?.textContent).toContain('Changed 12 min ago');
+    expect(cards[0]?.textContent).toContain('Zoe');
+    expect(cards[0]?.hasAttribute('data-waiting')).toBe(true);
+    expect(cards[2]?.hasAttribute('data-waiting')).toBe(false);
+    expect(cards[2]?.querySelector('[data-line="premise"]')?.textContent).toBe('The lake is the plan.');
+    await interact(() => cards[1]?.click());
+    expect(opened).toEqual(['A8']);
+  });
+
+  it('gives a lead that started after the first read its name when the page reads again', async () => {
+    const { client, world } = machine([[]]);
+    world.ferrets = [{ id: 'zoe-1', name: 'zoe' }];
+    world.cards = cardsOf([card(5, { lead: { id: 'kai-2' } })]);
+    const root = await draw(client);
+    expect(root.querySelector('[data-topic-card="A5"]')?.textContent).not.toContain('Kai');
+    // A minute later a ferret has started and leads the topic; the daemon says something changed.
+    world.ferrets = [
+      { id: 'zoe-1', name: 'zoe' },
+      { id: 'kai-2', name: 'kai' },
+    ];
+    const real = Date.now;
+    Date.now = () => real() + 120_000;
+    try {
+      await interact(() => {
+        for (const listener of world.listeners) listener();
+      });
+      await interact(() => undefined);
+      await interact(() => undefined);
+    } finally {
+      Date.now = real;
+    }
+    expect(root.querySelector('[data-topic-card="A5"]')?.textContent).toContain('Kai');
+  });
+
+  it('says nothing for a zero and never shows the raw id of a lead it does not know', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(3, { lead: { id: 'gone-9' } })]);
+    const root = await draw(client);
+    const text = root.querySelector('[data-topic-card="A3"]')?.textContent ?? '';
+    expect(text).not.toContain('wait');
+    expect(text).not.toContain('decision');
+    expect(text).not.toContain('gone-9');
+    expect(root.querySelector('[data-card-waits]')).toBeNull();
+  });
+
+  it('says the true number in the head and the cut sentence when more are open', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)], { more: true, total: 350 });
+    const root = await draw(client);
+    expect(root.querySelector('[data-topics-total]')?.textContent?.trim()).toBe('350');
+    expect(root.textContent).toContain('More topics are open than are shown here.');
+  });
+
+  it('says so when no card is there, and a failed read is an error, never an empty list', async () => {
+    const empty = machine([[]]);
+    empty.world.cards = cardsOf([]);
+    expect((await draw(empty.client)).querySelector('[role="status"]')?.textContent).toContain('No topic is open.');
+    await mounted?.unmount();
+    const failing = machine([[row(1)]], true);
+    failing.world.cards = cardsOf([card(1)]);
+    const root = await draw(failing.client);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The topics could not be read.');
+    expect(root.querySelector('[data-topic-card]')).toBeNull();
   });
 });
