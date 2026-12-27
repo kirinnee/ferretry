@@ -1258,6 +1258,25 @@ sent, and the daemon types it), and
 `--save-as <ACCOUNT> [--label <text>]` keeps the value you type as an account. When the daemon matched an account to
 the input, `fy input answer` says so: "an account matches: GITHUB (GitHub) (answer with --account GITHUB)".
 
+### A sign-in is one request: what holds the values
+
+One sign-in on a page is ONE request that changes what it asks (username, password, code); the ferret waits on one id.
+The Vault holds what the owner types for it in `SignInHolder` (`daemon/lib/sign-in-run/holder.ts`), in memory, and nowhere else:
+
+- **Bound at birth** to one ferret, one page id and that page's lifetime. It is on no disk, in no journal, event or audit line, and no list shows it.
+- **No getter.** A value leaves only through a callback the holder itself runs: `use` (to type it into a field the Vault
+  checked, ONCE; it is marked used BEFORE the write, so a second `use` answers "nothing here") or `keep` (to the daemon's own
+  save, ONCE, then everything is gone). A used username or password may still be saved but is never typed again; a code is
+  gone the moment it is used. What a callback throws is not passed on, because it may carry the text. The holder prints as
+  `[held values]` through `JSON.stringify`, `util.inspect` and template text.
+- **Masked first.** `take` masks the value in every read of the ferret's session (`EphemeralValues.hold`, the longest
+  window) before anything is typed, so a read that races the write already hides it. The mask outlives the holder: the
+  page may still show a typed username after the sign-in ended.
+- **Gone** at `refused` (the site did not take it: not typed again, not saved), `drop` (the end, a failure, Stop, a
+  restart) and **15 minutes after the first value** (`SIGN_IN_HOLD_SECONDS`), checked by the injected clock at every call and
+  by the injected timer. A code from an app waits **30 seconds** (`SIGN_IN_APP_CODE_SECONDS`) for its page; an older one
+  answers only `too_old` and that one field is asked again.
+
 ### Accounts and sign-ins (data model)
 
 > **The store, the daemon's side of the input and the app's Accounts screen have landed.** The shapes are in
