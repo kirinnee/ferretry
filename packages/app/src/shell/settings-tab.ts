@@ -16,12 +16,25 @@ export type SettingsTabChoice<T extends SettingsTabEntry> =
   | { readonly kind: 'missing'; readonly name: string }
   | { readonly kind: 'none' };
 
+/**
+ * SETTINGS TABS THAT MOVED: an address that named a tab which is gone now opens the tab that took its place. Keyed by the old
+ * `<plugin>/<tab>`; the shell answers it, never the plugin, so it holds when the old plugin is off, from a saved link and from the
+ * Back button, and the address bar keeps what was typed. (The sibling of `RENAMED_PANELS` in `layout/layout.ts`.)
+ *   plugin-host/plugins  ->  kernel/plugins   (the read-only list went; the one Plugins page holds its parts)
+ */
+export const MOVED_SETTINGS_TABS: Readonly<Record<string, { readonly plugin: string; readonly id: string }>> = {
+  'plugin-host/plugins': { plugin: 'kernel', id: 'plugins' },
+};
+
 export function resolveSettingsTab<T extends SettingsTabEntry>(
   tabs: readonly T[],
-  tab: string | undefined,
-  tabId: string | undefined,
+  asked: string | undefined,
+  askedId: string | undefined,
 ): SettingsTabChoice<T> {
   if (tabs.length === 0) return { kind: 'none' };
+  const moved = asked === undefined || askedId === undefined ? undefined : MOVED_SETTINGS_TABS[`${asked}/${askedId}`];
+  const tab = moved === undefined ? asked : moved.plugin;
+  const tabId = moved === undefined ? askedId : moved.id;
   if (tab === undefined) return { kind: 'tab', tab: tabs[0] as T };
   const found =
     tabs.find(candidate => candidate.plugin === tab && (tabId === undefined || candidate.id === tabId)) ??
