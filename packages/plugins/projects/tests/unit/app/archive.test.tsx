@@ -23,7 +23,22 @@ import { type Call, clickEvent, PROJECT, refusal, scripted } from './support/cli
 
 const LIST = 'GET /v1/projects';
 const FERRETS = 'GET /v1/ferrets';
+/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal goes on to the Name page, where the person presses again. */
+const afterNext = async (mounted: Mounted): Promise<void> => {
+  await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
+  await press(buttonNamed(mounted, 'Make it a project'));
+  await settled(
+    mounted,
+    c =>
+      c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
+    'the page after the press',
+  );
+  if (mounted.container.querySelector('[data-create-step="name"]') !== null)
+    await press(buttonNamed(mounted, 'Create project'));
+};
+
 const REGISTER = 'POST /v1/projects';
+const FOLDER_REPOS = 'POST /v1/projects/folder-repos';
 const FOLDER = 'GET /v1/projects/:id/folder';
 const UNARCHIVE = 'POST /v1/projects/:id/unarchive';
 const SUGGESTIONS = 'GET /v1/projects/suggestions';
@@ -381,6 +396,12 @@ describe('adding what a deleted project had', () => {
         [FERRETS]: [],
         [FOLDERS]: listing,
         [SUGGESTIONS]: { ...suggestions, suggestions: [] },
+        [FOLDER_REPOS]: (call: Call) => ({
+          folder: (call.body as { path: string }).path,
+          repos: [],
+          truncated: false,
+          accountsNotAsked: 0,
+        }),
         [REGISTER]: (call: Call) => {
           if (first) {
             first = false;
@@ -395,7 +416,7 @@ describe('adding what a deleted project had', () => {
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(buttonNamed(mounted, 'Next'));
-    await press(buttonNamed(mounted, 'Create project'));
+    await afterNext(mounted);
     await settled(mounted, c => c.querySelector('[data-bring-back]') !== null, 'the offer');
     expect(mounted.container.textContent).not.toContain('This daemon refused it');
     await press(must(mounted.container.querySelector('[data-bring-back-yes]'), 'bring back'));
@@ -414,6 +435,12 @@ describe('adding what a deleted project had', () => {
         [FERRETS]: [],
         [FOLDERS]: listing,
         [SUGGESTIONS]: { ...suggestions, suggestions: [] },
+        [FOLDER_REPOS]: (call: Call) => ({
+          folder: (call.body as { path: string }).path,
+          repos: [],
+          truncated: false,
+          accountsNotAsked: 0,
+        }),
         [REGISTER]: () => {
           if (!first) return PROJECT;
           first = false;
@@ -426,7 +453,7 @@ describe('adding what a deleted project had', () => {
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(buttonNamed(mounted, 'Next'));
-    await press(buttonNamed(mounted, 'Create project'));
+    await afterNext(mounted);
     await settled(mounted, c => c.querySelector('[data-bring-back]') !== null, 'the offer');
     await press(must(mounted.container.querySelector('[data-bring-back-fresh]'), 'fresh'));
     await settled(mounted, c => c.querySelector('[data-bring-back]') === null, 'the offer closed');
@@ -445,6 +472,12 @@ describe('adding what a deleted project had', () => {
         [FERRETS]: [],
         [FOLDERS]: listing,
         [SUGGESTIONS]: suggestions,
+        [FOLDER_REPOS]: (call: Call) => ({
+          folder: (call.body as { path: string }).path,
+          repos: [],
+          truncated: false,
+          accountsNotAsked: 0,
+        }),
         [REGISTER]: (call: Call) => {
           if (first) {
             first = false;

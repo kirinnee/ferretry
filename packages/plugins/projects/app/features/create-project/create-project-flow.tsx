@@ -148,12 +148,17 @@ export function CreateProjectFlow({
             folder={draft.folder}
             progress={progress}
             onBack={() => setMaking(false)}
-            onMade={(made, linkedToAccount) => {
+            onMade={(made, account) => {
               setMaking(false);
               setProject(made);
-              setStep(linkedToAccount ? 'defaults' : 'github');
+              setLinked(account === undefined ? [] : [account]);
+              setStep('repos');
             }}
             onOpenProject={id => openInstead({ id })}
+            onRefused={() => {
+              setMaking(false);
+              setStep('name');
+            }}
           />
         )}
         {step === 'where' && !making && (

@@ -17,7 +17,22 @@ import { ProjectsPage } from '../../../app/views/projects-page.tsx';
 import { ANSWERED, type Call, clickEvent, ferret, PROJECT, refusal, scripted } from './support/client.ts';
 
 const LIST = 'GET /v1/projects';
+/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal goes on to the Name page, where the person presses again. */
+const afterNext = async (mounted: Mounted): Promise<void> => {
+  await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
+  await press(buttonNamed(mounted, 'Make it a project'));
+  await settled(
+    mounted,
+    c =>
+      c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
+    'the page after the press',
+  );
+  if (mounted.container.querySelector('[data-create-step="name"]') !== null)
+    await press(buttonNamed(mounted, 'Create project'));
+};
+
 const REGISTER = 'POST /v1/projects';
+const FOLDER_REPOS = 'POST /v1/projects/folder-repos';
 const FERRETS = 'GET /v1/ferrets';
 const FOLDERS = 'GET /v1/projects/folders';
 const SUGGESTIONS = 'GET /v1/projects/suggestions';
@@ -111,7 +126,7 @@ const registerByHand = async (mounted: Mounted, _path: string): Promise<void> =>
   await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
   await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
   await press(buttonNamed(mounted, 'Next'));
-  await press(buttonNamed(mounted, 'Create project'));
+  await afterNext(mounted);
 };
 
 const registry = (rows: readonly ProjectInfo[], ferrets: readonly FerretRow[] = []) =>
@@ -276,6 +291,12 @@ describe('ProjectsPage', () => {
         [LIST]: [PROJECT],
         [FERRETS]: [],
         [SUGGESTIONS]: suggested(),
+        [FOLDER_REPOS]: (call: Call) => ({
+          folder: (call.body as { path: string }).path,
+          repos: [],
+          truncated: false,
+          accountsNotAsked: 0,
+        }),
         [REGISTER]: ANSWERED,
       },
       calls,
@@ -417,6 +438,12 @@ describe('ProjectsPage', () => {
         },
         [FERRETS]: [],
         [SUGGESTIONS]: () => suggested({ suggestions: reads > 1 ? [] : [used('/home/k/scratch')] }),
+        [FOLDER_REPOS]: (call: Call) => ({
+          folder: (call.body as { path: string }).path,
+          repos: [],
+          truncated: false,
+          accountsNotAsked: 0,
+        }),
         [REGISTER]: ANSWERED,
       },
       calls,
@@ -446,6 +473,12 @@ describe('ProjectsPage', () => {
         [LIST]: [PROJECT],
         [FERRETS]: [],
         [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')] }),
+        [FOLDER_REPOS]: (call: Call) => ({
+          folder: (call.body as { path: string }).path,
+          repos: [],
+          truncated: false,
+          accountsNotAsked: 0,
+        }),
         [REGISTER]: ANSWERED,
         'POST /v1/projects/:id/repos/scan': new Error('not scripted for this test'),
       },
@@ -469,6 +502,12 @@ describe('ProjectsPage', () => {
       [LIST]: [ANSWERED],
       [FERRETS]: [],
       [FOLDERS]: folderListing('/home/k/scratch'),
+      [FOLDER_REPOS]: (call: Call) => ({
+        folder: (call.body as { path: string }).path,
+        repos: [],
+        truncated: false,
+        accountsNotAsked: 0,
+      }),
       [REGISTER]: ANSWERED,
     });
     const mounted = await mount(page(client));
@@ -488,6 +527,12 @@ describe('ProjectsPage', () => {
       [LIST]: [],
       [FERRETS]: [],
       [FOLDERS]: folderListing('/work/a/b'),
+      [FOLDER_REPOS]: (call: Call) => ({
+        folder: (call.body as { path: string }).path,
+        repos: [],
+        truncated: false,
+        accountsNotAsked: 0,
+      }),
       [REGISTER]: refusal(422, 'ENOENT: no such file or directory', 'project_registration_failed'),
     });
     const mounted = await mount(page(client));
@@ -509,6 +554,12 @@ describe('ProjectsPage', () => {
       [LIST]: [],
       [FERRETS]: [],
       [FOLDERS]: folderListing('/home/k/scratch'),
+      [FOLDER_REPOS]: (call: Call) => ({
+        folder: (call.body as { path: string }).path,
+        repos: [],
+        truncated: false,
+        accountsNotAsked: 0,
+      }),
       [REGISTER]: ANSWERED,
     });
     const mounted = await mount(page(client));
@@ -531,6 +582,12 @@ describe('ProjectsPage', () => {
       [LIST]: [PROJECT],
       [FERRETS]: [],
       [FOLDERS]: folderListing('/home/k/scratch'),
+      [FOLDER_REPOS]: (call: Call) => ({
+        folder: (call.body as { path: string }).path,
+        repos: [],
+        truncated: false,
+        accountsNotAsked: 0,
+      }),
       [REGISTER]: async () => {
         await held;
         return ANSWERED;
@@ -564,6 +621,12 @@ describe('ProjectsPage', () => {
       [LIST]: [],
       [FERRETS]: [],
       [FOLDERS]: folderListing('/home/k/scratch'),
+      [FOLDER_REPOS]: (call: Call) => ({
+        folder: (call.body as { path: string }).path,
+        repos: [],
+        truncated: false,
+        accountsNotAsked: 0,
+      }),
       [REGISTER]: async () => {
         await held;
         return refusal(401, 'the old credential was revoked');

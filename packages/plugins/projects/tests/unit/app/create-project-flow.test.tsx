@@ -9,7 +9,22 @@ import { ANSWERED, type Call, clickEvent, refusal, scripted, typeInto } from './
 const LIST = 'GET /v1/projects';
 const FERRETS = 'GET /v1/ferrets';
 const FOLDERS = 'GET /v1/projects/folders';
+/** After Where → Next for a folder: the "Make this folder a project?" page, its one press; a refusal goes on to the Name page, where the person presses again. */
+const afterNext = async (mounted: Mounted): Promise<void> => {
+  await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
+  await press(button(mounted, 'Make it a project'));
+  await settled(
+    mounted,
+    c =>
+      c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
+    'the page after the press',
+  );
+  if (mounted.container.querySelector('[data-create-step="name"]') !== null)
+    await press(button(mounted, 'Create project'));
+};
+
 const REGISTER = 'POST /v1/projects';
+const FOLDER_REPOS = 'POST /v1/projects/folder-repos';
 const ACCOUNTS = 'GET /v1/git-accounts';
 const SET_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
 const READ = 'GET /v1/config/file';
@@ -77,8 +92,10 @@ const createAt = async (mounted: Mounted): Promise<void> => {
   await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
   await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
   await press(button(mounted, 'Next'));
-  await step(mounted, 'name');
-  await press(button(mounted, 'Create project'));
+  // A folder that is there already goes to "Make this folder a project?" (one read of the chosen folder, one press).
+  await step(mounted, 'make');
+  await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
+  await press(button(mounted, 'Make it a project'));
   await pastRepos(mounted);
 };
 
@@ -89,6 +106,12 @@ const base = (calls: Call[], extra: Record<string, unknown> = {}) =>
       [FERRETS]: [],
       [FOLDERS]: listing('/home/k/scratch'),
       [REGISTER]: ANSWERED,
+      [FOLDER_REPOS]: (call: Call) => ({
+        folder: (call.body as { path: string }).path,
+        repos: [],
+        truncated: false,
+        accountsNotAsked: 0,
+      }),
       [REPOS]: scanned({ repos: [], truncated: false }),
       [READ]: { exists: false, text: '', etag: 'absent' },
       [WRITE]: { outcome: 'applied' },
@@ -320,8 +343,7 @@ describe('Create a project', () => {
     await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/child"]') !== null, 'child opened');
     await settled(mounted, () => !(button(mounted, 'Next') as HTMLButtonElement).disabled, 'Next unlocked');
     await press(button(mounted, 'Next'));
-    await step(mounted, 'name');
-    await press(button(mounted, 'Create project'));
+    await afterNext(mounted);
     await pastRepos(mounted);
     expect(calls.find(call => call.route === REGISTER)?.body).toEqual({
       kind: 'existing-folder',
@@ -347,8 +369,7 @@ describe('Next opens a typed path first', () => {
   it('found: the typed folder is the project folder, in the same press', async () => {
     const calls: Call[] = [];
     const mounted = await typedNext(calls, (call: Call) => listing(call.query?.path ?? '/home/k/scratch'));
-    await step(mounted, 'name');
-    await press(button(mounted, 'Create project'));
+    await afterNext(mounted);
     await pastRepos(mounted);
     expect(calls.find(call => call.route === REGISTER)?.body).toEqual({
       kind: 'existing-folder',
@@ -420,8 +441,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     await press(must(again.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(again, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(button(again, 'Next'));
-    await step(again, 'name');
-    await press(button(again, 'Create project'));
+    await afterNext(again);
     await settled(again, c => c.querySelector('[data-repos="ready"]') !== null, 'the repos');
     expect(must(again.container.querySelector('h1'), 'the title').textContent).toBe('Repos in scratch');
     expect(again.container.querySelector('[data-repos-summary]')?.textContent).toBe('2 repos, 3 checkouts.');
@@ -449,8 +469,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(button(mounted, 'Next'));
-    await step(mounted, 'name');
-    await press(button(mounted, 'Create project'));
+    await afterNext(mounted);
     await settled(mounted, c => c.querySelector('[data-repos="failed"]') !== null, 'the failure');
     expect(mounted.container.textContent).toContain('the folder could not be read');
     expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
@@ -473,8 +492,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(button(mounted, 'Next'));
-    await step(mounted, 'name');
-    await press(button(mounted, 'Create project'));
+    await afterNext(mounted);
     await settled(
       mounted,
       c => (c.textContent ?? '').includes('312 folders checked · 3 repos found'),
@@ -522,8 +540,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(button(mounted, 'Next'));
-    await step(mounted, 'name');
-    await press(button(mounted, 'Create project'));
+    await afterNext(mounted);
     await settled(mounted, c => c.querySelector('[data-create-inside]') !== null, 'the offer');
     expect(must(mounted.container.querySelector('[data-create-inside]'), 'offer').textContent).toContain('lantern');
     await press(button(mounted, 'Open lantern'));

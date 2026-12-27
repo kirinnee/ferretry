@@ -18,14 +18,28 @@ export interface FolderMakeStepProps {
   readonly progress: StepProgressProps;
   readonly onBack: () => void;
   /** The project was made (and linked when `linked`): the flow goes on with it. */
-  readonly onMade: (project: ProjectInfo, linked: boolean) => void;
+  readonly onMade: (project: ProjectInfo, account: string | undefined) => void;
   readonly onOpenProject: (projectId: ProjectId) => void;
+  /**
+   * The daemon refused to register the folder (the whole home, a project that was deleted, a folder inside another project): the Name page
+   * already carries those warnings and offers (home-folder warning, bring-back, open instead), so the flow goes there and the person
+   * presses again, on the page that says what to do.
+   */
+  readonly onRefused: () => void;
 }
 
 type Read = { kind: 'reading' } | { kind: 'answer'; answer: FolderReposAnswer } | { kind: 'failed'; problem: string };
 const NONE = '';
 
-export function FolderMakeStep({ client, folder, progress, onBack, onMade, onOpenProject }: FolderMakeStepProps) {
+export function FolderMakeStep({
+  client,
+  folder,
+  progress,
+  onBack,
+  onMade,
+  onOpenProject,
+  onRefused,
+}: FolderMakeStepProps) {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   const [tick, setTick] = useState({ again: 0, pressed: false });
   const [chosen, setChosen] = useState<string | undefined>(undefined);
@@ -58,11 +72,12 @@ export function FolderMakeStep({ client, folder, progress, onBack, onMade, onOpe
   const found = answer?.repos.filter(repo => repo.project === undefined) ?? [];
 
   const finish = useCallback(
-    (result: MakeResult, linked: boolean) => {
+    (result: MakeResult, linked: string | undefined) => {
       setMade(result);
+      if (result.kind === 'refused') onRefused();
       if (result.kind === 'made') onMade(result.project, linked);
     },
-    [onMade],
+    [onMade, onRefused],
   );
 
   const press = (): void => {
@@ -71,12 +86,12 @@ export function FolderMakeStep({ client, folder, progress, onBack, onMade, onOpe
     if (made !== undefined && made.kind === 'made-unlinked' && account !== undefined) {
       const project = made.project;
       setMade('working');
-      void linkAccount(client, project, account).then(result => finish(result, true));
+      void linkAccount(client, project, account).then(result => finish(result, account));
       return;
     }
     setMade('working');
     // What was SHOWN is what is sent: the folder the answer names and the account on screen.
-    void makeProject(client, { folder: answer.folder, account }).then(result => finish(result, account !== undefined));
+    void makeProject(client, { folder: answer.folder, account }).then(result => finish(result, account));
   };
 
   const linkFailed = made !== undefined && made !== 'working' && made.kind === 'made-unlinked';
