@@ -18,6 +18,16 @@ const TERMINAL_TEXT = (number: string): string =>
   `Asked the owner for the value (^${number}) for %terminal:dev. Wait with input.wait; do not type there yourself.`;
 const BROWSER_TEXT = (number: string): string =>
   `Asked the owner for 1 value (${number}) for %browser:app. Wait with input.wait; do not type into those fields yourself.`;
+/** Runs one wait and lets its own timer (the only one of that length) fire, since this world's timers are the test's. */
+const waited = async (w: ReturnType<typeof world>, wait: () => Promise<{ text: string; isError?: boolean }>) => {
+  const pending = wait();
+  for (let tick = 0; tick < 20; tick += 1) {
+    await Promise.resolve();
+    for (const timer of w.timers.splice(0).filter(each => each.ms === WAIT_MS)) timer.fire();
+  }
+  return await pending;
+};
+const WAIT_MS = 100;
 const numberIn = (text: string): string => /[0-9a-f]{32}/u.exec(text)?.[0] ?? '';
 
 describe('the input_wait tool takes the request’s own number', () => {
@@ -29,7 +39,7 @@ describe('the input_wait tool takes the request’s own number', () => {
 
     for (const text of [TERMINAL_TEXT(request.id), BROWSER_TEXT(request.id)]) {
       for (const id of [numberIn(text), `^${numberIn(text)}`]) {
-        const answer = await tools.input_wait(callOf(SESSION), { id, timeoutMs: 100 });
+        const answer = await waited(w, () => tools.input_wait(callOf(SESSION), { id, timeoutMs: WAIT_MS }));
 
         should(answer.isError).not.equal(true);
         should(answer.text).containEql(`^${request.agendaItemId} is still waiting for the owner`);
@@ -43,9 +53,9 @@ describe('the input_wait tool takes the request’s own number', () => {
     const request = await w.pending();
     const tools = inputTools(w.service);
 
-    const others = await tools.input_wait(callOf(OTHER_FERRET), { id: request.id });
-    const wrong = await tools.input_wait(callOf(SESSION), { id: 'f'.repeat(32) });
-    const unknown = await tools.input_wait(callOf(OTHER_FERRET), { id: 'f'.repeat(32) });
+    const others = await tools.input_wait(callOf(OTHER_FERRET), { id: request.id, timeoutMs: WAIT_MS });
+    const wrong = await tools.input_wait(callOf(SESSION), { id: 'f'.repeat(32), timeoutMs: WAIT_MS });
+    const unknown = await tools.input_wait(callOf(OTHER_FERRET), { id: 'f'.repeat(32), timeoutMs: WAIT_MS });
 
     should([others.isError, wrong.isError, unknown.isError]).eql([true, true, true]);
     should(others.text.replace(request.id, 'N')).equal(unknown.text.replace('f'.repeat(32), 'N'));
