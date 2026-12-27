@@ -12,7 +12,6 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
-import { ghActsRoutes } from './lib/gh-acts-page.ts';
 import { ghRulesFrom } from './lib/gh-rules.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
@@ -34,7 +33,7 @@ import { ghLocator } from './lib/gh-locator.ts';
 import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
-import { ghRunRoutes } from './features/gh-run/routes.ts';
+import { ghRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
 import { repositoryAndCopyRoutes } from './features/copy/wire.ts';
 import { repositoryService } from './features/repositories/wire.ts';
@@ -328,8 +327,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...keyRoutes(keyService, gpgService),
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
-          ...ghRunRoutes(gh),
-          ...ghActsRoutes(kernel.config),
+          ...ghRoutes(gh, kernel.config),
           ...gitSshRoutes(ssh),
           ...merge.routes,
           ...mergeConsentRoutes({
