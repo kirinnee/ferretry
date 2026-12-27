@@ -98,9 +98,21 @@ describe('Status: what is left, over all logins', () => {
     expect(text).not.toContain('@');
   });
 
-  it('says what refills next over every login', async () => {
+  it('says what refills next over every login, and the number after it', async () => {
     const text = await mount(async () => list(claude('ada', 60)));
-    expect(text).toContain('Next: +60 % at');
+    expect(text).toContain('Next refresh:');
+    expect(text).toContain('then 40% becomes 100%');
+    expect(text).toContain('Average of 1 login. Plans differ in size, so it is a guide.');
+  });
+
+  it('says "not known yet" when no login has a refresh time, never nothing', async () => {
+    const bare = sampleLogin('ada', {
+      store: 'ferretry',
+      label: 'ada',
+      usage: { fiveHour: {}, weekly: { usedPercent: 60 } },
+    });
+    const text = await mount(async () => list(bare));
+    expect(text).toContain('Next refresh: not known yet');
   });
 
   it('draws no "Check now" when nothing is waiting to be read, and one when something is', async () => {

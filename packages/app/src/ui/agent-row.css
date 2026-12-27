@@ -91,6 +91,15 @@
   font-size: max(12px, var(--text-sm));
   white-space: nowrap;
 }
+/* Narrow (344, 390): the model goes UNDER the CLI name, at the left, instead of hanging alone at the right. */
+@media (max-width: 480px) {
+  .fy-agent-row__model {
+    margin-left: 0;
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .fy-agent-row__second {
   min-width: 0;
   color: var(--muted);
