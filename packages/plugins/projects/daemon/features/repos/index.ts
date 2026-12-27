@@ -11,7 +11,10 @@ import { accountsRoute, addExtraRoute, cloneRoute, removeExtraRoute, reposRoute,
 import type { ScanDeps } from './scan.ts';
 
 /** The scan the real daemon runs: B6's folder port, `ssh -G` for nicknames and the folders port's root commits. */
-const machineScan = (kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>, folders: ProjectFolders): ScanDeps => ({
+export const machineScan = (
+  kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>,
+  folders: ProjectFolders,
+): ScanDeps => ({
   browser: kernelBrowser(kernel),
   hostOf: sshHostOf(kernel.spawn),
   rootCommits: folders.gitRootCommits,

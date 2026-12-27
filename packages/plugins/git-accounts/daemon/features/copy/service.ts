@@ -1,0 +1,501 @@
+/**
+ * "Copy the ticked GitHub repositories" (A2). The page sends the ids and the placement it showed; the daemon works the placement out
+ * AGAIN, links the picked account to the project and makes the project's key for it, then copies ONE repository at a time, each as a job
+ * with its own Cancel. Jobs live in memory only: a restart ends them, and the project's folder is looked at once for part folders (named,
+ * never deleted). The address is always built here from owner and name; the key is the project's own, or the copy is refused.
+ */
+import { ApiError } from '@ferretry/kernel/contract';
+import type {
+  FolderGate,
+  FolderGateVerdict,
+  ProjectId,
+  ProjectInfo,
+  ProjectsApi,
+} from '@ferretry/plugin-projects/contract';
+import {
+  GIT_ACCOUNT_CODES,
+  GIT_COPY_CODES,
+  GIT_COPY_MAX_QUEUED,
+  GIT_COPY_WORDS,
+  type GitAccount,
+  type GitAccountId,
+  type GitApiAnswer,
+  type GitApiCall,
+  type GitCopyAnswer,
+  type GitCopyJob,
+  type GitCopyRequest,
+  type GitPlacement,
+  type GitPlacementRequest,
+  type GitRepositoryList,
+} from '../../../contract/index.ts';
+import { forgeFor } from '../../forges/index.ts';
+import type { AccountKit } from '../launch/environment.ts';
+import type { CopyDisk, CopyRun } from './disk.ts';
+import { copyEnvironment } from './environment.ts';
+import { PART_PREFIX, type PlacementDeps, PlacementRefused, placementOf, readNames } from './placement.ts';
+
+/** Ended jobs stay readable this long, so a page that left and came back sees how each ended; a running one is never dropped. */
+export const COPY_KEEP_MS = 10 * 60 * 1000;
+const NAMED_FOLDER = /^\.fy-copy-[0-9a-f-]{36}$/u;
+
+export interface CopyDeps extends Pick<PlacementDeps, 'keyPresent' | 'loginOf' | 'freeKb' | 'platform'> {
+  readonly accounts: {
+    find(id: GitAccountId): Promise<GitAccount | undefined>;
+    api(id: GitAccountId, call: GitApiCall): Promise<GitApiAnswer>;
+  };
+  readonly repositories: { read(id: GitAccountId): Promise<GitRepositoryList> };
+  readonly projects: Pick<ProjectsApi, 'find' | 'list' | 'folderGate' | 'adoptCopy' | 'setAccounts'>;
+  /** The project's key for the account: its files, or a refusal (never the computer's own access). */
+  readonly keyKit: (account: GitAccountId, project: string) => Promise<AccountKit>;
+  readonly disk: CopyDisk;
+  readonly newId: () => string;
+  readonly now: () => number;
+  /** The daemon's own inherited tool environment for a child (merged under the copy's own keys). */
+  readonly inheritedEnv?: Readonly<Record<string, string>>;
+}
+
+interface Job {
+  readonly id: string;
+  readonly account: GitAccount;
+  readonly project: string;
+  readonly repositoryId: number;
+  /** owner and name the person saw; the copy goes only if GitHub still says so. */
+  readonly seen: { readonly owner: string; readonly name: string };
+  readonly sizeKb: number | undefined;
+  readonly mode: 'straight-in' | 'own-folder';
+  readonly base: string;
+  readonly folderName: string | undefined;
+  state: GitCopyJob['state'];
+  words: string;
+  path?: string;
+  progress?: number;
+  endedAt?: number;
+  readonly abort: AbortController;
+  /** Runs after the job's own end (cancel waits on it). */
+  readonly ended: { promise: Promise<void>; resolve: () => void };
+}
+
+interface Press {
+  readonly account: GitAccount;
+  readonly project: ProjectInfo;
+  readonly jobs: readonly Job[];
+  readonly gate: FolderGate;
+  /** The account was linked by THIS press (said after failures, never taken off). */
+  readonly linked: boolean;
+}
+
+const deferred = (): Job['ended'] => {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+export class CopyService {
+  readonly #jobs = new Map<string, Job>();
+  readonly #tails = new Map<string, Promise<void>>();
+  readonly #swept = new Set<string>();
+  readonly #notes = new Map<string, string>();
+
+  constructor(private readonly deps: CopyDeps) {}
+
+  #placementDeps(): PlacementDeps {
+    return {
+      list: async account => await this.deps.repositories.read(account.id),
+      projects: this.deps.projects,
+      keyPresent: this.deps.keyPresent,
+      loginOf: this.deps.loginOf,
+      freeKb: this.deps.freeKb,
+      platform: this.deps.platform,
+    };
+  }
+
+  async #account(id: GitAccountId): Promise<GitAccount> {
+    const account = await this.deps.accounts.find(id);
+    if (account === undefined) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
+    return account;
+  }
+
+  async #gate(outsideHome: () => Promise<void>): Promise<FolderGate> {
+    const gate = await this.deps.projects.folderGate?.(outsideHome);
+    if (gate === undefined)
+      throw new ApiError(
+        503,
+        'This daemon cannot look at folders, so nothing is copied.',
+        GIT_ACCOUNT_CODES.invalidRequest,
+      );
+    return gate;
+  }
+
+  /** The names the unfinished copies of any account will use in `base`. */
+  #reserved(base: string): readonly string[] {
+    return [...this.#jobs.values()]
+      .filter(
+        job => job.base === base && job.mode === 'own-folder' && (job.state === 'next' || job.state === 'copying'),
+      )
+      .flatMap(job => (job.folderName === undefined ? [] : [job.folderName]));
+  }
+
+  /** The placement: for a project, through the explorer's gate. The setup (`folder`) is not built yet and says so. */
+  async placement(
+    accountId: GitAccountId,
+    request: GitPlacementRequest,
+    outsideHome: () => Promise<void>,
+  ): Promise<GitPlacement> {
+    const account = await this.#account(accountId);
+    const { placement, close } = await this.#place(account, request, await this.#gate(outsideHome));
+    await close();
+    return placement;
+  }
+
+  async #place(
+    account: GitAccount,
+    request: GitPlacementRequest,
+    gate: FolderGate,
+  ): Promise<{ readonly placement: GitPlacement; readonly project: ProjectInfo; readonly close: () => Promise<void> }> {
+    if (request.project === undefined)
+      throw new ApiError(
+        422,
+        'Starting projects from GitHub in the setup is not built yet. Choose a project and copy into it.',
+        GIT_ACCOUNT_CODES.invalidRequest,
+      );
+    const project = await this.deps.projects.find(request.project as ProjectId);
+    if (project === undefined) throw new ApiError(404, 'no such project', GIT_ACCOUNT_CODES.invalidRequest);
+    try {
+      const facts = await readNames(gate, project.path);
+      const placement = await placementOf(this.#placementDeps(), account, request, facts.folder.real, project, {
+        ...facts,
+        reserved: this.#reserved(facts.folder.real),
+      });
+      return { placement, project, close: async () => await facts.folder.close() };
+    } catch (error) {
+      if (error instanceof PlacementRefused) throw new ApiError(error.status, error.message, error.code);
+      throw error;
+    }
+  }
+
+  /** The press. A changed placement is a 409 with the new one; nothing is linked or copied then. */
+  async copy(
+    accountId: GitAccountId,
+    request: GitCopyRequest,
+    outsideHome: () => Promise<void>,
+  ): Promise<GitCopyAnswer> {
+    const account = await this.#account(accountId);
+    const gate = await this.#gate(outsideHome);
+    const { placement: now, project, close } = await this.#place(account, request, gate);
+    await close();
+    if (changed(request.placement, now))
+      throw new ApiError(
+        409,
+        'Where the repositories will lie has changed. Look at the new answer and press again.',
+        GIT_COPY_CODES.placementChanged,
+        undefined,
+        { placement: now },
+      );
+    const ticked = now.rows.filter(row => row.why === undefined);
+    const queued = [...this.#jobs.values()].filter(
+      job => job.project === project.id && (job.state === 'next' || job.state === 'copying'),
+    ).length;
+    if (queued + ticked.length > GIT_COPY_MAX_QUEUED)
+      throw new ApiError(
+        429,
+        `At most ${String(GIT_COPY_MAX_QUEUED)} copies wait for one project. Wait for some to finish.`,
+        GIT_ACCOUNT_CODES.invalidRequest,
+      );
+    const list = await this.deps.repositories.read(accountId);
+    // The account first, the key second, and only then a copy: no link or key means nothing is copied, said with the account's name.
+    const linked = await this.#link(account, project);
+    try {
+      if (ticked.length > 0) await this.deps.keyKit(account.id, project.id);
+    } catch {
+      throw new ApiError(
+        503,
+        `Ferretry could not make or use a key for @${account.login} in this project, so nothing was copied.${linked ? GIT_COPY_WORDS.stillLinked(account.login).replace(/^/u, ' ') : ''}`,
+        GIT_ACCOUNT_CODES.keyRefused,
+      );
+    }
+    const jobs: Job[] = now.rows.map(row => {
+      const repository = list.repositories.find(each => each.id === row.id);
+      const made = this.#make(account, project.id, row.id, repository, now, row);
+      this.#jobs.set(made.id, made);
+      return made;
+    });
+    const press: Press = { account, project, jobs, gate, linked };
+    const tail = this.#tails.get(project.id) ?? Promise.resolve();
+    // One copy at a time for a project, whichever account asked: the next press waits for this one's turn.
+    const run = tail.then(async () => await this.#run(press, now));
+    this.#tails.set(
+      project.id,
+      run.catch(() => undefined),
+    );
+    return await this.read(accountId, project.id, outsideHome);
+  }
+
+  #make(
+    account: GitAccount,
+    project: string,
+    id: number,
+    repository: GitRepositoryList['repositories'][number] | undefined,
+    placement: GitPlacement,
+    row: GitPlacement['rows'][number],
+  ): Job {
+    const skipped = row.why !== undefined || repository === undefined;
+    return {
+      id: this.deps.newId(),
+      account,
+      project,
+      repositoryId: id,
+      seen: { owner: repository?.owner ?? '', name: repository?.name ?? '' },
+      sizeKb: repository?.sizeKb,
+      mode: placement.mode,
+      base: placement.base,
+      folderName: row.folderName,
+      state: skipped ? 'not-copied' : 'next',
+      words: skipped ? (row.words ?? 'This repository is not copied.') : GIT_COPY_WORDS.next,
+      ...(skipped ? { endedAt: this.deps.now() } : {}),
+      abort: new AbortController(),
+      ended: deferred(),
+    };
+  }
+
+  /** Appends the account to the project's accounts (the first stays first; a project with none gets it as its first). */
+  async #link(account: GitAccount, project: ProjectInfo): Promise<boolean> {
+    const have = project.accounts ?? [];
+    if (have.includes(account.id)) return false;
+    const set = await this.deps.projects.setAccounts(project.id, [...have, account.id]);
+    if (!set.ok)
+      throw new ApiError(
+        422,
+        `@${account.login} could not be linked to this project, so nothing was copied.`,
+        GIT_ACCOUNT_CODES.invalidRequest,
+      );
+    return true;
+  }
+
+  /** One press's jobs, one after the other. */
+  async #run(press: Press, placement: GitPlacement): Promise<void> {
+    let stopped: string | undefined;
+    for (const job of press.jobs) {
+      if (job.state !== 'next') {
+        job.ended.resolve();
+        continue;
+      }
+      if (stopped !== undefined) {
+        this.#end(job, 'not-copied', stopped);
+        continue;
+      }
+      try {
+        // A refused key or a removed account stops ALL the rest; one failed copy does not.
+        if (await this.#one(press, placement, job)) stopped = GIT_COPY_WORDS.restStopped(press.account.login);
+      } catch {
+        this.#end(job, 'not-copied', 'The copy could not be done.');
+      }
+    }
+  }
+
+  /** Runs one copy; `true` when the account or its key is refused, which stops the rest of the press. */
+  async #one(press: Press, placement: GitPlacement, job: Job): Promise<boolean> {
+    if (job.abort.signal.aborted) {
+      this.#end(job, 'cancelled', GIT_COPY_WORDS.cancelled);
+      return false;
+    }
+    job.state = 'copying';
+    job.words = GIT_COPY_WORDS.copying;
+    const login = press.account.login;
+    // GitHub is asked for the id again: the copy goes only if owner and name are still what the person saw.
+    const again = await this.#still(press.account, job);
+    if (again.words !== undefined) {
+      this.#end(job, 'not-copied', again.words);
+      return again.stop;
+    }
+    const free = await this.deps.freeKb(placement.base);
+    if (free !== undefined && job.sizeKb !== undefined && job.sizeKb > free) {
+      this.#end(job, 'not-copied', 'There is not enough room on this disk for this repository, so it was not copied.');
+      return false;
+    }
+    let kit: AccountKit;
+    try {
+      kit = await this.deps.keyKit(press.account.id, press.project.id);
+    } catch {
+      this.#end(job, 'not-copied', `@${login} can no longer be used for this project, so nothing was copied.`);
+      return true;
+    }
+    const gate = press.gate;
+    const verdict: FolderGateVerdict = gate.verdict;
+    const run: CopyRun = {
+      mode: job.mode,
+      base: placement.base,
+      name: job.folderName ?? '',
+      job: job.id,
+      address: forgeFor(press.account.provider).sshAddress(job.seen.owner, job.seen.name),
+      env: copyEnvironment(press.account, kit, this.deps.inheritedEnv),
+      verdict,
+      gate,
+      signal: job.abort.signal,
+      progress: percent => {
+        job.progress = percent;
+      },
+      moveT: this.deps.platform === 'linux',
+      login,
+    };
+    const end = job.mode === 'straight-in' ? await this.deps.disk.straightIn(run) : await this.deps.disk.ownFolder(run);
+    if (end.kind === 'here' || end.kind === 'incomplete') {
+      const relative = job.mode === 'straight-in' ? '.' : (job.folderName ?? '.');
+      const first = press.project.accounts?.[0];
+      const pinned = first !== undefined && first !== press.account.id ? press.account.id : undefined;
+      const adopted = await this.deps.projects.adoptCopy?.(
+        press.project.id as ProjectId,
+        { path: relative, ...(pinned === undefined ? {} : { account: pinned }) },
+        async () => undefined,
+      );
+      if (adopted !== undefined && !adopted.ok && end.kind === 'here') {
+        this.#end(
+          job,
+          'incomplete',
+          `The repository is copied into ${end.path}, but it could not be added to the project's list. Scan the project folder again.`,
+          end.path,
+        );
+        return false;
+      }
+    }
+    this.#end(job, end.kind === 'failed' ? 'not-copied' : end.kind, end.words, 'path' in end ? end.path : undefined);
+    return end.kind === 'failed' && end.keyRefused === true;
+  }
+
+  /** Nothing to say when GitHub still names it as seen, else the sentence to end the job with (and whether the account is refused). */
+  async #still(account: GitAccount, job: Job): Promise<{ readonly words?: string; readonly stop: boolean }> {
+    let answer: GitApiAnswer;
+    try {
+      answer = await this.deps.accounts.api(account.id, {
+        method: 'GET',
+        path: `/repositories/${String(job.repositoryId)}`,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 410 || error.status === 451))
+        return { words: 'This account cannot see that repository any more, so it was not copied.', stop: false };
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403))
+        return { words: `@${account.login} can no longer be used on GitHub, so nothing was copied.`, stop: true };
+      return { words: 'GitHub could not be asked just now, so the repository was not copied. Try again.', stop: false };
+    }
+    const body = answer.body as { name?: unknown; owner?: { login?: unknown } } | undefined;
+    const owner = typeof body?.owner?.login === 'string' ? body.owner.login : undefined;
+    const name = typeof body?.name === 'string' ? body.name : undefined;
+    if (owner === undefined || name === undefined)
+      return {
+        words: 'GitHub answered in a way this app does not read, so the repository was not copied.',
+        stop: false,
+      };
+    if (owner.toLowerCase() === job.seen.owner.toLowerCase() && name.toLowerCase() === job.seen.name.toLowerCase())
+      return { stop: false };
+    return {
+      words: `GitHub now calls it ${owner}/${name}, not ${job.seen.owner}/${job.seen.name}, so it was not copied. Look at the list again.`,
+      stop: false,
+    };
+  }
+
+  #end(job: Job, state: GitCopyJob['state'], words: string, path?: string): void {
+    job.state = state;
+    job.words = words;
+    if (path !== undefined) job.path = path;
+    job.endedAt = this.deps.now();
+    job.ended.resolve();
+  }
+
+  /** All the jobs of the project, whatever account asked. */
+  async read(_account: GitAccountId, project: string, outsideHome: () => Promise<void>): Promise<GitCopyAnswer> {
+    this.#prune();
+    const jobs = [...this.#jobs.values()].filter(job => job.project === project);
+    const found = this.#swept.has(project) ? undefined : await this.#sweep(project, outsideHome);
+    const words = [found, this.#notes.get(project), summary(jobs)]
+      .filter(text => text !== undefined && text !== '')
+      .join(' ');
+    return {
+      project,
+      jobs: jobs.slice(0, GIT_COPY_MAX_QUEUED).map(job => viewOf(job)),
+      words: words === '' ? 'Nothing is being copied.' : words,
+    };
+  }
+
+  /** Once after boot: part folders of a copy that was cut short are named, never deleted. */
+  async #sweep(project: string, outsideHome: () => Promise<void>): Promise<string | undefined> {
+    this.#swept.add(project);
+    try {
+      const record = await this.deps.projects.find(project as ProjectId);
+      if (record === undefined) return undefined;
+      const opened = await (await this.#gate(outsideHome)).open(record.path);
+      if (!opened.ok) return undefined;
+      try {
+        const listing = await opened.folder.entries(2001);
+        const ours = new Set([...this.#jobs.values()].map(job => `${PART_PREFIX}${job.id}`));
+        const left = (listing?.entries ?? []).filter(entry => NAMED_FOLDER.test(entry.name) && !ours.has(entry.name));
+        return (
+          left.map(entry => GIT_COPY_WORDS.halfCopied(`${opened.folder.real}/${entry.name}`)).join(' ') || undefined
+        );
+      } finally {
+        await opened.folder.close();
+      }
+    } catch {
+      this.#swept.delete(project);
+      return undefined;
+    }
+  }
+
+  #prune(): void {
+    const cut = this.deps.now() - COPY_KEEP_MS;
+    for (const [id, job] of this.#jobs) if (job.endedAt !== undefined && job.endedAt < cut) this.#jobs.delete(id);
+  }
+
+  /** Cancel: a waiting copy is ended at once; a running one has git (and its children) ended and WAITED for, then its part folder is dealt with. */
+  async cancel(accountId: GitAccountId, jobId: string): Promise<GitCopyJob> {
+    const job = this.#jobs.get(jobId);
+    if (job === undefined || job.account.id !== accountId)
+      throw new ApiError(404, 'no such copy', GIT_ACCOUNT_CODES.invalidRequest);
+    if (job.state === 'next') {
+      job.abort.abort();
+      this.#end(job, 'cancelled', GIT_COPY_WORDS.cancelled);
+    } else if (job.state === 'copying') {
+      job.abort.abort();
+      await job.ended.promise;
+    }
+    return viewOf(job);
+  }
+}
+
+const viewOf = (job: Job): GitCopyJob => ({
+  id: job.id,
+  repositoryId: job.repositoryId,
+  project: job.project,
+  state: job.state,
+  words: job.words,
+  ...(job.path === undefined ? {} : { path: job.path }),
+  ...(job.progress === undefined || job.state !== 'copying' ? {} : { progress: job.progress }),
+});
+
+const summary = (jobs: readonly Job[]): string => {
+  if (jobs.length === 0) return '';
+  const done = jobs.filter(job => job.state === 'here').length;
+  return jobs.some(job => job.state === 'next' || job.state === 'copying')
+    ? `${String(done)} of ${String(jobs.length)} done. Copies run one at a time.`
+    : `${String(done)} of ${String(jobs.length)} copied.`;
+};
+
+/** What the person was promised, compared (see `GitCopyRequestSchema`): the rest may move without a new press. */
+export function changed(shown: GitPlacement, now: GitPlacement): boolean {
+  if (shown.base !== now.base || shown.mode !== now.mode || shown.rows.length !== now.rows.length) return true;
+  const rowsDiffer = shown.rows.some((row, index) => {
+    const next = now.rows[index];
+    return (
+      next === undefined ||
+      row.id !== next.id ||
+      row.path !== next.path ||
+      row.folderName !== next.folderName ||
+      row.why !== next.why ||
+      row.nowCalled !== next.nowCalled
+    );
+  });
+  if (rowsDiffer) return true;
+  // Only a WORSE key or later account is a change: a key that would now be added, or a different account used later.
+  if (shown.key.present && !now.key.present) return true;
+  return now.laterUses !== undefined && now.laterUses !== shown.laterUses;
+}

@@ -33,7 +33,7 @@ import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
-import { repositoryRoutes } from './features/repositories/routes.ts';
+import { repositoryAndCopyRoutes } from './features/copy/wire.ts';
 import { repositoryService } from './features/repositories/wire.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
@@ -317,7 +317,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ),
           ...keyRoutes(keyService, gpgService),
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
-          ...repositoryRoutes(repositories),
+          ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
           ...merge.routes,
