@@ -135,6 +135,7 @@ export function ChooseFromGithub({
     if (resume === null || resume === undefined || resumed.current) return;
     resumed.current = true;
     const jobs = latestPerRepository(resume.answer.jobs);
+    for (const job of jobs) if (job.path !== undefined) shownPaths.current.set(job.repositoryId, job.path);
     for (const job of jobs)
       if (job.account !== undefined)
         owners.current.set(job.repositoryId, { accountId: job.account, login: job.login ?? '' });
