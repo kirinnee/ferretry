@@ -68,7 +68,7 @@ interface World {
   readonly clock: { now: number };
   readonly activity: { midTurn: number };
   readonly answers: LatestReleaseAnswer[];
-  readonly setting: { autoInstall: boolean };
+  readonly setting: { autoInstall: boolean; removeOldCopies?: boolean };
 }
 
 function world(
@@ -87,7 +87,7 @@ function world(
   const clock = { now: NOW };
   const activity = { midTurn: 0 };
   const answers = options.answers ?? [{ kind: 'ok', release: LATEST }];
-  const setting = { autoInstall: false };
+  const setting: World['setting'] = { autoInstall: false };
   const serviceOptions: DaemonUpdateServiceOptions = {
     current: options.current ?? '4.28.0',
     product: 'ferretry',
@@ -101,6 +101,7 @@ function world(
     },
     documents,
     autoInstall: { current: () => setting.autoInstall },
+    removeOldCopies: { current: () => setting.removeOldCopies === true },
     launcher: {
       launch: async target => {
         launched.push(target);
@@ -140,6 +141,25 @@ async function refusal(work: Promise<unknown>): Promise<DaemonUpdateRefusal> {
   should(error).be.instanceOf(DaemonUpdateRefusal);
   return error as DaemonUpdateRefusal;
 }
+
+describe('old copies of the data', () => {
+  it('says the setting in effect, and that this build is a good one only after ten minutes', async () => {
+    const { service, clock, setting } = world();
+    const said = async () => {
+      const view = await service.view();
+      return [view.removeOldCopies, view.settled];
+    };
+    should(await said()).deepEqual([false, false]);
+    setting.removeOldCopies = true;
+    clock.now += 10 * 60_000 - 1;
+    should(await said()).deepEqual([true, false]);
+    clock.now += 1;
+    should(await said()).deepEqual([true, true]);
+    // A clock that is turned back: nobody knows any more how long it has run.
+    clock.now -= 24 * 60 * 60_000;
+    should(await said()).deepEqual([true, false]);
+  });
+});
 
 describe('the update check', () => {
   it('has asked nobody before the first tick, and says so', async () => {

@@ -4,7 +4,7 @@
  * Ferretry of the machine it runs on, and nothing is asked of the network.
  */
 import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
 import { ARCHIVE, BASH, type Machine, SCRIPT, STAMP, cleanUp, machine } from './update-machine.ts';
@@ -54,6 +54,23 @@ describe('installed with the install line', () => {
     expect(it.build()).toBe('fyd new');
     expect(it.beside()).toHaveLength(1);
     expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
+  });
+
+  test('each copy gets a mark: the next number, the folder itself and the time', () => {
+    const it = machine();
+    const other = join(it.user, '.ferretry-before-20200101-000000');
+    writeFileSync(`${other}.update-copy`, '41\n5\n1577836800\n');
+    const from = Math.floor(Date.now() / 1000);
+    expect(it.run().code).toBe(0);
+    const copy = join(it.user, it.beside()[0] ?? '');
+    const [number, inode, made] = readFileSync(`${copy}.update-copy`, 'utf8').trim().split('\n').map(Number);
+    expect([number, inode]).toEqual([42, statSync(copy).ino]);
+    expect(made).toBeGreaterThanOrEqual(from);
+  });
+
+  test('step 4 says what happens to old copies when the owner let them go', () => {
+    expect(machine().run().said).toContain('📝 4. It deletes nothing of yours.');
+    expect(machine().run({ FY_UPDATE_OLD_COPIES: 'Old copies go.' }).said).toContain('📝 4. Old copies go.');
   });
 
   test('the newest version runs already: nothing is stopped or copied', () => {

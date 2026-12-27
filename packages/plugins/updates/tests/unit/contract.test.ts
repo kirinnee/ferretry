@@ -3,6 +3,7 @@ import { fakeUpdates, updatesConformance } from '../../contract/testing/index.ts
 import {
   DAEMON_RELEASE_KEYS,
   DAEMON_RELEASE_SIGNATURE_CONTEXT,
+  DaemonUpdateSettingsPatchSchema,
   DaemonUpdateStartRequestSchema,
   UpdatesConfigSchema,
   updatesLoosens,
@@ -18,8 +19,24 @@ describe('updates wire', () => {
     ).toBe(false);
   });
   test('turning on automatic installs is held for the owner; turning it off is not', () => {
-    expect(updatesLoosens({ autoInstall: false }, { autoInstall: true })).toHaveLength(1);
-    expect(updatesLoosens({ autoInstall: true }, { autoInstall: false })).toEqual([]);
+    const off = { autoInstall: false, removeOldCopies: false };
+    expect(updatesLoosens(off, { ...off, autoInstall: true })).toHaveLength(1);
+    expect(updatesLoosens({ ...off, autoInstall: true }, off)).toEqual([]);
+  });
+  test('letting an update delete old copies is held for the owner, also in a file that is new; turning it off is not', () => {
+    const off = { autoInstall: false, removeOldCopies: false };
+    const on = { ...off, removeOldCopies: true };
+    for (const before of [off, undefined])
+      expect(updatesLoosens(before, on)).toEqual([
+        'an update deletes old copies of your data: the newest 3 stay, and one at least a day old',
+      ]);
+    expect(updatesLoosens(on, off)).toEqual([]);
+    expect(updatesLoosens(on, on)).toEqual([]);
+    expect(updatesLoosens(off, { autoInstall: true, removeOldCopies: true })).toHaveLength(2);
+  });
+  test('a change of the settings names at least one', () => {
+    expect(DaemonUpdateSettingsPatchSchema.safeParse({ removeOldCopies: true }).success).toBe(true);
+    expect(DaemonUpdateSettingsPatchSchema.safeParse({}).success).toBe(false);
   });
 });
 
@@ -35,7 +52,7 @@ describe('release signing and the first release', () => {
       expect(Buffer.from(await crypto.subtle.exportKey('spki', imported)).toString('base64url')).toBe(key);
     }
   });
-  test('5.0.0 ships with automatic installs off', () => {
-    expect(UpdatesConfigSchema.parse({}).autoInstall).toBe(false);
+  test('5.0.0 ships with automatic installs off, and no update deletes a copy', () => {
+    expect(UpdatesConfigSchema.parse({})).toEqual({ autoInstall: false, removeOldCopies: false });
   });
 });

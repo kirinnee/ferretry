@@ -33,7 +33,7 @@ export const TRACE_AFTER_THE_MARK = [
   'touch -d "@$(( $(date -r "$m" +%s) + 60 ))" "$HOME/.ferretry/run/daemon.json"',
 ].join('; ');
 const REAL_TOOLS =
-  'awk basename cat chmod cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
+  'awk basename cat chmod cmp cut date df dirname du find flock grep head ln mkdir mktemp mountpoint mv readlink rm sed sort stat tail touch tty uname'.split(
     ' ',
   );
 

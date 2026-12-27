@@ -100,6 +100,11 @@ describe('update', () => {
     expect(copy).toMatch(/^\.ferretry-before-\d{8}-\d{6}$/u);
     expect(generation).toBe(`${copy}.nix-generation`);
     expect(it.data(copy)).toBe('old data');
+    // The mark old-copies.sh needs: the first number, the folder itself and the time.
+    const mark = readFileSync(join(it.home, '..', `${copy}.update-copy`), 'utf8')
+      .trim()
+      .split('\n');
+    expect(mark.slice(0, 2)).toEqual(['1', String(statSync(join(it.home, '..', copy)).ino)]);
     expect(it.program()).toBe('new');
     expect(ran.out.trimEnd().split('\n').at(-1)).toContain('Ferretry is updated. The copy from before is at ');
   });

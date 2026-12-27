@@ -20,7 +20,7 @@ import { join } from 'node:path';
 export const SCRIPT = join(import.meta.dir, '..', 'update.sh');
 export const BASH = Bun.which('bash') ?? '/bin/bash';
 const TOOLS =
-  'awk basename bash cat cmp cp curl cut date df dirname du find flock grep gzip head mkdir mktemp mountpoint mv readlink rm sha256sum sort tail touch tty uname'.split(
+  'awk basename bash cat cmp cp curl cut date df dirname du find flock grep gzip head mkdir mktemp mountpoint mv readlink rm sha256sum sort stat tail touch tty uname'.split(
     ' ',
   );
 export const ARCHIVE = `fy_linux_${process.arch === 'arm64' ? 'arm64' : 'amd64'}.tar.gz`;
@@ -209,7 +209,7 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
   return {
     home: real,
     /** The copies of the data, without the folders of programs beside them. */
-    beside: () => folders(/-before-(?!.*\.programs$)|ferretry-update-/u),
+    beside: () => folders(/-before-(?!.*\.(programs(\.open)?|update-copy)$)|ferretry-update-/u),
     kept: () => folders(/\.programs$/u),
     folders,
     local,

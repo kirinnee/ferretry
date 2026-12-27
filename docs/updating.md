@@ -152,7 +152,8 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
 - **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
   Only the one of the last update is kept; the older ones go when an update ended well.
-- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
+- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them
+  unless the owner turned [the clean-up](#old-copies-of-your-data) on.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
 
@@ -174,6 +175,30 @@ because the press carries nothing and can do one thing: put in the newest offici
 build that is known to be newer, at most three times an hour for the whole computer, and the count outlives the restart. It unlocks nothing and moves no
 unlock: what was locked before the update is locked after it, and eight hours stay eight hours. The security log keeps every press that reached the door, a
 refused one too, with its device; a caller that is turned away before the door is not in it. A computer of a version before this one still asks one last time.
+
+#### Old copies of your data
+
+Each update keeps a full copy of the Ferretry folder, so they fill the disk one day; an update then refuses, because it needs twice the
+size of the folder free. Settings › Updates has a switch, **Delete old copies after an update** (`removeOldCopies` in
+`config/updates.yaml`). It is off, and turning it on waits for the owner's confirmation like every loosening.
+
+When it is on, `fy update` runs `scripts/release/old-copies.sh` after an update that ended well, and only when the version from before had run
+for ten minutes. The setting in effect is asked of the running daemon before the update, and of the new one again before each delete, so
+turning it off counts at once. A Ferretry that is off is not started for the question, and no answer means no.
+
+- **What stays:** the three newest copies, the newest one at least a day old, and the ones [the way back](#going-back-to-an-older-build) takes, by Nix and without.
+- **What it may touch:** only a copy with the mark an update wrote beside it (`<copy>.update-copy`: a running number, the folder's inode, the
+  time). "Newest" is the number, so a clock that was turned back changes nothing. A copy from before Dec 26, 2026 has no mark and is never deleted.
+- **What it leaves alone, and says so:** a copy in which anything was written after its mark. A person can run a second Ferretry on a copy
+  (`FY_HOME=<copy>`); what is done there is no copy any more.
+- **What it never touches:** the folder the home, its state or its config lives in, `-newer-` and `-back-` folders, a link, a folder a
+  person made or named.
+- **Beside an update or a way back** it does nothing: all three scripts take one lock.
+- **With a copy go** the old programs that still stand beside it (`<copy>.programs`).
+- **When the disk is too full already**, the update refuses and nothing is cleaned up: delete one old copy by hand, then update.
+- **Going back to an older version:** it does not know the setting, says so in one line and deletes nothing. Back on a newer one, the
+  setting waits for the owner's confirmation again.
+- Each delete is two lines, before and after, with the name and the size, in `logs/old-copies.log` of the Ferretry folder.
 
 ## The real 5.0 by Nix
 
@@ -1001,6 +1026,7 @@ The Updates plugin (`packages/plugins/updates`) owns `/v1/daemon/update` (view, 
 - **Automatic installs ship OFF.** `config/updates.yaml` has `autoInstall: false`; turning it on is a loosening, so the
   daemon holds the edit for the owner (`202` with the sentence) instead of applying it. Whether a remote device also
   confirms with a passkey is Gate's step-up decision for the act, not a handler's.
+- **Deleting old copies ships OFF** (`removeOldCopies: false`), and turning it on is held the same way.
 - **Two things the daemon half takes from the host, because the kernel ports do not carry them yet:** the running
   build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run --yes`) and the config
   write door. Without the first, the routes answer `503 update_host_unavailable` instead of guessing a version; without
