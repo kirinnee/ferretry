@@ -80,6 +80,8 @@ export function ChooseFromGithub({
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<Shown | null>(null);
   const [lost, setLost] = useState(false);
+  // A Cancel the daemon did not take: said beside the rows; the copy goes on and the row keeps its own state.
+  const [cancelNote, setCancelNote] = useState<string | null>(null);
   // Whose job each row is (only what is known: the press's account, or what the daemon put on the job; never guessed).
   const owners = useRef(new Map<number, { readonly accountId: string; readonly login: string }>());
   // After a 409: the new promise of an account, with the ids it holds; Try again presses ALL of them with it.
@@ -166,12 +168,13 @@ export function ChooseFromGithub({
   }, [working, onWorking]);
 
   /** One account's ticks, pressed with a placement that was SHOWN (the picker's, or the new one a 409 brought). */
+  /** Presses ONE account's group (the ask and the press); following the jobs is one thing for the whole project, after every press went out. */
   const runGroup = async (
     accountId: string,
     ids: readonly number[],
     alsoTicked: number,
     placement: Placed | undefined,
-  ): Promise<void> => {
+  ): Promise<CopyAnswer | undefined> => {
     const target = { project: project.id };
     try {
       // The press itself always carries the drawn placement. A single Try again asks anew and compares with the path the row showed
@@ -193,14 +196,14 @@ export function ChooseFromGithub({
             });
             if (now !== undefined) shownPaths.current.set(id, now);
           }
-          return;
+          return undefined;
         }
       }
       for (const row of sent.rows) if (row.path !== undefined) shownPaths.current.set(row.id, row.path);
       const answer = await pressCopy(client, accountId, target, ids, alsoTicked, sent);
       absorb(answer);
       onCloned();
-      await follow(accountId, answer);
+      return answer;
     } catch (cause) {
       const now = changedPlacement(cause);
       if (now !== undefined) {
@@ -213,6 +216,7 @@ export function ChooseFromGithub({
           });
         }
       } else for (const id of ids) mark(id, { kind: 'failed', reason: reasonOf(cause) });
+      return undefined;
     }
   };
 
@@ -234,10 +238,19 @@ export function ChooseFromGithub({
     const byAccount = new Map<string, number[]>();
     for (const one of picked)
       byAccount.set(one.account.id, [...(byAccount.get(one.account.id) ?? []), one.repository.id]);
+    // EVERY group is pressed first (a page closed meanwhile still sent them all); then the one follow reads the jobs of all accounts.
+    let last: { readonly accountId: string; readonly answer: CopyAnswer } | undefined;
     for (const [accountId, ids] of byAccount) {
       const drawn = groups?.find(group => group.accountId === accountId);
-      await runGroup(accountId, drawn?.ids ?? ids, drawn?.alsoTicked ?? picked.length - ids.length, drawn?.placement);
+      const answer = await runGroup(
+        accountId,
+        drawn?.ids ?? ids,
+        drawn?.alsoTicked ?? picked.length - ids.length,
+        drawn?.placement,
+      );
+      if (answer !== undefined) last = { accountId, answer };
     }
+    if (last !== undefined) await follow(last.accountId, last.answer);
     setBusy(false);
   };
 
@@ -246,6 +259,7 @@ export function ChooseFromGithub({
     const owner = owners.current.get(id);
     const job = jobIds.current.get(id);
     if (owner === undefined || job === undefined) return;
+    setCancelNote(null);
     void (async () => {
       try {
         const ended = await cancelCopy(client, owner.accountId, job);
@@ -253,9 +267,26 @@ export function ChooseFromGithub({
         const answer = await readCopyState(client, owner.accountId, project.id);
         if (alive.current) absorb(answer);
       } catch (cause) {
-        mark(id, { kind: 'failed', reason: reasonOf(cause) });
+        // Not a failed copy: the row stays as it is, the page says so and asks the daemon how it stands.
+        setCancelNote(`Could not cancel: ${reasonOf(cause)} The copying goes on.`);
+        try {
+          const answer = await readCopyState(client, owner.accountId, project.id);
+          if (alive.current) absorb(answer);
+        } catch {
+          // The next ask of the follow loop reads it again.
+        }
       }
     })();
+  };
+
+  const pressThenFollow = async (
+    accountId: string,
+    ids: readonly number[],
+    alsoTicked: number,
+    placement: Placed | undefined,
+  ): Promise<void> => {
+    const answer = await runGroup(accountId, ids, alsoTicked, placement);
+    if (answer !== undefined) await follow(accountId, answer);
   };
 
   const retry = (id: number): void => {
@@ -265,11 +296,11 @@ export function ChooseFromGithub({
     if (group?.ids.includes(id)) {
       promised.current.delete(owner.accountId);
       for (const one of group.ids) mark(one, { kind: 'next' });
-      void runGroup(owner.accountId, group.ids, group.also, group.placement);
+      void pressThenFollow(owner.accountId, group.ids, group.also, group.placement);
       return;
     }
     mark(id, { kind: 'next' });
-    void runGroup(owner.accountId, [id], 0, undefined);
+    void pressThenFollow(owner.accountId, [id], 0, undefined);
   };
 
   const cancellable = new Set(
@@ -294,6 +325,11 @@ export function ChooseFromGithub({
             retryable={retryable}
             stillLinked={false}
           />
+        )}
+        {cancelNote === null ? null : (
+          <p className="m-0 text-meta text-warn" role="status" data-repo-cancel-failed="">
+            {cancelNote}
+          </p>
         )}
         {lost ? (
           <p className="m-0 text-meta text-muted" role="status" data-repo-connection-lost="">

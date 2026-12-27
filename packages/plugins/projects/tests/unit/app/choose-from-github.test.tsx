@@ -381,4 +381,128 @@ describe('Choose from GitHub', () => {
     expect(JSON.stringify(call)).toContain('6f1f6b0e-0a37-4a53-9d8a-0d8f1cd3a111');
     await mounted.unmount();
   });
+
+  it('presses EVERY account group before it follows: the second press goes out while the first job still copies', async () => {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem(
+      `fy.repopick.project-${PROJECT.id}`,
+      JSON.stringify([
+        [1, 'github-1'],
+        [2, 'github-2'],
+      ]),
+    );
+    const calls: Call[] = [];
+    const placementOf = (id: number, owner: string) => ({
+      base: '/home/anna/work/harbour',
+      mode: 'own-folder',
+      facts: { taken: [], inProject: [], onComputer: [] },
+      rows: [{ id, path: `/home/anna/work/harbour/r${id}`, folderName: `r${id}` }],
+      key: { present: false, linked: false },
+      owner,
+    });
+    let presses = 0;
+    const client = scripted(
+      {
+        [ACCOUNTS]: [
+          { id: 'github-1', login: 'anna', keys: {} },
+          { id: 'github-2', login: 'bea', keys: {} },
+        ],
+        [READ]: (call: Call) => ({
+          account: call.params?.id,
+          login: call.params?.id === 'github-1' ? 'anna' : 'bea',
+          repositories: [call.params?.id === 'github-1' ? repo(1, 'r1') : { ...repo(2, 'r2'), owner: 'bea' }],
+          complete: true,
+          limit: 1000,
+          search: false,
+          readAt: '2026-12-27T10:00:00.000Z',
+          organisations: [],
+        }),
+        [PLACEMENT]: (call: Call) => (call.params?.id === 'github-1' ? placementOf(1, 'anna') : placementOf(2, 'bea')),
+        [COPY]: (call: Call) => {
+          presses += 1;
+          const ids = (call.body as { ids: number[] }).ids;
+          return {
+            project: PROJECT.id,
+            jobs: ids.map(id => ({
+              ...job('copying', 'Copying.'),
+              id: `6f1f6b0e-0a37-4a53-9d8a-0d8f1cd3a1${id}${id}`,
+              repositoryId: id,
+              account: call.params?.id,
+              login: call.params?.id === 'github-1' ? 'anna' : 'bea',
+            })),
+            words: 'x',
+          };
+        },
+        [STATE]: () => ({ project: PROJECT.id, jobs: [], words: 'Nothing is running.' }),
+      },
+      calls,
+    );
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+      />,
+    );
+    const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+    await press(must(mounted.container.querySelector('[data-project-choose-github]'), 'the button'));
+    await settleUntil(
+      () => !(mounted.container.querySelector<HTMLButtonElement>('[data-repo-add]')?.disabled ?? true),
+      'the button',
+      interact,
+    );
+    await press(must(mounted.container.querySelector('[data-repo-add]'), 'the press'));
+    await settleUntil(() => presses === 2, 'both presses', interact);
+    const firstState = calls.findIndex(call => call.route === STATE);
+    const secondPress = calls.map(call => call.route).lastIndexOf(COPY);
+    expect(firstState === -1 || secondPress < firstState).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('a Cancel the daemon refused is not a failed copy: the row stays, the page says so and asks again', async () => {
+    const CANCEL = 'DELETE /v1/git-accounts/:id/repositories/copy/:job';
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [ACCOUNTS]: [],
+        [CANCEL]: new Error('The daemon could not be reached.'),
+        [STATE]: {
+          project: PROJECT.id,
+          jobs: [{ ...job('copying', 'Copying.'), account: 'github-1', login: 'anna' }],
+          words: 'x',
+        },
+      },
+      calls,
+    );
+    const resume = {
+      accountId: 'github-1',
+      answer: { jobs: [{ ...job('copying', 'Copying.'), account: 'github-1', login: 'anna' }], words: 'x' },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={() => new Promise<void>(() => undefined)}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-repo-cancel="1"]') !== null, 'Cancel', interact);
+    await interact(async () =>
+      must(mounted.container.querySelector('[data-repo-cancel="1"]'), 'Cancel').dispatchEvent(clickEvent()),
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-repo-cancel-failed]') !== null,
+      'the note',
+      interact,
+    );
+    expect(mounted.container.textContent).toContain('The copying goes on.');
+    expect(mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="copying"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-repo-try-again="1"]')).toBeNull();
+    expect(calls.some(call => call.route === STATE)).toBe(true);
+    await mounted.unmount();
+  });
 });

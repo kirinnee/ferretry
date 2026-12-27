@@ -83,7 +83,7 @@ export const sincePushShort = (pushedAt: string | null, now: number): string => 
 };
 
 /** A row that cannot be ticked: the repository is in the project already (its small word says so). */
-/** Rows with no tick box: what the project holds, and what lies on this computer already (the link comes in round 2; the words say it). */
+/** Rows with no tick box: what the project holds, and what lies on this computer already (the link comes later; the words say it). */
 export const alreadyThere = (word: string | undefined): boolean => word === IN_PROJECT || word === ON_COMPUTER;
 
 const IN_PROJECT = 'in this project';
@@ -98,7 +98,7 @@ const sizeWords = (kb: number): string => {
 export interface PickContext {
   /** GitHub ids of repositories this project already has (linked, never copied again). */
   readonly here: ReadonlySet<number>;
-  /** GitHub ids of repositories whose copy lies on this computer already (not copied again; no tick: the link comes in round 2). */
+  /** GitHub ids of repositories whose copy lies on this computer already (not copied again; no tick: the link comes later). */
   readonly onComputer?: ReadonlySet<number>;
   /** Folder names already taken in the place a copy would lie. */
   readonly takenFolders: ReadonlySet<string>;
