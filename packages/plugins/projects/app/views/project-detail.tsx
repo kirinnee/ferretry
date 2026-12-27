@@ -116,7 +116,7 @@ function ProjectDetailView({
       {/* A project with no repository opens on the question; More holds the same list for every other project. */}
       {offered.selected !== 'more' && (noRepository || copying || (unfinished !== null && !resumedDone)) ? (
         <EmptyProjectQuestion
-          key={project.id}
+          key={`question-${project.id}`}
           client={client}
           daemon={daemon}
           project={project}
