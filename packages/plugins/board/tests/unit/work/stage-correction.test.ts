@@ -161,6 +161,22 @@ describe('what is only written down', () => {
     expect(noted({ stage: 'triage', triage: triage() }, 'spec', { holds })).toMatch(/F8.*F9/u);
   });
 
+  test('two open questions, a discovery that did not end clear, a plan that splits', () => {
+    const asked = (texts: readonly string[]) =>
+      triage({
+        discovery: { inquiry: 'debug' } as never,
+        assumptions: texts.map(text => ({ text, blocking: true })) as never,
+      });
+    expect(noted({ stage: 'triage', triage: asked(['dry', 'red']) }, 'spec')).toContain('2 questions of its discovery are open');
+    expect(noted({ stage: 'triage', triage: asked([]) }, 'spec')).toContain('its discovery has not ended clear');
+    const spec = workSpecOf({
+      version: 1,
+      markdown: '## Goal\n\nit is said\n\n## Plans\n\n1. the door\n2. the roof\n',
+      approved: { via: 'owner', at: NOW, by: 'owner' },
+    });
+    expect(noted({ stage: 'spec', triage: triage(), spec }, 'work')).toContain('no plans of their own');
+  });
+
   test('nobody triaged it: it may stand at its plan, and its first triage is written there', async () => {
     const w = world({ stage: 'triage', triage: undefined });
     expect((await w.say('spec')).next).toContain('nobody triaged it yet');
@@ -454,7 +470,10 @@ describe('what a step back leaves behind', () => {
     await parked.say('spec');
     expect(parked.items()).toBe(2);
 
-    const answer = await asked({ kind: 'find-out', triage: triage({ kind: 'find-out' }) });
+    // One whose plan is the owner's to say yes to.
+    const risk = { level: 'medium' as const, tags: ['hard-to-undo' as const] };
+    const answer = await asked({ kind: 'find-out', triage: triage({ kind: 'find-out', risk }) });
+    expect(answer.items()).toBe(1);
     await answer.say('done');
     await answer.say('spec');
     expect(answer.items()).toBe(2);
@@ -464,6 +483,34 @@ describe('what a step back leaves behind', () => {
     expect(await refused.no('work')).toContain('no approved spec');
     expect(refused.items()).toBe(1);
     expect(await refused.open()).toBe(true);
+  });
+
+  test('the move was not written after all: the question is back', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() }, HIS);
+    await w.spec.arrived(ID, LEAD);
+    Object.assign(w.board, {
+      write: async () => {
+        throw new BoardError('invalid', 'the disk is full');
+      },
+    });
+    expect(await w.no('triage', WHY)).toContain('the disk is full');
+    expect(w.stage()).toBe('spec');
+    expect(w.raised.approvals).toHaveLength(2);
+    expect(await w.spec.waitingFor(ID, 1)).toBe(true);
+  });
+
+  test('the task went on while its plan was being asked about: nothing is written over it', async () => {
+    const w: ReturnType<typeof world> = world(
+      { stage: 'spec', spec: PLAN() },
+      HIS,
+      {
+        whileAsking: () => {
+          w.store.cards.set(ID, { ...w.task(), work: { ...w.task().work, stage: 'parked' } });
+        },
+      },
+    );
+    await w.spec.arrived(ID, LEAD);
+    expect(w.stage()).toBe('parked');
   });
 
   test('a version the owner did not say yes to is not asked about again', async () => {
@@ -568,6 +615,12 @@ describe('what a step back leaves behind', () => {
     expect(w.waitingNotes).toEqual([
       { task: 'F2' as TaskId, text: expect.stringContaining('the wrong folder') as never },
     ]);
+
+    const full = world({ stage: 'done', spec: APPROVED_SPEC }, {}, { noteFails: true });
+    full.store.cards.set(waits.id, waits);
+    await full.say('work', 'the wrong folder');
+    expect(full.stage()).toBe('work');
+    expect(full.warned.join()).toContain('do not say that it went back');
   });
 });
 
@@ -657,6 +710,49 @@ describe('what would say something false', () => {
     const act = { kind: 'act' as const, triage: triage({ kind: 'act' }), spec: APPROVED_SPEC };
     expect(await world({ ...act, stage: 'work' }).no('built')).toContain('milestones of a make task');
     expect(await world({ stage: 'built', spec: APPROVED_SPEC }).no('proven')).toContain('no proof check');
+  });
+
+  test('with a proof check it is proven before it is done, and goes when it is', () => {
+    const spec = workSpecOf({
+      version: 1,
+      markdown: '## Goal\n\nit is said\n\n## Proven check\n\nthe shed is red after a week\n',
+      approved: { via: 'owner', at: NOW, by: 'owner' },
+    });
+    const to = (work: Partial<WorkBlock>) =>
+      correctedWork(workTask({ triage: triage(), spec, ...work }), { stage: 'done', reason: WHY }, NOW);
+    const refused = to({ stage: 'built' });
+    expect(!refused.ok && refused.error.message).toContain('the task is proven before it is done');
+    expect(to({ stage: 'proven', milestones: { builtAt: NOW, provenAt: NOW } as never }).ok).toBe(true);
+  });
+
+  test('refused half way: the task stands at the last true stage, and the refusal says which', async () => {
+    const w = world(
+      { stage: 'work', spec: APPROVED_SPEC },
+      {},
+      {
+        beforeMove: async (_id, request) => {
+          if (request.stage === 'done') throw new BoardError('blocked-by', 'nobody looked at it');
+          return undefined;
+        },
+      },
+    );
+    expect(await w.no('done', WHY)).toBe('nobody looked at it. &F1 is at built now');
+    expect(w.stage()).toBe('built');
+  });
+
+  test('the owner had taken the same work before: it is there as their act, and that is said', async () => {
+    const w: ReturnType<typeof world> = world(
+      { stage: 'work', spec: APPROVED_SPEC },
+      {},
+      {
+        beforeMove: async (_id, request) => {
+          await w.work.move(ID, { stage: request.stage, reason: 'accepted' }, OWNER);
+          return undefined;
+        },
+      },
+    );
+    expect((await w.say('built')).next).toContain('The owner accepted the same work before');
+    expect(w.task().history.at(-1)?.actor.kind).toBe('owner');
   });
 
   test('done while its own part is open is refused, a wait on another task is not', () => {
