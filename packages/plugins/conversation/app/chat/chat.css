@@ -2589,11 +2589,11 @@ button.fy-context-ring::after {
   .fy-composer-actions .fy-composer-agenda {
     flex: none;
   }
-  /* WHO GIVES WAY, IN ORDER (natalie, josey): the model's name first (it shrinks 1000 times as fast), and only if the row is still too wide the thinking
+  /* WHO GIVES WAY, IN ORDER (natalie, josey): the model's name first (it shrinks 100000 times as fast), and only if the row is still too wide the thinking
      level's WORD, with dots, down to its own 44 px (the icon always whole; the full word stays in its name and its tooltip). At rest nothing changes:
      the name is whole and the word is its own width. Speed, rings and the agenda number never give way. */
   .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
-    flex: 0 1000 auto;
+    flex: 0 100000 auto;
   }
   .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='effort'] {
     flex: 0 1 auto;
