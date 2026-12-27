@@ -92,8 +92,10 @@ export function ComposeDock({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // An empty box is not words: it is not kept to open itself again (on a phone, with the keyboard).
+      setDraftWords(key, draft => (draft !== undefined && draft.text.trim() === '' ? undefined : draft));
     };
-  }, []);
+  }, [key]);
   const store = useSyncExternalStore(
     subscribeKept,
     () => keptWordsOf(key),

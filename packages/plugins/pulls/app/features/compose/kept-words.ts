@@ -77,7 +77,27 @@ const isEmpty = (words: Kept): boolean =>
   words.unknown.length === 0 &&
   words.failure === undefined;
 
-const put = (key: string, words: Kept): void => {
+/** Words a part still holds: the comment's text, or the review's summary, a waiting line comment, or a verdict other than Comment. */
+const hasWords = (words: Kept, part: Part): boolean =>
+  part === 'comment'
+    ? words.draft !== undefined && words.draft.text.trim() !== ''
+    : words.review.body.trim() !== '' || words.pending.length > 0 || words.review.event !== 'COMMENT';
+
+/** A part with no words left that is not on its way has nothing to doubt, to blame or to remember: its doubt goes with its words. */
+const settled = (words: Kept): Kept => {
+  let next = words;
+  for (const part of ['comment', 'review'] as const) {
+    if (hasWords(next, part) || next.sending.includes(part)) continue;
+    const { [part]: _gone, ...sent } = next.sent;
+    const failure = next.failure?.part === part ? undefined : next.failure;
+    if (next.unknown.includes(part) || _gone !== undefined || failure !== next.failure)
+      next = { ...next, unknown: next.unknown.filter(p => p !== part), sent, failure };
+  }
+  return next;
+};
+
+const put = (key: string, given: Kept): void => {
+  const words = settled(given);
   if (isEmpty(words)) kept.delete(key);
   else kept.set(key, words);
   changed();
@@ -182,6 +202,12 @@ export function dropKept(key: string): void {
 
 /** Drops every kept word of one computer (it was unpaired). */
 export function forgetKeptWords(daemon: string): void {
-  for (const key of [...kept.keys()]) if ((JSON.parse(key) as unknown[])[0] === daemon) kept.delete(key);
+  for (const key of [...kept.keys()]) {
+    try {
+      if ((JSON.parse(key) as unknown[])[0] === daemon) kept.delete(key);
+    } catch {
+      // A key a dock made for itself (no computer): it is not any computer's.
+    }
+  }
   changed();
 }

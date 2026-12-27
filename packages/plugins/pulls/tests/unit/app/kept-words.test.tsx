@@ -11,7 +11,9 @@ import {
   forgetKeptWords,
   keptKey,
   keptWordsOf,
+  markFailed,
   markSending,
+  markUnknown,
   setDraftWords,
   setPendingWords,
   setReviewWords,
@@ -260,6 +262,45 @@ describe('a send outlives its page: the end of the send x where the page is', ()
       });
     }
   }
+});
+
+describe('a doubt goes with the words it was about', () => {
+  const key = keptKey('studio', ADDRESS);
+  const entry = {
+    key: 'k1',
+    commitId: 'b'.repeat(40),
+    comment: { body: 'l', path: 'a.ts', side: 'right' as const, line: 1 },
+  };
+  it('not sure, then Discard: no doubt left, also when opened again', () => {
+    setDraftWords(key, () => ({ kind: 'comment', text: 'words' }));
+    markSending(key, 'comment');
+    markUnknown(key, 'comment');
+    setDraftWords(key, () => undefined);
+    expect(keptWordsOf(key)).toBeUndefined();
+  });
+  it('Discard while on its way, then not sure: no doubt', () => {
+    setDraftWords(key, () => ({ kind: 'comment', text: 'words' }));
+    markSending(key, 'comment');
+    setDraftWords(key, () => undefined);
+    markUnknown(key, 'comment');
+    expect(keptWordsOf(key)).toBeUndefined();
+  });
+  it('a review emptied (lines removed, summary emptied) after a refusal: no reason left', () => {
+    setPendingWords(key, () => [entry]);
+    setReviewWords(key, () => ({ body: 'summary', event: 'COMMENT' }));
+    markSending(key, 'review');
+    markFailed(key, 'review', 'refused');
+    setPendingWords(key, () => []);
+    setReviewWords(key, () => ({ body: '', event: 'COMMENT' }));
+    expect(keptWordsOf(key)).toBeUndefined();
+  });
+  it('an approval without words keeps its doubt', () => {
+    setReviewWords(key, () => ({ body: '', event: 'APPROVE' }));
+    markSending(key, 'review');
+    markUnknown(key, 'review');
+    expect(keptWordsOf(key)?.unknown).toEqual(['review']);
+    dropKept(key);
+  });
 });
 
 describe('what was sent is spent and what came after stays', () => {
