@@ -301,7 +301,7 @@ describe('Auto with a tunnel published', () => {
     await p.passes(LOOK_AGAIN_MS[0]);
     expect(await p.ask()).toBe(200);
     expect(p.names).toEqual(['relay']);
-    expect(p.reason()).toContain('slower than the relay');
+    expect(p.reason()).toContain('too slowly to move to');
     expect(p.held(TUNNEL_HOST)).toBe(0);
 
     // A little slower is no reason to stay on a relay.
@@ -310,6 +310,27 @@ describe('Auto with a tunnel published', () => {
     expect(await p.ask()).toBe(200);
     expect(p.names).toEqual(['relay', 'webrtc']);
     p.r.fx.layer.close();
+  });
+
+  test('a way whose own answer takes seconds is never moved to, however slow the relay is, and a quick one beside a slow relay is', async () => {
+    for (const relayMs of [2_000, undefined]) {
+      const p = await page({ peer: { kind: 'dead' }, ...(relayMs === undefined ? {} : { relayMs }) });
+      expect(await p.ask()).toBe(200);
+      await settle();
+      p.hosts[PEER_HOST] = p.answersIn('webrtc', 2_000);
+      await p.passes(LOOK_AGAIN_MS[0]);
+      expect(await p.ask()).toBe(200);
+      expect(p.names).toEqual(['relay']);
+      expect(p.reason()).toContain('too slowly to move to');
+      expect(p.held(PEER_HOST)).toBe(0);
+      expect(carriedOver(p.r.fx).filter(line => line.endsWith('webrtc'))).toEqual([]);
+
+      p.hosts[PEER_HOST] = p.answersIn('webrtc', 200);
+      await p.passes(LOOK_AGAIN_MS[1] ?? 0);
+      expect(await p.ask()).toBe(200);
+      expect(p.names).toEqual(['relay', 'webrtc']);
+      p.r.fx.layer.close();
+    }
   });
 
   test('a page on a living tunnel looks for nothing', async () => {

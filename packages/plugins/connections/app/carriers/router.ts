@@ -172,18 +172,20 @@ const TUNNEL_LOOKUP_TIMEOUT_MS = 10_000;
 const WEBRTC_LEG_DEADLINE_MS = WEBRTC_GATHER_CAP_MS + WEBRTC_CONNECT_DEADLINE_MS + DIRECT_SESSION_DEADLINE_MS;
 /** How long a better way may take to say `ready` and answer one ping before it counts as none. */
 export const BETTER_WAY_ANSWERS_MS = 5_000;
+/** A way whose own answer takes longer than this is never moved to: a line that slow ends WebRTC, and a session opened anew on it takes minutes. */
+const TOO_SLOW_TO_MOVE_MS = 1_000;
 /**
- * Whether a way that answered one ping in `ms` is worth the move from a relay whose last round trip was `relayMs`: not when it
- * is clearly slower. Nothing known about the relay speaks for the move.
+ * Whether a way that answered one ping in `ms` is worth the move from a relay whose last round trip was `relayMs`: not when it takes
+ * seconds, whatever the relay needs, and not when it is clearly slower than the relay. Nothing known about the relay speaks for the move.
  */
 const worthMoving = (ms: number, relayMs: number | undefined): boolean =>
-  relayMs === undefined || ms <= 1.5 * relayMs + 100;
+  ms <= TOO_SLOW_TO_MOVE_MS && (relayMs === undefined || ms <= 1.5 * relayMs + 100);
 /** Sessions still on the relay this long after the page moved are asked once more to follow. */
 export const STRAGGLERS_MS = 30_000;
 /** Said when WebRTC opened a channel and the machine said nothing on it. */
 const WEBRTC_SILENT = 'the peer-to-peer connection opened and the machine did not answer on it';
-/** Said when WebRTC answered, and clearly later than the relay does. */
-const WEBRTC_SLOWER = 'the peer-to-peer connection answered, and slower than the relay';
+/** Said when WebRTC answered, and not soon enough to be worth the move. */
+const WEBRTC_SLOWER = 'the peer-to-peer connection answered, and too slowly to move to';
 /** What the panel says after a page moved from a relay to the machine's tunnel. */
 const MOVED_TO_TUNNEL =
   'Connected over Cloudflare tunnel — it answered while a relay carried this page, so the page moved.';
@@ -856,7 +858,7 @@ export class CarrierRouter {
 
   /**
    * ONE LOOK FOR A BETTER WAY, beside the relay that carries: the machine's tunnel, and where it has none (or that one says
-   * nothing) WebRTC. A way counts only once the machine itself said `ready` on it and answered a ping, not clearly slower than the relay does. Nothing of any
+   * nothing) WebRTC. A way counts only once the machine itself said `ready` on it and answered a ping, soon enough to be worth it ({@link worthMoving}). Nothing of any
    * session crosses it yet, and why WebRTC did not come is told beside the relay's name.
    */
   async #lookForBetter(daemonId: string, signal: AbortSignal): Promise<LookOutcome> {
