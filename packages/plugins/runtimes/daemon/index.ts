@@ -392,20 +392,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           standsElsewhere: generic.standsElsewhere,
         }),
       );
-      // The command lookups are made ahead of a read of what is installed, but NEVER waited for here: a lookup that waits for a read of
-      // this plugin's own files (which wait for the rows derived here) would hold a boot for ever. Until one lookup has finished
-      // it is not known what is installed (nothing derives on a tool of its own for a login Claude Code or Codex could take).
-      let primed = false;
       installedNow = async () => {
-        if (!primed) {
-          void assembly.primeInstalled?.().then(
-            () => {
-              primed = true;
-            },
-            () => undefined,
-          );
-          return undefined;
-        }
+        // The command lookups are made ahead of a read of what is installed: the one lookup every such read begins with.
+        await assembly.primeInstalled?.();
         return assembly.installed?.();
       };
 

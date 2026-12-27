@@ -18,7 +18,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { windowOf } from '@ferretry/core-ferrets/contract';
 import { LoginIdSchema, type LoginsApi } from '@ferretry/plugin-logins/contract';
-import { instantFromEpochMs, minutes } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds, minutes } from '@ferretry/std';
 import {
   RUNTIME_ITEMS,
   RUNTIMES_PINS,
@@ -113,6 +113,9 @@ const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSet
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 /** How long one reading of the logins and the installed agents serves every entry that asks about the derived rows. */
 const DERIVE_KEPT_MS = 1000;
+/** How long a request waits for the logins before it answers with the rows it knew, and how long that answer is then kept. */
+const DERIVE_WAIT_MS = 5000;
+const DERIVE_STALE_MS = 30_000;
 /** How long an agent found installed is believed without asking its program again. */
 const INSTALLED_KEPT_MS = 60_000;
 /** What a row says of a machine sign-in's account: the harness's own CLI keeps it, and none of them tells its account name without a sign-in. */
@@ -293,7 +296,18 @@ export class GenericRuntimes {
     this.#deriving ??= this.deriveNow().finally(() => {
       this.#deriving = undefined;
     });
-    await this.#deriving;
+    // The logins are another plugin's answer, and a daemon just started may not give it for a long while (a first machine reads
+    // nothing yet): a request never waits for it beyond a few seconds, answers with the rows it knew, and asks again after a while.
+    let cancel = (): void => undefined;
+    const late = new Promise<true>(resolve => {
+      cancel = this.deps.kernel.clock.after(milliseconds(DERIVE_WAIT_MS), () => resolve(true));
+    });
+    try {
+      if ((await Promise.race([this.#deriving.then(() => false as const), late])) === true)
+        this.#derivedAt = this.deps.kernel.clock.nowMs() + DERIVE_STALE_MS - DERIVE_KEPT_MS;
+    } finally {
+      cancel();
+    }
   }
   /** Agents found installed, by key, and when (kernel clock). */
   readonly #foundAt = new Map<string, number>();

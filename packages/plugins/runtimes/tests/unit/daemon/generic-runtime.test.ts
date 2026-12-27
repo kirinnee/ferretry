@@ -2667,6 +2667,17 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
     expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('key')).toMatchObject({ label: 'Mine' });
   });
 
+  test('logins that never answer do not hold a request: it answers after a few seconds with the rows it knew, and asks again later', async () => {
+    const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+    f.logins.list = () => new Promise(() => undefined);
+    const clock = f.kernel.clock as unknown as { advance(by: number): Promise<void> };
+    const asked = f.api.list();
+    await clock.advance(5000);
+    expect((await asked).map(row => row.id as string)).toEqual([]);
+    // Kept for a while: the next request does not wait again.
+    expect((await f.api.list()).map(row => row.id as string)).toEqual([]);
+  });
+
   test('the setup scan says which tools have a ready row', async () => {
     const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
     const scan = (await f.host.request('GET', '/v1/runtimes/setup/scan')).json<{
