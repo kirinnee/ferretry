@@ -197,7 +197,9 @@ export function RingsGroup({ rings, note, onOpenContext, alert, quiet }: RingsGr
             {rings.map(ring => (
               <li className="fy-rings-sheet__line" data-ring={ring.key} key={ring.key}>
                 <span className="fy-rings-sheet__name">{ring.word}</span>
-                <span className="fy-rings-sheet__free">{ring.free ?? 'unknown'}</span>
+                <span className="fy-rings-sheet__free">
+                  {ring.free ?? (ring.percent === undefined ? '' : 'unknown')}
+                </span>
                 <span className="fy-rings-sheet__number" data-tone={ringTone(ring.percent)}>
                   {ringNumber(ring.percent)}
                 </span>
