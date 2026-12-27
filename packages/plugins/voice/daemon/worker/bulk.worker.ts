@@ -6,30 +6,16 @@
  * A failure says what failed and never a path. Started on its own (`fyd --check`) it answers a probe and does nothing else.
  */
 import { getPriority, setPriority } from 'node:os';
-import { isMainThread } from 'node:worker_threads';
 import { BulkError, hashFile, Puts } from './bulk-ops.ts';
 import type { BulkRequest, HostReply } from '../lib/host/protocol.ts';
 
+/** The host's one word to this lane on Linux: stand `by` behind the level you were started with. It has no id and is never answered. */
+type BulkBehind = { readonly kind: 'bulk.behind'; readonly by: number };
+
 declare const self: {
-  onmessage: ((event: { readonly data: BulkRequest }) => void) | null;
+  onmessage: ((event: { readonly data: BulkRequest | BulkBehind }) => void) | null;
   postMessage(reply: HostReply | { readonly probe: true; readonly ok: true }): void;
 };
-
-/**
- * The bulk lane lowers ITSELF, once, here at its own start: a 700 MB hash or a download must not run level with speech (`docs/voice/host.md`).
- * On Linux a priority belongs to a thread: `setPriority(0, ...)` lowers the calling thread (and what it starts later), nothing else of the host.
- * On macOS it belongs to the process: this would lower the whole host, so a Mac keeps what it had (the host lowered itself at its start, as
- * before) until its own cure has a real Mac run. A normal process can never raise itself again, so there is no way back and none is tried.
- */
-const BULK_BEHIND = 10;
-if (!isMainThread && process.platform === 'linux') {
-  try {
-    // Behind what the host was STARTED with, never a fixed number: a Ferretry started at nice 10 by a unit has its bulk lane at 19, still behind speech.
-    setPriority(0, Math.min(19, getPriority(0) + BULK_BEHIND));
-  } catch {
-    // A system that will not say runs the lane at the priority it has: nothing to do about it.
-  }
-}
 
 const puts = new Puts();
 
@@ -55,6 +41,16 @@ self.onmessage = event => {
   const request = event.data;
   if ((request as { probe?: unknown }).probe === true) {
     self.postMessage({ probe: true, ok: true });
+    return;
+  }
+  if (request.kind === 'bulk.behind') {
+    try {
+      // Behind what the host was STARTED with, never a fixed number: a Ferretry started at nice 10 by a unit has its bulk lane at 19, still behind speech.
+      // On Linux a priority belongs to a thread, so this lowers only this lane; the host sends the word on Linux alone, a Mac keeps what it had.
+      setPriority(0, Math.min(19, getPriority(0) + request.by));
+    } catch {
+      // A system that will not say runs the lane at the priority it has: nothing to do about it.
+    }
     return;
   }
   void answer(request).then(

@@ -31,12 +31,19 @@ const FRAME_FD = 3;
  * What a Mac's host still asks for at its start: a little behind the daemon and the ferrets' work, nice only. On macOS a priority belongs to the
  * PROCESS, so the host cannot lower one lane alone; its own cure waits for a real Mac run (docs/voice/host.md). On LINUX the host lowers nothing:
  * a priority belongs to a thread there, the real-time lane (speaking, hearing, voice detection, Opus) stays at the level it was started with, and
- * only the bulk thread lowers itself at its own start (`bulk.worker.ts`).
+ * only the bulk thread lowers itself when the host tells it to (`bulk.behind`, below).
  */
 const MAC_HOST_NICE = 10;
 
 /** The channel number the bulk lane answers under when it ends on its own. */
 const BULK_CHANNEL = 0;
+
+/**
+ * How far the bulk lane stands behind the level the host was STARTED with, on Linux (`docs/voice/host.md`): a 700 MB hash or a download must not
+ * run level with speech. THE HOST DECIDES, because it is its own process and may ask for the platform (`bulk.worker.ts` may not): it tells the lane
+ * once, as the first message, and a Mac never sends it. The lane lowers only itself, and a normal process can never raise itself again.
+ */
+const BULK_BEHIND = 10;
 
 /** One frame, whole, on the frame descriptor: a pipe that is full only means the daemon has not read yet, so wait and go on. */
 function sendFrame(frame: Uint8Array): void {
@@ -127,7 +134,11 @@ async function host(): Promise<void> {
       return;
     }
     if (request.kind.startsWith('bulk.')) {
-      bulk ??= start('bulk', BULK_CHANNEL);
+      if (bulk === undefined) {
+        bulk = start('bulk', BULK_CHANNEL);
+        // Before the first real request: a worker's messages keep their order.
+        if (process.platform === 'linux') bulk.postMessage({ kind: 'bulk.behind', by: BULK_BEHIND });
+      }
       bulk.postMessage(message, [...buffers]);
       return;
     }
