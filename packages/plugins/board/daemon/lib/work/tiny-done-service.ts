@@ -7,6 +7,7 @@ import { effectiveAssignee } from '../board/index.ts';
 import type { OwnItem } from './job-result.ts';
 import { isNotCommitted } from './not-committed.ts';
 import type { RealChange } from './real-change.ts';
+import { sinceStepBack } from './step-back.ts';
 import { endsByItself, toldAtWork, workBegan, workIsThere } from './tiny-done.ts';
 
 export interface TinyDonePorts {
@@ -71,7 +72,9 @@ export class TinyDoneService {
     // Done would end what still runs on it (a watch), and he would never hear what it sees. Asked first and again on every tick; who cannot say throws, and it waits.
     if ((await this.ports.watched()).includes(id)) return false;
     const alone = (await this.ports.heldBy(ferret)).every(held => held === id);
-    const told = toldAtWork(id, workBegan(task), await this.ports.own(ferret, id), alone);
+    // What he read before the task went back is about the work of then.
+    const own = (await this.ports.own(ferret, id)).filter(item => sinceStepBack(task, item.at));
+    const told = toldAtWork(id, workBegan(task), own, alone);
     if (told === undefined || told === 'waits') return true;
     const change = await this.ports.change(task);
     if (change.kind === 'later') return false;
