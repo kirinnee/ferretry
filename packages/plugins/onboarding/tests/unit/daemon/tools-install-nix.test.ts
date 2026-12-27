@@ -34,6 +34,8 @@ interface World {
   readonly said?: string[];
   /** Once a program has been started the machine can no longer be read. */
   readonly readFailsOnceStarted?: boolean;
+  /** The data folder is asked about this many times without trouble, then the next question throws. */
+  readonly homeAnswers?: number;
 }
 
 const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
@@ -47,6 +49,7 @@ function world(options: World) {
   const runs: Array<{ program: string; text: string }> = [];
   const calls: string[] = [];
   const unreadable = { now: false };
+  const asked = { home: 0 };
   const probe: HostProbe = {
     platform: 'linux',
     which: async name => (programs.has(name) ? `/x/${name}` : undefined),
@@ -103,7 +106,11 @@ function world(options: World) {
       choose: async way => {
         calls.push(`choose:${way}`);
       },
-      dataHome: async () => options.home ?? '/home/sam/.ferretry',
+      dataHome: async () => {
+        asked.home += 1;
+        if (options.homeAnswers !== undefined && asked.home > options.homeAnswers) throw new Error('the kernel does not answer');
+        return options.home ?? '/home/sam/.ferretry';
+      },
     },
   });
   return { job, runs, calls, programs, linked };
@@ -632,15 +639,10 @@ describe('what a person is told when the press could not be finished', () => {
     expect(job.nix).toEqual({ state: 'left-out', why: 'This one needs your computer’s password.' });
   });
 
-  test('the program cannot even be started: nothing stays "waiting"; Nix is left out, every tool says it could not tell, the job is finished', async () => {
-    const w = world({
-      root: () => {
-        throw new Error('no sh');
-      },
-    });
+  test('the press breaks in the middle (the data folder stops answering when the person part starts): nothing stays "waiting", every tool says it could not tell, the job is finished', async () => {
+    const w = world({ there: true, person: goodPerson, homeAnswers: 3 });
     const job = await finished(w.job, await w.job.start([...tools], BY, undefined, 'nix'));
     expect(job.state).toBe('finished');
-    expect(job.nix).toEqual({ state: 'left-out', why: 'The Nix installer stopped, so the system’s own packages are used.' });
     expect(wordsOf(job)).toEqual([
       ['tmux', 'failed', 'Ferretry could not tell whether it is here.'],
       ['git', 'failed', 'Ferretry could not tell whether it is here.'],
