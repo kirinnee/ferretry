@@ -434,16 +434,16 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
       expect(small.store.cards.get(F8)?.work.stage).toBe('work');
     }
 
-    // The topic goes on without him, but not for this.
+    // A ferret's idea goes on without him on such a topic, but not with this beside his press.
     const topic = { ferret: 'lead', id: 'A7' };
     const work = { kind: 'make', stage: 'spec', topic, triage: triage({ risk: medium }) } as const;
     const markdown = PLAN_SECTIONS.map(
       name => `## ${name}\n${name === 'Decisions' ? '- It says tomatoes (owner)' : 'It says tomatoes.'}\n`,
     ).join('\n');
-    const asked = on(says('and delete the old accounts'), wish({ ...typo, work }));
+    const asked = on(says('and delete the old accounts'), wish({ ...typo, askedBy: 'agent', work }));
     expect((await asked.spec.write(F8, { markdown }, LEAD)).approval).toMatchObject({ approver: 'owner' });
-    const alone = on(says('and bold, please'), wish({ ...typo, work }));
-    expect((await alone.spec.write(F8, { markdown }, LEAD)).approval.approver).not.toBe('owner');
+    const alone = on(says('and bold, please'), wish({ ...typo, askedBy: 'agent', work }));
+    expect((await alone.spec.write(F8, { markdown }, LEAD)).approval.approver).toBe('none');
   });
 
   test('a harmless wish stays tiny, and so does a question', async () => {
