@@ -9,10 +9,11 @@ import { codecOverThread, type OpusThread } from '../../../daemon/lib/stream/opu
 import { processSpawn } from '../../support/daemon/process-spawn.ts';
 
 /**
- * THE PRIORITY OF EACH THREAD OF THE REAL VOICE HOST (Linux: a priority belongs to a thread). The real-time lane (speaking, hearing,
- * voice detection, Opus) keeps the level the host was started with, 0; only the BULK thread lowers itself, to 10, at its own start. Read
- * back from `/proc/<pid>/task/*\/stat`, field 19 (nice), while a hash runs AND the sound codec has a thread of its own. The old host
- * lowered the whole process to 10 at its start, so every lane, speech included, ran behind the ferrets' work.
+ * THE PRIORITY OF EACH THREAD OF THE REAL VOICE HOST (Linux: a priority belongs to a thread, read back from `/proc/<pid>/task/*\/stat`,
+ * field 19). The host lowers nothing at its start, so its real-time lane (speaking, hearing, voice detection, Opus) runs at the level the host
+ * was STARTED with, whatever that is (0 for a person's shell, 10 under a `nice -n 10` or a unit); only the BULK thread (hashes, downloads) lowers
+ * itself, at its own start, ten behind that level and at most 19. The old host lowered the whole process to 10 at its start, so every lane,
+ * speech included, ran behind the ferrets' work.
  */
 const spawns = processSpawn();
 afterAll(() => {
@@ -30,31 +31,37 @@ async function nices(pid: number): Promise<Map<number, number>> {
   for (const tid of await readdir(`/proc/${String(pid)}/task`)) {
     const stat = await readFile(`/proc/${String(pid)}/task/${tid}/stat`, 'utf8').catch(() => '');
     // The name (field 2) may hold spaces and brackets: the fields after the LAST ')' start at field 3, so nice (19) is the 17th of them.
-    const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    const nice = Number(rest[16]);
+    const nice = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[16]);
     if (Number.isFinite(nice)) found.set(Number(tid), nice);
   }
   return found;
 }
 
 describe.skipIf(process.platform !== 'linux')('the priority of each thread of the real voice host', () => {
-  test('speech, hearing, detection and Opus stay at 0; the bulk thread lowers itself to 10 and only it', async () => {
+  test('the real-time lane keeps the host\u2019s own level; the bulk thread lowers itself ten behind it, at most 19, and nothing else moves', async () => {
     const root = await mkdtemp(join(tmpdir(), 'voice-host-priority-'));
     try {
-      // A big sparse file to hash: the bulk thread is busy while the priorities are read.
-      await makeBigFile(root);
+      // A big sparse file to hash: the bulk thread is busy while the levels are read.
+      await writeFile(join(root, 'big'), '');
+      await truncate(join(root, 'big'), 2 * 1024 * 1024 * 1024);
       const host = new VoiceHost({ spawn: spawns, clock: fixedClock(), command: voiceHostCommand() });
+      // The sound codec runs on a thread of its own (a stand-in for the speech, hearing and detection threads of the same lane).
       const codec = codecOverThread(() => host.channel('opus', 'sound codec') as unknown as OpusThread, 'clean');
       await codec.encode(new Int16Array(UNIT_SAMPLES));
+      const pid = spawns.pids.at(-1) as number;
+      const before = await nices(pid);
+      // The host's own level is the one it was started with (the main thread's, thread id = pid): the lane's threads all stand at it.
+      const level = before.get(pid) as number;
+      expect([...before.values()].every(nice => nice === level)).toBe(true);
       const hashing = host.bulk.hash({ dir: root, name: 'big', bytes: 2 * 1024 * 1024 * 1024, sha256: '0'.repeat(64) });
       await Bun.sleep(400);
-      const pid = spawns.pids.at(-1) as number;
-      const seen = [...(await nices(pid)).values()];
-      // The main thread (the host's own, thread id = pid) and the Opus worker run at the host's own level, 0; one thread, the bulk lane, runs at 10.
-      expect((await nices(pid)).get(pid)).toBe(0);
-      expect(seen.filter(nice => nice === 10)).toHaveLength(1);
-      expect(seen.filter(nice => nice === 0).length).toBeGreaterThanOrEqual(2);
-      expect(seen.every(nice => nice === 0 || nice === 10)).toBe(true);
+      const after = await nices(pid);
+      // No thread that was there moved (a normal process never raises itself, and this one lowers nothing but the bulk lane).
+      for (const [tid, nice] of before) if (after.has(tid)) expect(after.get(tid)).toBe(nice);
+      // At least one thread is behind, by ten and at most 19: the bulk lane.
+      const behind = [...after.entries()].filter(([tid, nice]) => !before.has(tid) && nice > level);
+      expect(behind.length).toBeGreaterThanOrEqual(1);
+      for (const [, nice] of behind) expect(nice).toBe(Math.min(19, level + 10));
       await hashing.catch(() => undefined);
       await host.terminate();
     } finally {
@@ -62,8 +69,3 @@ describe.skipIf(process.platform !== 'linux')('the priority of each thread of th
     }
   }, 60_000);
 });
-
-async function makeBigFile(root: string): Promise<void> {
-  await writeFile(join(root, 'big'), '');
-  await truncate(join(root, 'big'), 2 * 1024 * 1024 * 1024);
-}

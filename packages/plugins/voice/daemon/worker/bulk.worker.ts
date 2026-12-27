@@ -5,7 +5,7 @@
  *
  * A failure says what failed and never a path. Started on its own (`fyd --check`) it answers a probe and does nothing else.
  */
-import { setPriority } from 'node:os';
+import { getPriority, setPriority } from 'node:os';
 import { isMainThread } from 'node:worker_threads';
 import { BulkError, hashFile, Puts } from './bulk-ops.ts';
 import type { BulkRequest, HostReply } from '../lib/host/protocol.ts';
@@ -21,10 +21,11 @@ declare const self: {
  * On macOS it belongs to the process: this would lower the whole host, so a Mac keeps what it had (the host lowered itself at its start, as
  * before) until its own cure has a real Mac run. A normal process can never raise itself again, so there is no way back and none is tried.
  */
-export const BULK_NICE = 10;
+const BULK_BEHIND = 10;
 if (!isMainThread && process.platform === 'linux') {
   try {
-    setPriority(0, BULK_NICE);
+    // Behind what the host was STARTED with, never a fixed number: a Ferretry started at nice 10 by a unit has its bulk lane at 19, still behind speech.
+    setPriority(0, Math.min(19, getPriority(0) + BULK_BEHIND));
   } catch {
     // A system that will not say runs the lane at the priority it has: nothing to do about it.
   }
