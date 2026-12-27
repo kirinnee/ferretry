@@ -160,7 +160,8 @@ export class AskDesk {
     // Not while the handshake is open: the session id is set early (so a resumed agent's re-sends are placed), but nothing can be asked
     // of the person yet. The agent is told no and goes on to answer the handshake.
     if (state.starting || !parsed.success || parsed.data.sessionId !== state.sessionId) {
-      this.ports.respondError(id, -32602, 'invalid params');
+      // Written first; not written (a restart is letting go) = nothing is committed, so the line is read again after the join.
+      if (!this.ports.respondError(id, -32602, 'invalid params')) return Promise.resolve();
       return this.#commit({ t: 'closed', at: state.at }, this.#line).catch(() => undefined);
     }
     return this.#handle(id, parsed.data).catch(error => {
