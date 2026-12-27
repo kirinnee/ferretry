@@ -431,28 +431,50 @@
 .fy-inbox-head__filters:is([data-more='end'], [data-more='both']) {
   --fade-end: 24px;
 }
-.fy-inbox-head__filters .kt-tab {
-  flex: none;
-  min-height: 2.25rem;
-  /* Little side space, the words unchanged: all four tabs fit at 390 beside the three tools with a number on each (Needs you 30, Updates 12, Later 3). */
-  padding-inline: 0.09375rem;
+/* REAL TABS (natalie's drawing, 6a): a 3 px line under the chosen one, no fill; the number in a small round ground; the phone's tabs share the room, wide ones
+   stand 14 px apart. The app loads the shared `.kt-tab` AFTER this file, so what it sets too is said here with both classes. */
+.fy-inbox-head__filters .kt-tab,
+.fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
+  flex: 1 0 auto;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding-inline: 3px;
+  gap: 5px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  clip-path: none;
+  background: none;
+  color: var(--fg-soft);
+  font-size: 14px;
   scroll-margin-inline: 28px;
 }
-/* The number is a little shorter than the word (the word keeps its size), so three numbers still leave room for the four words. */
-.fy-inbox-head__n {
-  font-size: 0.8em;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  word-spacing: -0.1em;
-}
-/* The chosen filter is seen at one glance. */
 .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+  font-weight: 700;
 }
-@media (pointer: coarse) {
-  .fy-inbox-head__filters .kt-tab {
-    min-height: 2.75rem;
+.fy-inbox-head__n {
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--surface-3);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+[aria-pressed='true'] > .fy-inbox-head__n {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+@container inbox-head (min-width: 480px) {
+  .fy-inbox-head__filters .kt-tab,
+  .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
+    flex: none;
+    padding-inline: 14px;
   }
 }
 .fy-inbox-head__tool,
@@ -466,21 +488,38 @@
   height: 2.75rem;
   padding: 0;
 }
-/* "Answer quickly": the sign alone below 640 px of the head's OWN width (never the window's: the Inbox also stands in a narrow panel), the words beside it from there. */
+/* "Answer quickly" (natalie's drawing, 6b/6a): WIDE (the page's own width from 480 px, never the window's: the Inbox also stands in a narrow panel) the words and
+   the sign in the head's one line; on a PHONE the first line of the list, 44 px, as wide as it, scrolling away with it, as in version 4. */
 .fy-inbox-head {
   container: inbox-head / inline-size;
 }
-.fy-inbox-head__quick-words {
-  display: none;
+.fy-places {
+  container: inbox-page / inline-size;
 }
-@container inbox-head (min-width: 640px) {
+.kt-btn.fy-inbox-head__quick {
+  display: none;
+  width: auto;
+  height: 34px;
+  min-height: 0;
+  margin-inline: 8px;
+  padding-inline: 14px;
+  gap: 6px;
+  font-weight: 700;
+}
+.kt-btn.fy-inbox-quick-line {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 700;
+}
+@container inbox-page (min-width: 480px) {
   .kt-btn.fy-inbox-head__quick {
-    width: auto;
-    padding-inline: var(--gap-sm);
-    gap: var(--gap-xs);
+    display: inline-flex;
   }
-  .fy-inbox-head__quick-words {
-    display: inline;
+  .kt-btn.fy-inbox-quick-line {
+    display: none;
   }
 }
 .fy-inbox-head .fy-more-menu > summary {

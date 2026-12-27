@@ -84,17 +84,14 @@ export function InboxHead({
       </button>
       {answerQuickly === undefined || answerQuickly.rows === 0 ? null : (
         <Button
-          aria-label="Answer quickly"
-          className="fy-inbox-head__tool fy-inbox-head__quick"
-          data-answer-quickly=""
+          className="fy-inbox-head__quick"
+          data-answer-quickly="head"
           onClick={answerQuickly.onPress}
-          title="Answer quickly"
           type="button"
           variant="primary"
         >
-          {/* The words come from 640 px of the head's own width; below it the sign alone, the size of the other tools (natalie, 2026-12-26). */}
-          <Zap aria-hidden="true" size={20} />
-          <span className="fy-inbox-head__quick-words">Answer quickly</span>
+          <Zap aria-hidden="true" size={18} />
+          Answer quickly
         </Button>
       )}
       {close === undefined ? null : (
@@ -110,5 +107,22 @@ export function InboxHead({
         </Button>
       )}
     </header>
+  );
+}
+
+/** "Answer quickly" on a phone: the first line of the list, 44 px, as wide as it; it scrolls away with the list (the head keeps the words for a wide screen). */
+export function AnswerQuicklyLine({ rows, onPress }: { readonly rows: number; readonly onPress: () => void }) {
+  if (rows === 0) return null;
+  return (
+    <Button
+      className="fy-inbox-quick-line"
+      data-answer-quickly="line"
+      onClick={onPress}
+      type="button"
+      variant="primary"
+    >
+      <Zap aria-hidden="true" size={18} />
+      Answer quickly
+    </Button>
   );
 }

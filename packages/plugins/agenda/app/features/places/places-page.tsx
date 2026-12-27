@@ -14,7 +14,7 @@ import { boardOf } from '../../lib/ask-answer.ts';
 import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
 import { openRequest, topicAddress, useRequestCardAsks, useRouter } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
-import { InboxHead } from './inbox-head.tsx';
+import { AnswerQuicklyLine, InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
 import { useRequestsFeed } from './requests-feed.ts';
@@ -127,6 +127,9 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
           onSearch={() => setSearchOpen(open => !open)}
           searching={searchOpen}
         />
+      )}
+      {deck !== null ? null : (
+        <AnswerQuicklyLine onPress={() => openDeck(sortable ?? [])} rows={sortable?.length ?? 0} />
       )}
       {banner}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}

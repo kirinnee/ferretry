@@ -400,31 +400,55 @@ for (const width of [390, 1280]) {
     );
 }
 
-/** "Answer quickly" shows its words from 640 px of the head's OWN width and the sign alone below, and is a button in the line (no "…" menu). */
-for (const [width, words] of [
+/**
+ * "Answer quickly" (natalie's drawing): WIDE the words and the sign in the head's one line, on a PHONE the first line of the list, 44 px, as wide as it (never both),
+ * and the tabs are real tabs: a 3 px line under the chosen one, no fill, the number in a round ground.
+ */
+for (const [width, wide] of [
   [390, false],
   [1280, true],
 ] as const)
   check(
-    `Answer quickly: ${words ? 'words and sign' : 'the sign alone'} at ${width}, a button in the head's one line`,
+    `Answer quickly is ${wide ? 'in the head' : 'the first line of the list'} and the tabs have their line, at ${width}`,
     () =>
       scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
         await run.goto('/?theme=watercolour-dark&style=paint&place=inbox');
         await page.waitForSelector('[data-answer-quickly]');
         await settled(page);
         const seen = await page.evaluate(() => {
-          const button = document.querySelector('[data-answer-quickly]') as HTMLElement | null;
-          const word = document.querySelector('.fy-inbox-head__quick-words') as HTMLElement | null;
-          const head = document.querySelector('.fy-inbox-head')?.getBoundingClientRect();
-          const box = button?.getBoundingClientRect();
+          const shown = (selector: string): DOMRect | null => {
+            const node = document.querySelector(selector);
+            if (node === null || getComputedStyle(node).display === 'none') return null;
+            return node.getBoundingClientRect();
+          };
+          const head = shown('.fy-inbox-head');
+          const inHead = shown('[data-answer-quickly="head"]');
+          const line = shown('[data-answer-quickly="line"]');
+          const page = shown('.fy-places');
+          const chosen = document.querySelector('.fy-inbox-head__filters .kt-tab[aria-pressed="true"]');
+          const number = chosen?.querySelector('.fy-inbox-head__n');
+          const style = chosen === null ? null : getComputedStyle(chosen);
           return {
-            label: button?.getAttribute('aria-label'),
-            words: word === null ? null : getComputedStyle(word).display !== 'none',
-            inLine: head !== undefined && box !== undefined && box.top >= head.top - 1 && box.bottom <= head.bottom + 1,
+            head: inHead !== null && head !== null && inHead.top >= head.top - 1 && inHead.bottom <= head.bottom + 1,
+            line:
+              line === null
+                ? null
+                : { height: Math.round(line.height), wide: page !== null && Math.abs(line.width - page.width) <= 1 },
             menu: document.querySelector('[data-agenda-more]') !== null,
+            underline: style === null ? null : `${style.borderBottomWidth} ${style.backgroundColor}`,
+            round: number === null || number === undefined ? null : getComputedStyle(number).borderTopLeftRadius,
           };
         });
-        expect(seen).toEqual({ label: 'Answer quickly', words, inLine: true, menu: false });
+        expect(seen.menu, 'no "…" menu in the head').toBe(false);
+        expect(seen.head, 'the words stand in the head only on a wide page').toBe(wide);
+        if (wide) expect(seen.line).toBeNull();
+        else
+          expect(seen.line, 'a phone: the first line of the list, 44 px, as wide as the page').toEqual({
+            height: 44,
+            wide: true,
+          });
+        expect(seen.underline, 'a 3 px line under the chosen tab and no fill').toBe('3px rgba(0, 0, 0, 0)');
+        expect(seen.round, 'the number sits in a round ground').toBe('9px');
         expect(run.errors).toEqual([]);
       }),
   );
