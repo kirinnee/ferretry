@@ -328,8 +328,8 @@ describe('an app call asks', () => {
     await tick();
     expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
     expect(r.steps.map(step => [step.event?.t ?? 'line', step.own])).toEqual([
-      ['line', undefined],
-      ['chose', undefined],
+      ['line', false],
+      ['chose', false],
     ]);
     making.release();
     await settle(r.desk);
@@ -338,7 +338,7 @@ describe('an app call asks', () => {
     r.desk.cancelAll();
     r.desk.closeAll();
     await settle(r.desk);
-    expect(r.steps.map(step => step.own)).toEqual([undefined]);
+    expect(r.steps.map(step => step.own)).toEqual([false]);
     // A tool's word that closes a card is for its line.
     await ask(r, 4);
     r.steps.length = 0;
@@ -352,7 +352,7 @@ describe('an app call asks', () => {
     r.state.extensionsInFlight = 0;
     r.desk.extensionEnded();
     await settle(r.desk);
-    expect(r.steps.map(step => step.own)).toEqual([undefined]);
+    expect(r.steps.map(step => step.own)).toEqual([false]);
   });
 
   test('extensionEnded with no app question open does nothing', async () => {
