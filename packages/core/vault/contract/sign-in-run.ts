@@ -115,6 +115,11 @@ export interface SignInEndDetail {
   readonly pressed?: string | true;
   /** Where the sign-in landed, when that is another address of the same site than the one it began for. */
   readonly landed?: string;
+  /**
+   * Every address a value was typed at is one site, by the list of public endings (two names under `co.uk` or `pages.dev` are
+   * two). Only then may a saved account sign in at the username's address as well as at the password's. Absent: not one site.
+   */
+  readonly oneSite?: true;
 }
 
 /** The number a site shows for an approval on the phone: digits only, so no sentence of a page can reach the card with it. */
