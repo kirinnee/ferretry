@@ -16,6 +16,8 @@ import type { TabAct } from './sign-in-drive.ts';
  * - Only a call's own announcement ({@link announcing}) makes a write more than `other`: `browser_click` names its selector and
  *   `browser_open` its address, for exactly the first write that call makes.
  * - The machine's own recovery windows run in {@link machineScope}: what the machine does to a page of its own is not the ferret's.
+ * - A person LOOKING at the tab (the app sizing the picture, switching to a page) is not an act on it: {@link lookingActOf}, the
+ *   same scope under its own name, put on where the route runs those two actions for a person.
  */
 interface Scope {
   /** What the call said it would do, used by the first write it makes (or by every write, when `key` is set). */
@@ -78,6 +80,16 @@ export function withCountedActs(kernel: KernelPorts, counter: ActCounter): Kerne
   return new Proxy(kernel, {
     get: (ports, name) => (name === 'act' ? act : Reflect.get(ports, name, ports)),
   });
+}
+
+/**
+ * The same act runner, with nothing counted: for a person's LOOK at the tab. The app sends `resize` (it sizes the picture to the
+ * screen) and `activate-page` (it follows the page) only to show what is there; both are the op `navigate` to the kernel, so
+ * without this a run would end "the owner took the tab over" when the owner only watched. Everything else a person does (navigate,
+ * back, forward, reload, a click, keys, a take-over) still counts, and the holds refuse them as before: only the LIST changes.
+ */
+export function lookingActOf(act: KernelPorts['act']): KernelPorts['act'] {
+  return machineActOf(act);
 }
 
 /** The same act runner, with the machine's scope on: for the machine's own recovery and change-password windows. */
