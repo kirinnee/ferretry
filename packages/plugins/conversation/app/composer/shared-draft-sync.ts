@@ -89,9 +89,10 @@ export interface SharedDraftSyncState {
   readonly typed?: true;
   /**
    * The text of this box when it was drawn, if it was put together by words that a dictation finished after its box had gone (`keep-words.ts`): at
-   * first contact the machine's older text is taken and those words are added behind it, so they are not offered back as a conflict.
+   * first contact the machine's older text is taken and those words are added behind it, so THEY are not offered back as a conflict; what stood
+   * there before them (typed here, perhaps never sent to the machine) is, when the machine does not have it.
    */
-  readonly explained?: string;
+  readonly explained?: KeptWordsExplain;
   /**
    * Edits of this device's the daemon never answered, dropped by a refusal or a re-read (`sent`: one of them was a send's).
    * The words in `text` are then newer than the snapshot that ends the re-read, and stay. `epoch` is the message the
@@ -113,10 +114,16 @@ export interface SharedDraftStep {
   readonly resync?: true;
 }
 
+/** A box's text put together by kept words: all of it, and what stood there before they were added. */
+export interface KeptWordsExplain {
+  readonly all: string;
+  readonly before: string;
+}
+
 export const initialSharedDraftState = (
   text: string,
   items: readonly DraftItem[] = [],
-  explained?: string,
+  explained?: KeptWordsExplain,
 ): SharedDraftSyncState => ({
   text,
   items,
@@ -407,13 +414,15 @@ const fromSnapshot = (
       ...(theirs === undefined ? {} : { conflict: theirs }),
     };
   }
+  // Words kept by a dictation after the box went are added behind the machine's text: only what stood there BEFORE them is this device's own.
+  const ownWords = state.explained !== undefined && mine === state.explained.all ? state.explained.before : mine;
   const offered =
     mine !== snapshot.text &&
+    ownWords !== snapshot.text &&
     !firstPush &&
-    mine.trim() !== '' &&
-    mine !== state.explained &&
+    ownWords.trim() !== '' &&
     (state.position === undefined || unanswered);
-  const conflict = offered ? mine : undefined;
+  const conflict = offered ? ownWords : undefined;
   const op = firstPush ? diffToTextOp('', mine) : identity(snapshot.text);
   if (!firstPush && readd.length === 0)
     return { state: fresh, send: [], ...(conflict === undefined ? {} : { conflict }) };

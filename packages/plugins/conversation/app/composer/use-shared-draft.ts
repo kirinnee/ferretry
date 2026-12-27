@@ -18,7 +18,7 @@
  * The stream reconnects on its own with a growing wait. GAP(app-shell): a reconnect reads the whole draft, since the
  * client socket cannot say where this copy stood (`./seam-drafts.ts`).
  */
-import { hasLateWords } from './keep-words.ts';
+import { forgetLateWords, textBeforeLateWords } from './late-words.ts';
 import {
   applyTextOp,
   composeTextOps,
@@ -48,6 +48,12 @@ import {
   type SharedDraftStep,
   type SharedDraftSyncState,
 } from './shared-draft-sync.ts';
+
+/** The text of a box that kept words (`keep-words.ts`) added to, with what stood there before them; none when no words were kept. */
+const explainedBy = (key: string, all: string): { readonly all: string; readonly before: string } | undefined => {
+  const before = textBeforeLateWords(key);
+  return before === undefined ? undefined : { all, before };
+};
 
 /** How long a device's "typing" lasts after its last report, before the hint lets it go. */
 const SHARED_DRAFT_TYPING_SHOWN_MS = 5_000;
@@ -223,6 +229,24 @@ const randomId: SharedDraftIdSource = () => crypto.randomUUID();
  * does: caught up from that position, then the unanswered edits sent again.
  */
 const leftCopies = new Map<string, SharedDraftSyncState>();
+/**
+ * Words that finished after their box went (`keep-words.ts`) become an edit of the copy that box left, when that copy is the text they are put behind: the
+ * box drawn again takes the copy up and sends them with what it holds. `applyDisconnect` after the edit marks it orphaned, as 'ready' sends only those
+ * again. True when the copy took them.
+ */
+export const addToLeftCopy = (
+  scope: DaemonFerretScope,
+  before: string,
+  text: string,
+  ids: SharedDraftIdSource = randomId,
+): boolean => {
+  const key = daemonFerretKey(scope);
+  const left = leftCopies.get(key);
+  if (left === undefined || left.text !== before) return false;
+  leftCopies.set(key, applyDisconnect(applyLocalText(left, text, ids).state));
+  return true;
+};
+
 /** The streams kept open a moment after their composer went ({@link SHARED_DRAFT_LEAVE_MS}), each as how to end it. */
 const leavingStreams = new Map<string, () => void>();
 
@@ -427,10 +451,13 @@ export function useSharedDraft({
     leftCopies.delete(copyKey);
     stateScope.current = copyKey;
     // Only a copy of the very words in the box: anything else changed it since, and it starts again from those words.
+    const takenUp = left !== undefined && left.text === textNow.current;
+    // A copy taken up already holds the kept words as an edit: they reach the machine with it, so they are not added again.
+    if (takenUp) forgetLateWords(copyKey);
     state.current =
-      left !== undefined && left.text === textNow.current
+      left !== undefined && takenUp
         ? left
-        : initialSharedDraftState(textNow.current, [], hasLateWords(copyKey) ? textNow.current : undefined);
+        : initialSharedDraftState(textNow.current, [], explainedBy(copyKey, textNow.current));
     // A send pressed in the ferret before is not this ferret's: its mark goes with it, and a send
     // waiting to name its clear stops waiting now.
     marked.current = null;

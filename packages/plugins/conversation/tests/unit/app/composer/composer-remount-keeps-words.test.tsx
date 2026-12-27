@@ -564,4 +564,99 @@ describe('words that arrive while no box is drawn (a dictation that outlived its
     await box.unmount();
     outbox.stop();
   });
+
+  test('words typed in a weak signal that never reached the machine are not lost beside the said words: they are in the box or in the note', async () => {
+    // Arrange — the machine holds only "Please"; "Please add a list" was typed here and never reached it; the box goes; the said words land in the dark.
+    const machine = new Machine();
+    machine.text = 'Please';
+    machine.rev = 2;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    drafts.save(scope, 'Please add a list');
+    keepWords(drafts, scope, 'and the second form');
+
+    // Act — the box is drawn and the machine greets it with its older words.
+    const box = await draw();
+    await settle();
+
+    // Assert — the typed words stand in the box or are offered back, and the said words stand once.
+    const everything = box.shown() + ' ' + (box.offered() ? 'OFFERED' : '');
+    expect(box.shown()).toContain('and the second form');
+    expect(box.shown().split('and the second form').length).toBe(2);
+    expect(box.shown().includes('Please add a list') || box.offered(), everything).toBe(true);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('typed words the machine never answered AND said words go to the machine together: the left copy takes the words as an edit', async () => {
+    // Arrange — the machine's draft is empty (and untouched); "Please add a list" was typed in the dark and is unanswered when the box goes; the said words land.
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await settle();
+    machine.dark();
+    await first.type('Please add a list');
+    await first.unmount();
+    keepWords(drafts, scope, 'and the second form');
+
+    // Act — the signal is back; the box is drawn again.
+    machine.light();
+    const box = await draw();
+    await settle();
+
+    // Assert — both go to the machine, once; there is no note.
+    expect(machine.text).toBe('Please add a list and the second form');
+    expect(box.shown()).toBe('Please add a list and the second form');
+    expect(box.offered()).toBe(false);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('a copy that took the words, and another device writing at the end before the box is drawn: the said words stand once', async () => {
+    // Arrange — as the row before, but another device adds " and more" to the machine's draft meanwhile.
+    const machine = new Machine();
+    machine.text = 'Please';
+    machine.rev = 2;
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await settle();
+    machine.dark();
+    await first.type(' add a list');
+    await first.unmount();
+    keepWords(drafts, scope, 'and the second form');
+    machine.text = 'Please and more';
+    machine.rev += 1;
+
+    // Act
+    machine.light();
+    const box = await draw();
+    await settle();
+
+    // Assert — the said words once, whatever else the screen shows.
+    expect(box.shown().split('and the second form').length).toBe(2);
+    expect(machine.text.split('and the second form').length).toBe(2);
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('a message sent, the box leaves at once, the words land while its stream still ends: they stand once, the sent words do not come back', async () => {
+    // Arrange
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    await first.send();
+    await first.unmount();
+
+    // Act
+    keepWords(drafts, scope, 'the second form');
+    const box = await draw();
+    await settle();
+
+    // Assert
+    expect(box.shown()).toBe('the second form');
+    expect(machine.text).toBe('the second form');
+    expect(outbox.outbox.shown().map(entry => entry.message)).toEqual(['Please add']);
+    await box.unmount();
+    outbox.stop();
+  });
 });
