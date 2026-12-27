@@ -22,7 +22,7 @@ import type {
 } from '../contract/ports.ts';
 import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
-import { decideHome } from '../contract/home.ts';
+import { decideHome, HOME_PLUGINS_FILE, HOME_PLUGINS_TEXT } from '../contract/home.ts';
 import type {
   AgentControlReader,
   InputHolds,
@@ -229,6 +229,12 @@ export interface HostConfig {
   /** What every declared file stands at (`GET /v1/config/status`, `config_read`). Absent: none can be listed. */
   status?(): ConfigStatus;
   reload(): Promise<void>;
+  /**
+   * The daemon's own text of a file, said before the first load: exactly that text is accepted (see the config service). REQUIRED, not
+   * optional: a wiring that lost it would let a new home's own file be held for a yes, silently (it did, once); a double that does
+   * not care says so with an empty function of its own.
+   */
+  acknowledge(path: string, text: string): void;
   /** Writes the editors' JSON Schema for every declared file under `config/.schema/`. Absent: none is written. */
   publishSchemas?(): Promise<void>;
   startWatching?(): () => void;
@@ -575,6 +581,10 @@ async function bootLocked(
         ? 'logs/ did not exist and was made (0700)'
         : 'logs/ was open to other users and is now 0700',
     );
+  if (opened.pluginsFileFailed !== undefined)
+    log.warn(
+      `config/plugins.yaml could not be written for the new home (${opened.pluginsFileFailed}), so Agenda, Board and Topics start off; turn them on in Settings, General, Plugins`,
+    );
   const deadline = deadlineFrom(clock);
   phases.mark('identity');
   const identityOutcome = await loadIdentity(adapters.fs, home);
@@ -670,6 +680,11 @@ async function bootLocked(
     await configEtagKey(identity),
     startsOff,
   );
+  // A start that just made this home wrote its `config/plugins.yaml` itself (Agenda, Board and Topics on): that exact text is the
+  // daemon's own, so it is in effect and nothing waits for a yes on the first screen. Any other text, or the same text edited
+  // by anybody before this load, has another digest and is held as every unconfirmed edit is.
+  if (opened.pluginsFileWritten === true)
+    config.acknowledge(HOME_PLUGINS_FILE.replace(/^config\//u, ''), HOME_PLUGINS_TEXT);
   await config.reload();
   // The modeline of every file points an editor at its schema, so the schemas are there once a daemon serves.
   await config.publishSchemas?.().catch((cause: unknown) =>

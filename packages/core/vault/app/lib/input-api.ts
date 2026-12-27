@@ -15,6 +15,9 @@ import {
   InputRequestSchema,
   type InputShot,
   InputShotSchema,
+  type SignInSaveBody,
+  type SignInSaveResult,
+  SignInSaveResultSchema,
 } from '../../contract/index.ts';
 import type { VaultClient } from '../shell.tsx';
 
@@ -23,6 +26,7 @@ const LIST_ROUTE = 'GET /v1/ferrets/:ferretId/input-requests';
 const DELIVER_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver';
 const SHOT_ROUTE = 'GET /v1/ferrets/:ferretId/input-requests/:requestId/shot';
 const CANCEL_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel';
+const SAVE_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/save';
 const APPROVE_FORM_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form';
 
 /** A listed request this build can read, or one it cannot (a newer daemon's), kept apart so the owner is told to update. */
@@ -69,6 +73,13 @@ export async function deliverInput(
 export async function approveForm(client: VaultClient, request: Ids): Promise<InputRequest> {
   return InputRequestSchema.parse(
     await client.call(APPROVE_FORM_ROUTE, { params: { ferretId: request.sessionId, requestId: request.id }, body: {} }),
+  );
+}
+
+/** The owner's answer to a finished sign-in's Save question (Save or Not now); the answer is the sentence the card shows. */
+export async function saveSignIn(client: VaultClient, request: Ids, body: SignInSaveBody): Promise<SignInSaveResult> {
+  return SignInSaveResultSchema.parse(
+    await client.call(SAVE_ROUTE, { params: { ferretId: request.sessionId, requestId: request.id }, body }),
   );
 }
 

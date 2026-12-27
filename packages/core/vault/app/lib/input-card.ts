@@ -61,9 +61,11 @@ const needsWords = (request: InputRequest): string => {
 export const titleWords = (request: InputRequest, agentName: string): string =>
   request.target.kind === 'secrets'
     ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${request.target.rows.filter(row => row.kind === 'secret').length === 1 ? 'a secret' : 'secrets'}`
-    : request.source === undefined
-      ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
-      : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
+    : request.signIn !== undefined
+      ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} signs in`
+      : request.source === undefined
+        ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
+        : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
 
 /** Where a secret applies, as the card says it: a machine save says "on this machine" too. */
 export const secretScopeWords = (facts: { readonly scope?: string; readonly scopeId?: string } | undefined): string =>
@@ -581,6 +583,7 @@ const SURFACE_WORDS: Readonly<Record<InputRequest['target']['kind'], string>> = 
   terminal: 'terminal',
   secret: 'secret store',
   secrets: 'secret store',
+  'sign-in': 'page',
 };
 
 const reboundWords = (kind: InputRequest['target']['kind'] | undefined): string =>

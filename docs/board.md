@@ -21,7 +21,7 @@ when it does not.
 ## The board is opt-in
 
 The owner's decision (2026-11-01): "board is overkill — most ferrets should not use tasks or boards — ask before
-doing that". So each project's board has a switch, **off unless the owner turns it on**, and a ferret makes a task
+doing that". So each project's board has a switch, **off in a home from before until the owner turns it on, and on in a home made new** (its first start writes `work: on`; owner, 26 Dec 2026: "All three on"), and a ferret makes a task
 only when
 
 1. the project's board is on (`fy board status`),
@@ -755,7 +755,7 @@ never the owner on the strength of arriving at loopback: it is governed like any
   the tasks instead of the feature: if it asked for public tasks and none of them declares a visibility, it prints
   that the daemon predates public and private tasks, shows everything, and names `daemon update`.
 
-**On the Board** (Kanban, List, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
+**On the Board** (Board, List, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
 toggle brings the rest back, each private task under its `humanParent` where it has one. Both on a desktop and on a phone the toggle
 is inside the opened Filters (a panel under the toolbar line, a sheet on a phone), first among the fields; while Show private
 is switched on the number on the closed Filters button counts it (one more), so tasks that stand on the board are never

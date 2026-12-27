@@ -9,6 +9,8 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import should from 'should';
 import { pageTarget } from '../../../daemon/pages/acts.ts';
+import { announcing, machineActOf, withCountedActs } from '../../../daemon/tools/counted-act.ts';
+import { TabActs } from '../../../daemon/tools/sign-in-doors.ts';
 import type { BrowserActGuard } from '../../../daemon/pages/service.ts';
 import type { BrowserInputEvent } from '../../../contract/wire/browser.ts';
 import type { RecordedSurfaceEvent } from '../../../daemon/tools/types.ts';
@@ -20,6 +22,7 @@ import { nodeStagedFiles } from '../../../daemon/tools/adapters/staged-files.ts'
 import { agentControlPolicy } from '../../../daemon/tools/agent-control.ts';
 import { SurfaceControl } from '../../../daemon/tools/control.ts';
 import { rootFiles } from '../../../daemon/tools/files.ts';
+import { type Actor, type KernelPorts, OP_EFFECTS, type Op } from '@ferretry/kernel/contract';
 import {
   ApiError,
   agentControlRefusal,
@@ -39,6 +42,7 @@ import { browserKernel } from '../../support/kernel.ts';
 import { HIDDEN_FRAGMENT, withAddressRule } from '../../../daemon/address-rule.ts';
 import { slicedRedaction, type SlicedCalls } from '../../support/sliced-redaction.ts';
 import { workRoots } from '../../support/work-root.ts';
+import { actsSince } from '../../support/sign-in-run.ts';
 
 const SECRET = 'hunter2';
 const agent: ToolCaller = { kind: 'agent', sessionId: 's1' };
@@ -242,6 +246,8 @@ async function harness(
     readonly journal?: readonly RecordedSurfaceEvent[];
     /** The clock the tools sleep on (a wait's slices). */
     readonly clock?: DrivenClock;
+    /** The list a sign-in run watching the tabs reads: every write the act runner lets through is counted into it. */
+    readonly acts?: TabActs;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'ferretry-browser-tools-'));
@@ -273,13 +279,17 @@ async function harness(
   const tools = new BrowserTools({
     browser: options.runtime ?? (browser as unknown as BrowserToolPorts['browser']),
     control,
-    kernel: kernel.kernel,
+    kernel:
+      options.acts === undefined
+        ? kernel.kernel
+        : withCountedActs(kernel.kernel as unknown as KernelPorts, options.acts),
     policy:
       options.control === undefined
         ? { allows: async (_ferret, kind) => options.policy?.(kind) ?? options.allows ?? true }
         : agentControlPolicy(options.control),
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
+    ...(options.acts === undefined ? {} : { tabActs: options.acts }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
@@ -1607,4 +1617,193 @@ describe('the browser tools — a page read is masked by the sliced door (CORE-4
       should(asked.sliced).eql([words]);
       should(asked.sync.some(text => text.includes(SECRET))).be.false();
     });
+});
+
+describe('the browser tools — every write is counted at the one gate, for a sign-in run watching the tab', () => {
+  const LOGIN = 'https://login.example.com/step';
+
+  /** A world over the REAL handlers whose act runner is the counted one: what a run would read, and whether one act is in flight. */
+  async function counted() {
+    const browser = new FakeBrowser();
+    const acts = new TabActs();
+    const world = await harness({ browser, acts });
+    await world.tools.call(agent, { tool: 'browser.open', name: 'app', url: LOGIN });
+    const page = (browser.pages[0] as FakePage).id;
+    return {
+      ...world,
+      acts,
+      page,
+      since: actsSince(acts, 's1', page),
+      busy: acts.busy('s1', page, 'https://login.example.com'),
+      writes: () => world.kernel.acts.filter(act => act.outcome === 'ran' && WRITE_OPS.has(act.op)).length,
+    };
+  }
+  const WRITE_OPS: ReadonlySet<string> = new Set(
+    Object.entries(OP_EFFECTS)
+      .filter(([, effects]) => (effects as readonly string[]).includes('writes'))
+      .map(([op]) => op),
+  );
+
+  it('should name the box a click pressed, and count a key press, a type and a filled form with a submit as other', async () => {
+    const { tools, since } = await counted();
+    await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#later' });
+    await tools.call(agent, { tool: 'browser.press', name: 'app', keys: ['Enter'] });
+    await tools.call(agent, { tool: 'browser.type', name: 'app', selector: '#u', text: 'abc', submit: true });
+    await tools.call(agent, { tool: 'browser.fill_form', name: 'app', fields: [{ selector: '#u', text: 'abc' }] });
+    should(since()).eql([
+      { by: 'ferret', what: 'click', selector: '#later' },
+      { by: 'ferret', what: 'other' },
+      { by: 'ferret', what: 'other' },
+      { by: 'ferret', what: 'other' },
+    ]);
+  });
+
+  it("should count the person's route navigate and type too, as writes nobody announced", async () => {
+    const { tools, since } = await counted();
+    await personRoute(tools, { tool: 'browser.navigate', name: 'app', url: 'https://login.example.com/next' });
+    await personRoute(tools, { tool: 'browser.type', name: 'app', selector: '#u', text: 'abc' });
+    should(since()).eql([
+      { by: 'ferret', what: 'other' },
+      { by: 'ferret', what: 'other' },
+    ]);
+  });
+
+  it('should be in flight while the act runs, and counted when it ends, also when it failed', async () => {
+    const { browser, tools, since, busy } = await counted();
+    let during: boolean | undefined;
+    browser.failOn.set('click', () => {
+      during = busy();
+      return new Error('the page went away');
+    });
+    await failure(tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#later' }));
+    should(during).be.true();
+    should(busy()).be.false();
+    should(since()).eql([{ by: 'ferret', what: 'click', selector: '#later' }]);
+  });
+
+  it('should never list an act a hold refused: the list only grows and keeps its places', async () => {
+    const { browser, kernel, tools, page, since } = await counted();
+    await tools.call(agent, { tool: 'browser.type', name: 'app', selector: '#u', text: 'a' });
+    kernel.hold(pageTarget(page), 'held', ['press']);
+    await failure(tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#later' }));
+    should(browser.acts).not.containEql('click');
+    should(since()).have.length(1);
+    kernel.release(pageTarget(page));
+    await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#now' });
+    should(since()).eql([
+      { by: 'ferret', what: 'other' },
+      { by: 'ferret', what: 'click', selector: '#now' },
+    ]);
+  });
+
+  it('should give a page the ferret opened its address, on the ferret and not on a tab of its own', async () => {
+    const { tools, acts } = await counted();
+    const elsewhere = actsSince(acts, 's1', 'p-none');
+    await tools.call(agent, { tool: 'browser.open', name: 'other', url: 'https://elsewhere.example.net/news' });
+    should(elsewhere()).eql([{ by: 'ferret', what: 'other', address: 'https://elsewhere.example.net/news' }]);
+  });
+
+  it('should leave a read, a wait and a picture off the list', async () => {
+    const { tools, since } = await counted();
+    await tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    await tools.call(agent, { tool: 'browser.screenshot', name: 'app' });
+    should(since()).eql([]);
+  });
+
+  it('should count every write of every page tool, whichever tool made it', async () => {
+    const { tools, since, writes } = await counted();
+    const calls: BrowserToolCall[] = [
+      { tool: 'browser.navigate', name: 'app', url: 'https://login.example.com/a' },
+      { tool: 'browser.click', name: 'app', selector: '#a' },
+      { tool: 'browser.type', name: 'app', selector: '#a', text: 'x' },
+      { tool: 'browser.dialog', name: 'app', action: 'accept' },
+      { tool: 'browser.emulate', name: 'app', reset: true },
+      { tool: 'browser.hover', name: 'app', selector: '#a' },
+      { tool: 'browser.drag', name: 'app', fromSelector: '#a', toSelector: '#b' },
+      { tool: 'browser.mouse', name: 'app', action: 'move', x: 1, y: 2 },
+      { tool: 'browser.press', name: 'app', keys: ['Tab'] },
+      { tool: 'browser.scroll', name: 'app', deltaY: 100 },
+      { tool: 'browser.select', name: 'app', selector: '#a', values: ['one'] },
+      { tool: 'browser.check', name: 'app', selector: '#a', checked: true },
+      { tool: 'browser.fill_form', name: 'app', fields: [{ selector: '#a', text: 'x' }] },
+      { tool: 'browser.highlight', name: 'app', selector: '#a' },
+      { tool: 'browser.eval', name: 'app', function: '() => 1' },
+      { tool: 'browser.upload', name: 'app', selector: '#a', files: ['a.txt'] },
+      { tool: 'browser.read', name: 'app', mode: 'text' },
+      { tool: 'browser.screenshot', name: 'app' },
+      { tool: 'browser.console', name: 'app' },
+      { tool: 'browser.network', name: 'app', action: 'list' },
+      { tool: 'browser.close', name: 'app' },
+    ];
+    let wrote = 0;
+    for (const call of calls) {
+      const before = { list: since().length, writes: writes() };
+      await tools.call(agent, call).catch(() => undefined);
+      const made = writes() - before.writes;
+      // What the act runner let write is on the list, one for one: no tool leaves a write with no act.
+      should({ tool: call.tool, listed: since().length - before.list }).eql({ tool: call.tool, listed: made });
+      if (made > 0) wrote += 1;
+    }
+    should(wrote).be.aboveOrEqual(12);
+  });
+});
+
+describe('the one gate that counts the writes, by who made them', () => {
+  const PAGE = pageTarget('p9');
+  const gateFor = (actor: Actor) => {
+    const acts = new TabActs();
+    const { kernel } = browserKernel({ actor });
+    const gate = withCountedActs(kernel as unknown as KernelPorts, acts);
+    return { gate, since: actsSince(acts, 's1', 'p9'), acts };
+  };
+  const nothing = async () => ({ status: 'done' }) as never;
+
+  it('should count a ferret, the warden and the owner tools as the ferret, and the owner viewer as the owner', async () => {
+    for (const [actor, expected] of [
+      ['ferret', { by: 'ferret', what: 'other' }],
+      ['warden', { by: 'ferret', what: 'other' }],
+      ['owner-tools', { by: 'ferret', what: 'other' }],
+      ['owner-viewer', { by: 'owner' }],
+    ] as const) {
+      const { gate, since } = gateFor(actor);
+      await gate.act(PAGE, 'press', nothing);
+      should({ actor, acts: since() }).eql({ actor, acts: [expected] });
+    }
+  });
+
+  it("should count nothing for the Vault's own hand, nor for a read, and nothing for what the machine itself does", async () => {
+    const own = gateFor('owner-input');
+    await own.gate.act(PAGE, 'type', nothing);
+    should(own.since()).eql([]);
+    const reader = gateFor('ferret');
+    await reader.gate.act(PAGE, 'read', async () => ({ kind: 'content' }) as never);
+    should(reader.since()).eql([]);
+    const machine = gateFor('ferret');
+    await machineActOf(machine.gate.act)(PAGE, 'type', nothing);
+    await machineActOf(machine.gate.act)(PAGE, 'navigate', nothing);
+    should(machine.since()).eql([]);
+    await machine.gate.act(PAGE, 'type', nothing);
+    should(machine.since()).have.length(1);
+  });
+
+  it('should make an announcement good for the first write of its call only', async () => {
+    const { gate, since } = gateFor('ferret');
+    await announcing({ by: 'ferret', what: 'click', selector: '#a' }, async () => {
+      await gate.act(PAGE, 'press', nothing);
+      await gate.act(PAGE, 'press', nothing);
+    });
+    should(since()).eql([
+      { by: 'ferret', what: 'click', selector: '#a' },
+      { by: 'ferret', what: 'other' },
+    ]);
+  });
+
+  it('should count every op the kernel says writes, and none it says only reads', async () => {
+    for (const op of Object.keys(OP_EFFECTS) as Op[]) {
+      const { gate, since } = gateFor('ferret');
+      await gate.act(PAGE, op, nothing);
+      const writes = (OP_EFFECTS[op] as readonly string[]).includes('writes');
+      should({ op, counted: since().length }).eql({ op, counted: writes ? 1 : 0 });
+    }
+  });
 });

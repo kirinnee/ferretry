@@ -29,6 +29,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
 import { flushSync } from 'react-dom';
 import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
@@ -75,6 +76,7 @@ import {
   sectionQuote,
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
+import { beginsWithName } from '../../lib/title-names-ferret.ts';
 import {
   Button,
   composeQuotedDraft,
@@ -333,6 +335,14 @@ export function AskPage({
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  // THE ONE CARD: when the ask's own card stands on this page (Vault's host holds the ask on screen), its words are the title and
+  // the list's fixed sentences around it ("A secure entry is waiting…", "What it is for…", "Answer it in its input form") are not drawn.
+  const onPage = useRequestHeld(daemon, id);
+  // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is no input, it says its card is
+  // coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
+  useRequestComing(daemon, id, (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
+  const cardTitle = useRequestOnScreenTitle(daemon, id);
+  const cardHere = onPage && shown?.type === 'input';
   const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: told once per topic; the callback is a new one on each draw
   useEffect(() => {
@@ -981,7 +991,7 @@ export function AskPage({
   const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
   const where = tabs.tabs.filter(isWhereTab);
   /** Every part once: words that stand in the title or in a part above are not drawn again (`saidOnce`). */
-  const title = plainTitle(subject.title);
+  const title = plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
   const askWords = owned ? undefined : need;
   /**
    * Whether the item has a "What I need from you" card at all: every item that asks something does (its words, else its title); a notice asks nothing and a
@@ -995,7 +1005,7 @@ export function AskPage({
     title,
     readyRound !== undefined
       ? { ...roundWords(readyRound, askWords), asks }
-      : { about: shown?.why, need: askWords, where: where[0]?.body, background, asks },
+      : { about: cardHere ? undefined : shown?.why, need: askWords, where: where[0]?.body, background, asks },
   );
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
   const given = tabs.tabs.filter(isLinksTab);
@@ -1441,7 +1451,7 @@ export function AskPage({
         <AskHead closeLabel={closeLabel} onClose={onBack} title={title} tools={tools} whole={once.inTitle} />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
-          {namesFerret ? (
+          {namesFerret && who !== undefined && !beginsWithName(title, who) ? (
             <p className="fy-ask-page__meta" data-ask-ferret="">
               {who}
             </p>
@@ -1644,7 +1654,9 @@ export function AskPage({
                   {program && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
                     <AfterLine words={after} />
                   ) : null}
-                  {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
+                  {shown.type === 'input' && !cardHere ? (
+                    <p data-ask-input-note="">Answer it in its input form.</p>
+                  ) : null}
                   {olderForm.state === 'reading' ? (
                     <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
                       Reading the questions…

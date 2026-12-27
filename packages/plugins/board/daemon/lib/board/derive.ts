@@ -117,6 +117,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
       blockedBy: blocked,
       dangling: danglingBy(task, inputs.index).length > 0,
       openAsks: [...asks.open],
+      ...(asks.ownerWaits === undefined ? {} : { ownerWaits: asks.ownerWaits }),
       review: inputs.review?.get(task.id),
       onRounds: inputs.rounds?.has(task.id) === true,
     }),

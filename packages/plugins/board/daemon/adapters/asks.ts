@@ -54,9 +54,11 @@ const askIdOf = (id: string): AskId | undefined => {
  * (GAP: an ask names one task; v1's `relatedTasks` extras after a merge are not read.)
  */
 export class AsksTaskAskReader implements TaskAskReader {
-  constructor(private readonly asks: Pick<AsksApiV2, 'find'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'find'> & Partial<Pick<AsksApiV2, 'openTaskLinks'>>) {}
 
   async mentioned(): Promise<readonly OpenTaskAsk[]> {
+    // The newer Asks gives every open question that names a task (an agenda on a topic names it in its links) in ONE paged read, with who it waits on.
+    if (this.asks.openTaskLinks !== undefined) return await this.linked(this.asks.openTaskLinks.bind(this.asks));
     const rows = await allRows(this.asks, { in: 'machine', state: ['open'] });
     return rows.flatMap(row =>
       row.raisedBy !== 'agent' || row.type === 'notice' || row.about.kind !== 'task'
@@ -64,7 +66,30 @@ export class AsksTaskAskReader implements TaskAskReader {
         : [{ ferret: row.from ?? '', id: row.id, cardId: row.about.ref as TaskId }],
     );
   }
+
+  /** Every pair, page by page, until the end; a page that fails fails the whole read (it is then not kept, and read again). */
+  private async linked(read: NonNullable<AsksApiV2['openTaskLinks']>): Promise<readonly OpenTaskAsk[]> {
+    const found: OpenTaskAsk[] = [];
+    let after: { readonly id: number; readonly task: string } | undefined;
+    do {
+      const page = await read(after, 200);
+      for (const link of page.links)
+        if (TASK_ID.test(link.task))
+          found.push({
+            ferret: link.from ?? '',
+            id: link.ask,
+            cardId: link.task as TaskId,
+            mark: link.mark,
+            ...(link.from === undefined ? { program: true } : {}),
+          });
+      after = page.next ?? undefined;
+    } while (after !== undefined);
+    return found;
+  }
 }
+
+/** A task id as the board writes it; a damaged document may name any text, which is never an id here. */
+const TASK_ID = /^[BFIC][1-9][0-9]{0,8}$/u;
 
 /** The labels a kind of ask offers when it does not list them: a yes/no asks exactly Yes and No. */
 const labelsOf = (ask: Pick<AskFull, 'type' | 'options'>): readonly string[] =>

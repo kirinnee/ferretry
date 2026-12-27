@@ -16,6 +16,9 @@ export function signInWords(result: SignInResult): string {
     case 'signed-in':
       return `Signed in as ${result.account.label} in browser profile ${result.profile}. Open the site as usual; its page is signed in.`;
     case 'waiting':
+      // The machine's own window ends with the page signed in: a second sign_in would open another window and find no step.
+      if (result.window === 'machine')
+        return `Waiting on the owner: request ${result.request} is open for them to answer. Wait with input_wait, then open the site with browser_open; its page is signed in.`;
       return `Waiting on the owner: request ${result.request} is open for them to answer. Do not retry now; call sign_in again after they answer.`;
     case 'stopped':
       return `Stopped at ${result.step} for ${result.login}: ${result.why}`;

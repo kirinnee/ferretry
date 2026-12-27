@@ -263,6 +263,9 @@ export class CopyDisk {
       base = await this.hold(run.base, run.verdict);
       if (base === undefined)
         return { kind: 'failed', words: 'The folder is not there any more, or is not allowed, so nothing was copied.' };
+      // The FINAL folder is judged too (a repository called `.ssh` or `.github` must not make a folder the gate refuses): before anything is made.
+      if ((await run.verdict(place)) !== undefined)
+        return { kind: 'failed', words: 'That folder holds keys or sign-ins, so nothing is copied into it.' };
       if ((await this.lookup(run, run.name)) !== 'missing')
         return { kind: 'failed', words: `A folder called ${run.name} is there already, so nothing was copied.` };
       // A `.git` that came into the folder since the placement (a straight copy that finished meanwhile): the project is a repository now, and a second one would lie in it.

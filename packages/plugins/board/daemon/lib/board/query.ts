@@ -12,7 +12,7 @@ import {
   type TaskView,
   isInBoardState,
   type LaneCategory,
-  waitsOnWorld,
+  waitsOnWorldNotOwner,
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 import { taskVisibility } from './visibility.ts';
@@ -31,7 +31,8 @@ const inState = (query: Pick<BoardQuery, 'state'>, scoped: ScopedView): boolean 
 const matchesActivity = (filter: NonNullable<BoardQuery['activity']>, scoped: ScopedView): boolean => {
   switch (filter) {
     case 'blocked':
-      return waitsOnWorld(scoped.view) || scoped.view.blockedBy.length > 0;
+      // The same word as the row: a task that only waits for the owner is not blocked.
+      return waitsOnWorldNotOwner(scoped.view) || scoped.view.blockedBy.length > 0;
     default:
       return scoped.view.activity === filter;
   }
