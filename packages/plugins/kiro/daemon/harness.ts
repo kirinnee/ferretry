@@ -257,7 +257,7 @@ export function kiroHarness(
       get binary() {
         return config().binary ?? 'kiro-cli';
       },
-      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record and at most one exists.
+      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record; several runtimes may use it.
       get signIn() {
         return config().signIn === 'host' ? ('machine' as const) : undefined;
       },
@@ -267,7 +267,7 @@ export function kiroHarness(
       // vendor's pinned release instead.
       installer: {
         command: `download Kiro ${KIRO_VERSION} from its official release (size and SHA-256 are checked first)`,
-        run: async () => await install(kernel),
+        run: async onBytes => await install(kernel, undefined, onBytes),
       },
       models: async () => kiroModels(),
     },

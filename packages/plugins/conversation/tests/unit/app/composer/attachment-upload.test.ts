@@ -32,6 +32,19 @@ describe('uploadAttachment', () => {
     expect(client.calls[0]?.body).toEqual({ filename: 'hi.txt', mime: 'text/plain', base64: 'aGk=' });
   });
 
+  test('up to 4 MiB a file goes in one request, above it in pieces (so the daemon counts and paces it)', async () => {
+    const small = new File([new Uint8Array(3 * 1024 * 1024)], 'small.bin');
+    const one = fakeClient(() => attachment);
+    await uploadAttachment(one, scope, small);
+    expect(one.calls[0]?.route).toBe('POST /v1/ferrets/:ferretId/attachments');
+    const big = new File([new Uint8Array(5 * 1024 * 1024)], 'big.bin');
+    const pieces = fakeClient(() => {
+      throw refusal(409, 'upload_busy', 'Stop here.');
+    });
+    await expect(uploadAttachment(pieces, scope, big, { wait: async () => undefined })).rejects.toBeDefined();
+    expect(pieces.calls[0]?.route).toBe('POST /v1/ferrets/:ferretId/attachments/uploads');
+  });
+
   test('declares an untyped file as octet-stream and lets the daemon sniff it', async () => {
     const client = fakeClient(() => attachment);
     await uploadAttachment(client, scope, new File([new Uint8Array([1])], 'blob'));

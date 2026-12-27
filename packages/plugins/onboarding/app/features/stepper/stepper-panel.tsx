@@ -15,6 +15,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo } from 'react';
 import { stepsHref } from '../../views/steps-screen.tsx';
 import { addProjectHref, continueConversationHref, projectAction } from './project-action.ts';
+import { stepsForLine } from './stepper-model.ts';
 import { StepperView, type StepperAction } from './stepper-view.tsx';
 import { useStepper } from './use-stepper.ts';
 
@@ -28,7 +29,12 @@ export function createStepperPanel(client: PluginClient) {
     const router = useOptionalRouter();
     const screenHref = useScreenHref();
     const reading = useStepper(client, daemon ?? '', row?.locked ?? false, undefined, row?.testInstance !== undefined);
-    const current = reading.steps?.find(step => step.state === 'current');
+    // Over Home the line speaks of the name and the project only: the passkey has its own card under "Needs you" (access).
+    const shown = useMemo(
+      () => (reading.steps === undefined || reading.holds ? reading.steps : stepsForLine(reading.steps)),
+      [reading.steps, reading.holds],
+    );
+    const current = shown?.find(step => step.state === 'current');
     const action = useMemo((): StepperAction | undefined => {
       if (daemon === undefined || current === undefined) return undefined;
       // The machine wants its unlock before it can say whether this step holds: that is the one thing to press.
@@ -63,9 +69,11 @@ export function createStepperPanel(client: PluginClient) {
           return undefined;
       }
     }, [daemon, current, row, router, screenHref]);
-    // While setup is open this rail HOLDS the machine's page: it is all the page draws, and no banner shows (`@ferretry/app`).
-    useSetupHold(daemon, STEPPER_PANEL, reading.open);
-    if (daemon === undefined || !reading.visible || reading.steps === undefined) return null;
-    return <StepperView action={action} onDismiss={reading.dismiss} onSkip={reading.skip} steps={reading.steps} />;
+    // While Setup itself is open the steps HOLD the machine's page: they are all the page draws, and no banner shows (`@ferretry/app`).
+    // Setup done, the steps left stand as one line over Home, which is whole.
+    useSetupHold(daemon, STEPPER_PANEL, reading.holds);
+    // Only the passkey left (Setup done): no line at all.
+    if (daemon === undefined || !reading.visible || shown === undefined) return null;
+    return <StepperView action={action} onDismiss={reading.dismiss} onSkip={reading.skip} steps={shown} />;
   };
 }

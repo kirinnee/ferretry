@@ -36,12 +36,24 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import { loadWorkspace, sourceFiles } from '../gen/lib/workspace.ts';
+import {
+  COLUMNS,
+  type Load,
+  canonical,
+  columnFile,
+  columnId,
+  jsonSchemaOf,
+  schemaFileText,
+  widerProblem,
+} from './stored-columns.ts';
+
+export { canonical };
 
 const CHECK = 'store-schemas';
 export const RECORD = 'config/store-schemas.tsv';
@@ -90,7 +102,7 @@ export interface EarlierEntry {
 export interface Computed {
   /** `<package id>:<path>`: where the file lives and which package owns its def. */
   readonly id: string;
-  readonly kind: 'sqlite' | 'json' | 'jsonl';
+  readonly kind: 'sqlite' | 'json' | 'jsonl' | 'column';
   readonly format: number;
   /** Statements in the effective sqlite list (plugin list + step `add`); `0` for a document. */
   readonly statements: number;
@@ -109,6 +121,14 @@ export interface Computed {
   readonly earlier?: readonly { readonly hash: string; readonly entry: EarlierEntry; readonly tested: boolean }[];
   /** Where it is declared, for a sentence. */
   readonly where: string;
+  /** A sqlite file: the worker's package folder (the sources where its columns are read). */
+  readonly pkg?: string;
+  /** A JSON column (kind `column`): the JSON Schema itself, kept in its own file so a change can be compared with the base's. */
+  readonly json?: unknown;
+  /** A JSON column whose reader only casts. */
+  readonly cast?: boolean;
+  /** A JSON column: the id of its store. */
+  readonly store?: string;
 }
 
 /** A store the code declares that this check cannot hash. */
@@ -121,7 +141,7 @@ export interface Uncovered {
 /** One row of `config/store-schemas.tsv`. */
 export interface Row {
   readonly id: string;
-  /** `sqlite` | `json` | `jsonl` | `uncovered`. */
+  /** `sqlite` | `json` | `jsonl` | `column` | `uncovered`. */
   readonly kind: string;
   readonly format: number;
   readonly statements: number;
@@ -132,17 +152,6 @@ export interface Row {
 }
 
 // ─── hashes ───────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** JSON with every object's keys sorted, so a re-ordered literal hashes the same. */
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object')
-    return `{${Object.keys(value)
-      .sort()
-      .map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
-      .join(',')}}`;
-  return JSON.stringify(value) ?? 'null';
-}
 
 /**
  * The hash of a stored document's reader: sha-256 of the canonical JSON Schema of what the file may hold. **Declared gap:**
@@ -200,11 +209,18 @@ export interface Declared {
   readonly pkg: string;
 }
 
+export interface NamedSchema {
+  readonly file: string;
+  readonly name: string;
+  /** The reader parses `{ <wrap>: [entry, …] }` by hand, entry by entry: the check puts that envelope together over `name`. */
+  readonly wrap?: string;
+}
+
 /**
  * Line schemas for jsonl files whose def carries none (adding `schema` to such a def would change the reader, so the schema
  * the lines are really parsed with is named here instead). Key: the store id. The hash is the same one a def's schema gets.
  */
-export const LINE_SCHEMAS: Readonly<Record<string, { readonly file: string; readonly name: string }>> = {
+export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
   'conversation:*/queue.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'QueueEventSchema' },
   'conversation:*/sends.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'SendLineSchema' },
   'conversation:*/inbox.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'InboxLineSchema' },
@@ -219,6 +235,98 @@ export const LINE_SCHEMAS: Readonly<Record<string, { readonly file: string; read
     file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
     name: 'SignInRulesDocumentSchema',
   },
+  // Documents whose def carries no schema because the reader (in `daemon/`) parses with its own: a `schema` on a def would change
+  // the read, so the schema the reader really uses is named here. Nothing about how a file is read or written changes.
+  'accounts:accounts.json': {
+    file: 'packages/plugins/accounts/contract/routes/accounts.ts',
+    name: 'AccountIndexDocumentSchema',
+  },
+  'accounts:copy-rules.json': {
+    file: 'packages/plugins/accounts/daemon/adapters/secure-copy/file-paste-rules.ts',
+    name: 'RulesDocumentSchema',
+  },
+  'connections:tunnel.json': {
+    file: 'packages/plugins/connections/daemon/adapters/tunnel/file-tunnel-holding.ts',
+    name: 'HoldingSchema',
+  },
+  'ferrets:auto-resume.json': {
+    file: 'packages/core/ferrets/daemon/lib/session/auto-resume/types.ts',
+    name: 'AutoResumeLedgerSchema',
+  },
+  'ferrets:auto-resume-summary.json': {
+    file: 'packages/core/ferrets/daemon/lib/protocol/auto-resume.ts',
+    name: 'AutoResumeSummarySchema',
+  },
+  // The restart queue is read by hand (`{ queued }`, then each entry on its own so one bad entry is dropped, not the file).
+  'ferrets:restarts.json': {
+    file: 'packages/core/ferrets/contract/session-restart.ts',
+    name: 'RestartQueueEntrySchema',
+    wrap: 'queued',
+  },
+  'registry:registries.json': {
+    file: 'packages/plugins/registry/daemon/lib/shared-registries/document.ts',
+    name: 'RegistryDocumentSchema',
+  },
+  'registry:links.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-links/document.ts',
+    name: 'LinksDocumentSchema',
+  },
+  'registry:members.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-members/document.ts',
+    name: 'MembersDocumentSchema',
+  },
+  'registry:shares.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-members/document.ts',
+    name: 'SharesDocumentSchema',
+  },
+  'registry:installs.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-installs/store.ts',
+    name: 'RegistryInstallStateSchema',
+  },
+  'registry:install-prefs.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-installs/prefs.ts',
+    name: 'RegistryInstallPrefsStateSchema',
+  },
+  'registry:first-seen.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-installs/first-seen.ts',
+    name: 'FirstSeenStateSchema',
+  },
+  'registry:pulls.json': {
+    file: 'packages/plugins/registry/daemon/lib/pulls/state.ts',
+    name: 'RegistryPullsStateSchema',
+  },
+  'registry:sites.json': {
+    file: 'packages/plugins/registry/daemon/lib/sites/service.ts',
+    name: 'RegistrySitesDocumentSchema',
+  },
+  'registry:member-passkeys.json': {
+    file: 'packages/plugins/registry/daemon/adapters/member-passkey-store.ts',
+    name: 'MemberPasskeysDocumentSchema',
+  },
+  'registry:member-unlocks.json': {
+    file: 'packages/plugins/registry/daemon/adapters/member-unlocks.ts',
+    name: 'MemberUnlocksDocumentSchema',
+  },
+};
+
+/** The schema a map entry names, put together as the reader reads (an envelope parsed by hand is rebuilt over its entry schema). */
+export function schemaOf(mod: Readonly<Record<string, unknown>>, entry: NamedSchema): z.ZodType | undefined {
+  const schema = mod[entry.name] as z.ZodType | undefined;
+  if (schema === undefined) return undefined;
+  return entry.wrap === undefined ? schema : z.strictObject({ [entry.wrap]: z.array(schema) });
+}
+
+/**
+ * Declared stores that no code parses as a document: a recorded gap with THIS reason (never the generic "no schema"). A def
+ * deleted from here is a separate piece; the row stays a gap until a reader exists.
+ */
+export const NO_DOCUMENT: Readonly<Record<string, string>> = {
+  'connections:advertisement.json': 'declared, but no code reads or writes it through the def: no shape to protect',
+  'ferrets:limits-applied.json': 'declared, but no code reads or writes it through the def: no shape to protect',
+  'ferrets:moves/*.json':
+    'declared, but no code reads or writes it through the def (the move report is move-inflight.md, opaque)',
+  'browsers:data.json': 'declared, but no code reads or writes it through the def: no shape to protect',
+  'ferrets:monitor-tick.json': 'rewritten at every tick, nothing kept; written from a JSON text, read by no schema',
 };
 
 /** The pure part: what the code declares + what each worker serves → computed stores, the gaps and the id collisions. */
@@ -229,6 +337,8 @@ export function compute(
   options: {
     readonly gaps?: readonly Uncovered[];
     readonly external?: ReadonlyMap<string, z.ZodType>;
+    /** Why a named schema could not be taken (its module did not import, or the name is not exported). */
+    readonly unnamed?: ReadonlyMap<string, string>;
     /** Whether a test in the package folder names this hash (the proof an `earlier` rebuild was run). */
     readonly tested?: (pkg: string, hash: string) => boolean;
   } = {},
@@ -273,13 +383,18 @@ export function compute(
         plugin: worker.schema,
         ...(add.length === 0 ? {} : { stepDef: def.upgrade as SqliteStepDef }),
         appends: 'creates',
+        pkg: worker.pkg,
         ...(earlier.length === 0 ? {} : { earlier }),
         where,
       });
     } else if (def.store === 'json' || def.store === 'jsonl') {
       const schema = def.schema ?? options.external?.get(id);
       if (schema === undefined) {
-        uncovered.push({ id, where, why: `a ${def.store} file with no zod schema on its def` });
+        uncovered.push({
+          id,
+          where,
+          why: NO_DOCUMENT[id] ?? options.unnamed?.get(id) ?? `a ${def.store} file with no zod schema on its def`,
+        });
         continue;
       }
       try {
@@ -322,7 +437,7 @@ export function renderRecord(rows: readonly Row[]): string {
   const head = [
     '# One row per stored file this repo declares. Owned by scripts/validate/store-schemas.ts: do not edit by hand,',
     `# run \`bun scripts/validate/store-schemas.ts --write\` after a schema change. Read ${POINTER} first.`,
-    '# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none.',
+    '# covered: initial | tail (appended CREATEs, the kernel builds them) | step <from>→<format> | earlier (rebuild) | none | wider (a column: proven wider).',
     `# kind ${UNCOVERED}: the file cannot be hashed (hash -); "covered" is the reason. A change to its shape is NOT caught.`,
     HEADER.join('\t'),
   ];
@@ -410,12 +525,31 @@ export function coverage(
   before: Row,
   now: Computed,
   kernel: Kernel,
+  baseJson?: unknown,
+  stores: readonly Computed[] = [],
 ): { readonly covered: string } | { readonly refusal: string } {
   if (before.hash === now.hash && before.format === now.format) return { covered: before.covered };
   const where = `${now.id} (${now.where})`;
   const sayings = `${where}: the stored schema changed (${short(before.hash)} → ${short(now.hash)}, format ${before.format} → ${now.format})`;
   const refuse = (text: string): { refusal: string } => ({ refusal: `${sayings}. ${text} (see ${POINTER}).` });
-  if (before.kind === UNCOVERED) return { covered: now.step === '-' ? 'initial' : 'initial' };
+  if (before.kind === UNCOVERED) return { covered: 'initial' };
+  if (now.kind === 'column') {
+    // The format of a column is its store's: that move is judged on the store's own row.
+    if (before.hash === now.hash) return { covered: before.covered };
+    const store = stores.find(other => other.id === now.store);
+    if (now.format === before.format + 1 && store?.stepDef?.backfill !== undefined)
+      return { covered: `step ${before.format}→${now.format}` };
+    if (baseJson === undefined)
+      return refuse(
+        `The base holds no schema file for this column (${columnFile(now.id)}), so the change cannot be compared with it`,
+      );
+    const problem = widerProblem(baseJson, now.json, { cast: now.cast === true });
+    if (problem !== undefined)
+      return refuse(
+        `A column has no step of its own (the kernel refuses a step with no ADD COLUMN), so a change is covered only when it is PROVEN wider: every old document still right. It is not: ${problem}. Cover it with a real step of the store (a column and a backfill, ${POINTER}), or make the change wider (a new property that is not required, a new enum or union member, a looser limit)`,
+      );
+    return { covered: 'wider' };
+  }
   if (now.format < before.format) return refuse('The format went DOWN.');
   if (now.kind === 'sqlite') {
     const list = now.list ?? [];
@@ -499,6 +633,8 @@ export function judge(options: {
   readonly problems?: readonly string[];
   readonly record: readonly Row[];
   readonly base?: readonly Row[];
+  /** The JSON Schema of each column on the base, by column id. */
+  readonly baseJson?: ReadonlyMap<string, unknown>;
   readonly kernel: Kernel;
 }): Judgement {
   const { stores, uncovered, record, base, kernel } = options;
@@ -515,7 +651,7 @@ export function judge(options: {
     const before = base?.find(other => other.id === now.id);
     let covered = 'initial';
     if (before !== undefined) {
-      const move = coverage(before, now, kernel);
+      const move = coverage(before, now, kernel, options.baseJson?.get(now.id), stores);
       if ('refusal' in move) refusals.push({ check: CHECK, where: RECORD, message: move.refusal });
       else covered = move.covered;
     } else if (row !== undefined && row.kind !== UNCOVERED) covered = row.covered;
@@ -615,12 +751,42 @@ const git = (root: string, args: readonly string[]): string | undefined => {
  * be blamed for the base's newer rows); a shallow clone has no merge-base, so the ref's own tip is used then: in CI the ref is
  * the pull request's base commit (`scripts/ci/check-base.sh`), which IS the tip a change is compared with.
  */
-export function baseRecord(root: string, ref: string): { rows?: Row[]; unreadable?: true } {
+export function baseRecord(
+  root: string,
+  ref: string,
+): { rows?: Row[]; unreadable?: true; json?: Map<string, unknown> } {
   if (git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) === undefined) return { unreadable: true };
   const mergeBase = git(root, ['merge-base', 'HEAD', ref])?.trim();
   const at = mergeBase === undefined || mergeBase === '' ? ref : mergeBase;
   const text = git(root, ['show', `${at}:${RECORD}`]);
-  return text === undefined ? {} : { rows: parseRecord(text) };
+  if (text === undefined) return {};
+  const rows = parseRecord(text);
+  // The JSON Schema of each column on the base: a column's change is judged by comparing it with the new one.
+  const json = new Map<string, unknown>();
+  for (const row of rows) {
+    if (row.kind !== 'column') continue;
+    const file = git(root, ['show', `${at}:${columnFile(row.id)}`]);
+    if (file !== undefined) json.set(row.id, JSON.parse(file) as unknown);
+  }
+  return { rows, json };
+}
+
+/** Rule 1 for a column's schema file: the committed file must be the one the code makes (`--write` writes it). */
+export function columnFileFindings(
+  files: ReadonlyMap<string, string>,
+  read: (path: string) => string | undefined,
+): Finding[] {
+  const found: Finding[] = [];
+  for (const [id, text] of files) {
+    const have = read(columnFile(id));
+    if (have !== text)
+      found.push({
+        check: CHECK,
+        where: columnFile(id),
+        message: `${id}: its schema file is ${have === undefined ? 'missing' : 'not what the code makes'}: run \`bun scripts/validate/store-schemas.ts --write\` and commit it (${POINTER}).`,
+      });
+  }
+  return found;
 }
 
 /**
@@ -642,6 +808,8 @@ export interface Loaded {
   readonly uncovered: Uncovered[];
   readonly problems: string[];
   readonly kernel: Kernel;
+  /** The text of each column's schema file, by column id. */
+  readonly columnFiles: ReadonlyMap<string, string>;
 }
 
 const idOf = (pkg: { id?: string; rel: string }): string => pkg.id ?? pkg.rel.split('/').pop() ?? pkg.rel;
@@ -758,6 +926,9 @@ export async function load(root: string): Promise<Loaded> {
         try {
           const taken = serve.takeServed(() => {
             // `require` runs the module's top level synchronously, where its one `serveWorkerDb` call is answered.
+            // A second `load` in one process (a test, the writer after the check) must find the module again: forget it first.
+            // biome-ignore lint/style/noCommonJs: the kernel's own take-served seam is synchronous by design.
+            delete require.cache[require.resolve(file)];
             // biome-ignore lint/style/noCommonJs: the kernel's own take-served seam is synchronous by design.
             require(file);
           });
@@ -778,12 +949,17 @@ export async function load(root: string): Promise<Loaded> {
     }
   // The line schemas of jsonl files whose defs carry none.
   const external = new Map<string, z.ZodType>();
-  for (const [id, { file, name }] of Object.entries(LINE_SCHEMAS)) {
+  const unnamed = new Map<string, string>();
+  for (const [id, entry] of Object.entries(LINE_SCHEMAS)) {
     try {
-      const schema = ((await import(join(root, file))) as Record<string, unknown>)[name];
-      if (schema !== undefined) external.set(id, schema as z.ZodType);
-    } catch {
-      // stays UNCOVERED, with its reason
+      const schema = schemaOf((await import(join(root, entry.file))) as Record<string, unknown>, entry);
+      if (schema === undefined) unnamed.set(id, `its named schema ${entry.name} is not exported by ${entry.file}`);
+      else external.set(id, schema);
+    } catch (error) {
+      unnamed.set(
+        id,
+        `its named schema ${entry.name} (${entry.file}) does not import here (${(error as Error).message})`,
+      );
     }
   }
   const testTexts = new Map<string, string>();
@@ -797,7 +973,7 @@ export async function load(root: string): Promise<Loaded> {
     }
     return text.includes(hash);
   };
-  const computed = compute(declared, served, kernel, { gaps, external, tested });
+  const computed = compute(declared, served, kernel, { gaps, external, unnamed, tested });
   for (const extra of EXTRA) {
     try {
       const list = ((await import(join(root, extra.file))) as Record<string, readonly string[]>)[extra.name] ?? [];
@@ -821,9 +997,50 @@ export async function load(root: string): Promise<Loaded> {
       });
     }
   }
+  // The JSON columns of the sqlite stores: the schema of each document, from the program's own exports.
+  const loadModule: Load = async file => (await import(join(root, file))) as Record<string, unknown>;
+  const columnFiles = new Map<string, string>();
+  for (const spec of COLUMNS) {
+    const id = columnId(spec);
+    const store = computed.stores.find(other => other.id === spec.store && other.kind === 'sqlite');
+    if (store === undefined) {
+      computed.uncovered.push({
+        id,
+        where: spec.store,
+        why: `its store ${spec.store} is not a hashed sqlite file here`,
+      });
+      continue;
+    }
+    if (spec.build === undefined) {
+      computed.uncovered.push({ id, where: store.where, why: spec.gap ?? 'no schema' });
+      continue;
+    }
+    try {
+      const json = jsonSchemaOf(await spec.build(loadModule));
+      columnFiles.set(id, schemaFileText(json));
+      computed.stores.push({
+        id,
+        kind: 'column',
+        format: store.format,
+        statements: 0,
+        hash: createHash('sha256').update(canonical(json), 'utf8').digest('hex'),
+        step: '-',
+        where: `${store.where}: ${spec.table}.${spec.column}`,
+        json,
+        cast: spec.read === 'cast',
+        store: spec.store,
+      });
+    } catch (error) {
+      computed.uncovered.push({
+        id,
+        where: store.where,
+        why: `its schema could not be put together (${(error as Error).message})`,
+      });
+    }
+  }
   computed.stores.sort((a, b) => a.id.localeCompare(b.id));
   computed.uncovered.sort((a, b) => a.id.localeCompare(b.id));
-  return { ...computed, kernel };
+  return { ...computed, kernel, columnFiles };
 }
 
 /** The sentence for a store this check cannot hash. */
@@ -839,7 +1056,18 @@ export const check: Check = {
     const record = existsSync(path) ? parseRecord(readFileSync(path, 'utf8')) : [];
     const ref = ctx.base ?? 'origin/rebuild/5.0-after';
     const base = baseRecord(ctx.root, ref);
-    const { findings } = judge({ ...loaded, record, ...(base.rows === undefined ? {} : { base: base.rows }) });
+    const { findings } = judge({
+      ...loaded,
+      record,
+      ...(base.rows === undefined ? {} : { base: base.rows }),
+      ...(base.json === undefined ? {} : { baseJson: base.json }),
+    });
+    findings.push(
+      ...columnFileFindings(loaded.columnFiles, path => {
+        const file = join(ctx.root, path);
+        return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+      }),
+    );
     // Locally a checkout without the base compares nothing (as `upgrade-fixture` does); in CI a base that cannot be read
     // would turn rule 2 off for every change, so it fails the job instead.
     if (base.unreadable === true && process.env.GITHUB_ACTIONS === 'true')
@@ -866,7 +1094,8 @@ async function main(argv: readonly string[]): Promise<never> {
   const loaded = await load(root);
   const path = join(root, RECORD);
   const record = existsSync(path) ? parseRecord(readFileSync(path, 'utf8')) : [];
-  const base = baseRecord(root, 'origin/rebuild/5.0-after').rows;
+  const baseRead = baseRecord(root, process.env.FY_CHECK_BASE ?? 'origin/rebuild/5.0-after');
+  const base = baseRead.rows;
   if (list) {
     for (const store of loaded.stores)
       console.log(`${store.id}\t${store.kind}\tformat ${store.format}\t${short(store.hash)}`);
@@ -886,13 +1115,20 @@ async function main(argv: readonly string[]): Promise<never> {
     return { id: entry.slice(0, at), kind: DELETED, format: 0, statements: 0, hash: '-', covered: reason };
   });
   const withDeleted = [...record.filter(row => !marked.some(other => other.id === row.id)), ...marked];
-  const { refusals, rows } = judge({ ...loaded, record: withDeleted, base: base ?? record });
+  const { refusals, rows } = judge({
+    ...loaded,
+    record: withDeleted,
+    base: base ?? record,
+    ...(baseRead.json === undefined ? {} : { baseJson: baseRead.json }),
+  });
   // The writer refuses a change the check would refuse (rule 2); a stale or missing row is what it is here to write.
   if (refusals.length > 0) {
     for (const finding of refusals) console.error(`❌ ${finding.check} · ${finding.where}: ${finding.message}`);
     process.exit(1);
   }
   writeFileSync(path, renderRecord(rows));
+  mkdirSync(join(root, 'config/stored-columns'), { recursive: true });
+  for (const [id, text] of loaded.columnFiles) writeFileSync(join(root, columnFile(id)), text);
   console.log(`wrote ${rows.length} rows to ${RECORD} (${loaded.uncovered.length} UNCOVERED, see --list)`);
   process.exit(0);
 }

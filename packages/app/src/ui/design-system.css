@@ -1336,6 +1336,16 @@ body {
     box-shadow 120ms ease,
     translate 80ms ease;
 }
+/* A link drawn as a button (the sign-in line's [Open]) reads as one: no underline. */
+a.kt-btn {
+  text-decoration: none;
+}
+/* On a phone the sign-in pair shares one row and shows words only: with an icon each, the pair is wider than the card. */
+@media (max-width: 639px) {
+  [data-sign-in-line-buttons] .kt-btn__lead {
+    display: none;
+  }
+}
 .kt-btn--sm {
   height: var(--control-h-sm);
   padding-inline: calc(var(--pad-control-x) * 0.8);
@@ -2434,7 +2444,8 @@ body {
 .fy-chat-input {
   flex-shrink: 0;
   min-width: 0;
-  padding-top: 0.5rem;
+  /* Nothing between the messages and the foot's first place: the dock's places touch (chat.css, THE DOCK). */
+  padding-top: 0;
   padding-right: var(--fy-chat-gutter, 0px);
   /* Its resting bottom padding. On a phone it is the screen's bottom-inset owner (`data-safe-bottom`) and
      pays max(this, the inset) — see THE BOTTOM INSET in the MOBILE / TOUCH section. */

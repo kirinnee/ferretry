@@ -131,7 +131,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
     case 'completed':
       return 'Said it was done';
     case 'start_failed':
-      return 'Never started';
+      return cause.explained === undefined ? 'Never started' : `Never started: ${cause.explained}`;
     case 'clean_exit':
       return 'Exited cleanly';
     case 'login_ended':

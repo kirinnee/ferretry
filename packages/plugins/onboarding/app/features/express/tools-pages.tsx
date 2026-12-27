@@ -1,0 +1,222 @@
+/**
+ * THE TWO PAGES EXPRESS ADDS FOR THE PROGRAMS IT INSTALLS: "Your computer's password" (only where sudo asks, right after the press on
+ * Express) and "One line for you" (no password, or no way to get it here, and tmux is missing: no ferret can start without it).
+ * The password part is the tools page's own (`PasswordAsk` and the shared field rules); nothing here calls the machine: every act is handed in.
+ */
+import { CodeBlock } from '@ferretry/app';
+import { browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
+import type { ReactNode } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { byHandAll, type ToolsView } from '../../../contract/index.ts';
+import { PasswordAsk } from '../host-tools/password-ask.tsx';
+import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
+import {
+  byHandPlan,
+  RESTARTED_WORDS,
+  TIMED_OUT_WORDS,
+  PAUSED_WORDS,
+  pausedWords,
+  whatRuns,
+  wrongPasswordWords,
+} from '../host-tools/tools-model.ts';
+import { passwordWords, type ToolsPlan } from './express-tools.ts';
+import { Page } from './pages.tsx';
+
+/** What the page says above the field, in the order of how much it matters. */
+export interface AskWords {
+  readonly restarted: boolean;
+  /** The sentence of a press that was refused (not a wrong password: the passkey, a right). */
+  readonly said: string | undefined;
+}
+
+export function AskPage({
+  view,
+  plan,
+  words,
+  asking,
+  onRead,
+  onOver,
+  read,
+  onInstall,
+  onWithout,
+  onBack,
+}: {
+  readonly view: ToolsView;
+  readonly plan: ToolsPlan;
+  readonly words: AskWords;
+  /** The press went out and sudo's answer is not known yet: the button works and says so. */
+  readonly asking: boolean;
+  readonly read: () => Promise<ToolsView>;
+  readonly onRead: (view: ToolsView) => void;
+  /** The machine says the pause is over: the old "paused" of its last job no longer counts. */
+  readonly onOver: () => void;
+  /** The password goes out with the one press and the field is empty at once. */
+  readonly onInstall: (password: string | undefined) => void;
+  /** "Go on without it": nothing is installed by Express. */
+  readonly onWithout: () => void;
+  readonly onBack: () => void;
+}): ReactNode {
+  const job = view.job;
+  const pausedUntil = view.password?.pausedUntil;
+  const jobPaused = job?.state === 'finished' && job.refused === 'paused';
+  const paused = pausedUntil !== undefined || jobPaused;
+  const wrong = job?.state === 'finished' && job.refused === 'wrong-password';
+  const field = usePasswordField({ open: !paused && !asking });
+  usePasswordPause({
+    pausedUntil,
+    toldByJob: jobPaused && pausedUntil === undefined ? job?.id : undefined,
+    read,
+    onRead,
+    onOver,
+  });
+  // The field stays drawn while sudo is asked, so it is not drawn new when the answer is a no: the cursor goes back into it then.
+  const wasAsking = useRef(asking);
+  const fieldRef = field.ref;
+  const fieldOpen = !paused && !field.timedOut;
+  useEffect(() => {
+    if (wasAsking.current && !asking && fieldOpen) fieldRef.current?.focus();
+    wasAsking.current = asking;
+  }, [asking, fieldOpen, fieldRef]);
+  const runs = useMemo(() => whatRuns(view, plan.ids), [view, plan.ids]);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const send = (): void => {
+    if (!field.filled || paused || asking) return;
+    onInstall(field.take());
+  };
+  return (
+    <Page
+      title="Your computer’s password"
+      line={passwordWords(view.password?.computer ?? 'this computer', plan)}
+      page="express.ask"
+      pose="sit"
+      back={{ onClick: onBack, disabled: asking }}
+      next={{
+        label: 'Install',
+        onClick: send,
+        disabled: !field.filled || paused || field.timedOut,
+        busy: asking,
+      }}
+      quiet={{ label: 'Go on without it', onClick: onWithout, disabled: asking }}
+    >
+      <div className="fy-ex-stack" data-express-ask="">
+        {words.restarted ? (
+          <p className="fy-ex-said m-0" data-express-restarted="">
+            {RESTARTED_WORDS}
+          </p>
+        ) : null}
+        {words.said === undefined ? null : (
+          <p role="alert" className="fy-ex-said m-0" data-tone="err" data-express-refused="">
+            {words.said}
+          </p>
+        )}
+        {wrong && !asking ? (
+          <p role="alert" className="m-0 text-cell text-err" data-tools-wrong-password="">
+            {wrongPasswordWords(job?.triesLeft)}
+          </p>
+        ) : null}
+        {paused ? (
+          <p role="alert" className="m-0 text-cell text-err" data-tools-paused="">
+            {pausedUntil === undefined ? PAUSED_WORDS : pausedWords(Date.parse(pausedUntil), zone)}
+          </p>
+        ) : null}
+        {field.timedOut ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-tools-timed-out="">
+            <p className="fy-ex-said m-0">{TIMED_OUT_WORDS}</p>
+            <Button variant="secondary" size="sm" onClick={field.again} data-tools-again-here="">
+              Try again
+            </Button>
+          </div>
+        ) : null}
+        {paused || field.timedOut ? null : (
+          <PasswordAsk
+            secret={field.ref}
+            user={view.password?.user}
+            onInput={field.onInput}
+            onEnter={send}
+            runs={runs}
+          />
+        )}
+      </div>
+    </Page>
+  );
+}
+
+/** E6: no password, or no way to get it here, and tmux is missing. The one line, Copy, and "Check again" IN that line. */
+export function LinePage({
+  view,
+  checking,
+  onCheck,
+  onBack,
+}: {
+  readonly view: ToolsView;
+  readonly checking: boolean;
+  readonly onCheck: () => void;
+  readonly onBack: () => void;
+}): ReactNode {
+  const line = byHandAll(view, ['tmux']);
+  const writer = useMemo(() => browserClipboardWriter(), []);
+  const computer = view.password?.computer;
+  // With no command to run (no known package manager) the tools page's own words stand here, never "Run this:" over nothing.
+  const sentence = line === '' ? byHandPlan(view).words.find(entry => entry.id === 'tmux')?.line : undefined;
+  return (
+    <Page
+      title="One line for you"
+      line={
+        line === ''
+          ? `No ferret can start without tmux.${sentence === undefined ? '' : ` ${sentence}`}`
+          : `No ferret can start without tmux. Run this in a terminal${computer === undefined ? '' : ` on ${computer}`}:`
+      }
+      page="express.line"
+      pose="think"
+      back={{ onClick: onBack }}
+      next={{ label: 'Next', hidden: true }}
+    >
+      <div className="fy-ex-stack" data-express-line="">
+        {line === '' ? null : (
+          <div className="flex min-w-0 items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <CodeBlock code={line} lang="bash" />
+            </div>
+            <CopyButton text={line} label="Copy this line" write={writer} />
+          </div>
+        )}
+        <div>
+          <Button variant="primary" onClick={onCheck} disabled={checking} data-express-check="">
+            {checking ? 'Checking…' : 'Check again'}
+          </Button>
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+/** The question page before the machine has been read: a quiet line and Back, so the page is never blank. */
+export function LookingPage({
+  onBack,
+  failed,
+  onTry,
+}: {
+  readonly onBack: () => void;
+  /** The read is over and gave nothing: the page says so and offers one more read, never "Looking" for ever. */
+  readonly failed: boolean;
+  readonly onTry: () => void;
+}): ReactNode {
+  return (
+    <Page
+      title={failed ? 'Your computer did not answer' : 'Looking at your computer…'}
+      line={failed ? 'Try again, or go back.' : 'This takes a moment.'}
+      page="express.looking"
+      pose="think"
+      back={{ onClick: onBack }}
+      next={{ label: 'Next', hidden: true }}
+    >
+      <div data-express-looking="">
+        {failed ? (
+          <Button variant="primary" onClick={onTry} data-express-try="">
+            Try again
+          </Button>
+        ) : null}
+      </div>
+    </Page>
+  );
+}

@@ -94,6 +94,22 @@ describe('the pinned-archive install against real tar and the production downloa
     expect(await readFile(w.path, 'utf8')).toBe('real program');
   });
 
+  test('an install through the disk tells onBytes how far the download is, and the total is the size the pin names', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const w = await world(archive);
+    const told: [number, number][] = [];
+    expect(
+      await installPinnedArchive(w.kernel, {
+        ...(await w.options()),
+        onBytes: (received, total) => void told.push([received, total]),
+      }),
+    ).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.every(([, total]) => total === archive.byteLength)).toBe(true);
+    expect(told.at(-1)).toEqual([archive.byteLength, archive.byteLength]);
+  });
+
   test('a member that is a DIRECTORY (hash-matched) is refused: its child file is never published over the install', async () => {
     const archive = await archiveOf(async root => {
       await mkdir(join(root, MEMBER), { recursive: true });
@@ -259,6 +275,29 @@ describe('the program never passes through the daemon', () => {
       ],
     ]);
     expect((await stat(w.path)).mode & 0o777).toBe(0o700);
+    expect(await left(w)).toEqual(['tool']);
+  });
+
+  test('an install through the disk still tells the surface how far the download is: the last number it hears is the size of the pin', async () => {
+    const w = await planted();
+    const calls: (readonly string[])[] = [];
+    const kernel = over(w, async (program, args, options) => {
+      calls.push(args);
+      return await real(program, args, options);
+    });
+    const heard: [number, number][] = [];
+    const pin = (await w.options()).pin;
+    const outcome = await installPinnedArchive(kernel, {
+      ...(await w.options()),
+      onBytes: (received, total) => void heard.push([received, total]),
+    });
+    expect(outcome).toEqual({ installed: true });
+    // The program went through the disk (tar wrote it into a folder), never back through the daemon's memory.
+    expect(calls.map(args => args[0])).toEqual(['-tvzf', '-xzf']);
+    expect(calls.some(args => args.includes('-xzOf'))).toBe(false);
+    expect(heard.length).toBeGreaterThan(0);
+    expect(heard.at(-1)).toEqual([pin.bytes, pin.bytes]);
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
     expect(await left(w)).toEqual(['tool']);
   });
 

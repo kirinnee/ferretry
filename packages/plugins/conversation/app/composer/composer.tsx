@@ -4,7 +4,8 @@ import {
   ComposerDraftProvider,
   type ComposerEnterKeyPreference,
   composerEnterAction,
-  ContextRing,
+  ComposerRingsProvider,
+  ContextRingFallback,
   continueList,
   daemonOfClient,
   type DraftEdit,
@@ -33,6 +34,7 @@ import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } fro
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
+import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
@@ -50,7 +52,7 @@ import {
 import { ComposerLocationChip } from './composer-location-chip.tsx';
 import { ComposerAutocompletePopover } from './composer-autocomplete-popover.tsx';
 import { type ComposerHarnessFact, createComposerAutocompleteProviders } from './composer-autocomplete-providers.ts';
-import { useComposerDockLayout } from './composer-dock-layout.ts';
+import { useBoxTall, useComposerSize } from './composer-size.ts';
 import { ComposerFormatToolbar } from './composer-format-toolbar.tsx';
 import { useComposerHostWarmup } from './composer-host-warmup.ts';
 import { type ComposerReferenceCatalogs, HOSTED_REFERENCE_PREFIXES } from './composer-reference-catalogs.ts';
@@ -279,11 +281,9 @@ interface DetachedComposer {
  * Growth is capped for the opposite reason — a pasted essay must not swallow
  * the conversation it is about.
  *
- * THE PHONE COMPOSER'S BUTTONS ARE LAID OUT AS THE READER CHOSE (Settings › Composer › Button
- * layout, `lib/composer-dock-layout.ts`): stacked in a column on each side by default, so nothing
- * moves on focus or as typing starts (owner, 2026-11-02, !A237); one row on each side; or auto,
- * a row while empty and stacked once there is a draft. The field takes the width between —
- * `[data-composer-layout='phone']` in session-screens.css.
+ * THE BOX IS COMPACT OR LARGE AS THE READER CHOSE (Settings › Composer › Size of the box, `composer-size.ts`):
+ * Compact is one row, Large puts the text over the whole width with every key in a row under it; a phone starts
+ * Large, a computer Compact. The field takes the width between — `[data-composer-size]` in chat.css.
  * It grows as the owner types, to ten lines at rest, and while the keyboard is up its
  * ceiling drops to six: with ~430px of visible viewport the turn being answered has to stay
  * readable above the box (the status line also steps aside then; see
@@ -479,7 +479,7 @@ export function Composer({
   const canAttach = detached?.attachable ?? true;
   const scope = useMemo(() => daemonFerretScope(daemon, ferretId, draftSlot), [daemon, ferretId, draftSlot]);
   const uploader = useMemo<ComposerAttachmentUploader>(
-    () => uploadAttachment ?? (file => uploadFerretAttachment(client, scope, file)),
+    () => uploadAttachment ?? ((file, hooks) => uploadFerretAttachment(client, scope, file, hooks)),
     [client, scope, uploadAttachment],
   );
   const deviceOutbox = useSendOutbox();
@@ -546,8 +546,10 @@ export function Composer({
   // A reader preference, not daemon data: it changes only how this browser
   // edits a draft, so a daemon switch must not change the editor chrome.
   const editorStyle = useMdComposePref();
-  /** How the phone composer lays out its buttons (Settings › Composer › Button layout). */
-  const dockLayout = useComposerDockLayout();
+  /** The size of the box (Settings › Composer › Size of the box); a compact phone box with two lines takes the Large shape. */
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const size = useComposerSize(compact);
+  const tall = useBoxTall(formRef, compact && size === 'compact', draft.trim() === '');
   /** Markdown (Notion-style) and Rich text both edit through the live editor; Plain is a textarea. */
   const formatting = editorStyle !== 'off';
   const rich = editorStyle === 'rich';
@@ -872,13 +874,13 @@ export function Composer({
    */
   const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
+    attachments.release(daemonFerretKey(sentScope), attachments.entries);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
       draftStore.clear(sentScope);
       return;
     }
     setRecalled(false);
     for (const provider of autocompleteProviders) provider.reset?.();
-    attachments.clear();
     sharedItems.sent();
     locating.current += 1;
     setLocation(null);
@@ -1318,14 +1320,12 @@ export function Composer({
   // A detached composer has no session readouts: its status row is drawn only when it holds a control, so the box
   // ends at the field instead of keeping an empty band under it.
   const hasStatusRow = !isDetached || vimMode || newLineChip;
-
-  // ONE attach control, placed by layout: before the field on a desktop, at the top of the phone's
-  // left-hand column.
-  // Pictures and other files are two rows, so a phone opens its photo picker and not a file browser.
-  // The camera row exists only where a camera hand-off does: a touch device.
+  // ONE attach control, placed by layout; pictures and files are two rows, the camera row only on a touch device.
+  const chatFiles = useChatFiles(daemon, ferretId);
   const addActions = addMenuActions({
     photos: () => photoInput.current?.click(),
     files: () => fileInput.current?.click(),
+    chatFiles: canAttach && !isDetached ? chatFiles.open : undefined,
     camera: (offerCamera ?? inputModality.touchAffected) ? () => cameraInput.current?.click() : undefined,
     location: locationHost === null || isDetached ? undefined : shareLocation,
   });
@@ -1397,9 +1397,11 @@ export function Composer({
       data-composer-dropping={dropping ? '' : undefined}
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={compact ? 'phone' : undefined}
-      data-composer-dock-layout={compact ? dockLayout : undefined}
+      data-composer-size={size}
+      data-composer-tall={tall ? '' : undefined}
       data-composer-style={editorStyle}
       onDragLeave={() => setDropping(false)}
+      ref={formRef}
       onDragOver={event => {
         // Only a drag that carries files is ours; dragged text keeps the browser's own behaviour.
         if (!hasFiles(event.dataTransfer)) return;
@@ -1495,17 +1497,11 @@ export function Composer({
         />
       ) : null}
       <div className="fy-composer-row">
-        {/* THE PHONE ROW: the composer tools (attach, the mic) on the LEFT, Interrupt & send and Send on the RIGHT, the field
-            between them — laid out as Settings › Composer › Button layout says (`data-composer-dock-layout`).
-            The interrupt's slot is held empty while the agent is idle, so the field never resizes when a
-            turn starts or ends. A desktop keeps its one inline row. */}
-        {compact ? (
-          <div className="fy-composer-dock" data-composer-dock="start">
-            {tools}
-          </div>
-        ) : (
-          tools
-        )}
+        {/* THE TOOLS (attach, the mic) at the LEFT, Interrupt & send and Send at the RIGHT, the field between them (Compact), or the text over
+            the whole width and all the keys in one row under it (Large; `data-composer-size`). A dock is no box of its own while Compact on a computer. */}
+        <div className="fy-composer-dock" data-composer-dock="start">
+          {tools}
+        </div>
         <input
           accept="image/*"
           aria-hidden="true"
@@ -1640,15 +1636,16 @@ export function Composer({
           {/* The session's readouts. On a phone with the keyboard up they step aside (CSS, never an
             unmount, so an open chip keeps its state), leaving the transcript the room. */}
           <span className="fy-composer-status-chrome" data-composer-status-chrome="">
-            {statusSlot}
-            {statusTools}
-            {context === undefined ? null : (
-              <ContextRing
-                context={context}
-                {...(compacting === undefined ? {} : { compacting })}
-                {...(onOpenContext === undefined ? {} : { onOpen: onOpenContext })}
-              />
-            )}
+            <ComposerRingsProvider
+              {...(context === undefined ? {} : { context })}
+              {...(compacting === undefined ? {} : { compacting })}
+              {...(onOpenContext === undefined ? {} : { onOpenContext })}
+            >
+              {statusSlot}
+              {statusTools}
+              {/* The three rings are Usage's panel; with Usage off the context ring stands here alone. */}
+              <ContextRingFallback />
+            </ComposerRingsProvider>
           </span>
           <span className="fy-composer-spacer" />
           {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
@@ -1715,6 +1712,7 @@ export function Composer({
         open={plusOpen}
         variant={compact ? 'sheet' : 'popover'}
       />
+      {chatFiles.sheet}
       {unconfirmed === null ? null : (
         <UnconfirmedSendNotice
           actions={unconfirmedActions}

@@ -26,6 +26,7 @@ import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
 import { Opening, OPENING_WAIT_MS } from './opening.tsx';
 import { FlowPage, ONBOARDING_WAIT_MS } from './page-frame.tsx';
 import { ExpressFlow } from '../express/express-flow.tsx';
+import { pickWith } from '../express/express-model.ts';
 import { AGENTS_KEY, END, pickedOf } from './flow-model.ts';
 import './flow.css';
 
@@ -260,7 +261,12 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             client={client}
             walked={flow.walked}
             machine={page.appliesTo.find(row => row.daemon === target)?.name}
-            onAdvanced={() => setAdvanced(true)}
+            onAdvanced={agent => {
+              // A tile of an agent Express does not sign in to: the agents page opens with it ticked, what was ticked before stays.
+              if (agent !== undefined)
+                flow.remember('onboarding', { agentsPick: pickWith(flow.memoryOf('onboarding').agentsPick, agent) });
+              setAdvanced(true);
+            }}
             // The machine's home, where the rail still lists the setup as a step to do.
             onSkip={() => {
               endWalkedSteps();

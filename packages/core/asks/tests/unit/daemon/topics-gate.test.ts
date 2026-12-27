@@ -41,7 +41,7 @@ async function ownerSaysOwn(plugins: Parameters<typeof testHost>[0]['plugins']) 
   await transport.answer(
     approval,
     { effect: 'choose', choice: 'Keep going on its own' },
-    { requestId: 'gate-answer', by: 'host' },
+    { requestId: 'gate-answer', by: 'device:phone' },
   );
   const answer = (await transport.answers({ ask: approval })).rows[0];
   if (answer === undefined) throw new Error('no owner answer');

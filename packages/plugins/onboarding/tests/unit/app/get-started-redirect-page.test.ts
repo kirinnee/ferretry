@@ -40,7 +40,9 @@ describe('the redirect page without JavaScript', () => {
       'curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash',
     );
     expect(linux).toBe(fedora);
-    expect(nix).toBe('nix profile install github:kirinnee/ferretry\nfy setup');
+    expect(nix).toBe(
+      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry\nfy setup',
+    );
   });
 
   it('gives the preview only what exists: the script for a Mac, no cask, the preview flake, never a line that gives version 4', () => {
@@ -49,7 +51,9 @@ describe('the redirect page without JavaScript', () => {
     expect(debian).toBe(wgetInstaller(undefined));
     expect(fedora).toBe(PREVIEW_INSTALLER);
     expect(linux).toBe(PREVIEW_INSTALLER);
-    expect(nix).toBe('nix profile install github:kirinnee/ferretry/rebuild/preview#v5\nfy setup');
+    expect(nix).toBe(
+      'nix --extra-experimental-features "nix-command flakes" profile install "github:kirinnee/ferretry/rebuild/preview#v5"\nfy setup',
+    );
     for (const html of [preview]) {
       expect(html).not.toContain('ferretry@5');
       expect(html).not.toContain('releases/latest');

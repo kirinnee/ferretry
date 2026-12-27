@@ -271,7 +271,7 @@ const rigged = async (
       'asks',
       agenda as never,
       { etag: read.etag, reply: { type: 'choice', choice, ...(text === undefined ? {} : { text }) } },
-      { requestId, by: 'host' },
+      { requestId, by: 'device:phone' },
     );
   };
   const agendas = async () => {

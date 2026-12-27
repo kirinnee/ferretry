@@ -10,7 +10,7 @@
  * (documents are `SettingsObject`s), so a plugin never imports Runtimes' daemon.
  */
 
-import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { DownloadProgress, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { ProcessesPort, RootHandle } from '@ferretry/kernel/contract';
 
 import type {
@@ -374,7 +374,10 @@ export interface RuntimesHarnessKit {
      */
     readonly manualCommand?: string;
     /** Run the pinned install. An expected failure is answered, never thrown. */
-    readonly run: () => Promise<{ readonly installed: boolean; readonly reason?: string; readonly sentence?: string }>;
+    readonly run: (
+      /** Told how far the download is (received, total bytes), when the program is a pinned download. */
+      onBytes?: DownloadProgress,
+    ) => Promise<{ readonly installed: boolean; readonly reason?: string; readonly sentence?: string }>;
     /** The absolute path of the pinned copy when it is on disk and runs, else `undefined`. Cheap: no launch of the harness. */
     readonly installed: () => Promise<string | undefined>;
   };

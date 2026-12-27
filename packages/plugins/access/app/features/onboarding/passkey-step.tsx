@@ -1,9 +1,8 @@
 /**
- * THE `access.passkey` ONBOARDING STEP (side: client): "Add a passkey on this device", drawn through the setup flow's
- * `StepHost`, with two explicit buttons for the answer (never a selection: a radio fires on arrow keys). The buttons are the
- * footer's, not the body's (O3): "Add a passkey" is the footer primary through `step.act` (there is no Next) and the way past is the
- * frame's own *Skip for now*, which records the page as left for later (the page registers no quiet action of its own, so the frame
- * draws that one); the body draws only words.
+ * THE `access.passkey` ONBOARDING STEP (side: client): "Add a passkey on this device", drawn through the setup flow's `StepHost`.
+ * The act is the page's own button, [Add a passkey] (never a selection: a radio fires on arrow keys); the footer only goes on:
+ * its Next is dark until a passkey is added, and the way past is the frame's own *Skip for now*, which records the page as left for
+ * later (the page registers no quiet action of its own). The body draws the words and that one button.
  *
  * The page decides whether to show, never the shell: it reads this machine's passkeys once and
  *   - skips as `already-set` when this device already holds a passkey for the machine,
@@ -17,6 +16,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { Button } from '@ferretry/app/ui';
 
 import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, withDeadline } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -154,15 +155,10 @@ export function PasskeyStep({
   const offering = step !== undefined && offer !== null && !added;
   useEffect(() => {
     if (!offering) return undefined;
-    step.act?.({
-      label: 'Add a passkey',
-      busy: adding,
-      busyLabel: 'Waiting for your device…',
-      disabled: adding,
-      onClick: () => press.current.addNow(),
-    });
+    // The bottom button only goes on: it is not lit until a passkey is added (the page has its own button for that).
+    step.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
     return () => step.act?.(null);
-  }, [offering, adding, step]);
+  }, [offering, step]);
 
   if (step === undefined || offer === null) return null;
   const left = registrationMinutesLeft(offer.view.registrationClosesAt, now());
@@ -177,6 +173,25 @@ export function PasskeyStep({
         <p className="m-0 text-ui leading-base text-muted">
           You can add one later in Settings › Security while the window is open.
         </p>
+      )}
+      {added ? null : (
+        <div className="flex min-w-0 flex-col gap-2">
+          <div>
+            <Button
+              type="button"
+              variant="primary"
+              busy={adding}
+              busyLabel="Waiting for your device…"
+              onClick={() => press.current.addNow()}
+              data-passkey-add=""
+            >
+              Add a passkey
+            </Button>
+          </div>
+          <p className="m-0 text-meta leading-base text-muted" data-passkey-missing="">
+            Add a passkey to go on, or skip for now.
+          </p>
+        </div>
       )}
       {added ? (
         <div data-passkey-step-added="">

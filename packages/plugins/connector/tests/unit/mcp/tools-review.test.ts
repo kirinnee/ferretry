@@ -88,6 +88,36 @@ describe('answer_attention refuses what only the owner may approve (finding 1)',
     );
   });
 
+  it('a yes-or-no the daemon asks (may this ferret merge?) takes no spoken yes: refused, and nothing is sent', async () => {
+    const YES_NO = { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] };
+    const merge = { subject: 'Lizzette wants to merge orchard#12', why: 'Yes lets only this one merge through.' };
+    const asks = { ask: YES_NO, kind: 'yesno' };
+    const daemon = { raisedBy: 'daemon', raisedBySession: null, raisedByName: null };
+    const r = rig();
+    r.delegate
+      .on(ferretsRoute([LIZ, MARIN]))
+      .on(openRoute({ [LIZ.id]: [agendaItem({ id: 'A8', ...merge, ...asks, extra: daemon })] }));
+    for (const answer of ['yes', 'Yes', 'approve', 'yes, but first fix the title']) {
+      const reply = await tool(r, 'answer_attention', { item: 'A8', answer });
+      should(reply.isError).be.true();
+      should(reply.text).equal('Answer this one in the Ferretry app.');
+    }
+    should(posts(r).length).equal(0);
+    should((await tool(r, 'list_attention', {})).text).containEql(
+      'A yes to this one is taken only in the Ferretry app.',
+    );
+    // A no gives nothing away.
+    should(shapeAnswer(agendaItem({ id: 'A8', ...merge, ...asks, extra: daemon }), 'no')).eql({
+      kind: 'response',
+      response: { kind: 'multiple-choice', choice: 'No' },
+    });
+    // A ferret's own yes-or-no opens no right: it is still answered in words.
+    should(shapeAnswer(agendaItem({ id: 'A9', subject: 's', why: 'w', ...asks }), 'yes')).eql({
+      kind: 'response',
+      response: { kind: 'multiple-choice', choice: 'Yes' },
+    });
+  });
+
   it('allows only the plain kinds: a form or typed input is refused, a note and a to-do close', () => {
     const base = agendaItem({ id: 'A7', subject: 's', why: 'w', ask: { kind: 'open-question' } });
     for (const kind of ['form', 'input'] as const)

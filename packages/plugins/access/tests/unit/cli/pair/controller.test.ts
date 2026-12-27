@@ -65,6 +65,7 @@ function harness(overrides: Partial<PairDeps> = {}, gateway = new ScriptedPairGa
     browser,
     redirectSweeper: new RecordingRedirectSweeper(),
     binaryName: 'fy',
+    interactive: false,
     ...overrides,
   };
   return {

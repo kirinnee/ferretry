@@ -219,7 +219,9 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(w.writes().map(call => call.route)).toEqual([START]);
     const code = 'made-up-code-4711';
     await typeInto(must(view.container.querySelector('input'), 'the code box'), code);
-    await interact(() => must(view.container.querySelector('form'), 'the code form').requestSubmit());
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-check]'), 'Check').click(),
+    );
     await until(() => kind(view) === 'go-on', 'the login works again');
     expect(w.writes().filter(call => call.route === SEND)).toEqual([]);
 
@@ -281,7 +283,9 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(form.querySelector('.fy-sd-layout')?.hasAttribute('data-compact')).toBe(true);
     const covers = must(form.querySelector('[data-sign-in-coverage]'), 'what it covers');
     expect(covers.textContent).toContain('The login is kept on');
-    expect(form.querySelector('form')?.compareDocumentPosition(covers)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(form.querySelector('[data-sign-in-code]')?.compareDocumentPosition(covers)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     expect(form.textContent?.split('The login is kept on')).toHaveLength(2);
   });
 

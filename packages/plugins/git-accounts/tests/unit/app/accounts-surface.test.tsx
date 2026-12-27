@@ -246,8 +246,10 @@ describe('connecting an account', () => {
 
     expect(q(root, '[data-testid="git-user-code"]').textContent).toBe(FAKE_USER_CODE);
     expect(q(root, '[data-testid="git-countdown"]').textContent).toBe('15:00');
-    expect(q<HTMLAnchorElement>(root, 'a').getAttribute('href')).toBe('https://github.com/login/device');
-    expect(q(root, 'a').textContent).toBe('Open github.com/login/device');
+    // Open and Copy link are real buttons in one line; the link goes to the window and clipboard only.
+    expect(root.querySelector('[data-sign-in-open]')?.textContent).toContain('Open GitHub');
+    expect(root.querySelector('[data-sign-in-copy-link]')?.textContent).toContain('Copy link');
+    expect(root.querySelector('[data-sign-in-open]')?.getAttribute('href')).toBe('https://github.com/login/device');
 
     await click(buttonNamed(root, 'Copy code'));
     await settle();
@@ -267,6 +269,7 @@ describe('connecting an account', () => {
     await click(buttonNamed(root, 'Connect a GitHub account'));
     await click(buttonNamed(root, 'Continue to GitHub'));
     await settle();
+    expect(root.querySelector('[data-sign-in-open]')).toBeNull();
     expect(root.querySelector('a')).toBeNull();
     expect(root.textContent).toContain('github.com/login/device');
   });

@@ -3,6 +3,7 @@
  * `protocol/src/lib/daemon-update.ts`. One pure function classifies the facts, so the daemon, `fy update` and the app
  * can never disagree about what a machine is. Reading a fact is an adapter's job.
  */
+import { nixLine } from '@ferretry/std';
 import { z } from 'zod';
 import { releaseDownloadBase, releaseFlakeReference, releaseTapName } from './release.ts';
 import { isPrereleaseVersion } from './version.ts';
@@ -314,7 +315,7 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
     case 'nix-profile':
       return {
         kind: 'self',
-        steps: [{ command: `nix profile upgrade ${method.element}` }, restart],
+        steps: [{ command: nixLine(`profile upgrade ${method.element}`) }, restart],
         rollback: 'automatic',
       };
     case 'nix-shell':
@@ -323,7 +324,7 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
         explanation:
           'This daemon runs from a temporary nix shell store path, which garbage collection can delete and which never updates. Installing it into your nix profile gives the service a stable path, and every later update is one click.',
         steps: [
-          { command: `nix profile install ${flake}` },
+          { command: nixLine(`profile install ${flake}`) },
           { command: `${context.clientName} daemon install`, note: 'from a new shell, so the profile is on PATH' },
         ],
       };

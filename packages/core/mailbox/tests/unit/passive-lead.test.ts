@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AGENDA_NOTES } from '../../contract/index.ts';
+import { AGENDA_NOTES, TOPICS_NOTES, WORK_NOTES } from '../../contract/index.ts';
 import {
   carriedFields,
   keepForNext,
@@ -264,5 +264,31 @@ describe('what a refused message says, and who is told', () => {
     expect(stoppedSenders({ sendId: 's', queued: true, senderSessionId: 'a', parts: parts.slice(0, 1) })).toEqual([
       { sender: 'a', sendId: 's' },
     ]);
+  });
+});
+
+describe('one newest note for each part', () => {
+  const kept: SendRecord[] = [];
+  const ledger = {
+    accept: async (_ferret: unknown, row: SendRecord) => {
+      kept.push(row);
+      return { record: row };
+    },
+  } as never;
+  const keep = async (words: string, n: number) =>
+    await keepForNext(ledger, 'f1' as never, `part-${String(n)}`, words, '2026-12-26T20:00:00.000Z');
+
+  test('Agenda off then Work off then Topics off are three lines; each part pressed again leaves one', async () => {
+    const lines = [AGENDA_NOTES.off, WORK_NOTES.off, TOPICS_NOTES.off, WORK_NOTES.on, WORK_NOTES.off];
+    for (const [n, words] of lines.entries()) await keep(words, n);
+    expect(kept.map(row => row.by?.feature)).toEqual(['Agenda', 'Work', 'Topics', 'Work', 'Work']);
+    const block = passiveBlock(kept).block;
+    for (const words of [AGENDA_NOTES.off, WORK_NOTES.off, TOPICS_NOTES.off]) expect(block).toContain(words);
+    expect(block).not.toContain(WORK_NOTES.on);
+    expect(block.split('From Ferretry, not from the owner:')).toHaveLength(4);
+  });
+
+  test('a slash command carries none of them', () => {
+    expect(passiveBlock(kept, '/model').block).toBe('');
   });
 });
