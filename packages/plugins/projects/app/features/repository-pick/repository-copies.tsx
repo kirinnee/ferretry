@@ -66,11 +66,11 @@ export function RepositoryCopies({
               {action === 'cancel' &&
               onCancel !== undefined &&
               (cancellable === undefined || cancellable.has(row.id)) ? (
-                <Button size="sm" onClick={() => onCancel(row.id)} data-repo-cancel={row.id}>
+                <Button size="sm" className="min-h-[44px]" onClick={() => onCancel(row.id)} data-repo-cancel={row.id}>
                   Cancel
                 </Button>
               ) : action === 'retry' && (retryable === undefined || retryable.has(row.id)) ? (
-                <Button size="sm" onClick={() => onRetry(row.id)} data-repo-try-again={row.id}>
+                <Button size="sm" className="min-h-[44px]" onClick={() => onRetry(row.id)} data-repo-try-again={row.id}>
                   Try again
                 </Button>
               ) : null}

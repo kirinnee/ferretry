@@ -75,7 +75,7 @@ export function EmptyProjectQuestion({
       <h2 className="m-0 text-title font-semibold text-fg">
         {phase === 'added'
           ? 'Repositories added'
-          : hasRepository
+          : hasRepository || phase === 'working' || resume !== null
             ? 'Adding repositories'
             : 'Which repositories belong here?'}
       </h2>

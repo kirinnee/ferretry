@@ -80,58 +80,72 @@ const client = (copied: { done: boolean }): ProjectsClient => {
 describe('the empty project question after a press', () => {
   it('stays with its rows and says "Repositories added" once the one repository is here', async () => {
     window.sessionStorage.clear();
-    const copied = { done: false };
-    const mounted = await mount(
-      <WithAppHooks provided={{}}>
-        <RouterProvider>
-          <ProjectDetailPage client={client(copied)} daemon="workstation" projectId={PROJECT.id} />
-        </RouterProvider>
-      </WithAppHooks>,
-    );
-    const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
-    await settleUntil(
-      () => mounted.container.querySelector('[data-choice="1"]') !== null,
-      'the list on the question',
-      interact,
-    );
-    await interact(async () =>
-      must(mounted.container.querySelector<HTMLInputElement>('[data-choice="1"] input'), 'one').click(),
-    );
-    await settleUntil(
-      () => !(mounted.container.querySelector<HTMLButtonElement>('[data-repo-add]')?.disabled ?? true),
-      'the button',
-      interact,
-    );
-    await press(must(mounted.container.querySelector('[data-repo-add]'), 'the press'));
-    await settleUntil(
-      () => mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="here"]') !== null,
-      'the row is here',
-      interact,
-    );
-    // The project now holds a repository, and the block is still there with its rows and the heading that says it is done.
-    await settleUntil(
-      () =>
-        (mounted.container.querySelector('[data-project-question]')?.textContent ?? '').includes('Repositories added'),
-      'the heading',
-      interact,
-    );
-    expect(mounted.container.querySelector('[data-project-question]')?.textContent).toContain('/work/ferretry/harbour');
-    await mounted.unmount();
+    // The picker's search pause is a real timer the unit guard refuses: here it fires at once.
+    const realTimeout = window.setTimeout;
+    window.setTimeout = ((handler: () => void) => {
+      queueMicrotask(handler);
+      return 0;
+    }) as never;
+    try {
+      const copied = { done: false };
+      const mounted = await mount(
+        <WithAppHooks provided={{}}>
+          <RouterProvider>
+            <ProjectDetailPage client={client(copied)} daemon="workstation" projectId={PROJECT.id} />
+          </RouterProvider>
+        </WithAppHooks>,
+      );
+      const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+      await settleUntil(
+        () => mounted.container.querySelector('[data-choice="1"]') !== null,
+        'the list on the question',
+        interact,
+      );
+      await interact(async () =>
+        must(mounted.container.querySelector<HTMLInputElement>('[data-choice="1"] input'), 'one').click(),
+      );
+      await settleUntil(
+        () => !(mounted.container.querySelector<HTMLButtonElement>('[data-repo-add]')?.disabled ?? true),
+        'the button',
+        interact,
+      );
+      await press(must(mounted.container.querySelector('[data-repo-add]'), 'the press'));
+      await settleUntil(
+        () => mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="here"]') !== null,
+        'the row is here',
+        interact,
+      );
+      // The project now holds a repository, and the block is still there with its rows and the heading that says it is done.
+      await settleUntil(
+        () =>
+          (mounted.container.querySelector('[data-project-question]')?.textContent ?? '').includes(
+            'Repositories added',
+          ),
+        'the heading',
+        interact,
+      );
+      expect(mounted.container.querySelector('[data-project-question]')?.textContent).toContain(
+        '/work/ferretry/harbour',
+      );
+      await mounted.unmount();
 
-    // The page opened again: the project has a repository, no press was made on this visit: no block.
-    const again = await mount(
-      <WithAppHooks provided={{}}>
-        <RouterProvider>
-          <ProjectDetailPage client={client(copied)} daemon="workstation" projectId={PROJECT.id} />
-        </RouterProvider>
-      </WithAppHooks>,
-    );
-    await settleUntil(
-      () => again.container.querySelector(`[data-project-detail="${PROJECT.id}"]`) !== null,
-      'the page',
-      interact,
-    );
-    expect(again.container.querySelector('[data-project-question]')).toBeNull();
-    await again.unmount();
+      // The page opened again: the project has a repository, no press was made on this visit: no block.
+      const again = await mount(
+        <WithAppHooks provided={{}}>
+          <RouterProvider>
+            <ProjectDetailPage client={client(copied)} daemon="workstation" projectId={PROJECT.id} />
+          </RouterProvider>
+        </WithAppHooks>,
+      );
+      await settleUntil(
+        () => again.container.querySelector(`[data-project-detail="${PROJECT.id}"]`) !== null,
+        'the page',
+        interact,
+      );
+      expect(again.container.querySelector('[data-project-question]')).toBeNull();
+      await again.unmount();
+    } finally {
+      window.setTimeout = realTimeout;
+    }
   });
 });

@@ -339,7 +339,19 @@ describe('Choose from GitHub', () => {
           account: 'github-2',
           login: 'bea',
         },
-        [STATE]: { jobs: [], words: 'Nothing is running.' },
+        [STATE]: {
+          jobs: [
+            { ...job('copying', 'Copying.'), account: 'github-2', login: 'bea' },
+            {
+              ...job('not-copied', 'x'),
+              id: '7a1f6b0e-0a37-4a53-9d8a-0d8f1cd3a222',
+              repositoryId: 2,
+              account: 'github-2',
+              login: 'bea',
+            },
+          ],
+          words: 'Nothing is running.',
+        },
       },
       calls,
     );
