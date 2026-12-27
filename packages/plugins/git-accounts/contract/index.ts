@@ -9,6 +9,7 @@ export * from './endpoints.ts';
 export * from './backup.ts';
 export * from './files.ts';
 export * from './gh.ts';
+export * from './gh-acts.ts';
 export * from './known-hosts.ts';
 export * from './merge.ts';
 export * from './policy.ts';
