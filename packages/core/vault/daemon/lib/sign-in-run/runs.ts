@@ -342,6 +342,7 @@ export class SignInRuns {
       throw new InputRequestError('bad_request', `The site asks for ${String(active.run.codeLength)} digits.`);
     active.by = by;
     this.#scheduleEnd(active);
+    await active.run.shown();
     return { id: held.request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false };
   }
 

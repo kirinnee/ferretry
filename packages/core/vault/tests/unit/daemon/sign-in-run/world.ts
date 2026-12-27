@@ -78,6 +78,8 @@ export function build(
     failFirstSave?: boolean;
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
     failSecondSave?: boolean;
+    /** Holds every write of the page open until it is released: a slow site. */
+    typeGate?: Promise<void>;
     /** What the page answers when its typed boxes are emptied (default: no node held a value). */
     clear?: () => Promise<ClearOutcome>;
     /** The daemon's timer (default: one that never fires). */
@@ -116,6 +118,7 @@ export function build(
               ...(world.noSavedSignIns ? { noSavedSignIns: true as const } : {}),
             },
       type: async (_session, _target, list) => {
+        if (options.typeGate !== undefined) await options.typeGate;
         typed.push(...list.map(value => value.text));
         return 'typed';
       },

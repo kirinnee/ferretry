@@ -57,6 +57,7 @@ describe('SignInRuns: the corners of opening', () => {
   it('should treat an address it cannot read as a page script that ran', async () => {
     const t = build({ scripts: { running: false } });
     const run = await open(t);
+    t.world.facts = pageFacts(['username', 'password'], 'page-1', 'not an address');
     const pending = run.step(step('login', 'not an address'));
     await flush();
 
@@ -93,13 +94,15 @@ describe("SignInRuns: the owner's press is refused in words", () => {
     const pending = run.step(step('login'));
     await flush();
     const [request] = await t.service.list(HOST, FERRET);
-    const send = async (over: Record<string, unknown>) =>
-      await refusedWith(
+    let sent = 0;
+    const send = async (over: Record<string, unknown>) => {
+      sent += 1;
+      return await refusedWith(
         t.service.deliver(
           FERRET,
           request?.id as string,
           {
-            deliveryId: 'dedge00001' as never,
+            deliveryId: `dedge${String(sent).padStart(5, '0')}` as never,
             observedDigest: request?.observedDigest as string,
             submit: true,
             ...over,
@@ -107,6 +110,7 @@ describe("SignInRuns: the owner's press is refused in words", () => {
           HOST,
         ),
       );
+    };
     return { run, pending, send };
   };
 
@@ -137,12 +141,15 @@ describe("SignInRuns: the owner's press is refused in words", () => {
         backendNodeId: index + 1,
       })),
     };
-    const run = await open(t);
-    const pending = run.step({
-      kind: 'code',
+    const codeStep = {
+      kind: 'code' as const,
       origin: step('code').origin,
       fields: Array.from({ length: 6 }, (_, index) => ({ role: 'code' as const, selector: `#c${String(index)}` })),
-    });
+    };
+    const opened = await t.service.signIns.open(FERRET, { ...ASK, first: codeStep });
+    if (!opened.ok) throw new Error(opened.error);
+    const run = opened.value as unknown as { step: (at: typeof codeStep) => Promise<string> };
+    const pending = run.step(codeStep);
     await flush();
     const [request] = await t.service.list(HOST, FERRET);
     const message = await refusedWith(
@@ -160,7 +167,29 @@ describe("SignInRuns: the owner's press is refused in words", () => {
     );
 
     should(message).equal('The site asks for 6 digits.');
-    await press(t, FERRET, run, { code: ONE_TIME });
+    await press(t, FERRET, run as never, { code: ONE_TIME });
+    should(await pending).equal('typed');
+  });
+});
+
+describe('SignInRuns: the card after a press', () => {
+  it('should hand the app a card that says typing, and refuse a second press, while a slow site writes', async () => {
+    let release: () => void = () => undefined;
+    const typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const t = build({ typeGate });
+    const run = await open(t);
+    const pending = run.step(step('login'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME, password: SECRET });
+    // Read the moment the press is answered: the card the app reads then already says typing.
+    const [request] = await t.service.list(HOST, FERRET);
+    const second = await refusedWith(press(t, FERRET, run, { username: NAME, password: SECRET }));
+
+    should(request?.signIn?.phase).equal('typing');
+    should(second).equal('The sign-in is not asking for anything now. Look at the request again.');
+    release();
     should(await pending).equal('typed');
   });
 });
@@ -169,7 +198,9 @@ describe('SignInRuns: saving corners', () => {
   it('should keep a password typed with no username as a new account with no username', async () => {
     const t = build();
     t.world.facts = pageFacts(['password']);
-    const run = await open(t);
+    const opened = await t.service.signIns.open(FERRET, { ...ASK, first: step('password') });
+    if (!opened.ok) throw new Error(opened.error);
+    const run = opened.value as unknown as Awaited<ReturnType<typeof open>>;
     const pending = run.step(step('password'));
     await flush();
     await press(t, FERRET, run, { password: SECRET });
