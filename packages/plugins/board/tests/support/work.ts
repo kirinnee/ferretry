@@ -96,6 +96,8 @@ export const workWorld = (
   const reviews = new MemoryReviewMarks();
   const roundRuns = new RoundRuns(() => options.loopsOff !== true);
   const loopNotes: string[] = [];
+  /** The lines said on the tasks that waited on one that went back. */
+  const waitingNotes: { task: TaskId; text: string }[] = [];
   const workPorts = {
     store,
     clock: ports.clock,
@@ -109,6 +111,9 @@ export const workWorld = (
     reviews,
     ...(options.course === undefined ? {} : { course: options.course }),
     rounds: roundRuns,
+    note: async (task: TaskId, text: string) => {
+      waitingNotes.push({ task, text });
+    },
     ...(options.beside === undefined ? {} : { beside: options.beside }),
     ...(options.loops === undefined
       ? {}
@@ -167,6 +172,17 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
+    last: async entry => {
+      const id = await asks.open(entry);
+      if (id !== undefined) return { id, state: 'open' };
+      const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
+      const at = raised.approvals.findLastIndex(
+        each => each.task.id === found?.[1] && String(each.version) === found?.[2],
+      );
+      if (at < 0) return undefined;
+      const reason = raised.closed.findLast(each => each.entry === entry)?.reason;
+      return { id: `A${String(at + 1)}`, state: reason === 'changes-asked' || reason === 'not-now' ? 'no' : 'over' };
+    },
     takeBack: async entry => {
       if (options.answeringNow === true) return 'busy';
       const id = await asks.open(entry);
@@ -216,10 +232,18 @@ export const workWorld = (
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove, (id, caller, write) =>
-    spec.turnLoop(id, caller, write),
+  const work = new WorkService(
+    workPorts,
+    board,
+    options.startRefused,
+    options.beforeMove,
+    (id, caller, write) => spec.turnLoop(id, caller, write),
+    {
+      leaving: (task, caller) => spec.leaving(task, caller),
+      arrived: (id, caller) => spec.arrived(id, caller),
+    },
   );
-  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, loopNotes };
+  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, loopNotes, waitingNotes };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */
