@@ -960,11 +960,16 @@ describe('the next refresh and the sentence under the total', () => {
     expect(rows[0]).toMatchObject({
       five: 40,
       week: 80,
-      fiveResets: 'fresh again 12:00 PM',
-      resets: 'fresh again Tue 10:00 AM',
+      fiveResets: 'fresh again 12:00\u00a0PM',
+      resets: 'fresh again Tue 10:00\u00a0AM',
     });
     expect(rows[1]?.fiveResets).toBeUndefined();
     expect(rows[1]?.resets).toBeUndefined();
+  });
+
+  it('keeps the time together: the space before AM or PM is a non-breaking one, also with a date more than six days ahead', () => {
+    const { rows } = quotaTogether([claude('ada', 'ada', week(20, NOW + 8 * DAY))], NOW, ZONE);
+    expect(rows[0]?.resets).toMatch(/^fresh again [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2}\u00a0(AM|PM)$/u);
   });
 
   it('says the average of every login that counts, and "4 of 7" with some missing', () => {
