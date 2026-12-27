@@ -199,17 +199,6 @@ function FerretRowView({
                   </span>
                 )}
               </span>
-              {needsYou === undefined ? null : (
-                <span
-                  aria-label={waitingWords(needsYou.count)}
-                  className="fy-sbar__unread"
-                  data-sbar-unread=""
-                  ref={numberBox}
-                  role="img"
-                >
-                  {needsYou.count}
-                </span>
-              )}
             </span>
             <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
             {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
@@ -239,6 +228,20 @@ function FerretRowView({
               </span>
             )}
           </span>
+          {/* The number is a child of the LINK, not of the title: the title's end fades under the hover (a mask hides everything inside it, an absolutely
+              placed child included), and the number must never fade. */}
+          {needsYou === undefined ? null : (
+            <span
+              aria-label={waitingWords(needsYou.count)}
+              className="fy-sbar__unread"
+              data-sbar-digits={Math.min(String(needsYou.count).length, 3)}
+              data-sbar-unread=""
+              ref={numberBox}
+              role="img"
+            >
+              {needsYou.count}
+            </span>
+          )}
           {helperOf === undefined ? null : (
             <span className="fy-sbar__detail" data-sbar-detail="">
               <span className="fy-sbar__sub" data-sbar-helper-of="">
