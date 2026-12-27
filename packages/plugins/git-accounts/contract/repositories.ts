@@ -38,7 +38,7 @@ export const GIT_REPOSITORY_SEARCH_MAX = 64;
 export const GIT_REPOSITORY_SEARCH_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
 
 /** GitHub's own allowed letters for an owner and a repository name: a name is never a path or an option. */
-const GitHubNameSchema = z
+export const GitHubNameSchema = z
   .string()
   .regex(/^[A-Za-z0-9._-]{1,100}$/u)
   .refine(name => name !== '.' && name !== '..' && !name.startsWith('-'));

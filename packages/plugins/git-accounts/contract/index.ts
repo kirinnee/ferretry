@@ -13,6 +13,7 @@ export * from './known-hosts.ts';
 export * from './merge.ts';
 export * from './policy.ts';
 export * from './project-keys.ts';
+export * from './placement.ts';
 export * from './repositories.ts';
 export * from './token.ts';
 export * from './retirers.ts';
