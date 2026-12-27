@@ -460,6 +460,38 @@ describe('live lines: a stream that goes away before a line is heard', () => {
     expect(t.outcomes).toEqual({ 'All done.': 'played' });
   });
 
+  test('later lines whose sound was already here and had not played are said by the next stream, whole and once', () => {
+    let at: { id: number; samples: number } | undefined;
+    let nextId = 0;
+    const lines = createLiveLines({
+      stream: () => ({
+        speak: (text: string) => [{ id: nextId++, text }],
+        drop: noop,
+        interrupt: noop,
+        hush: noop,
+      }),
+      replyState: () => 'ready',
+      player: { remainingMs: () => 2_000, position: () => at },
+      onMark: noop,
+      every: () => noop,
+      after: () => noop,
+    });
+    const t = track();
+    for (const [index, text] of ['Fix the build now.', 'Then run it.', 'Then stop.'].entries())
+      lines.say({ id: 'ABC'[index] as string, text, kind: 'line' }, t.ended('ABC'[index] as string));
+    lines.onWords({ id: 0, offset: 0, text: 'Fix the build now.', wordsMs: [0, 200, 400, 600] });
+    for (const id of [0, 1, 2]) {
+      lines.onSpeech(heard(id, 'started'));
+      lines.onSpeech(heard(id, 'finished'));
+    }
+    at = { id: 0, samples: 450 * 16 };
+    lines.onStreamCut({ through: -1, into: at });
+    const waiting = lines.takePending();
+    lines.dispose();
+    expect(waiting.map(each => each.line.text)).toEqual(['now.', 'Then run it.', 'Then stop.']);
+    expect(t.outcomes).toEqual({});
+  });
+
   test('the line the ears were in goes on from the word after the last one heard; a line heard before it is played', () => {
     let at: { id: number; samples: number } | undefined;
     let tick: (() => void) | undefined;

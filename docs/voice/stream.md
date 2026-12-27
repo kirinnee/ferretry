@@ -93,7 +93,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   ([host.md](host.md)), on its real-time lane, running the pinned libopus (opusscript 0.1.1, libopus 1.4, WebAssembly): the
   stream copies bytes and never decodes. A stream that never hears speech or a reply never starts it. A codec that stops ends the
   stream out loud (`codec_failed`).
-- **Down: a constant unit every 200 ms** — the audio area (up to five 40 ms packets, back to back), then a slot of a length and JSON, zero-padded: the machine's state (`loading`,
+- **Down: a constant unit every 200 ms**, and up to two seconds of a reply ahead of its time ([reply-voice.md](reply-voice.md)) — the audio area (up to five 40 ms packets, back to back), then a slot of a length and JSON, zero-padded: the machine's state (`loading`,
   `listening`, `hearing`, `working`, `muted`), a fresh nonce, the words of the turn in fragments that arrive over
   consecutive ticks (the browser rebuilds them by `(turn, rev)`; over 16 KB is refused), and how the last turn ended
   (`sent`, `heard`, `dropped`, `cancelled`, `failed`), `began` (only to a page on the audio timeline): the uplink unit (counted from the stream's first, muted zeros
