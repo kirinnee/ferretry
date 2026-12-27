@@ -5,8 +5,8 @@
  */
 import { AsksChangedV2, topicReference } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { closeTopic, openTopic, type TopicWriteCall } from '../../contract/index.ts';
-import { readClosedTopics } from '../lib/topic-list.ts';
+import { closeTopic, openTopic, type TopicCall, type TopicWriteCall } from '../../contract/index.ts';
+import { readClosedCount, readClosedTopics, type TopicList } from '../lib/topic-list.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button, useLiveRead } from '../shell.ts';
 import { TopicRows } from './topic-rows.tsx';
@@ -52,9 +52,7 @@ export function useTopicClosing(
       openTopic(client, id).then(
         opened => {
           say({
-            text: opened
-              ? `${topicReference(id)} is open again.`
-              : `${topicReference(id)} was not closed by you, so it stays closed.`,
+            text: opened ? `${topicReference(id)} is open again.` : `${topicReference(id)} is already open.`,
           });
           changed();
         },
@@ -101,6 +99,10 @@ export function ClosingStatus({ line }: { readonly line: ClosingLine | null }) {
   );
 }
 
+/** What the foot reads: the whole list when it is opened (the id ends in ':all'), else one small page for the number. */
+const readFoot = (client: TopicCall, id: string): Promise<TopicList> =>
+  id.endsWith(':all') ? readClosedTopics(client) : readClosedCount(client);
+
 /** The foot: "Closed (4)", shut. Opened: each closed topic (it opens as before) with "Open again". Nothing at all while none is closed. */
 export function ClosedFoot({
   runtime,
@@ -116,10 +118,19 @@ export function ClosedFoot({
   /** Changes when this page closed or opened a topic, so the foot reads again. */
   readonly version: number;
 }) {
-  const { state } = useLiveRead(runtime.client, String(version), readClosedTopics, AsksChangedV2);
   const [shown, setShown] = useState(false);
-  if (state.kind !== 'ready' || state.value.rows.length === 0) return null;
-  const { rows, cut } = state.value;
+  // Shut: one small read for the number. The whole list (up to ten reads) is read only while it is opened.
+  const { state } = useLiveRead(
+    runtime.client,
+    `${String(version)}:${shown ? 'all' : 'count'}`,
+    readFoot,
+    AsksChangedV2,
+  );
+  const last = useRef<TopicList | null>(null);
+  if (state.kind === 'ready') last.current = state.value;
+  const read = state.kind === 'ready' ? state.value : last.current;
+  if (read === null || read.rows.length === 0) return null;
+  const { rows, cut } = read;
   return (
     <section className="fy-topic__section" data-closed-topics="">
       <button

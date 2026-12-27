@@ -25,11 +25,15 @@ export interface TopicList {
   readonly cut: boolean;
 }
 
-const readRows = async (client: TopicCall, wanted: Readonly<Record<string, string>> = {}): Promise<TopicList> => {
+const readRows = async (
+  client: TopicCall,
+  wanted: Readonly<Record<string, string>> = {},
+  pages = MAX_PAGES,
+): Promise<TopicList> => {
   // By id: a topic that moved while the pages were read may show on two of them.
   const rows = new Map<string, TopicRow>();
   let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
+  for (let page = 0; page < pages; page += 1) {
     const query = { ...wanted, limit: '100', ...(cursor === undefined ? {} : { cursor }) };
     const read = TopicListSchema.parse(await client.call(TOPIC_LIST, { query }));
     for (const row of read.rows) rows.set(row.id, row);
@@ -58,3 +62,6 @@ export const readEarlierTopicsOf = async (client: TopicCall, ferret: string): Pr
 
 /** Every closed topic of the machine (archived: closed by the owner, by its ferret, or by itself after a time), newest first. */
 export const readClosedTopics = (client: TopicCall): Promise<TopicList> => readRows(client, { state: 'archived' });
+
+/** The number on the foot while it is shut: ONE read of one page (a hundred), "100+" when more are closed. The whole list is read when the foot is opened. */
+export const readClosedCount = (client: TopicCall): Promise<TopicList> => readRows(client, { state: 'archived' }, 1);

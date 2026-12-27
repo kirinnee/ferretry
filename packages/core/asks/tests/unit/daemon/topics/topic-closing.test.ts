@@ -483,6 +483,14 @@ describe('the owner closes a topic', () => {
     expect(await stateOf(topic.id)).toBe('open');
     expect(await topics.openTopic('host', topic.id)).toEqual({ opened: false });
   });
+  test('the owner opens a topic that was archived by the machine too, whole', async () => {
+    const topic = await made();
+    const id = Number(topic.id.slice(1));
+    await raw("UPDATE asks SET state = 'archived', version = version + 1 WHERE id = ?", [id]);
+    expect(await topics.openTopic('host', topic.id)).toEqual({ opened: true });
+    expect(await stateOf(topic.id)).toBe('open');
+    expect(await refusal(topics.openTopic('some-ferret', topic.id))).toContain('owner');
+  });
 });
 
 describe('the five wakers leave a closed topic shut', () => {

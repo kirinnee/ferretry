@@ -90,7 +90,7 @@ export async function closedSentenceOf(ctx: TopicsContext, topic: number): Promi
   return fact?.by === 'owner' ? closedSentence(topic, fact) : undefined;
 }
 
-/** Refuses a ferret's write onto a topic the owner closed (the owner's own write opens it again, that is theirs). */
+/** Refuses a ferret's write onto a topic the owner closed (the owner's own new item is written without the topic and the topic stays shut: only the owner's press on "Open again" opens it). */
 export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: number): Promise<void> {
   if (isOwner(by)) return;
   const sentence = await closedSentenceOf(ctx, topic);
@@ -181,7 +181,8 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
   requireOwner(by, 'Opening a closed topic');
   const row = await ctx.deps.store.ask(numberOf(ref));
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
-  if ((await closedOf(ctx, row))?.by !== 'owner') return { opened: false };
+  // Any archived topic: the owner may open one its ferret or the machine put away as well as one they closed (the button on the foot never refuses).
+  if (row.state !== 'archived') return { opened: false };
   const done = await ctx.deps.store.commit({
     request: {
       caller: 'asks',

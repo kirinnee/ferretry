@@ -172,7 +172,7 @@ export async function replaceTopic(
     parsed.etag,
     async row => {
       requireOwnerOrRaiser(by, row.raiser);
-      // A ferret's put on a topic the owner closed is refused; the owner's own write opens it again.
+      // A ferret's put on a topic the owner closed is refused; the owner's own write of the topic's words is theirs and goes through.
       await refuseIfClosed(ctx, by, row.id);
       requireTopicPreferences(by, parsed.topic, projectionOf(await objectOf(ctx, row.id)));
       const write: ObjectWrite = {

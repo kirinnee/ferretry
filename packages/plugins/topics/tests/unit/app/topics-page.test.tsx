@@ -29,6 +29,8 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
     asked,
     cards: undefined as unknown,
     archived: [] as unknown[],
+    archivedMore: false,
+    archivedReads: [] as string[],
     posts: [] as string[],
     closeAnswer: true,
     openAnswer: true,
@@ -53,7 +55,12 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
         if (world.failPost) throw Object.assign(new Error('busy'), { status: 503 });
         return route.endsWith('close') ? { closed: world.closeAnswer } : { opened: world.openAnswer };
       }
-      if (route === 'GET /v1/topics' && init?.query?.state === 'archived') return { rows: world.archived, next: null };
+      if (route === 'GET /v1/topics' && init?.query?.state === 'archived') {
+        const cursor = init.query.cursor;
+        world.archivedReads.push(cursor ?? 'first');
+        if (cursor !== undefined) return { rows: [], next: null };
+        return { rows: world.archived, next: world.archivedMore ? 'more' : null };
+      }
       if (route === 'GET /v1/ferrets') return { ferrets: world.ferrets };
       if (route !== 'GET /v1/topics') throw new Error(`not asked for here: ${route}`);
       asked.push({ ...init?.query });
@@ -296,9 +303,20 @@ describe('closing a topic', () => {
     await interact(() => again?.click());
     await interact(() => undefined);
     expect(world.posts).toEqual(['open A40']);
-    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain(
-      'was not closed by you, so it stays closed.',
-    );
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('is already open.');
+  });
+
+  it('reads one page for the number while the foot is shut, and the whole list only when it is opened', async () => {
+    const { client, world } = machine([[]]);
+    world.archived = [row(40), row(41)];
+    world.archivedMore = true;
+    const root = await draw(client);
+    expect(root.querySelector('.fy-topic-closed__head')?.textContent).toBe('Closed (2+)');
+    expect(world.archivedReads).toEqual(['first']);
+    await interact(() => root.querySelector<HTMLButtonElement>('.fy-topic-closed__head')?.click());
+    await interact(() => undefined);
+    expect(world.archivedReads).toContain('more');
+    expect(root.querySelectorAll('.fy-topic-closed__item')).toHaveLength(2);
   });
 
   it('has no foot while nothing is closed', async () => {
