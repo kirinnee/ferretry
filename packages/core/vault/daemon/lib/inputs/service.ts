@@ -1922,6 +1922,7 @@ export class InputRequestService {
   ): Promise<InputDeliverResult> {
     const { request } = held;
     held.request = { ...request, state: 'delivering' };
+    this.moved();
     try {
       const pasted = request.source?.name;
       if (pasted !== undefined && body.sealed !== true)
@@ -2889,6 +2890,8 @@ export class InputRequestService {
     const unrecorded = !recorded && state === 'delivered';
     const request: InputRequest = unrecorded ? { ...rest, state: 'cancelled' } : ended;
     held.request = request;
+    // The request is final in the list now (the journal line above came before): the list says it moved.
+    this.moved();
     if (unrecorded || reason === 'outcome_unknown') held.reason = 'outcome_unknown';
     for (const wake of held.waiters) wake();
     held.waiters.clear();
@@ -3028,8 +3031,6 @@ export class InputRequestService {
       },
       request,
     );
-    // An ended request leaves the list at once (the first journal line of a request is announced by its raise, once held).
-    if (kind !== 'requested') this.moved();
   }
 
   async record(
