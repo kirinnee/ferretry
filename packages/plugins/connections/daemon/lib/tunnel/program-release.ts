@@ -60,7 +60,7 @@ const CLOUDFLARED_RELEASES: readonly CloudflaredRelease[] = Object.freeze([
 
 export const CLOUDFLARED_PROGRAM = {
   key: 'cloudflared',
-  label: 'Cloudflare’s cloudflared',
+  label: 'cloudflared',
   version: VERSION,
   releases: CLOUDFLARED_RELEASES,
   member: 'cloudflared',
