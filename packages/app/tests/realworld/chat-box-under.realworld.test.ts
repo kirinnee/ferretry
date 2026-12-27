@@ -479,4 +479,116 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       ).toBeGreaterThanOrEqual(38);
       await run.shot(page, 'size-large-1440');
     }));
+
+  // THE OVERLAY OVER THE CHAT'S COLUMN ONLY (the owner, 26 Dec 2026, 5:32 PM: "the overlay should only overlay the chat segment, not the side panel
+  // too"). Real browser over the real app, 1280 wide, the side panel open beside the chat: the agenda list (and an item of it, when the scene has one)
+  // stands over the chat's column and nothing else; the side panel is in reach and in use while it is open; the column follows the panel; Escape typed in
+  // the panel is the panel's own; a press on the chat's head closes; no aria-modal. The numbers are printed as `OVL ...`.
+  it('an overlay stands over the chat column only: the side panel beside it stays in sight, in reach and in use', () =>
+    scene.open({ width: 1_280, height: 800, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await page.waitForSelector('.fy-ferret-side', { timeout: 30_000 });
+      await settled(page);
+      const look = () =>
+        page.evaluate(() => {
+          const box = (el: Element | null) => {
+            const b = el?.getBoundingClientRect();
+            return b === undefined ? null : { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom };
+          };
+          const side = document.querySelector('.fy-ferret-side');
+          const sb = side?.getBoundingClientRect();
+          const at = sb === undefined ? null : document.elementFromPoint(sb.x + sb.width / 2, sb.y + sb.height / 2);
+          return {
+            chat: box(document.querySelector('[data-chat-of]')),
+            side: box(side),
+            panel: box(document.querySelector('.fy-overlay__panel')),
+            scrim: box(document.querySelector('.fy-overlay__scrim')),
+            open: document.querySelector('[data-overlay-screen]') !== null,
+            modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+            sideReachable: at !== null && side?.contains(at) === true,
+            url: location.pathname + location.search,
+          };
+        });
+      const stands = async (label: string) => {
+        const o = await look();
+        process.stdout.write(`OVL ${label}: ${JSON.stringify(o)}\n`);
+        expect(o.open, `${label}: the overlay is open`).toBe(true);
+        expect(
+          o.chat !== null && o.panel !== null && o.scrim !== null && o.side !== null,
+          `${label}: all the boxes are there`,
+        ).toBe(true);
+        const { chat, panel, scrim, side } = o as Required<{
+          [K in 'chat' | 'panel' | 'scrim' | 'side']: NonNullable<(typeof o)[K]>;
+        }>;
+        expect(Math.abs(panel.x - chat.x), `${label}: the sheet starts where the chat does`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(panel.r - chat.r),
+          `${label}: the sheet ends where the chat does (its right edge = the chat column's)`,
+        ).toBeLessThanOrEqual(1);
+        expect(scrim.r, `${label}: the scrim stops at the chat column`).toBeLessThanOrEqual(side.x + 1);
+        expect(o.sideReachable, `${label}: the middle of the side panel is the panel's own, not the sheet's`).toBe(
+          true,
+        );
+        expect(o.modal, `${label}: not modal over a chat's column`).toBeNull();
+        return o;
+      };
+      // (1) The agenda LIST, from the menu: over the chat's column only.
+      await page.click('a[href="/d/ws/agenda"]');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const list = await stands('list');
+      await run.shot(page, 'overlay-list-1280');
+      // (2) The panel is USED: a press in it does not close the list, and the address stays.
+      const side0 = list.side as NonNullable<typeof list.side>;
+      await page.mouse.click(side0.x + side0.w / 2, side0.y + side0.h / 2);
+      await settled(page);
+      expect((await look()).open, 'a press in the side panel does not close the list').toBe(true);
+      expect((await look()).url, 'the address did not change').toBe(list.url);
+      // (3) The column FOLLOWS THE PANEL: dragged wider, then closed, the sheet's right edge is the chat column's each time.
+      await page.evaluate(() => document.documentElement.style.setProperty('--fy-w-ferret-side', '520px'));
+      await settled(page);
+      const wider = await stands('panel dragged wide');
+      expect((wider.chat as NonNullable<typeof wider.chat>).w, 'the chat column is narrower for it').toBeLessThan(
+        (list.chat as NonNullable<typeof list.chat>).w - 50,
+      );
+      await page.evaluate(() => document.documentElement.style.removeProperty('--fy-w-ferret-side'));
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await settled(page);
+      const closed = await look();
+      process.stdout.write(`OVL panel closed: ${JSON.stringify(closed)}\n`);
+      expect(closed.side, 'the side panel is closed').toBeNull();
+      expect(closed.open, 'the list stays open').toBe(true);
+      expect(
+        Math.abs((closed.panel?.r ?? 0) - (closed.chat?.r ?? 1)),
+        'the sheet follows the closed panel',
+      ).toBeLessThanOrEqual(1);
+      await page.click('[aria-controls^="fy-ferret-side"]');
+      await page.waitForSelector('.fy-ferret-side', { timeout: 30_000 });
+      await settled(page);
+      // (4) Escape typed IN the side panel is the panel's own; Escape in the sheet closes it.
+      await page.evaluate(() => {
+        const side = document.querySelector('.fy-ferret-side') as HTMLElement;
+        const target = side.querySelector<HTMLElement>('button, [tabindex]') ?? side;
+        target.focus();
+      });
+      await page.keyboard.press('Escape');
+      await settled(page);
+      expect((await look()).open, 'Escape typed in the side panel does not close the item').toBe(true);
+      await page.evaluate(() => (document.querySelector('.fy-overlay__panel') as HTMLElement).focus());
+      await page.keyboard.press('Escape');
+      await settled(page);
+      expect((await look()).open, 'Escape in the sheet closes it').toBe(false);
+      // (5) A press on the chat's head (inside the chat column, above the sheet) closes it through the scrim; the panel never does.
+      await page.click('a[href="/d/ws/agenda"]');
+      await page.waitForSelector('[data-overlay-screen]', { timeout: 30_000 });
+      await settled(page);
+      const again = await look();
+      const chatTop = again.chat as NonNullable<typeof again.chat>;
+      await page.mouse.click(chatTop.x + chatTop.w / 2, 6);
+      await settled(page);
+      expect((await look()).open, 'a press on the chat column above the sheet (its head) closes it').toBe(false);
+    }));
 });
