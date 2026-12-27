@@ -79,6 +79,16 @@ const codexAlone = (baseUrl?: string) => {
   return (baseUrl === undefined ? made : { ...made, codexProvider: { ...made.codexProvider, baseUrl } }) as never;
 };
 
+/** A login as the preset makes it with every half it offers (Claude, Copilot, OpenCode), at `address` (the preset's own when absent). */
+const madeAt = (address?: string) => {
+  const preset = presetOf('zai-glm');
+  const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset) }) as unknown as Record<string, any>;
+  const file = { ...made, harness: 'claude-code' };
+  return address === undefined
+    ? file
+    : { ...file, claude: { ...file.claude, env: { ...file.claude.env, ANTHROPIC_BASE_URL: address } } };
+};
+
 describe('EVERY address the login holds is asked, each by itself', () => {
   test('a login for Codex alone keeps its provider at the top: another address = other address, the own one = key', () => {
     const own = codexAlone() as unknown as Record<string, any>;
@@ -289,6 +299,8 @@ describe('a launch on such a login says one sentence', () => {
             opencode: { env: { ZHIPU_API_KEY: ZAI_KEY } },
           } as unknown as LoginFile,
           'glm-codex-alone': codexAlone('https://other.example.com/api/v1') as unknown as LoginFile,
+          'glm-made-moved': madeAt(zai.other) as unknown as LoginFile,
+          'glm-made-own': madeAt(undefined) as unknown as LoginFile,
         },
       },
     });
@@ -300,6 +312,9 @@ describe('a launch on such a login says one sentence', () => {
       expect(await api.launchRefusal('glm-other', 'opencode')).toBe(sentence);
       expect(await api.launchRefusal('glm-preset-half', 'opencode')).toBe(sentence);
       expect(await api.launchRefusal('glm-codex-alone', 'opencode')).toBe(sentence);
+      // a login as the preset makes it (several halves: Claude, Codex, Copilot, OpenCode) is asked the same way
+      expect(await api.launchRefusal('glm-made-moved', 'opencode')).toBe(sentence);
+      expect(await api.launchRefusal('glm-made-own', 'opencode')).toBeUndefined();
       expect(await api.launchRefusal('glm-chosen', 'opencode')).toBeUndefined();
     } finally {
       await host.stop();
