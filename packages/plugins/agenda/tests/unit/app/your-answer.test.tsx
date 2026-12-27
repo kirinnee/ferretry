@@ -160,8 +160,19 @@ describe('an outcome the owner caused elsewhere', () => {
       expect(withRound.querySelector('h2')?.textContent).toBe(word);
       await mounted?.unmount();
     }
-    const withdrawn = await draw({ ask: { id: 'A2', closeReason: 'withdrawn' } as never, closeReason: 'withdrawn' });
-    expect(withdrawn.querySelector('h2')?.textContent).toBe('Closed without an answer');
+  });
+
+  it('says only "Closed" where its writer took it back (he may have answered in the chat), "without an answer" where nobody did', async () => {
+    for (const [reason, word] of [
+      ['withdrawn', 'Closed'],
+      ['superseded', 'Closed'],
+      ['dismissed', 'Closed without an answer'],
+      ['expired', 'Closed without an answer'],
+    ] as const) {
+      const plain = await draw({ ask: { id: 'A2', closeReason: reason } as never, closeReason: reason });
+      expect(plain.querySelector('h2')?.textContent).toBe(word);
+      await mounted?.unmount();
+    }
   });
 });
 

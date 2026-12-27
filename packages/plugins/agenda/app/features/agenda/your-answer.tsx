@@ -2,7 +2,8 @@
  * "YOUR ANSWER", the first card of a CLOSED item (natalie's drawing, 2026-12-26): the name and the time of the answer on one line, the QUESTION under it, whole and
  * muted, and where a program asked (a permission, a merge, a push, a Request) its facts word for word, then the ANSWER, larger. Whether it was answered comes from the
  * RECORD (a reply that is no dismissal), never from how many words there are: a pressed Got it, a finished to-do and a form sent empty are answers, and say what was pressed.
- * An item closed without a reply, or put away, says "Closed without an answer" and keeps the rest. A form's answers stand one line a question, its words beside them
+ * An item closed without a reply, put away or run out, says "Closed without an answer" and keeps the rest; one its writer took back says only
+ * "Closed", because the owner may have answered it in the ferret's own chat. A form's answers stand one line a question, its words beside them
  * under them. Where a lead or Warden answered for the owner the name is "The answer". Times are Pacific.
  */
 import { OUTCOME_REASONS } from '@ferretry/core-asks/contract/v2';
@@ -130,7 +131,9 @@ export function YourAnswer({ round, ask, lead, closeReason, question, facts }: Y
   const name = !answered
     ? outcome
       ? closedWord({ state: 'dismissed', closeReason: reason })
-      : 'Closed without an answer'
+      : reason === undefined || reason === 'dismissed' || reason === 'expired'
+        ? 'Closed without an answer'
+        : 'Closed'
     : ownerAnswered
       ? 'Your answer'
       : 'The answer';

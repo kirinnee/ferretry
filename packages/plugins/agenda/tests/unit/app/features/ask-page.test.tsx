@@ -205,11 +205,11 @@ describe('reading an ask', () => {
     expect(root.textContent).not.toContain('Closed without an answer');
   });
 
-  it('says Closed without an answer for an ask its writer withdrew', async () => {
+  it('says only Closed for an ask its writer withdrew: the owner may have answered it in the chat', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'withdrawn' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Closed without an answer');
+    expect(root.querySelector('[data-ask-part="yours"] h2')?.textContent).toBe('Closed');
   });
 });
 
