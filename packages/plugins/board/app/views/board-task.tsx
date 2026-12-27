@@ -111,6 +111,11 @@ export function BoardTask({
             {task.loopNow}
           </span>
         )}
+        {task.wentBack === undefined ? null : (
+          <span className="fy-board-card__summary" data-went-back="">
+            {task.wentBack}
+          </span>
+        )}
         {density === 'side' || preview === '' ? null : <span className="fy-board-card__summary">{preview}</span>}
         <span className="fy-board-card__meta">
           {lane === undefined ? null : (

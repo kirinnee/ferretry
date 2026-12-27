@@ -33,7 +33,7 @@ export interface QuickChange extends StageChange {
 }
 
 /** The smallest triage record that is true of a task nobody triaged: tiny, clear, low risk, no discovery. */
-const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
+export const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
   kind,
   size: 'tiny',
   clarity: {

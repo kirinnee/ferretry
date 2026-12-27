@@ -24,6 +24,7 @@ import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
 import { builtFirstSteps } from './built-first.ts';
 import { needsRounds } from './needs-rounds.ts';
+import { lastStepBack } from './step-back.ts';
 import {
   type AskedWhy,
   NO_ROUNDS_REASON,
@@ -96,10 +97,10 @@ export const asksAgainWords = (at: string): string =>
   at === NO_LOG ? 'a new version of the plan asks the owner again' : 'a new commit asks the owner again';
 
 /**
- * How an entry's item stands. `answered`: the owner left it open or dismissed it, so this case is settled. `again`: it ended without
+ * How an entry's item stands. `answered`: the owner left it open or dismissed it, so this case is settled. `accepted`: they took it without a review. `again`: it ended without
  * that (the board closed it, he asked back, or his yes did not move the task), so the case may be asked once more.
  */
-export type ItemState = 'none' | 'open' | 'answered' | 'again';
+export type ItemState = 'none' | 'open' | 'answered' | 'again' | 'accepted';
 
 /** An item that still waits; `close` takes it back, with the one sentence that says why. */
 export interface OpenItem {
@@ -266,7 +267,17 @@ export class NoReviewService {
     try {
       let entry = first;
       state = await this.ports.items.state(entry);
-      for (let time = 1; state === 'again'; time += 1) {
+      // They took this very work before (the same plan, the same newest commit), and the board was put right since: that yes still says what it said.
+      // Not for one of the four: a deed that went back is another one.
+      if (state === 'accepted' && why !== 'unseen' && lastStepBack(task) !== undefined) {
+        await this.ports.moveAsOwner(
+          id,
+          { stage: endOf(task), reason: 'the owner accepted the same work without a review before' },
+          `board.no-review.${first}.${lastStepBack(task)?.at ?? ''}`,
+        );
+        return why;
+      }
+      for (let time = 1; state === 'again' || state === 'accepted'; time += 1) {
         if (time >= MAX_AGAIN) throw new Error(`it was asked ${String(MAX_AGAIN)} times already`);
         entry = again(first, time);
         state = await this.ports.items.state(entry);
