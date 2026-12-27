@@ -141,6 +141,42 @@ describe('Ferretry’s own copy of the tunnel program', () => {
     expect(await own.copy()).toEqual({ kind: 'none' });
   });
 
+  test('a note that cannot be written is one sentence, and the program is not used without it', async () => {
+    const w = await world();
+    w.serve(script('2026.12.2'));
+    const state = {
+      read: w.kernel.state.read.bind(w.kernel.state),
+      write: async () => await Promise.reject(new Error('disk full')),
+    } as unknown as KernelPorts['state'];
+    const own = new FerretryCloudflared({ ...w.kernel, state }, pinned('2026.12.2'));
+    expect(await own.install()).toEqual({
+      installed: false,
+      sentence: 'cloudflared could not be placed in Ferretry’s own folder. Try again.',
+    });
+    expect(await own.copy()).toEqual({ kind: 'none' });
+  });
+
+  test('a folder that cannot be read never breaks the sweep, and its release is told with its size', async () => {
+    const w = await world();
+    w.serve(script('2026.12.2'));
+    const own = new FerretryCloudflared(w.kernel, pinned('2026.12.2'));
+    await own.install();
+    expect(await own.release()).toEqual({
+      version: '2026.12.2',
+      url: 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/file',
+      sizeMb: 0,
+    });
+    const roots = {
+      root: () => ({
+        ...w.kernel.roots.root('downloads'),
+        resolve: (path: string) => w.kernel.roots.root('downloads').resolve(path),
+        lstat: async () => await Promise.reject(new Error('EIO')),
+      }),
+    } as unknown as KernelPorts['roots'];
+    await new FerretryCloudflared({ ...w.kernel, roots }, pinned('2026.12.2')).sweep();
+    expect(await w.folders()).toEqual(['2026.12.2']);
+  });
+
   test('a computer without a release is told so, and nothing is loaded', async () => {
     const w = await world('FreeBSD riscv\n');
     const own = new FerretryCloudflared(w.kernel, pinned('2026.12.2'));

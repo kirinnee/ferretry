@@ -13,6 +13,7 @@ import { CLOUDFLARED_CHANGED } from '../../lib/tunnel/connector.ts';
 import { CLOUDFLARED_PROGRAM, type CloudflaredRelease } from '../../lib/tunnel/program-release.ts';
 
 /** What Ferretry remembers of the copy it installed: which folder is ours, and what the file in it must look like. */
+/** The document this class keeps (named by `scripts/validate/store-schemas.ts`). */
 export const InstalledProgramSchema = z.strictObject({
   version: z.string().regex(/^\d{4}\.\d{1,2}\.\d{1,3}$/u),
   programBytes: z.number().int().positive(),

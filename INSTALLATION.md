@@ -179,7 +179,7 @@ and `fy daemon tunnel status` (or `fy daemon status`) shows where it is. The dae
 **`cloudflared`** for that. Ferretry never fetches it by itself: it comes with some installs, and
 otherwise a person presses for it.
 
-**By a press:** Settings › Computer tools › Extras › Cloudflare tunnel, or the button on the Connection card when the tunnel is on
+**By a press:** Settings › Computer tools › Extras › Cloudflare tunnel, or the button in the Connection settings when the tunnel is on
 and the program is missing. Ferretry then loads one release file from Cloudflare's GitHub releases, checks its size and SHA-256
 against the numbers built into Ferretry, and puts it in its own folder. It needs no password and no package manager. On a Mac with
 Homebrew the press uses Homebrew. Your own `cloudflared` is always used first and never changed.

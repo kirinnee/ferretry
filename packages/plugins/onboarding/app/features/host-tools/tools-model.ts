@@ -119,7 +119,7 @@ export const FAILED_WITH_LINE_WORDS = 'It did not install. Its line under Do it 
 /** Tool names in running text: the first letter small, except a brand ("Google Chrome"); joined with commas. */
 export function sentenceNames(names: readonly string[]): string {
   return names
-    .map(name => (name.startsWith('Google ') ? name : `${name.charAt(0).toLowerCase()}${name.slice(1)}`))
+    .map(name => (/^(?:Google|Cloudflare) /u.test(name) ? name : `${name.charAt(0).toLowerCase()}${name.slice(1)}`))
     .join(', ');
 }
 

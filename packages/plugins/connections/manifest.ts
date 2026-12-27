@@ -120,6 +120,7 @@ export default definePlugin({
         path: 'tunnel-program.json',
         store: 'json',
         format: 1,
+        maxBytes: 4096,
         onDamaged: {
           narrower: 'read as nothing installed: that copy is not started and not removed, and an install replaces it',
         },

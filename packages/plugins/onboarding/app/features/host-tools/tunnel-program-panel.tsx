@@ -22,7 +22,7 @@ import { isTickable, FAILED_WORDS } from './tools-model.ts';
 
 const PROGRAM = 'cloudflared' as const;
 export const TUNNEL_INSTALL_LABEL = 'Install and turn on the tunnel';
-export const TUNNEL_INSTALLING_WORDS = 'Installing cloudflared…';
+const TUNNEL_INSTALLING_WORDS = 'Installing cloudflared…';
 export const TUNNEL_OTHER_JOB_WORDS = 'Another install is running on this computer. Nothing was changed.';
 
 /** What the press gets, before it is pressed: where from and how much. */

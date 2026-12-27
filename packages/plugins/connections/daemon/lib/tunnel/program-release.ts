@@ -10,8 +10,8 @@
 import type { PinnedProgram, PinnedRelease } from '@ferretry/core-ferrets/contract';
 
 const VERSION = '2026.12.2';
-export const CLOUDFLARED_RELEASE_HOST = 'github.com';
-export const CLOUDFLARED_FILE_HOSTS: readonly string[] = Object.freeze([
+const CLOUDFLARED_RELEASE_HOST = 'github.com';
+const CLOUDFLARED_FILE_HOSTS: readonly string[] = Object.freeze([
   'release-assets.githubusercontent.com',
   'objects.githubusercontent.com',
 ]);
@@ -25,7 +25,7 @@ export interface CloudflaredRelease extends PinnedRelease {
   readonly programBytes: number;
 }
 
-export const CLOUDFLARED_RELEASES: readonly CloudflaredRelease[] = Object.freeze([
+const CLOUDFLARED_RELEASES: readonly CloudflaredRelease[] = Object.freeze([
   {
     target: 'linux-x64',
     ...at('cloudflared-linux-amd64'),
