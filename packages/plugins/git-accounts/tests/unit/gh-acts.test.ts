@@ -162,6 +162,7 @@ describe('gh api follows the same rows', () => {
     ['cache list', at('GET', 'actions/caches')],
     ['ruleset list', at('GET', 'rulesets')],
     ['ruleset check', at('GET', 'rules/branches/main')],
+    ['ruleset view', at('GET', 'branches/feat/x/protection')],
     ['gist list', ['api', 'gists']],
     ['gist list', ['api', 'users/octo/gists']],
     ['project list', ['api', 'orgs/acme/projects']],
@@ -179,6 +180,26 @@ describe('gh api follows the same rows', () => {
     }
   });
 
+  test('a looking row somebody closed is closed for its command, for its gh api twin, and for every GraphQL query', () => {
+    const query = ['api', 'graphql', '-f', 'query={viewer{login}}'];
+    const looking = ghRows(query) ?? [];
+    for (const row of looking) {
+      const off = { [row]: 'off' } as const;
+      const command = ghCommands().find(each => ghRows(each.split(' '))?.[0] === row) as string;
+      const pairs = twins.filter(([, argv]) => ghRows(argv)?.[0] === row);
+      expect(pairs.length, row).toBeGreaterThan(0);
+      expect(judgeGh(command.split(' '), off).kind, row).toBe('refuse');
+      for (const argv of [query, ...pairs.map(([, each]) => each)])
+        expect(
+          ghWriteRefusal(argv, 'acme/app', project, account, [account], off),
+          `${row}: ${argv.join(' ')}`,
+        ).toContain(`"${GH_ROWS[row].name}" is not open`);
+    }
+    expect(ghWriteRefusal(query, 'acme/app', project, account, [account], { lists: 'ask' })).toContain('is not open');
+    // And one somebody opened is open.
+    expect(judgeGh(['label', 'delete', 'x'], { delete: 'on' }).kind).toBe('run');
+  });
+
   test('a ferret sends plain headers only: another could make a DELETE of a POST', () => {
     const judge = (...more: string[]) =>
       ghWriteRefusal(at('POST', 'issues', ...more), 'acme/app', project, account, [account]);
@@ -186,7 +207,13 @@ describe('gh api follows the same rows', () => {
       expect(judge('-H', header)).toBeUndefined();
       expect(judge(`--header=${header}`)).toBeUndefined();
     }
-    for (const header of ['X-HTTP-Method-Override: DELETE', 'Authorization: x', 'Accept', ''])
+    for (const header of [
+      'Accept: a\nX-HTTP-Method-Override: DELETE',
+      'X-HTTP-Method-Override: DELETE',
+      'Authorization: x',
+      'Accept',
+      '',
+    ])
       for (const more of [['-H', header], ['--header', header], [`--header=${header}`]])
         expect(judge(...more), more.join(' ')).toContain('sends only the headers');
     expect(ghWriteRefusal(['api', 'user', '-H'], 'acme/app', project, account, [account])).toContain(
@@ -209,6 +236,11 @@ describe('gh api follows the same rows', () => {
       ['api', 'a', 'b', '-f', 'x=y'],
       ['api', '-XDELETE', 'repos/acme/app/issues/comments/1'],
       ['api', 'user', '--verbose'],
+      ['api', 'repos/acme/app/actions/./secrets'],
+      ['api', 'repos/acme/app//actions/secrets'],
+      ['api', 'repos/acme/app/actions/../actions/secrets'],
+      ['api', '//repos/acme/app/actions/secrets'],
+      ['api', 'repos/acme/app/actions/secrets/'],
       ['api'],
     ]) {
       expect(ghRows(argv), argv.join(' ')).toBeUndefined();

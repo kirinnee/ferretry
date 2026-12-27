@@ -46,7 +46,8 @@ export async function withFileTexts(
       return {
         refused: `${flag}-file: ${file} is longer than the ${String(MAX_GH_ARG_LENGTH)} characters GitHub takes.`,
       };
-    out.push(flag, text);
+    // One word: whatever the text begins with, it is never taken for a flag.
+    out.push(`${flag}=${text}`);
   }
   return { argv: out };
 }

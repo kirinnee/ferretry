@@ -6,7 +6,7 @@
 import { apiCall, type GitApiAnswer } from '../../../contract/index.ts';
 import { repositoryPath } from '../../../contract/repository.ts';
 import { branchPull, pullOf } from '../merge-consent/target.ts';
-import { positionals } from '../push-check/gh-flags.ts';
+import { positionals } from '../../lib/gh-flags.ts';
 
 export interface BranchUpdatePorts {
   readonly read: (path: string) => Promise<Pick<GitApiAnswer, 'status' | 'body'>>;
@@ -50,7 +50,7 @@ export async function updateBranch(
         const found = await ports.read(`/repos/${repo}/pulls?state=open&head=${repo.split('/')[0]}:${named.branch}`);
         number = found.status === 200 ? branchPull(found.body) : undefined;
       }
-      if (argv.includes('--rebase')) return { refused: NO_REBASE };
+      if (argv.some(arg => arg.split('=', 1)[0] === '--rebase')) return { refused: NO_REBASE };
     }
     if (repo === undefined || number === undefined) return { refused: BY_NUMBER };
     const pull = await ports.read(`/repos/${repo}/pulls/${String(number)}`);

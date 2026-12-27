@@ -6,7 +6,8 @@
  * itself. Anything that starts `git` or reads or writes a local file is OUT: ferrets clone and push with `git` and the
  * account's SSH key, never through `gh`.
  *
- * So the argv is checked against a strict ALLOW-list of SUBCOMMAND (the one table, `contract/gh-acts.ts`) + FLAGS, never a deny-list: a command, subcommand or
+ * So the argv is checked against a strict ALLOW-list of SUBCOMMAND (the one table, `contract/gh-acts.ts`;
+ * for `api` the project fence asks it, `gh-write`, not this file) + FLAGS, never a deny-list: a command, subcommand or
  * flag nobody listed (`auth`, `extension`, `repo clone`, `pr checkout`, anything a later `gh` adds) is refused because it
  * is not named, not because someone remembered it. Formatting flags must never reach the token child: service.run
  * extracts jq for a separately bound child with an empty environment; templates have no safe stdin formatter here.
@@ -21,6 +22,7 @@
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import { closedRow, GH_ROWS, ghRows, GIT_ACCOUNT_CODES, MAX_GH_ARG_LENGTH, MAX_GH_ARGS } from '../../contract/index.ts';
+import { textsIn } from './gh-flags.ts';
 import { mergeMutation, mergeShaped, SYNC_MERGE } from './merge-shape.ts';
 
 /** One argument of a Linux program holds 128 KiB; a longer one would fail with a sentence nobody understands. */
@@ -181,8 +183,11 @@ function checkCommand(command: string, args: readonly string[]): void {
   const closed = closedRow(rows);
   if (closed !== undefined) refuse(`"${GH_ROWS[closed].name}" is not open`);
   let repoNext = false;
+  const texts = textsIn(args);
   for (let at = 2; at < args.length; at += 1) {
     const arg = args[at] as string;
+    // A text is somebody's words: it may be a list, or name a path and an address.
+    if (texts.has(at)) continue;
     checkShape(arg);
     const flag = arg.startsWith('--') ? (arg.split('=', 1)[0] as string) : arg;
     // A short flag has no value of its own; `--flag=value` carries one; anything else is a value or a positional.

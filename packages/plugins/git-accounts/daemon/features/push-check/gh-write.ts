@@ -1,12 +1,12 @@
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { apiCall, closedRow, ghRows, type GitAccount, onlyLooks } from '../../../contract/index.ts';
+import { apiCall, closedRow, ghRows, type GitAccount, onlyLooks, type RowSettings } from '../../../contract/index.ts';
 import { repositoryPath } from '../../../contract/repository.ts';
 import { projectWriteRefusal } from './policy.ts';
-import { commandFlags } from './gh-flags.ts';
+import { commandFlags } from '../../lib/gh-flags.ts';
 import { closedSentence } from '../gh-run/gh-policy.ts';
 
 /** What a ferret may say beside its question. Another header can change what is asked (`X-HTTP-Method-Override` makes a DELETE of a POST). */
-const PLAIN_HEADER = /^(?:accept|x-github-api-version|if-none-match)\s*:/iu;
+const PLAIN_HEADER = /^(?:accept|x-github-api-version|if-none-match)\s*:[^\r\n]*$/iu;
 const ODD_HEADER =
   'Refused: with gh api a ferret sends only the headers Accept, X-GitHub-Api-Version and If-None-Match.';
 const apiHeaders = (argv: readonly string[]): readonly string[] =>
@@ -62,16 +62,17 @@ export function ghWriteRefusal(
   project: ProjectInfo | undefined,
   account: GitAccount,
   accounts: readonly GitAccount[],
+  settings: RowSettings = {},
 ): string | undefined {
   if (argv[0] === 'api' && apiHeaders(argv).some(header => !PLAIN_HEADER.test(header))) return ODD_HEADER;
   const rows = ghRows(argv);
+  const closed = rows === undefined ? undefined : closedRow(rows, settings);
+  if (closed !== undefined) return closedSentence(closed);
   if (rows !== undefined && onlyLooks(rows)) return undefined;
   const api = argv[0] === 'api';
   const path = api ? /^repos\/([^/]+\/[^/]+)\/./iu.exec(apiCall(argv)?.resource ?? '')?.[1] : undefined;
   const repository = path === undefined ? undefined : repositoryPath(path);
   if (rows === undefined && repository !== undefined) return UNKNOWN_WRITE;
-  const closed = rows === undefined ? undefined : closedRow(rows);
-  if (closed !== undefined) return closedSentence(closed);
   const targets = !api
     ? commandTargets(argv, fallback)
     : rows === undefined || repository === undefined

@@ -10,7 +10,7 @@
  * - `auth-status`: answered by the daemon from the account's record; `gh` is not run for it;
  * - `refuse`: a sentence.
  */
-import { closedRow, GH_ROWS, ghCommands, ghRows, type GhRow } from '../../../contract/index.ts';
+import { closedRow, GH_ROWS, ghCommands, ghRows, type GhRow, type RowSettings } from '../../../contract/index.ts';
 
 export type GhVerdict =
   | { readonly kind: 'run'; readonly argv: readonly string[]; readonly command: string; readonly repoCommand: boolean }
@@ -136,7 +136,7 @@ const refuse = (sentence: string, argv: readonly string[]): GhVerdict => ({
   command: commandOf(argv),
 });
 
-export function judgeGh(argv: readonly string[]): GhVerdict {
+export function judgeGh(argv: readonly string[], settings: RowSettings = {}): GhVerdict {
   const top = argv[0];
   if (top === undefined) return refuse("Give Ferretry's gh a command, for example `gh pr list`.", argv);
 
@@ -171,7 +171,7 @@ export function judgeGh(argv: readonly string[]): GhVerdict {
     if (GIT_FORMS.some(([a, b]) => a === top && b === sub)) return refuse(GIT_SENTENCE, argv);
     const rows = ghRows(argv);
     if (rows === undefined) return refuse(`${shown(`${top} ${sub}`)} is not run by Ferretry's gh.`, argv);
-    const closed = closedRow(rows);
+    const closed = closedRow(rows, settings);
     if (closed !== undefined) return refuse(closedSentence(closed), argv);
   }
 
