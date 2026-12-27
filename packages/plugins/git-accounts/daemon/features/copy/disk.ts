@@ -16,7 +16,7 @@ import type { HeldRoot, KernelPorts } from '@ferretry/kernel/contract';
 import type { FolderGate, FolderGateVerdict } from '@ferretry/plugin-projects/contract';
 import { minutes, seconds } from '@ferretry/std';
 import { GIT_COPY_WORDS } from '../../../contract/index.ts';
-import { isEmptyFolder, PART_PREFIX, PLACEMENT_NAMES } from './placement.ts';
+import { isEmptyFolder, PART_NAME, PART_PREFIX, PLACEMENT_NAMES, STRAIGHT_PART_PREFIX } from './placement.ts';
 
 type Kernel = Pick<KernelPorts, 'roots' | 'spawn' | 'clock'>;
 
@@ -49,6 +49,7 @@ export type CopyEnd =
   | { readonly kind: 'cancelled'; readonly words: string };
 
 const PART = (job: string): string => `${PART_PREFIX}${job}`;
+const STRAIGHT_PART = (job: string): string => `${STRAIGHT_PART_PREFIX}${job}`;
 const GIT_TIME = minutes(60);
 const SHORT = seconds(60);
 /** A big repository: its status, its emptying and its write may take long; none of these is the job's own signal's to cut (see `sh`). */
@@ -210,6 +211,17 @@ export class CopyDisk {
     }
   }
 
+  /**
+   * A copy that ended "here" takes away the EMPTY part folders of earlier, cut-short copies that lie beside its repository (their git
+   * cleaned them out when it ended): else every restart reads "cut short" for a whole copy. `rmdir` takes only an empty folder, so nothing
+   * of a person can go, and a part folder that still holds something stays and is named by the restart look.
+   */
+  async #oldParts(base: HeldRoot, run: CopyRun): Promise<void> {
+    const found = await this.names(run).catch(() => undefined);
+    for (const name of found ?? [])
+      if (PART_NAME.test(name)) await this.sh(base, 'rmdir', ['--', name], run).catch(() => null);
+  }
+
   /** Makes the part folder by ONE exclusive `mkdir`, holds it, and proves the held object is the folder that was made. */
   private async makePart(base: HeldRoot, run: CopyRun, part: string): Promise<Held | undefined> {
     if ((await this.sh(base, 'mkdir', ['-m', '700', '--', part], run)) !== 0) return undefined;
@@ -281,6 +293,8 @@ export class CopyDisk {
       const there = await this.identity(base, run.name);
       if (there === held.id && (await this.identity(base, part)) === undefined) {
         await held.root.close();
+        // Copies run one at a time: an empty part folder of an earlier, cut-short copy is nobody's now and goes (rmdir takes only an empty one).
+        await this.#oldParts(base, run);
         return { kind: 'here', path: place, words: hereWords };
       }
       return await this.ended(base, held, run, part, 'failed', undefined, 'The copy could not be moved into place.');
@@ -333,7 +347,7 @@ export class CopyDisk {
 
   /** STRAIGHT IN: see the file's head. Only on Linux, only into an empty folder, only one repository. */
   async straightIn(run: CopyRun): Promise<CopyEnd> {
-    const part = PART(run.job);
+    const part = STRAIGHT_PART(run.job);
     const place = run.base;
     let base: HeldRoot | undefined;
     let held: Held | undefined;
@@ -398,6 +412,7 @@ export class CopyDisk {
         await held.root.close();
         held = undefined;
         await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
+        await this.#oldParts(base, run);
         return { kind: 'here', path: place, words: `${GIT_COPY_WORDS.here} It is empty.` };
       }
       if (head.code !== 0)
@@ -442,7 +457,9 @@ export class CopyDisk {
       await held.root.close();
       held = undefined;
       await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
-      return this.#own(await this.settle(base, run, place, run.signal.aborted), movedId);
+      const ended = this.#own(await this.settle(base, run, place, run.signal.aborted), movedId);
+      if (ended.kind === 'here') await this.#oldParts(base, run);
+      return ended;
     } catch {
       return moved
         ? {

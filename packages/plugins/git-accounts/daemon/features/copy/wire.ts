@@ -44,7 +44,7 @@ function lazyProjects(current: () => ProjectsApi | undefined): ProjectsApi {
 /** The repositories an account may see, and the copy of the ticked ones: one set of routes, one place the daemon's index wires. */
 export function repositoryAndCopyRoutes(
   repositories: RepositoryService,
-  kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'hostFacts' | 'clock'>,
+  kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'hostFacts' | 'clock' | 'paths'>,
   accounts: GitAccountsService,
   keyService: ProjectKeyService,
   projects: { current(): ProjectsApi | undefined },
@@ -56,6 +56,11 @@ export function repositoryAndCopyRoutes(
     repositories,
     projects: lazyProjects(() => projects.current()),
     keyKit: (account, project) => keyService.launchKit(account, project),
+    sshPresent: async () => {
+      for (const name of ['ssh', 'ssh-agent', 'ssh-add'])
+        if ((await kernel.paths.which(name, { directories: [] })) === undefined) return false;
+      return true;
+    },
     keyPresent: (project, account) => keyService.has(project, account.id),
     loginOf: async id => (await accounts.find(id as never))?.login,
     freeKb: async folder => {

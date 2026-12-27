@@ -42,7 +42,7 @@ export function copyEnvironment(
     ...settings,
     GIT_CONFIG_COUNT: String(first + COPY_SETTINGS.length),
     // ssh is the only protocol, and only the project's key is offered: BatchMode so nothing can ask a question nobody sees.
-    GIT_SSH_COMMAND: `${sshCommand(kit)} -o BatchMode=yes`,
+    GIT_SSH_COMMAND: `${sshCommand(kit)} -o BatchMode=yes -o ConnectTimeout=20`,
     SSH_AUTH_SOCK: kit.socket,
     GIT_ALLOW_PROTOCOL: 'ssh',
     GIT_CONFIG_NOSYSTEM: '1',

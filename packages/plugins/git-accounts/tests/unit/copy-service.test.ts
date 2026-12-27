@@ -59,6 +59,8 @@ interface Options {
   platform?: NodeJS.Platform;
   ends?: Record<string, CopyEnd | (() => Promise<CopyEnd>)>;
   keyFails?: boolean;
+  /** ssh is not on the computer. */
+  noSsh?: boolean;
   free?: number;
   githubNow?: Record<number, { owner: string; name: string } | 404>;
   /** GitHub ANSWERS a status (as the real api does) instead of a repository. */
@@ -165,6 +167,7 @@ function world(options: Options = {}) {
       return { socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: true, signing: false };
     },
     keyPresent: async () => false,
+    sshPresent: async () => options.noSsh !== true,
     loginOf: async id => accounts.get(id as GitAccountId)?.login,
     freeKb: async () => options.free,
     platform: options.platform ?? 'linux',
@@ -266,6 +269,20 @@ describe('a press', () => {
     await expect(w.press([1])).rejects.toMatchObject({ status: 503, message: expect.stringContaining('@anna') });
     expect(w.ran).toEqual([]);
     expect(w.linked).toEqual([[ANNA]]);
+  });
+  test('no ssh on the computer: said as it is, with the way to fix it, the link stays and is said, nothing else is blamed', async () => {
+    const w = world({ keyFails: true, noSsh: true });
+    const said = (await w.press([1]).catch((e: unknown) => e)) as ApiError;
+    expect(said.status).toBe(503);
+    expect(said.message).toContain(GIT_COPY_WORDS.sshMissing);
+    expect(said.message).toContain(GIT_COPY_WORDS.stillLinked('anna'));
+    expect(w.ran).toEqual([]);
+    expect(w.linked).toEqual([[ANNA]]);
+    // a key that fails with ssh present keeps today's sentence
+    const other = world({ keyFails: true });
+    await expect(other.press([1])).rejects.toMatchObject({
+      message: expect.stringContaining('could not make or use a key'),
+    });
   });
   test('a changed placement is a 409 with the new answer; nothing is linked or copied', async () => {
     const w = world();
@@ -498,13 +515,20 @@ describe('a press', () => {
     expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
   });
   test('after a restart an empty part beside a .git is "cut short"; a part without a .git is "half copied"', async () => {
-    const part = '.fy-copy-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const part = '.fy-copy-in-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const withGit = world({ names: [part, '.git'], empty: [part] });
     const first = await withGit.service.read(ANNA, PROJECT, withGit.outside);
     expect(first.words).toContain('copy was cut short');
     expect(first.words).not.toContain('Half copied');
     const without = world({ names: [part] });
     expect((await without.service.read(ANNA, PROJECT, without.outside)).words).toContain('Half copied in');
+  });
+  test('a project that is ALREADY a repository: an empty OWN-folder part beside its .git is half copied, never "cut short" (only a straight copy leaves that mark)', async () => {
+    const part = '.fy-copy-ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const w = world({ names: [part, '.git'], empty: [part] });
+    const words = (await w.service.read(ANNA, PROJECT, w.outside)).words;
+    expect(words).toContain('Half copied in');
+    expect(words).not.toContain('copy was cut short');
   });
   test('a 429, a 403 with none left stop the rest with the limit as the reason; a 403 with some left stops only that repository', async () => {
     for (const status of [{ status: 429 }, { status: 403, headers: { rateLimitRemaining: '0' } }]) {
@@ -532,7 +556,7 @@ describe('a press', () => {
     expect(done.words).toContain(GIT_COPY_WORDS.stillLinked('anna'));
   });
   test('an empty part beside a .git: with an index the words say checkout-index alone, without it read-tree first', async () => {
-    const part = '.fy-copy-dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const part = '.fy-copy-in-dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const withIndex = world({ names: [part, '.git', 'index'], empty: [part] });
     const a = (await withIndex.service.read(ANNA, PROJECT, withIndex.outside)).words;
     expect(a).toContain('git checkout-index -a writes');
@@ -543,7 +567,7 @@ describe('a press', () => {
     );
   });
   test('a .git that cannot be looked into: the cut-short words name no command', async () => {
-    const part = '.fy-copy-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const part = '.fy-copy-in-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const w = world({ names: [part, '.git'], empty: [part], refused: ['.git'] });
     const words = (await w.service.read(ANNA, PROJECT, w.outside)).words;
     expect(words).toContain('copy was cut short');

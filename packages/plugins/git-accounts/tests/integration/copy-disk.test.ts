@@ -47,6 +47,20 @@ describe('own folder', () => {
     expect(moves).toHaveLength(1);
     expect(moves[0]?.args.slice(0, 3)).toEqual(['-T', '-n', '--']);
   });
+  test('an old EMPTY part folder is taken away when an own-folder copy ends here; a part folder with something in it stays', async () => {
+    const w = await make();
+    const base = join(w.user, 'projects');
+    mkdirSync(base);
+    const empty = `.fy-copy-${crypto.randomUUID()}`;
+    const full = `.fy-copy-${crypto.randomUUID()}`;
+    mkdirSync(join(base, empty));
+    mkdirSync(join(base, full));
+    writeFileSync(join(base, full, 'theirs.txt'), 'theirs');
+    const end = await w.disk.ownFolder(w.run(base));
+    expect(end).toMatchObject({ kind: 'here' });
+    expect(parts(base)).toEqual([full]);
+    expect(readFileSync(join(base, full, 'theirs.txt'), 'utf8')).toBe('theirs');
+  });
   test('a name taken by a folder of the person: nothing is copied and their folder is untouched', async () => {
     const w = await make();
     const base = join(w.user, 'projects');
@@ -183,6 +197,14 @@ describe('straight in', () => {
     expect((await execute('git', ['status', '--porcelain'], base)).stdout).toBe('');
     expect(w.calls.filter(call => call.program === 'git').some(call => call.args.includes('-f'))).toBe(false);
     expect(w.calls.filter(call => call.program === 'git').some(call => call.args[0] === 'checkout')).toBe(false);
+  });
+  test('an old EMPTY part folder of a cut-short copy is taken away when a new copy ends here; a part folder with something in it stays', async () => {
+    const { w, base } = await emptyHome();
+    const old = join(base, `.fy-copy-${crypto.randomUUID()}`);
+    mkdirSync(old);
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+    expect(end).toMatchObject({ kind: 'here', path: base });
+    expect(parts(base)).toEqual([]);
   });
   test('an empty repository is "it is empty": done, no error', async () => {
     const w = await make({ commit: false });

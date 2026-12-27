@@ -23,6 +23,9 @@ export const GIT_COPY_WORDS = {
   halfCopied: (place: string): string => `Half copied in ${place}. Try again starts new.`,
   /** A failure or Cancel where the part folder could not be removed: it is named, never shown as here. */
   leftover: (place: string): string => `A part of the copy is left in ${place}. Nothing else was changed.`,
+  /** ssh, ssh-agent or ssh-add is not on this computer: nothing could be copied. */
+  sshMissing:
+    'ssh is not on this computer, so nothing was copied. Install OpenSSH (Ubuntu: openssh-client, Fedora: openssh-clients), then try again.',
   /** The account is still linked after copies failed or were cancelled; it is never taken off in silence. */
   stillLinked: (login: string): string =>
     `The account @${login} is still linked to this project. You can take it off in the project's settings.`,
