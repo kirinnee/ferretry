@@ -59,6 +59,7 @@ import {
   showsInFirstRun,
   titleOf,
   type ToolsRead,
+  updateWords,
   waitsForHand,
   whatRuns,
 } from './tools-model.ts';
@@ -502,7 +503,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   // ONE list, no group titles: a tool that is here says "Installed" and has no tick, a missing one has what it is for, where it comes from and
   // a tick. No chip says "Not installed". The extras (gh, jq) stand apart in one closed line. First run and Settings draw the same list.
   const optionOf = (row: MachineRow) =>
-    row.state === 'present'
+    row.state === 'present' && row.load === undefined
       ? {
           id: row.id,
           title: row.label,
@@ -517,12 +518,23 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           value:
             row.offered === true
               ? offeredWords(row, view.manager, nixLook?.there === true)
-              : [row.use, fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`]
-                  .filter(word => word !== '' && word !== 'from ')
-                  .join(' · '),
+              : row.state === 'present' && row.load !== undefined
+                ? updateWords(row.load)
+                : [
+                    row.use,
+                    fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`,
+                    row.load === undefined ? '' : `${row.load.sizeMb} MB`,
+                  ]
+                    .filter(word => word !== '' && word !== 'from ')
+                    .join(' · '),
         };
   const mainRows = listedRows(view, false, way);
-  const extraRows = listedRows(view, true, way);
+  // The tunnel's program is never asked about in the first setup: most people need no tunnel. Settings has it, and the Connection card.
+  const extraRows = listedRows(view, true, way).filter(row => step === undefined || row.id !== 'cloudflared');
+  const notes =
+    step === undefined
+      ? view.tools.flatMap(row => (row.note === undefined ? [] : [{ id: row.id, note: `${row.label}: ${row.note}` }]))
+      : [];
   const pickIds = (rows: readonly MachineRow[]): ReadonlySet<string> => new Set(rows.map(row => row.id));
   /** A choice list changed: its own ticks are replaced, the other list's stay. */
   const tickFrom = (rows: readonly MachineRow[], ids: readonly string[]): void =>
@@ -733,6 +745,13 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           )}
         </div>
       ) : null}
+      {askView
+        ? null
+        : notes.map(({ id, note }) => (
+            <p key={id} className="m-0 text-cell text-muted" data-tools-note={id}>
+              {note}
+            </p>
+          ))}
       {said === undefined ? null : (
         <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
           {said}
@@ -789,7 +808,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
                 <li key={from}>{from}</li>
               ))}
             </ul>
-            <CodeBlock code={runs.lines} lang="bash" />
+            {runs.lines === '' ? null : <CodeBlock code={runs.lines} lang="bash" />}
           </div>
         </details>
       )}

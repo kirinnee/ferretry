@@ -17,6 +17,7 @@ import type {
 } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { KernelCloudflaredLocator } from './adapters/tunnel/cloudflared-locator.ts';
+import { FerretryCloudflared } from './adapters/tunnel/ferretry-cloudflared.ts';
 import { FileTunnelHolding } from './adapters/tunnel/file-tunnel-holding.ts';
 import { BunConnectorProcesses } from './adapters/tunnel/bun-connector-process.ts';
 import { HostedTunnelProvisioner } from './adapters/tunnel/hosted-tunnel-provisioner.ts';
@@ -25,6 +26,8 @@ import { NodeDataChannelEngine } from './adapters/webrtc/node-datachannel-engine
 import {
   DEFAULT_WEBRTC_ICE_SERVERS,
   HOSTED_RELAY_DIRECTORY_ORIGIN,
+  type TunnelProgramApi,
+  type TunnelProgramView,
   type TunnelState,
   type TunnelStatusView,
   type ConnectionsConfig,
@@ -32,7 +35,7 @@ import {
 import manifest from '../manifest.ts';
 import { createConnectionB, verifiedWebRtcDevice } from './connection-b.ts';
 import type { OtherConnections } from './index.ts';
-import type { CloudflaredLocatorPort } from './lib/tunnel/connector.ts';
+import { CLOUDFLARED_CHANGED, lacksProgram, type CloudflaredLocatorPort } from './lib/tunnel/connector.ts';
 import { tunnelPeer } from './lib/tunnel/listener.ts';
 import { tunnelServiceOrigin } from './lib/tunnel/service.ts';
 import { writeTunnelSetting } from './tunnel-setting.ts';
@@ -42,15 +45,64 @@ import type { SessionLayer } from '@ferretry/kernel/contract';
 /** What the tunnel needs from the machine beyond the kernel's ports: where `cloudflared` is. */
 export interface TunnelHostPort {
   readonly cloudflared: CloudflaredLocatorPort;
+  /** Ferretry's own copy of it and the press that installs one; absent in a suite that scripts only the locator. */
+  readonly own?: FerretryCloudflared;
 }
 
 /**
  * The host the kernel's ports build: `cloudflared` is found through `kernel.paths.locate` (`FY_CLOUDFLARED`, else the
- * bounded `PATH`), never by looking at the daemon's own environment. Absent, the carrier reports itself `unavailable`
- * with the remedy.
+ * bounded `PATH`), never by looking at the daemon's own environment, and else in Ferretry's own folder. Absent, the
+ * carrier reports itself `unavailable` with the remedy.
  */
-export function kernelTunnelHost(kernel: Pick<KernelPorts, 'paths'>): TunnelHostPort {
-  return { cloudflared: new KernelCloudflaredLocator(kernel.paths) };
+export function kernelTunnelHost(
+  kernel: Pick<KernelPorts, 'paths' | 'fetch' | 'roots' | 'spawn' | 'state' | 'clock'>,
+): TunnelHostPort {
+  const own = new FerretryCloudflared(kernel);
+  return { cloudflared: new KernelCloudflaredLocator(kernel.paths, async () => await own.copy()), own };
+}
+
+/** Cloudflare counts year.month.patch. After a way back this Ferretry may carry an OLDER release than the copy: that is no update. */
+function isNewer(offered: string, there: string): boolean {
+  const [a, b] = [offered, there].map(version => version.split('.').map(Number)) as [number[], number[]];
+  const at = a.findIndex((part, index) => part !== b[index]);
+  return at >= 0 && (a[at] ?? 0) > (b[at] ?? 0);
+}
+
+/** The program as Onboarding is told it: the same search the carrier makes, and what an install would load. */
+export function tunnelProgramApi(host: TunnelHostPort, status: () => TunnelStatusView): TunnelProgramApi {
+  return {
+    read: async (): Promise<TunnelProgramView> => {
+      const found = await host.cloudflared.locate();
+      const now = status();
+      const waiting = now.enabled && now.state === 'unavailable' && lacksProgram(now.sentence);
+      const release = await host.own?.release();
+      if (found.kind === 'found') {
+        if (found.via !== 'ferretry')
+          return { state: 'here', waiting, path: found.path, source: found.via === 'override' ? 'named' : 'own' };
+        const copy = await host.own?.copy();
+        const version = copy?.kind === 'here' ? copy.version : undefined;
+        return {
+          state: 'here',
+          waiting,
+          path: found.path,
+          source: 'ferretry',
+          ...(version === undefined ? {} : { version }),
+          ...(release === undefined || version === undefined || !isNewer(release.version, version)
+            ? {}
+            : { update: release }),
+        };
+      }
+      if (found.named !== undefined) return { state: 'unusable', waiting, path: found.named };
+      return {
+        state: 'missing',
+        waiting,
+        ...(release === undefined ? {} : { release }),
+        ...(found.reason === CLOUDFLARED_CHANGED ? { changed: found.reason } : {}),
+      };
+    },
+    install: async () =>
+      (await host.own?.install()) ?? { installed: false, sentence: 'The tunnel carrier is unavailable.' },
+  };
 }
 
 /**
@@ -164,6 +216,9 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
   const tunnel: Carrier = {
     start: async (carrierLayer: SessionLayer) => {
       layer = carrierLayer;
+      // Before a connector can run: a version folder an update left behind goes now.
+      await input.host.own?.sweep();
+      input.host.own?.usedBy(() => !['off', 'unavailable'].includes(tunnelStatus().state));
       built.startTunnel();
     },
     status: () => {
@@ -184,6 +239,7 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
     tunnel,
     webrtc,
     tunnelStatus: async () => tunnelStatus(),
+    tunnelProgram: tunnelProgramApi(input.host, tunnelStatus),
     tunnelChange: built.routes['PUT /v1/tunnel'] as RouteHandler,
     webrtcOffer: built.routes['POST /v1/webrtc/offer'] as RouteHandler,
   };
