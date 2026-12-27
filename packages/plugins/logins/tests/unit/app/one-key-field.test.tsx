@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { QuickKeyForm, quickKeyVariable } from '../../../app/features/quick-key-form.tsx';
+import { keyLabel, QuickKeyForm, quickKeyVariable } from '../../../app/features/quick-key-form.tsx';
 import type { ProviderPresetView } from '../../../contract/index.ts';
 import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
@@ -205,6 +205,103 @@ describe('the one key reaches every variable', () => {
     await until(() => c.querySelector('[data-quick-key-held="MINIMAX_API_KEY"]') !== null, 'the question');
     expect(c.querySelectorAll('[data-quick-key-held]')).toHaveLength(1);
     expect(calls.filter(call => call.route === FILE)).toHaveLength(0);
+    await view.unmount();
+  });
+});
+
+describe('the field’s words', () => {
+  for (const maker of PRESETS)
+    it(`${maker.id}: the word key or token once, no brackets`, () => {
+      const said = keyLabel(maker.label);
+      expect(said, maker.id).toStartWith('Paste your ');
+      expect(said, maker.id).not.toMatch(/\b(key|token)\s+(key|token)\b|[()]/iu);
+      expect(said, maker.id).toMatch(/\b(key|token)$/iu);
+    });
+
+  it('keeps the maker’s own word', () => {
+    expect(keyLabel('OpenAI API key')).toBe('Paste your OpenAI API key');
+    expect(keyLabel('GitHub Copilot token')).toBe('Paste your GitHub Copilot token');
+    expect(keyLabel('MiniMax (Token Plan)')).toBe('Paste your MiniMax key');
+    expect(keyLabel('Amazon Bedrock (API key)')).toBe('Paste your Amazon Bedrock API key');
+  });
+});
+
+describe('with no tool chosen: one key, one login, every half', () => {
+  for (const id of ['minimax', 'deepseek', 'kimi', 'openrouter'])
+    it(`${id}: one input, no choice, both names in one login, no halves sent`, async () => {
+      const maker = preset(id);
+      const calls: Call[] = [];
+      const added: string[] = [];
+      const client = scripted(
+        {
+          [LIST]: loginList(login()),
+          [GRANTS]: OPEN,
+          [HELD]: NONE_HELD,
+          [FILE]: { name: 'x' },
+          [STAGE]: staged,
+          [APPLY]: { outcome: 'applied' },
+        },
+        calls,
+      );
+      const view = await mount(
+        <QuickKeyForm
+          client={client}
+          preset={maker}
+          variable={must(quickKeyVariable(maker), 'the key')}
+          onAdded={i => added.push(i)}
+          onCancel={() => undefined}
+          onMore={() => undefined}
+        />,
+      );
+      const c = view.container;
+      expect(c.querySelectorAll('input')).toHaveLength(1);
+      expect(c.querySelector('input[type="radio"]')).toBeNull();
+      await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+      await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+      await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+      await until(() => added.length > 0, 'the login to be added');
+      const body = calls.find(call => call.route === STAGE)?.body as { env: Record<string, string> };
+      expect(body).not.toHaveProperty('halves');
+      const secrets = maker.variables.filter(variable => variable.kind === 'secret').map(variable => variable.name);
+      expect(secrets.length).toBeGreaterThan(1);
+      for (const name of secrets) expect(body.env[name], name).toStartWith('${secret:');
+      await view.unmount();
+    });
+
+  it('locked to Claude Code: only its own name and its own half, as today', async () => {
+    const maker = preset('minimax');
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'x' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const view = await mount(
+      <QuickKeyForm
+        client={client}
+        preset={maker}
+        variable={must(quickKeyVariable(maker), 'the key')}
+        lock="claude-code"
+        onAdded={i => added.push(i)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+      />,
+    );
+    const c = view.container;
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    const body = calls.find(call => call.route === STAGE)?.body as { halves: string[]; env: Record<string, string> };
+    expect(body.halves).toEqual(['claude-code']);
+    expect(Object.keys(body.env).sort()).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL']);
     await view.unmount();
   });
 });
