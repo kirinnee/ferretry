@@ -81,3 +81,27 @@ describe('Codex, counted equal', () => {
     ).toBeUndefined();
   });
 });
+
+describe('the five hours stop a maker', () => {
+  const FIVE_BACK = NOW + 80 * 60_000;
+  const emptyFive = (id: string, label: string, back: number | undefined) => {
+    const base = login(id, label, 40, 'pro');
+    return {
+      ...base,
+      usage: {
+        ...base.usage,
+        fiveHour: { usedPercent: 100, ...(back === undefined ? {} : { resetsAt: new Date(back).toISOString() }) },
+      },
+    } as LoginView;
+  };
+  it('names the first time one is back when EVERY counted login is empty', () => {
+    const kind = kindOf([emptyFive('a', 'a', FIVE_BACK), emptyFive('b', 'b', FIVE_BACK + 30 * 60_000)], 'claude');
+    expect(kind.fiveStop?.logins).toBe(2);
+    expect(kind.fiveStop?.until).toMatch(/\d:\d\d\u00a0(AM|PM)$/u);
+    expect(kind.percent).toBe(60);
+  });
+  it('says nothing when one login still has its five hours, or an empty one has no time back', () => {
+    expect(kindOf([emptyFive('a', 'a', FIVE_BACK), login('b', 'b', 40, 'pro')], 'claude').fiveStop).toBeUndefined();
+    expect(kindOf([emptyFive('a', 'a', undefined)], 'claude').fiveStop).toBeUndefined();
+  });
+});

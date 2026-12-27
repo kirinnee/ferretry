@@ -1,27 +1,62 @@
-/* WHAT IS LEFT (status-view.tsx). The number is the first thing seen, its refresh the second. Tokens only, no new colours; no text
-   under 12 px; the one button is 44 px high (the caller's). Rows stack on a phone and put the 5 h and the week side by side where
-   the container is wide enough (it measures itself, never the window). */
-.fy-status__total,
-.fy-status__block,
+/* WHAT IS LEFT (status-view.tsx): one block for each maker, the week as the large number. Tokens only, no new colours; no text
+   under 12 px; the one button is 44 px high (the caller's). Blocks sit in two columns where the container is wide and under each
+   other on a phone (the file measures its own container, never the window); a block is as high as its own words. */
+.fy-status,
 .fy-status__glance {
   container: fy-status / inline-size;
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
-.fy-status__total {
+.fy-status {
   display: grid;
-  gap: 10px;
+  gap: 14px;
+}
+.fy-status__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 44px;
+}
+.fy-status__makers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+@container fy-status (min-width: 720px) {
+  .fy-status__makers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+.fy-status__maker {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
   padding: 16px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-panel);
   background: var(--panel, var(--surface));
 }
-.fy-status__top {
+.fy-status__maker[data-quiet] {
+  gap: 4px;
+}
+.fy-status__head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px 16px;
+  gap: 8px;
+}
+.fy-status__h {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.fy-status__count {
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
 }
 .fy-status__big {
   display: flex;
@@ -29,12 +64,9 @@
   gap: 8px;
 }
 .fy-status__num {
-  font-size: max(48px, calc(var(--text-display) * 2.2));
-  font-weight: var(--weight-strong);
+  font-size: 38px;
+  font-weight: 700;
   line-height: 1;
-}
-.fy-status__num--small {
-  font-size: max(34px, calc(var(--text-display) * 1.6));
 }
 .fy-status__big[data-tone='warn'] .fy-status__num {
   color: var(--warn);
@@ -44,28 +76,28 @@
 }
 .fy-status__left {
   color: var(--muted);
-  font-size: max(15px, var(--text-md));
+  font-size: 15px;
   font-weight: var(--weight-medium);
 }
 .fy-status__none {
+  margin: 0;
   color: var(--muted);
   font-size: max(18px, var(--text-md));
   font-weight: var(--weight-strong);
 }
-.fy-status__refill {
-  display: grid;
-  gap: 2px;
-  font-size: max(14px, var(--text-md));
-}
-.fy-status__refill span {
-  color: var(--muted);
-  font-size: max(13px, var(--text-sm));
+.fy-status__refresh {
+  margin: 9px 0 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 .fy-status__track {
   height: 12px;
   overflow: hidden;
   border-radius: 99px;
   background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.fy-status__track[data-thin] {
+  height: 8px;
 }
 .fy-status__fill {
   display: block;
@@ -79,114 +111,62 @@
 .fy-status__track[data-tone='err'] .fy-status__fill {
   background: var(--err);
 }
-.fy-status__line,
-.fy-status__said,
-.fy-status__glance-line {
+.fy-status__small {
   margin: 0;
   color: var(--muted);
-  font-size: max(13px, var(--text-sm));
+  font-size: 13px;
   line-height: 1.45;
 }
-.fy-status__glance-line b {
-  color: var(--fg);
+.fy-status__small[hidden] {
+  display: none;
 }
-.fy-status__block {
-  display: grid;
-  gap: 8px;
-}
-/* The last row of the total card: when it was read, and "Check now" at the end (a full 44 px for a finger, the caller's). */
-.fy-status__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  min-height: 44px;
-}
-.fy-status__h {
+/* The five hours stop the whole maker now: amber, with the clock in words; the week stays the large number. */
+.fy-status__amber {
   margin: 0;
-  font-size: max(15px, var(--text-md));
-  font-weight: var(--weight-strong);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
 }
-.fy-status__plans,
+.fy-status__stop {
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  border-radius: var(--radius-control, 10px);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  font-size: 14px;
+}
 .fy-status__logins {
   display: grid;
-  margin: 0;
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-panel);
-  background: var(--panel, var(--surface));
-}
-.fy-status__plans {
-  gap: 10px;
-  padding: 14px 16px;
-}
-.fy-status__plan {
-  display: grid;
-  grid-template-columns: minmax(92px, 196px) minmax(0, 1fr) 52px;
-  align-items: center;
-  gap: 12px;
-  font-size: max(14px, var(--text-md));
-}
-.fy-status__plan-name {
-  font-weight: var(--weight-strong);
-  overflow-wrap: anywhere;
-}
-.fy-status__plan-num {
-  text-align: end;
-}
-.fy-status__plan-none {
-  grid-column: 2 / 4;
-  color: var(--muted);
-  font-size: max(13px, var(--text-sm));
-}
-.fy-status__plans .fy-status__track {
-  height: 10px;
-}
-/* A narrow card (measured by the file's own container, never the window): the name and its percent on the first line, the bar the
-   full width UNDER them, so it can say something; a plan with no number keeps its words on one readable line under the name. */
-@container fy-status (max-width: 460px) {
-  .fy-status__plan {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'name num' 'bar bar';
-    gap: 6px 12px;
-  }
-  .fy-status__plan-name {
-    grid-area: name;
-  }
-  .fy-status__plan-num {
-    grid-area: num;
-  }
-  .fy-status__plan > .fy-status__track {
-    grid-area: bar;
-  }
-  .fy-status__plan-none {
-    grid-area: bar;
-    grid-column: 1 / -1;
-  }
 }
 .fy-status__login {
   display: grid;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 4px;
+  padding: 11px 0 0;
 }
 .fy-status__login + .fy-status__login {
+  margin-top: 11px;
   border-top: 1px solid var(--border-soft);
 }
 .fy-status__who {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 .fy-status__name {
-  overflow-wrap: anywhere;
-  font-size: max(15px, var(--text-md));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
 }
 .fy-status__tag {
-  padding: 3px 8px;
+  padding: 2px 8px;
   border-radius: 99px;
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: var(--accent);
@@ -200,75 +180,15 @@
   color: var(--muted);
   font-weight: var(--weight-medium);
 }
-.fy-status__quiet {
-  color: var(--muted);
-  font-size: max(12px, var(--text-xs));
-}
-.fy-status__windows {
-  display: grid;
-  gap: 6px 18px;
-  grid-template-columns: minmax(0, 1fr);
-}
-@container fy-status (min-width: 560px) {
-  .fy-status__windows {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .fy-status__windows > .fy-status__quiet {
-    grid-column: 1 / -1;
-  }
-}
 .fy-status__win {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 42px;
+  grid-template-columns: minmax(0, 1fr) 44px;
   align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: max(13px, var(--text-sm));
+  gap: 10px;
+  font-size: 14px;
 }
 .fy-status__win b {
-  color: var(--fg);
   text-align: end;
-}
-.fy-status__win .fy-status__when {
-  grid-column: 2 / -1;
-  color: var(--muted);
-  font-size: max(12px, var(--text-xs));
-}
-.fy-status__win .fy-status__track {
-  height: 8px;
-}
-.fy-status__why {
-  margin: 0;
-  color: var(--muted);
-  font-size: max(13px, var(--text-sm));
-}
-.fy-status__link {
-  color: var(--accent);
-  font-weight: var(--weight-strong);
-}
-/* A finger-sized target on a phone (and on any touch screen): "Sign in", "Add key", "Open Status". */
-@media (max-width: 767px), (pointer: coarse) {
-  .fy-status__link {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-}
-.fy-status__glance {
-  display: grid;
-  gap: 8px;
-}
-
-/* How a plan's number is made: one grey line under the plan, behind a small (i) unless a plan is not known. */
-.fy-status__plan-how {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--muted);
-  font-size: max(13px, var(--text-sm));
-  line-height: 1.45;
-}
-.fy-status__plan-how[hidden] {
-  display: none;
 }
 .fy-status__info {
   display: inline-flex;
@@ -276,12 +196,45 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  margin: -12px 0 -12px 4px;
-  vertical-align: middle;
+  margin: -12px 0;
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: max(13px, var(--text-sm));
+  font-size: 13px;
   font-style: italic;
   font-weight: var(--weight-strong);
+}
+.fy-status__link {
+  color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+/* A finger-sized target on a phone (and on any touch screen): "Sign in", "Open Status". */
+@media (max-width: 767px), (pointer: coarse) {
+  .fy-status__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+/* The small card on Home: a line for each maker, no sum. */
+.fy-status__glance {
+  display: grid;
+  gap: 8px;
+}
+.fy-status__glance-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: 14px;
+}
+.fy-status__glance-row .fy-status__glance-name {
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+.fy-status__glance-row b {
+  text-align: end;
+}
+.fy-status__glance-row > :nth-child(n + 4) {
+  grid-column: 1 / -1;
 }
