@@ -1474,7 +1474,7 @@ meets, from the same function the run uses: the file over the start values, the 
 value while the file does not check, and every row that writes closed when nothing of it is in effect. A looser press asks for the
 passkey BEFORE it writes (rule 3), so a held answer only means something else already waited in the file; the page then shows ALL
 that waits above Confirm, and Discard drops all of it. Merge has no choice here yet (its own gate decides), a look has Off and On,
-deleting has Off and Ask me. These settings are for Ferretry's own `gh`; see [secrets.md](secrets.md#ferretrys-gh-the-connected-account-used-never-read-b9-git-accounts).
+deleting has Off and Ask me. For release, workflow, variable, repository, gist and project the page says that On does not open the `gh` command itself yet (its flags are listed nowhere, `gh-flags.ts`): only the `gh api` form runs. These settings are for Ferretry's own `gh`; see [secrets.md](secrets.md#ferretrys-gh-the-connected-account-used-never-read-b9-git-accounts).
 
 ## Device reminder time zone
 

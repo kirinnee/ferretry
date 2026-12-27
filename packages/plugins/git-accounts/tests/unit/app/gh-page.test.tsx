@@ -79,6 +79,15 @@ describe('the page', () => {
     expect(root.textContent).toContain('Making it looser asks for your passkey');
   });
 
+  it('says under the six rows whose gh command is not open yet that On works only through gh api, and under no other', async () => {
+    const root = await open(world());
+    expect(
+      [...root.querySelectorAll('[data-gh-not-yet]')].map(each => each.getAttribute('data-gh-not-yet')).sort(),
+    ).toEqual(['gist', 'project', 'release', 'repository', 'variable', 'workflow']);
+    expect(rowOf(root, 'release').textContent).toContain('only its gh api form runs');
+    expect(rowOf(root, 'label').textContent).not.toContain('gh api form');
+  });
+
   it('shows the amber risk only while a row is On', async () => {
     const off = await open(world());
     expect(off.querySelector('[data-gh-risk]')).toBeNull();
