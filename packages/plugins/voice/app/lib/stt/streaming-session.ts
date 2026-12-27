@@ -87,6 +87,7 @@ export class StreamingRecognitionSession implements BrowserRecognitionSessionLik
   start(): void {
     this.#unwatchHidden = this.#ports.watchHidden(() => {
       if (this.#state !== 'opening' && this.#state !== 'recording') return;
+      if (this.#state === 'recording' && this.#options.onHidden !== undefined) return this.#options.onHidden();
       this.cancel();
       this.#options.onAbort();
     });
