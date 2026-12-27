@@ -18,6 +18,13 @@ interface Options {
   readonly lease?: 'refused' | 'absent';
   readonly allowed?: boolean;
   readonly opens?: boolean;
+  /** Which element each name is, as the page input target would see it (a name that is missing is an element of its own). */
+  readonly elements?: Record<string, number>;
+  /** Looks that fail: the n-th look of the boxes (1 = the ferret's) answers nothing. */
+  readonly failLook?: number;
+  readonly navigations?: readonly [string, string];
+  /** The page's lifetime in the ferret's look and in the reader's look. */
+  readonly lifetimes?: readonly [string, string];
 }
 
 const PASSWORD = [snapshot('password', { doc: 'a' })];
@@ -26,7 +33,15 @@ function world(options: Options = {}) {
   const run = new FakeRun();
   const tab = new FakeTab(options.pages ?? PASSWORD);
   const clock = new StepClock();
-  const log = { opened: [] as unknown[], released: 0, closed: [] as string[], windows: [] as unknown[] };
+  const log = {
+    opened: [] as unknown[],
+    released: 0,
+    closed: [] as string[],
+    windows: [] as unknown[],
+    why: [] as string[],
+    looks: [] as unknown[],
+  };
+  let looked = 0;
   let released: () => void = () => undefined;
   const done = new Promise<void>(resolve => {
     released = resolve;
@@ -63,6 +78,23 @@ function world(options: Options = {}) {
     profileOf: async () => ('profile' in options ? options.profile : 'agent'),
     secure: async () => options.secure === true,
     acts: new TabActs(),
+    boxes: async (_ferret, _page, named) => {
+      looked += 1;
+      log.looks.push(named);
+      if (options.failLook === looked) return undefined;
+      return {
+        lifetime: options.lifetimes?.[looked - 1] ?? 'life',
+        navigationId: options.navigations?.[looked - 1] ?? 'n1',
+        boxes: named.map(box => {
+          const name = box.kind === 'ref' ? `ref:${box.ref}` : box.selector;
+          return {
+            frameId: 'main',
+            backendNodeId: options.elements?.[name] ?? 1_000 + [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0),
+          };
+        }),
+      };
+    },
+    why: word => void log.why.push(word),
     tabOf: () => tab,
     sleep: clock.sleep,
     nowMs: clock.nowMs,
@@ -80,11 +112,16 @@ function world(options: Options = {}) {
   return { doors, run, tab, log, done };
 }
 
-const ask = (selectors: readonly (string | undefined)[] = ['#password']) => ({
+const ask = (boxes: readonly (string | { readonly ref: string })[] = ['#password']) => ({
   ferret: 'f1',
   page: { id: 'page1' },
-  selectors,
+  boxes: boxes.map(box =>
+    typeof box === 'string' ? { kind: 'selector' as const, selector: box } : { kind: 'ref' as const, ref: box.ref },
+  ),
 });
+
+/** What a real page shows: the reader names a box by a structural path, the ferret by "#password" or by the ref of its own read. */
+const PATH = 'body:nth-of-type(1) > form:nth-of-type(1) > div:nth-of-type(2) > input:nth-of-type(1)';
 
 describe("door 1: browser_request_input on a ferret's page", () => {
   it('should open a run when the reader is sure and the boxes are the ones it proved, and hold the tab until it ends', async () => {
@@ -125,34 +162,91 @@ describe("door 1: browser_request_input on a ferret's page", () => {
     should(w.log.opened).eql([]);
   });
 
-  it('should answer nothing for a secure ferret, a page outside the shared profile, and a ferret that names a box by ref', async () => {
-    should(await world({ secure: true }).doors.offer(ask())).equal(undefined);
-    should(await world({ profile: undefined }).doors.offer(ask())).equal(undefined);
-    const byRef = world();
-    should(await byRef.doors.offer(ask([undefined]))).equal(undefined);
-    should(byRef.log.opened).eql([]);
+  it('should answer nothing for a secure ferret and a page outside the shared profile, saying why', async () => {
+    const secure = world({ secure: true });
+    should(await secure.doors.offer(ask())).equal(undefined);
+    should(secure.log.why).eql(['secure-ferret']);
+    const incognito = world({ profile: undefined });
+    should(await incognito.doors.offer(ask())).equal(undefined);
+    should(incognito.log.why).eql(['no-profile']);
   });
 
   it('should answer nothing when the ferret names other boxes than the reader proved, or more, or fewer', async () => {
-    for (const selectors of [['#other'], ['#password', '#extra'], []]) {
+    for (const named of [['#other'], ['#password', '#extra'], []]) {
       const w = world();
-      should(await w.doors.offer(ask(selectors))).equal(undefined);
+      should(await w.doors.offer(ask(named))).equal(undefined);
       should(w.log.opened).eql([]);
+      should(w.log.why).eql(['other-boxes']);
     }
+  });
+
+  it("should open the run when the reader names the box by its structural path and the ferret by '#password': the same element", async () => {
+    const w = world({
+      pages: [snapshot('password', { doc: 'a', selector: PATH })],
+      elements: { [PATH]: 7, '#password': 7 },
+    });
+    should(await w.doors.offer(ask(['#password']))).not.equal(undefined);
+    should(w.log.opened).have.length(1);
+    should(w.log.why).eql([]);
+  });
+
+  it('should count a box named by ref like a selector: the same element opens the run', async () => {
+    const w = world({
+      pages: [snapshot('password', { doc: 'a', selector: PATH })],
+      elements: { [PATH]: 7, 'ref:e12': 7 },
+    });
+    should(await w.doors.offer(ask([{ ref: 'e12' }]))).not.equal(undefined);
+    should(w.log.looks).eql([[{ kind: 'ref', ref: 'e12' }], [{ kind: 'selector', selector: PATH }]]);
+  });
+
+  it('should open no run for another box of the same page (a search field), however alike the names look', async () => {
+    const w = world({
+      pages: [snapshot('password', { doc: 'a', selector: PATH })],
+      elements: { [PATH]: 7, '#search': 9 },
+    });
+    should(await w.doors.offer(ask(['#search']))).equal(undefined);
+    should(w.log.opened).eql([]);
+    should(w.log.why).eql(['other-boxes']);
+  });
+
+  it('should say no-step when the reader is not sure of the page, and never open a look of the boxes for it', async () => {
+    const w = world({ pages: [snapshot('home', { doc: 'a' })] });
+    should(await w.doors.offer(ask())).equal(undefined);
+    should(w.log.why).eql(['no-step']);
+    should(w.log.looks).eql([]);
+  });
+
+  it('should open no run when the two looks are of another document, or one of them fails, or one box is named twice', async () => {
+    const moved = world({ navigations: ['n1', 'n2'] });
+    should(await moved.doors.offer(ask())).equal(undefined);
+    const reborn = world({ lifetimes: ['life-1', 'life-2'] });
+    should(await reborn.doors.offer(ask())).equal(undefined);
+    for (const failLook of [1, 2]) {
+      const w = world({ failLook });
+      should(await w.doors.offer(ask())).equal(undefined);
+      should(w.log.why).eql(['other-boxes']);
+    }
+    const twice = world({ pages: [snapshot('login', { doc: 'a' })], elements: { '#u': 4, '#p': 5 } });
+    should(await twice.doors.offer(ask(['#u', '#u']))).equal(undefined);
+    should(twice.log.opened).eql([]);
   });
 
   it("should answer nothing, and give the profile's turn back, when the Vault will not open the run", async () => {
     const w = world({ vault: 'refuses' });
     should(await w.doors.offer(ask())).equal(undefined);
+    should(w.log.why).eql(['vault: A saved account signs in there.']);
     should(w.log.released).equal(1);
     should(w.doors.holds('page1')).equal(false);
   });
 
   it("should answer nothing when the Vault offers no run, or the profile's turn is not free", async () => {
-    should(await world({ vault: 'absent' }).doors.offer(ask())).equal(undefined);
+    const none = world({ vault: 'absent' });
+    should(await none.doors.offer(ask())).equal(undefined);
+    should(none.log.why).eql(['no-vault']);
     const busy = world({ lease: 'refused' });
     should(await busy.doors.offer(ask())).equal(undefined);
     should(busy.log.opened).eql([]);
+    should(busy.log.why).eql(['turn-taken']);
     should(await world({ lease: 'absent' }).doors.offer(ask())).equal(undefined);
   });
 });
@@ -326,6 +420,7 @@ describe('a run that ended before any value was typed', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     should(await w.doors.offer(ask())).equal(undefined);
     should(w.log.opened).have.length(1);
+    should(w.log.why).eql(['spent']);
     w.tab.pages[0] = snapshot('password', { doc: 'other' });
     should(await w.doors.offer(ask())).not.equal(undefined);
   });

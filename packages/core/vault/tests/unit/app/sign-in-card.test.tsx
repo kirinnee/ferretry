@@ -100,8 +100,10 @@ describe('the sign-in card: the address', () => {
       expect(each.textContent).not.toContain('...');
     }
     // A part longer than a line may break; the whole address then stands once more, below, in one piece.
-    expect(has(root, '[data-sign-in-address-again]')).toBe(true);
-    expect(text(root, '[data-sign-in-address-again]')).toBe(full);
+    // An address stands ONCE: no grey copy of it, however long a part is (a grey line is only the xn-- form).
+    expect(has(root, '[data-sign-in-address-again]')).toBe(false);
+    expect(has(root, '[data-sign-in-ascii]')).toBe(false);
+    expect(root.textContent?.split(full).length).toBe(3);
     // A part is a part: the break points are after a dot, so the parts are the labels with their dot.
     const parts = [...q(root, '[data-sign-in-address-text]').children].map(part => part.textContent);
     expect(parts.at(-1)).toBe('com');
@@ -129,6 +131,9 @@ describe('the sign-in card: the address', () => {
     const { root } = await card(asking('password', [{ origin: idn, kind: 'password', state: 'now' }], { start: idn }));
     expect(q(root, '[data-sign-in-address-text]').getAttribute('data-sign-in-address-text')).toBe('bücher.example.com');
     expect(text(root, '[data-sign-in-ascii]')).toBe('xn--bcher-kva.example.com');
+    // The only sign of a look-alike address stands CLEAR, never grey.
+    expect(q(root, '[data-sign-in-ascii]').className).toContain('text-fg');
+    expect(q(root, '[data-sign-in-ascii]').className).not.toContain('text-muted');
   });
 });
 
@@ -138,10 +143,10 @@ describe('the sign-in card: the words under a field', () => {
     expect(has(user.root, '[data-sign-in-never-sees]')).toBe(false);
 
     const pass = await card(asking('password'), { now: NOW });
-    expect(text(pass.root, '[data-sign-in-never-sees]')).toBe('The ferret never sees your password');
+    expect(text(pass.root, '[data-sign-in-never-sees]')).toBe('The ferret never sees your password.');
 
     const code = await card(asking('code'));
-    expect(text(code.root, '[data-sign-in-never-sees]')).toBe('The ferret never sees your code');
+    expect(text(code.root, '[data-sign-in-never-sees]')).toBe('The ferret never sees your code.');
   });
 
   it("should name the ferret in those lines when the page names it, and keep the head's step line", async () => {
@@ -156,7 +161,7 @@ describe('the sign-in card: the words under a field', () => {
       />,
     );
     await settle();
-    expect(text(mounted.container, '[data-sign-in-never-sees]')).toBe('Hadi never sees your password');
+    expect(text(mounted.container, '[data-sign-in-never-sees]')).toBe('Hadi never sees your password.');
     expect(text(mounted.container, '[data-sign-in-step]')).toBe('Step 1: password');
   });
 });
@@ -250,10 +255,134 @@ describe('the sign-in card: the steps', () => {
     const { root } = await card(request);
     expect(text(root, '[data-sign-in-row="done"] [data-sign-in-row-state]')).toBe('sent, the site went on');
     expect(root.textContent).not.toContain('taken');
-    expect(text(root, '[data-sign-in-row="next"]')).toContain('The site sends this code after your password');
-    expect(q(root, '[data-sign-in-row="next"]').className).toContain('border-dashed');
+    expect(text(root, '[data-sign-in-row="next"]')).toBe('Code: the site sends it after your password.');
+    // A step that was sent needs no address, and the one that sleeps names none until it wakes.
+    expect(has(q(root, '[data-sign-in-row="done"]'), '[data-sign-in-address]')).toBe(false);
+    expect(has(q(root, '[data-sign-in-row="next"]'), '[data-sign-in-address]')).toBe(false);
     expect(text(root, '[data-sign-in-step]')).toBe('Step 2: password');
     expect(text(root, '[data-sign-in-head]')).toContain('Sign in to');
+  });
+});
+
+describe('the sign-in card: what stands where', () => {
+  const steps = [
+    { origin: START, kind: 'username', state: 'done' },
+    { origin: START, kind: 'password', state: 'now' },
+    { origin: SITE, kind: 'code', state: 'next' },
+  ];
+  const asked = () => signIn({ steps }, ['password']);
+
+  it('should put the sleeping code as ONE quiet line under Send, with the sentence of the box and Send together above it', async () => {
+    const { root } = await card(asked());
+    const sleeps = q(root, '[data-sign-in-row="next"]');
+    const send = q(root, '[data-input-send]');
+    const sees = q(root, '[data-sign-in-never-sees]');
+    expect(root.querySelectorAll('[data-sign-in-row="next"]').length).toBe(1);
+    // document order: the box's sentence, then Send, then the sleeping line
+    expect(sees.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(send.compareDocumentPosition(sleeps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sleeps.textContent).toBe('Code: the site sends it after your password.');
+  });
+
+  it('should draw no address on a step that was done, one at the head and one at the box one types into', async () => {
+    const { root } = await card(asked());
+    expect(root.querySelectorAll('[data-sign-in-address-text]').length).toBe(2);
+    expect(has(q(root, '[data-sign-in-row="done"]'), '[data-sign-in-address-text]')).toBe(false);
+  });
+
+  it('should show the shared spinner on the step that runs, and draw no turning ring of its own', async () => {
+    const { root } = await card(
+      signIn({ phase: 'typing', steps: [{ origin: START, kind: 'password', state: 'now' }] }, []),
+    );
+    expect(has(q(root, '[data-sign-in-row="now"]'), '[data-spinner]')).toBe(true);
+    expect(root.innerHTML).not.toContain('animate-spin');
+  });
+
+  it('should put the address under BOTH rows of the Save question, so both stand in one place', async () => {
+    const { root } = await card(saving({}));
+    const rows = [...root.querySelectorAll('[data-sign-in-use]')].filter(row =>
+      row.querySelector('[data-sign-in-address]'),
+    );
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    for (const row of rows) expect(row.className).toContain('flex-col');
+  });
+
+  it('should write the head in the size of the field when one part of the address is long, and bigger when none is', async () => {
+    const long = 'https://a-very-long-name-for-a-made-up-service-host.example.com';
+    const wide = await card(asking('password', [{ origin: long, kind: 'password', state: 'now' }], { start: long }));
+    const head = wide.root.querySelectorAll('[data-sign-in-address]')[0] as HTMLElement;
+    expect(head.firstElementChild?.className).toContain('text-meta');
+    const ordinary = await card(asked());
+    const small = ordinary.root.querySelectorAll('[data-sign-in-address]')[0] as HTMLElement;
+    expect(small.firstElementChild?.className).toContain('text-ui');
+  });
+
+  it('should write the three quiet lines of the Save question in one size, six pixels apart, in one block', async () => {
+    const { root } = await card(saving({ pressed: 'Not now', landed: SITE }));
+    const block = q(root, '[data-sign-in-save-lines]');
+    expect(block.className).toContain('gap-[6px]');
+    const lines = [...block.children];
+    expect(lines.length).toBe(3);
+    for (const line of lines) expect(line.className).toContain('text-[14px]');
+    for (const line of lines) expect(line.className).toContain('lg:text-[13px]');
+  });
+
+  it('should show the amber box only while the question is asked, and not while the new value is being typed', async () => {
+    const refused = [{ origin: START, kind: 'password', state: 'now', problem: 'refused' }];
+    const asked = await card(signIn({ phase: 'ask', steps: refused }, ['password']));
+    expect(has(asked.root, '[data-sign-in-wrong]')).toBe(true);
+    const typing = await card(signIn({ phase: 'typing', steps: refused }, []));
+    expect(has(typing.root, '[data-sign-in-wrong]')).toBe(false);
+  });
+
+  it('should keep the lock in the first part of the address, in front of the first letter', async () => {
+    const { root } = await card(asked());
+    const first = q(root, '[data-sign-in-address-text]').firstElementChild;
+    expect(first?.querySelector('[data-sign-in-lock]')).not.toBeNull();
+    expect(first?.textContent).toBe('login.');
+  });
+
+  it('should draw its own ground and border when it is not inside an ask, and none when it is', async () => {
+    const { root } = await card(asked());
+    expect(q(root, '[data-sign-in-card]').className).toContain('kt-panel');
+    const rig = recordingClient(async () => ({}));
+    const inside = await mount(
+      <InputCard client={rig.client} embedded now={NOW} onDone={() => undefined} request={asked()} />,
+    );
+    await settle();
+    expect(q(inside.container, '[data-sign-in-card]').className).not.toContain('kt-panel');
+  });
+
+  it('should give Stop and Send half the width each on a phone, and the same to Not now and Save', async () => {
+    const { root } = await card(asked());
+    const row = q(root, '[data-input-cancel]').parentElement;
+    expect(row?.className).toContain('grid-cols-2');
+    expect(q(root, '[data-input-cancel]').className).toContain('w-full');
+    expect(q(root, '[data-input-send]').className).toContain('w-full');
+    const save = await card(saving({}));
+    expect(q(save.root, '[data-sign-in-not-now]').parentElement?.className).toContain('grid-cols-2');
+    expect(q(save.root, '[data-sign-in-save-button]').className).toContain('w-full');
+  });
+
+  it('should write the first sentence of the amber box stronger, with the warning sign in front', async () => {
+    const wrongRequest = signIn({ steps: [{ origin: START, kind: 'password', state: 'now', problem: 'refused' }] }, [
+      'password',
+    ]);
+    const { root } = await card(wrongRequest);
+    const box = q(root, '[data-sign-in-wrong]');
+    expect(box.firstElementChild?.tagName.toLowerCase()).toBe('svg');
+    expect(text(box, 'strong')).toBe('The site did not take the password.');
+    expect(q(box, 'strong').className).toContain('650');
+  });
+
+  it('should write "A ferret pressed" and "You landed on" quiet, directly under the line of the addresses', async () => {
+    const { root } = await card(saving({ pressed: 'Not now', landed: SITE }));
+    const only = q(root, '[data-sign-in-save-only]');
+    const pressed = q(root, '[data-sign-in-pressed]');
+    const landed = q(root, '[data-sign-in-landed]');
+    expect(only.nextElementSibling).toBe(pressed);
+    expect(pressed.nextElementSibling).toBe(landed);
+    for (const line of [pressed, landed]) expect(line.className).toContain('text-[14px]');
   });
 });
 
@@ -432,8 +561,8 @@ describe('the sign-in card: the Save question', () => {
     );
     expect(text(root, '[data-sign-in-step]')).toBe('Signed in');
     expect(root.textContent).not.toContain('Code: ');
-    // The step that worked is "taken" only now.
-    expect(text(root, '[data-sign-in-row-state]')).toBe('taken');
+    // The steps that were done are gone at the question: "Signed in", then the question.
+    expect(has(root, '[data-sign-in-row]')).toBe(false);
   });
 
   it('should name two different addresses when the site asked for the username and the password on two', async () => {
@@ -678,6 +807,33 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     await settle();
     expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'save', name: 'Example' });
     expect(held.at(-1)?.settled).toBe('Saved as "Example".');
+  });
+
+  it('should take the focus back to the box when the focus was lost and the same box is asked again', async () => {
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [step('password', 'now')] }, ['password']));
+    expect(focused()).toBe('password');
+    // A browser drops the focus of a box that was disabled while its value was on its way.
+    (document.activeElement as HTMLElement).blur();
+    expect(focused()).toBe(null);
+    await again(at(2, { phase: 'ask', steps: [step('password', 'now', 'refused')] }, ['password']));
+    expect(boxes(root)).toEqual(['password']);
+    expect(focused()).toBe('password');
+  });
+
+  it('should not keep "Emptied because" over to the next step', async () => {
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [step('username', 'now')] }, ['username']));
+    await typeInto(q(root, 'input[data-input-field="username"]'), 'ada@example.com');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      await interact(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
+    expect(has(root, '[data-sign-in-emptied]')).toBe(true);
+    await again(at(2, { phase: 'ask', steps: [step('username', 'done'), step('password', 'now')] }, ['password']));
+    expect(has(root, '[data-sign-in-emptied]')).toBe(false);
   });
 
   it('should send where the code came from with "Not now" too, when one is chosen', async () => {

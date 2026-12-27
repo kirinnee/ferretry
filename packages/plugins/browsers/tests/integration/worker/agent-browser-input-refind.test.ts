@@ -9,6 +9,7 @@ import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
 import type { BrowserAutomation } from '../../../daemon/pages/automation.ts';
 import type { BrowserInputFacts, BrowserInputFieldsPort } from '../../../daemon/target/lib/contracts.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
+import { loginEvidenceSource } from '../../../daemon/challenges/recognise.ts';
 import { unprovenListenerProver } from '../../support/listener-prover.ts';
 
 /**
@@ -141,6 +142,32 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
     await browser?.closeAll();
     site?.stop(true);
     if (root !== '') await rm(root, { recursive: true, force: true });
+  });
+
+  it("should see the box the login reader names by its structural path as the SAME element a ferret names by '#code', and another box as another", async () => {
+    await card();
+    // The reader's own fixed read, run in the page: the path it gives for the one-time-code box.
+    const evidence = JSON.parse(
+      await onPage(
+        async (driver, pageId) =>
+          (
+            await driver.evaluate(pageId, {
+              source: loginEvidenceSource([]),
+            })
+          ).text,
+      ),
+    ) as { fields: { selector: string; role: string }[] };
+    const path = evidence.fields.find(field => field.role === 'code')?.selector ?? '';
+    should(path).match(/nth-of-type/u);
+    should(path).not.equal('#code');
+    const byName = await look(CODE);
+    const byPath = await look([pointer('code', path)]);
+    const other = await look(WHO);
+    const key = (facts: BrowserInputFacts) =>
+      facts.fields.map(field => `${field.frameId}/${String(field.backendNodeId)}`);
+    should(key(byPath)).eql(key(byName));
+    should(key(other)).not.eql(key(byName));
+    should(byPath.navigationId).equal(byName.navigationId);
   });
 
   it('should record the maxlength and the label the page shows, whichever way the page gives the label', async () => {

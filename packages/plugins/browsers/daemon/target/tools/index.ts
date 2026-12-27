@@ -130,7 +130,10 @@ interface PageSignIn {
   offer(ask: {
     readonly ferret: FerretId;
     readonly page: ResolvedPage;
-    readonly selectors: readonly (string | undefined)[];
+    readonly boxes: readonly (
+      | { readonly kind: 'selector'; readonly selector: string }
+      | { readonly kind: 'ref'; readonly ref: string }
+    )[];
   }): Promise<{ readonly request: string; readonly sentence: string } | undefined>;
   holds(pageId: string): boolean;
 }
@@ -316,7 +319,11 @@ export function pageInputTools(deps: PageToolDeps): {
     const offered = await deps.signIn?.offer({
       ferret: caller.ferret,
       page,
-      selectors: request.fields.map(field => (field.ref === undefined ? field.selector : undefined)),
+      boxes: request.fields.map(field =>
+        field.ref === undefined
+          ? { kind: 'selector' as const, selector: field.selector ?? '' }
+          : { kind: 'ref' as const, ref: field.ref },
+      ),
     });
     if (offered !== undefined)
       return { text: `${offered.sentence} (${offered.request}) for ${reference}.`, data: { request: offered.request } };

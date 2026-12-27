@@ -22,6 +22,8 @@ export interface BrowserStepInput {
   /** The page could not normalise the field's `passwordrules` (too long to read): generation must refuse. */
   readonly rulesUnreadable?: true;
   readonly formAction?: string;
+  /** The box's `pattern` takes digits only (`\\d*`, `[0-9]{1}`): a fact the page reduced to one flag, never the attribute. */
+  readonly digits?: true;
 }
 
 /** What the page offered, ready to read: the boxes, the account entries, and the consent screen's lines when it is one. */
@@ -34,6 +36,8 @@ export interface BrowserStepEvidence {
     readonly mentions?: readonly number[];
   }[];
   readonly chooser: boolean;
+  /** A heading, legend or label of the page names a code ("Enter the code"): one flag, never the words. */
+  readonly codeHeading?: true;
   /** The page asks for a person's passkey or "verify it's you". */
   readonly verify: boolean;
   /** A consent screen's asked-for lines (list items AND the paragraphs beside them); absent when the page is not a consent screen. */

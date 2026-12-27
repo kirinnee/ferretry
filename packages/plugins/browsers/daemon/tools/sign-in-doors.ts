@@ -19,7 +19,8 @@ import { sameSite } from './same-site.ts';
  *
  * 1. {@link SignInDoors.offer}: `browser_request_input` on a ferret's own page. It is asked AFTER the page is resolved and BEFORE
  *    the ordinary card is raised, and opens a run only if ALL hold: the reader is sure of the step; the page is in the shared
- *    profile (not incognito, not a secure ferret); the ferret's boxes are exactly the boxes the reader proved; the profile's
+ *    profile (not incognito, not a secure ferret); the ferret's boxes are exactly the ELEMENTS the reader proved (a ferret names a
+ *    box by "#u" or by a ref, the reader by a structural path: the texts never match, the elements do); the profile's
  *    login turn is free; and the Vault opens the run (it refuses a site where a page script ever ran, and one a saved account
  *    signs in to). Anything else answers nothing and the call is today's request, unchanged.
  * 2. {@link SignInDoors.fresh}: `sign_in` with no saved account. The machine opens its OWN window at the address the ferret gave,
@@ -29,6 +30,52 @@ import { sameSite } from './same-site.ts';
  * The drive runs in the background and answers to the Vault's run: the profile's turn is released and, for a window, the window is
  * closed, in the one `finally` that ends it.
  */
+
+/** A box as a ferret names it: by a selector, or by the `ref` of its own read. */
+export type BoxTarget =
+  | { readonly kind: 'selector'; readonly selector: string }
+  | { readonly kind: 'ref'; readonly ref: string };
+
+/**
+ * One look at some boxes of a page through Browsers' own page input target: which document it was (the page's lifetime and the
+ * navigation) and which ELEMENTS the boxes are. Two names for one box (a path, "#u", a ref) give the same element.
+ */
+export interface BoxLook {
+  readonly lifetime: string | undefined;
+  readonly navigationId: string;
+  readonly boxes: readonly { readonly frameId: string; readonly backendNodeId: number }[];
+}
+
+/**
+ * WHY a call opened no run: one fixed word per case, written to the daemon's log. Never an address, a value or a word of the page.
+ * The Vault's own refusal is `vault: <its fixed sentence>`.
+ */
+export type NoRunWord =
+  | 'no-vault'
+  | 'secure-ferret'
+  | 'no-profile'
+  | 'no-look'
+  | 'no-step'
+  | 'other-boxes'
+  | 'turn-taken'
+  | 'spent'
+  | 'failed'
+  | `vault: ${string}`;
+
+/** The elements of a look as one set of keys. Two names for one element make the set smaller than the other side's, which never matches. */
+const elementsOf = (look: BoxLook): ReadonlySet<string> =>
+  new Set(look.boxes.map(box => `${box.frameId}\n${box.backendNodeId}`));
+
+/** Whether the ferret's boxes and the reader's boxes are the same ELEMENTS of the same document. */
+function sameElements(ferret: BoxLook | undefined, reader: BoxLook | undefined): boolean {
+  if (ferret === undefined || reader === undefined) return false;
+  if (ferret.lifetime !== reader.lifetime || ferret.navigationId !== reader.navigationId) return false;
+  const mine = elementsOf(ferret);
+  const theirs = elementsOf(reader);
+  if (mine.size !== theirs.size) return false;
+  for (const key of mine) if (!theirs.has(key)) return false;
+  return true;
+}
 
 /** What the doors need of the world; every one is a port the daemon fills. */
 export interface SignInDoorDeps {
@@ -47,6 +94,10 @@ export interface SignInDoorDeps {
     page: string,
     look: RecoverySnapshot,
   ) => Promise<{ readonly number?: string } | undefined>;
+  /** Door 1: look at these boxes of the page, as elements; `undefined` when the page cannot show them (gone, other document, no such box). */
+  readonly boxes: (ferret: string, page: string, named: readonly BoxTarget[]) => Promise<BoxLook | undefined>;
+  /** Why a call opened no run, told to the daemon's log (see {@link NoRunWord}). */
+  readonly why: (word: NoRunWord) => void;
   readonly sleep: (ms: number) => Promise<void>;
   readonly nowMs: () => number;
   /** The machine's own window: only {@link SignInDoors.fresh} opens one. */
@@ -157,36 +208,51 @@ export class SignInDoors {
   async offer(ask: {
     readonly ferret: string;
     readonly page: { readonly id: string };
-    /** The selectors the ferret named, one per box. A box it named by `ref` cannot be proved, so the call is today's. */
-    readonly selectors: readonly (string | undefined)[];
+    /** The boxes the ferret named, one per box, as it named them (a selector or a ref). */
+    readonly boxes: readonly BoxTarget[];
   }): Promise<{ readonly request: string; readonly sentence: string } | undefined> {
     const { ferret, page } = ask;
+    /** No run: say why in the log, then the call is today's request. */
+    const no = (word: NoRunWord): undefined => {
+      try {
+        this.deps.why(word);
+      } catch {
+        // A log that fails never changes the answer.
+      }
+      return undefined;
+    };
     try {
       const vault = this.deps.vault();
       const guide = this.deps.guide();
-      if (vault.openSignIn === undefined || guide?.beginSignIn === undefined) return undefined;
-      if ((await this.deps.secure(ferret).catch(() => true)) !== false) return undefined;
+      if (vault.openSignIn === undefined || guide?.beginSignIn === undefined) return no('no-vault');
+      if ((await this.deps.secure(ferret).catch(() => true)) !== false) return no('secure-ferret');
       const identity = await this.deps.profileOf(ferret, page.id).catch(() => undefined);
-      if (identity === undefined) return undefined;
+      if (identity === undefined) return no('no-profile');
       const first = await this.look(ferret, page.id, identity);
-      if (first === undefined) return undefined;
+      if (first === undefined) return no('no-look');
       // A run that ended before any value was typed (Stop included) offers no second run on the same document: today's request.
-      if (this.spent.get(page.id) === first.look.document) return undefined;
+      if (this.spent.get(page.id) === first.look.document) return no('spent');
       const read = readableStep(first.look);
-      if (read === undefined) return undefined;
-      // The ferret's boxes must be exactly the boxes the reader proved.
-      const proved = new Set(read.step.fields.map(field => field.selector));
-      const named = ask.selectors;
-      if (named.some(selector => selector === undefined) || named.length !== proved.size) return undefined;
-      if (!named.every(selector => proved.has(selector as string))) return undefined;
+      if (read === undefined) return no('no-step');
+      // The ferret's boxes must be exactly the boxes the reader proved: the same ELEMENTS of the same document, looked at once each.
+      if (ask.boxes.length === 0 || ask.boxes.length !== read.step.fields.length) return no('other-boxes');
+      const ferretsLook = await this.deps.boxes(ferret, page.id, ask.boxes).catch(() => undefined);
+      const readersLook = await this.deps
+        .boxes(
+          ferret,
+          page.id,
+          read.step.fields.map(field => ({ kind: 'selector' as const, selector: field.selector })),
+        )
+        .catch(() => undefined);
+      if (!sameElements(ferretsLook, readersLook)) return no('other-boxes');
       const lease = await guide.beginSignIn({ ferret, page: page.id }).catch(() => undefined);
-      if (lease === undefined || 'refused' in lease) return undefined;
+      if (lease === undefined || 'refused' in lease) return no('turn-taken');
       const opened = await vault
         .openSignIn(ferret as FerretId, { page: page.id, start: read.origin, first: read.step })
         .catch(() => undefined);
       if (opened === undefined || !opened.ok) {
         lease.release();
-        return undefined;
+        return no(opened === undefined ? 'failed' : `vault: ${opened.error.slice(0, 200)}`);
       }
       this.tabs.hold(page.id);
       void this.drive({
@@ -205,7 +271,7 @@ export class SignInDoors {
       });
       return { request: String(opened.value.request), sentence: OFFER_WORDS };
     } catch {
-      return undefined;
+      return no('failed');
     }
   }
 

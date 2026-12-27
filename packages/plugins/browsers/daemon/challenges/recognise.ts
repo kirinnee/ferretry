@@ -275,7 +275,11 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
     label: labelOf(input), name: input.name || '', id: input.id || '', inputmode: input.getAttribute('inputmode') || '',
     maxlength: input.getAttribute('maxlength') || '', minlength: input.getAttribute('minlength') || '',
     ...rulesOf(input), formAction: input.form ? hostOf(input.form.action) : '',
+    digits: /^(?:\\d|\\[0-9\\])[*+]?(?:\\{\\d+(?:,\\d*)?\\})?$/.test(input.getAttribute('pattern') || ''),
   }));
+  // A heading, a legend or a group's label that names a code: one flag, no words leave the page.
+  const codeHeading = [...document.querySelectorAll('h1, h2, h3, legend, [role=heading], [role=group][aria-label], [role=group][aria-labelledby]')].filter(shown)
+    .some(each => /\\b(?:code|one-time|verification|otp)\\b/i.test(((each.innerText || '') + ' ' + (each.getAttribute('aria-label') || '')).slice(0, 300)));
   const pageText = (document.body ? document.body.innerText : '').slice(0, 32000);
   // A consent screen is OAuth-shaped: an authorize address (where "accept" may be the button), or a form or dialog that owns
   // the allow button AND says what it asks; a cookie banner's "Accept all" on a sign-in page is neither.
@@ -333,7 +337,7 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   const identities = sessionNamed ? regions.filter(namedSession).flatMap(statements) : [];
   const identity = !unresolved && identities.length === 1 && identities[0].region === area ? identities[0].text.replace(/^signed in as\\s+/i, '') : undefined;
   const accounts = accountNames.flatMap((name, index) => identity === name ? [index] : []);
-  const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
+  const answer = { accounts, host: location.host, url: location.href, fields, inputs, codeHeading, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
   return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;
 }`;
@@ -402,6 +406,7 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
     buttons,
     chooser,
     ...consent,
+    ...(read.codeHeading === true ? { codeHeading: true as const } : {}),
     ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
   };
   return {
@@ -492,6 +497,7 @@ function stepInputs(read: unknown): BrowserStepInput[] {
     const rules = rulesSummary(each.rules);
     const rulesUnreadable = each.rulesUnreadable === true;
     boxes.push({
+      ...(each.digits === true ? { digits: true as const } : {}),
       selector: each.selector,
       ...(role === undefined ? {} : { role }),
       ...(type === undefined ? {} : { type }),

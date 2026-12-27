@@ -22,11 +22,6 @@ describe('the address, as the card draws it', () => {
     expect(view.text).toBe('sign-in.accounts.example.com:8443');
     expect(view.secure).toBe(true);
     expect(view.ascii).toBeUndefined();
-    expect(view.repeat).toBe(false);
-  });
-
-  it('should mark a part longer than a line so the whole address is written once more', () => {
-    expect(addressView(`https://${'a'.repeat(40)}.example.com`).repeat).toBe(true);
   });
 
   it('should read an xn-- name as its letters and keep the xn-- form, and leave a bad one alone', () => {
@@ -38,6 +33,8 @@ describe('the address, as the card draws it', () => {
 
   it('should not call http secure, and never throw on text that is no address', () => {
     expect(addressView('http://localhost:3000').secure).toBe(false);
+    expect(addressView('https://login.example.com').longPart).toBe(false);
+    expect(addressView('https://a-very-long-name-for-a-made-up-service-host.example.com').longPart).toBe(true);
     expect(addressView('not an address').parts.map(part => part.text)).toEqual(['not an address']);
   });
 });
@@ -84,8 +81,8 @@ describe('the rest of the words', () => {
   });
 
   it('should say a password and a code are not seen, and say nothing for a username', () => {
-    expect(neverSeesWords('password', 'Hadi')).toBe('Hadi never sees your password');
-    expect(neverSeesWords('code', 'Hadi')).toBe('Hadi never sees your code');
+    expect(neverSeesWords('password', 'Hadi')).toBe('Hadi never sees your password.');
+    expect(neverSeesWords('code', 'Hadi')).toBe('Hadi never sees your code.');
     expect(neverSeesWords('username', 'Hadi')).toBeUndefined();
   });
 
