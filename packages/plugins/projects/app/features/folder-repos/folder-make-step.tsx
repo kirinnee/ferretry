@@ -107,7 +107,7 @@ export function FolderMakeStep({
       title="Make this folder a project?"
       line="Next: ferrets can start here."
       progress={progress}
-      {...(linkFailed ? {} : { back: { onClick: onBack } })}
+      {...(linkFailed || busy ? {} : { back: { onClick: onBack } })}
       next={{
         label: linkFailed
           ? account === undefined
@@ -179,7 +179,9 @@ export function FolderMakeStep({
                         {repo.provider === 'github' ? 'On GitHub, found by itself' : 'Repository'}
                       </span>
                       <span className="mono break-all text-ui">{repo.remote ?? repo.name}</span>
-                      <span className="text-meta text-muted">{rowLine(rowState(repo, answer.accountsHidden))}</span>
+                      <span className="text-meta text-muted">
+                        {plan?.kind === 'cannot-say-now' ? '' : rowLine(rowState(repo, answer.accountsHidden))}
+                      </span>
                       {elsewhere !== undefined && (
                         <button
                           type="button"
