@@ -151,7 +151,10 @@ for (const [width, mode] of [
     `opened over a page there is ONE head line and ONE X, the first row within 72 px, a row within 64 px with a mouse and no tab cut, at ${width} paint ${mode}`,
     () =>
       offScene.open({ width, scheme: mode }, async (page, run) => {
-        await run.goto(`/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}`);
+        // At 390 every tab carries a number (Needs you 30, Updates 12, Later 3): the four must still be seen at once.
+        await run.goto(
+          `/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}${width === 390 ? '&counts=three' : ''}`,
+        );
         await page.waitForSelector('[data-sbar-session]', { timeout: 60_000 });
         await page.evaluate(() => {
           window.history.pushState({}, '', '/d/ws/agenda');
@@ -448,7 +451,12 @@ describe('the composer on a phone', () => {
             })
             .map(node => {
               const box = node.getBoundingClientRect();
-              return { width: box.width, height: box.height };
+              // A key of the dock's row stands 32 px tall and reaches a finger (44) through an invisible band, its ::after: the finger area is the larger of the two.
+              const band = node.hasAttribute('data-runtime-chip') ? getComputedStyle(node, '::after') : null;
+              return {
+                width: Math.max(box.width, band ? Number.parseFloat(band.width) || 0 : 0),
+                height: Math.max(box.height, band ? Number.parseFloat(band.height) || 0 : 0),
+              };
             });
           return { actions, quota, chip, tops, targets, wide: document.documentElement.clientWidth };
         });
@@ -458,7 +466,10 @@ describe('the composer on a phone', () => {
         expect(line.chip?.right ?? 0, 'the last readout ends before the quota').toBeLessThanOrEqual(
           (line.quota?.left ?? 0) + 1,
         );
-        expect(line.actions?.height ?? 0, 'the status line is one thumb-height line').toBe(44);
+        expect(
+          line.actions?.height ?? 0,
+          "the status line is the dock's fourth place: one line, 32 px on a phone",
+        ).toBe(32);
         expect(line.targets.length, 'runtime selectors and a visible chat header control').toBeGreaterThan(3);
         for (const target of line.targets) {
           expect(target.width, 'each chat control is a finger wide').toBeGreaterThanOrEqual(44);

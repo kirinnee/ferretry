@@ -369,7 +369,7 @@ describe('the composed Vault input half', () => {
     await host.runJob('inputs-sweep');
     expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(0);
   });
-  test("a restart inside the request's time leaves its card open, untouched, and closes what an older build made beside it; the next one writes nothing", async () => {
+  test("a restart inside the request's time leaves its card open, untouched, and leaves what an older build made beside it (an ordinary item); the next one writes nothing", async () => {
     const { host, store, id } = await setup(undefined, withOneOff);
     const view = store.view('vault');
     await oldTwin(store, id);
@@ -385,7 +385,7 @@ describe('the composed Vault input half', () => {
     await restarted.settle();
     expect(await restarted.provided(VaultPort).inputState(id)).toBe('pending');
     expect(await card()).toEqual(before);
-    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toEqual([]);
+    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
     const all = await view.find({ limit: 50 });
     const again = await restarted.restart();
     hosts.push(again);

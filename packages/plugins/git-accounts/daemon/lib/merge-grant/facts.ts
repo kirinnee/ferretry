@@ -9,7 +9,7 @@ import type { MergeGrantFacts } from './port.ts';
 
 export interface MergeGrantSources {
   readonly board: () => Pick<BoardApi, 'card' | 'mergeGate'> | undefined;
-  readonly asks: () => Pick<AsksApiV2, 'topicFields'> | undefined;
+  readonly asks: () => Pick<AsksApiV2, 'topicFields' | 'topicsOnFor'> | undefined;
   readonly loops: () => Pick<LoopsApi, 'judgePassed'> | undefined;
 }
 
@@ -40,6 +40,11 @@ export function mergeGrantFacts(sources: MergeGrantSources): MergeGrantFacts {
     autonomy: async topic => {
       const id = AskIdSchema.safeParse(topic);
       return id.success ? (await sources.asks()?.topicFields?.(id.data))?.autonomy : undefined;
+    },
+    // An Asks with no such switch (nothing to read) is on; one that cannot be read is off: nothing is granted on a guess.
+    topicsOn: async ferret => {
+      const asks = sources.asks();
+      return asks?.topicsOnFor === undefined ? true : await asks.topicsOnFor(ferret).catch(() => false);
     },
     judgePassed: async (task, head) => (await sources.loops()?.judgePassed?.(task, head)) === true,
     loopsOff: () => sources.loops() === undefined,

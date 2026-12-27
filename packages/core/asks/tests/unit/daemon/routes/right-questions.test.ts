@@ -1,0 +1,195 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { ANSWER_IN_APP, MERGE_QUESTION_KEY } from '../../../../contract/v2/index.ts';
+import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, device, human, jsonBody, routeDispatcher, warden } from './support.ts';
+
+/**
+ * A YES THAT GIVES A RIGHT IS TAKEN FROM A PAIRED DEVICE ALONE (`right-questions.ts`): the merge, the push, the topic's "Keep going on its own", at
+ * both answer doors, over the real routes and the real store.
+ */
+const FERRET = 'f-own';
+const LEAD = 'f-lead';
+const NOW = '2026-12-08T13:00:00.000Z';
+/** An approved Claude connector: it acts as the owner everywhere else (`isHumanAdminActor`). */
+const connector = {
+  actor: 'connector:cg_abcdefghij',
+  credential: { kind: 'authenticated', tokenClass: 'connector', grant: 'cg_abcdefghij' },
+} as const;
+const NO_DEVICE = [
+  ['fy with the machine’s own access', human],
+  ['the app’s own token at the machine', { ...human, actor: 'admin-ui' }],
+  ['a Claude connector', connector],
+  ['the Warden', warden],
+  ['the ferret itself', agentIn(FERRET)],
+  ['its lead', agentIn(LEAD)],
+] as const;
+
+let rig: AsksRig;
+let older: ReturnType<typeof routeDispatcher>;
+let newer: ReturnType<typeof routeDispatcher>;
+let topics: TopicsService;
+beforeAll(async () => {
+  rig = await asksRig();
+  rig.leads.set(FERRET, LEAD);
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => NOW },
+    publish: { changed: () => undefined },
+    activity: () => 'unavailable',
+  });
+  newer = routeDispatcher(topicRoutes(topics));
+  older = routeDispatcher(
+    askRoutes(
+      rig.service(),
+      {
+        sessions: { has: async () => true },
+        subFerrets: NO_SUB_FERRETS,
+        focus: { focusOf: async () => null },
+        near: false,
+        reach: { mayTouch: async () => true, startedByWarden: async () => false },
+      },
+      { now: () => NOW },
+    ),
+  );
+});
+afterAll(async () => await rig.dispose());
+
+const meta = () => ({ requestId: crypto.randomUUID() });
+/** As Git accounts raises it. */
+const mergeQuestion = async (raiser = 'git-accounts', key = MERGE_QUESTION_KEY): Promise<string> =>
+  await rig
+    .service()
+    .view(raiser)
+    .raise(
+      {
+        kind: 'yesno',
+        title: 'Willow wants to merge orchard#12',
+        why: 'Yes lets only this one merge through.',
+        about: { kind: 'ferret', ref: FERRET },
+        raisedBy: 'daemon',
+      },
+      { ...meta(), raiseKey: `${key}${crypto.randomUUID()}` },
+    );
+/** As the board raises a topic's one question. */
+const topicQuestion = async (): Promise<string> => {
+  const made = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Apples', premise: 'The apples need an order.', tabs: [] } },
+    { ...meta(), by: 'host' },
+  );
+  const options = [
+    { id: 'own', label: 'Keep going on its own' },
+    { id: 'ask', label: 'Ask me every time' },
+  ];
+  return await topics.raiseAgenda(
+    'board',
+    {
+      agenda: {
+        title: 'How should this topic run?',
+        topic: made.id,
+        premise: 'It needs one answer.',
+        context: 'It holds for the whole topic.',
+        whereWeAre: 'No answer yet.',
+        rounds: [
+          {
+            action: { type: 'choice', options, recommended: 'ask', why: 'Choose whether each spec needs your yes.' },
+            after: 'Your pick is the topic’s word.',
+          },
+        ],
+        links: { tasks: [], artifacts: [] },
+      },
+      urgency: 1,
+    } as never,
+    { ...meta(), raiseKey: `board.autonomy:${made.id}` },
+  );
+};
+
+const byOlder = async (who: object, id: string, choice: string) =>
+  await older({
+    method: 'POST',
+    path: `/v1/ferrets/${FERRET}/agenda`,
+    headers: who as never,
+    body: JSON.stringify({ action: 'resolve', id, response: { kind: 'multiple-choice', choice } }),
+  });
+const byNewer = async (who: object, id: string, choice: string) => {
+  const etag = `${id}.v${String((await rig.service().show(id as never))?.version ?? 0)}`;
+  return await newer({
+    method: 'POST',
+    path: `/v1/agendas/${id}/answer`,
+    headers: who as never,
+    body: JSON.stringify({ etag, reply: { type: 'choice', choice } }),
+  });
+};
+/** Nothing of it was stored: the question waits as before. */
+const untouched = async (id: string, raiser: string): Promise<void> => {
+  expect((await rig.service().show(id as never))?.state).toBe('open');
+  expect(
+    (
+      await rig
+        .service()
+        .view(raiser)
+        .answers({ ask: id as never })
+    ).rows,
+  ).toEqual([]);
+};
+
+describe('a yes that gives a right', () => {
+  test.each(NO_DEVICE)('is refused at both doors and leaves the question open: %s', async (_name, who) => {
+    const owner = who === human || who === connector || (who as { actor?: string }).actor === 'admin-ui';
+    const merge = await mergeQuestion();
+    for (const choice of ['Yes', 'yes']) {
+      const refused = await byOlder(who, merge, choice);
+      expect(refused.status).toBe(403);
+      // Those the machine takes for the owner everywhere else hear where the yes is given.
+      if (owner) expect(jsonBody(refused)).toMatchObject({ error: ANSWER_IN_APP });
+      expect((await byNewer(who, merge, choice)).status).toBeGreaterThanOrEqual(400);
+    }
+    await untouched(merge, 'git-accounts');
+
+    const topic = await topicQuestion();
+    const refused = await byNewer(who, topic, 'own');
+    expect(refused.status).toBe(403);
+    if (owner) expect(jsonBody(refused)).toMatchObject({ error: ANSWER_IN_APP });
+    for (const choice of ['own', 'Keep going on its own'])
+      expect((await byOlder(who, topic, choice)).status).toBeGreaterThanOrEqual(400);
+    await untouched(topic, 'board');
+  });
+
+  test('is heard from a paired device, once', async () => {
+    const merge = await mergeQuestion();
+    expect((await byOlder(device(), merge, 'Yes')).status).toBe(200);
+    expect((await byOlder(device(), merge, 'Yes')).status).toBe(409);
+    const topic = await topicQuestion();
+    expect((await byNewer(device(), topic, 'own')).status).toBe(200);
+    for (const [id, raiser] of [
+      [merge, 'git-accounts'],
+      [topic, 'board'],
+    ] as const) {
+      const { rows } = await rig
+        .service()
+        .view(raiser)
+        .answers({ ask: id as never });
+      expect(rows.map(row => row.by)).toEqual(['device:phone']);
+    }
+  });
+
+  test('a no gives nothing: the machine’s own access and a connector still say it', async () => {
+    for (const who of [human, connector]) {
+      expect((await byOlder(who, await mergeQuestion(), 'No')).status).toBe(200);
+      expect((await byNewer(who, await topicQuestion(), 'ask')).status).toBe(200);
+    }
+  });
+
+  test('is known by the raiser and the key, never by the words: the same question of anyone else is answered as before', async () => {
+    for (const [raiser, key] of [
+      ['git-accounts', 'other:'],
+      ['pulls', MERGE_QUESTION_KEY],
+    ] as const)
+      expect((await byOlder(connector, await mergeQuestion(raiser, key), 'Yes')).status).toBe(200);
+  });
+});

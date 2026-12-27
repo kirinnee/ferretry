@@ -363,13 +363,14 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    // The first read is still loading: no "No usage data" flash, no quota box at all.
-    expect(view.container.textContent).toBe('');
-    expect(view.container.querySelector('.fy-composer-quota')).toBeNull();
+    // The first read is still loading: the two windows stand there EMPTY at once (never 0), so the row does not move.
+    expect(view.container.querySelector('[data-ring="5h"]')?.hasAttribute('data-unknown')).toBe(true);
+    expect(view.container.textContent).not.toContain('no usage data');
     answer({ at: '2026-08-01T09:00:00.000Z', stale: false, accounts: [] });
     await settle();
     // It answered and does not name this account: now it is true to say so.
-    expect(view.container.textContent).toContain('No usage data');
+    expect(view.container.querySelector('[data-ring="week"]')?.getAttribute('aria-label')).toBe('week unknown');
+    expect(view.container.textContent).toContain('no usage data');
     await view.unmount();
     // A usage reading the ferret's own monitor stamped is already an answer, even while the feed loads.
     const stamped = await mount(
@@ -381,7 +382,7 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(stamped.container.textContent).toContain('5h 7%');
+    expect(stamped.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h 7%');
     await stamped.unmount();
   });
 
@@ -400,7 +401,7 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(named.container.textContent).toContain('5h 42%');
+    expect(named.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h 42%');
     await named.unmount();
     // A ferret whose account the feed does not name is NOT given the account nearest its limit: its usage is unknown, and the line says so.
     const other = await mount(
@@ -409,13 +410,13 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(other.container.textContent).toContain('No usage data');
+    expect(other.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h unknown');
     expect(other.container.textContent).not.toContain('42%');
     await other.unmount();
     // A ferret id alone (no account handed) is never an account name: no usage data.
     const bare = await mount(asElement(half.panels['composer-quota']({ subject: 'claude-auto-work' })));
     await settle();
-    expect(bare.container.textContent).toContain('No usage data');
+    expect(bare.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h unknown');
     await bare.unmount();
     // The usage the ferret's own monitor stamped wins, as it did on today's session page.
     const stamped = await mount(
@@ -427,7 +428,7 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(stamped.container.textContent).toContain('5h 7%');
+    expect(stamped.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5 h 7%');
     await stamped.unmount();
   });
 

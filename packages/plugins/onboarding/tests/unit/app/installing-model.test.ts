@@ -24,9 +24,9 @@ describe('the heading, the line and the ferret', () => {
     );
     expect(installingWords([row('done'), row('done')], what).line).toBe('');
     // and the title says so too, not "Installing..."
-    expect(installingWords([row('done'), row('done')], what).title).toBe('Your coding agents are ready');
-    expect(installingWords([row('done')], what).title).toBe('Codex is ready');
-    expect(installingWords([row('done')], { plural: 'tools', byName: false }).title).toBe('Your tools are ready');
+    expect(installingWords([row('done'), row('done')], what).title).toBe('Your coding agents are installed');
+    expect(installingWords([row('done')], what).title).toBe('Codex is installed');
+    expect(installingWords([row('done')], { plural: 'tools', byName: false }).title).toBe('Your tools are installed');
   });
   it('says how many did not install once the others have run to their end', () => {
     expect(installingWords([row('failed'), row('done')], what).title).toBe('One did not install');

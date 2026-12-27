@@ -230,3 +230,13 @@ describe('credentialUsageRows with a limit proven by a pane', () => {
     should(row?.unavailableReason).equal('auth');
   });
 });
+
+describe('credentialUsageRows: when this login was read', () => {
+  it('should carry the login’s own reading time as readAt, and nothing when the login has none', () => {
+    const read = at('2026-10-13T08:00:00.000Z');
+    const [withTime] = credentialUsageRows([login({ usage: { fiveHour: {}, weekly: {}, at: read } })]);
+    should(withTime?.readAt).equal(read);
+    const [without] = credentialUsageRows([login()]);
+    should(without).not.have.property('readAt');
+  });
+});

@@ -106,28 +106,33 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         // The row under the box (model, thinking, speed, rings, the agenda number) is ONE line, and the number is in it.
         const status = await page.evaluate(() => {
           const row = document.querySelector('.fy-composer-actions');
-          const kids = [
+          const elements = [
             ...(row?.querySelectorAll('button, .fy-context-ring, .fy-composer-quota, [data-agenda-line]') ?? []),
-          ]
-            .map(k => k.getBoundingClientRect())
-            .filter(r => r.width > 0);
+          ].filter(k => k.getBoundingClientRect().width > 0);
+          const kids = elements.map(k => k.getBoundingClientRect());
           const own = row?.getBoundingClientRect();
           return {
+            // What the row holds, left to right: printed, so a row that overflows says which readout did it.
+            list: elements.map(k => {
+              const r = k.getBoundingClientRect();
+              return `${(k.getAttribute('class') ?? k.tagName).slice(0, 34)}|${(k.textContent ?? '').trim().slice(0, 14)}|x${Math.round(r.x)} w${Math.round(r.width)}`;
+            }),
             height: own?.height ?? 0,
             right: own?.right ?? 0,
-            tops: [...new Set(kids.map(r => Math.round(r.top)))],
+            tops: [...new Set(kids.map(r => Math.round(r.top + r.height / 2)))],
             maxRight: Math.max(...kids.map(r => r.right)),
             number: document.querySelector('[data-agenda-line]')?.textContent ?? null,
           };
         });
+        process.stdout.write(`ROWKIDS ${cell.name}: ${status.list.join(' ; ')}\n`);
+        await run.shot(page, `under-${cell.name}-0-row`);
         expect(status.tops.length, 'the row under the box is one line').toBeLessThanOrEqual(2);
-        expect(status.height, 'the row under the box is one line high').toBeLessThanOrEqual(48);
+        expect(status.height, "the row under the box is 32 px (the dock's fourth place)").toBeLessThanOrEqual(34);
         expect(status.maxRight, 'nothing is cut at the right').toBeLessThanOrEqual(status.right + 0.5);
         expect(status.number, 'the agenda number stands in the row').toMatch(/^\d{2}\+?$/);
         process.stdout.write(
           `STATUSROW ${cell.name}: height ${Math.round(status.height)} px, number ${status.number}\n`,
         );
-        await run.shot(page, `under-${cell.name}-1-empty`);
         await field.click();
         await page.keyboard.type('Hi, one line', { delay: 3 });
         const one = await read(page);
@@ -198,6 +203,26 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
         await settled(page);
         const labels = await putCallOn(page);
+        // The rules in play are the REAL ones: voice's own sheet (voice-mode.css) is in the page next to chat.css, so a weight tie between them shows here.
+        expect(
+          await page.evaluate(() =>
+            [...document.styleSheets].some(sheet => {
+              try {
+                return [...sheet.cssRules].some(rule => rule.cssText.includes('fy-voice-talk-group'));
+              } catch {
+                return false;
+              }
+            }),
+          ),
+          'the real voice sheet is in the page',
+        ).toBe(true);
+        expect(
+          await page.evaluate(() => {
+            const group = document.querySelector('.fy-voice-talk-group');
+            return group === null ? null : getComputedStyle(group).order;
+          }),
+          "the group keeps its own place (voice's phone rule order: 2 does not win)",
+        ).toBe('0');
         process.stdout.write(`CALLBUTTONS ${cell.name}: ${labels.join(', ')}\n`);
         await settled(page);
         const group = () =>
@@ -344,5 +369,114 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await settled(page);
       const r = await read(page);
       expect(r.buttons.every(b => b.y + b.h > r.field.y && b.y < r.field.y + r.field.h)).toBe(true);
+    }));
+
+  // THE ROW'S FINGER BANDS STAY WHERE THEIR KEY IS (pasquale, for the join with the rings): a band that slid up or left would put a press on the box's
+  // lower edge, or on the chip beside it, into the readout. Under every ring (the rings and the single context ring, when the page draws them) a point
+  // 6 px above the box's lower edge answers with the box, never with the ring; and the middle of every runtime chip answers with that chip.
+  for (const width of [390, 344])
+    it(`${width}: a press just above the row, over a ring, is the box's; the middle of a chip is the chip's`, () =>
+      scene.open({ width, height: 800, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        const read = await page.evaluate(() => {
+          const boxBottom = document.querySelector('.fy-composer-row')?.getBoundingClientRect().bottom ?? 0;
+          const rings = [
+            ...document.querySelectorAll<HTMLElement>('.fy-composer-actions :is(.fy-ring, .fy-context-ring)'),
+          ].filter(el => el.getBoundingClientRect().width > 0);
+          const chips = [...document.querySelectorAll<HTMLElement>('.fy-composer-actions [data-runtime-chip]')].filter(
+            el => el.getBoundingClientRect().width > 0,
+          );
+          const over = rings.map(ring => {
+            const r = ring.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, boxBottom - 6);
+            return {
+              ring: ring.className,
+              inRing: hit !== null && (ring.contains(hit) || hit.closest('.fy-composer-actions') !== null),
+            };
+          });
+          const middles = chips.map(chip => {
+            const r = chip.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return { chip: chip.getAttribute('data-runtime-chip'), own: hit !== null && chip.contains(hit) };
+          });
+          return { over, middles, rings: rings.length, chips: chips.length };
+        });
+        expect(read.chips, 'the runtime chips are in the row').toBeGreaterThan(0);
+        expect(
+          read.rings,
+          'at least one ring is in the page (a row without one would stay green for nothing)',
+        ).toBeGreaterThan(0);
+        for (const m of read.middles) expect(m.own, `the middle of the ${m.chip} chip is the chip`).toBe(true);
+        for (const o of read.over)
+          expect(o.inRing, `6 px above the box's lower edge over ${o.ring} is the box's`).toBe(false);
+        process.stdout.write(`FINGERBANDS ${width}: ${read.rings} ring(s), ${read.chips} chips\n`);
+      }));
+
+  // D16: THE SIZE OF THE BOX. A phone starts Large (the tests above); a device that chose Compact has ONE row until its text takes two lines.
+  const SIZE_KEY = 'fy:conversation:composer-size';
+  const tallOf = (page: Page): Promise<{ size: string | null; tall: boolean }> =>
+    page.evaluate(() => {
+      const form = document.querySelector('.fy-composer');
+      return {
+        size: form?.getAttribute('data-composer-size') ?? null,
+        tall: form?.hasAttribute('data-composer-tall') === true,
+      };
+    });
+  for (const width of [390, 344])
+    it(`${width}, Compact: an empty box is never tall (also with the keys in a column); two lines make it Large until it is empty again`, () =>
+      scene.open({ width, height: 800, scheme: 'dark' }, async (page, run) => {
+        await page.addInitScript(key => localStorage.setItem(key, 'compact'), SIZE_KEY);
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        expect(await tallOf(page), 'empty, Compact').toEqual({ size: 'compact', tall: false });
+        const empty = await read(page);
+        // One row: the text is NOT over every button.
+        expect(
+          empty.buttons.some(b => b.y < empty.field.y + empty.field.h - 2),
+          'Compact: a button stands beside the text',
+        ).toBe(true);
+        await run.shot(page, `size-compact-${width}-1-empty`);
+        const field = page.locator('.fy-composer-input-layer :is(textarea, .fy-live-editor)');
+        await field.click();
+        await page.keyboard.type('Hi, one line', { delay: 3 });
+        expect((await tallOf(page)).tall, 'one line stays one row').toBe(false);
+        await page.keyboard.type(THREE_LINES, { delay: 0 });
+        await settled(page);
+        expect((await tallOf(page)).tall, 'three lines take the Large shape').toBe(true);
+        const three = await read(page);
+        expect(
+          three.buttons.every(b => b.y >= three.field.y + three.field.h - 2),
+          'the keys stand under the text',
+        ).toBe(true);
+        await run.shot(page, `size-compact-${width}-2-three-lines`);
+        await page.keyboard.press('Control+A');
+        await page.keyboard.press('Backspace');
+        await settled(page);
+        expect(await tallOf(page), 'empty again').toEqual({ size: 'compact', tall: false });
+      }));
+
+  it('the big screen chooses Large: the text over the whole width and every key in one row under it, also while empty', () =>
+    scene.open({ width: 1_440, height: 900, scheme: 'dark' }, async (page, run) => {
+      await page.addInitScript(key => localStorage.setItem(key, 'large'), SIZE_KEY);
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      const r = await read(page);
+      expect(
+        r.buttons.every(b => b.y >= r.field.y + r.field.h - 2),
+        'the keys stand under the text',
+      ).toBe(true);
+      expect(r.field.w, 'the text has the whole width').toBeGreaterThan(r.row.w * 0.85);
+      // The text AREA (the field's own box, around the editor's lines) is at least 38 px high.
+      expect(
+        await page.evaluate(
+          () => document.querySelector('.fy-composer-input-layer')?.getBoundingClientRect().height ?? 0,
+        ),
+        'at least 38 px high',
+      ).toBeGreaterThanOrEqual(38);
+      await run.shot(page, 'size-large-1440');
     }));
 });

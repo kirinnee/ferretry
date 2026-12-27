@@ -124,6 +124,21 @@ export const AgendaModes = defineHook('agenda.modes', {
   takers: ['agenda'],
 });
 
+/**
+ * Whether topics are on for ONE ferret, asked of the Topics plugin at each topic a ferret makes. Off: its new topic is refused (also `newTopic` inside an
+ * item) and it says it in its chat. While no one answers (the plugin is off) nothing is refused.
+ */
+export interface TopicsModesSource {
+  on(ferret: string): Promise<boolean>;
+}
+
+export const TopicsModes = defineHook('topics.modes', {
+  mode: 'provide',
+  key: z.literal('topics'),
+  value: z.custom<TopicsModesSource>(),
+  takers: ['topics'],
+});
+
 export const TopicsLive = defineHook('topics.live', {
   mode: 'provide',
   key: z.literal('topics'),

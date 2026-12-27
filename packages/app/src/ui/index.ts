@@ -114,3 +114,4 @@ export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './on
 export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';
+export { InTitleBar } from './in-title-bar.tsx';

@@ -62,7 +62,6 @@ describe('the Agenda door’s count', () => {
         ? page(
             [
               row(7, { type: 'notice', request: 'own', requestKey: 'a'.repeat(16) }),
-              row(8, { request: 'twin', requestKey: 'a'.repeat(16) }),
               row(9, { type: 'input', request: 'own' }),
             ],
             'more',

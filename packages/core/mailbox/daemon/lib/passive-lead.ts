@@ -6,7 +6,7 @@ import {
   type SessionId,
   TERMINAL_SEND_STATUSES,
 } from '../../contract/index.ts';
-import { carriedNote, isCarriedNote } from '../../contract/index.ts';
+import { carriedNote, isCarriedNote, partOfNote } from '../../contract/index.ts';
 import type { SendRecord } from '../../contract/stores.ts';
 
 /** Callers whose words never start a stopped ferret: Agenda, the loops runner, the Board, a monitor's wake and a lead notice. */
@@ -142,7 +142,7 @@ export async function keepForNext(
   at: string,
 ): Promise<SendResult> {
   if (!isCarriedNote(message)) throw new Error('these words are no note that may go with a next message');
-  await ledger.accept(ferret, passiveReceipt(sendId, message, at, 'Agenda'));
+  await ledger.accept(ferret, passiveReceipt(sendId, message, at, partOfNote(message)));
   return { ferret, disposition: 'delivered', sendId, fate: 'delivered' };
 }
 
