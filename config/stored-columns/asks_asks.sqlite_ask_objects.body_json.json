@@ -459,6 +459,14 @@
                         ],
                         "type": "string"
                       },
+                      "fromBefore": {
+                        "items": {
+                          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                          "type": "string"
+                        },
+                        "maxItems": 12,
+                        "type": "array"
+                      },
                       "text": {
                         "maxLength": 2048,
                         "minLength": 1,
