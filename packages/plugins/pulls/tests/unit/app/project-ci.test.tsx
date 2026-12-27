@@ -124,7 +124,9 @@ describe('the CI tab', () => {
       ['a', 'failing'],
     ]);
     // A press opens the commit in place with its workflows, each its own link (the worst first).
-    await interact(() => must(mounted.container.querySelector('[data-run-row] button'), 'the row').click());
+    await interact(() =>
+      (must(mounted.container.querySelector('[data-run-row] button'), 'the row') as HTMLElement).click(),
+    );
     const links = [...mounted.container.querySelectorAll('[data-ci-workflow] a')].map(each =>
       each.getAttribute('href'),
     );
@@ -145,7 +147,9 @@ describe('the CI tab', () => {
     await mounted.unmount();
     const many = await mount(runs(fake(two)));
     await shown(many, '[data-ci-main]');
-    await interact(() => must(many.container.querySelector('[data-ci-main] button'), 'main row').click());
+    await interact(() =>
+      (must(many.container.querySelector('[data-ci-main] button'), 'main row') as HTMLElement).click(),
+    );
     expect(many.container.querySelectorAll('[data-ci-main] [data-ci-workflow]').length).toBe(2);
     await many.unmount();
   });
