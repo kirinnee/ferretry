@@ -4,6 +4,7 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
 
@@ -56,7 +57,9 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       );
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (found !== undefined && 'conflict' in found) throw new LaunchRefusal(claimedBy(found.conflict));
-      if (found !== undefined && 'unlisted' in found) return unlisted();
+      if (found !== undefined && 'unlisted' in found)
+        return found.below.length === 0 ? unlisted() : above('unlisted', repositoriesBelow(found.below, accounts));
+      if (found !== undefined && 'several' in found) return above('several', repositoriesBelow(found.below, accounts));
       // No account (a known owner with none, or a folder no project names): the owner's own Git setup, owner Q7.
       if (found === undefined) return [];
       const account = accounts.find(each => each.id === found?.account);
@@ -126,6 +129,26 @@ const KEY_UNLISTED =
 function unlisted(): readonly LaunchPart[] {
   return [
     { kind: 'instruction', id: 'git-accounts-folder-unlisted', text: KEY_UNLISTED },
+    { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment() },
+  ];
+}
+
+const WHY_NO_IDENTITY = {
+  several: 'repositories that do not all use the same GitHub account',
+  unlisted: 'repositories of a Ferretry project whose list of them is cut short, so Ferretry does not know them all',
+} as const;
+
+/**
+ * Table line 8a: the ferret stands above repositories with different accounts, or above a list that was cut short. It starts, and Git is given no identity at all, never this
+ * machine's own: that one would push past the project's rules. The sentence names the repositories and the way out.
+ */
+function above(why: keyof typeof WHY_NO_IDENTITY, repositories: string): readonly LaunchPart[] {
+  return [
+    {
+      kind: 'instruction',
+      id: `git-accounts-folder-${why}`,
+      text: `This folder is above ${WHY_NO_IDENTITY[why]} (${repositories}), and Ferretry does not guess. Git is given no identity here (not this machine's own): \`git push\`, \`git pull\`, \`git fetch\` and \`git clone\` over GitHub do not work, a public repository included, and going into a repository does not change that. For those, a ferret must be started in the repository's own folder: tell the person. \`gh\` works as soon as you are inside one of them.`,
+    },
     { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment() },
   ];
 }
