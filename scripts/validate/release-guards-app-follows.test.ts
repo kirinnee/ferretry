@@ -321,10 +321,11 @@ describe('the last looks right before the upload', () => {
     const directory = mkdtempSync(join(tmpdir(), 'last-look-'));
     scratch.push(directory);
     for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text);
-    // curl: the --output file gets the body, --write-out gets the status.
+    // curl: the --output file gets the body, --write-out gets the status. It reads its stdin (the token header) to the end as the real one does: a
+    // fake that ends unread breaks the writer's pipe now and then, and `pipefail` turns that into "could not read".
     writeFileSync(
       join(directory, 'curl'),
-      '#!/usr/bin/env bash\nd="$(dirname "$0")"\nwhile (($#)); do [[ $1 == --output ]] && out=$2; shift; done\n[[ -f $d/curl.fail ]] && exit 7\ncat "$d/body.json" > "$out"\ncat "$d/status"\n',
+      '#!/usr/bin/env bash\ncat > /dev/null\nd="$(dirname "$0")"\nwhile (($#)); do [[ $1 == --output ]] && out=$2; shift; done\n[[ -f $d/curl.fail ]] && exit 7\ncat "$d/body.json" > "$out"\ncat "$d/status"\n',
     );
     writeFileSync(
       join(directory, 'git'),
