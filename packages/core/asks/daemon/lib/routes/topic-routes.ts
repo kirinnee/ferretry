@@ -33,6 +33,7 @@ import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { contextProblem } from '../topics/context-needed.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -97,6 +98,13 @@ export function topicRoutes(
     if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
   };
 
+  /** An item that asks says what it is about, held for a FERRET's own write as the headers are. */
+  const contextHeld = (by: string, item: ItemCreate['item']): void => {
+    if (!checks || isOwner(by)) return;
+    const problem = contextProblem(item);
+    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+  };
+
   /**
    * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
    * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
@@ -108,6 +116,7 @@ export function topicRoutes(
       await refuseWhileOff(agendaOn, by);
     }
     headersHeld(by, { about: body.item.about });
+    contextHeld(by, body.item);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     return await service.createItem(
@@ -240,6 +249,7 @@ export function topicRoutes(
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
         headersHeld(meta.by, { about: either.body.item.about });
+        contextHeld(meta.by, either.body.item);
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
             ferret: checks && !isOwner(meta.by),

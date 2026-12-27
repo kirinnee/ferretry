@@ -54,7 +54,7 @@ describe('the raise verbs, with the Agenda plugin off', () => {
   test('Asks declares every item verb and notify, and the half implements exactly those', () => {
     const declared = (manifest.actions?.cli ?? []).map(entry => entry.verb).sort();
     // The v4 verbs edit, rest, log, merge, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
-    expect(declared).toHaveLength(27);
+    expect(declared).toHaveLength(28);
     expect(declared).toContain('notify');
     for (const gone of [
       'edit',
@@ -72,6 +72,13 @@ describe('the raise verbs, with the Agenda plugin off', () => {
     expect(declared).not.toContain('agenda open');
     expect(declared).not.toContain('agenda mode');
     expect(Object.keys(run().half.verbs).sort()).toEqual(declared);
+  });
+
+  test('fy agenda guide prints how to write for the owner, and asks the daemon nothing', async () => {
+    const t = run();
+    expect(await t.verb('agenda guide')).toBe(0);
+    expect(t.out.join('')).toStartWith('# Writing for the owner');
+    expect(t.calls).toEqual([]);
   });
 
   test('fy agenda add raises the ask on the ferret’s own board, with the words and the brief it was given', async () => {

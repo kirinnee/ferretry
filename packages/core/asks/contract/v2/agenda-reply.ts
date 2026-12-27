@@ -19,7 +19,7 @@
 import { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
-import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
+import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
 
 /** What a reply says happened, as the card's header names it. */
@@ -75,9 +75,6 @@ const LEADING = new RegExp(
   'u',
 );
 const EACH_ID = new RegExp(String.raw`${ASK_REFERENCE_SIGIL_CLASS}${ID}`, 'gu');
-
-/** The press "Commit it" is stored as its id and told as a fixed order: the card says the press, not the order. */
-const COMMIT_LABEL = 'Commit it';
 
 /** An option's id (`commit-it`, `send_back`) made readable when no label is known for it; a plain word is left as it is. */
 const readable = (picked: string): string =>
