@@ -226,6 +226,15 @@ describe('FileFinder', () => {
     await mounted.unmount();
   });
 
+  it('while the first list is being built the card itself says it is looking, not only a thin bar', async () => {
+    const mounted = await mount(finder(scripted({ [FILES]: () => new Promise(() => undefined) })));
+    await until(mounted, c => c.querySelector('[data-finder-state="loading"]') !== null, 'the loading card');
+    expect(mounted.container.querySelector('[data-finder-looking]')?.textContent).toBe(
+      'Looking through this project’s files…',
+    );
+    await mounted.unmount();
+  });
+
   it('names a failed first read as the daemon worded it', async () => {
     const mounted = await mount(
       finder(
