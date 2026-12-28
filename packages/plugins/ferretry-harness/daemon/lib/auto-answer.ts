@@ -3,9 +3,9 @@
  * (`AutoMetaSchema`); here that word becomes a yes or the sentence a person reads. The daemon adds the one thing the agent cannot know: whether
  * another ferret works in a folder the call changes. What is missing, malformed or cannot be looked up asks.
  */
-import { AUTO_NOT_LOOKED, AUTO_RULES, AutoMetaSchema, readMeta } from '../../contract/index.ts';
+import { AUTO_NOT_LOOKED, AUTO_RULES, AUTO_SENDS_BACK, AutoMetaSchema, readMeta } from '../../contract/index.ts';
 
-export type AutoAnswer = { readonly goes: true } | { readonly asks: string };
+export type AutoAnswer = { readonly goes: true } | { readonly asks: string } | { readonly refuses: string };
 
 /** Another ferret that is running now, and the folder it works in. */
 interface Neighbour {
@@ -52,6 +52,7 @@ export function autoAnswer(
 ): AutoAnswer | Promise<AutoAnswer> {
   const said = readMeta(toolCall._meta, AutoMetaSchema)?.auto;
   if (said === undefined) return { asks: AUTO_NOT_LOOKED };
+  if ('asks' in said && said.asks === AUTO_SENDS_BACK) return { refuses: AUTO_RULES[said.asks] };
   if ('asks' in said) return { asks: AUTO_RULES[said.asks] };
   return said.folders.length === 0 ? { goes: true } : besideOthers(ferret, said.folders, ports);
 }

@@ -411,6 +411,28 @@ describe('under Auto', () => {
     }
   });
 
+  test('what is sent back is a no at once with its sentence: no card, and no record that somebody chose', async () => {
+    const why = 'Run this as two commands.';
+    const no = `respond 1 {"outcome":{"outcome":"selected","optionId":"no"},"_meta":{"ferretry.dev":{"refused":"${why}"}}}`;
+    for (const says of [() => ({ refuses: why }), async () => ({ refuses: why })]) {
+      const r = onAuto(says);
+      await ask(r, 1);
+      expect(r.log).toEqual([no, 'step closed ']);
+      expect(r.desk.head).toBeUndefined();
+    }
+    const stopped = onAuto(async () => ({ refuses: why }));
+    const first = stopped.desk.request(1, 'session/request_permission', params('t1'));
+    stopped.desk.cancelAll();
+    await first;
+    expect(stopped.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
+    // An agent that offers no such answer: a person reads the sentence.
+    const only = onAuto(() => ({ refuses: why }));
+    await ask(only, 1, 't1', {
+      options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }],
+    } as Partial<PermissionParams>);
+    expect(only.desk.head?.view).toHaveProperty('detail', `\n\n${why}`);
+  });
+
   test('a yes that took its time is not said after a Stop, nor to an agent that is gone', async () => {
     const slow = onAuto(async () => ({ goes: true }));
     await ask(slow, 1);

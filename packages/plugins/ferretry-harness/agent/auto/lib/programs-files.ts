@@ -1,7 +1,7 @@
 /** What writes, moves, removes and unpacks files: judged by where they lie. */
 import type { Arg } from './judge.ts';
 import { isPrecious, UNKNOWN } from './places.ts';
-import { leads, long, operands, operandsFrom, short, type Check, valuesOf } from './run.ts';
+import { leads, long, operands, operandsFrom, short, type Check, type Run, valuesOf } from './run.ts';
 
 export const removes: Check = run => {
   const whole = short(run, 'r') || short(run, 'R') || long(run, '--recursive', '--dir');
@@ -15,13 +15,27 @@ export const removesWhole: Check = run => {
 export const copies: Check = run => {
   const into = valuesOf(run.args, '-t', '--target-directory');
   const paths = operands(run.args, ['-t', '--target-directory', '-m', '-o', '-g', '-S']);
-  if (run.name === 'mv') for (const path of into.length > 0 ? paths : paths.slice(0, -1)) run.judge.writes(path);
+  const sources = into.length > 0 ? paths : paths.slice(0, -1);
+  if (run.name === 'mv') for (const path of sources) run.judge.moves(path);
+  const makesLinks = run.name === 'cp' && (short(run, 's') || long(run, '--symbolic-link'));
+  if (run.name === 'cp' && (short(run, 'l') || long(run, '--link'))) for (const path of sources) run.judge.shares(path);
+  const keepsLinks =
+    run.name === 'mv' ||
+    ['a', 'd', 'r', 'R', 'P'].some(letter => short(run, letter)) ||
+    long(run, '--archive', '--recursive', '--no-dereference', '--preserve');
   for (const to of into.length > 0 ? into : paths.slice(-1)) {
-    run.judge.replaces(to);
+    if (makesLinks) run.judge.links(to);
+    else if (run.name !== 'mv') run.judge.replaces(to);
+    else for (const from of sources) run.judge.replaces(to, from);
     // Into a folder it keeps its name there.
-    for (const from of into.length > 0 ? paths : paths.slice(0, -1))
+    for (const from of sources) {
       if (isPrecious(from.text))
-        run.judge.replaces({ ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` });
+        run.judge.replaces(
+          { ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` },
+          run.name === 'mv' ? from : undefined,
+        );
+      if (keepsLinks) run.judge.carries(to, from);
+    }
   }
 };
 
@@ -32,10 +46,16 @@ export const modes: Check = run => {
 };
 
 export const links: Check = run => {
-  const paths = operands(run.args, ['-t', '-S']);
-  const to = paths.length > 1 ? paths.at(-1) : undefined;
-  if (to !== undefined) run.judge.links(to);
-  for (const path of valuesOf(run.args, '-t', '--target-directory')) run.judge.writes(path);
+  const into = valuesOf(run.args, '-t', '--target-directory');
+  const paths = operands(run.args, ['-t', '--target-directory', '-S']);
+  const [first] = paths;
+  // With nothing behind it the link stands here, by the last name of what it leads to.
+  const here =
+    first === undefined ? [] : [{ ...first, text: `./${first.text.slice(first.text.lastIndexOf('/') + 1)}` }];
+  const names = into.length > 0 ? into : paths.length > 1 ? paths.slice(-1) : here;
+  if (!short(run, 's') && !long(run, '--symbolic'))
+    for (const path of into.length > 0 || paths.length < 2 ? paths : paths.slice(0, -1)) run.judge.shares(path);
+  for (const name of names) run.judge.links(name);
 };
 
 /** `sed -i`, `yq -i`: the script is no file; everything behind it is. */
@@ -62,6 +82,8 @@ const saysWhich = (arg: Arg | undefined): boolean => arg !== undefined && /[^*?.
 function found(all: readonly Arg[]): {
   roots: readonly Arg[];
   whole: boolean;
+  /** It goes on through links: what lies behind one nobody has looked at. */
+  follows: boolean;
   each: (root: Arg) => Arg;
   args: readonly Arg[];
 } {
@@ -87,6 +109,7 @@ function found(all: readonly Arg[]): {
     args,
     roots: named.length === 0 ? [HERE] : named,
     whole: parts.some(part => part.length === 0),
+    follows: all.some(arg => /^-(?:[HP]*L[HLP]*|H|follow)$/u.test(arg.text)),
     each: root =>
       name === undefined || parts.length > 1 ? under(root) : { text: `${under(root).text}/${name.text}`, known: false },
   };
@@ -97,10 +120,11 @@ const removesIt = (command: readonly Arg[]): boolean =>
   command.some(arg => /(?:^|[\s;/])(?:rm|unlink|shred|trash)(?:\s|$)/u.test(arg.text));
 
 export const find: Check = run => {
-  const { args, roots, whole, each: nameIn } = found(run.args);
+  const { args, roots, whole, follows, each: nameIn } = found(run.args);
   args.forEach((arg, at) => {
     if (arg.text === '-delete')
       for (const root of roots) whole ? run.judge.removes(root, true) : run.judge.removes(nameIn(root), false);
+    if (arg.text === '-delete' && follows) run.judge.stop('unread');
     const next = args[at + 1];
     if (/^-f(?:print|ls|printf|print0)$/u.test(arg.text) && next !== undefined) run.judge.writes(next);
     if (/^-(?:exec|execdir|ok|okdir)$/u.test(arg.text)) {
@@ -108,6 +132,7 @@ export const find: Check = run => {
       const command = args.slice(at + 1, stop === -1 ? undefined : stop);
       for (const root of roots) {
         if (whole && removesIt(command)) run.judge.removes(root, true);
+        if (follows && removesIt(command)) run.judge.stop('unread');
         leads(
           run,
           command.map(each => standsFor(each, '{}', nameIn(root).text)),
@@ -156,6 +181,7 @@ export const xargs: Check = run => {
     if (/^git ls-files\b.* (?:-[a-z]*o[a-z]*|--others)(?: |$)/u.test(from)) run.judge.losesNew();
     else if (/^(?:git ls-files|ls(?: -\w+)?|rg --files)$/u.test(from)) run.judge.removes(HERE, true);
     else if (files?.whole === true) for (const root of files.roots) run.judge.removes(root, true);
+    if (files?.follows === true) run.judge.stop('unread');
   }
   // Names listed from here lie here, and those a `find` looked for have the name it looked for.
   const names = files?.roots.map(root => files.each(root).text) ?? [
@@ -173,13 +199,20 @@ export const xargs: Check = run => {
 export const cd: Check = run => {
   const to = operands(run.args)[0];
   if (to === undefined) run.judge.enter(run.judge.place.home);
-  else run.judge.enter(to.text === '-' ? undefined : run.judge.path(to));
+  else run.judge.enter(to.text === '-' ? undefined : run.judge.passes(to));
 };
 
 export const patch: Check = run => {
   const into = valuesOf(run.args, '-d', '--directory', '-o', '--output');
   for (const path of [...into, ...operands(run.args, ['-i', '-p', '-d', '-o']).slice(0, 1)]) run.judge.writes(path);
+  // One made by git may hold links.
+  run.judge.brings(HERE);
 };
+
+function unpacks(run: Run, into: Arg): void {
+  run.judge.writes(into);
+  run.judge.brings(into);
+}
 
 export const tar: Check = run => {
   const first = run.args[0]?.text ?? '';
@@ -187,7 +220,7 @@ export const tar: Check = run => {
   const into = valuesOf(run.args, '-C', '--directory');
   if (/x|extract|get/u.test(mode) && !/^--(?:create|list)/u.test(mode)) {
     if (short(run, 'P') || /^[a-zA-Z]*P/u.test(first) || long(run, '--absolute-names')) run.judge.stop('write-outside');
-    for (const path of into.length > 0 ? into : [HERE]) run.judge.writes(path);
+    for (const path of into.length > 0 ? into : [HERE]) unpacks(run, path);
   } else if (/c|create|r|append/u.test(mode) && !/t|list/u.test(mode)) {
     const at = run.args.findIndex(arg => /^-?[a-zA-Z]*f$|^--file$/u.test(arg.text));
     const out = run.args[at + 1];
@@ -198,15 +231,43 @@ export const tar: Check = run => {
 export const unzip: Check = run => {
   if (short(run, 'l') || short(run, 't') || short(run, 'p')) return;
   const into = valuesOf(run.args, '-d');
-  for (const path of into.length > 0 ? into : [HERE]) run.judge.writes(path);
+  for (const path of into.length > 0 ? into : [HERE]) unpacks(run, path);
+};
+
+/** `7z x`, and `cpio -i`, which unpacks what comes through the pipe. */
+export const sevenZip: Check = run => {
+  if (!/^[xe]$/u.test(run.args[0]?.text ?? '')) return;
+  const into = run.args.find(arg => /^-o./u.test(arg.text));
+  unpacks(run, into === undefined ? HERE : { ...into, text: into.text.slice(2) });
+};
+export const cpio: Check = run => {
+  if (short(run, 'i') || long(run, '--extract')) unpacks(run, HERE);
+};
+
+/** `link a b`: a second name for the same file. */
+export const sharesOne: Check = run => {
+  const [from, to] = operands(run.args);
+  if (from !== undefined) run.judge.shares(from);
+  if (to !== undefined) run.judge.writes(to);
 };
 
 export const rsync: Check = run => {
-  const taking = ['-e', '--rsh', '--exclude', '--include', '--exclude-from', '--files-from', '-f', '--filter'];
+  const taking = [
+    '-e',
+    '--rsh',
+    '--exclude',
+    '--include',
+    '--exclude-from',
+    '--files-from',
+    '-f',
+    '--filter',
+    '--link-dest',
+  ];
   const paths = operands(run.args, taking);
   if (paths.some(path => /^[^/]*:/u.test(path.text))) run.judge.stop('sends');
   const to = paths.at(-1);
-  if (paths.length > 1 && to !== undefined) run.judge.writes(to);
+  for (const from of valuesOf(run.args, '--link-dest')) run.judge.shares(from);
+  if (paths.length > 1 && to !== undefined) unpacks(run, to);
   // What lies there and not at the source is removed.
   if (to !== undefined && run.args.some(arg => /^--(?:del|delete)(?:-|$)/u.test(arg.text)) && !long(run, '--dry-run'))
     run.judge.removes(to, true);

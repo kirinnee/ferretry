@@ -11,7 +11,9 @@ import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.
 import { type Call, judgeCall } from './lib/call.ts';
 import type { Relied, Verdict } from './lib/judge.ts';
 import {
+  absolute,
   folderOf,
+  holdsFolder,
   holdsKey,
   isBuilt,
   isPrecious,
@@ -44,6 +46,7 @@ const MAX_LOADED = 1_000;
 /** Why the act asks at the place the path really has. */
 function ruleAt(act: Relied['act'], real: string, place: Place): AutoRule | undefined {
   if (act === 'read') return holdsKey(real, place) ? 'keys' : undefined;
+  if (act === 'move') return writing(real, place) ?? (holdsFolder(real, place) ? 'delete-many' : undefined);
   return act === 'write' || act === 'link' ? writing(real, place) : removing(real, act === 'remove-all', place);
 }
 
@@ -58,13 +61,15 @@ export function createAuto(options: AutoOptions): AutoLook {
     transcript: options.transcript,
   };
   const real = async (path: string): Promise<string> => (await really(path)) ?? path;
-  const placeNow = async (more: readonly string[]): Promise<Place> => {
+  /**
+   * Where each of them lies is asked ONCE, as the agent starts: a link that stands in the place of the ferret's folder later would make whatever it
+   * leads to the ferret's own.
+   */
+  const start = (async (): Promise<Place> => {
     const folder = await real(said.folder);
     const home = await real(said.home);
     return {
       folder,
-      // Both spellings: a command may use the name it was given or the real one.
-      folders: [said.folder, ...more],
       home,
       stateHome: said.stateHome === undefined ? undefined : await real(said.stateHome),
       // A folder for things thrown away is never one that holds the home or the work.
@@ -72,9 +77,14 @@ export function createAuto(options: AutoOptions): AutoLook {
         each => !`${folder}/`.startsWith(`${each}/`) && !`${home}/`.startsWith(`${each}/`),
       ),
       transcript: said.transcript === undefined ? undefined : await real(said.transcript),
-      loaded: [...loaded],
     };
-  };
+  })();
+  const placeNow = async (more: readonly string[]): Promise<Place> => ({
+    ...(await start),
+    // Both spellings: a command may use the name it was given or the real one.
+    folders: [said.folder, ...more],
+    loaded: [...loaded],
+  });
 
   /**
    * Why a delete in the project asks: it would take what git has not kept. `whole`: with everything beneath, or `new`: only what git does not know.
@@ -102,15 +112,28 @@ export function createAuto(options: AutoOptions): AutoLook {
       pushes: [],
       loaded: [],
     });
-    const once = [...new Map(verdict.relies.map(each => [`${each.act} ${each.path}`, each])).values()];
+    const once = [
+      ...new Map(verdict.relies.map(each => [`${each.act} ${each.path} ${each.from ?? ''}`, each])).values(),
+    ];
     if (once.length > MAX_PATHS) return stops('unread');
     const makes = new Set<string>();
     const takes = new Set<string>();
-    for (const { path, act } of once) {
+    const gone = new Set<string>();
+    for (const { path, act, from } of once) {
       if (act === 'stand') {
         // A folder this very command makes is not there yet.
         const isMade = once.some(each => each.act === 'write' && within(path, each.path));
         if (!isMade && !(await isThere(path))) return stops('unread');
+        continue;
+      }
+      if (act === 'stood') {
+        if (!(await isThere(path))) return stops('steps');
+        continue;
+      }
+      if (act === 'plain') {
+        const name = await reallyNamed(from ?? path);
+        const rest = path.slice((from ?? path).length);
+        if (name === undefined || (await really(path)) !== absolute(`${name}${rest}`, '/')) return stops('steps');
         continue;
       }
       if (act === 'changed' || act === 'new') {
@@ -124,21 +147,30 @@ export function createAuto(options: AutoOptions): AutoLook {
         if (!made.covers(at) && !isBuilt(at, place.folder) && (await isThere(at))) return stops('lose-work');
         continue;
       }
-      const at = act.startsWith('remove')
-        ? await reallyNamed(path)
-        : act === 'link'
-          ? await linkedAt(path)
-          : await really(path);
+      // With a slash at its end the name means what it leads to.
+      const at =
+        (act.startsWith('remove') || act === 'move') && !path.endsWith('/')
+          ? await reallyNamed(path)
+          : act === 'link'
+            ? await linkedAt(path)
+            : await really(path);
       if (at === undefined && act === 'read') continue;
       const rule = at === undefined ? 'unread' : ruleAt(act, at, place);
       if (rule !== undefined) return stops(rule, at);
       if (act === 'read') continue;
+      // Nothing stands where the ferret's folder was: a link by its name would make another folder the ferret's own.
+      if (act === 'link' && at !== undefined && holdsFolder(at, place) && !(await isThere(at)))
+        return stops('delete-many');
       const shared = at === undefined ? undefined : sharedFolder(at, place);
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
-      if (act === 'write' || act === 'link') {
-        const first = await newPiece(at, root);
+      if (act === 'write' || act === 'link' || act === 'move') {
+        // What was only moved here is this ferret's when it was so before.
+        const moved = from === undefined ? undefined : await reallyNamed(from);
+        const isOwn = moved === undefined || made.covers(moved) || [...makes].some(each => within(moved, each));
+        const first = isOwn ? await newPiece(at, root) : undefined;
         if (first !== undefined) makes.add(first);
+        if (act === 'move') gone.add(at);
       } else if (shared !== undefined) takes.add(at);
       else if (![...makes].some(each => within(at, each)))
         if (await loses(at, act === 'remove-all', root, inside)) return stops('lose-work');
@@ -147,8 +179,8 @@ export function createAuto(options: AutoOptions): AutoLook {
     for (const at of takes)
       if (!(await made.holds(at, sharedFolder(at, place) as string, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
-    made.add(makes);
-    for (const at of takes) made.forget(at);
+    for (const at of [...gone, ...takes]) made.forget(at);
+    made.add([...makes].filter(at => !gone.has(at) && !takes.has(at)));
     return verdict;
   };
 
@@ -160,7 +192,7 @@ export function createAuto(options: AutoOptions): AutoLook {
       const verdict = await look(call, place, folders);
       if (verdict.rule === undefined) {
         for (const { path, act } of verdict.relies) {
-          if (act === 'read' || act === 'stand') continue;
+          if (/^(?:read|stand|stood|plain)$/u.test(act)) continue;
           const inner = await innerWorktree((await really(path)) ?? path, place.folder);
           if (inner !== undefined) folders.add(inner);
         }

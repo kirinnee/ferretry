@@ -6,7 +6,7 @@ import { type AskMode, type AutoSays, PermissionParamsSchema, type PermissionPar
 import type { SavedAsk } from '../../contract/run.ts';
 import { type AskLine, askLine, fitsRun } from './ask-line.ts';
 import { ruleMeta } from './meta.ts';
-import { allowOnce, answerTo, choiceOf, type HeldRequest } from './permission.ts';
+import { allowOnce, answerTo, choiceOf, type HeldRequest, refusal, rejectOnce } from './permission.ts';
 import type { SessionEvent } from './session.ts';
 
 /**
@@ -43,7 +43,7 @@ export interface AskDeskPorts {
   readonly rule: (params: PermissionParams) => Promise<string | undefined> | undefined;
   /** The held request as the card shows it, masked: the runner's `holdRequest` inside its masker. */
   readonly hold: (rpcId: string | number, params: PermissionParams, because?: string) => Promise<HeldRequest>;
-  /** Under `auto`: whether this call goes, or the sentence that says why it asks. At once when it can be. */
+  /** Under `auto`: whether this call goes, or the sentence that says why it asks or is sent back. At once when it can be. */
   readonly auto: (toolCall: PermissionParams['toolCall']) => AutoSays | Promise<AutoSays>;
   /** What the runner knows of this agent now. */
   readonly now: () => {
@@ -211,14 +211,14 @@ export class AskDesk {
     // The work rule before Auto: what Auto would let go meets it too. What is let go by it is still Auto's, or the person's, to decide.
     const ruled = forExtension ? undefined : this.ports.rule(params);
     if (ruled !== undefined) {
-      const refusal = await ruled;
+      const sentence = await ruled;
       if (await this.#over(id, epoch)) return;
-      if (refusal !== undefined) {
+      if (sentence !== undefined) {
         const no = params.options.find(option => option.kind === 'reject_once');
         this.#written(
           this.ports.respond(id, {
             ...(no === undefined ? CANCELLED : { outcome: { outcome: 'selected', optionId: no.optionId } }),
-            ...ruleMeta(refusal),
+            ...ruleMeta(sentence),
           }),
         );
         this.ports.log.info('an ACP request was refused by the work rule');
@@ -235,7 +235,16 @@ export class AskDesk {
     const looked = permissions === 'auto' && !forExtension ? this.#look(params) : undefined;
     const says = looked instanceof Promise ? await looked : looked;
     const goes = permissions === 'allow-once' || (says !== undefined && 'goes' in says);
-    if (looked instanceof Promise && goes && (await this.#over(id, epoch))) return;
+    const why = says !== undefined && 'refuses' in says ? says.refuses : undefined;
+    const no = why === undefined ? undefined : rejectOnce(params);
+    if (looked instanceof Promise && (goes || no !== undefined) && (await this.#over(id, epoch))) return;
+    if (why !== undefined && no !== undefined) {
+      // Nothing here is for a person to decide: the ferret is told how to go on, and that sentence stands with the call in the chat.
+      this.#written(this.ports.respond(id, refusal(no, why)));
+      this.ports.log.info('an ACP request was sent back to its ferret by Auto');
+      await this.#commit({ t: 'closed', at }, this.#line, true);
+      return;
+    }
     const chosen = goes ? allowOnce(params) : undefined;
     if (chosen !== undefined) {
       // The agent's one-time allow, taken because the launch said so: never an `always`, and written down that it was.
@@ -255,7 +264,7 @@ export class AskDesk {
       );
       return;
     }
-    const held = await this.ports.hold(id, params, says !== undefined && 'asks' in says ? says.asks : undefined);
+    const held = await this.ports.hold(id, params, says !== undefined && 'asks' in says ? says.asks : why);
     const now = this.ports.now();
     if (now.exited) return;
     if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {

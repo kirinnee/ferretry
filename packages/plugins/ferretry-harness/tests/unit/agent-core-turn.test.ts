@@ -2,6 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
+import { AUTO_RULES } from '../../contract/index.ts';
 import type { ModelMessage, ToolHost } from '../../contract/index.ts';
 import {
   callTool,
@@ -182,12 +183,38 @@ describe('prompt → tool → answer', () => {
     );
   });
 
+  it('keeps one look for all turns of a session, from the moment it opens', async () => {
+    const opened: string[] = [];
+    const w = open(
+      world({
+        model: fakeModel([
+          callTool('read', { filePath: 'a' }),
+          say('one'),
+          callTool('read', { filePath: 'b' }),
+          say('two'),
+        ]),
+        tools: fakeTools([spec('read', 'read')], async () => ({ ok: true, text: 'done' })),
+        autoFor: session => {
+          opened.push(session.cwd);
+          return async () => ({ goes: true, folders: [] });
+        },
+      }),
+    );
+    const sid = await start(w);
+    should(opened).eql(['/work']);
+    await prompt(w, sid, 'one');
+    await prompt(w, sid, 'two');
+    should(opened).eql(['/work']);
+  });
+
   it('tells the model why, where the request could only be denied, and only the no otherwise', async () => {
     const no = 'the person did not allow this tool call';
     const cases: readonly (readonly [unknown, string])[] = [
       [undefined, no],
       [{ 'ferretry.dev': { refused: 'It is too long to show.' } }, `${no}. It is too long to show.`],
       [{ 'ferretry.dev': { refused: 7 } }, no],
+      // Sent back by Auto: no person said no.
+      [{ 'ferretry.dev': { refused: AUTO_RULES.steps } }, `not run. ${AUTO_RULES.steps}`],
     ];
     for (const [answerMeta, told] of cases) {
       const w = open(

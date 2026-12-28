@@ -34,7 +34,7 @@ import type {
   Usage,
   AutoMeta,
 } from '../../contract/index.ts';
-import { AUTO_RULES, metaOf, readMeta, RefusedMetaSchema } from '../../contract/index.ts';
+import { AUTO_RULES, AUTO_SENDS_BACK, metaOf, readMeta, RefusedMetaSchema } from '../../contract/index.ts';
 
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
@@ -80,6 +80,8 @@ const rejected = (result: unknown, auto: AutoMeta['auto'] | undefined): string =
   const rule = refusedByRule(result);
   if (rule !== undefined) return rule;
   const refused = readMeta((result as { _meta?: unknown } | null | undefined)?._meta, RefusedMetaSchema)?.refused;
+  // Auto sent it back by itself: no person said no.
+  if (refused === AUTO_RULES[AUTO_SENDS_BACK]) return `not run. ${refused}`;
   const why = refused ?? (auto !== undefined && 'asks' in auto ? AUTO_RULES[auto.asks] : undefined);
   return why === undefined ? REJECTED : `${REJECTED}. ${why}`;
 };

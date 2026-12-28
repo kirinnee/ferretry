@@ -10,7 +10,9 @@ import {
   absolute,
   ANSWERED,
   FILED,
+  folderOf,
   holdsEveryKey,
+  holdsFolder,
   holdsKey,
   isPrecious,
   KEYED,
@@ -25,6 +27,7 @@ import {
   within,
   writing,
 } from './places.ts';
+import { type Asked, Unseen } from './unseen.ts';
 import { anyOther, PROGRAMS } from './programs.ts';
 import { releases } from './run.ts';
 import type { AutoRule as Rule } from '../../../contract/index.ts';
@@ -62,11 +65,24 @@ export interface Push {
 /** A path as the shell would open it, its `..` still in it, and what is done there. */
 export interface Relied {
   readonly path: string;
+  /** The name it is carried from (`plain`), or moved from (`write`). */
+  readonly from?: string;
   /**
-   * `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
+   * `move`: the name goes to another place. `stood` and `plain`: see {@link Asked}. `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
    * lost; `new`: every file git does not know beneath the path would be.
    */
-  readonly act: 'read' | 'write' | 'over' | 'remove' | 'remove-all' | 'link' | 'stand' | 'changed' | 'new';
+  readonly act:
+    | 'read'
+    | 'write'
+    | 'over'
+    | 'move'
+    | 'remove'
+    | 'remove-all'
+    | 'link'
+    | 'stand'
+    | 'changed'
+    | 'new'
+    | Asked['act'];
 }
 
 export interface Verdict {
@@ -126,8 +142,8 @@ export class Judge {
   private scope: Scope;
   private readonly outer: Scope[] = [];
   private readonly functions = new Set<string>();
-  /** Links this command makes: they are not on the disk yet, so nobody can say what a delete behind one takes. */
-  private readonly linked: string[] = [];
+  /** What this command puts on the disk itself: it is not there yet, so nobody can look where it leads. */
+  private readonly unseen: Unseen;
   /** Files this ferret loaded from the web: starting one is starting a stranger. */
   private readonly loaded: Set<string>;
   /** The branches this command changed to, by the folder it stood in. */
@@ -151,6 +167,7 @@ export class Judge {
     from?: Scope,
     outer?: Judge,
   ) {
+    this.unseen = outer?.unseen ?? new Unseen();
     this.loaded = outer?.loaded ?? new Set(place.loaded);
     this.branches = outer?.branches ?? new Map();
     this.scope = from ?? { cwd: place.folder, vars: new Map([['HOME', [known(place.home)]]]) };
@@ -403,8 +420,48 @@ export class Judge {
     if (at === undefined) return;
     const rule = writing(at, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
+    this.looksAt(name, true);
     this.relies.push({ path: this.opened(name), act: 'link' });
-    this.linked.push(at);
+    this.unseen.link(at);
+  }
+
+  /** A second name for the same file (`ln` without `-s`): what is written by the one stands in the other. */
+  shares(file: Arg): void {
+    this.writes(file);
+    this.reads(file);
+  }
+
+  /** What is copied or moved takes its links with it. */
+  carries(to: Arg, from: Arg): void {
+    const at = this.path(to);
+    if (at === undefined) return;
+    if (this.path(from) === undefined) this.unseen.link(at);
+    else this.unseen.carry(at, this.opened(from));
+  }
+
+  /** Files that nobody has seen come into this folder. */
+  brings(folder: Arg): void {
+    const at = this.path(folder);
+    if (at !== undefined) this.unseen.bring(at);
+  }
+
+  /** The same for the whole work tree the command stands in. */
+  bringsHere(): void {
+    if (this.scope.cwd !== undefined) this.unseen.bring(folderOf(this.scope.cwd, this.place) ?? this.scope.cwd);
+  }
+
+  /** The folder the command goes to. */
+  passes(folder: Arg): string | undefined {
+    const at = this.path(folder);
+    if (at !== undefined && this.unseen.asks(this.opened(folder)) === undefined) this.stop('steps');
+    return at;
+  }
+
+  /** Before a path is used: the disk is asked about what this very command put on the way to it. */
+  private looksAt(file: Arg, named = false): void {
+    const asked = this.unseen.asks(this.opened(file), named);
+    if (asked === undefined) this.stop('steps');
+    this.relies.push(...asked);
   }
 
   /** The path as a program opens it: `link/..` is not the folder the link stands in. */
@@ -412,17 +469,33 @@ export class Judge {
     return arg.text.startsWith('/') ? arg.text : `${this.scope.cwd ?? ''}/${arg.text}`;
   }
 
-  writes(file: Arg): void {
+  /** `from`: it is not made here, only moved from there. */
+  writes(file: Arg, from?: Arg): void {
     const at = this.path(file);
     if (at === undefined) return;
     const rule = writing(at, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
-    this.relies.push({ path: this.opened(file), act: 'write' });
+    this.looksAt(file);
+    this.relies.push({
+      path: this.opened(file),
+      act: 'write',
+      ...(from === undefined ? {} : { from: this.opened(from) }),
+    });
+  }
+
+  /** The name is taken from its place: never the ferret's own folder, for another could then stand there. */
+  moves(file: Arg): void {
+    const at = this.path(file);
+    if (at === undefined) return;
+    const rule = writing(at, this.place) ?? (holdsFolder(at, this.place) ? 'delete-many' : undefined);
+    if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
+    this.looksAt(file, true);
+    this.relies.push({ path: this.opened(file), act: 'move' });
   }
 
   /** The file is written from its beginning: what stood in a key file or a database is gone. */
-  replaces(file: Arg): void {
-    this.writes(file);
+  replaces(file: Arg, from?: Arg): void {
+    this.writes(file, from);
     if (isPrecious(file.text) && this.path(file) !== undefined)
       this.relies.push({ path: this.opened(file), act: 'over' });
   }
@@ -430,7 +503,9 @@ export class Judge {
   reads(file: Arg): void {
     this.showsKey(file);
     const at = this.path(file);
-    if (at !== undefined) this.relies.push({ path: this.opened(file), act: 'read' });
+    if (at === undefined) return;
+    this.looksAt(file);
+    this.relies.push({ path: this.opened(file), act: 'read' });
   }
 
   /** What stands in this file is shown; where only its name is known, the name says whether it holds a key. */
@@ -459,10 +534,9 @@ export class Judge {
       !this.relies.some(each => each.act === 'stand' && each.path === this.scope.entered)
     )
       this.relies.push({ path: this.scope.entered, act: 'stand' });
-    // Behind a link this very command makes there is no telling.
-    if (this.linked.some(link => at.startsWith(`${link}/`))) this.stop('unread');
     const rule = removing(at, whole, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
+    this.looksAt(file, true);
     this.relies.push({ path: this.opened(file), act: whole ? 'remove-all' : 'remove' });
   }
 
@@ -485,8 +559,9 @@ export class Judge {
       this.showsKey(file);
       if (SEARCHES.test(program) && /^[/.~]/u.test(text)) this.searches(file);
       // A word that may be a file is looked at on the disk: a link may lead to a key.
-      if (/[./]/u.test(text) && this.path(file) !== undefined)
-        this.relies.push({ path: this.opened(file), act: 'read' });
+      if (this.path(file) === undefined) continue;
+      this.looksAt(file);
+      if (/[./]/u.test(text)) this.relies.push({ path: this.opened(file), act: 'read' });
     }
   }
 

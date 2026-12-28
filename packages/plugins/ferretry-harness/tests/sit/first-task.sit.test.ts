@@ -443,6 +443,18 @@ describe('a strict ferret on Auto (SIT)', () => {
     expect(allowed.read).toContain('and on');
   });
 
+  it('tells the ferret to go in two steps, and nobody is asked', async () => {
+    const both = await runsIt('mkdir kept && echo "four rows" > kept/a.txt && ln -s kept near && cat near/a.txt');
+    expect(both.question).toBeUndefined();
+    expect(both.read).toContain('Run this as two commands');
+    expect(both.read).not.toContain('four rows');
+    const first = await runsIt('mkdir kept && echo "four rows" > kept/a.txt && ln -s kept near');
+    expect(first.question).toBeUndefined();
+    const second = await runsIt('cat near/a.txt');
+    expect(second.question).toBeUndefined();
+    expect(second.read).toContain('four rows');
+  });
+
   it('follows the setting at the next question, without a restart', async () => {
     await writeFile(path.join(daemon.home, 'config/harness-ferretry.yaml'), 'permissions: ask\n');
     const until = Date.now() + 20_000;
