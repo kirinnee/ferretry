@@ -19,35 +19,35 @@ import {
 } from './run.ts';
 
 export const shell: Check = run => {
-  let told = false;
+  let isTold = false;
   let at = 0;
   for (; at < run.args.length && /^[-+]./u.test(run.args[at]?.text ?? ''); at += 1) {
     const { text } = run.args[at] as Arg;
     if (text === '--') break;
     // `-ce`, `-euxc`: its letter stands anywhere among the others.
-    if (/^-[a-zA-Z]*c/u.test(text)) told = true;
+    if (/^-[a-zA-Z]*c/u.test(text)) isTold = true;
     if (/^[-+][a-zA-Z]*[oO]$|^--(?:rcfile|init-file)$/u.test(text)) at += 1;
   }
   const [first, ...rest] = run.args.slice(at).filter(arg => arg.text !== '--');
-  if (told) {
-    if (first !== undefined) text({ ...run, args: [first] });
+  if (isTold) {
+    if (first !== undefined) told({ ...run, args: [first] });
   } else if (first !== undefined && !short(run, 's')) file({ ...run, args: [first, ...rest] });
   else if (run.heredoc !== undefined) run.judge.inner(run.heredoc);
   else run.judge.fromPipe();
 };
 
 /** A text a shell is told to run: read when it stands here. What the web or another program answers was read by nobody. */
-const text = (run: Run): void => {
-  const told = joined(run.args);
-  if (told.includes(LOADED)) run.judge.stop('loaded');
+export const told = (run: Run): void => {
+  const words = joined(run.args);
+  if (words.includes(LOADED)) run.judge.stop('loaded');
   // Where a command stands: behind `echo` it is only a word.
-  if (/(?:^|[;&|({\n])\s*\u{E000}\u{E004}/u.test(told)) run.judge.stop('unread');
-  run.judge.inner(told);
+  if (/(?:^|[;&|({\n])\s*\u{E000}\u{E004}/u.test(words)) run.judge.stop('unread');
+  run.judge.inner(words);
 };
 /** `eval …`: in this very shell. */
 export const evaluates: Check = run => {
   if (run.args.every(arg => arg.known)) run.judge.script(joined(run.args));
-  else text(run);
+  else told(run);
 };
 
 /** A script by its file: only its name is read, and whether this ferret has just loaded it. */

@@ -80,8 +80,9 @@ export interface Verdict {
   readonly loaded: readonly string[];
 }
 
-/** The most names a range in braces is written out to. */
+/** The most names a range in braces is written out to, and the most a whole word is. */
 const MAX_RANGE = 20;
+const MAX_NAMES = 200;
 const MAX_DEPTH = 6;
 const MAX_VALUES = 40;
 /** A variable that is said to hold a key by its name. */
@@ -562,11 +563,11 @@ export class Judge {
     if (texts.join(' ') === 'git rev-parse --show-toplevel') return [known(this.place.folder)];
     if (/^git rev-parse (?:-q |--verify )*HEAD$/u.test(texts.join(' '))) return [known('HEAD')];
     if (texts[0] === 'nproc' || texts[0] === 'date') return [known('0')];
+    if (texts[0] === 'curl' || texts[0] === 'wget') return [{ text: UNKNOWN + LOADED, known: false }];
     const said = saidPlainly(texts.join(' '));
     if (said !== undefined) return [known(said.replace(/(^|\s)~(?=\/|\s|$)/gu, `$1${this.place.home}`))];
     // `eval "$(direnv export bash)"`: made to be run.
     if (SHELL_WORDS.test(texts.join(' '))) return [UNSURE];
-    if (texts[0] === 'curl' || texts[0] === 'wget') return [{ text: UNKNOWN + LOADED, known: false }];
     if (texts[0] === 'cat' || texts[0] === '<') return [{ text: UNKNOWN + FILED, known: false }];
     if (steps !== undefined && steps.length > 0 && steps[0]?.kind === 'command') {
       const [first] = steps;
@@ -591,7 +592,7 @@ const saidPlainly = (command: string): string | undefined => {
 };
 /** Programs whose answer is meant for the shell that asks. */
 const SHELL_WORDS =
-  /^(?:direnv|ssh-agent|gpg-agent|brew|fnm|nvm|nodenv|pyenv|rbenv|goenv|asdf|mise|rtx|starship|zoxide|atuin|opam|conda|mamba|micromamba|minikube|docker-machine|luarocks|dircolors|thefuck|keychain)\b|^\S+ (?:shellenv|env|init|hook|activate|completions?)\b/u;
+  /^(?:direnv|ssh-agent|gpg-agent|brew|fnm|nvm|nodenv|pyenv|rbenv|goenv|asdf|mise|rtx|starship|zoxide|atuin|opam|conda|mamba|micromamba|minikube|docker-machine|luarocks|dircolors|thefuck|keychain)(?= |$)|^\S+ (?:shellenv|env|init|hook|activate|completions?)(?= |$)/u;
 
 /** Behind a pipe they hand on some of the lines they get, and none of their own. */
 const HANDS_ON = /^(?:sort|uniq|head|tail|[efz]?grep|tee|cat|tac|shuf)\b/u;
@@ -615,22 +616,32 @@ const shut = (arg: Arg): Arg => ({ ...arg, text: closed(arg.text) });
 
 /** `{a,b}` where no quotes stand around it, also behind a piece that has them (`"$PWD"/{a,b}`). */
 function braced(arg: Arg): readonly Arg[] {
-  if (!arg.text.includes(OPENS)) return [arg];
-  const range = /^([^\u{E010}]*)\u{E010}(-?\d+)\.\.(-?\d+)(?:\.\.-?\d+)?\}(.*)$/su.exec(arg.text);
-  if (range !== null) {
-    const [, before = '', from = '0', to = '0', after = ''] = range;
-    const least = Math.min(Number(from), Number(to));
-    const count = Math.abs(Number(to) - Number(from)) + 1;
-    if (count > MAX_RANGE) return [{ text: `${before}${UNKNOWN}${after}`, known: false }];
-    return Array.from({ length: count }, (_none, at) =>
-      braced({ ...arg, text: `${before}${least + at}${after}` }),
-    ).flat();
+  const names: Arg[] = [];
+  const open = [arg.text];
+  for (let steps = 0; open.length > 0; steps += 1) {
+    // More than anyone writes out: only the folder in front of them is known.
+    if (steps > MAX_NAMES) return [{ text: arg.text.slice(0, arg.text.indexOf(OPENS)) + UNKNOWN, known: false }];
+    const text = open.pop() as string;
+    // The innermost first: `{a,{b,c}}`.
+    const [, before = '', middle = '', after = ''] = /^(.*)\u{E010}([^\u{E010}}]*)\}(.*)$/su.exec(text) ?? [];
+    if (before + middle + after === '') names.push({ text, known: arg.known && !text.includes(UNKNOWN) });
+    else
+      open.push(
+        ...piecesOf(middle)
+          .map(piece => before + piece + after)
+          .toReversed(),
+      );
   }
-  // The innermost first: `{a,{b,c}}`.
-  const found = /^(.*)\u{E010}([^\u{E010}}]*,[^\u{E010}}]*)\}(.*)$/su.exec(arg.text);
-  if (found === null) return [arg];
-  const [, before = '', middle = '', after = ''] = found;
-  return middle.split(',').flatMap(piece => braced({ ...arg, text: before + piece + after }));
+  return names;
+}
+/** What stands between two braces: a list, a range, or only a word in braces. */
+function piecesOf(middle: string): readonly string[] {
+  if (middle.includes(',')) return middle.split(',');
+  const [, from, to] = /^(-?\d+)\.\.(-?\d+)(?:\.\.-?\d+)?$/u.exec(middle) ?? [];
+  if (from === undefined || to === undefined) return [/^\w\.\.\w/u.test(middle) ? UNKNOWN : `{${middle}}`];
+  const count = Math.abs(Number(to) - Number(from)) + 1;
+  if (count > MAX_RANGE) return [UNKNOWN];
+  return Array.from({ length: count }, (_none, at) => `${Math.min(Number(from), Number(to)) + at}`);
 }
 
 export type { Place };

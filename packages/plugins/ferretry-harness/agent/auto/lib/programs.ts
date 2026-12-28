@@ -15,10 +15,11 @@ import {
   perl,
   python,
   shell,
+  told,
   tasks,
   withNames,
 } from './programs-code.ts';
-import { DATABASES, inside } from './programs-data.ts';
+import { DATABASES, inside, settingsFrom, supabase } from './programs-data.ts';
 import {
   cd,
   copies,
@@ -254,6 +255,8 @@ const nix: Check = run => {
   if (verb === 'store' && /^(?:gc|delete)$/u.test(second ?? '')) run.judge.stop('system');
 };
 
+const EMULATORS = ['--only', '--project', '-P', '--import', '--export-on-exit', '--config', '-c'];
+
 /** `fy` asks its own daemon, which has its own gates. What reads, and what is the ferret's own agenda, tasks, notes and messages, goes. */
 const fy: Check = run => {
   const [area = '', verb = ''] = operands(run.args).map(arg => arg.text);
@@ -374,16 +377,19 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ...every('kops istioctl velero neonctl neon', cloud('any')),
   ...every(
     'firebase firebase-tools',
-    verbs('emulators:.*|serve|init|help|open|.*:(?:list|get|log|sdkconfig)', 'cloud'),
+    verbs(
+      'emulators:.*|serve|init|help|open|.*:(?:list|get|log|sdkconfig)',
+      'cloud',
+      ['--project', '-P', '--config', '-c'],
+      {
+        'functions:config:get': asks('keys'),
+        'functions:secrets:access': asks('keys'),
+        // Its last word is a command of its own.
+        'emulators:exec': run => told({ ...run, args: operands(run.args, EMULATORS).slice(-1) }),
+      },
+    ),
   ),
-  [
-    'supabase',
-    verbs('start|stop|status|init|gen|test|services', 'cloud', [], {
-      db: verbs('start|lint|diff|pull|dump|test', 'cloud', [], { reset: asks('empties') }),
-      migration: verbs('new|list|up|squash', 'cloud'),
-      functions: verbs('serve|new|list', 'cloud'),
-    }),
-  ],
+  ['supabase', supabase],
   // MinIO's client; the file manager of the same name takes none of these words.
   ['mc', but({ rm: 'cloud', rb: 'cloud', mb: 'cloud', cp: 'cloud', mv: 'cloud', mirror: 'cloud', admin: 'cloud' })],
   // Another agent spends a login of its own.
@@ -566,7 +572,13 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
     },
   ],
   ...every('builtin nohup setsid unbuffer corepack nyc c8', starter()),
-  ['dotenv', starter(['-e', '-f'])],
+  [
+    'dotenv',
+    run => {
+      settingsFrom(run, valuesOf(run.args, '-e', '-f'), false);
+      starter(['-e', '-f'])(run);
+    },
+  ],
   ['exec', starter(['-a'])],
   ['nice', starter(['-n', '--adjustment'])],
   ['ionice', starter(['-c', '-n', '--class', '--classdata'])],
@@ -579,7 +591,10 @@ export const PROGRAMS: ReadonlyMap<string, Check> = new Map<string, Check>([
   ['concurrently', everyWord],
   ['watch', watches],
   ...every('sh bash zsh dash', shell),
-  ...every('source .', file),
+  ...every('source .', run => {
+    settingsFrom(run, run.args.slice(0, 1), true);
+    file(run);
+  }),
   ['eval', evaluates],
   ['trap', script(run => operands(run.args)[0])],
   ['direnv', direnv],

@@ -159,14 +159,62 @@ const resetsOne: Check = run => {
   )
     run.judge.stop('empties');
 };
+/** Whether one of these addresses stands elsewhere; one that only a variable knows may. */
+const isAway = (addresses: readonly Arg[]): boolean =>
+  addresses.some(({ text }) => /:\/\//u.test(text) || text.includes(UNKNOWN)) &&
+  addresses
+    .filter(({ text }) => /:\/\//u.test(text) || text.includes(UNKNOWN))
+    .flatMap(({ text }) => hostsIn(text))
+    .some(name => !HERE.test(name));
+
+/** The name of a file or a setting that says it means what people use. */
+const IN_USE = /(?:^|[^a-z])(?:prod|production|staging|live)(?:$|[^a-z])/iu;
+const ADDRESSES = ['--url', '--from-url', '--to-url', '--database-url', '--connection', '--connection-string'];
+/** What only looks, or writes files of the project: read where the verb stands, never in a name or a value. */
+const DATA_LOOKS =
+  /^(?:(?:generate|validate|format|version|studio|introspect|init|check|pull|routes|debug)(?: |$)|(?:migrate|migration) (?:status|diff)(?: |$)|db pull(?: |$)|[\w:]+:(?:status|list|show|currentVersion|make|generate|create)(?: |$))/u;
+
 const database: Check = run => {
   resetsOne(run);
+  const verb = operands(run.args, [...ADDRESSES, '--schema', '--config', '--name', '--env', '-n'])
+    .map(arg => arg.text)
+    .join(' ');
+  if (verb === '' || DATA_LOOKS.test(verb)) return;
   // `db push --url postgres://…`, or the address before it: `deploy` is only its word for bringing the tables up to date.
-  const told = [...run.args, ...['DATABASE_URL', 'DIRECT_URL'].flatMap(name => run.judge.named(name))].flatMap(
-    ({ text }) => (/:\/\//u.test(text) ? hostsIn(text.replace(/^--?[\w-]+=/u, '')) : []),
-  );
-  const looks = /^(?:generate|validate|format|version|studio|introspect|status|pull|check|init)$/u;
-  if (told.some(name => !HERE.test(name) && !name.includes(UNKNOWN)) && !run.args.some(arg => looks.test(arg.text)))
+  const said = ['DATABASE_URL', 'DIRECT_URL'].flatMap(name => run.judge.named(name));
+  const setting = ['RAILS_ENV', 'NODE_ENV', 'APP_ENV'].flatMap(name => run.judge.named(name));
+  if (
+    isAway([...valuesOf(run.args, ...ADDRESSES), ...said]) ||
+    [...setting, ...valuesOf(run.args, '--env')].some(arg => IN_USE.test(arg.text))
+  )
+    run.judge.stop('cloud');
+};
+
+/** Settings read from a file (`dotenv -e .env.production`): by its name, the databases it tells of are the ones in use. */
+export const settingsFrom = (run: Run, files: readonly Arg[], stays: boolean): void => {
+  if (!files.some(file => IN_USE.test(file.text.slice(file.text.lastIndexOf('/') + 1)))) return;
+  for (const [name, text] of [
+    ['DATABASE_URL', 'postgres://in-use.invalid/'],
+    ['PGHOST', 'in-use.invalid'],
+  ] as const)
+    run.judge.assign(name, { text, known: true }, stays);
+};
+
+const SUPABASE_LOOKS = /^(?:db (?:pull|dump|diff|lint)|migration (?:list|fetch|new)|gen|status|inspect)(?: |$)/u;
+/** `supabase`: its work on this computer goes. What it changes in the project it is linked to does not. */
+export const supabase: Check = run => {
+  const taking = ['--db-url', '--project-ref', '--workdir', '--schema', '-s'];
+  const verb = operands(run.args, taking)
+    .map(arg => arg.text)
+    .join(' ');
+  if (verb.startsWith('db reset') || (verb.startsWith('stop') && long(run, '--no-backup'))) run.judge.stop('empties');
+  if (verb === '' || SUPABASE_LOOKS.test(verb)) return;
+  if (long(run, '--linked', '--project-ref') || isAway(valuesOf(run.args, '--db-url'))) run.judge.stop('cloud');
+  if (
+    !/^(?:start|stop|init|test|services|help|db start|functions serve|functions new|functions list|migration (?:up|squash))(?: |$)/u.test(
+      verb,
+    )
+  )
     run.judge.stop('cloud');
 };
 
