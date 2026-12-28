@@ -85,7 +85,7 @@ import { startupParkedPending } from './lib/delivery/service.ts';
 import { type DeliveredAttachment, deliveredFilename } from './lib/attachments-delivery.ts';
 import { inTheOrderGiven, splitLarge, withNamedFiles } from './lib/large-delivery.ts';
 import { harnessSendTerminal } from './send-terminal.ts';
-import { harnessFamily, hasClaudeChannel } from '../contract/index.ts';
+import { harnessFamily, hasClaudeChannel, isArchivedFerret } from '../contract/index.ts';
 import { KeyedSerialExecutor } from '../contract/index.ts';
 import { parseSessionId, type SessionId, tryParseSessionId } from '../contract/index.ts';
 import type { ClockPort } from '../contract/index.ts';

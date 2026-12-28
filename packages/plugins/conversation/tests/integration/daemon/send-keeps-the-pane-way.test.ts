@@ -39,17 +39,24 @@ const settle = async (): Promise<void> => {
 
 class CarriedFerrets extends FakeFerrets {
   readonly typed: string[] = [];
-  /** A talk that has begun: an empty one proves nothing, so a send missing from it would only be "not sure". */
-  readonly transcript: TranscriptEntry[] = [
-    { id: 'a-0', role: 'assistant', text: 'ready', at: '2026-12-28T08:00:00.000Z' as Instant },
-  ];
-  readonly talk = {
-    read: async () => this.transcript,
-    follow: () => {
-      throw new Error('unused');
-    },
-    find: async () => undefined,
-  } as unknown as FerretReading['transcript'];
+  readonly #talks = new Map<string, TranscriptEntry[]>();
+  /** One ferret's own talk, begun already: an empty one proves nothing, so a send missing from it would only be "not sure". */
+  talkOf(ferret: string): TranscriptEntry[] {
+    const known: TranscriptEntry[] = this.#talks.get(ferret) ?? [
+      { id: 'a-0', role: 'assistant', text: 'ready', at: '2026-12-28T08:00:00.000Z' as Instant },
+    ];
+    this.#talks.set(ferret, known);
+    return known;
+  }
+  #reader(ferret: string): FerretReading['transcript'] {
+    return {
+      read: async () => this.talkOf(ferret),
+      follow: () => {
+        throw new Error('unused');
+      },
+      find: async () => undefined,
+    } as unknown as FerretReading['transcript'];
+  }
   readonly gone = new Set<string>();
   readonly unknown = new Set<string>();
 
@@ -70,7 +77,9 @@ class CarriedFerrets extends FakeFerrets {
   /** The door that only reads: it hands out the talk and brings no archived ferret back. */
   override async reading(ferret: FerretId): Promise<FerretReading | undefined> {
     const known = await this.get(ferret);
-    return known === undefined ? undefined : { transcript: this.talk, transcriptBytes: async () => undefined };
+    return known === undefined
+      ? undefined
+      : { transcript: this.#reader(ferret), transcriptBytes: async () => undefined };
   }
 
   override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
@@ -81,7 +90,7 @@ class CarriedFerrets extends FakeFerrets {
       processIdentity: async () => 'invented-process',
       deliver: async (delivery: RunnerDelivery) => {
         this.typed.push(delivery.text);
-        this.transcript.push({ id: `u-${this.typed.length}`, role: 'user', text: delivery.text, at: START });
+        this.talkOf(ferret).push({ id: `u-${this.typed.length}`, role: 'user', text: delivery.text, at: START });
         return ok('turn-started' as const);
       },
       queue: async (text: string) => {
@@ -92,7 +101,7 @@ class CarriedFerrets extends FakeFerrets {
       observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false }),
       heldAt: async () => ok(undefined),
       submitComposer: async () => ok('submitted' as const),
-      transcript: this.talk,
+      transcript: this.#reader(ferret),
     } as unknown as FerretHarness;
   }
 }
@@ -277,7 +286,7 @@ for (const { what, row, said, ends } of WATCHED)
       path: 'native-inline',
       ...row,
     } as SendRecord);
-    if (said !== undefined) w.ferrets.transcript.push({ id: 'u-late', role: 'user', text: said, at: START });
+    if (said !== undefined) w.ferrets.talkOf(HERE).push({ id: 'u-late', role: 'user', text: said, at: START });
     // The archive says it, somebody reads where the message is, and the clock's own looks go on for ten minutes.
     await w.changed({ ferret: HERE, state: 'stopped', change: 'archived' });
     for (let look = 0; look < 10; look += 1) {
