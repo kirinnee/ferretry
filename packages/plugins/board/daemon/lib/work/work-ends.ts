@@ -9,7 +9,7 @@
  *
  * It asks GitHub nothing: it reads what the watcher has kept. A change that was taken back is seen only when that pull request is the task's too.
  */
-import { livePrs, type Task, type TaskId, taskRevision, workLaneOfTask } from '../../../contract/index.ts';
+import { livePrs, prHistory, type Task, type TaskId, taskRevision, workLaneOfTask } from '../../../contract/index.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import type { Waiting } from './dependencies.ts';
 import { isMergedIn } from './github-moves.ts';
@@ -40,12 +40,12 @@ export const mayEnd = (task: Task): boolean => {
 };
 
 /** Whether the row of a list is worth reading the task for: the pull requests alone say that most are not. */
-const worthReading = ({ dropped, work, links }: Task): boolean =>
-  dropped === null &&
-  work.kind === 'make' &&
-  work.stage === 'built' &&
-  links.prs.some(pr => pr.state === 'merged') &&
-  !links.prs.some(prStillOpen);
+const worthReading = (task: Task): boolean =>
+  task.dropped === null &&
+  task.work.kind === 'make' &&
+  task.work.stage === 'built' &&
+  livePrs(task).some(pr => pr.state === 'merged') &&
+  !livePrs(task).some(prStillOpen);
 
 /** Whether somebody looked, or nobody had to. */
 const looked = (standing: ReviewStanding): boolean =>
@@ -95,7 +95,7 @@ export class WorkEnds {
       const open = new Set(built.map(task => task.id));
       for (const id of this.stays.keys()) if (!open.has(id)) this.stays.delete(id);
       for (const listed of built) {
-        const as = `${String(taskRevision(listed))} ${JSON.stringify(listed.links.prs)}`;
+        const as = `${String(taskRevision(listed))} ${JSON.stringify(prHistory(listed))}`;
         if (this.stays.get(listed.id) === as) continue;
         await this.look(listed.id, as).catch((error: unknown) => this.say(listed.id, error));
       }

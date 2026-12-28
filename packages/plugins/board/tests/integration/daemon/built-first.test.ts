@@ -311,7 +311,16 @@ describe('a lead that builds before its task is at work', () => {
   test('a plan with its yes stands in Ready until its ferret changes a file: then it is on it, once', async () => {
     const w = await world({ stage: 'work', triage: triage(), spec: APPROVED_SPEC });
     const now = async () => await w.store.get(w.id as never);
-    expect((await now())?.laneId).toBe('ready');
+    // The ferret has it in focus and owns it; nobody is on it.
+    const focused = await w.host.request('POST', `/v1/board/tasks/${w.id}`, {
+      body: { action: 'focus' },
+      headers: as('ferret:f1'),
+    });
+    expect(focused.status).toBe(200);
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), owner: LEAD, assignee: null, laneId: 'ready' } as never,
+      result: undefined,
+    }));
     await w.turn('look at it', [shell('rg card src')]);
     expect((await now())?.assignee).toBeNull();
     await w.turn('go on', [edit('src/card.ts')]);

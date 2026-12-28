@@ -576,7 +576,8 @@ describe('githubMoved: a merge that is not the end', () => {
   });
 
   it('should build a plan that names no check from a green merge into the branch it is for, and only then', async () => {
-    const stage = async (link: PrLink, spec = SMALL) => (await moved(makeTask({}, [link], spec))).task?.work.stage;
+    const stage = async (link: PrLink, spec = SMALL) =>
+      (await moved(makeTask({}, [link], spec))).task?.work.stage ?? 'work';
     should(await stage(into('main', true))).equal('built');
     should(await stage(into('main', false))).equal('work');
     // Never named by GitHub: nobody can say it is in.

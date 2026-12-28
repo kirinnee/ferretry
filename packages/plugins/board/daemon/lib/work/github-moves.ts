@@ -13,7 +13,15 @@
 import { createHash } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
-import { formatTaskRef, livePrs, parseRepos, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import {
+  formatTaskRef,
+  livePrs,
+  parseRepos,
+  prHistory,
+  specSection,
+  type Task,
+  workLaneOfTask,
+} from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
@@ -318,8 +326,8 @@ export const githubMoved = async (
 
 /** Whether a pull request is merged in `after` that was not in `before`. */
 export const hasNewMerge = (before: Pick<Task, 'links'>, after: Pick<Task, 'links'>): boolean =>
-  after.links.prs.some(
-    pr => pr.state === 'merged' && before.links.prs.find(each => each.url === pr.url)?.state !== 'merged',
+  prHistory(after).some(
+    pr => pr.state === 'merged' && prHistory(before).find(each => each.url === pr.url)?.state !== 'merged',
   );
 
 /** Whether rounds end the task: not with Loops off, and not where no loop was decided. A file that cannot be read says nothing of it, so nothing is told. */

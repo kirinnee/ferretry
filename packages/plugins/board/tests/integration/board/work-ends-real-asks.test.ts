@@ -151,6 +151,21 @@ test('an item that wants an answer keeps the task at Built; the look answers and
   expect(w.warned).toEqual([]);
 });
 
+test('an item he put on Later still waits for him, so it holds the task too', async () => {
+  const w = world('F704');
+  const item = await raise('F704', TRY_IT);
+  const read = await topics.readAgenda(item as never, { existing: false });
+  await topics.answerAgenda(
+    'asks',
+    item as never,
+    { etag: read?.etag, reply: { type: 'later' } } as never,
+    meta('host'),
+  );
+  await w.ends.tick();
+  expect(w.stage()).toBe('built');
+  expect(w.warned).toEqual([]);
+});
+
 test('a notice that asks nothing holds nothing, and stays open for him to read; nor does an item about another task', async () => {
   const w = world('F702');
   const notice = await raise('F702', { type: 'got-it' });
