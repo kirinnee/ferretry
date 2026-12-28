@@ -80,6 +80,7 @@ A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` b
 ## Tabs and subtabs
 
 - The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
+- A spec or a design they must approve: show it, one tab for each: \`{id: spec, from-work: spec, task: F12}\`. Its Approve stands there (of a single one it is the button at the bottom), so the item is a \`got-it\` and you ask for no yes yourself. When they wrote on the item instead of pressing, answer by writing the item again: that brings the button back.
 - One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
 
 ## Links

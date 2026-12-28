@@ -1142,6 +1142,16 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
   document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
   tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
+- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the newest
+  open item of that task's ferret that names it in a tab (`from-work: spec` or `design`), and is then no row of its own in any list or count. ONE such question: its
+  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
+  ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
+  first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
+  - **Let go:** the item is closed, is deleted, or shows the thing no longer: the question stands in the list again in the same write.
+  - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
+    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
+  - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
+    `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
   waits for your yes in ^A10" with the way to it, or, after "Not now", that it waits on the page of the task.
 - **The yes to a spec is given in its item.** The Board raises one item for one version of a spec (raise key `board.spec:F12:v4`; a design:
