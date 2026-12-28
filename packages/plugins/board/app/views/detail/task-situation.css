@@ -9,59 +9,6 @@
   text-transform: uppercase;
 }
 
-/* Premise and context: two soft tinted blocks, each with its label ABOVE its points so the text gets the full width.
-   The tints come from the theme's own accent and warn tokens, so both light and dark keep their contrast. No accent bar. */
-.fy-card__situation {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.fy-card__sit-row {
-  --fy-sit-bg: var(--surface-2, var(--bg));
-  --fy-sit-ink: var(--muted);
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--fy-sit-bg);
-}
-/* The card's Status: the neutral surface, so it reads as the sitrep and the two tinted blocks below it stay the reasons. */
-.fy-card__sit-row[data-card-section='progress'] {
-  --fy-sit-bg: var(--surface-2, var(--bg));
-  --fy-sit-ink: var(--fg);
-}
-.fy-card__sit-row[data-card-section='premise'] {
-  --fy-sit-bg: var(--accent-soft);
-  --fy-sit-ink: var(--accent-strong);
-}
-.fy-card__sit-row[data-card-section='context'] {
-  --fy-sit-bg: var(--warn-bg);
-  --fy-sit-ink: var(--warn);
-}
-/* A board card's detail draws the same two blocks (`Situation`), so the rules name both hosts. */
-:is(.fy-card, .fy-board-detail) .fy-card__sit-label {
-  color: var(--fy-sit-ink);
-}
-:is(.fy-card, .fy-board-detail) .fy-card__points {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0;
-  padding-left: 18px;
-  list-style: disc;
-}
-:is(.fy-card, .fy-board-detail) .fy-card__points > li {
-  padding: 0;
-}
-:is(.fy-card, .fy-board-detail) .fy-card__points > li::before {
-  content: none;
-}
-.fy-board-detail .fy-card__sit-row :is(p, ul, ol) {
-  margin: 0;
-}
 /* A status is three parts (Now / Done so far / Next), each a small label over Markdown: paragraphs and lists. */
 .fy-board-detail .fy-card__status {
   display: flex;
@@ -106,10 +53,17 @@
   background: var(--ok-bg, var(--accent-soft));
 }
 
+/* The cards at the top of a task: one gap, like the parts of an agenda item. */
+.fy-board-detail__top {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
 /* The task's reading: its texts one under the other (a term is drawn by the Work prose view, `hypermedia.css`). */
 .fy-board-detail__reading {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 14px;
+  gap: calc(var(--space-unit) * 4);
 }

@@ -1117,8 +1117,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
 - **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
   `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
-  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
-  drawing a `from-work` tab (props `{item, task, kind, stamp}`); nobody fills it yet.
+  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` draws
+  a `from-work` tab (props `{item, task, kind, stamp}`), and Board fills it. It can also draw a task's `plans`, `discovery` and `result`. An item whose
+  own buttons ARE the yes to a spec passes `approve: 'host'` (no Approve is drawn) and `onSpec`, which tells it the version on screen.
 - **The topic's pages stand beside every item by themselves.** An item on a topic shows each page of that topic as a tab after its own, named by
   the ferret or not; one the ferret names with `from-topic` stands where it was put, and never twice. An item on no topic, a topic with no pages,
   one that cannot be read, and Topics switched off add nothing: no empty tab and no line. A topic's tab carries the topic's mark, and its page ends in
