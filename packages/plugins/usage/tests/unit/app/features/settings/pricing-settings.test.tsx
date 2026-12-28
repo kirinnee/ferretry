@@ -5,6 +5,7 @@ import {
   type AnalyticsPricingRate,
   type AnalyticsPricingSyncPreview,
   type AnalyticsPricingView,
+  PRICE_FROM_ALWAYS,
 } from '../../../../../contract/index.ts';
 import { useMemo } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
@@ -343,6 +344,65 @@ describe('PricingSettings', () => {
     expect(provider.props['data-pricing-field']).toBe('provider');
     expect(provider.props.value).toBe('deepseek');
     expect(marked(renderer, 'data-pricing-rate-field', 'input')[0]?.props.value).toBe('1.25');
+    // Neither the list nor the form shows the year 1970.
+    expect(rendered).toContain('Always');
+    expect(rendered).not.toContain('1970');
+    expect(marked(renderer, 'data-pricing-field', 'validFrom')[0]?.props.value).toBe('');
+  });
+
+  it('stores a new price with no day chosen as one that has always applied, and says Always in the empty field', async () => {
+    const api = pricingApi(pricingView({ catalog: [] }));
+    const renderer = await renderPricing(api);
+    press(renderer, 'data-pricing-add');
+    enterValidManualDraft(renderer, 'manual:made-up', 'made-up-1');
+    change(renderer, 'data-pricing-field', 'validFrom', '');
+    const field = marked(renderer, 'data-pricing-field', 'validFrom')[0];
+    expect([field?.props.value, field?.props.placeholder]).toEqual(['', 'Always']);
+    expect(text(renderer)).toContain('Empty: it always applies.');
+    expect(text(renderer)).not.toContain('Ferrets that began earlier');
+
+    submitPricingForm(renderer);
+    await settle();
+
+    expect(sentBody(api.calls[1]).operations[0].rate.validFrom).toBe(PRICE_FROM_ALWAYS);
+  });
+
+  it('keeps the day of a price that is edited, and one that has always applied stays so', async () => {
+    for (const validFrom of ['2026-08-01T00:00:00.000Z', PRICE_FROM_ALWAYS]) {
+      const api = pricingApi(pricingView({ catalog: [manualRate({ validFrom })] }));
+      const renderer = await renderPricing(api);
+      press(renderer, 'data-pricing-edit', manualRate().pricingKey);
+      change(renderer, 'data-pricing-rate-field', 'input', '9.5');
+      submitPricingForm(renderer);
+      await settle();
+      expect(sentBody(api.calls[1]).operations[0].rate).toMatchObject({ validFrom, rates: { input: 9_500_000 } });
+    }
+  });
+
+  it('says what a chosen day means for the ferrets that began before it, by whether an older price of the model stands', async () => {
+    const renderer = await renderPricing(pricingApi(pricingView({ catalog: [manualRate()] })));
+    const line = (): string | undefined => /Ferrets that began earlier [^.]*\./u.exec(text(renderer))?.[0];
+    press(renderer, 'data-pricing-add');
+    change(renderer, 'data-pricing-field', 'pricingKey', 'manual:second');
+    change(renderer, 'data-pricing-field', 'modelId', manualRate().modelId.toUpperCase());
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-09-01T00:00:00.000Z');
+    expect(line()).toBe('Ferrets that began earlier keep the old price.');
+    // The other price begins later: before the chosen day there is none.
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-07-01T00:00:00.000Z');
+    expect(line()).toBe('Ferrets that began earlier get no price.');
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-09-01T00:00:00.000Z');
+    change(renderer, 'data-pricing-field', 'modelId', 'made-up-1');
+    expect(line()).toBe('Ferrets that began earlier get no price.');
+    // Half a date says nothing yet.
+    change(renderer, 'data-pricing-field', 'validFrom', 'soon');
+    expect(line()).toBeUndefined();
+  });
+
+  it('does not count the edited price as its own older one', async () => {
+    const renderer = await renderPricing(pricingApi(pricingView({ catalog: [manualRate()] })));
+    press(renderer, 'data-pricing-edit', manualRate().pricingKey);
+    change(renderer, 'data-pricing-field', 'validFrom', '2026-09-01T00:00:00.000Z');
+    expect(text(renderer)).toContain('Ferrets that began earlier get no price.');
   });
 
   it('shows an initial error and retries only when the operator asks', async () => {
@@ -380,7 +440,8 @@ describe('PricingSettings', () => {
     submitPricingForm(renderer);
     expect(api.calls).toHaveLength(1);
     expect(marked(renderer, 'data-pricing-field', 'pricingKey')[0]?.props['aria-invalid']).toBe(true);
-    expect(marked(renderer, 'data-pricing-field', 'validFrom')[0]?.props['aria-invalid']).toBe(true);
+    // No day chosen is no mistake: the price always applies.
+    expect(marked(renderer, 'data-pricing-field', 'validFrom')[0]?.props['aria-invalid']).toBe(false);
     expect(marked(renderer, 'data-pricing-rate-field', 'input')[0]?.props['aria-invalid']).toBe(true);
 
     change(renderer, 'data-pricing-field', 'pricingKey', 'manual:gpt-5.1:2026-08');

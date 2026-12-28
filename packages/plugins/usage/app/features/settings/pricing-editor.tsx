@@ -59,6 +59,7 @@ export function PricingEditor({
   errors,
   busy,
   failure,
+  before,
   onChange,
   onCancel,
   onSubmit,
@@ -68,6 +69,8 @@ export function PricingEditor({
   readonly errors: PricingFieldErrors;
   readonly busy: boolean;
   readonly failure: string | null;
+  /** What the chosen day means for ferrets that began before it. */
+  readonly before: string | undefined;
   readonly onChange: (draft: PricingDraft) => void;
   readonly onCancel: () => void;
   readonly onSubmit: () => void;
@@ -179,14 +182,14 @@ export function PricingEditor({
               id={`${formId}-valid-from`}
               label="Effective from"
               error={errors.validFrom}
-              detail="ISO 8601 instant, including timezone."
+              detail={before ?? 'Empty: it always applies. Choose a day only for a price that changes from then on.'}
             >
               <input
                 id={`${formId}-valid-from`}
                 className={inputClass}
                 value={draft.validFrom}
                 disabled={busy}
-                placeholder="2026-08-06T00:00:00.000Z"
+                placeholder="Always"
                 aria-invalid={errors.validFrom !== undefined}
                 aria-describedby={errors.validFrom ? `${formId}-valid-from-error` : `${formId}-valid-from-detail`}
                 data-pricing-field="validFrom"

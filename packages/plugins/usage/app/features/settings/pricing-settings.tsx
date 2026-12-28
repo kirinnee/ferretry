@@ -17,6 +17,7 @@ import type { DaemonConnection } from '../../shell.ts';
 import { PricingEditor } from './pricing-editor.tsx';
 import { CatalogLedger, ModelCatalogRates } from './pricing-ledger.tsx';
 import {
+  beforeTheDay,
   blankDraft,
   draftRate,
   errorMessage,
@@ -352,6 +353,7 @@ export function PricingSettings({
               errors={fieldErrors}
               busy={mutationBusy}
               failure={mutationFailure}
+              before={beforeTheDay(draft, state.view.catalog)}
               onChange={setDraft}
               onCancel={() => {
                 setDraft(null);

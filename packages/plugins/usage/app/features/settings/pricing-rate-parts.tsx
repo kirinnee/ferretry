@@ -9,6 +9,7 @@ import {
   type AnalyticsPricingRate,
   type AnalyticsPricingRates,
   analyticsPricingRateUnit,
+  PRICE_FROM_ALWAYS,
 } from '../../../contract/index.ts';
 import { formatInstant, formatUsdMicros, RATE_LABELS, UNIT_LABELS } from './pricing-model.ts';
 
@@ -138,7 +139,7 @@ export function EffectiveDates({ rate }: { readonly rate: AnalyticsPricingRate }
       <div>
         <dt className="inline text-muted">Effective: </dt>
         <dd className="m-0 inline font-mono text-fg">
-          <DateValue value={rate.validFrom} />
+          <DateValue value={rate.validFrom === PRICE_FROM_ALWAYS ? null : rate.validFrom} fallback="Always" />
         </dd>
       </div>
       <div>

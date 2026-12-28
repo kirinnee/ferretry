@@ -10,6 +10,8 @@ import {
   type AnalyticsPricingRateUnit,
   type AnalyticsPricingView,
   ManualAnalyticsPricingRateSchema,
+  normalizeAnalyticsModelIdentity,
+  PRICE_FROM_ALWAYS,
 } from '../../../contract/index.ts';
 import { viewerTime } from '@ferretry/app';
 import { DaemonCallError } from '../../shell.ts';
@@ -24,6 +26,7 @@ export interface PricingDraft {
   readonly modelId: string;
   readonly aliases: string;
   readonly provider: AnalyticsPricingProvider;
+  /** Empty: the price has always applied. */
   readonly validFrom: string;
   readonly validThrough: string;
   readonly verifiedAt: string;
@@ -123,13 +126,30 @@ export const rateDraft = (rate: AnalyticsPricingRate): PricingDraft => ({
   modelId: rate.modelId,
   aliases: rate.aliases.join(', '),
   provider: rate.provider,
-  validFrom: rate.validFrom,
+  validFrom: rate.validFrom === PRICE_FROM_ALWAYS ? '' : rate.validFrom,
   validThrough: rate.validThrough ?? '',
   verifiedAt: rate.verifiedAt,
   rates: Object.fromEntries(
     ANALYTICS_PRICING_RATE_SLOTS.map(slot => [slot, draftAmount(rate.rates[slot])]),
   ) as Readonly<Record<AnalyticsPricingRateSlot, string>>,
 });
+
+const identityOf = (spelling: string): string => normalizeAnalyticsModelIdentity(spelling)?.modelId ?? spelling;
+
+/**
+ * What a price from a chosen day on means for the ferrets that began before it; `undefined` while no day is chosen. `catalog` is the
+ * owner's own prices: another one of the same model that began earlier still prices them.
+ */
+export const beforeTheDay = (draft: PricingDraft, catalog: readonly AnalyticsPricingRate[]): string | undefined => {
+  const from = Date.parse(draft.validFrom);
+  if (Number.isNaN(from)) return undefined;
+  const model = identityOf(draft.modelId.trim());
+  const older = catalog.some(
+    rate =>
+      rate.pricingKey !== draft.pricingKey && identityOf(rate.modelId) === model && Date.parse(rate.validFrom) < from,
+  );
+  return older ? 'Ferrets that began earlier keep the old price.' : 'Ferrets that began earlier get no price.';
+};
 
 const parseUsdMicros = (value: string): number | null | undefined => {
   const normalized = value.trim();
@@ -173,7 +193,7 @@ export const draftRate = (
     currency: 'USD',
     rates,
     source: { kind: 'manual' },
-    validFrom: draft.validFrom,
+    validFrom: draft.validFrom.trim() === '' ? PRICE_FROM_ALWAYS : draft.validFrom,
     validThrough: draft.validThrough.trim() === '' ? null : draft.validThrough,
     verifiedAt: draft.verifiedAt,
     lastSyncedAt: null,
