@@ -114,6 +114,7 @@ also when git has not kept your last change; a key file or a database asks. Nor 
 **Tools of MCP servers run without a question** under Auto, whatever they do; under "Ask every time" they ask.
 
 **It is a help and no lock.** A script a ferret writes and runs may do anything, and the look is made in the ferret's own process.
+A pattern over more than 20,000 names is not searched for links when it only reads or writes; a delete then asks.
 What has a gate of its own (a right a ferret asks for, the owner's own yes, a secret) keeps that gate in every mode.
 
 An agent that was started before Auto was there sends no finding: under `auto` its questions are asked until it is restarted.
