@@ -4,6 +4,8 @@ import { installManualClock, type ManualClock } from '../../../src/testing/manua
 import { NUMBER_CARD_DELAY_MS, NumberCard } from '../../../src/ui/number-card.tsx';
 
 registerDom();
+/** What the page had before this file: every file shares one process, so the next one must find it again. */
+const pageMatchMedia = window.matchMedia;
 let clock: ManualClock;
 beforeEach(() => {
   clock = installManualClock();
@@ -22,7 +24,7 @@ const setFinger = (on: boolean): void => {
 
 afterEach(() => {
   clock.restore();
-  setFinger(false);
+  (window as unknown as { matchMedia: unknown }).matchMedia = pageMatchMedia;
 });
 
 describe('the card on a number', () => {
