@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 /**
  * THE ONE PLACE TERMINALS READS THE MACHINE DIRECTLY (a permanent per-file exemption, DECISIONS-2 #21).
  *
@@ -61,6 +61,20 @@ export async function processMayExist(pid: number): Promise<boolean> {
     return true;
   } catch (error) {
     return !['ESRCH', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '');
+  }
+}
+
+/**
+ * Raises one process's number in the end order (`/proc/<pid>/oom_score_adj`), never lowers it. A process that is gone or not ours is
+ * left as it is: the order is a help, never a condition.
+ */
+export async function raiseEndNumber(pid: number, number: number): Promise<void> {
+  const path = `/proc/${String(pid)}/oom_score_adj`;
+  try {
+    const now = Number((await readFile(path, 'utf8')).trim());
+    if (Number.isInteger(now) && now < number) await writeFile(path, String(number));
+  } catch {
+    // Gone, or not allowed.
   }
 }
 

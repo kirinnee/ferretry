@@ -28,10 +28,13 @@ export function ownCgroupPath(procCgroup: string): string | undefined {
   return undefined;
 }
 
-/** Every ancestor of a cgroup path, root-most first, the path itself last. `/a/b` → `/a`, `/a/b`. */
+/**
+ * Every ancestor of a cgroup path, root-most first, the path itself last. `/a/b` → `/`, `/a`, `/a/b`. The root counts: inside a
+ * container it is the container's own group and carries its memory limit, while a computer's real root has no such file.
+ */
 export function ancestorPaths(path: string): readonly string[] {
   const parts = path.split('/').filter(part => part.length > 0);
-  return parts.map((_, index) => `/${parts.slice(0, index + 1).join('/')}`);
+  return ['/', ...parts.map((_, index) => `/${parts.slice(0, index + 1).join('/')}`)];
 }
 
 /** A `memory.max` / `memory.high` value: bytes, or `undefined` for `max` (no cap) and anything unreadable. */
