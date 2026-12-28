@@ -247,16 +247,16 @@ export function firstRead(
 }
 
 /**
- * "At this speed the week needs N Ultras, you have M": the last 7 FINISHED days (today so far would make every morning's speed too
- * small), as Ultra weeks. Said only where all 7 were read whole: `firstDay` is the first day bar that is read, and that day itself
- * is partial, so the 7 finished days (bars 6 to 12) are whole from a first day of 5 or earlier.
+ * "In the last 7 full days you used N": what the last FINISHED days spent, in points of an Ultra week, and how many days that is (up to
+ * 7). Today so far is left out (it would make every morning's number too small), and so is the first day that was read, which is partial:
+ * the finished days are bars 6 to 12 of the 14, whole from the bar after `firstDay`. `undefined` where no full day was read yet.
  */
-export function ultrasNeeded(
+export function fullDaysUsed(
   days: readonly number[],
-  held: number,
   firstDay: number,
-): { readonly needed: number; readonly have: number } | undefined {
-  if (days.length !== 14 || firstDay > 5) return undefined;
-  const perWeek = days.slice(6, 13).reduce((sum, day) => sum + day, 0);
-  return { needed: perWeek / 100, have: held };
+): { readonly count: number; readonly points: number } | undefined {
+  if (days.length !== 14) return undefined;
+  const from = Math.max(6, firstDay + 1);
+  if (from > 12) return undefined;
+  return { count: 13 - from, points: days.slice(from, 13).reduce((sum, day) => sum + day, 0) };
 }

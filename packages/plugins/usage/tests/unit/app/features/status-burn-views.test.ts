@@ -69,13 +69,13 @@ describe('burnViews', () => {
   });
   it('says a used amount in credits and in percent of the total, never finer than was read', () => {
     const view = views([maker()]).get('claude');
-    expect(view?.words(1.4)).toBe('1.4 credits, 7 %');
-    expect(view?.words(1)).toBe('1 credit, 5 %');
-    expect(view?.words(0.004)).toBe('<0.01 credits, <1 %');
+    expect(view?.words(1.4)).toBe('1.4 credits, 7%');
+    expect(view?.words(1)).toBe('1 credit, 5%');
+    expect(view?.words(0.004)).toBe('<0.01 credits, <1%');
     expect(usedWords(2, undefined)).toBe('2 credits');
     expect(usedWords(2, 0)).toBe('2 credits');
   });
-  it('says the speed from the last 7 FINISHED days only: today so far is left out', () => {
+  it('says what the last 7 FINISHED days used, in words that name what is counted: today so far is left out', () => {
     // 3 finished days of 20 points each and 90 today: 60 points = 6 credits needed (today's 90 would make it 15).
     const rises = [
       { at: NOW - 1 * DAY, points: 20 },
@@ -83,21 +83,28 @@ describe('burnViews', () => {
       { at: NOW - 3 * DAY, points: 20 },
       { at: NOW - HOUR, points: 90 },
     ];
-    expect(views([maker({ rises })]).get('claude')?.line).toBe('At this speed a week needs 6 credits; you have 20.');
+    expect(views([maker({ rises })]).get('claude')?.line).toBe(
+      'In the last 7 full days you used 6 credits; you have 20 a week.',
+    );
   });
-  it('before 7 whole days were read there is no speed, and the line says since when: one day of readings', () => {
+  it('before a whole day was read there is no sentence of days, and the line says since when: one day of readings', () => {
     const view = views([maker({ since: NOW - HOUR, rises: [{ at: NOW - HOUR / 2, points: 30 }] })]).get('claude');
-    expect(view?.line).toBe('Counted since Dec 27. The speed comes after 7 days.');
+    expect(view?.line).toBe('Counted since Dec 27. The last days are said once a day is whole.');
     expect(view?.dayFrom).toBe(13);
     expect(view?.hourFrom).toBe(22);
     expect(view?.quarterFrom).toBe(91);
   });
-  it('8 days of readings is enough for the line; 7 days is not', () => {
+  it('says the TRUE number of days read whole: 8 days read is 7, 6 days read is 5, one whole day is "1 full day"', () => {
     const rises = [{ at: NOW - 2 * DAY, points: 70 }];
     expect(views([maker({ since: NOW - 8 * DAY, rises })]).get('claude')?.line).toBe(
-      'At this speed a week needs 7 credits; you have 20.',
+      'In the last 7 full days you used 7 credits; you have 20 a week.',
     );
-    expect(views([maker({ since: NOW - 6 * DAY, rises })]).get('claude')?.line).toContain('Counted since Dec 21.');
+    expect(views([maker({ since: NOW - 6 * DAY, rises })]).get('claude')?.line).toBe(
+      'In the last 5 full days you used 7 credits; you have 20 a week.',
+    );
+    expect(views([maker({ since: NOW - 2 * DAY, rises: [{ at: NOW - DAY, points: 30 }] })]).get('claude')?.line).toBe(
+      'In the last 1 full day you used 3 credits; you have 20 a week.',
+    );
   });
   it('a maker with no reading yet says counting starts with the next one, and draws every bar as not read', () => {
     const view = views([maker({ since: undefined })]).get('claude');
@@ -112,8 +119,8 @@ describe('burnViews', () => {
     const apartView = views([maker({ unknownSize: ['x'], apart: [{ at: NOW - HOUR / 2, points: 40 }] })]).get('claude');
     expect(apartView?.sized).toBe(true);
     expect(apartView?.apart?.hours.at(-1)).toBe(40);
-    expect(apartView?.apart?.words(40)).toBe('40 % of one week');
-    expect(apartView?.apart?.words(0.4)).toBe('<1 % of one week');
+    expect(apartView?.apart?.words(40)).toBe('40% of one week');
+    expect(apartView?.apart?.words(0.4)).toBe('<1% of one week');
     // Only logins of unknown size: no credits are drawn at all, and what was used is still there, never "nothing".
     const only = views([
       maker({ sized: [], held: 0, unknownSize: ['x'], apart: [{ at: NOW - HOUR / 2, points: 40 }] }),
@@ -156,7 +163,7 @@ describe('creditViews', () => {
     const view = creditViews([
       {
         ...claudeCredits,
-        back: [{ at: NOW + HOUR, words: 'Sun 1:30 PM +4 (20 %)' }],
+        back: [{ at: NOW + HOUR, words: 'Sun 1:30 PM +4 (20%)' }],
         notKnown: [{ id: 'a', name: 'a' }],
       },
     ]).get('claude');
@@ -164,7 +171,7 @@ describe('creditViews', () => {
       line: '16 of 20 credits left',
       percent: 80,
       becomes: 'Sun 1:30 PM: 80% becomes 100%',
-      back: ['Sun 1:30 PM +4 (20 %)'],
+      back: ['Sun 1:30 PM +4 (20%)'],
       unit: '1 credit = a week of Pro',
       notKnown: 'Size not known for a: counted apart',
       counted: 2,

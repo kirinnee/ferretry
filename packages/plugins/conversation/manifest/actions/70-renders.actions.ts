@@ -17,14 +17,19 @@ export default fragment({
       args: [
         {
           name: 'topic',
-          help: 'terminal, human, chart, mermaid, references, svg, html, map, image, video, audio, pdf, lottie, task, board',
+          help: 'terminal, human, chart, mermaid, references, files, svg, html, map, image, video, audio, pdf, lottie, task, board',
           optional: true,
         },
       ],
     }),
     verb('render check', {
-      summary: 'check a message for problems before sending it: prints line N: for each, exits 1 on an error',
-      args: [{ name: 'file', help: 'a file holding the message, or - for standard input' }],
+      summary: 'check a message or a .dh.md file for problems: prints line N: for each, exits 1 on an error',
+      args: [
+        {
+          name: 'file',
+          help: 'a file holding the message, a .dh.md file (checked as a file), or - for standard input',
+        },
+      ],
     }),
   ],
 });

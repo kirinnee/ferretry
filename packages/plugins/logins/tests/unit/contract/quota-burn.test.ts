@@ -4,7 +4,7 @@
  * Every login name and every number here is invented; each expected sum is worked out by hand in the comment above its rows.
  */
 import { describe, expect, it } from 'bun:test';
-import { barsOf, barStarts, firstRead, risesOf, ultrasNeeded, weightedRises } from '../../../contract/quota-burn.ts';
+import { barsOf, barStarts, firstRead, fullDaysUsed, risesOf, weightedRises } from '../../../contract/quota-burn.ts';
 
 const HOUR = 3_600_000;
 /** An invented Pacific midnight (the viewer's zone below), 2026-12-10 00:00 PST. */
@@ -195,18 +195,21 @@ describe('firstRead', () => {
   });
 });
 
-describe('ultrasNeeded', () => {
+describe('fullDaysUsed', () => {
   const days = (finished: number) => [0, 0, 0, 0, 0, 0, ...new Array<number>(7).fill(finished), 999];
-  it('says how many Ultra weeks the last 7 FINISHED days spend (today so far is left out), against how many are held', () => {
-    expect(ultrasNeeded(days(20), 3, 5)).toEqual({ needed: 1.4, have: 3 });
+  it('adds the last 7 FINISHED days (today so far is left out) and says how many days they are', () => {
+    expect(fullDaysUsed(days(20), 5)).toEqual({ count: 7, points: 140 });
+    expect(fullDaysUsed(days(20), 0)).toEqual({ count: 7, points: 140 });
   });
-  it('says nothing until the 7 finished days were read whole: one day of readings has no speed, 8 days has', () => {
-    expect(ultrasNeeded(days(20), 3, 13)).toBeUndefined();
-    expect(ultrasNeeded(days(20), 3, 6)).toBeUndefined();
-    expect(ultrasNeeded(days(20), 3, 5)).toBeDefined();
+  it('with fewer days read it counts the days that were read whole: the first read day is partial, so 6, 1 and then none', () => {
+    expect(fullDaysUsed(days(20), 6)).toEqual({ count: 6, points: 120 });
+    expect(fullDaysUsed(days(20), 11)).toEqual({ count: 1, points: 20 });
+    expect(fullDaysUsed(days(20), 12)).toBeUndefined();
+    expect(fullDaysUsed(days(20), 13)).toBeUndefined();
+    expect(fullDaysUsed(days(20), 14)).toBeUndefined();
   });
   it('says nothing for bars that are not 14 days', () => {
-    expect(ultrasNeeded([], 2, 0)).toBeUndefined();
+    expect(fullDaysUsed([], 0)).toBeUndefined();
   });
 });
 

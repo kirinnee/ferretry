@@ -1,5 +1,5 @@
 /**
- * THE DOCCHECK AN AGENT CAN RUN ON A MESSAGE BEFORE SENDING IT (`fy render check <file|->`).
+ * THE DOCCHECK AN AGENT CAN RUN ON A MESSAGE BEFORE SENDING IT, OR ON A `.dh.md` FILE (`fy render check <file|->`).
  *
  * Two readers, one list of problems:
  *
@@ -8,6 +8,9 @@
  *    Markdown the reader sees — so a message is checked as it will be drawn.
  *  - the `fy-render` fences, which Durian sees as plain code: each one is read with the contract's own header, alt,
  *    `svg`, `html` and cap rules, the same ones that decide whether the app draws the block or shows it as code.
+ *
+ * A path that ends in `.dh.md` (Durian Markdown's own ending) is a FILE, not a message that waits to be sent: no `fy-render` block
+ * is drawn there, so each one is a problem, and a file with no part should be a plain `.md`. Every other path is a message.
  *
  * Nothing runs this automatically (no hook, no gate on an agent's output): it is a command an agent chooses to run.
  *
@@ -40,12 +43,21 @@ const CHECK_LIMITS = { maxInputBytes: 300_000 } as const;
  */
 export const CHECK_READ_BYTES = CHECK_LIMITS.maxInputBytes + 1;
 
-/** The whole answer for a message past the cap: the app shows it as text, so no part of it is read as a part. */
-const OVER_CAP_FINDING: Finding = {
+/** What the text is: a message for the chat, or a file that stays one. */
+export type Checked = 'message' | 'file';
+
+/** A `.dh.md` path is a file; anything else, standard input too, is a message. */
+export const checkedAs = (path: string): Checked => (path.toLowerCase().endsWith('.dh.md') ? 'file' : 'message');
+
+/** The whole answer past the cap: the app shows such a message as text; a file is drawn, but this command reads no further. */
+const overCap = (as: Checked): Finding => ({
   line: 1,
   level: 'error',
-  message: `the message is over ${CHECK_LIMITS.maxInputBytes.toLocaleString('en-US')} bytes, so it is shown as text`,
-};
+  message: `the ${as} is over ${CHECK_LIMITS.maxInputBytes.toLocaleString('en-US')} bytes, so it is ${as === 'file' ? 'too long to check' : 'shown as text'}`,
+});
+
+const FY_RENDER_IN_FILE =
+  'an fy-render block in a file is shown as code; keep it for a chat message or a page (a topic, an agenda item, a design)';
 
 /** The longest a diagnostic's own words may run on a line of the terminal; message text is clipped to this. */
 const MAX_DIAGNOSTIC_CHARACTERS = 200;
@@ -85,6 +97,9 @@ const HELD_PART_FENCES: ReadonlyMap<string, string> = new Map([
 
 /** A fence line, wherever it sits: after quote marks and a list marker, a run of three or more backticks or tildes. */
 const FENCE_LINE = /^(?<prefix>[ \t>]*(?:[-*+]\s+|\d+[.)]\s+)?)(?<run>`{3,}|~{3,})(?<info>.*)$/u;
+
+/** In a file there is no `fy-render` chart to point at. */
+const HELD_CHART_IN_FILE = 'write the numbers as a table';
 
 let configured = false;
 /** Durian reads YAML through a parser the host gives it; ours is the repository's bounded reader. Set once. */
@@ -149,7 +164,7 @@ interface FenceScan {
 }
 
 /** Every `fy-render` fence of a message, read by the rules above; a fence inside another fence is an example. */
-function scanFences(text: string): FenceScan {
+function scanFences(text: string, as: Checked): FenceScan {
   // Durian ends a line at LF, CRLF or a bare CR; so does this scan, with the same line numbers (a CRLF is one break).
   const lines = text.replace(/\r\n?/gu, '\n').split('\n');
   const found: Finding[] = [];
@@ -174,7 +189,9 @@ function scanFences(text: string): FenceScan {
       }
     }
     const first = info.split(/\s+/u)[0];
-    if (first === FY_RENDER_FENCE && info !== FY_RENDER_FENCE) {
+    if (first === FY_RENDER_FENCE && as === 'file') {
+      found.push({ line: index + 1, level: 'error', message: FY_RENDER_IN_FILE });
+    } else if (first === FY_RENDER_FENCE && info !== FY_RENDER_FENCE) {
       found.push({
         line: index + 1,
         level: 'warn',
@@ -187,7 +204,7 @@ function scanFences(text: string): FenceScan {
       found.push({
         line: index + 1,
         level: 'warn',
-        message: `a ${first} fence is not drawn by the app, so it is shown as plain code; ${HELD_PART_FENCES.get(first as string)}`,
+        message: `a ${first} fence is not drawn by the app, so it is shown as plain code; ${as === 'file' && first === 'chart' ? HELD_CHART_IN_FILE : HELD_PART_FENCES.get(first as string)}`,
       });
     } else if (info === FY_RENDER_FENCE && end < lines.length) {
       const prefix = open.prefix as string;
@@ -218,9 +235,14 @@ function scanFences(text: string): FenceScan {
  * YAML or animation caps is told so here and is not drawn there. THIS COMMAND READS AN AGENT'S MESSAGE, NOT AN AUTHORED PAGE:
  * no Durian call in the product uses the default `LIMITS` (sized for authored pages), this one included.
  */
-function durianFindings(text: string): Finding[] {
+function durianFindings(text: string, as: Checked): Finding[] {
   configureYaml();
-  const options: ParseOptions = { frontMatter: false, limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS } };
+  const options: ParseOptions = {
+    // Durian's own rule for the ending: a `.dh.md` holds a part. A fixed name, never the path that was typed.
+    ...(as === 'file' ? { path: 'page.dh.md' } : {}),
+    frontMatter: false,
+    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS },
+  };
   return check(text, options).map((problem: Problem) => ({
     line: problem.line,
     level: problem.level,
@@ -238,13 +260,13 @@ function durianFindings(text: string): Finding[] {
  * mark in front, the first line is no fence to the scan and a block that has no alt would pass as "no problems found".
  * A diagnostic's line number is the same either way (the mark is not a line).
  */
-export function checkMessage(read: string): readonly Finding[] {
-  if (byteLength(read) > CHECK_LIMITS.maxInputBytes) return [OVER_CAP_FINDING];
+export function checkMessage(read: string, as: Checked = 'message'): readonly Finding[] {
+  if (byteLength(read) > CHECK_LIMITS.maxInputBytes) return [overCap(as)];
   const text = read.startsWith(BYTE_ORDER_MARK) ? read.slice(BYTE_ORDER_MARK.length) : read;
-  const { found, held } = scanFences(text);
+  const { found, held } = scanFences(text, as);
   // A CLOSED held part is shown as code and the scan above already says so as a warning: Durian's own errors on its body
   // (a chart with no series) are about a part the app never draws, so they are not the message's problems.
-  const durian = durianFindings(text).filter(
+  const durian = durianFindings(text, as).filter(
     finding => finding.level !== 'error' || !held.some(span => finding.line >= span.from && finding.line <= span.to),
   );
   return [...durian, ...found]
