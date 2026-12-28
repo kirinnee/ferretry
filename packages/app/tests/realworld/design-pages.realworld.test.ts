@@ -562,7 +562,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(answer.status, `${method} ${path}: ${answer.text.slice(0, 400)}`).toBeLessThan(300);
     return JSON.parse(answer.text);
   };
-  type Read = Record<'card' | 'task', { work: { next?: string[]; topic: { id: string } } } | undefined>;
+  type Read = Record<'card' | 'task', { work: { next?: string[] } } | undefined>;
   const work = async (id: string) => {
     const read = (await call('GET', `/v1/board/tasks/${id}`)) as Read;
     return (read.card ?? read.task)?.work;
@@ -579,10 +579,13 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     await as('POST', `/v1/board/tasks/${next}/stage`, { stage: 'spec' });
   await as('PUT', `/v1/board/tasks/${next}/spec`, { markdown: SPEC });
   const asks = await itemAddress('Approve the spec: Lay the hoses');
+  const topic = (await as('POST', '/v1/topics', {
+    topic: { title: 'Hoses', premise: 'What the hoses look like.', context: '', tabs: [] },
+  })) as { id: string };
   const made = (await as('POST', '/v1/agendas', {
     agenda: {
       title: 'Which colour for the hoses?',
-      topic: (await work(next))?.topic.id,
+      topic: topic.id,
       premise: 'The hoses can be green or red.',
       context: '',
       whereWeAre: 'Nothing is bought yet.',
