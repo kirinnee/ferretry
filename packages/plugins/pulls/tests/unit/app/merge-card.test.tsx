@@ -405,12 +405,15 @@ describe('a merge card', () => {
       expect(w.sent).toEqual([]);
     });
 
-    it('what holds the merge holds the act and names it, and where nothing may be merged there is none', async () => {
+    it('what holds the merge holds the act and names it', async () => {
       const held = await onPage(card({ stand: 'checks-running', checks: { total: 14, failed: 0, waiting: 3 } }));
       expect(held.acts.at(-1)).toMatchObject({ label: 'Checks running', held: true });
       await held.still();
       await held.press();
       expect(held.sent).toEqual([]);
+    });
+
+    it('where nothing may be merged there is no act', async () => {
       const refused = await onPage(card(), { authority: { kind: 'refused', refusal: 'device-not-granted' } });
       expect(refused.acts.filter(each => each !== undefined)).toEqual([]);
     });
