@@ -103,6 +103,7 @@ import { PageChangeAnnouncer } from './page-change.ts';
 import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
 import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
+import { castMsParam } from './ack-pacer.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -1090,15 +1091,18 @@ async function dispatch(session: CDPSession, event: BrowserInputEvent): Promise<
   else throw new Error('unsupported browser input');
 }
 
+/** Requests that never wait in a queue: an input, a frame's acknowledgement, and the pace of a cast (a number that must not wait behind the page's own work). */
+const UNQUEUED_METHODS: ReadonlySet<string> = new Set(['dispatchInput', 'ackFrame', 'screencastPace']);
+
 /** Requests that touch one page run in that page's own queue; the rest in the global one. */
 function keyOf(request: Request): string {
   const id = request.params.pageId;
-  return typeof id === 'string' && request.method !== 'dispatchInput' && request.method !== 'ackFrame' ? id : '';
+  return typeof id === 'string' && !UNQUEUED_METHODS.has(request.method) ? id : '';
 }
 
 /** Requests that must not wait behind the page's other work, because that work may be what they unstick. */
 function unqueued(request: Request): boolean {
-  if (request.method === 'dispatchInput' || request.method === 'ackFrame') return true;
+  if (UNQUEUED_METHODS.has(request.method)) return true;
   if (request.method !== 'lifecycle') return false;
   const op = (request.params.request as { op?: unknown } | undefined)?.op;
   return op === 'dialog' || op === 'console' || op === 'network';
@@ -1400,6 +1404,10 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       return {};
     case 'stopScreencast':
       await casts.stop(text(params.pageId, 'pageId'));
+      return {};
+    case 'screencastPace':
+      // The time between pictures the page's cast wants, from the daemon: Chrome is held to it. Bounded; anything else is refused.
+      casts.setPace(text(params.pageId, 'pageId'), castMsParam(params.castMs));
       return {};
     case 'ackFrame': {
       if (typeof params.ackId !== 'number') throw new Error('ackId is required');

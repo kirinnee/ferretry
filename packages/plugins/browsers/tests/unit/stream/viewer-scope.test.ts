@@ -318,3 +318,26 @@ describe('a run that locks the page against the ferret acts', () => {
     should(agent.frames).eql([]);
   });
 });
+
+describe("the pace a screen wishes its page's cast to keep", () => {
+  it("should go to the host with the id the stream was given and the caller that holds it, and nobody else's", async () => {
+    // Arrange
+    const told: unknown[] = [];
+    const host = {
+      attachViewer: async () => ({ viewerId: 'v1', detach: () => undefined }),
+      setViewerPace: (...args: unknown[]) => told.push(args),
+    };
+    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: false });
+
+    // Act
+    viewer.pictureMode?.('f1', 'v1', 34);
+
+    // Assert
+    should(told).deepEqual([['f1', { id: 'v1', caller: 'admin' }, 34]]);
+  });
+
+  it('should be heard by a host that cannot pace a cast as nothing at all', () => {
+    const viewer = heldViewerHost({} as never, {} as never, { caller: 'admin', mayType: false });
+    should(() => viewer.pictureMode?.('f1', 'v1', 34)).not.throw();
+  });
+});

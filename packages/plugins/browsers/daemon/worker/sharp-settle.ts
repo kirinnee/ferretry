@@ -35,6 +35,8 @@ export interface SharpSettlePorts<T> {
   readonly alive: () => boolean;
   readonly guarded: () => boolean;
   readonly scale: () => number;
+  /** The time between two native frames the cast is paced to (0 when it is not): a page that moves is quiet between frames, not still. */
+  readonly spacing?: () => number;
   readonly native: (event: T) => Promise<string>;
   /** Both guarded and ordinary sharp shots use the existing capture guard, unchanged. */
   readonly take: () => Promise<string>;
@@ -287,7 +289,12 @@ export class SharpSettle<T> {
     if (this.changes.size >= KNOWN_MAX) this.changes.clear();
     if (next.hash !== undefined) this.changes.add(next.hash);
     if (next.event !== undefined) void this.native(next.event);
-    else if (this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
+    else if (this.ports.scale() > 1) this.arm(this.settle());
+  }
+
+  /** How long the page must be quiet before it is sharpened: never less than two frames of the pace the cast keeps. */
+  private settle(): number {
+    return Math.max(SHARP_SETTLE_MS, 2 * (this.ports.spacing?.() ?? 0));
   }
 
   private async native(event: T): Promise<void> {
@@ -300,7 +307,7 @@ export class SharpSettle<T> {
       this.shown = { pixels, sharp: false };
       // A page that answers every shot with a native state never seen, though its sharp picture stays the same, is shot ever more rarely.
       const tired = this.equalShots - EQUAL_SHOT_BUDGET - RECONCILE_BACKSTOP;
-      if (this.ports.scale() > 1) this.arm(Math.max(SHARP_SETTLE_MS, tired * SHARP_RECONCILE_MS));
+      if (this.ports.scale() > 1) this.arm(Math.max(this.settle(), tired * SHARP_RECONCILE_MS));
     } catch {
       if (this.live()) this.ports.withheld();
     } finally {

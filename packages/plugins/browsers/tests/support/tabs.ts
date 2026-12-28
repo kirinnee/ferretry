@@ -51,6 +51,8 @@ export class Tabs {
   typeAnswer: Pick<BrowserPageActionSnapshot, 'passwordField' | 'identifierHost'> = {};
   readonly inputs: { readonly pageId: string; readonly input: BrowserInputEvent }[] = [];
   readonly casts = new Map<string, Set<(frame: BrowserScreencastFrame) => void>>();
+  /** What each viewer of a page's stream wished its cast to keep (`setScreencastPace`), in order. */
+  readonly paces: { readonly pageId: string; readonly castMs: number }[] = [];
   pages: Page[] = [{ id: 'p0', url: 'about:blank', title: '' }];
   castFailure: Error | undefined;
   /** What each stream of a page is told when its picture stops (`emitStopped`). */
@@ -310,6 +312,9 @@ export class Tabs {
     },
     stopScreencast: async (pageId, listener) => {
       this.casts.get(pageId)?.delete(listener);
+    },
+    setScreencastPace: (pageId, _listener, castMs) => {
+      this.paces.push({ pageId, castMs });
     },
     dispatchInput: async (pageId, input) => {
       this.inputs.push({ pageId, input });
