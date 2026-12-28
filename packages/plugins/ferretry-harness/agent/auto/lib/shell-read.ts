@@ -496,6 +496,9 @@ class Reader {
         // `@(a|b)` and its kind: a pattern.
         if (!/[@?*+!]$/u.test(this.source.slice(from, this.at))) break;
         this.pattern();
+        // The sign in front belongs to it: `!(keep)` is no name that begins with `!`.
+        const last = parts.pop();
+        if (last?.kind === 'text' && last.text.length > 1) parts.push({ kind: 'text', text: last.text.slice(0, -1) });
         add({ kind: 'glob', text: '*' });
       } else if (char === "'") {
         quoted = true;

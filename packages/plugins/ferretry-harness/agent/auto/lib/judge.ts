@@ -6,6 +6,7 @@
  * It is a help and no lock: a script of the project may do anything. Pure; what only the disk knows (where a link leads, which branch
  * stands here, whether git holds what a delete would take) is handed back in `relies` and `pushes`, and `adapters/` looks at it.
  */
+import { posix } from 'node:path';
 import {
   absolute,
   ANSWERED,
@@ -27,6 +28,7 @@ import {
   within,
   writing,
 } from './places.ts';
+import { isPattern, touches } from './pattern.ts';
 import { type Asked, Unseen } from './unseen.ts';
 import { anyOther, PROGRAMS } from './programs.ts';
 import { releases } from './run.ts';
@@ -315,14 +317,17 @@ export class Judge {
     const written = this.relies.length;
     this.given = new Map();
     this.redirected = command.redirects.some(({ op }) => op.startsWith('<'));
+    const fed: Arg[] = [];
     for (const { op, target } of command.redirects) {
       if (op === '<<<') {
         this.args([target]);
         continue;
       }
       for (const file of this.args([target])) {
-        if (op === '<') this.reads(file);
-        else if (op.endsWith('>>')) this.writes(file);
+        if (op === '<') {
+          this.reads(file);
+          fed.push(file);
+        } else if (op.endsWith('>>')) this.writes(file);
         else this.replaces(file);
       }
     }
@@ -344,6 +349,9 @@ export class Judge {
       if (name === undefined) continue;
       this.scope.cwd = from;
       this.run(name, rest, command.heredoc);
+      // `bash < x`: no program is named, so what is fed to it is the program.
+      if (READS_PROGRAM.test(name.text) && rest.every(each => each.text.startsWith('-')))
+        for (const file of fed) this.starts(file);
       ends.add(this.scope.cwd);
       said = [name, ...rest].map(each => each.text).join(' ');
     }
@@ -404,7 +412,19 @@ export class Judge {
   /** A file is started as a program. */
   starts(file: Arg): void {
     const at = this.path(file);
-    if (file.text.includes(LOADED) || (at !== undefined && this.loaded.has(at))) this.stop('loaded');
+    if (file.text.includes(LOADED) || (at !== undefined && this.isLoaded(at))) this.stop('loaded');
+  }
+
+  private isLoaded(at: string): boolean {
+    return this.loaded.has(at) || (isPattern(at) && touches(at, this.loaded));
+  }
+
+  /** A copy, or a new name, of a file from the web is one too. */
+  handsOn(to: Arg, from: Arg): void {
+    const [at, source] = [this.path(to), this.path(from)];
+    if (at === undefined || source === undefined || !this.isLoaded(source)) return;
+    this.loaded.add(at);
+    this.loaded.add(`${at}/${posix.basename(source)}`);
   }
 
   /** A path as it stands from here, `undefined` when nothing of it is known. */
@@ -496,7 +516,7 @@ export class Judge {
   /** The file is written from its beginning: what stood in a key file or a database is gone. */
   replaces(file: Arg, from?: Arg): void {
     this.writes(file, from);
-    if (isPrecious(file.text) && this.path(file) !== undefined)
+    if ((isPrecious(file.text) || isPattern(file.text)) && this.path(file) !== undefined)
       this.relies.push({ path: this.opened(file), act: 'over' });
   }
 
@@ -668,6 +688,9 @@ const saidPlainly = (command: string): string | undefined => {
 /** Programs whose answer is meant for the shell that asks. */
 const SHELL_WORDS =
   /^(?:direnv|ssh-agent|gpg-agent|brew|fnm|nvm|nodenv|pyenv|rbenv|goenv|asdf|mise|rtx|starship|zoxide|atuin|opam|conda|mamba|micromamba|minikube|docker-machine|luarocks|dircolors|thefuck|keychain)(?= |$)|^\S+ (?:shellenv|env|init|hook|activate|completions?)(?= |$)/u;
+
+/** Without a file named, what they read is the program they run. */
+const READS_PROGRAM = /(?:^|\/)(?:(?:ba|da|z)?sh|node|deno|bun|python[\d.]*|ruby|php|perl)$/u;
 
 /** Behind a pipe they hand on some of the lines they get, and none of their own. */
 const HANDS_ON = /^(?:sort|uniq|head|tail|[efz]?grep|tee|cat|tac|shuf)\b/u;
