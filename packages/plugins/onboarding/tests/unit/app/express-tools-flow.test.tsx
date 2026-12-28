@@ -791,6 +791,9 @@ describe('Nix is its own first step (E0)', () => {
     expect(facts).toContain(folder.programs);
     expect(facts).toContain('Your computer’s password, once');
     expect(find('[data-express-nix-then]')?.textContent).toBe('Then it installs tmux, git and Chrome.');
+    expect(find('[data-express-nix-skip]')?.textContent).toBe(
+      'If you skip this, tmux stays missing and no ferret can start.',
+    );
     expect(field()).not.toBeNull();
     expect([...(view?.container.querySelectorAll('button') ?? [])].map(item => item.textContent?.trim())).toContain(
       'Install Nix',

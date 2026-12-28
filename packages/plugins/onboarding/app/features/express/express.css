@@ -26,6 +26,14 @@
 .fy-ex-fact > dt {
   min-width: 72px;
 }
+/* A folder is one long word: it breaks anywhere rather than run off the page. */
+.fy-ex-fact {
+  min-width: 0;
+}
+.fy-ex-fact > dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .fy-ex-picks {
   display: grid;
   gap: 10px;

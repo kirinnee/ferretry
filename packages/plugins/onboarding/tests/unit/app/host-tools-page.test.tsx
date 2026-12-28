@@ -1325,8 +1325,10 @@ describe('ToolsList: Nix is its own first step (first run), the box stays in Set
     expect(facts).toContain('/nix, for the whole computer');
     expect(facts).toContain('About 400 MB with the programs');
     expect(facts).toContain(folder.programs);
-    expect(view.container.querySelector('[data-tools-nix-then]')?.textContent).toBe(
-      'Then it installs tmux, git and Chrome.',
+    // the list under it says what is installed: no second line for it; the page says what skipping costs
+    expect(view.container.querySelector('[data-tools-nix-then]')).toBeNull();
+    expect(view.container.querySelector('[data-tools-nix-skip]')?.textContent).toBe(
+      'If you skip this, tmux stays missing and no ferret can start.',
     );
     expect(text()).not.toContain('Install tools with Nix');
     expect(calls).toEqual([]);

@@ -38,22 +38,30 @@ for (const cell of CELLS)
               sw: document.documentElement.scrollWidth - document.documentElement.clientWidth,
               page: (document.querySelector('[data-step-page]') as HTMLElement | null)?.innerText ?? '',
               facts: q('[data-express-nix-facts], [data-tools-nix-facts]'),
-              after: q('[data-express-nix-then], [data-tools-nix-then]'),
+              after: q('[data-express-nix-then]'),
+              skip: q('[data-express-nix-skip], [data-tools-nix-skip]'),
               there: q('[data-tools-nix-there]'),
               footer: box('[data-step-footer]'),
+              clipped: [...document.querySelectorAll('[data-express-nix-facts] dd, [data-tools-nix-facts] dd')]
+                .filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth)
+                .map(e => e.textContent),
               buttons: [...document.querySelectorAll('button')].map(b => (b.textContent ?? '').trim()),
             };
           });
           console.log('MEASURE', cell.width, cell.mode, kase, JSON.stringify(m));
           await run.shot(page, `${cell.width}-${cell.mode}-${kase}`, { fullPage: true });
           expect(m.sw, `${kase}: no sideways scroll`).toBeLessThanOrEqual(0);
+          expect(m.clipped, `${kase}: no fact is cut off or runs past the window`).toEqual([]);
           expect(m.sh, `${kase}: the page is not taller than the window (${m.sh} > ${m.vh})`).toBeLessThanOrEqual(m.vh);
           expect(m.footer?.[1] ?? 0, `${kase}: the buttons are in view`).toBeLessThanOrEqual(m.vh);
           if (NIX_PAGE.has(kase)) {
             expect(m.page).toContain('Ferretry needs Nix');
             expect(m.facts).toContain('/nix, for the whole computer');
             expect(m.facts).toContain('/home/anna/.local/share/ferretry/nix/0954f7ee2f6b/profile');
-            expect(m.after).toBe('Then it installs tmux, git and Chrome.');
+            // Express says what follows; the Custom list under the facts already says it
+            expect(m.after).toBe(kase === 'custom' ? '' : 'Then it installs tmux, git and Chrome.');
+            expect(m.skip).toBe('If you skip this, tmux stays missing and no ferret can start.');
+            expect(m.facts).toContain('Programs folder');
             expect(m.buttons).toContain('Install Nix');
           }
           if (kase === 'custom-there') {

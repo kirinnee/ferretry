@@ -7,6 +7,7 @@ import {
   nixFacts,
   nixRow,
   nixThereWords,
+  skipWords,
   thenWords,
   whereWords,
   noBoxLine,
@@ -246,10 +247,10 @@ describe('nix words, the Nix step', () => {
     expect(nixFacts(look({ folder }), true)).toEqual([
       { label: 'Goes to', value: '/nix, for the whole computer' },
       { label: 'Size', value: 'About 400 MB with the programs' },
-      { label: 'Programs', value: folder.programs },
+      { label: 'Programs folder', value: folder.programs },
       { label: 'Asks', value: 'Your computer’s password, once' },
     ]);
-    expect(nixFacts(look({ folder }), false).map(fact => fact.label)).toEqual(['Goes to', 'Size', 'Programs']);
+    expect(nixFacts(look({ folder }), false).map(fact => fact.label)).toEqual(['Goes to', 'Size', 'Programs folder']);
     // no folder from the daemon: nothing is guessed
     expect(nixFacts(look(), false).map(fact => fact.label)).toEqual(['Goes to', 'Size']);
   });
@@ -257,6 +258,8 @@ describe('nix words, the Nix step', () => {
     expect(thenWords(['tmux', 'git', 'Chrome'])).toBe('Then it installs tmux, git and Chrome.');
     expect(thenWords(['tmux', 'git'])).toBe('Then it installs tmux and git.');
     expect(thenWords(['tmux'])).toBe('Then it installs tmux.');
+    expect(skipWords(true)).toBe('If you skip this, tmux stays missing and no ferret can start.');
+    expect(skipWords(false)).toBe('If you skip this, these programs stay missing.');
     expect(nixThereWords(look({ there: true, version: '2.30.0', folder }))).toBe(
       'Nix 2.30.0 is already on this computer, in /nix. Your Nix settings stay as they are.',
     );

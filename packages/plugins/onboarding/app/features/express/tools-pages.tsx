@@ -18,6 +18,7 @@ import {
   nixUsable,
   ONE_LINE_TITLE,
   passwordFromLine,
+  skipWords,
   thenWords,
 } from '../host-tools/nix-words.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
@@ -138,6 +139,11 @@ export function AskPage({
         {nixLook === undefined ? null : (
           <p className="m-0 text-cell text-muted" data-express-nix-then="">
             {thenWords(plan.head)}
+          </p>
+        )}
+        {nixLook === undefined ? null : (
+          <p className="m-0 text-cell text-muted" data-express-nix-skip="">
+            {skipWords(plan.head.includes('tmux'))}
           </p>
         )}
         {words.restarted ? (

@@ -40,7 +40,7 @@ import {
   noBoxLine,
   offeredWords,
   offLine,
-  thenWords,
+  skipWords,
   whereWords,
 } from './nix-words.ts';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
@@ -744,18 +744,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
         <div className="flex min-w-0 flex-col gap-2" data-tools-nix-step="">
           <dl className="m-0 flex flex-col gap-2" data-tools-nix-facts="">
             {nixFacts(nixLook, askNeeded).map(fact => (
-              <div key={fact.label} className="flex flex-wrap gap-x-3">
+              <div key={fact.label} className="flex min-w-0 flex-wrap gap-x-3">
                 <dt className="min-w-[72px] text-muted">{fact.label}</dt>
-                <dd className="m-0">{fact.value}</dd>
+                <dd className="m-0 min-w-0 break-words [overflow-wrap:anywhere]">{fact.value}</dd>
               </div>
             ))}
           </dl>
-          <p className="m-0 text-cell text-muted" data-tools-nix-then="">
-            {thenWords(
-              pick.map(id =>
-                id === 'chrome' ? 'Chrome' : sentenceNames([view.tools.find(row => row.id === id)?.label ?? id]),
-              ),
-            )}
+          <p className="m-0 text-cell text-muted" data-tools-nix-skip="">
+            {skipWords(pick.includes('tmux'))}
           </p>
         </div>
       ) : nixLook.there && missingAny ? (
