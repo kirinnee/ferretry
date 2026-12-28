@@ -1,0 +1,38 @@
+# Synthetic (synthetic.new) for Claude Code (its Anthropic Messages endpoint) and, on the same key, OpenCode. A subscription.
+label: Synthetic
+summary: Open models with one Synthetic key. A monthly subscription with weekly credits.
+docs: https://dev.synthetic.new/docs/guides/claude-code
+verified: '2026-12-26'
+catalog: synthetic
+unverified:
+  - 'Synthetic is a subscription (plans from $9 a month, credits that come back over the week), with extra use billed at API prices. The prices shown here are its API prices; a plan uses them at a discount.'
+  - 'No Codex: Synthetic has no Responses page.'
+  - 'How much of the weekly credit is left (its /v2/quotas read) is not shown yet.'
+  - "OpenCode's own Synthetic entry (models.dev) uses the same address, https://api.synthetic.new/openai/v1."
+  - 'No real Claude Code or OpenCode run was made against Synthetic when this was written.'
+claude:
+  env:
+    ANTHROPIC_BASE_URL:
+      value: https://api.synthetic.new/anthropic
+    ANTHROPIC_AUTH_TOKEN:
+      secretName: SYNTHETIC_API_KEY
+    ANTHROPIC_SMALL_FAST_MODEL:
+      value: hf:zai-org/GLM-5.3-Flash
+      required: false
+      description: the small model, set so no request falls back to a model of another maker
+opencode:
+  docs: https://dev.synthetic.new/docs/guides/opencode
+  env:
+    SYNTHETIC_API_KEY:
+      secretName: SYNTHETIC_API_KEY
+test:
+  kind: request
+  url: https://api.synthetic.new/v2/quotas
+  keyVariable: ANTHROPIC_AUTH_TOKEN
+  note: Reads your subscription's quota. Synthetic says this read does not count against the limits.
+quota:
+  source: transcript-pricing
+  note: Synthetic's quota read is not used yet; cost is counted from the transcript where the model has a price.
+detect:
+  hosts: [api.synthetic.new]
+  variables: [SYNTHETIC_*]
