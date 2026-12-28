@@ -98,8 +98,7 @@ describe('fy agenda item verbs', () => {
     );
     should(code).equal(2);
     should(io.stderr()).containEql('title: "Pick a colour"');
-    should(io.stderr()).containEql('need: "Which colour?"');
-    should(io.stderr()).containEql('context: "The badge is plain. It ships Friday."');
+    should(io.stderr()).containEql('now: "The badge is plain. It ships Friday.\\n\\nWhich colour?"');
     should(transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
   });
 

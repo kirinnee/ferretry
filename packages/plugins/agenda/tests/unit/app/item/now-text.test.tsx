@@ -46,7 +46,7 @@ const roundOf = (action: unknown): AgendaRound =>
     agenda: {
       title: 'Which door?',
       premise: 'A lock without a key',
-      whereWeAre: 'Every door was looked at.\n\nPick a door.',
+      whereWeAre: 'Every door was looked at.\n\nThe last door is the red one.\n\nPick a door.',
       context: '',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action, after: 'I order it.' }],
@@ -76,7 +76,7 @@ describe('a very long Now', () => {
     const page = await draw(40);
     expect(page.text()?.hasAttribute('data-folded')).toBe(true);
     // No word is cut: all of it is on the page, behind the fold.
-    expect(page.text()?.textContent).toContain('Pick a door.');
+    expect(page.text()?.textContent).toContain('The last door is the red one.');
     expect(page.press()?.textContent).toBe('Show all');
     await page.all();
     expect(page.text()?.hasAttribute('data-folded')).toBe(false);
