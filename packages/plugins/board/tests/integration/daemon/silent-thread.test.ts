@@ -80,15 +80,19 @@ const rig = () => {
     },
   };
   const clock = fastClock();
-  const db = lazyBoardDb({ workers, clock });
-  open.push(db);
-  const store = new SqliteTaskStore({
-    db,
-    serial: new KeyedSerial(),
-    diagnostics: { warn: () => undefined },
-    machineId: () => MACHINE,
-    now: () => new Date().toISOString(),
-  });
+  const over = (through: WorkersPort) => {
+    const db = lazyBoardDb({ workers: through, clock });
+    open.push(db);
+    const store = new SqliteTaskStore({
+      db,
+      serial: new KeyedSerial(),
+      diagnostics: { warn: () => undefined },
+      machineId: () => MACHINE,
+      now: () => new Date().toISOString(),
+    });
+    return { db, store };
+  };
+  const { db, store } = over(workers);
   const mark = (name: string, over: Partial<Mutation> = {}): Mutation => ({
     request: { caller: 'ferret:f1', requestId: name, digest: name, result: '"made"' },
     statements: [{ sql: 'INSERT INTO retention_marks (name, value) VALUES (?, ?)', params: [name, 'x'] }],
@@ -107,7 +111,9 @@ const rig = () => {
   const silence = (kind: Silence): void => {
     next = kind;
   };
-  return { db, store, mark, marks, timed, silence };
+  /** A thread of its own on the same file: what the one that was stuck still makes, late. */
+  const late = () => over(real);
+  return { db, store, mark, marks, timed, silence, late };
 };
 const create = async (store: SqliteTaskStore): Promise<string> =>
   await store
@@ -133,6 +139,17 @@ describe('a write whose answer never came', () => {
     await world.db.mutate(world.mark('one'));
     const again = await world.db.mutate(world.mark('one'));
     expect(again.ok && again.value.replayed).toBe(true);
+  });
+
+  test('what a later try finds there is its own only by its own result: another write with the same id is told as found', async () => {
+    const world = rig();
+    await world.marks();
+    world.silence('before');
+    const mine = world.db.mutate(world.mark('one'));
+    const theirs = world.mark('one');
+    await world.late().db.mutate({ ...theirs, request: { ...theirs.request, result: '"another"' } });
+    const wrote = await mine;
+    expect(wrote.ok && wrote.value).toMatchObject({ replayed: true, result: '"another"' });
   });
 
   test('a refusal that comes at a later try stays that refusal: nothing was made', async () => {
@@ -183,6 +200,23 @@ describe('what a person reads of it', () => {
     world.silence('after');
     expect(await create(world.store)).toBe('F2');
     expect((await world.store.many(['F1', 'F2', 'F3'] as TaskId[])).map(task => task.id)).toEqual(['F1', 'F2']);
+  });
+
+  test('a task that a stuck thread changed late is not told as saved to who wrote it meanwhile: read again, and write again', async () => {
+    const world = rig();
+    await create(world.store);
+    const write = async (store: SqliteTaskStore, title: string): Promise<string> =>
+      await store
+        .write('F1' as TaskId, async task => ({ task: { ...(task ?? boardTask()), title }, result: 'saved' }))
+        .catch((error: Error) => error.message);
+    const { store } = world.late();
+    world.silence('before');
+    const mine = write(world.store, 'Mine');
+    expect(await write(store, 'Made late')).toBe('saved');
+    expect(await mine).toContain('nothing was written');
+    expect((await world.store.get('F1' as TaskId))?.title).toBe('Made late');
+    expect(await write(world.store, 'Mine')).toBe('saved');
+    expect((await world.store.get('F1' as TaskId))?.title).toBe('Mine');
   });
 
   test('only a write that ran out is not sure; a read before it that ran out says that the board cannot be reached', async () => {

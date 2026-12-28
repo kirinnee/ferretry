@@ -121,8 +121,9 @@ export function lazyBoardDb(ports: {
   };
   /**
    * A write whose wait ran out may have been made: its answer is what is missing. So the very same write is sent again: its request id stands in the
-   * file's own transaction, so it is made once. Found there after OUR try without an answer, it is ours and told as made; found there by a first
-   * try it is somebody else's, and told as found. (An answer found there names no statements: the design store then takes no loose file away, and
+   * file's own transaction, so it is made once. Found there WITH THIS WRITE'S OWN RESULT after our try without an answer, it is ours and told as made.
+   * Any other is told as found, a first try's too: two writes of the board that moved from one version have the same id, and the other one may have
+   * been made late by a thread that was stuck. (An answer found there names no statements: the design store then takes no loose file away, and
    * retention counts none moved; both do it at their next pass.) Still open when the time is over: `timeout`, which says that nobody knows.
    */
   const written = async (mutation: Mutation, options?: CallOptions): Promise<DbResult<MutationAnswer>> => {
@@ -145,7 +146,10 @@ export function lazyBoardDb(ports: {
       if (left <= WRITE_AGAIN_MS) return first;
       await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
       const again = await once(Math.min(DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS));
-      if (again.ok) return again.value.replayed ? { ok: true, value: { ...again.value, replayed: false } } : again;
+      if (again.ok)
+        return again.value.replayed && again.value.result === mutation.request.result
+          ? { ok: true, value: { ...again.value, replayed: false } }
+          : again;
       if (NOT_MADE.has(again.error.kind)) return again;
     }
   };
