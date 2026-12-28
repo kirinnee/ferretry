@@ -175,16 +175,20 @@ describe('what the clock and a still page do to the pace', () => {
     expect(r.acked.map(each => each.sessionId)).toEqual([1, 2, 3, 4]);
   });
 
-  it('never waits longer than the gap itself when the clock was set back', () => {
+  it('goes on after one gap when the clock was set back, not after the whole step', () => {
     const r = rig(200);
     r.pacer.arrived(1);
+    r.advance(10);
     r.pacer.arrived(2);
-    // the clock is set back ten seconds: the due time is then ten seconds off, and the wait is cut to one gap
+    // the clock is set back ten seconds while the second waits
     r.clock.now -= 10_000;
     r.pacer.changed();
-    expect(r.timers.size).toBe(1);
-    const due = [...r.timers.values()][0]?.due ?? 0;
-    expect(due - r.clock.now).toBeLessThanOrEqual(200);
+    // one gap later, and not fifty, the picture is acknowledged
+    r.advance(250);
+    expect(r.acked.map(each => each.sessionId)).toEqual([1, 2]);
+    r.pacer.arrived(3);
+    r.advance(250);
+    expect(r.acked.map(each => each.sessionId)).toEqual([1, 2, 3]);
   });
 });
 

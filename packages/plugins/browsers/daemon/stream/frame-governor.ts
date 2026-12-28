@@ -204,6 +204,8 @@ export class BrowserFrameGovernor<TFrame> {
     if (!this.sinkWritable) return;
 
     const now = this.clock.now();
+    // A clock set back leaves the last output ahead of now: it counts from now, so a waiting frame goes after one interval, not after the whole step.
+    if (this.lastOutputAt !== undefined && now < this.lastOutputAt) this.lastOutputAt = now;
     if (this.lastOutputAt !== undefined && now - this.lastOutputAt < this.minIntervalMs) {
       this.schedule();
       return;
@@ -230,19 +232,17 @@ export class BrowserFrameGovernor<TFrame> {
     if (this.activeSession === undefined || this.pending === undefined) return;
     if (this.timer !== undefined || !this.sinkWritable) return;
     const now = this.clock.now();
+    if (this.lastOutputAt !== undefined && now < this.lastOutputAt) this.lastOutputAt = now;
     const dueAt = this.lastOutputAt === undefined ? now : this.lastOutputAt + this.minIntervalMs;
     if (dueAt <= now) {
       this.flush();
       return;
     }
     const expectedSession = this.activeSession;
-    this.timer = this.clock.schedule(
-      () => {
-        this.timer = undefined;
-        if (expectedSession !== this.activeSession) return;
-        this.flush();
-      },
-      Math.min(dueAt - now, this.minIntervalMs),
-    );
+    this.timer = this.clock.schedule(() => {
+      this.timer = undefined;
+      if (expectedSession !== this.activeSession) return;
+      this.flush();
+    }, dueAt - now);
   }
 }

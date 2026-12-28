@@ -222,19 +222,20 @@ describe('browser frame governor', () => {
     should(sink.written).deepEqual(['frame-1']);
   });
 
-  it('should never wait longer than one interval for a waiting frame, whatever the clock was set to', () => {
-    // Arrange: a frame went out, then the computer's clock was set back ten seconds
+  it('should go on after one interval when the clock was set back, not after the whole step', () => {
+    // Arrange: a frame went out, then the clock was set back ten seconds
     const { clock, sink, governor } = build();
     governor.bind('session-1');
     governor.capture('session-1', 'frame-1', () => undefined);
     clock.advance(-10_000);
 
-    // Act
+    // Act: a frame waits, and one interval goes by
     governor.capture('session-1', 'frame-2', () => undefined);
-
-    // Assert: the frame is looked at again within one interval, not after the whole step
-    should(clock.armedDelay).belowOrEqual(66);
     should(sink.written).deepEqual(['frame-1']);
+    clock.advance(66);
+
+    // Assert
+    should(sink.written).deepEqual(['frame-1', 'frame-2']);
   });
 
   it('should release the oldest acknowledgement when the window is full, and keep the newest frame', () => {
