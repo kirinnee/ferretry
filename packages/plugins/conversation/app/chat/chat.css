@@ -2631,6 +2631,72 @@ button.fy-context-ring::after {
 }
 
 /* WHAT A MESSAGE UNDER AN OPEN ASK IS ABOUT (`about-ask-chip.tsx`): a small chip on the message box; a long topic is cut at a word, on two lines at most. */
+/* ONE MESSAGE BOX (item-box.ts): the chat's and the item's stand in the same place, one of them on the screen. The other keeps its width and its
+   heights, so it comes back as it was, and takes no room. */
+.kt-chat-surface:has(> .fy-item-box) {
+  position: relative;
+}
+[data-chat-foot='away'] {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.fy-item-box {
+  flex: none;
+  min-width: 0;
+}
+/* The element the item's box is drawn in, wherever it stands: no box of its own in the layout. */
+.fy-item-box__own {
+  display: contents;
+}
+.fy-box-to {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  min-width: 0;
+  min-height: 2rem;
+  padding-inline: var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-box-to__who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-box-to__who > b {
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+:root button.fy-box-to__switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+/* A finger's worth of room around a small word. */
+.fy-box-to__switch::after {
+  position: absolute;
+  inset: -6px -8px;
+  content: '';
+}
+.fy-box-to__switch:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+}
 .fy-about-ask {
   display: inline-flex;
   align-items: center;
