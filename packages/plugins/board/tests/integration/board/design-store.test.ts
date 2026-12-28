@@ -325,3 +325,18 @@ test('a state this build does not know is unreadable, never guessed at', async (
   );
   expect(said).toContain('cannot be read');
 });
+
+test('a part of a kind this build does not know, and a version whose words are no JSON, are unreadable too', async () => {
+  const world = await rig();
+  const sha = await send(world, C1, 'one');
+  await world.store.add(C1, record(1, ['one']), [], request('r1'));
+  await open.pop()?.close();
+  const file = new Database(join(world.home, 'state', 'board', 'designs.sqlite'));
+  file.run("UPDATE design_parts SET kind = 'film'");
+  file.run("UPDATE designs SET body = 'no json'");
+  file.close();
+  const again = await rig(world.home);
+  const said = async (look: Promise<unknown>): Promise<string> => await look.then(() => 'read', String);
+  expect(await said(again.store.part(C1, sha))).toContain('cannot be read');
+  expect(await said(again.store.record(C1, 1))).toContain('cannot be read');
+});

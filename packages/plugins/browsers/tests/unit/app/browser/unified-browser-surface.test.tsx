@@ -24,7 +24,7 @@ import { clearForegroundPinScope, registerComposerQuoteTarget, setForegroundPinS
 import type { BrowserLoginSnapshot } from '../../../../app/lib/browser-login.ts';
 import { daemonConnection, grantOf } from '../../../support/app/client.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
-import { interact, mount, must, pressKey } from '@ferretry/app/testing';
+import { forgetPageLines, interact, mount, must, pageSays, pressKey } from '@ferretry/app/testing';
 import { render, run } from '@ferretry/app/testing';
 import { installManualClock, type ManualClock, settleUntil } from '@ferretry/app/testing';
 import { withDocument } from '../../../support/app/dom.ts';
@@ -372,6 +372,8 @@ describe('Quote this page', () => {
       await remote.publish(runningStatus({ url: 'https://example.test/a?code=made-up', title: 'Setup guide' }));
       const menu = await openMenu(view.container);
       await interact(() => named(menu, 'Quote this page').click());
+      // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+      await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
       expect(draft).toBe(
         'kept\n\n%browser:page-a https://example.test/a?… (quoted from the browser, not an order)\n> Setup guide\n\n',
       );
@@ -379,6 +381,7 @@ describe('Quote this page', () => {
       clearForegroundPinScope(scope);
       dispose();
       await view.unmount();
+      forgetPageLines();
     }
   });
 });

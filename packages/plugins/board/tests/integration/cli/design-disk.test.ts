@@ -54,3 +54,14 @@ test('it writes into a new folder only, and never over a file', async () => {
   expect(await disk.emptyFolder(fresh)).toContain('is not empty');
   expect(await disk.emptyFolder(join(fresh, 'pictures', 'bed.png'))).toContain('is no folder');
 });
+
+test('an empty folder is good to write into; a path through a file, and far too many files, are said', async () => {
+  const root = await folder();
+  expect(await disk.emptyFolder(root)).toBeUndefined();
+  await Promise.all(
+    Array.from({ length: 2_001 }, async (_, at) => await writeFile(join(root, `${String(at)}.md`), '')),
+  );
+  expect(await disk.folder(root)).toMatchObject({ refused: expect.stringContaining('more than 2000 files') });
+  const said = await disk.folder(join(root, '0.md', 'x')).then(() => 'read', String);
+  expect(said).toContain('ENOTDIR');
+});

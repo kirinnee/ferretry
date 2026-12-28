@@ -13,10 +13,8 @@ import { SqliteDesignStore } from './adapters/store/design-store.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import type { SerialRun } from './lib/projects/serial.ts';
-import { commentLines } from './lib/work/design-comment-rules.ts';
-import { DesignComments } from './lib/work/design-comments.ts';
-import type { DesignHeard, DesignStore, DesignTold } from './lib/work/design-ports.ts';
-import { parseDesignEntry } from './lib/work/design-rules.ts';
+import type { DesignStore, DesignTold } from './lib/work/design-ports.ts';
+import { namePages, parseDesignEntry } from './lib/work/design-rules.ts';
 import { DesignService } from './lib/work/design-service.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
 import type { SpecService } from './lib/work/spec-service.ts';
@@ -104,7 +102,7 @@ const answerLine = (told: DesignTold): string => {
       return `The owner approved ${design}, but ${ref} could not go on by itself: ${sentence(told.holds)} Settle that, then go on.`;
     if (told.task.work.kind === 'find-out')
       return `The owner approved ${design}: it is the result, and the task is done.`;
-    return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>), and name the pages it stands on, like &${id}/<page>.`;
+    return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>). ${namePages(id)}`;
   }
   const words = (told.words ?? '').trim();
   return words === ''

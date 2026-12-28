@@ -5,6 +5,7 @@
  * the spec. Each of those can be done again: after a crash the same answer finds the version approved already and only brings the task after it.
  */
 import { createHash } from 'node:crypto';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import {
   type DesignApproveRequest,
   type DesignMissingAnswer,
@@ -50,6 +51,7 @@ import {
   HANDED_OVER,
   designStanding,
   freeDesignBlock,
+  namePages,
   notTiny,
   pictureTypeOf,
   shownVersion,
@@ -507,7 +509,7 @@ export class DesignService {
       const next = this.ports.work.valid(
         withEvent(
           freed,
-          { type: 'note', text: text.slice(0, NOTE_LENGTH) },
+          { type: 'note', text: clipAtWord(text, NOTE_LENGTH) },
           { now, actor: await this.ports.work.actorOf(caller) },
         ),
       );
@@ -655,7 +657,7 @@ export class DesignService {
     const found: StoredDesign['decisions'] = [];
     for (const page of pages)
       for (const words of newDecisionsIn(await this.textOf(id, page.sha)))
-        found.push({ page: page.id, words: words.slice(0, 400) });
+        found.push({ page: page.id, words: clipAtWord(words, 400) });
     return found;
   }
 
@@ -676,14 +678,11 @@ export class DesignService {
   private async note(id: TaskId, caller: BoardCaller, text: string): Promise<void> {
     const actor = await this.ports.work.actorOf(caller);
     await this.ports.host.write(id, async current => ({
-      task:
-        current === undefined
-          ? null
-          : withEvent(
-              current,
-              { type: 'note', text: text.slice(0, NOTE_LENGTH) },
-              { now: this.ports.work.clock.now(), actor },
-            ),
+      task: withEvent(
+        this.requireRow(current, id),
+        { type: 'note', text: clipAtWord(text, NOTE_LENGTH) },
+        { now: this.ports.work.clock.now(), actor },
+      ),
       result: undefined,
     }));
   }
@@ -756,4 +755,4 @@ const handedNote = (record: DesignRecord, pages: number): string => {
 };
 
 const writeSpec = (task: Task): string =>
-  `write its spec from it (fy task spec ${task.id} --file <file>) and name the pages it stands on, like &${task.id}/<page>.`;
+  `write its spec from it (fy task spec ${task.id} --file <file>). ${namePages(task.id)}`;

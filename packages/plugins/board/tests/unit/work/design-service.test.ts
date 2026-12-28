@@ -203,7 +203,64 @@ describe('handing a design over', () => {
   });
 });
 
+test('an item that could not be closed holds no yes back', async () => {
+  const world = designWorld([inDiscovery()]);
+  await world.hand(F1, PAGES, LEAD);
+  world.fail.close = new Error('Asks is away');
+  expect((await world.service.approve(F1, { version: 1 }, OWNER)).design.state).toBe('approved');
+  expect(world.warned.join()).toContain('was not closed: Asks is away');
+});
+
+describe('the topic the question stands on', () => {
+  const without = (): Task => {
+    const { topic: _topic, ...work } = inDiscovery().work;
+    return { ...inDiscovery(), work };
+  };
+  test('a task with none is put on the project’s own', async () => {
+    const world = designWorld([without()], { standingTopics: true });
+    await world.hand(F1, PAGES, LEAD);
+    expect(world.items[0]?.topic).toEqual({ ferret: 'board', id: 'A900' });
+  });
+  test('none can be made: the design waits all the same, and the answer says where the yes is', async () => {
+    const world = designWorld([without()]);
+    const { design, next } = await world.hand(F1, PAGES, LEAD);
+    expect(design.state).toBe('waits');
+    expect(next).toContain('no topic could be made for the question');
+    expect(world.items).toEqual([]);
+  });
+});
+
+describe('what its ferret is told to do next', () => {
+  test('a find-out that needs no yes has its result', async () => {
+    const world = designWorld([findOut({ askedBy: 'agent' })], OWN);
+    expect((await world.hand(F1, PAGES, LEAD)).next).toContain('it is the result');
+  });
+  test('a later version that needs no yes: look at the spec', async () => {
+    const world = designWorld([ofFerret()], OWN);
+    await world.hand(F1, PAGES, LEAD);
+    await world.spec.write(F1, { markdown: spec(LARGE) }, LEAD);
+    expect(world.task(F1).work.stage).toBe('work');
+    expect((await world.hand(F1, { start: PAGES.start }, LEAD)).next).toContain('counts now and needs no yes');
+  });
+  test('a hand-over sent again after a newer one', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD, { requestId: 'r1' });
+    await world.hand(F1, { start: PAGES.start }, LEAD);
+    expect((await world.hand(F1, PAGES, LEAD, { requestId: 'r1' })).next).toContain('is not the one that counts');
+  });
+});
+
 describe('who is asked', () => {
+  test('a topic that has no word, and what always comes to the owner, each with its own reason', async () => {
+    const reasonOf = async (task: Task): Promise<string | undefined> => {
+      const world = designWorld([task]);
+      return (await world.hand(F1, PAGES, LEAD)).design.reasons[0]?.text;
+    };
+    expect(await reasonOf(ofFerret())).toContain('nobody said that this topic may go on by itself');
+    expect(await reasonOf({ ...ofFerret(), title: 'Delete the old records' })).toContain(
+      'it is about deleting something',
+    );
+  });
   test('a ferret’s own design on a topic that runs by itself needs no yes: the task goes on to its spec', async () => {
     const world = designWorld([ofFerret()], OWN);
     const { design, next } = await world.hand(F1, PAGES, LEAD);
@@ -384,6 +441,8 @@ describe('a design that waits holds its task', () => {
     await world.work.move(F1, { stage: 'discovery', reason: 'again' }, LEAD);
     await world.work.move(F1, { stage: 'spec', reason: 'by hand', discovery: CLEAR() }, OWNER);
     expect(world.task(F1).work.stage).toBe('spec');
+    await world.spec.write(F1, { markdown: spec(LARGE) }, LEAD);
+    expect(world.raised.approvals[0]?.design).toBe('You have not said yes to the design of this task.');
   });
   test('a find-out is not done before it', async () => {
     const world = designWorld([findOut()]);
@@ -448,6 +507,12 @@ describe('a design that was taken back', () => {
     await world.service.withdraw(F1, { reason: 'x' }, LEAD);
     expect((await world.service.withdraw(F1, { reason: 'x' }, LEAD)).next).toContain('before');
     expect((await refusal(world.service.withdraw(F2, { reason: 'x' }, LEAD))).code).toBe('not-found');
+  });
+  test('answered in the same moment: the answer stands', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    world.designs.change = async () => false;
+    expect((await refusal(world.service.withdraw(F1, { reason: 'x' }, LEAD))).code).toBe('version-conflict');
   });
   test('nothing to take back', async () => {
     const world = designWorld([inDiscovery()]);
@@ -570,6 +635,10 @@ describe('pages and pictures', () => {
     expect(
       (await refusal(world.service.keepPart(F1, shaOf('a\u0000'), { kind: 'page', text: 'a\u0000' }, LEAD))).code,
     ).toBe('invalid');
+    const large = 'ü'.repeat(60 * 1024);
+    expect(
+      (await refusal(world.service.keepPart(F1, shaOf(large), { kind: 'page', text: large }, LEAD))).message,
+    ).toContain('more than');
     const content = { pages: [{ id: 'a', title: 'A', sha: shaOf('a'), bytes: 1 }], pictures: [] };
     expect((await refusal(world.service.hand(F1, { content }, LEAD))).message).toContain('are not here');
   });
