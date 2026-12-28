@@ -611,7 +611,7 @@ It never lies over another page.
 
 **The top is short and always there** (`app/views/detail/task-page.tsx`): the title with the **summary** as one line under it, the stage, who works on
 it and its open pull request; a question that waits for the owner's answer; then the **premise**, the **context** and the owner's **ask** (verbatim, with its
-clarifications) as small cards. A repeated `--premise` / `--context` is one bullet each. A card shows two lines where it is wide and three where it is narrow, the rest behind "More"; one that was never
+clarifications) as small boxes. A repeated `--premise` / `--context` is one bullet each. A box shows two lines where it is wide and three where it is narrow, the rest behind "More"; one that was never
 written is not there.
 
 **Under it, one tab for each thing the task has** (`app/lib/task-tabs.ts`), in this order:
