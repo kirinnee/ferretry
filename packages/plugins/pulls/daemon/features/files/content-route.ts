@@ -1,4 +1,6 @@
 import { ApiError, type CallContext } from '@ferretry/kernel/contract';
+import { isPicturePath } from '@ferretry/std';
+import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import {
   CONTENT_SIDES,
@@ -50,6 +52,19 @@ function shapeContent(body: unknown): PullContentAnswer {
   return { kind: 'text', text, sha };
 }
 
+/** What the seam says of one file with a picture's name, as an answer of ours. */
+async function pictureContent(
+  accounts: Pick<GitAccountsApi, 'picture'>,
+  account: Parameters<GitAccountsApi['picture']>[0],
+  file: Parameters<GitAccountsApi['picture']>[1],
+): Promise<PullContentAnswer> {
+  const read = await accounts.picture(account, file);
+  if (read.kind === 'unknown') return { kind: 'unreadable' };
+  if (read.kind !== 'picture') return { kind: read.kind };
+  const { buffer, byteOffset, byteLength } = read.bytes;
+  return { kind: 'picture', type: read.type, base64: Buffer.from(buffer, byteOffset, byteLength).toString('base64') };
+}
+
 async function commitOf(
   github: GithubClient,
   scope: { project: string; account: Parameters<GithubClient['get']>[0]['account'] },
@@ -69,12 +84,12 @@ async function commitOf(
 }
 
 /**
- * `GET /v1/pulls/:project/:repo/:number/content?side=base|head&path=<file>`: one Markdown file of the PR at its base
- * commit (GitHub's `base.sha`; the real seam refuses a `compare/a...b` path, so the merge base is not asked for) or
- * its head commit, as text or the reason there is none. The repository must be one the project holds. The old
- * side may only name a file the PR changes (by its new or its previous name); the head side may name any Markdown file at
- * the head commit, because a file the PR did not change is opened from the tree. A conditional read: an unchanged file
- * answers from the cache (`304`) and costs no rate limit.
+ * `GET /v1/pulls/:project/:repo/:number/content?side=base|head&path=<file>`: one file of the PR that can be drawn, at its
+ * base commit (GitHub's `base.sha`; the real seam refuses a `compare/a...b` path, so the merge base is not asked for) or
+ * its head commit, or the reason there is none. The repository must be one the project holds. The old side may only name
+ * a file the PR changes (by its new or its previous name); the head side may name any such file at the head commit,
+ * because a file the PR did not change is opened from the tree. Markdown is a conditional read: an unchanged file answers
+ * from the cache (`304`) and costs no rate limit. A picture is read as bytes (`GitAccountsApi.picture`) and kept nowhere.
  */
 export const contentHandler =
   (services: PullsServices): EndpointHandler<typeof PullEndpoints.content> =>
@@ -89,7 +104,8 @@ export const contentHandler =
       throw new ApiError(400, 'that is not a repository and pull request number', PULLS_CODES.refused);
     if (!(CONTENT_SIDES as readonly string[]).includes(side))
       throw new ApiError(400, 'side is base or head', PULLS_CODES.refused);
-    if (!isReadablePath(path)) throw new ApiError(400, 'that is not a Markdown file path', PULLS_CODES.refused);
+    if (!isReadablePath(path))
+      throw new ApiError(400, 'that is not the path of a Markdown file or a picture', PULLS_CODES.refused);
     const target = await resolveTarget(services, params.project, repo);
     if (!target.ok) throw new ApiError(target.status, target.message, target.code);
     const scope = { project: target.project, account: target.account };
@@ -109,6 +125,13 @@ export const contentHandler =
     }
 
     const commit = await commitOf(services.github, scope, root, number, side as ContentSide);
+    if (isPicturePath(path))
+      return await pictureContent(services.accounts, target.account, {
+        owner: repo.owner,
+        repo: repo.name,
+        path,
+        commit,
+      });
     const encoded = path.split('/').map(encodeURIComponent).join('/');
     const read = await services.github.get({ ...scope, path: `${root}/contents/${encoded}?ref=${commit}` });
     if (!read.ok) {

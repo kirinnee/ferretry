@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { FetchGithubHttp } from '../../../daemon/adapters/github-http.ts';
+import { breathe } from '../../support/breathe.ts';
 
 interface Seen {
   readonly method: string;
@@ -47,7 +48,11 @@ const loopback: FetchPort = {
     return await fetch(`http://127.0.0.1:${server.port}${target.pathname}${target.search}`, init);
   },
 };
-const http = new FetchGithubHttp(loopback);
+let pauses = 0;
+const http = new FetchGithubHttp(loopback, async () => {
+  pauses += 1;
+  await breathe();
+});
 const reset = (next: typeof answer = () => new Response('{}')) => {
   seen = [];
   reached = [];
@@ -176,6 +181,44 @@ describe('a request that carried a token never gets it echoed back', () => {
     expect(got.headers.link).toBe('[redacted]');
   });
 
+  test('a file of 200,000 characters is passed on whole; one that holds the bearer is not', async () => {
+    const lines = Array.from(
+      { length: 5000 },
+      (_, at) => `Bed ${String(at)}: water at ${String(at % 24)}:00, see [the plan](${String(at)}.md)`,
+    );
+    const file = (text: string) => ({
+      type: 'file',
+      encoding: 'base64',
+      content: Buffer.from(text).toString('base64'),
+    });
+    const read = async (text: string): Promise<unknown> => {
+      reset(() => json(file(text)));
+      const url = 'https://api.github.com/repos/octo/demo/contents/docs/beds.md';
+      return (await http.request({ method: 'GET', url, bearer: 'gho_FAKE_BEARER_0123456789' })).body;
+    };
+    const long = lines.join('\n');
+    expect(long.length).toBeGreaterThan(200_000);
+    pauses = 0;
+    expect(await read(long)).toEqual(file(long));
+    expect(pauses, 'the daemon gets its turn between two windows').toBeGreaterThan(10);
+    expect(await read(`${long}\ngho_FAKE_BEARER_0123456789`)).toEqual({ ...file(long), content: '[redacted]' });
+  });
+
+  test('a file whose base64 has a wrong last letter, and one that is no text, are passed on; with the bearer in it neither is', async () => {
+    const bearer = 'gho_FAKE_BEARER_0123456789';
+    const read = async (content: string): Promise<unknown> => {
+      reset(() => json({ type: 'file', encoding: 'base64', content }));
+      const url = 'https://api.github.com/repos/octo/demo/contents/docs/beds.bin';
+      return (await http.request({ method: 'GET', url, bearer })).body;
+    };
+    const picture = (more = ''): string => Buffer.from([0x89, 0xff, 0x00, ...Buffer.from(more)]).toString('base64');
+    // 'QR==' reads as 'A', which is written 'QQ=='.
+    for (const content of ['QR==', picture()])
+      expect(await read(content)).toEqual({ type: 'file', encoding: 'base64', content });
+    for (const content of [`QR==${bearer}`, picture(` ${bearer} `)])
+      expect(await read(content)).toEqual({ type: 'file', encoding: 'base64', content: '[redacted]' });
+  });
+
   test('an answer too deep to check is refused, not passed on unchecked', async () => {
     reset(() => new Response(`${'['.repeat(200)}${']'.repeat(200)}`));
     const failure = await refusal(
@@ -245,7 +288,7 @@ describe('the one PUT is a pull request’s merge', () => {
 });
 
 describe('a transport that fails says only its KIND', () => {
-  const failing = (error: unknown) => new FetchGithubHttp({ request: async () => Promise.reject(error) });
+  const failing = (error: unknown) => new FetchGithubHttp({ request: async () => Promise.reject(error) }, breathe);
   const failure = async (error: unknown) =>
     await refusal(
       failing(error).request({ method: 'GET', url: 'https://api.github.com/user', bearer: 'ghu_realbearer1234567890' }),
@@ -290,9 +333,12 @@ describe('an answer that is too big', () => {
   });
 
   test('a response with no body at all reads as empty', async () => {
-    const bodiless = new FetchGithubHttp({
-      request: async () => ({ status: 200, body: null, headers: new Headers() }) as Response,
-    });
+    const bodiless = new FetchGithubHttp(
+      {
+        request: async () => ({ status: 200, body: null, headers: new Headers() }) as Response,
+      },
+      breathe,
+    );
     expect(await bodiless.request({ method: 'GET', url: 'https://api.github.com/zen' })).toEqual({
       status: 200,
       body: undefined,
@@ -332,11 +378,14 @@ describe('the status of an api.github.com answer is reported when its headers ar
     const said: number[] = [];
     await http.request({ method: 'GET', url: 'https://api.github.com/user', onApiStatus: s => said.push(s) });
     expect(said).toEqual([200]);
-    const down = new FetchGithubHttp({
-      request: async () => {
-        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+    const down = new FetchGithubHttp(
+      {
+        request: async () => {
+          throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+        },
       },
-    });
+      breathe,
+    );
     await refusal(down.request({ method: 'GET', url: 'https://api.github.com/user', onApiStatus: s => said.push(s) }));
     expect(said).toEqual([200]);
   });

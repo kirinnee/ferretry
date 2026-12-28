@@ -25,7 +25,7 @@ type Written = Exclude<TaskDocumentKind, 'spec'>;
 export const documentText = (kind: Written, task: TaskView, children: readonly ChildOf[]): string | null =>
   kind === 'plans' ? plansText(task, children) : kind === 'discovery' ? discoveryText(task) : resultText(task);
 
-/** One of the three, from its text. */
+/** One of the three, from its text. Plans and what was found stand letter for letter, with nothing live in them: the next step is decided on them. */
 export function WrittenDocument({
   kind,
   task,
@@ -38,7 +38,7 @@ export function WrittenDocument({
   const steps = kind === 'result' ? task.howToTest.trim() : '';
   return (
     <WorkDocument
-      pages={[{ id: kind, title: DOCUMENT_NAMES[kind], markdown: text }]}
+      pages={[{ id: kind, title: DOCUMENT_NAMES[kind], markdown: text, approved: kind !== 'result' }]}
       state={null}
       task={task.id}
       terms={task.terms}

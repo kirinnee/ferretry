@@ -8,7 +8,7 @@
  */
 import { ApiError, type Log, type StatePort } from '@ferretry/kernel/contract';
 import type { ProjectsApi, ProjectInfo, ProjectSettings } from '@ferretry/plugin-projects/contract';
-import { type ProjectId } from '@ferretry/plugin-projects/contract';
+import type { ProjectId } from '@ferretry/plugin-projects/contract';
 import {
   BACKUP_DEBOUNCE_MS,
   BACKUP_MAX_PROJECTS,

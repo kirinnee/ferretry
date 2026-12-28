@@ -1,4 +1,4 @@
-import { askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
+import { askIdOfTopicReference, askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 import type { z } from 'zod';
 import {
   type BoardActivityFilter,
@@ -141,9 +141,9 @@ export function createPrLinks(options: BoardCreateOptions): string[] {
   return trimmedAll(options.pr).map(requirePrUrl);
 }
 
-/** The ask `--approval` / `--thread` names, in any spelling `fy ask` takes (`^A12`, the older `!A12` / `?A12`, `A12`). */
-const requireAgendaFlag = (flag: string, value: string): string => {
-  const parsed = AskIdTextSchema.safeParse(stripAskReferenceSigil(value));
+/** The ask `--approval` / `--thread` names, in any spelling `fy ask` takes (`^A12`, the older `!A12` / `?A12`, `A12`), or a topic (`T12`). */
+export const requireAgendaFlag = (flag: string, value: string): string => {
+  const parsed = AskIdTextSchema.safeParse(askIdOfTopicReference(value.trim()) ?? stripAskReferenceSigil(value));
   return parsed.success
     ? parsed.data
     : refuse(

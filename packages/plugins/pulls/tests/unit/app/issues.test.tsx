@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
+import { dropKept, keptKey } from '../../../app/features/compose/kept-words.ts';
 import { IssuePageView } from '../../../app/features/issues/issue-page.tsx';
 import { IssuesSection } from '../../../app/features/issues/issues-section.tsx';
 import { ageLabel, checkedLabel, CODE_WORDS, isOld, OLD_AFTER_MS } from '../../../app/features/issues/model.ts';
@@ -56,6 +57,8 @@ let open: Mounted | undefined;
 afterEach(async () => {
   await open?.unmount();
   open = undefined;
+  // Words kept for later belong to one test.
+  dropKept(keptKey('workstation', ADDRESS));
 });
 
 const q = (selector: string): HTMLElement => must(open?.container.querySelector<HTMLElement>(selector), selector);
@@ -64,12 +67,15 @@ const click = async (element: Element): Promise<void> => {
   await interact(() => element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
 };
 
-/** A daemon that answers each call with the next scripted step (a value, or an Error to refuse with). */
+const POSTER = 'GET /v1/pulls/:project/:repo/:number/poster';
+/** A daemon that answers each call with the next scripted step (a value, or an Error to refuse with). Who a comment goes out as is
+ * answered apart: every issue page asks it, and no script counts it. */
 const scripted = (...steps: unknown[]) => {
   const calls: Array<{
     route: string;
     params?: Record<string, string>;
     headers?: Record<string, string>;
+    body?: unknown;
     signal?: AbortSignal;
   }> = [];
   let at = 0;
@@ -78,6 +84,7 @@ const scripted = (...steps: unknown[]) => {
       route: string,
       init?: { params?: Record<string, string>; headers?: Record<string, string>; signal?: AbortSignal },
     ) => {
+      if (route === POSTER) return { id: 'github-1', login: 'me-fake' };
       calls.push({ route, ...init });
       const step = steps[Math.min(at, steps.length - 1)];
       at += 1;
@@ -304,7 +311,12 @@ describe('the issue page', () => {
     const world = await openPage([
       pageOf(
         {},
-        { labels: [{ name: 'bug' }, { name: 'help wanted' }], assignees: ['amy', 'bob'], title: 'Export is broken' },
+        {
+          state: 'open',
+          labels: [{ name: 'bug' }, { name: 'help wanted' }],
+          assignees: ['amy', 'bob'],
+          title: 'Export is broken',
+        },
       ),
     ]);
     expect(world.calls[0]).toMatchObject({
@@ -313,7 +325,7 @@ describe('the issue page', () => {
     });
     expect(q('[data-issue-header]').textContent).toContain('Export is broken');
     expect(q('[data-issue-header]').textContent).toContain('#7');
-    expect(q('[data-issue-header]').textContent).toContain('Open');
+    expect(q('[data-issue-state]').textContent).toBe('Open');
     expect(all('[data-issue-header] [data-issue-label]').map(label => label.textContent)).toEqual([
       'bug',
       'help wanted',
@@ -336,17 +348,84 @@ describe('the issue page', () => {
     expect(conversation.querySelector('[data-gh-image]')?.textContent).toContain('image: pic');
   });
 
-  it('an empty description says so; comments are read only with a link to comment on GitHub', async () => {
+  it('an empty description says so, and the issue on GitHub is one press away', async () => {
     await openPage([pageOf({}, { body: '  ' })]);
     expect(q('[data-issue-conversation]').textContent).toContain('No description provided.');
     const link = must(
       all('[data-issue-conversation] a[href="https://github.com/octo-fake/demo/issues/7"]').find(
-        anchor => anchor.textContent === 'Comment on GitHub',
+        anchor => anchor.textContent === 'Open on GitHub',
       ),
-      'the comment link',
+      'the link to GitHub',
     );
     expect(link.getAttribute('rel')).toContain('noopener');
-    expect(all('textarea, [data-issue-conversation] form')).toHaveLength(0);
+  });
+
+  it('says how an issue was closed, and nothing about a state it was not told', async () => {
+    for (const [state, words] of [
+      ['closed', 'Closed'],
+      ['not-planned', 'Closed as not planned'],
+      ['duplicate', 'Closed as a duplicate'],
+    ] as const) {
+      await openPage([pageOf({}, { state })]);
+      expect(q('[data-issue-state]').textContent).toBe(words);
+      await open?.unmount();
+    }
+    await openPage([pageOf()]);
+    expect(all('[data-issue-state]')).toHaveLength(0);
+  });
+
+  it('writes a comment as the account on the button, by one press, and reads the issue again', async () => {
+    const world = await openPage([
+      pageOf(),
+      { kind: 'posted', id: '9', url: 'https://github.com/octo-fake/demo/issues/7#issuecomment-9', replayed: false },
+      pageOf(),
+    ]);
+    expect(all('textarea')).toHaveLength(0);
+    await click(q('[data-compose-open]'));
+    expect(q('[data-compose] h3').textContent).toBe('Comment on this issue');
+    const box = q('textarea') as HTMLTextAreaElement;
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'The hose is new.');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const send = must(
+      all('[data-compose] button').find(button => button.textContent === 'Post as @me-fake'),
+      'the button that posts',
+    );
+    await click(send);
+    await settleUntil(() => world.calls.length === 3, 'the issue read again', interact);
+    expect(world.calls[1]).toMatchObject({
+      route: 'POST /v1/pulls/:project/:repo/issues/:number/comment',
+      params: { project: PROJECT, repo: 'octo-fake~demo', number: '7' },
+      body: { body: 'The hose is new.', account: { id: 'github-1', login: 'me-fake' } },
+    });
+    expect(world.calls[1]?.headers?.['x-fy-request-id']).toBeDefined();
+    expect(world.calls[2]?.route).toBe('GET /v1/pulls/:project/:repo/issues/:number');
+    expect(q('[data-compose-posted]').textContent).toContain('Posted');
+  });
+
+  it('an answer that did not come is looked up on the issue before it can be sent again', async () => {
+    const world = await openPage([pageOf(), { kind: 'unknown' }, pageOf()]);
+    await click(q('[data-compose-open]'));
+    const box = q('textarea') as HTMLTextAreaElement;
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'The hose is new.');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(
+      must(
+        all('[data-compose] button').find(button => button.textContent === 'Post as @me-fake'),
+        'the button that posts',
+      ),
+    );
+    await settleUntil(
+      () => open?.container.textContent?.includes('It is not there: post again') === true,
+      'the doubt',
+      interact,
+    );
+    expect(new Set(world.calls.slice(2).map(call => call.route))).toEqual(
+      new Set(['GET /v1/pulls/:project/:repo/issues/:number']),
+    );
   });
 
   it('shows twenty comments and the rest on a press; a truncated list says so', async () => {

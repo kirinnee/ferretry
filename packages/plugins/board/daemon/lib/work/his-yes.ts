@@ -59,7 +59,7 @@ export const yesThatCounts = (task: Task, to: CardPhase): StandingYes | undefine
   if (onHisLeave(task)) return 'leave';
   if (triage === undefined) return undefined;
   const triaged = task.history.findLast(event => event.type === 'triaged')?.at;
-  if (triage.quick === true && counts(triaged)) return 'tiny';
+  if (triage.quick === true && kind !== 'find-out' && counts(triaged)) return 'tiny';
   if (origin?.kind === 'mitigation' && !triage.risk.tags.some(tag => HARD.has(tag)) && counts(triaged))
     return 'mitigation';
   return kind === 'find-out' && to === 'done' && !isFour(task) ? 'answer' : undefined;

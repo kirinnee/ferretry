@@ -96,20 +96,12 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
 export const categoryOfWorkLane = (lane: WorkLaneId | undefined): LaneCategory | null =>
   lane === undefined ? null : workLaneCategory(lane);
 
-/** The words for a Work kind: what the task IS. */
-export const WORK_KIND_LABEL: Readonly<Record<WorkKind, string>> = {
-  'find-out': 'find out',
-  make: 'make',
-  act: 'act',
-  watch: 'watch',
-};
-
-/** One plain sentence per kind, for the tooltip. */
+/** One plain sentence per kind of work (`kindWord` is its name), for the tooltip. */
 export const WORK_KIND_HINT: Readonly<Record<WorkKind, string>> = {
-  'find-out': 'Find out an answer',
-  make: 'Make something that is kept',
-  act: 'Do something in the world',
-  watch: 'Watch a probe over a window',
+  'find-out': 'Answers a question',
+  make: 'Changes something that stays',
+  act: 'Does something once',
+  watch: 'Looks again and again',
 };
 
 /** The words for a stage, as the task face shows them next to its lane. */

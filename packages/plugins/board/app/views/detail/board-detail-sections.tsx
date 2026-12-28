@@ -5,9 +5,10 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { ItemNumber, Loading, TextLink } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import {
@@ -250,7 +251,13 @@ export function ChildrenList({
       {lines.map(({ task, laneName }) => (
         <li key={task.id}>
           <button className="fy-board-detail__link" onClick={() => onOpen(task.id)} type="button">
-            {formatTaskRef({ id: task.id })} {task.title}
+            {task.title}{' '}
+            <ItemNumber
+              facts={taskNumberFacts(task, laneName)}
+              kind="task"
+              text={formatTaskRef({ id: task.id })}
+              within
+            />
           </button>
           <span className="fy-board-detail__quiet">
             {' '}
@@ -301,10 +308,10 @@ export function DependencyChips({ task, onOpen }: { readonly task: TaskView; rea
 
 const Anchor = ({ value }: { readonly value: string }) =>
   isWebLink(value) ? (
-    <a className="fy-board-detail__anchor" href={value} rel="noreferrer" target="_blank">
+    <TextLink className="fy-board-detail__anchor" href={value}>
       {linkLabel(value)}
       <ExternalLink aria-hidden="true" size={10} />
-    </a>
+    </TextLink>
   ) : (
     <code>{value}</code>
   );
@@ -337,9 +344,9 @@ export function LinksSection({
         return (
           <li data-tone={line.tone} key={pr.url}>
             <BoardIcon name={prIconName(pr)} />{' '}
-            <a className="fy-board-detail__anchor" href={pr.url} rel="noreferrer" target="_blank">
+            <TextLink className="fy-board-detail__anchor" href={pr.url}>
               {pr.repo}#{pr.number}
-            </a>
+            </TextLink>
             <span className="fy-board-detail__quiet">
               {' '}
               · {line.state}

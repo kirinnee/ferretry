@@ -9,6 +9,7 @@ import {
   GIT_ACCOUNT_GRANT_GUARD,
   GIT_ACCOUNT_GUARD,
   GIT_ACCOUNT_KEY_GUARD,
+  GIT_ACCOUNT_LEAVE_GUARD,
   GIT_ACCOUNT_MERGE_GUARD,
   GIT_ACCOUNT_REPOSITORY_GUARD,
 } from '../contract/index.ts';
@@ -277,6 +278,24 @@ export const GIT_ACCOUNT_ROUTES = [
     guard: {
       none: 'row names and their words (Off, Ask me, On), an etag and sentences about what waits; never a token or a key',
     },
+  }),
+  route('GET /v1/git-accounts/gh-leaves', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: { skip: 'a read of what stands allowed for a while: a ferret, a row, a repository and a time; no command' },
+    guard: GIT_ACCOUNT_LEAVE_GUARD,
+  }),
+  // It only takes away, so it asks for no more than the read and needs no passkey.
+  route('DELETE /v1/git-accounts/gh-leaves/:ask', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    naturallyIdempotent: 'what is taken back is gone; the same press again changes nothing and answers the list',
+    audit: { skip: 'the service records git-account.gh.leave-taken-back itself, once, with the ferret and the row' },
+    guard: GIT_ACCOUNT_LEAVE_GUARD,
   }),
   route('PATCH /v1/git-accounts/gh-acts', {
     minimum: 'operator',

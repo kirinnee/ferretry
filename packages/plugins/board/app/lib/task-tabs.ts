@@ -5,8 +5,10 @@
  */
 export const TASK_TABS = [
   { key: 'task', title: 'Task' },
+  { key: 'design', title: 'Design' },
   { key: 'spec', title: 'Spec' },
   { key: 'plans', title: 'Plans' },
+  { key: 'from-discovery', title: 'From discovery' },
   { key: 'discovery', title: 'Discovery' },
   { key: 'result', title: 'Result' },
   { key: 'triage', title: 'Triage' },
@@ -18,14 +20,20 @@ export type TaskTabKey = (typeof TASK_TABS)[number]['key'];
 
 /** What each stage wants to show, the best first; a stage that is not here opens the first tab there is. */
 const WANTED: Readonly<Record<string, readonly TaskTabKey[]>> = {
-  discovery: ['discovery'],
-  spec: ['spec'],
+  discovery: ['design', 'discovery'],
+  spec: ['spec', 'from-discovery'],
   plans: ['plans', 'spec'],
-  work: ['plans'],
-  built: ['result'],
-  proven: ['result'],
-  done: ['result'],
+  work: ['plans', 'task', 'spec'],
+  built: ['result', 'task', 'spec'],
+  proven: ['result', 'task', 'spec'],
+  done: ['result', 'task', 'spec'],
 };
 
-export const firstTab = (stage: string, there: readonly TaskTabKey[]): TaskTabKey =>
-  WANTED[stage]?.find(key => there.includes(key)) ?? there[0] ?? 'fields';
+/** What a finished Discovery wants to show: its answer, whichever stage it ended at. */
+const ANSWERED: readonly TaskTabKey[] = ['discovery', 'design'];
+const ENDED: ReadonlySet<string> = new Set(['built', 'proven', 'done']);
+
+export const firstTab = (stage: string, there: readonly TaskTabKey[], isDiscovery = false): TaskTabKey =>
+  [...(isDiscovery && ENDED.has(stage) ? ANSWERED : []), ...(WANTED[stage] ?? [])].find(key => there.includes(key)) ??
+  there[0] ??
+  'fields';

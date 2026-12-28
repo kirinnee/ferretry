@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { WRITING_GUIDE } from '../../../cli/lib/guide.ts';
-import { MAX_ITEM_CONTEXT } from '../../../contract/v2/index.ts';
+import { wordsRead } from '../../../daemon/lib/topics/first-tab-words.ts';
 
 describe('the guide to writing for the owner', () => {
   test('says what a context tells, with a bad example and a good one that would be taken', () => {
@@ -8,15 +8,15 @@ describe('the guide to writing for the owner', () => {
     expect(bad).toContain('P95');
     const sentences = (good as string).split(/(?<=\.)\s/u);
     expect(sentences.length).toBeGreaterThanOrEqual(2);
-    expect(sentences.length).toBeLessThanOrEqual(5);
-    expect((good as string).length).toBeLessThanOrEqual(MAX_ITEM_CONTEXT);
-    expect(WRITING_GUIDE).toContain(`at most ${String(MAX_ITEM_CONTEXT)} characters`);
+    expect(sentences.length).toBeLessThanOrEqual(4);
+    expect(WRITING_GUIDE).toContain('2 to 3 short sentences, about 35 words');
+    expect(wordsRead(good as string)).toBeLessThanOrEqual(40);
   });
 
   test('names each field of an item as the owner sees it', () => {
     for (const [field, name] of [
       ['need', 'What I need from you'],
-      ['about', 'What this is about'],
+      ['about', 'What you wanted'],
       ['basis', 'Based on'],
       ['context', 'Context'],
       ['where', 'Where we are'],
@@ -58,13 +58,22 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
     expect(WRITING_GUIDE).toContain('`fy render guide references`');
   });
 
-  test('teaches only the parts a page draws: a flow is never a mermaid fence there', () => {
-    for (const drawn of ['`filetree`', '`terminal`', '`tierlist`', '`alignment`', '`editor`'])
+  test('teaches the parts a page draws, and the ones it shows as plain text', () => {
+    for (const drawn of [
+      '`mermaid`',
+      '`chart`',
+      '`filetree`',
+      '`terminal`',
+      '`tierlist`',
+      '`alignment`',
+      '`editor`',
+      '`svg`',
+    ])
       expect(WRITING_GUIDE).toContain(drawn);
+    expect(WRITING_GUIDE).toContain('A page draws those');
     expect(WRITING_GUIDE).toContain(
-      '`fy-render` blocks, `mermaid`, `chart`, `animation`, `:::tabs`, raw HTML and images stay plain text there',
+      'It does not draw a picture or video named by `src:`, a `map`, `html` with script, a `task` pointer, `animation`, `:::tabs`, a Markdown image or raw HTML: they show as plain text.',
     );
-    expect(WRITING_GUIDE).not.toContain('a `mermaid` fence, top to bottom');
   });
 });
 

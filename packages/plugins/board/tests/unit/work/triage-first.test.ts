@@ -4,14 +4,7 @@ import { type BoardCaller, BoardIndex } from '../../../daemon/lib/board/index.ts
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import { drawTopic } from '../../../daemon/lib/work/topic-tree.ts';
 import { quickFinish } from '../../../daemon/lib/work/quick-path.ts';
-import { triagedWork } from '../../../daemon/lib/work/stage-rules.ts';
-import {
-  chainOf,
-  heldInNew,
-  heldInNewIn,
-  tinyAskPromotion,
-  triageFirstSentence,
-} from '../../../daemon/lib/work/triage-first.ts';
+import { chainOf, heldInNew, heldInNewIn, triageFirstSentence } from '../../../daemon/lib/work/triage-first.ts';
 import { AGENT_ASK, boardTask, MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workWorld } from '../../support/work.ts';
 import manifest from '../../../manifest.ts';
@@ -44,13 +37,11 @@ describe('his own ask is triaged before a helper starts on it', () => {
     expect(stored(world, F1).assignee).toBeNull();
   });
 
-  it('should still take the quick path for a task a ferret asked for itself', async () => {
+  it('should leave a task a ferret asked for itself in New too: everything goes through triage', async () => {
     const world = workWorld([his({ ask: AGENT_ASK })]);
 
-    const started = await world.work.quickStart(F1, HELPER);
-
-    expect(started?.work.stage).toBe('work');
-    expect(started?.work.triage?.quick).toBe(true);
+    expect(await world.work.quickStart(F1, HELPER)).toBeNull();
+    expect(stored(world, F1).work.stage).toBe('triage');
   });
 
   it('should read whose ask it is on the TOP task: a child under his untriaged ask is not quick-started either', async () => {
@@ -66,7 +57,135 @@ describe('his own ask is triaged before a helper starts on it', () => {
       boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } }),
     ]);
 
-    expect((await world.work.quickStart(F2, HELPER))?.work.stage).toBe('work');
+    const started = await world.work.quickStart(F2, HELPER);
+    expect(started?.work).toMatchObject({
+      kind: 'make',
+      stage: 'work',
+      triage: { quick: true },
+      origin: { kind: 'part', of: 'F1' },
+    });
+  });
+
+  it.each([
+    ['waits for the yes to its spec', { kind: 'make', stage: 'spec', triage: triage() }],
+    ['is a Discovery', { kind: 'find-out', stage: 'work', triage: triage({ kind: 'find-out' }) }],
+  ] as const)(
+    'should make the part a Discovery, which changes nothing, while the task above it %s',
+    async (_what, work) => {
+      const world = workWorld([his({ work }), boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } })]);
+
+      expect((await world.work.quickStart(F2, HELPER))?.work).toMatchObject({ kind: 'find-out', stage: 'work' });
+    },
+  );
+
+  it.each(['parked', 'stalled'] as const)(
+    'should take the command of the refusal for a %s task nobody triaged',
+    async stage => {
+      const world = workWorld([his({ ask: AGENT_ASK, work: { kind: 'make', stage } })]);
+      const refused = await world.work.move(F1, { stage: 'work' }, LEAD).catch((error: Error) => error.message);
+      expect(refused).toContain('fy task triage F1');
+
+      await world.work.triage(F1, { triage: triage() }, LEAD);
+
+      expect(stored(world, F1).work).toMatchObject({ stage: 'triage', triage: { size: 'small' } });
+      expect(stored(world, F1).work.resumeTo).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ['done', { kind: 'make', stage: 'done', triage: triage() }],
+    ['failed at work', { kind: 'make', stage: 'failed', triage: triage(), resumeTo: 'work' }],
+    ['an answered Discovery', { kind: 'find-out', stage: 'done', triage: triage({ kind: 'find-out' }) }],
+  ] as const)(
+    'should not hold what stands under a task that is over (%s): it is triaged, and a tiny one begins',
+    async (_what, work) => {
+      const world = workWorld([his({ work }), boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } })]);
+      expect(await world.work.quickStart(F2, HELPER)).toBeNull();
+      const refused = await world.work.move(F2, { stage: 'work' }, LEAD).catch((error: Error) => error.message);
+      expect(refused).toContain('fy task triage F2');
+
+      await world.work.triage(F2, { triage: tiny() }, LEAD);
+
+      expect(stored(world, F2).work.stage).toBe('work');
+    },
+  );
+
+  it('should hold the pieces of a wish that failed before it ever began: nobody said yes to it', async () => {
+    const world = workWorld([
+      his({ work: { kind: 'make', stage: 'failed', triage: triage(), resumeTo: 'spec' } }),
+      boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } }),
+    ]);
+    await world.work.triage(F2, { triage: tiny() }, LEAD);
+    expect(stored(world, F2).work.stage).toBe('triage');
+  });
+
+  it.each([
+    [
+      'dropped while it waited for its yes',
+      'dropped',
+      { kind: 'make', stage: 'spec', triage: triage() },
+      { reason: 'no', at: NOW },
+    ],
+    ['dropped before anybody triaged it', 'dropped', { kind: 'make', stage: 'triage' }, { reason: 'no', at: NOW }],
+    ['replaced', 'replaced', { kind: 'make', stage: 'superseded', triage: triage() }, null],
+  ] as const)(
+    'should hold the pieces of a wish that was %s, also under a task at work, with the way on',
+    async (_what, word, work, dropped) => {
+      const world = workWorld([
+        boardTask({ id: 'F9', ask: AGENT_ASK, work: { kind: 'make', stage: 'work', triage: triage() } }),
+        his({ work, dropped, parent: { id: 'F9' } }),
+        boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } }),
+      ]);
+      expect(await world.work.quickStart(F2, HELPER)).toBeNull();
+
+      const answer = await world.work.triage(F2, { triage: tiny() }, LEAD);
+      expect(answer.next).toContain(`&F1 was ${word}, so what is under it does not begin`);
+      const refused = await world.work.move(F2, { stage: 'work' }, LEAD).catch((error: Error) => error.message);
+      expect(refused).toContain('fy task reparent F2 --parent');
+      expect(stored(world, F2).work.stage).toBe('triage');
+    },
+  );
+
+  it('should still hold a next task when the wish above its Discovery waits for the yes to its spec', async () => {
+    const world = workWorld([
+      his({ work: { kind: 'make', stage: 'spec', triage: triage() } }),
+      boardTask({
+        id: 'F2',
+        ask: AGENT_ASK,
+        parent: { id: 'F1' },
+        work: { kind: 'find-out', stage: 'done', triage: triage({ kind: 'find-out' }) },
+      }),
+      boardTask({ id: 'F3', ask: AGENT_ASK, parent: { id: 'F2' } }),
+    ]);
+    const answer = await world.work.triage('F3' as TaskId, { triage: tiny() }, LEAD);
+    expect(stored(world, 'F3' as TaskId).work.stage).toBe('triage');
+    expect(answer.next).toContain('&F1 is not at work yet');
+  });
+
+  it('should still hold it when an untriaged ask of the owner stands further up', async () => {
+    const world = workWorld([
+      his(),
+      boardTask({
+        id: 'F2',
+        ask: AGENT_ASK,
+        parent: { id: 'F1' },
+        work: { kind: 'make', stage: 'done', triage: triage() },
+      }),
+      boardTask({ id: 'F3', ask: AGENT_ASK, parent: { id: 'F2' } }),
+    ]);
+    await world.work.triage('F3' as TaskId, { triage: tiny() }, LEAD);
+    expect(stored(world, 'F3' as TaskId).work.stage).toBe('triage');
+  });
+
+  it('should tell a helper to ask its lead, and never to triage', async () => {
+    const world = workWorld([his({ assignee: 'helper' })], {
+      helpers: {
+        leadOf: async ferret => (ferret === 'helper' ? 'lead' : undefined),
+        addressOf: async ferret => ferret,
+      },
+    });
+    const refused = await world.work.move(F1, { stage: 'work' }, HELPER).catch((error: Error) => error.message);
+    expect(refused).toBe('&F1 is not triaged yet: ask your lead to triage it. Your own work goes on.');
   });
 
   it('should name the command to run in one sentence', () => {
@@ -75,7 +194,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
     expect(sentence).toContain('fy task triage F1 --kind');
     expect(sentence).toContain('--size');
     expect(sentence).toContain('--risk');
-    expect(sentence).toContain('`--no <question>` answer needs `--discovery <inquiry>`');
+    expect(sentence).toContain('<discovery|make|act|watch>');
     expect(sentence.split('. ').length).toBe(1);
     expect(sentence).toContain('[--loop <yes|no> --loop-why "<one line>" for a make task]`');
     // While Loops is off the same sentence, but for the loop's own option.
@@ -118,12 +237,12 @@ describe('his ask, triaged tiny, low risk and clear, goes to work at once', () =
     expect(stored(world, F1).work.triage?.quick).not.toBe(true);
   });
 
-  it('should leave a ferret’s own task to the normal rule: tiny does not move it by itself', async () => {
+  it('should send a ferret’s own task to work the same way: whoever asked', async () => {
     const world = workWorld([his({ ask: AGENT_ASK })]);
 
     await world.work.triage(F1, { triage: tiny() }, OWNER);
 
-    expect(stored(world, F1).work.stage).toBe('triage');
+    expect(stored(world, F1).work.stage).toBe('work');
   });
 
   it('should hold it in New while it waits on something (the stage rules decide, not this path)', async () => {
@@ -222,19 +341,19 @@ describe('the paths round the rule are closed', () => {
     expect(stored(world, F1).assignee).toBe('lead');
     expect(stored(world, F1).laneId).toBe('doing');
   });
-
-  it('should give the normal spec, never the tiny path, with the one constant turned off', async () => {
-    const held = his({ assignee: 'lead' });
-    const decided = triagedWork(held, tiny(), { hasChildren: false });
-    if (!decided.ok) throw new Error('the record was refused');
-
-    expect(tinyAskPromotion(held, decided.value, held, NOW, [])).not.toBeNull();
-    expect(tinyAskPromotion(held, decided.value, held, NOW, [], false)).toBeNull();
-  });
 });
 
 describe('his quick ask finishes by its done, whatever its kind', () => {
-  it.each(['make', 'find-out', 'act', 'watch'] as const)('should reach done on a %s task', kind => {
+  it('should never end a Watch: only its window, its lead or the owner does', () => {
+    const work = {
+      kind: 'watch',
+      stage: 'work',
+      triage: triage({ kind: 'watch', size: 'tiny', quick: true }),
+    } as const;
+    expect(quickFinish(his({ assignee: 'lead', work }), NOW, true)).toBeNull();
+  });
+
+  it.each(['make', 'find-out', 'act'] as const)('should reach done on a %s task', kind => {
     const task = his({
       assignee: 'lead',
       work: { kind, stage: 'work', triage: triage({ kind, size: 'tiny', quick: true }) },
@@ -284,15 +403,15 @@ describe('the one answer: is this task still in New, why, who does what', () => 
     expect(answer(child, [ask()])).toBeUndefined();
   });
 
-  it('should say nothing for a ferret’s own task', () => {
-    expect(answer(boardTask({ id: 'F1', ask: AGENT_ASK }))).toBeUndefined();
+  it('should say "triage it" for a ferret’s own task too, and nothing of whose ask it is', () => {
+    expect(answer(boardTask({ id: 'F1', ask: AGENT_ASK }))).toMatchObject({ kind: 'triage', his: false });
   });
 
   it('should read the chain and the tree from the store', async () => {
     const world = workWorld([ask(), boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } })]);
 
     expect((await heldInNewIn(world.store, stored(world, 'F2' as TaskId)))?.kind).toBe('triage');
-    expect(await heldInNewIn(world.store, boardTask({ id: 'F7', ask: AGENT_ASK }))).toBeUndefined();
+    expect((await heldInNewIn(world.store, boardTask({ id: 'F7', ask: AGENT_ASK })))?.sentence).toContain('&F7');
   });
 });
 

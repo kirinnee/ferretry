@@ -1,7 +1,7 @@
 /**
- * "USE THE BOARD": whether this project's ferrets keep cards (docs/board.md § The board is opt-in).
+ * "USE THE BOARD": whether this project's ferrets keep cards (docs/board.md § A project's board is on unless you turn it off).
  *
- * Off, a ferret makes no card unless the owner asks for one or its lead hands it one, a start makes none, and the
+ * On unless the owner turns it off. Off, a ferret makes no card unless the owner asks for one or its lead hands it one, a start makes none, and the
  * turn-end check is silent. Only the owner throws it — this page is the owner's. The switch is Board's: it lives in
  * `state/board/boards/<project>.json` and is read and put through Board's routes by key. With Board off on this daemon
  * the routes are refused, which this states plainly instead of guessing a state.
@@ -36,9 +36,11 @@ const isUnserved = (cause: unknown): boolean => {
   return status === 404 || code === 'plugin_paused' || code === 'plugin_unavailable';
 };
 
-/** Who decided, in the owner's words. */
-export const switchProvenance = (state: BoardSwitch): string =>
-  state.setBy === 'owner' ? 'You set this.' : 'Off by default.';
+/** Who decided, in the owner's words. "Off by default." is what a daemon from before 27 Dec 2026 answers. */
+export const switchProvenance = (state: BoardSwitch): string => {
+  if (state.setBy === 'owner') return 'You set this.';
+  return state.on ? 'On unless you turn it off.' : 'Off by default.';
+};
 
 /** The switch as drawn: pure, so every state can be shown and tested without a machine. */
 export function BoardSwitchView({

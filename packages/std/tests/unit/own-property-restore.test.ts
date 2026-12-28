@@ -16,12 +16,26 @@ import { join, resolve } from 'node:path';
 const PLAIN_RESTORE =
   /^\s*(?:if \([^)]*\) )?(?:HTML\w*Element|SVG\w*Element|Element|Node|CharacterData|Range|Document|EventTarget)\.prototype\.\w+\s*=\s*(?!(?:undefined|null|true|false|function|async|new)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+)*\s*;/u;
 
+/** A name that holds such a prototype (`const proto = HTMLElement.prototype as …;`): an assignment through it is the same slip. */
+const KEPT_PROTOTYPE =
+  /\b(?:const|let)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*(?:window\.)?(?:HTML\w*Element|SVG\w*Element|Element|Node|CharacterData|Range|Document|EventTarget)\.prototype\b(?!\.)/gu;
+
+/** The assignment of a variable through one of these names. */
+const restoreThrough = (names: readonly string[]): RegExp =>
+  new RegExp(
+    `^\\s*(?:(?:else )?if \\([^)]*\\) |else )?(?:${names.join('|')})\\.\\w+\\s*=\\s*(?!(?:undefined|null|true|false|function|async|new)\\b)[A-Za-z_$][\\w$]*(?:\\.[\\w$]+)*\\s*;`,
+    'u',
+  );
+
 /** The lines of a test file that restore (or assign a variable) by plain assignment, when the file does not use `rememberOwn`. */
 const plainRestoreLines = (source: string): number[] => {
   if (source.includes('rememberOwn(')) return [];
   const lines = source.split('\n');
+  const names = [...new Set([...source.matchAll(KEPT_PROTOTYPE)].map(([, name = '']) => name))];
+  const through = names.length === 0 ? undefined : restoreThrough(names);
   const hits: number[] = [];
-  for (const [index, line] of lines.entries()) if (PLAIN_RESTORE.test(line)) hits.push(index + 1);
+  for (const [index, line] of lines.entries())
+    if (PLAIN_RESTORE.test(line) || through?.test(line) === true) hits.push(index + 1);
   return hits;
 };
 
@@ -34,6 +48,17 @@ describe('plainRestoreLines', () => {
       plainRestoreLines('  if (original !== undefined) HTMLElement.prototype.getBoundingClientRect = original;\n'),
     ).toEqual([1]);
     expect(plainRestoreLines('    Element.prototype.scrollIntoView = originals.scrollIntoView;\n')).toEqual([1]);
+  });
+
+  it('should flag a plain restore through a name that holds the prototype', () => {
+    const kept =
+      'const proto = HTMLElement.prototype as { scrollIntoView?: () => void };\nconst was = proto.scrollIntoView;\n';
+    expect(plainRestoreLines(`${kept}else proto.scrollIntoView = was;\n`)).toEqual([3]);
+    expect(
+      plainRestoreLines(`${kept}proto.scrollIntoView = function () {};\nproto.scrollIntoView = () => undefined;\n`),
+    ).toEqual([]);
+    expect(plainRestoreLines('const proto = Storage.prototype;\nproto.getItem = was;\n')).toEqual([]);
+    expect(plainRestoreLines('const width = HTMLElement.prototype.offsetWidth;\nwidth.value = was;\n')).toEqual([]);
   });
 
   it('should leave a stub that is written out, and a file that puts things back with rememberOwn', () => {

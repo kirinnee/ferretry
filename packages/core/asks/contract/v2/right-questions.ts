@@ -30,6 +30,21 @@ export const MERGE_QUESTION_KEY = 'merge-press:';
 export const GH_QUESTION_KEY = 'gh-ask:';
 /** The same for a command that nobody can take back: something is deleted, or everybody sees it at once. */
 export const GH_FINAL_QUESTION_KEY = `${GH_QUESTION_KEY}final:`;
+/** The same for a command whose yes can last a while. */
+export const GH_LEAVE_QUESTION_KEY = `${GH_QUESTION_KEY}leave:`;
+/** The button of such a question whose yes lasts one hour from the press. */
+export const GH_FOR_HOUR = 'For 1 hour';
+export const GH_HOUR_MS = 3_600_000;
+/** The button whose yes lasts until the next midnight of the computer that asks. */
+export const GH_FOR_TODAY = 'For today';
+const DAY_MINUTES = 1_440;
+/**
+ * Stands in the raise key of such a question after what it is about: at which minute of the UTC day that computer's day ends. So a page on a
+ * device in another zone can tell that moment. It is only told by it: the end that counts is the computer's own. Where the clocks change on
+ * the very night a question stays open, the page is that hour off.
+ */
+export const dayEndMark = (midnight: number): string => `d${Math.floor(midnight / 60_000) % DAY_MINUTES}:`;
+const DAY_END = /^[0-9a-f]+:d([0-9]{1,4}):/u;
 
 const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
@@ -82,6 +97,22 @@ export function answerTone(
   const right = rightOf({ raiser: question.raiser ?? '', raiseKey: question.raiseKey });
   if (right?.final === undefined || question.raiseKey?.startsWith(right.final) !== true) return undefined;
   return right.no.includes(choice) ? 'calm' : 'danger';
+}
+
+/** When this answer would end if it were pressed `now`, for a yes that lasts from the press; `undefined`: nothing to say. */
+export function answerEnd(
+  question: { readonly raiser?: string | undefined; readonly raiseKey?: string | undefined },
+  choice: string,
+  now: number,
+): number | undefined {
+  if (question.raiser !== 'git-accounts' || question.raiseKey?.startsWith(GH_LEAVE_QUESTION_KEY) !== true)
+    return undefined;
+  if (choice === GH_FOR_HOUR) return now + GH_HOUR_MS;
+  const minute = DAY_END.exec(question.raiseKey.slice(GH_LEAVE_QUESTION_KEY.length))?.[1];
+  if (choice !== GH_FOR_TODAY || minute === undefined) return undefined;
+  const day = DAY_MINUTES * 60_000;
+  const end = Math.floor(now / day) * day + Number(minute) * 60_000;
+  return end > now ? end : end + day;
 }
 
 /** Refuses an answer that would give a right and comes from nobody who may give it: a paired device, or the owner where the line says so. Asked before anything of the answer is stored, whichever door it came by. */

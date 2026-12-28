@@ -8,8 +8,6 @@ import {
   closedCursorOf,
   parseClosedCursor,
   type AskRef,
-  type TopicBody,
-  TopicBodySchema,
   type TopicPreviousRead,
   type TopicRead,
   etagOf,
@@ -19,7 +17,15 @@ import {
 import { readDocument } from '../document.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
-import { existingAgenda, existingSummary, existingTopic, existingTopicRead, isExisting } from './existing.ts';
+import {
+  existingAgenda,
+  existingSummary,
+  existingTopic,
+  existingTopicRead,
+  isExisting,
+  storedTopic,
+  topicAndGoal,
+} from './existing.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -75,14 +81,13 @@ export async function readTopic(
     snapshot.listing as readonly (readonly unknown[])[],
     (object as ObjectDb).updated_at,
   );
-  const stored = JSON.parse((object as ObjectDb).body_json) as { tabs: TopicBody['tabs'] };
   return {
     id: idText(row.id),
     etag: etagOf(idText(row.id), row.version),
     ...snapshot.previous,
     state: row.state === 'archived' ? 'archived' : 'open',
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
-    topic: TopicBodySchema.parse({ ...stored, title: row.title, premise: row.why, context: row.context ?? '' }),
+    ...topicAndGoal(storedTopic(row, (object as ObjectDb).body_json)),
     agendas: listed.agendas,
     updatedAt: listed.updatedAt,
     ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),

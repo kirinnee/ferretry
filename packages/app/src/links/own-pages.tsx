@@ -35,12 +35,16 @@ export type LinkPlace = { readonly ferret: string } | { readonly project: string
 
 /** The page Ferretry has for one address, in one place. */
 export interface OwnPage {
-  /** What it is, for the tooltip: "Pull request octo/demo#12". */
+  /** What it is, for the tooltip: "Pull request octo/demo#12". Ours: no word of it is a stranger's. */
   readonly name: string;
+  /** What its author called it, for the tooltip, once that is known. */
+  readonly title?: string | undefined;
   /** The whole page's address in this app. */
   readonly to: string;
   /** Opens it as a tab beside the chat on screen; `false` where there is no such column (a phone, a page that is no chat): `to` is then the way. */
   readonly here: () => boolean;
+  /** What to call it in place of a bare address, once that is known. What is drawn must keep its size. */
+  readonly label?: (() => ReactNode) | undefined;
 }
 
 export interface OwnPages {
@@ -78,6 +82,29 @@ export function LinkPlaceProvider({
   );
   return <Place.Provider value={place}>{children}</Place.Provider>;
 }
+
+const Stay = createContext(false);
+
+/**
+ * AROUND A TEXT THAT IS APPROVED (a plan, a request, a question of rights): a link below keeps its address as its words, letter for letter.
+ * A title is written by whoever opened the pull request, and in such a text it would stand in the sentence a person says yes to. A reference
+ * keeps its token for the same reason. The press still opens the page here. Off unless a surface says so; whether a text is one of these is that surface's to know (`when`, for a place that shows both kinds).
+ */
+export function AddressesStay({ when = true, children }: { readonly when?: boolean; readonly children: ReactNode }) {
+  return <Stay.Provider value={when}>{children}</Stay.Provider>;
+}
+
+const Shown = createContext(false);
+
+/** Text of strangers: a link in it says its real address beside its words, on the page, so a phone (no tooltip) shows it before the press. */
+export function AddressesShown({ children }: { readonly children: ReactNode }) {
+  return <Shown.Provider value>{children}</Shown.Provider>;
+}
+
+export const useAddressesShown = (): boolean => useContext(Shown);
+
+/** Whether the links here keep their addresses, and the references their tokens. */
+export const useAddressesStay = (): boolean => useContext(Stay);
 
 const never = (): (() => void) => () => undefined;
 

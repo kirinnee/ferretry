@@ -602,7 +602,7 @@ export function SessionChatPage({
           {/* What the ferret is stopped on (Claude Code's permission and dialog cards): drawn by their plugin, above the composer. */}
           <PanelSlot
             daemon={daemonId}
-            props={{ ...aboveComposer }}
+            props={askId === undefined ? { ...aboveComposer } : { ...aboveComposer, item: askId }}
             slot={CONVERSATION_ABOVE_COMPOSER_SLOT}
             quietWhenOff
             subject={ferretId}

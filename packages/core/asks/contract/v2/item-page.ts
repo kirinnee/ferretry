@@ -29,7 +29,7 @@ import {
 export const NOT_NEEDED = 'not-needed';
 /** The longest `about`, `where` or `need`: past it the words belong in a tab. Characters, not sentences ("5.0" and file names break a sentence count). */
 export const MAX_PART = 320;
-/** The longest `context`: up to five short sentences for somebody who knows nothing of it. */
+/** The longest `context`: two or three short sentences for somebody who knows nothing of it, with room for a file from before. */
 export const MAX_ITEM_CONTEXT = 600;
 export const MAX_ITEM_TABS = 8;
 export const MAX_ITEM_TAB_BODY = 20_000;
@@ -59,7 +59,7 @@ const prose = (max: number) => z.string().trim().min(1).max(max).refine(storable
 
 /** What to write into a part. An item that asks may not say `not-needed` for its context, so that word is not offered there. */
 const howMuch = (name: string): string =>
-  name === 'context' ? 'write 2 to 5 short sentences' : `write 1 to 3 sentences, or the word ${NOT_NEEDED}`;
+  name === 'context' ? 'write 2 to 3 short sentences' : `write 1 to 3 sentences, or the word ${NOT_NEEDED}`;
 
 /** `about`, `where`, `need`, `basis`, `context`: 1 to 320 characters (`context`: 600) or the word; each refusal names the field and the word to write. */
 const part = (name: 'about' | 'where' | 'need' | 'basis' | 'context', max = MAX_PART) =>
@@ -87,10 +87,12 @@ const OwnTabSchema = z.strictObject({
 });
 /** A page of the topic shown here: the words stay in the topic and go stale nowhere. */
 const TopicTabRefSchema = z.strictObject({ id: TabIdSchema, 'from-topic': TabIdSchema });
-/** The spec or the cards of a task, by reference only: the words stay on the board and go stale nowhere. */
+/** What of a task a tab can show. The build before the documents stood here reads an item with one it does not know, and says so on that tab alone. */
+export const ITEM_WORK_SHOWN = ['spec', 'cards', 'design', 'discovery', 'plans', 'result'] as const;
+/** A document or the cards of a task, by reference only: the words stay on the board and go stale nowhere. */
 const WorkTabRefSchema = z.strictObject({
   id: TabIdSchema,
-  'from-work': z.enum(['spec', 'cards']),
+  'from-work': z.enum(ITEM_WORK_SHOWN),
   task: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u, 'a task is named like F12'),
 });
 export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRefSchema]);
@@ -315,7 +317,7 @@ export type ItemDocument = ItemBase;
 const StoredTabSchema = z.union([
   z.strictObject({ id: TabIdSchema, title: z.string(), body: z.string() }),
   z.strictObject({ id: TabIdSchema, fromTopic: TabIdSchema }),
-  z.strictObject({ id: TabIdSchema, fromWork: z.enum(['spec', 'cards']), task: z.string() }),
+  z.strictObject({ id: TabIdSchema, fromWork: z.enum(ITEM_WORK_SHOWN), task: z.string() }),
 ]);
 
 export const PageTicksSchema = z.strictObject({

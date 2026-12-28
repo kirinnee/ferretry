@@ -58,6 +58,9 @@ describe('blocks and the diff of them', () => {
 describe('what changed in a topic', () => {
   test('nothing differs, nothing is listed', () => {
     expect(topicChanges(topic(), topic())).toEqual([]);
+    expect(topicChanges(topic(), topic({ goal: 'Beans.' }))).toEqual([
+      { part: 'goal', key: 'goal', label: 'Goal', after: 'Beans.' },
+    ]);
   });
 
   test('lists the title, premise, context and the tabs that moved, then the ones removed', () => {

@@ -172,6 +172,36 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     ).toBe('page');
   });
 
+  it('lets a link show its words alone only when its very address was named', async () => {
+    const live: LiveOnPage = { link: address => address === '/rain', written: address => address === 'rain.md' };
+    const drawn = (words: string) => (
+      <p>
+        See <a href="/rain">{words}</a>.
+      </p>
+    );
+    const as = async (written: string, page: ReactNode, may?: LiveOnPage): Promise<string | undefined> => {
+      await view?.unmount();
+      return (await look(written, page, may)).as();
+    };
+    expect(await as('See [the **rain** \\[1\\]](rain.md).', drawn('the rain [1]'), live)).toBe('page');
+    // Nobody named it, or it is another one: its address is part of the text, and does not stand there.
+    expect(await as('See [the rain](rain.md).', drawn('the rain'), { link: () => true })).toBe('code');
+    expect(await as('See [the rain](rain.md#and-dig).', drawn('the rain'), live)).toBe('code');
+    expect(await as('See [the rain](rain.md "and dig").', drawn('the rain'), live)).toBe('code');
+    // Named, but the page leaves out one of its words, or leads somewhere else.
+    expect(await as('See [the rain](rain.md).', drawn('the'), live)).toBe('code');
+    expect(await as('See [the rain](rain.md).', <a href="/dry">See the rain.</a>, live)).toBe('code');
+    // A picture is no link: naming the address of one says nothing about the other.
+    expect(await as('See ![the rain](rain.md).', <p>See the rain.</p>, live)).toBe('code');
+    // In a code block nothing is a link.
+    expect(await as('```\n[the rain](rain.md)\n```', <pre>the rain</pre>, live)).toBe('code');
+  });
+
+  it('reads a long line of opened links at once', () => {
+    const line = '[a'.repeat(50_000);
+    expect(signsOf(line, { written: () => true })).toBe(line);
+  });
+
   it('counts no word that is out of sight, none of a button, and leaves out the meaning of a term', async () => {
     expect(
       (

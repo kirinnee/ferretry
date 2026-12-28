@@ -493,7 +493,7 @@ if [[ -f ${preview} ]]; then
       and ($publish.if | test("always\\(") | not)
       and ($publish.if | contains("needs.deploy.result == '"'"'success'"'"'"))
       and ($find.outputs.checked == "${{ steps.checked.outputs.artifact-id }}")
-      and ([$publish.steps[] | select(.uses // "" | startswith("actions/download-artifact")) | .with["artifact-ids"]] == ["${{ needs.public-build.outputs.checked }}"])' >/dev/null ||
+      and ([$publish.steps[] | select(.uses // "" | startswith("actions/download-artifact")) | .with["artifact-ids"]] == ["${{ needs.public-build.outputs.checked }}", "${{ needs.public-build.outputs.checked }}"])' >/dev/null ||
     fail "${preview}: publish-build must be the one writer (contents: write alone, no secret, no environment), on the copy public-build checked and only after deploy succeeded; deploy must need public-build"
   # The deploy holds a Pages-only token of its own, in its own environment: never the repository-level production token.
   if rg -q 'secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID' "${preview}"; then

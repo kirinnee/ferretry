@@ -8,28 +8,35 @@ They read it cold, often on a phone, days later, with other work in their head. 
 
 ## The fields of an item
 
-Each field stands by itself, in its own colour, in this order and with this name:
+The first tab holds four fields, in this order and with this name, and together about 80 words:
 
-- \`need\`, "What I need from you": the one thing they do now, in one sentence that the title does not already say. \`null\` when you ask nothing (a Got it): then there is no box.
-- \`about\`, "What this is about": their wish, in one short line.
-- \`basis\`, "Based on": what your answer or your pick rests on.
 - \`context\`, "Context": what somebody has to know first who knows nothing of it.
+- \`about\`, "What you wanted": their wish, in one short line.
 - \`where\`, "Where we are": the answer, or how far it is.
+- \`need\`, "What I need from you": the one thing they do now, in one sentence that the title does not already say. \`null\` when you ask nothing (a Got it): then there is no box.
+
+Only the context and the question are always there. \`about\` and \`where\` only when they need them to answer. More words are refused: shorten, or put it in a tab.
+
+In the tab "More":
+
+- \`basis\`, "Based on": what your answer or your pick rests on.
 - \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
+
+The steps of a to-do have the tab "To do".
 
 Every field may be left out when it does not apply: write \`null\` (or the word not-needed). Never repeat the title in a field, never invent words to fill one: a left-out field is not drawn.
 
 ## Short boxes, and where the questions go
 
-Each box is ONE sentence, two at most. The page shows two lines at 1280 and three at 390 and folds the rest behind "More". Details go into a tab.
+Each box is ONE sentence, two at most (the context: three). The page shows two lines at 1280 and three at 390 and folds the rest behind "More". Details go into a tab.
 Never put a form, a list of questions, the options or the steps into \`need\` or any other box: they are the item's own fields (\`options\`, \`fields\`, \`sections\`, \`steps\`) and stand
-UNDER the boxes in the whole width. \`need\` says what is asked ("Pick the colour of the gate"), and the box then says "3 questions below" by itself.
+in the whole width. \`need\` says what is asked ("Pick the colour of the gate"), and the box then says "3 questions below" by itself.
 
-The first tab stands open under these fields, without a press: put the one they need most there. No tab says again what a field says.
+Your own tabs stand beside the first one: put the one they need most first. No tab says again what a field says.
 
 ## The context of an item
 
-For somebody who knows nothing of it. 2 to 5 short sentences, at most 600 characters, in this order:
+For somebody who knows nothing of it. 2 to 3 short sentences, about 35 words, in this order:
 
 1. What this thing is, and what it is for.
 2. What happened until now.
@@ -39,7 +46,7 @@ Bad, only you understand it:
   context: "P95 in r3 is still over the gate, B did not help."
 
 Good, anybody can answer after it:
-  context: "Your shop page shows the opening hours and a map. On phones it takes six seconds to open, and you wanted two. Smaller pictures brought it to three. Only the map is left, and it can only get faster by showing less."
+  context: "Your shop page shows a map. On phones it takes six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left."
 
 - Every name, short form and number says what it is, or stays out.
 - It does not repeat the question or the answer.
@@ -81,10 +88,11 @@ Pick the form that is quickest to read. A page is Durian Markdown: headings, lis
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
-- Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
+- Who talks to whom, what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
+- Numbers over time or across things: an \`fy-render\` block of type \`chart\`. Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
 - One fact: a sentence. No picture, no table.
 
-A page shows only those two fences and \`tierlist\`, \`alignment\` and \`editor\`. \`fy-render\` blocks, \`mermaid\`, \`chart\`, \`animation\`, \`:::tabs\`, raw HTML and images stay plain text there, so a flow is a numbered list. How to write a fence: \`fy render guide <name>\`.
+A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` blocks of type \`svg\`, \`lottie\`, an inline \`image\` and a static \`html\` fragment. It does not draw a picture or video named by \`src:\`, a \`map\`, \`html\` with script, a \`task\` pointer, \`animation\`, \`:::tabs\`, a Markdown image or raw HTML: they show as plain text. How to write a fence: \`fy render guide <name>\`.
 
 ## Tabs and subtabs
 

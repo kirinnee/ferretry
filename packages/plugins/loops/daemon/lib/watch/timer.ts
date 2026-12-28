@@ -56,6 +56,8 @@ export interface TimerDeps {
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
    */
   readonly taskEnd: (task: string) => Promise<TaskRead | undefined>;
+  /** Whether the topic the task is on is closed: nothing is checked and nobody is woken for it until it is open again. What cannot be read is open. */
+  readonly topicClosed: (task: string) => Promise<boolean>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
@@ -226,6 +228,7 @@ export class WatchTimer {
           continue;
         }
       }
+      if (await this.deps.topicClosed(newest.task)) continue;
       const earlier = same.length - 1;
       // The store keeps the newest MAX_UNSENT_WAKES of a WATCH (not of a finding): when it was full, older ones were dropped, whatever they found.
       const full = waiting.filter(wake => wake.task === newest.task).length >= MAX_UNSENT_WAKES;
@@ -339,7 +342,8 @@ export class WatchTimer {
     }
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
-    return approved !== undefined && approved.folder !== undefined;
+    if (approved === undefined || approved.folder === undefined) return false;
+    return !(await this.deps.topicClosed(row.task));
   }
 
   /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided. */
@@ -371,6 +375,8 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
+      owed: await this.deps.store.owes(row.task),
+      last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
       format: pacificTime,
     });
     let unsent: { readonly sendId: string; readonly message: string } | undefined;

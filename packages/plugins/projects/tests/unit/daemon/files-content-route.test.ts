@@ -3,6 +3,7 @@ import type { CallContext } from '@ferretry/kernel/contract';
 import { visibilityOf } from '../../../daemon/features/folders/fence.ts';
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
 import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
+import { listsOver } from './files-lists-support.ts';
 import type { FolderPins } from '../../../daemon/features/files/pins.ts';
 import { type FilePlace, fileContentRoute } from '../../../daemon/features/files/routes.ts';
 import { fakeMachine, registryOver } from './support.ts';
@@ -94,7 +95,13 @@ const world = async (
     () => 0,
   );
   const route = (given: { readProjectFileAsPerson?: unknown } | null = ferrets) =>
-    fileContentRoute(base.registry, cache, options.place ?? IN_HOME, () => (given ?? undefined) as never, pins);
+    fileContentRoute(
+      base.registry,
+      listsOver(cache),
+      options.place ?? IN_HOME,
+      () => (given ?? undefined) as never,
+      pins,
+    );
   return { id: made.value.id, asked, judged, closed, route };
 };
 

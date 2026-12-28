@@ -39,6 +39,7 @@ import type { ReviewStanding } from './review-gate.ts';
 import { isDeed } from './his-yes.ts';
 import { lastStepBack } from './step-back.ts';
 import { BoardError } from '../board/errors.ts';
+import { askedAt } from '../board/held-ready.ts';
 
 const BUILT_FIRST = 'built-first:';
 export const builtFirstEntry = (id: TaskId, kind: BuiltFirst): string => `${BUILT_FIRST}${id}:${kind}`;
@@ -69,7 +70,8 @@ export interface TurnFerret {
 export interface BuiltFirstPorts {
   /** `undefined`: it cannot be read, or its folder is not known. */
   readonly ferret: (ferret: string) => Promise<TurnFerret | undefined>;
-  readonly boardOn: (ferret: string) => Promise<boolean>;
+  /** `taskMadeAt`: when the task it is asked about was made; a board on by default speaks of no work from before that default. */
+  readonly boardOn: (ferret: string, taskMadeAt?: string) => Promise<boolean>;
   /**
    * When the ferret stopped (milliseconds), or `undefined`: it runs, it cannot be read, or the Board may not start it again (the owner's or
    * the Warden's stop, a limit), where "Have it planned" would reach nobody.
@@ -127,7 +129,7 @@ export class BuiltFirstService {
     if (task === undefined) return false;
     // It holds an open task, so "without a task" would not be true either.
     if (kind === undefined) return true;
-    if (!(await this.ports.boardOn(ferret)) || (await this.ports.skipped(ferret))) return true;
+    if (!(await this.ports.boardOn(ferret, task.createdAt)) || (await this.ports.skipped(ferret))) return true;
     const last = lastTurn(await this.ports.tail(ferret, BOARD_CHECK_TAIL));
     // A turn longer than the tail began before the oldest event of it.
     const turn = { ...last, startedAt: last.startedAt ?? last.events.find(event => event.timestamp)?.timestamp };
@@ -171,7 +173,13 @@ export class BuiltFirstService {
     let messages: readonly string[];
     try {
       // For a deed his word serves once: what he wrote before it was done and went back began the one of then.
-      messages = await this.ports.ownerOn(ferret, task, isDeed(task) ? lastStepBack(task)?.at : undefined);
+      // What he wrote for the wish is no word for a task that came out of its Discovery: only what he wrote since that task was made.
+      const back = isDeed(task) ? lastStepBack(task)?.at : undefined;
+      messages = await this.ports.ownerOn(
+        ferret,
+        task,
+        back ?? askedAt(task) ?? (task.work.origin?.kind === 'discovery' ? task.createdAt : undefined),
+      );
     } catch (error) {
       throw new BoardError(
         'blocked-by',
@@ -208,7 +216,7 @@ export class BuiltFirstService {
       if (sent.times === 0 || !Number.isFinite(at) || this.ports.nowMs() - at >= STOPPED_ASK_WITHIN_MS) continue;
       const who = await this.ports.ferret(name);
       if (who === undefined || who.helper) continue;
-      if (!(await this.ports.boardOn(name)) || (await this.ports.skipped(name))) continue;
+      if (!(await this.ports.boardOn(name, task.createdAt)) || (await this.ports.skipped(name))) continue;
       const facts = await this.factsOf(task, kind, who);
       if (facts === undefined || (kind === 'work' && facts.noRounds !== undefined)) continue;
       await this.askOwner(task, kind, who.name, { ...facts, stopped: true });

@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import { findPlace, commentName, placeKey } from '../../../app/features/pr-page/place.ts';
 import { HERE, MISSING_MS, useGoTo } from '../../../app/lib/go-to.ts';
 import type { ThingPlace } from '../../../app/lib/thing.ts';
+
+// The rows touch the window and the clock before the first page is mounted: alone, no other file has made a window yet.
+ensureDom();
 
 const comment: ThingPlace = { comment: 'issuecomment-2' };
 
@@ -48,7 +51,10 @@ describe('going to the place a link names', () => {
     expect(goingOf(mounted.container)).toBe('there');
     expect(place.hasAttribute(HERE)).toBe(true);
     expect(place.closest('details')?.open).toBe(true);
-    expect(scrolled).toEqual([place]);
+    // Only what stands in this page: the window is shared, and something an earlier file left behind may scroll too.
+    const here = scrolled.filter(each => mounted.container.contains(each));
+    expect(here.map(each => each.getAttribute('data-gh-at') ?? each.tagName)).toEqual(['issuecomment-2']);
+    expect(here[0] === place).toBe(true);
     await mounted.unmount();
     putBack();
   });

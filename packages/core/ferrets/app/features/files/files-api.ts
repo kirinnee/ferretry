@@ -155,8 +155,21 @@ export const fsApi = {
     return answer;
   },
   /** The bounded byte representation, for a rich preview: the SAME route and the same daemon-side gates as `file`. */
-  preview: (scope: FilesScope, path: string, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsFile> =>
-    readJson(FsFileSchema, scope, FILE, pathQuery(path, { format: 'base64' }), signal, press),
+  preview: (
+    scope: FilesScope,
+    path: string,
+    signal: AbortSignal | undefined,
+    press?: ReadPress,
+    rev?: 'head',
+  ): Promise<FsFile> =>
+    readJson(
+      FsFileSchema,
+      scope,
+      FILE,
+      pathQuery(path, { format: 'base64', ...(rev === undefined ? {} : { rev }) }),
+      signal,
+      press,
+    ),
   /**
    * A person's save: the whole new text and the version it was made from. Never quiet (a person pressed it, so a passkey
    * step-up opens), and never retried here: a repeat is the person's press, and the daemon's version check makes it safe.

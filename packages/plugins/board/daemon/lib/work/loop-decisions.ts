@@ -93,7 +93,7 @@ export const DONE_BY_MERGE = `No other ferret checks it. ${MERGED_GREEN}`;
 /** Behind "Loop: yes …" of such a plan: why there is none. */
 export const LOOP_BUT_MERGE = 'But no loop runs for this plan: only its tests check it.';
 /** And what to press for one, when a FERRET chose the loop: an owner who said "use a loop" is never asked to say it again. */
-export const CHANGE_FOR_LOOP = 'If you want a loop, press Change and say so.';
+export const CHANGE_FOR_LOOP = 'If you want a loop, press Change it and say so.';
 /** What the ferret is told instead when the OWNER said it: the plan has to name a check, and that is the ferret's to write. */
 export const OWNER_WANTS_LOOP =
   'the owner wants a loop, and a loop cannot read a plan whose Built check is only "merged green": name a check there that can be run, `- run: <command> (proves G1)`, and write the plan with `fy task spec`';

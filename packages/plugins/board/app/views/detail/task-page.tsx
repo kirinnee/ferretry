@@ -6,11 +6,14 @@
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
-import { PageTabs, pagePanelId, pageTabId, SegmentCard } from '@ferretry/app/ui';
+import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import { discoveriesOf, formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
+import { designIn, useDesign } from '../../hooks/use-design.ts';
+import { useDesignAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
@@ -18,10 +21,13 @@ import { runningOn } from '../../lib/board-model.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { DaemonId } from '../../lib/machine.ts';
 import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
+import { laneWords } from '../../lib/discovery-links.ts';
 import { taskFields } from '../../lib/task-fields.ts';
 import { firstTab, TASK_TABS, type TaskTabKey } from '../../lib/task-tabs.ts';
 import { triageView } from '../../lib/work-detail.ts';
 import { BoardIcon } from '../board-icons.tsx';
+import { DesignDocument } from '../design-document.tsx';
+import { OlderDesign } from './older-design.tsx';
 import { taskProse, termedProse } from '../prose.tsx';
 import { SpecDocument } from '../spec-document.tsx';
 import { documentText, WrittenDocument } from '../task-document.tsx';
@@ -41,6 +47,7 @@ import {
   prIconName,
   TermsTable,
 } from './board-detail-sections.tsx';
+import { FromDiscovery, NextTasks, WhatItChanges } from './from-discovery.tsx';
 import { Situation } from './situation.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
@@ -83,7 +90,13 @@ function TaskHead({
     <header className="fy-board-detail__head" data-section="header">
       <div className="fy-board-detail__headline">
         <h2 className="fy-board-detail__title">
-          <span className="fy-board-detail__id">{formatTaskRef({ id: task.id })}</span> {task.title}
+          {task.title}{' '}
+          <ItemNumber
+            className="fy-board-detail__id"
+            facts={taskNumberFacts(task)}
+            kind="task"
+            text={formatTaskRef({ id: task.id })}
+          />
         </h2>
         <div className="fy-board-detail__tools">
           <button
@@ -115,7 +128,7 @@ function TaskHead({
       ) : null}
       <div className="fy-board-detail__meta">
         <span className="fy-board-detail__pill" data-pill="lane" data-static="">
-          {laneNameOf(task.lane)}
+          {laneWords(task, laneNameOf(task.lane))}
         </span>
         <span className="fy-board-detail__who" data-meta="assignee">
           <Avatar name={names(worker)} /> {names(worker)}
@@ -124,9 +137,9 @@ function TaskHead({
           <BoardIcon name={activityIcon(task, category === 'verify')} size={13} /> {activityText(task, category)}
         </span>
         {pr === null ? null : (
-          <a className="fy-board-detail__metalink" data-meta="pr" href={pr.url} rel="noreferrer" target="_blank">
+          <TextLink className="fy-board-detail__metalink" data-meta="pr" href={pr.url}>
             <BoardIcon name={prIconName(pr)} size={13} /> {pr.repo}#{pr.number}
-          </a>
+          </TextLink>
         )}
       </div>
       {task.dropped === null ? null : (
@@ -151,6 +164,7 @@ export function TaskPage({
   now,
   projectName,
   onNavigate,
+  tab: beside = false,
 }: BoardDetailProps & { readonly task: TaskView }): ReactNode {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const { daemonId } = machine.connection;
@@ -169,6 +183,12 @@ export function TaskPage({
     ? { onOpen: (ferret: string, id: string) => onNavigate(agendaAskPath(ferret, id)) }
     : {};
 
+  const design = useDesign(store, machine.connection, task);
+  const read = designIn(design);
+  const { asked, leave } = useDesignAsked(!beside);
+  // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
+  const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
+
   const triage = useMemo(() => triageView(task.work), [task.work]);
   const texts = useMemo(
     () => ({
@@ -178,14 +198,22 @@ export function TaskPage({
     }),
     [task, children],
   );
+  const from = discoveriesOf(task.work);
+  const next = task.work.next ?? NO_ORDER;
+  const nextTasks = (
+    <NextTasks ids={next} machine={machine.connection} now={now} onNavigate={onNavigate} store={store} />
+  );
   const progress = writtenProgressParts(task.progress);
   const depends = task.dependsOn.length + task.blocks.length > 0;
   const there: Readonly<Record<TaskTabKey, boolean>> = {
     // Always there: Loops draws the rounds of the work in it, and only Loops knows whether there are any.
     task: true,
+    design: designed,
     spec: task.work.spec !== undefined,
     plans: texts.plans !== null,
-    discovery: texts.discovery !== null,
+    // A design begins with what its Discovery found.
+    discovery: (texts.discovery !== null || next.length > 0) && !designed,
+    'from-discovery': from.length > 0,
     result: texts.result !== null,
     triage: triage !== null,
     related: task.parent !== null || children.length > 0 || depends || hasLinks(task) || asks.resolved.length > 0,
@@ -194,9 +222,26 @@ export function TaskPage({
   };
   const tabs = TASK_TABS.filter(tab => there[tab.key]).map(tab => ({ key: tab.key, title: tab.title }));
   const keys = tabs.map(tab => tab.key);
+  // Task is there also when the board knows of nothing in it; the page then opens on a tab that has words.
+  const taskSays =
+    progress.length > 0 ||
+    (written(task.howToTest) && texts.result === null) ||
+    written(task.brief) ||
+    task.terms.length > 0;
+  const first = (): TaskTabKey =>
+    firstTab(
+      task.work.stage,
+      keys.filter(key => key !== 'task' || taskSays),
+      task.work.kind === 'find-out',
+    );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
-  const [picked, setPicked] = useState<TaskTabKey>(() => firstTab(task.work.stage, keys));
-  const current = keys.includes(picked) ? picked : firstTab(task.work.stage, keys);
+  const [picked, setPicked] = useState<TaskTabKey>(first);
+  const wanted = asked || (picked === 'discovery' && designed) ? 'design' : picked;
+  const current = keys.includes(wanted) ? wanted : first();
+  const pick = (key: TaskTabKey): void => {
+    setPicked(key);
+    if (key !== 'design') leave();
+  };
   const base = useId();
 
   const bodies: Readonly<Record<TaskTabKey, () => ReactNode>> = {
@@ -234,8 +279,23 @@ export function TaskPage({
         )}
       </>
     ),
+    design: () => (
+      <div data-section="design">
+        {nextTasks}
+        <DesignDocument
+          inAddress={!beside}
+          key={task.id}
+          machine={machine.connection}
+          none={null}
+          store={store}
+          task={task}
+          titled
+        />
+      </div>
+    ),
     spec: () => (
       <div data-section="spec">
+        {read === null ? null : <OlderDesign design={read} />}
         <SpecDocument
           after={view => <SpecVersions view={view} />}
           key={task.id}
@@ -246,7 +306,20 @@ export function TaskPage({
       </div>
     ),
     plans: () => <WrittenDocument kind="plans" task={task} text={texts.plans ?? ''} />,
-    discovery: () => <WrittenDocument kind="discovery" task={task} text={texts.discovery ?? ''} />,
+    'from-discovery': () => (
+      <>
+        <WhatItChanges task={task} />
+        {from.map(id => (
+          <FromDiscovery id={id} key={id} machine={machine.connection} onNavigate={onNavigate} store={store} />
+        ))}
+      </>
+    ),
+    discovery: () => (
+      <>
+        {texts.discovery === null ? null : <WrittenDocument kind="discovery" task={task} text={texts.discovery} />}
+        {nextTasks}
+      </>
+    ),
     result: () => <WrittenDocument kind="result" task={task} text={texts.result ?? ''} />,
     triage: () => (triage === null ? null : <TriageSection view={triage} />),
     related: () => (
@@ -348,7 +421,7 @@ export function TaskPage({
         current={current}
         label="Parts of this task"
         marker="data-task-tab"
-        onPick={key => setPicked(key as TaskTabKey)}
+        onPick={key => pick(key as TaskTabKey)}
         tabs={tabs}
       />
       <div

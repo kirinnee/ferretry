@@ -475,16 +475,16 @@ for (const [width, wide, column] of [
             ? undefined
             : { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width };
         };
-        const order = ['about', 'background', 'links'].map(part => box(`[data-ask-part="${part}"]`));
-        const [about, background, links] = order;
+        const order = ['background', 'about', 'links'].map(part => box(`[data-ask-part="${part}"]`));
+        const [background, about, links] = order;
         const [answers, page] = [box('.fy-ask-page__answers'), box('[data-ask-page]')];
         const main = document.querySelector('.fy-main') as HTMLElement;
         const frame = getComputedStyle(main);
         const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
         const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
         return {
-          // from the top: the cards (about, background), then the answers under the last of them, then what is looked up; all begin at one edge
-          under: [about, background, answers, links].every(
+          // from the top: the cards (background, about), then the answers under the last of them, then what is looked up; all begin at one edge
+          under: [background, about, answers, links].every(
             (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
           ),
           edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
@@ -500,11 +500,12 @@ for (const [width, wide, column] of [
           oneLeftEdge: Math.abs((about?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
           asked: document.querySelector('.fy-ask-need__words')?.textContent,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
-          // a calm head, and the first real words right under it
+          // a calm head, then the row of tabs, and the first real words right under it
           head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
           firstWords:
-            (document.querySelector('.fy-ask-need__words')?.getBoundingClientRect().top ?? 99) - (page?.top ?? 0) <=
-            140,
+            (document.querySelector('[data-ask-part="background"] p')?.getBoundingClientRect().top ?? 999) -
+              (page?.top ?? 0) <=
+            180,
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -717,7 +718,7 @@ for (const [width, big] of [
         await settled(page);
         const seen = await page.evaluate(() => {
           const rect = (element: Element | null | undefined) => element?.getBoundingClientRect();
-          const segs = [...document.querySelectorAll('[data-seg]')];
+          const segs = [...document.querySelectorAll('[data-item-pane="item:overview"] [data-seg]')];
           const gaps = segs.slice(1).map((each, at) => {
             const [before, after] = [rect(segs[at]), rect(each)];
             return before !== undefined && after !== undefined && before.bottom <= after.top + 0.5
@@ -769,7 +770,7 @@ for (const [width, big] of [
             ? { secondLineUnder: seen.secondLineUnder, listUnder: seen.listUnder }
             : { column: seen.column }),
         }).toEqual({
-          names: ['need', 'after', 'wanted', 'based', 'around', 'where'],
+          names: ['around', 'wanted', 'where', 'need'],
           gapsAreEight: true,
           nameFirst: true,
           firstScreen: true,
@@ -792,40 +793,47 @@ for (const boxed of [false, true])
           if (column !== null) Object.assign(column.style, { width: '720px', maxWidth: '720px' });
         });
       await settled(page);
-      const seen = await page.evaluate(() => {
-        // The cards that stand on words of their own (what you wanted, based on, context, where we are): the need and what follows have no words of that kind.
-        const withWords = [...document.querySelectorAll('[data-seg]')].filter(
-          part => part.querySelector('.fy-ask-part__prose') !== null,
-        );
-        const parts = withWords.map(part => {
-          const label = part.querySelector('.fy-ask-part__label');
-          const words = part.querySelector('.fy-ask-part__prose');
-          const l = label?.getBoundingClientRect();
-          const w = words?.getBoundingClientRect();
+      const measure = () =>
+        page.evaluate(() => {
+          // The cards of the open tab that stand on words of their own (context, what you wanted, where we are, based on): the need and what follows have no words of that kind.
+          const withWords = [...document.querySelectorAll('[data-item-pane]:not([hidden]) [data-seg]')].filter(
+            part => part.querySelector('.fy-ask-part__prose') !== null,
+          );
+          const parts = withWords.map(part => {
+            const label = part.querySelector('.fy-ask-part__label');
+            const words = part.querySelector('.fy-ask-part__prose');
+            const l = label?.getBoundingClientRect();
+            const w = words?.getBoundingClientRect();
+            return {
+              name: label?.textContent ?? '',
+              // the words start under the name (a pixel of rounding allowed), and at its left edge
+              under: Math.round((w?.top ?? 0) - (l?.bottom ?? 0)),
+              left: Math.abs((w?.left ?? 0) - (l?.left ?? 0)),
+            };
+          });
+          // the small sign is centred on the name's line
+          const sign = withWords.map(part => {
+            const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
+            const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
+            return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + (l?.height ?? 0) / 2));
+          });
           return {
-            name: label?.textContent ?? '',
-            // the words start under the name (a pixel of rounding allowed), and at its left edge
-            under: Math.round((w?.top ?? 0) - (l?.bottom ?? 0)),
-            left: Math.abs((w?.left ?? 0) - (l?.left ?? 0)),
+            names: parts.map(each => each.name),
+            least: Math.min(...parts.map(each => each.under)),
+            leftest: Math.max(...parts.map(each => each.left)),
+            signOff: Math.max(...sign),
           };
         });
-        // the small sign is centred on the name's line
-        const sign = withWords.map(part => {
-          const [label, mark] = [part.querySelector('.fy-ask-part__label'), part.querySelector('[data-seg-sign]')];
-          const [l, m] = [label?.getBoundingClientRect(), mark?.getBoundingClientRect()];
-          return Math.abs((m?.top ?? 0) + (m?.height ?? 0) / 2 - ((l?.top ?? 0) + (l?.height ?? 0) / 2));
-        });
-        return {
-          names: parts.map(each => each.name),
-          least: Math.min(...parts.map(each => each.under)),
-          leftest: Math.max(...parts.map(each => each.left)),
-          signOff: Math.max(...sign),
-        };
-      });
-      expect(seen.names).toContain('The ferret\u2019s own idea');
-      expect(seen.least).toBeGreaterThanOrEqual(-1);
-      expect(seen.leftest).toBeLessThanOrEqual(14);
-      expect(seen.signOff).toBeLessThanOrEqual(2);
+      const first = await measure();
+      await page.click('[data-item-tab="item:more"]');
+      const more = await measure();
+      expect(first.names).toEqual(['Context', 'The ferret\u2019s own idea', 'Where we are']);
+      expect(more.names).toEqual(['What happens after your answer', 'Based on']);
+      for (const seen of [first, more]) {
+        expect(seen.least).toBeGreaterThanOrEqual(-1);
+        expect(seen.leftest).toBeLessThanOrEqual(14);
+        expect(seen.signOff).toBeLessThanOrEqual(2);
+      }
       expect(run.errors).toEqual([]);
     }),
   );

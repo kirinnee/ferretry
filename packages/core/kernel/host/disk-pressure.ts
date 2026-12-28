@@ -1,25 +1,15 @@
 import type { HostFactsPort } from '../contract/ports/host-facts.ts';
+import type { DiskSpace } from '../contract/ports/loop.ts';
+import { usableDiskSpace } from './lib/disk-start-hold.ts';
 
 /** The host supplies both numbers from one filesystem snapshot; an incomplete or contradictory pair has no opinion. */
-export async function diskFreeFraction(
+export async function readDiskSpace(
   facts: Pick<HostFactsPort, 'diskSpace'>,
   home: string,
-): Promise<number | undefined> {
+): Promise<DiskSpace | undefined> {
   try {
     const space = await facts.diskSpace(home);
-    const free = space?.freeBytes,
-      total = space?.totalBytes;
-    if (
-      free === undefined ||
-      total === undefined ||
-      !Number.isFinite(free) ||
-      !Number.isFinite(total) ||
-      total <= 0 ||
-      free < 0 ||
-      free > total
-    )
-      return undefined;
-    return free / total;
+    return usableDiskSpace(space) ? space : undefined;
   } catch {
     return undefined;
   }
@@ -27,16 +17,16 @@ export async function diskFreeFraction(
 
 /** At most one asynchronous disk read; a hung/late response cannot keep fleet starts held on stale evidence. */
 export class MachineDiskReading {
-  private reading: { readonly value: number | undefined; readonly at: number } | undefined;
+  private reading: { readonly value: DiskSpace | undefined; readonly at: number } | undefined;
   private busy = false;
   private stopped = false;
 
   constructor(
-    private readonly read: () => Promise<number | undefined>,
+    private readonly read: () => Promise<DiskSpace | undefined>,
     private readonly nowMs: () => number,
   ) {}
 
-  sample(): number | undefined {
+  sample(): DiskSpace | undefined {
     const now = this.nowMs();
     if (!this.busy && !this.stopped) {
       this.busy = true;
@@ -58,24 +48,10 @@ export class MachineDiskReading {
   }
 }
 
-/** A disk snapshot in bytes: free and total from one `statfs`. */
-export interface DiskSpace {
-  readonly freeBytes: number;
-  readonly totalBytes: number;
-}
-
 /** How long a disk reading may be handed out: after this a hung or failing read is "not known", never the old number. */
 const DISK_SPACE_FRESH_MS = 120_000;
 /** A new read is started no sooner than this after the last one began. */
 const DISK_SPACE_EVERY_MS = 5_000;
-
-const usable = (space: DiskSpace | undefined): space is DiskSpace =>
-  space !== undefined &&
-  Number.isFinite(space.freeBytes) &&
-  Number.isFinite(space.totalBytes) &&
-  space.totalBytes > 0 &&
-  space.freeBytes >= 0 &&
-  space.freeBytes <= space.totalBytes;
 
 /**
  * The state disk as bytes for `machineHealth`: at most one read at a time and its last good value, handed out only while it is
@@ -101,7 +77,7 @@ export class MachineSpaceReading {
         .then(this.read)
         .catch(() => undefined)
         .then(space => {
-          if (!this.stopped && usable(space)) this.reading = { space, at: this.nowMs() };
+          if (!this.stopped && usableDiskSpace(space)) this.reading = { space, at: this.nowMs() };
           this.busy = false;
         });
     }

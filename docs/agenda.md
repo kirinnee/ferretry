@@ -97,10 +97,13 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most, three on a phone; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
    ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Ask about this, What changed (below), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
-2. **What this is about**: of a long one the first lines, with "More", so what is needed stands in the first screen. It is folded only where what is needed stands in words of its own; else it may hold the question, and it is shown whole. It is never folded where a press allows something (a permission, a Request's yes, a yes with a word to type): the owner sees all of it before Approve.
+2. **A row of tabs** (the owner, 2026-12-27: a calmer page): **Overview**, **To do** (the steps of a to-do), the documents of the task, the ferret's own tabs, the topic's pages, **More**.
+   Overview stands open first; only the item that asks for the yes to a spec or a design opens on that document. Overview holds **Context, What you wanted, Where we are, What I need
+   from you**, in that order, and only the ones that were written. **More** holds **What happens after your answer** and **Based on**; what a program asks, and a yes with a word to
+   type, keeps both at its button instead. On another tab than Overview one short line over the message box says what is asked. An item stored before opens the same way, with every word it has.
+   **What you wanted**: of a long one the first lines, with "More", so what is needed stands in the first screen. It is folded only where what is needed stands in words of its own; else it may hold the question, and it is shown whole. It is never folded where a press allows something (a permission, a Request's yes, a yes with a word to type): the owner sees all of it before Approve.
 3. **What I need from you**: the ask, a step larger and stronger than the rest and always whole, directly on the page with no ground or box behind it, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
-   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one small line right under the buttons**
-   ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
+   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. What follows the answer stands in the tab "More", and is left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
    what each one means. Never there: what allows something (a permission, a Request's yes, a yes with a word to type), more than three, an answer that needs words or a form, a label that does not fit its
    button in one line, and an item without its message box; those are answered in the item.
    **In the ferret's chat they stand on the message box too, without opening the item** (`chat-answers.tsx`): while EXACTLY ONE item of that ferret needs the owner, under its question in one line, which opens it.
@@ -117,8 +120,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
    for more than a few seconds is said over the list: "1 answer waits to be sent." **A browser that keeps nothing** (no IndexedDB) waits for the machine on the page, as before. A secure entry never goes this way.
-4. **To look up**: **Where we are**, **Background** (closed when it is long), the **links**, the **tasks**, then the ferret's further tabs, closed until opened. The pages of an item and
-   of its topic stand as tabs right under the answers; the first, "Now", holds these parts.
+4. **To look up**, under the answers: the **links** and the **tasks**.
 
 **Nothing is said twice** (the owner, 2026-12-26: "lots of repeat"). A part whose words are the title's, or those of a part above it, or only a cut beginning of them, is not drawn;
 case, spaces and end marks do not count, and words that begin the same and say more are always drawn whole (`repeats` and `saidOnce` in `lib/ask-view.ts`). Where the title alone says it,
@@ -137,7 +139,8 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
 - **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
-  asks nothing first. One line at the top of the page, over the next item, the list or the chat, says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`).
+  asks nothing first. One line says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`): at the foot of the next item, right above its message box, so
+  its arrows stay free; over a list or the chat at the top of the page.
   Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
   hidden, left or closed before that sends it at once; what an ended page could not send any more goes with the next one, so it is never lost. Another device loses the item when the
   machine has it. A closing tells a stopped ferret only once it runs again: it never starts one.
@@ -1124,11 +1127,29 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   `about`, `where`, `need`, `tabs` (each 1 to 3 sentences of at most 320 characters, or the word `not-needed`; a longer one goes in a tab), the
   parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. The first sentence of `need` is always in view: keep it
   under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
-- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
-  `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
-  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` draws
-  a `from-work` tab (props `{item, task, kind, stamp}`), and Board fills it. It can also draw a task's `plans`, `discovery` and `result`. An item whose
-  own buttons ARE the yes to a spec passes `approve: 'host'` (no Approve is drawn) and `onSpec`, which tells it the version on screen.
+- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or something of a task
+  `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
+  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The Board draws them
+  in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`). A build from before a name was known shows
+  that one tab as "Update the app to see this page." and the rest of the item as it is.
+- **What a task has to read stands in its item by itself.** An item about ONE task (the one its answer is the yes to, else the only one it links, else,
+  with no link, the only one its title, its words and what it asks name as `&F12`; not in code, a link or a tab) shows a tab for each document that task has: From discovery, Discovery, Design, Spec, Plans, in that order, around the one the yes is for,
+  and after the tabs of a ferret's own item. A design made in the Discovery a task came from is shown too. No ferret adds them and nothing is
+  copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
+  document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
+  tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
+- **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
+  waits for your yes in ^A10" with the way to it, or, after "Not now", that it waits on the page of the task.
+- **The yes to a spec is given in its item.** The Board raises one item for one version of a spec (raise key `board.spec:F12:v4`; a design:
+  `board.design:F12:v2`). The whole text stands in the tab that is **open**, drawn by the Board in that slot with `approve: 'host'` (no button of its
+  own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. They stand at the foot of the text, in sight while it is read (`onActions`: the Board's view offers the place, the item puts its own buttons in it). Where the Board's view
+  shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. A design's item holds no copy: it
+  stays with the Board's view, which reads again. Approve can be pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
+  that comes too late is refused. On another tab the item then says
+  "Open the spec first" with the way to it, and a copy on more than one tab says how many of its pages were read; neither holds the yes back. The page of an item whose spec was rewritten says so and leads to the item of the new version.
+- **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"
+  as a step of a to-do, or as the need of a Got it, is refused (`400`) with one sentence (`pointer-step.ts`): the Approve of that other item is the
+  approval, and the ferret waits for its answer there.
 - **The topic's pages stand beside every item by themselves.** An item on a topic shows each page of that topic as a tab after its own, named by
   the ferret or not; one the ferret names with `from-topic` stands where it was put, and never twice. An item on no topic, a topic with no pages,
   one that cannot be read, and Topics switched off add nothing: no empty tab and no line. A topic's tab carries the topic's mark, and its page ends in
@@ -1225,6 +1246,17 @@ writes it back (`put`, also with `--still-true about`) is told to shorten it.
 The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
+
+### The first tab is about 80 words
+
+`context`, `about`, `where` and `need` stand on the first tab together, so their words are counted together (`daemon/lib/topics/first-tab-words.ts`). The
+title, the choices, a form, the steps and the tabs are not counted. A ferret is told 80; over 90, `POST|PUT /v1/agendas` through the item door answers
+400 `invalid` with one sentence that names each part with its words (`the first tab has 122 words (context 61, about 12, where 40, need 9) and holds
+about 80: …`), before anything is stored. Counted is what is read: not the owner's own words quoted with `>`, not the address of a link, and two
+letters of Chinese or Japanese are one word.
+
+As with the headers: never for the owner, never for a daemon part that raises through the service, not on the older doors, and an item stored before
+the limit still opens whole and is answered. Only writing it back long is refused.
 
 **The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `context` is **Context**, `where` is
 **Where we are**. `basis` (1 to 320 characters, or `not-needed`) and `context` (1 to 600) are optional: not written, there is no key in the store and

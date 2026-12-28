@@ -39,6 +39,9 @@ const copyText = async (text: string): Promise<boolean> => {
   }
 };
 
+/** The daemon's sentence inside one of the finder's own: the full stop at its end is the finder's. */
+const inSentence = (words: string): string => words.replace(/\.$/u, '');
+
 export interface FileFinderProps {
   readonly client: ProjectsClient;
   readonly project: Pick<ProjectInfo, 'id' | 'path'>;
@@ -95,9 +98,9 @@ export function FileFinder({
     );
   }
 
-  const banner = coverageBanner(answer.index);
+  const banner = coverageBanner(answer.index, answer.reduced);
   const folders = banner === null ? null : foldersLine(banner.folders);
-  const counted = matchCountLine(answer.files.length, answer.total);
+  const counted = matchCountLine(answer, finder.answeredFor !== null && finder.answeredFor !== '');
   const settled = finder.answeredFor !== null && !finder.loading;
   const built = relativeTime(answer.index.builtAt, now());
 
@@ -178,13 +181,13 @@ export function FileFinder({
 
       {finder.refused !== null ? (
         <p className="m-0 text-meta text-warn" role="alert" data-finder-refused="">
-          Could not check whether the update finished: {finder.refused}. It may still be running on the daemon. Showing
-          the last answer; press Rescan to update again.
+          Could not check whether the update finished: {inSentence(finder.refused)}. It may still be running on the
+          daemon. Showing the last answer; press Rescan to update again.
         </p>
       ) : (
         finder.error !== null && (
           <p className="m-0 text-meta text-warn" role="status" data-finder-error="">
-            Could not refresh: {finder.error}. Showing the last answer.
+            Could not refresh: {inSentence(finder.error)}. Showing the last answer.
           </p>
         )
       )}

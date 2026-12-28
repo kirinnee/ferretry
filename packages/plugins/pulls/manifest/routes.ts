@@ -2,6 +2,7 @@ import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
 import {
   FERRET_PROJECT_ROUTE,
+  LINK_NAMES_ROUTE,
   FERRET_PULL_ROUTE,
   FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
@@ -37,6 +38,15 @@ export const PULLS_ROUTES = [
   route('GET /v1/pulls/watch', {
     minimum: 'operator',
     caller: 'any',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: PULLS_GUARD,
+  }),
+  // Titles strangers wrote, for the person's own screen: no ferret asks for them here.
+  route(LINK_NAMES_ROUTE, {
+    minimum: 'operator',
+    caller: 'person',
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: PULLS_AUDIT_SKIP.read,
@@ -133,6 +143,11 @@ export const PULLS_ROUTES = [
     guard: { none: 'the id of a Board task and the callsign of the ferret holding it; no issue text and no token' },
     idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/issues/:number' },
   }),
+  // A comment on an issue, AS THE PERSON: every rule of a comment on a pull request; an unsure one is looked up on the issue.
+  route('POST /v1/pulls/:project/:repo/issues/:number/comment', {
+    ...POST_ROUTE,
+    idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/issues/:number' },
+  }),
   // E6 · review threads of one PR (GraphQL; read when a PR page opens). Private code and strangers' text: not stored.
   route('GET /v1/pulls/:project/:repo/:number/threads', {
     minimum: 'operator',
@@ -164,14 +179,16 @@ export const PULLS_ROUTES = [
       none: 'file paths, counts and diff text of a repository the project holds; no pane, page or vault text',
     },
   }),
-  // P13: one Markdown file of the PR at its base or head commit (private code, never cached by anything shared).
+  // P13: one Markdown file or picture of the PR at its base or head commit (private code, never cached by anything shared).
   route('GET /v1/pulls/:project/:repo/:number/content', {
     minimum: 'operator',
     caller: 'person',
     capability: PULLS_CAPS.read,
     noStore: true,
-    audit: { skip: "a read of one Markdown file of a pull request's repository; nothing is changed" },
-    guard: { none: 'the text of one Markdown file of a repository the project holds; no pane, page or vault text' },
+    audit: { skip: "a read of one Markdown file or picture of a pull request's repository; nothing is changed" },
+    guard: {
+      none: 'the text of one Markdown file, or one picture, of a repository the project holds; no pane, page or vault text',
+    },
   }),
   // E7: posts to GitHub AS THE PERSON (their connected account). Person only: a ferret is refused `owner_only`.
   // Each records its own audit line through Gate (ids only, never the body), so the declarative record is skipped.

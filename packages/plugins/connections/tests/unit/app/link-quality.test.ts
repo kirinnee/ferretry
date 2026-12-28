@@ -306,3 +306,21 @@ describe('new outages, as a surface that was told to be quiet reads them', () =>
     expect(told).toBe(1);
   });
 });
+
+describe('the carrier a device reads from the link mode port', () => {
+  test('follows what is published, and is nothing where no carrier is published or none has been crossed yet', async () => {
+    const { linkModePort, publishLinkMode } = await import('../../../contract/link-mode.ts');
+    expect(linkModePort().carrierKind?.()).toBeUndefined();
+    let carrier: 'direct' | 'relay' | undefined;
+    const withdraw = publishLinkMode({
+      linkMode: () => 'normal',
+      subscribe: () => () => undefined,
+      carrierKind: () => carrier,
+    });
+    expect(linkModePort().carrierKind?.()).toBeUndefined();
+    carrier = 'relay';
+    expect(linkModePort().carrierKind?.()).toBe('relay');
+    withdraw();
+    expect(linkModePort().carrierKind?.()).toBeUndefined();
+  });
+});

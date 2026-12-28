@@ -208,9 +208,13 @@ describe('the app half the shell builds', () => {
         'the Board settings switch',
       );
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
-      await new Promise(resolve => setTimeout(resolve, 50));
-      expect(root.textContent).toContain(
-        'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      await settleUntil(
+        () =>
+          root.textContent?.includes(
+            'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+          ) === true,
+        () => `the change is said to be held; drew: ${root.textContent ?? ''}`,
+        interact,
       );
     } finally {
       putOutcome = 'applied';

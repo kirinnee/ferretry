@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   ItemCreateSchema,
+  ITEM_WORK_SHOWN,
   ItemDocumentSchema,
   ItemPageBodySchema,
   ItemReplaceSchema,
@@ -77,7 +78,7 @@ function itemFor(seed: number): Record<string, unknown> {
             ? { id, title: words(g, 2).slice(0, 70), body: words(g, g.int(1, 200)) }
             : kind === 1
               ? { id, 'from-topic': 'plan' }
-              : { id, 'from-work': g.pick(['spec', 'cards'] as const), task: `F${g.int(1, 999)}` };
+              : { id, 'from-work': g.pick(ITEM_WORK_SHOWN), task: `F${g.int(1, 999)}` };
         });
   const base: Record<string, unknown> = {
     topic: 'A1',
@@ -263,7 +264,7 @@ describe('an item projects to the plain version of the build before it', () => {
     const said = (over: object): string | undefined =>
       ItemDocumentSchema.safeParse({ ...base, ...over }).error?.issues[0]?.message;
     expect(said({ context: `${five}x` })).toBe('context is over 600 characters: put it in a tab');
-    expect(said({ context: ' ' })).toBe('context is empty: write 2 to 5 short sentences');
+    expect(said({ context: ' ' })).toBe('context is empty: write 2 to 3 short sentences');
     expect(said({ context: 'a', around: 'b' })).toBe('context and around are the same part: write only context');
   });
 
@@ -302,6 +303,16 @@ describe('an item projects to the plain version of the build before it', () => {
       expect(action.fields[0]?.options?.map(option => option.label)).toEqual(['First', 'Second']);
     }
     expect(two.context).toContain('more');
+  });
+
+  test.each(ITEM_WORK_SHOWN)('the %s of a task is named, never copied, and is read back as it was written', shown => {
+    const tabs = [{ id: 'one', 'from-work': shown, task: 'F12' }];
+    const words = { topic: 'A1', title: 'T', type: 'got-it', about: 'a', where: 'b', need: NOT_NEEDED, after: 'd' };
+    const { page, ...plain } = projectItem(ItemDocumentSchema.parse({ ...words, tabs }), CONTEXT);
+    expect(plain.context).toBe(`See the ${shown} of &F12`);
+    expect(page.tabs).toEqual([{ id: 'one', fromWork: shown, task: 'F12' }]);
+    const refused = ItemDocumentSchema.safeParse({ ...words, tabs: [{ ...tabs[0], 'from-work': 'notes' }] });
+    expect(refused.success).toBe(false);
   });
 
   test('a page of the topic and the spec of a task are one line each in the plain version, never a copy', () => {

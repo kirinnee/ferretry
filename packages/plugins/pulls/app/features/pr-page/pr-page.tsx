@@ -1,5 +1,5 @@
 import { type DaemonFerretScope, LinkPlaceProvider, useRead } from '@ferretry/app';
-import { ExternalLink, Loading, UnderlineTabs } from '@ferretry/app/ui';
+import { ExternalLink, Loading, UnderlineTabs, useDiffView } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
 import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
@@ -19,7 +19,7 @@ import { PullHeader, PullHeaderCompact } from './header.tsx';
 import { MergeBar } from '../merge/merge-bar.tsx';
 import { canOfferMerge } from '../merge/merge-model.ts';
 import { findPlace, placeKey } from './place.ts';
-import { PageBar, SideBar } from './way-back.tsx';
+import { PageBar, pageWidth, SideBar } from './way-back.tsx';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -99,7 +99,8 @@ function Body({
   address,
   refresh,
   changes,
-  tab: openTab,
+  tab,
+  onTab,
   at,
   asked,
   onNavigate,
@@ -113,6 +114,8 @@ function Body({
   readonly side?: { readonly onBack: () => void; readonly whole: string } | undefined;
   readonly refreshing: boolean;
   readonly tab: PullTab;
+  /** A tab pressed: the page above holds the choice, because the width it chooses depends on it. */
+  readonly onTab: (to: TabId) => void;
   readonly at: ThingPlace | undefined;
   readonly asked: number;
   readonly onNavigate: (to: string) => void;
@@ -123,14 +126,7 @@ function Body({
   readonly refresh: () => void;
   readonly changes: number;
 }) {
-  const [tab, setTab] = useState<TabId>(openTab);
-  // Asked for again while it is open (another link to it was pressed): go to what THAT link names.
   const goingTo = placeKey(at, asked);
-  const [came, setCame] = useState({ asked, openTab });
-  if (came.asked !== asked || came.openTab !== openTab) {
-    setCame({ asked, openTab });
-    setTab(openTab);
-  }
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const going = useGoTo(root, within => (at === undefined ? [] : findPlace(within, at)), goingTo);
   const { pull } = page;
@@ -190,7 +186,7 @@ function Body({
         current={tab}
         label="Pull request"
         marker="data-pull-tab"
-        onSelect={setTab}
+        onSelect={onTab}
         tabs={[
           { id: 'conversation', label: `Conversation (${page.comments.length + page.reviews.length})` },
           { id: 'files', label: `Files (${pull.changedFiles})` },
@@ -226,7 +222,7 @@ export function PullPageView({
   daemon,
   address,
   onNavigate,
-  tab = 'conversation',
+  tab: openTab = 'conversation',
   at,
   asked = 0,
   side,
@@ -248,6 +244,17 @@ export function PullPageView({
 }) {
   const { reading, refresh, changes } = useReading(client, address);
   const page = reading.status === 'ready' ? reading.page : reading.status === 'paused' ? reading.page : undefined;
+  // Two halves of a diff take the room there is; everything else on this page is words, and keeps the width one reads.
+  const { split } = useDiffView();
+  // The tab is the one on the page NOW (the one it was opened with, until a person presses another): the width follows it.
+  const [tab, setTab] = useState<TabId>(openTab);
+  // Asked for again while it is open (another link to it was pressed): go to what THAT link names.
+  const [came, setCame] = useState({ asked, openTab });
+  if (came.asked !== asked || came.openTab !== openTab) {
+    setCame({ asked, openTab });
+    setTab(openTab);
+  }
+  const wide = tab === 'files' && split;
   // The foot of the sheet (beside a chat): the dock puts "In the message box" there, outside what scrolls.
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   const frame = (node: ReactNode) =>
@@ -280,12 +287,12 @@ export function PullPageView({
         data-pull-side={side === undefined ? undefined : ''}
       >
         {side === undefined && (
-          <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project}>
+          <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project} wide={wide}>
             {again}
           </PageBar>
         )}
         <div
-          className={`mx-auto w-full min-w-0 ${side === undefined ? 'grid max-w-4xl content-start gap-panel' : page === undefined ? 'grid content-start gap-xs' : 'flex flex-col gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
+          className={`mx-auto w-full min-w-0 ${side === undefined ? `grid ${pageWidth(wide)} content-start gap-panel` : page === undefined ? 'grid content-start gap-xs' : 'flex flex-col gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
         >
           {side !== undefined && page === undefined && (
             <div className="grid gap-xs">
@@ -314,6 +321,7 @@ export function PullPageView({
               page={page}
               refresh={refresh}
               tab={tab}
+              onTab={setTab}
               asked={asked}
               at={at}
               onNavigate={onNavigate}

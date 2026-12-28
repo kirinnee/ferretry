@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import {
   type Task,
+  type TaskId,
   type TaskCreateRequestInput,
   CardCreateRequestSchema,
   PrLinkSchema,
@@ -9,6 +10,9 @@ import should from 'should';
 import { quickStart } from '../../../daemon/lib/work/quick-path.ts';
 import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, type ServiceWorld, world } from './support.ts';
+
+/** What the untriaged tasks here are a part of: a triaged task at work. */
+const PART = { of: 'F9' as TaskId, reads: false };
 
 const create = (input: Partial<TaskCreateRequestInput> = {}) =>
   CardCreateRequestSchema.parse({
@@ -123,7 +127,7 @@ describe('signal done on the card', () => {
 
   it('should end a helper’s card in Done with no spec: started, its PR merged, signalled done', async () => {
     // Arrange: a card nobody triaged, started on the quick path (Doing), its green PR merged (Built)
-    const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW);
+    const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW, [], PART);
     const built = {
       ...boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }),
       work: { ...(quick?.work as Task['work']), stage: 'built' as const, milestones: { builtAt: NOW } },
@@ -146,7 +150,7 @@ describe('signal done on the card', () => {
 
   /** A quick card at Doing with one PR of the given state (`unknown` = linked, not polled yet). */
   const quickWithPr = (state: 'open' | 'unknown'): Task => {
-    const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW);
+    const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW, [], PART);
     const base = boardTask({ id: 'F2', owner: 'lead', assignee: 'child' });
     return {
       ...base,

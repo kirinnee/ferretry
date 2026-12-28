@@ -72,6 +72,8 @@ unit	0.0	packages/app/tests/unit/connect/member.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list-unpaired.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list.test.ts
 unit	0.0	packages/app/tests/unit/daemons/machine-names.test.ts
+unit	0.2	packages/app/tests/unit/diff/block-colour.test.tsx
+unit	0.0	packages/app/tests/unit/diff/diff-hunks.test.ts
 unit	0.0	packages/app/tests/unit/fy-render/html-kit.test.ts
 unit	0.0	packages/app/tests/unit/get-started-page.test.ts
 unit	0.1	packages/app/tests/unit/hooks/bus.test.ts
@@ -590,7 +592,6 @@ unit	0.0	packages/core/ferrets/tests/unit/app-hooks-list-scope.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/ask-owners.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/command-bar.test.ts
 unit	0.1	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
-unit	0.0	packages/core/ferrets/tests/unit/app/files/diff-syntax.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-draft-notice.test.tsx
 unit	0.8	packages/core/ferrets/tests/unit/app/files/file-drafts-device.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-drafts-follow.test.ts
@@ -4663,7 +4664,6 @@ unit	0.0	packages/plugins/proxies/tests/unit/resolver.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/status.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/wire.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/worker-approvals.test.ts
-unit	0.2	packages/plugins/pulls/tests/unit/app/block-colour.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-check-link.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-format.test.ts
 unit	0.2	packages/plugins/pulls/tests/unit/app/ci-job-log.test.tsx
@@ -4711,7 +4711,6 @@ unit	0.0	packages/plugins/pulls/tests/unit/content-route.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/contract.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/daemon.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/detail.test.ts
-unit	0.0	packages/plugins/pulls/tests/unit/diff-hunks.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pr-cli.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pull.test.ts
 unit	0.1	packages/plugins/pulls/tests/unit/files-route.test.ts
@@ -7397,7 +7396,7 @@ int	0.0	packages/plugins/connector/tests/integration/real-daemon-app.test.ts
 int	1.4	packages/plugins/connector/tests/integration/real-daemon.test.ts
 int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.test.ts
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
-int	1.0	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
+int	3.8	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
@@ -7405,7 +7404,7 @@ int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visu
 int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
 int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
-int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
+int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts

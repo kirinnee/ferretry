@@ -302,6 +302,7 @@ describe('a page of a topic inside an item', () => {
         ['off', [NOTES]],
       ] as const) {
         const root = await whole(says, tabs, where);
+        await click(root, '[data-item-tab="notes"]');
         expect(root.textContent).toContain('Bring gloves.');
         expect(lines(root)).toEqual([]);
         await mounted?.unmount();

@@ -26,6 +26,8 @@ export interface HostedAdapters {
   readonly build: BuildHash;
   /** The harness homes the Tail host may read transcripts from: a file beneath none of them is never opened. */
   readonly transcriptRoots: readonly string[];
+  /** The names a `git` child is given from the daemon's own environment, for a process that runs Git itself. */
+  readonly tools?: Readonly<Record<string, string>>;
   /** Makes the state folder `0700` (and its parents), or says why not. */
   readonly makeFolder: (path: string) => Promise<void>;
 }

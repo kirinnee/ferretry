@@ -42,7 +42,7 @@ import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { bootGitAccounts } from './lib/boot.ts';
-import { mergeWiring } from './features/merge-consent/wiring.ts';
+import { machinePorts, mergeWiring } from './features/merge-consent/wiring.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { type CommonDirectory, folderWantsGithub } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
@@ -79,7 +79,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel, hooks }) => {
-      const { projects, ferrets, pulls, asks, board, loops, sshAgents } = uses;
+      const { projects, ferrets, pulls, asks, board, loops, sshAgents, access } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -87,7 +87,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         () => kernel.clock.now(),
         locks,
       );
-      const http = new FetchGithubHttp(kernel.fetch);
+      const http = new FetchGithubHttp(kernel.fetch, async () => await kernel.clock.sleep(milliseconds(0)));
       const settings = () => kernel.config.file(GitAccountsConfigFile) ?? GitAccountsConfigSchema.parse({});
       const flows = new DeviceFlows({
         http,
@@ -255,16 +255,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const closedPushes = closedPushSettings(shimFolder, async () => projects.current()?.list(), kernel, git);
       // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant once the judge passed, else the owner's yes.
       const merge = mergeWiring({
-        state: kernel.state,
-        clock: kernel.clock,
-        stopping: () => kernel.lifecycle.stopping(),
+        ...machinePorts(kernel, needs.gate, access),
         ferrets: () => ferrets.current(),
         projects: () => projects.current(),
         asks: () => asks.current(),
         board: () => board.current(),
         loops: () => loops.current(),
         api: (account, call) => service.api(account, call),
-        plugins: kernel.plugins,
         passes,
       });
       const { consent, asking } = merge;

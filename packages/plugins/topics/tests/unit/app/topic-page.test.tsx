@@ -31,6 +31,20 @@ const draw = async (world: ReturnType<typeof topicWorld>, props: Partial<Paramet
 const tab = (root: HTMLElement, id: string): HTMLElement =>
   root.querySelector<HTMLElement>(`[data-tab="${id}"]`) as HTMLElement;
 
+describe('the goal of a topic', () => {
+  it('stands under the title, and a topic without one shows no empty line', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ goal: 'Beans all summer.' });
+    const root = await draw(world);
+    const goal = root.querySelector('[data-topic-goal]');
+    expect(goal?.textContent).toBe('Goal: Beans all summer.');
+    expect(root.querySelector('.fy-topic__head')?.contains(goal as Node)).toBe(true);
+    await mounted?.unmount();
+    mounted = null;
+    expect((await draw(topicWorld())).querySelector('[data-topic-goal]')).toBeNull();
+  });
+});
+
 describe('reading the topic', () => {
   it('says Reading, then draws the topic with its title and how long ago it moved, and not its number', async () => {
     const world = topicWorld();

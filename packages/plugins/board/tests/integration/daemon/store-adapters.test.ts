@@ -3,7 +3,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
-import { BoardFiles, BoardSwitchFiles } from '../../../daemon/adapters/projects/index.ts';
+import { BoardFiles, BoardSwitchFiles, DefaultOnSince } from '../../../daemon/adapters/projects/index.ts';
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import { HeldLines } from '../../../daemon/adapters/store/held-lines.ts';
@@ -228,6 +228,40 @@ describe('the lines that wait for a stopped ferret', () => {
     expect(await lines.keep('F1' as never, line('F1'))).toBe(false);
     expect(await lines.lines()).toEqual([]);
     expect(said).toHaveLength(2);
+  });
+});
+
+describe('since when boards are on by default', () => {
+  const DEFAULT_ON = file('default-on');
+  const FIRST = '2026-12-28T07:00:00.000Z';
+  const LATER = '2026-12-29T07:00:00.000Z';
+  const at = (now: string, port: StatePort, diagnostics: { warn: (message: string) => void }) =>
+    new DefaultOnSince(port, DEFAULT_ON as never, { now: () => now }, diagnostics);
+
+  test('the first start writes its moment; a later start answers the same and writes nothing', async () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    expect(await at(FIRST, folder.port([DEFAULT_ON]), diagnostics).since()).toBe(FIRST);
+    const written = folder.raw(DEFAULT_ON as never);
+    expect(JSON.parse(written ?? '')).toEqual({ format: 1, since: FIRST });
+    expect(await at(LATER, folder.port([DEFAULT_ON]), diagnostics).since()).toBe(FIRST);
+    expect(folder.raw(DEFAULT_ON as never)).toBe(written);
+    expect(said).toEqual([]);
+  });
+
+  test('a damaged file, or a disk that takes nothing, counts as since this start; it is said once and nothing is overwritten', async () => {
+    const folder = new MemoryStateFolder();
+    const { said, diagnostics } = warnings();
+    folder.plant(DEFAULT_ON as never, '{ not json');
+    const damaged = at(LATER, folder.port([DEFAULT_ON]), diagnostics);
+    expect([await damaged.since(), await damaged.since()]).toEqual([LATER, LATER]);
+    expect(folder.raw(DEFAULT_ON as never)).toBe('{ not json');
+    expect(said).toHaveLength(1);
+
+    const real = new MemoryStateFolder().port([DEFAULT_ON]);
+    const full = { ...real, update: async () => await Promise.reject(new Error('the disk is full')) } as never;
+    expect(await at(LATER, full, diagnostics).since()).toBe(LATER);
+    expect(said[1]).toContain('the disk is full');
   });
 });
 
