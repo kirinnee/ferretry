@@ -1,5 +1,5 @@
 /**
- * THE ANSWERS ON THE CHAT'S MESSAGE BOX (Kirin, point 50): while exactly ONE item of this ferret needs the owner and it takes one to three plain
+ * THE ANSWERS ON THE CHAT'S MESSAGE BOX: while exactly ONE item of this ferret needs the owner and it takes one to three plain
  * answers, they stand on the box with the question over them, and one press answers without opening the item. Made-up words.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';

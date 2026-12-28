@@ -1,6 +1,6 @@
 /**
- * THE ANSWERS OF THE ONE ITEM THAT WAITS, RIGHT ON THE CHAT'S MESSAGE BOX (Kirin, point 50: "a ferret asks 'Tonight or Monday?': two buttons lie on
- * the message box, and one press answers"), without opening the item. Over the buttons stands its question in one line; a press on it opens the item.
+ * THE ANSWERS OF THE ONE ITEM THAT WAITS, RIGHT ON THE CHAT'S MESSAGE BOX: one press answers, without opening the item. Over the buttons stands its
+ * question in one line; a press on it opens the item.
  *
  * - Only while EXACTLY ONE item of this ferret needs the owner (`onlyWaiting`), only what the ferret asks for itself (`answeredInChat`), and only
  *   one to three plain answers (`plainAnswers`, the rule of the item's own page).

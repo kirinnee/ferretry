@@ -71,7 +71,7 @@ const HEAVY: readonly RegExp[] = [
 ];
 
 /**
- * Whether what is written about an answer says that it costs money, deletes something or goes public (lizzette, 2026-12-27): the chat shows only the
+ * Whether what is written about an answer says that it costs money, deletes something or goes public: the chat shows only the
  * label, so such a question is answered in its item, where that is read. IT READS WORDS, so it can only take answers off a chat, never put one there,
  * and a consequence in other words is missed; what gives a right is never left to it (`answeredInChat`).
  */
