@@ -100,6 +100,8 @@ export interface ItemPartsProps {
   readonly topicPages?: readonly string[] | undefined;
   /** The item is the yes to a plan: its first tab is that plan, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
+  /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
+  readonly onActions?: ((place: HTMLElement | null) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
   /**
@@ -135,10 +137,12 @@ function PlanTab({
   read,
   daemon,
   plan,
+  onActions,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly plan: PlanOnPage;
+  readonly onActions: ItemPartsProps['onActions'];
 }) {
   return (
     <PanelSlot
@@ -152,6 +156,7 @@ function PlanTab({
           stamp: read.etag,
           approve: 'host',
           onSpec: plan.onSeen,
+          ...(onActions === undefined ? {} : { onActions }),
         } satisfies AgendaItemWorkSlotProps
       }
       slot={AGENDA_ITEM_WORK_SLOT}
@@ -293,6 +298,7 @@ export function ItemParts({
   topicPages = [],
   topicComing = false,
   plan,
+  onActions,
   illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
@@ -416,7 +422,7 @@ export function ItemParts({
           {...(tabs.length < 2 ? {} : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
         >
           {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
-            <PlanTab daemon={daemon} plan={plan} read={read} />
+            <PlanTab daemon={daemon} onActions={onActions} plan={plan} read={read} />
           ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
             // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
             <>
