@@ -42,7 +42,7 @@ import type { ReleaseRewrite } from '../release/manifest.ts';
 import { CacheStorageReleaseCaches, FetchReleaseNetwork, IndexedDbReleaseState } from '../release/storage.ts';
 import { readFilterDocument } from './filter-document.ts';
 import { filteredPushNotification, isRequestKind, machineShow, showGroupedNotification } from './notify-group.ts';
-import { showRequest } from './request-stack.ts';
+import { showRequest, stackAfterTap } from './request-stack.ts';
 import {
   notificationBrand,
   notificationClick,
@@ -264,6 +264,13 @@ worker.addEventListener('notificationclick', event => {
   // machine's notification can never open another machine's pages.
   const { url, tag } = notificationClick(event.notification.data, origin, machine);
   const openWindow = (target: string): Promise<unknown> => worker.clients.openWindow(target);
+  // A tap on a stack of Requests closes its one line: the Requests the tap did not open are put up again, silently.
+  const tapped: unknown = event.notification.data;
+  event.waitUntil(
+    recentlyCleared
+      .serial(async () => await stackAfterTap(worker.registration, machine, tapped))
+      .catch(() => undefined),
+  );
   event.waitUntil(
     worker.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async windows => {
       const open = notificationWindow(windows, origin);

@@ -2,12 +2,12 @@
  * THIS DEVICE'S notification filter — the owner-approved spec's "This device" pill.
  *
  * Every paired machine now sends every event (`packages/daemon/src/lib/push/service.ts`); this
- * screen is the only place left that decides what a reader actually sees: the five switches
+ * screen is the only place left that decides what a reader actually sees: the six switches
  * (needs you, finished, failed, new device, PRs & CI, requests) and quiet hours, all device-wide. Muting one machine alone is a
  * row of that machine's notification switch (Access's). All of it is local to this browser; nothing here is sent to any
  * daemon.
  *
- * LAYOUT (r10 S8): the five kinds are compact tiles (icon, name, one line, switch) in a 1 / 2 / 3 column grid that follows
+ * LAYOUT (r10 S8): the six kinds are compact tiles (icon, name, one line, switch) in a 1 / 2 / 3 column grid that follows
  * the width of the PANEL they sit in, never the window's (`notification-tiles.css`); a long name or line wraps, it never
  * clips. Quiet hours is ONE row (its switch, and From / To inline while it is on). One surface per tile, no box in a box.
  */

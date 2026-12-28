@@ -55,7 +55,7 @@ closed one, so it has its own message: the first one no longer leads to a button
 the Agenda off nothing takes the line off another device once it is answered.
 
 Every one of these carries the key `agenda`, so a device with **Needs you** switched off shows none of their words, only its one quiet line (a
-push that shows nothing costs the subscription). A Request carries the key `request`, which no switch hides; quiet hours and a muted machine do.
+push that shows nothing costs the subscription). A Request carries the key `request`, which **Needs you** does not hide: it has its own switch, **Requests** ("A ferret needs your yes: a code, a sign-in, a command or a setting."), ON for everybody on every device and off only by an own press. Switching Requests off writes `request` into the same version-2 filter document (no new kind, no new document; an old worker reads it as any kind); quiet hours and a muted machine hide it too.
 
 An input always counts as inside the window (row 2), so it pushes once the moment it is raised, unless it is
 **quiet** (below). An
@@ -167,10 +167,8 @@ its clear takes down exactly that line; and its TTL is the seconds the input has
 (it used to push again for each number, up to four times). It spends the same per-ferret and daemon-wide high slots as
 a code input.
 
-The app's service worker reads the push's **kind**, not its tag: a push of kind `request` is shown on its own, never
-grouped into the ferret's summary and never under "+N more", with `requireInteraction` so it stays on a desktop
-screen until the owner acts on it, and **no `renotify`**, so a second push under the line already showing is skipped
-rather than sounded again. Whether it is loud on a phone (`urgency: "high"`) is the daemon's, as for any push.
+The app's service worker reads the push's **kind**, not its tag: a push of kind `request` is never grouped into the ferret's summary and never under "+N more", with `requireInteraction` so it stays on a desktop
+screen until the owner acts on it. A first Request is its own line; a second open Request of the same machine on this device makes ONE line, "<machine> · N requests wait" (`request-stack.ts`): a number and no name, a new Request of another act sounds into it, the same one again (its tag already in the stack) is a twin and sounds nothing. A press opens the oldest one that still waits, and puts the others up again silently (the browser closes the tapped line, which was the stack). A clear takes only its own tag out (N-1 silently, one left = its own line again, none left = the way of any closed line). **The count is what this device's notification list holds**: a line somebody wiped away by hand still waits at the machine, so the stack may say FEWER than are open, never more, until the daemon sends the count; a stack cut at its 50 members says "50+". A line an older worker showed before the update carries no kind and stays its own line, uncounted. Whether it is loud on a phone (`urgency: "high"`) is the daemon's, as for any push.
 
 What a high push does, and who honours it:
 

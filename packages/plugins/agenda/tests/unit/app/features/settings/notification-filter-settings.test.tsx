@@ -27,22 +27,24 @@ const view = (overrides: Partial<NotificationFilterSettingsViewProps> = {}) => {
 };
 
 describe('NotificationFilterSettingsView', () => {
-  it('renders the five category switches on and the quiet-hours switch off by default', () => {
+  it('renders the six category switches on and the quiet-hours switch off by default', () => {
     const { renderer } = view();
     const switches = renderer.root.findAllByProps({ role: 'switch' });
-    expect(switches).toHaveLength(6);
+    expect(switches).toHaveLength(7);
     for (const toggle of switches) expect(toggle.props.className).toMatch(/min-h-\[(44|56)px\]/);
     const quietToggle = switches.find(node =>
       node.findAllByType('span').some(span => span.children.includes('Quiet hours')),
     );
     expect(quietToggle?.props['aria-checked']).toBe(false);
-    expect(switches.filter(toggle => toggle.props['aria-checked'] === true)).toHaveLength(5);
+    expect(switches.filter(toggle => toggle.props['aria-checked'] === true)).toHaveLength(6);
   });
 
-  it('says on the face of "Needs you" that a request still rings, not only in its hover', () => {
+  it('gives Requests its own switch, and says on the face of both what each one is for', () => {
     const { renderer } = view();
     const lines = renderer.root.findAllByType('span').flatMap(span => span.children);
-    expect(lines).toContain('A plan or a question waits. Requests still ring.');
+    expect(lines).toContain('A plan, a question or a result waits');
+    expect(lines).toContain('A ferret needs your yes');
+    expect(lines).toContain('Requests');
   });
 
   it('flips exactly the category switch that was pressed', () => {
@@ -103,7 +105,7 @@ describe('NotificationFilterSettingsView layout (r10 S8)', () => {
     expect(intro[0]?.children.join('')).toBe('What this browser shows. Each machine’s own switch mutes it everywhere.');
   });
 
-  it('lays the five kinds out as a 1 / 2 / 3 column grid of tiles with one line each', () => {
+  it('lays the six kinds out as a 1 / 2 / 3 column grid of tiles with one line each', () => {
     const { renderer } = view();
     const [grid] = renderer.root.findAllByType('fieldset');
     // The columns follow the PANEL (a container query in notification-tiles.css), never the window: no viewport breakpoint.
@@ -117,7 +119,7 @@ describe('NotificationFilterSettingsView layout (r10 S8)', () => {
     expect(css).toMatch(/@container \(min-width: 520px\)[^}]*\{[^}]*repeat\(2,/u);
     expect(css).toMatch(/@container \(min-width: 780px\)[^}]*\{[^}]*repeat\(3,/u);
     const tiles = grid?.findAllByProps({ role: 'switch' }) ?? [];
-    expect(tiles).toHaveLength(5);
+    expect(tiles).toHaveLength(6);
     for (const tile of tiles) {
       expect(tile.props.title).toBeTruthy(); // the full sentence is kept on hover
       expect(tile.props.className).not.toContain('w-full flex-col');

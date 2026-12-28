@@ -7,12 +7,10 @@
  * spec) means the decision has to live somewhere, and this is that somewhere — a pure function over
  * one event, this browser's own local preferences, and the current instant.
  *
- * FOUR SWITCHES, NOT FIVE KINDS. The protocol's `PushNotificationKind` has five values because two of
- * them — `attention` and `question` — are both "a session is waiting on a person", just with
- * different body text. The Settings screen offers exactly the four switches the spec names (needs
- * you, finished, failed, new device), so `notificationCategoryFor` is the one place that collapses
- * the wire's five kinds onto the UI's four categories; nothing else in the app needs to know the
- * collapse happened.
+ * SIX SWITCHES, MORE KINDS. The protocol's `PushNotificationKind` has more values than the screen has switches: `attention` and
+ * `question` are both "a session is waiting on a person" with different body text, and `pr` and `ci` share one switch. The Settings
+ * screen offers needs you, finished, failed, new device, PRs & CI and Requests, so `notificationCategoryFor` is the one place that
+ * collapses the wire's kinds onto the UI's categories; nothing else in the app needs to know the collapse happened.
  *
  * QUIET HOURS CAN WRAP MIDNIGHT. A window from 22:00 to 07:00 has its start AFTER its end on the
  * 0–1439 minute-of-day line, so the kernel's `shouldShowPush` treats `start > end` as "wraps around
@@ -100,7 +98,7 @@ export const NOTIFICATION_CATEGORY_COPY: Record<
 };
 
 /**
- * Collapses the wire's five notification kinds onto the four switches a reader is shown.
+ * Collapses the wire's notification kinds onto the switches a reader is shown.
  *
  * `attention` and `question` are both "a session needs a person", so both read as `needs-you`; every
  * other kind already names exactly one category.

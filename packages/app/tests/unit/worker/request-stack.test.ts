@@ -11,7 +11,7 @@ import {
   closeShownTags,
   type ShownNotification,
 } from '../../../src/worker/push-clear.ts';
-import { REQUEST_STACK_TAG, showRequest, STACK_BODY } from '../../../src/worker/request-stack.ts';
+import { REQUEST_STACK_TAG, showRequest, STACK_BODY, stackAfterTap } from '../../../src/worker/request-stack.ts';
 
 const ORIGIN = 'https://ferretry.example.test';
 const WORK = { daemonId: 'sha256:work/one', label: 'Work laptop' };
@@ -59,7 +59,11 @@ class Browser implements ClearRegistration {
 }
 
 const request = (tag: string, over: Partial<PushShow> = {}) =>
-  machineShow({ ...WORDS, tag, kind: 'request', url: `/requests/${tag}`, ...over } as PushShow, WORK, ORIGIN);
+  machineShow(
+    { ...WORDS, tag, kind: 'request', url: `/ferrets/f1/chat?ask=${tag}`, ...over } as PushShow,
+    WORK,
+    ORIGIN,
+  );
 const clear = (tags: readonly string[]): PushClear => ({ kind: 'clear', tags: [...tags] });
 const stackLine = (browser: Browser) => browser.lines.find(line => line.tag === shownTag(REQUEST_STACK_TAG, WORK));
 const stackOf = (browser: Browser) =>
@@ -123,7 +127,7 @@ describe("a machine's open Requests as one stack", () => {
     await showRequest(browser, request('r3'), WORK, 7_000);
     const stack = stackOf(browser);
     expect(stack.tag).toBe('r1');
-    expect(stack.url).toBe(`${ORIGIN}/d/sha256%3Awork%2Fone/requests/r1`.replace('/requests/r1', '/requests/r1'));
+    expect(stack.url).toBe(`${ORIGIN}/d/sha256%3Awork%2Fone/ferrets/f1/chat?ask=r1`);
   });
 
   it("another machine's Requests never join this machine's stack", async () => {
@@ -184,8 +188,10 @@ describe('answered on one device: only its own tag leaves the stack', () => {
   it('none left on Apple: the stack is replaced by the one quiet line, never nothing', async () => {
     const browser = await three(APPLE);
     await applyClear(browser, clear(['r1', 'r2', 'r3']), WORK, ORIGIN);
+    // The quiet line REPLACES the stack under the stack's own tag (today's way for a closed line): never a count that is not true.
     expect(browser.log.at(-1)?.title).toContain('Handled on another device');
-    expect(browser.lines.some(line => line.tag === shownTag(REQUEST_STACK_TAG, WORK))).toBe(false);
+    expect(browser.lines.map(line => line.title)).toEqual([browser.log.at(-1)?.title]);
+    expect(stackLine(browser)?.title).not.toContain('requests wait');
   });
 
   it('a clear of something that is not in the stack leaves the stack alone', async () => {
@@ -216,5 +222,65 @@ describe('answered on one device: only its own tag leaves the stack', () => {
     const last = browser.log.at(-1);
     expect(last?.title).toBe('Work laptop · 3 requests wait');
     expect(last?.options.renotify).toBe(true);
+  });
+});
+
+describe('a tap on the stack takes the others away (the one must of the first read)', () => {
+  const tap = async (browser: Browser) => {
+    const line = stackLine(browser);
+    if (line === undefined) throw new Error('no stack');
+    const data = line.data;
+    line.close();
+    await stackAfterTap(browser, WORK, data);
+  };
+  const three = async () => {
+    const browser = new Browser();
+    for (const [tag, at] of [
+      ['r1', 5_000],
+      ['r2', 6_000],
+      ['r3', 7_000],
+    ] as const)
+      await showRequest(browser, request(tag), WORK, at);
+    return browser;
+  };
+
+  it('three open, a tap opens the oldest, and "2 requests wait" stands again, silently', async () => {
+    const browser = await three();
+    await tap(browser);
+    const last = browser.log.at(-1);
+    expect(last?.title).toBe('Work laptop · 2 requests wait');
+    expect(last?.options.silent).toBe(true);
+    expect(last?.options.renotify).toBe(false);
+    expect(stackOf(browser).members.map(member => member.tag)).toEqual(['r2', 'r3']);
+    expect(stackOf(browser).tag).toBe('r2');
+  });
+
+  it('tap again: one is left, and it is its own plain line with its own words', async () => {
+    const browser = await three();
+    await tap(browser);
+    await tap(browser);
+    expect(browser.tags).toEqual([shownTag('r3', WORK)]);
+    expect(browser.lines[0]?.title).toBe('Work laptop · A ferret needs your approval');
+    expect(browser.log.at(-1)?.options.silent).toBe(true);
+  });
+
+  it('a tap on a plain line, or on any other kind of line, puts nothing up', async () => {
+    const browser = new Browser();
+    await showRequest(browser, request('r1'), WORK, 5_000);
+    const before = browser.log.length;
+    await stackAfterTap(browser, WORK, browser.lines[0]?.data);
+    await stackAfterTap(browser, WORK, { url: '/x' });
+    await stackAfterTap(browser, WORK, undefined);
+    expect(browser.log).toHaveLength(before);
+  });
+});
+
+describe('a stack longer than it can hold keeps its number honest', () => {
+  it('51 open says "50+", and each answered one lowers it ("49+") instead of claiming 49', async () => {
+    const browser = new Browser();
+    for (let index = 1; index <= 51; index += 1) await showRequest(browser, request(`r${index}`), WORK, 5_000 + index);
+    expect(browser.log.at(-1)?.title).toBe('Work laptop · 50+ requests wait');
+    await applyClear(browser, clear(['r1']), WORK, ORIGIN);
+    expect(browser.log.at(-1)?.title).toBe('Work laptop · 49+ requests wait');
   });
 });

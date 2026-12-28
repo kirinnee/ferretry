@@ -275,6 +275,7 @@ test('the guarded release worker has exactly its shell inputs, the kernel contra
     'src/worker/notifications.ts',
     'src/worker/notify-group.ts',
     'src/worker/push-clear.ts',
+    'src/worker/request-stack.ts',
     'src/worker/service-worker.ts',
   ]);
   const contracts = ['push-envelope', 'notification-filter'].map(name =>

@@ -33,8 +33,8 @@ that does not take a value it is said to take.
 | `page`  | The Settings tab that holds it                                                                                           |
 
 The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-button`, `voice.pause`, `look.mode`,
-`look.text-size`, `look.motion`, `layout.menu`, `layout.density`, `notify.quiet-hours` and the five notices `notify.needs-you`,
-`notify.finished`, `notify.failed`, `notify.new-device` and `notify.prs`.
+`look.text-size`, `look.motion`, `layout.menu`, `layout.density`, `notify.quiet-hours` and the six notices `notify.needs-you`,
+`notify.finished`, `notify.failed`, `notify.new-device`, `notify.prs` and `notify.requests`.
 
 ### The layout, and "On all my devices"
 
@@ -68,7 +68,7 @@ The settings: `voice.speed`, `voice.voice`, `voice.read-aloud`, `voice.read-butt
 
 ### Notices and quiet hours
 
-The five notices and `notify.quiet-hours` are bound by Agenda over the one device filter store Settings writes
+The six notices and `notify.quiet-hours` are bound by Agenda over the one device filter store Settings writes
 (`features/chat-settings/setting-bindings.ts`). That store does not follow other tabs, so a press and an Undo read the storage
 first. `notify.quiet-hours` takes `22:00-07:00` (24 hours, this device's clock, it may pass midnight) or `off`. **Quiet hours
 hide every notice, "needs you" included, and only on this device**: the setting's note says so on the box and to the ferret,

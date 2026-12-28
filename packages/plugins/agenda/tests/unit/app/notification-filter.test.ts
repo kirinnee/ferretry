@@ -118,7 +118,14 @@ describe('quiet hours, as the kernel decides them over the document', () => {
 describe('shouldShowNotification', () => {
   it('shows an unclassified payload whatever the category switches say', () => {
     const silenced = prefs({
-      categories: { 'needs-you': false, finished: false, failed: false, 'new-device': false, 'prs-ci': false },
+      categories: {
+        'needs-you': false,
+        finished: false,
+        failed: false,
+        'new-device': false,
+        'prs-ci': false,
+        requests: true,
+      },
     });
     expect(shouldShowNotification({ kind: null, daemonId: null }, silenced, at(12, 0))).toBe(true);
   });
@@ -171,7 +178,14 @@ describe('parseNotificationFilterPreferences', () => {
 
   it('round-trips a complete, well-shaped record', () => {
     const value: DeviceNotificationFilterPreferences = {
-      categories: { 'needs-you': true, finished: false, failed: true, 'new-device': false, 'prs-ci': false },
+      categories: {
+        'needs-you': true,
+        finished: false,
+        failed: true,
+        'new-device': false,
+        'prs-ci': false,
+        requests: true,
+      },
       quietHours: { enabled: true, startMinute: 60, endMinute: 120 },
       machines: { 'daemon-a': false },
     };
@@ -193,6 +207,7 @@ describe('parseNotificationFilterPreferences', () => {
       failed: true,
       'new-device': true,
       'prs-ci': true,
+      requests: true,
     });
     expect(parsed.quietHours).toEqual({ enabled: true, startMinute: 0, endMinute: 0 });
     expect(parsed.machines).toEqual({ 'daemon-a': true });
@@ -236,7 +251,14 @@ describe('filterDocumentOf', () => {
   it('carries the quiet hours and always reads back through the kernel parser (never resets to default)', () => {
     const doc = filterDocumentOf(
       prefs({
-        categories: { 'needs-you': false, finished: false, failed: false, 'new-device': false, 'prs-ci': false },
+        categories: {
+          'needs-you': false,
+          finished: false,
+          failed: false,
+          'new-device': false,
+          'prs-ci': false,
+          requests: true,
+        },
         quietHours: { enabled: true, startMinute: 60, endMinute: 120 },
         machines: { a: false },
       }),

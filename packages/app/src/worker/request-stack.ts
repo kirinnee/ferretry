@@ -65,6 +65,8 @@ const stackTagOf = (machine: PushMachine | null): string => shownTag(REQUEST_STA
 /** What this machine has open on this device: the members oldest first, the plain lines that are one each, and the stack line. */
 export interface OpenRequests {
   readonly members: readonly StackMember[];
+  /** The stack was cut at its member bound once: more wait than it holds, and its line says "N+". */
+  readonly more: boolean;
   readonly singles: readonly ShownNotification[];
   readonly stack: ShownNotification | undefined;
 }
@@ -77,11 +79,13 @@ export const readOpenRequests = async (
   const members = new Map<string, StackMember>();
   const singles: ShownNotification[] = [];
   let stack: ShownNotification | undefined;
+  let more = false;
   for (const shown of await registration.getNotifications()) {
     if (shown.tag === undefined || !shown.tag.startsWith(own) || !isRecord(shown.data) || shown.data.kind !== 'request')
       continue;
     if (shown.tag === stackTagOf(machine)) {
       stack = shown;
+      more = shown.data.more === true;
       for (const raw of Array.isArray(shown.data.members) ? shown.data.members : []) {
         const member = asMember(raw);
         if (member !== undefined) members.set(member.tag, member);
@@ -101,7 +105,7 @@ export const readOpenRequests = async (
       at: typeof shown.timestamp === 'number' ? shown.timestamp : 0,
     });
   }
-  return { members: [...members.values()].sort((a, b) => a.at - b.at), singles, stack };
+  return { members: [...members.values()].sort((a, b) => a.at - b.at), more, singles, stack };
 };
 
 /** The stack line for these members (oldest first). `sound` for a new Request; quiet for a count that only went down. */
@@ -110,11 +114,14 @@ const showStack = async (
   machine: PushMachine | null,
   members: readonly StackMember[],
   sound: boolean,
+  wasCut = false,
 ): Promise<void> => {
   const kept = members.slice(0, STACK_MEMBERS_MAX);
   const oldest = kept[0];
   if (oldest === undefined) return;
-  await registration.showNotification(`${labelOf(machine)} · ${members.length} requests wait`, {
+  // Cut at the bound once, the number stays honest from then on: "50+" and, as they are answered, "49+".
+  const more = wasCut || members.length > STACK_MEMBERS_MAX;
+  await registration.showNotification(`${labelOf(machine)} · ${kept.length}${more ? '+' : ''} requests wait`, {
     ...notificationBrand(),
     body: STACK_BODY,
     tag: stackTagOf(machine),
@@ -122,7 +129,15 @@ const showStack = async (
     requireInteraction: true,
     silent: !sound,
     ...(sound ? { vibrate: [200, 100, 200] } : {}),
-    data: { kind: 'request', stack: true, url: oldest.url, tag: oldest.tag, count: members.length, members: kept },
+    data: {
+      kind: 'request',
+      stack: true,
+      url: oldest.url,
+      tag: oldest.tag,
+      count: kept.length,
+      members: kept,
+      ...(more ? { more } : {}),
+    },
   } as NotificationOptions);
 };
 
@@ -146,7 +161,7 @@ export const showRequest = async (
     { tag: shown.daemonTag, url: shown.url, title: shown.title, body: shown.body, at: now },
   ];
   // The stack is up first: where a push must show something, it is that something. Then the plain lines it replaces come down.
-  await showStack(registration, machine, members, true);
+  await showStack(registration, machine, members, true, open.more);
   for (const single of open.singles) single.close();
   return 'shown';
 };
@@ -154,6 +169,7 @@ export const showRequest = async (
 /** What a clear leaves of a stack: the line itself and the members that still wait. */
 export interface StackAfter {
   readonly tag: string;
+  readonly more: boolean;
   readonly notification: ShownNotification;
   readonly remaining: readonly StackMember[];
 }
@@ -174,6 +190,7 @@ export const stackAfter = async (
   if (!open.members.some(goes)) return undefined;
   return {
     tag: stackTagOf(machine),
+    more: open.more,
     notification: open.stack,
     remaining: open.members.filter(member => !goes(member)),
   };
@@ -190,8 +207,8 @@ export const restack = async (
 ): Promise<void> => {
   const [only, second] = after.remaining;
   if (only === undefined) return;
-  if (second !== undefined) {
-    await showStack(registration, machine, after.remaining, false);
+  if (second !== undefined || after.more) {
+    await showStack(registration, machine, after.remaining, false, after.more);
     return;
   }
   await registration.showNotification(only.title, {
@@ -204,4 +221,28 @@ export const restack = async (
     data: { kind: 'request', url: only.url, count: 1, latestBody: only.body, tag: only.tag, title: only.title },
   } as NotificationOptions);
   after.notification.close();
+};
+
+/**
+ * A TAP ON THE STACK. The browser closes the line that was tapped, and for a stack that line is the only sign of every Request that
+ * waits, so the ones the tap did not open are put up again at once, silently: N-1 under the stack's tag, or the last one as its own plain
+ * line. The tap opened the oldest member; its own line is gone, as a plain line is on a tap.
+ */
+export const stackAfterTap = async (
+  registration: Registration,
+  machine: PushMachine | null,
+  tapped: unknown,
+): Promise<void> => {
+  if (!isRecord(tapped) || tapped.stack !== true || !Array.isArray(tapped.members)) return;
+  const members = tapped.members.map(asMember).filter((member): member is StackMember => member !== undefined);
+  members.sort((a, b) => a.at - b.at);
+  const [, ...rest] = members;
+  if (rest.length === 0) return;
+  // The tapped line is closed already; the dummy keeps `restack` from closing anything twice.
+  await restack(registration, machine, {
+    tag: stackTagOf(machine),
+    more: tapped.more === true,
+    notification: { close: () => undefined },
+    remaining: rest,
+  });
 };

@@ -68,6 +68,7 @@ describe('the kinds of notice', () => {
     ['notify.failed', 'failed'],
     ['notify.new-device', 'new-device'],
     ['notify.prs', 'prs-ci'],
+    ['notify.requests', 'requests'],
   ] as const)('%s switches the %s notice of this device and no other', (name, category) => {
     const { bindings, store } = rig();
     expect(bindings[name]?.read()).toBe('on');
@@ -83,7 +84,7 @@ describe('the kinds of notice', () => {
     const { bindings } = rig();
     // True words: only the system notification stops; the ask is still in Agenda, under Needs you.
     expect(bindings['notify.needs-you']?.warning?.('off')).toBe(
-      'This device will not ring for plans, questions and results any more; only a request still rings. You still see all of them under Needs you in Agenda.',
+      'This device will not ring for plans, questions and results any more. A request still rings (it has its own switch). You still see all of them under Needs you in Agenda.',
     );
     expect(bindings['notify.needs-you']?.warning?.('on')).toBeUndefined();
     expect(bindings['notify.finished']?.warning?.('off')).toBeUndefined();
@@ -125,6 +126,7 @@ describe('a browser that does not keep it', () => {
     expect(bindings['notify.failed']?.kept?.()).toBe(true);
     bindings['notify.failed']?.write('off');
     expect(Object.values(bindings).map(binding => binding.kept?.())).toEqual([
+      false,
       false,
       false,
       false,
