@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ASK_STATES, type AsksApiV2, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { ASK_STATES, type AsksApiV2, clipAtWord, idInWords } from '@ferretry/core-asks/contract/v2';
 import type { NoPriceToday } from '../../contract/index.ts';
 import {
   DAY_LIMIT,
@@ -15,6 +15,12 @@ import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 const requestIdOf = (verb: string, key: string): string =>
   `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
+
+/** The most ferrets an item names: every project may bring its own ten, and the item says how many more there are. */
+const MOST_NAMED = 10;
+
+/** A model by its own name: a list writes some as `maker/name`, which reads as a path. */
+const modelWords = (model: string): string => clipAtWord(model.slice(model.lastIndexOf('/') + 1), 60);
 
 /** The day's one question about a limit that cannot be checked. The answer is kept in the item: the board has no second copy. */
 export class DayLimitAsks implements DayLimitItems {
@@ -97,9 +103,11 @@ export class DayLimitAsks implements DayLimitItems {
   /** One line for each ferret that is named, with its model, and how many more there are. */
   private async named(found: NoPriceToday): Promise<readonly string[]> {
     const lines: string[] = [];
-    for (const { ferret, model } of found.ferrets) {
-      const name = clipAtWord((await this.nameOf(ferret).catch(() => undefined)) ?? 'A ferret', 60);
-      lines.push(model === undefined ? `- ${name}` : `- ${name}, on the model ${clipAtWord(model, 60)}`);
+    for (const { ferret, model } of found.ferrets.slice(0, MOST_NAMED)) {
+      const known = (await this.nameOf(ferret).catch(() => undefined)) ?? '';
+      // One whose name is only an id is as good as unnamed.
+      const name = known === '' || idInWords(known) !== undefined ? 'A ferret' : clipAtWord(known, 60);
+      lines.push(model === undefined ? `- ${name}` : `- ${name}, on the model ${modelWords(model)}`);
     }
     const more = found.count - lines.length;
     return more > 0 ? [...lines, `- and ${String(more)} more`] : lines;
