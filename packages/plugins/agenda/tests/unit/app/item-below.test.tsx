@@ -188,7 +188,8 @@ describe('History', () => {
 
   it('never draws a word of a code: it says You answered', async () => {
     const { runtime } = runtimeOf({ entries: [{ kind: 'reply', round: 1 }], left: 0 });
-    const secret = item([answered('wait', 'hunter2-482913'), OPEN], {}, { request: { cause: 'code' } });
+    // The code was asked in the round the item is on, and that round is the one answered: held.
+    const secret = item([answered('wait', 'hunter2-482913')], {}, { request: { cause: 'code' }, closedAs: 'answered' });
     await draw(secret, runtime);
     toggles(mounted?.container as HTMLElement)[0]?.click();
     await wait();
@@ -289,11 +290,13 @@ describe('History, what a reader found', () => {
   });
 
   it('reads again when the item moves and keeps what stands meanwhile, with no reading line', async () => {
-    let words = 'First.';
-    const { runtime, calls } = runtimeOf(() => ({
-      entries: [{ kind: 'answer', round: 0, at: AT, by: 'f1', words }],
-      left: 0,
-    }));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const talkOf = (words: string) => ({ entries: [{ kind: 'answer', round: 0, at: AT, by: 'f1', words }], left: 0 });
+    let reads = 0;
+    const { runtime, calls } = runtimeOf(() => (++reads === 1 ? talkOf('First.') : gate.then(() => talkOf('Second.'))));
     const names = new Map([['f1', { callsign: 'Pia' }]]);
     const view = (etag: string) => (
       <ItemBelow
@@ -309,10 +312,10 @@ describe('History, what a reader found', () => {
     await wait();
     await wait();
     expect(root.textContent).toContain('First.');
-    words = 'Second.';
     await mounted.render(<Shell>{view('e2')}</Shell>);
     expect(root.querySelector('[data-item-talk-reading]')).toBeNull();
     expect(root.textContent).toContain('First.');
+    release();
     await wait();
     await wait();
     expect(calls).toHaveLength(2);
