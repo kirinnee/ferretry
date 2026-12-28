@@ -20,6 +20,7 @@ import {
   PanelSlot,
   useSlotHasPanels,
   type ReferenceSurface,
+  quotedFirstWords,
   registerComposerQuoteTarget,
   shiftedComposerEnterAction,
   useLocationShareHost,
@@ -382,35 +383,47 @@ function ComposerReferenceStrip({
       className="m-0 mb-1 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
       data-composer-reference-strip=""
     >
-      {references.map(reference => (
-        <div
-          className="inline-flex min-h-[44px] max-w-full items-center gap-1 rounded-badge border border-border-soft bg-surface-2 py-px pl-2 pr-px text-2xs"
-          data-composer-reference={reference.raw}
-          key={`${reference.start}:${reference.raw}`}
-        >
-          {/* A div, not a span: the shared renderer emits block content, and a
+      {references.map(reference => {
+        const words = quotedFirstWords(draft, reference.start, reference.end);
+        return (
+          <div
+            className="inline-flex min-h-[44px] max-w-full items-center gap-1 rounded-badge border border-border-soft bg-surface-2 py-px pl-2 pr-px text-2xs"
+            data-composer-reference={reference.raw}
+            key={`${reference.start}:${reference.raw}`}
+          >
+            {/* A div, not a span: the shared renderer emits block content, and a
               paragraph inside an inline element is markup the browser repairs
               by moving it somewhere the reader did not put it. */}
-          <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
-            <Markdown text={reference.raw} {...surface} />
+            <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
+              <Markdown text={reference.raw} {...surface} />
+            </div>
+            {/* Two quotes of one thing carry the same reference: their first words tell which is which. Short on a phone, so two chips share a row. */}
+            {words === '' ? null : (
+              <span
+                className="min-w-[6ch] max-w-[12ch] truncate text-muted sm:max-w-[28ch]"
+                data-composer-reference-words=""
+              >
+                {words}
+              </span>
+            )}
+            <button
+              aria-label={`Remove ${reference.raw}${words === '' ? '' : ` (${words})`} from this message`}
+              // A REAL 44px box, not an overflowing pseudo-element. The first
+              // version expanded the hit area with `-inset-[11px]`, which reached
+              // 11px into the neighbouring chip: two adjacent removals then
+              // shared a strip of pixels, and which one a thumb got was decided by
+              // paint order rather than by aim. The glyph stays 22px; the box that
+              // owns the touch is its own.
+              className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-badge text-base text-faint hover:bg-surface hover:text-fg"
+              onClick={() => onRemove(reference.start, reference.end)}
+              title={`Remove ${reference.raw}`}
+              type="button"
+            >
+              ×
+            </button>
           </div>
-          <button
-            aria-label={`Remove ${reference.raw} from this message`}
-            // A REAL 44px box, not an overflowing pseudo-element. The first
-            // version expanded the hit area with `-inset-[11px]`, which reached
-            // 11px into the neighbouring chip: two adjacent removals then
-            // shared a strip of pixels, and which one a thumb got was decided by
-            // paint order rather than by aim. The glyph stays 22px; the box that
-            // owns the touch is its own.
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-badge text-base text-faint hover:bg-surface hover:text-fg"
-            onClick={() => onRemove(reference.start, reference.end)}
-            title={`Remove ${reference.raw}`}
-            type="button"
-          >
-            ×
-          </button>
-        </div>
-      ))}
+        );
+      })}
     </fieldset>
   );
 }
