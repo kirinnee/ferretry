@@ -120,17 +120,17 @@ test('5,000 lines in one hunk: a window of them is drawn and coloured, more at e
 
 describe('the choice', () => {
   test('is kept on this device, and what another page wrote that is no choice is not read', async () => {
-    expect(diffView.get()).toEqual({ split: true, wrap: true });
+    expect(diffView.get()).toEqual({ split: true, wrap: true, drawn: false });
     view = await mount(<DiffViewBar room />);
     const unified = [...view.container.querySelectorAll<HTMLElement>('[role="radio"]')].find(
       each => each.textContent === 'Unified',
     );
     await interact(() => must(unified, 'Unified').click());
     await interact(() => must(view?.container.querySelector<HTMLElement>('input'), 'Wrap lines').click());
-    expect(kept()).toEqual({ format: 1, value: { split: false, wrap: false } });
+    expect(kept()).toEqual({ format: 1, value: { split: false, wrap: false, drawn: false } });
     window.localStorage.setItem(APP_STORAGE.diffView, JSON.stringify({ format: 1, value: { wrap: 'maybe' } }));
     await interact(() => window.dispatchEvent(new StorageEvent('storage', { key: APP_STORAGE.diffView })));
-    expect(diffView.get()).toEqual({ split: true, wrap: true });
+    expect(diffView.get()).toEqual({ split: true, wrap: true, drawn: false });
     expect(view.container.querySelector<HTMLInputElement>('input')?.checked).toBe(true);
   });
 

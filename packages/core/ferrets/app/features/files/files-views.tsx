@@ -16,6 +16,7 @@
 
 import { CornerLeftUp, FileText, Folder, Link2Off, Lock, RefreshCw, X } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { isPicturePath } from '@ferretry/std';
 import {
   DiffLines,
   DiffViewBar,
@@ -250,6 +251,9 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
   );
 };
 
+/** Whether a changed file can be drawn, before and after: Markdown or a picture, by its name. */
+export const isDrawable = (path: string): boolean => isMarkdownPath(path) || isPicturePath(path);
+
 /** What a ferret changed in one file, in the app's one diff view: the same choices as a pull request's. */
 export const DiffBody = ({ parsed, path }: { parsed: ParsedDiff; path: string }) => {
   const { notes, hunks } = useMemo(() => diffHunks(parsed), [parsed]);
@@ -258,7 +262,7 @@ export const DiffBody = ({ parsed, path }: { parsed: ParsedDiff; path: string })
   return (
     <div className="kt-fs-diff" ref={box}>
       <div className="kt-fs-diff-bar">
-        <DiffViewBar room={room} />
+        <DiffViewBar drawable={isDrawable(path)} room={room} />
       </div>
       {notes.map(note => (
         <div className="kt-fs-diff-note" key={note}>

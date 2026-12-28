@@ -5,18 +5,24 @@ import { type KeyValueStore, readRecord, removeRecord, writeRecord } from '../st
 
 /**
  * HOW THIS DEVICE READS A DIFF: ONE choice for every diff in the app (a pull request's files, a ferret's changes), kept here and never on a
- * daemon. Nothing chosen: split where there is room, long lines wrapped.
+ * daemon. Nothing chosen: split where there is room, long lines wrapped, files as code.
  */
 export interface DiffView {
   /** The old and the new text beside each other. Only WANTED: a box too narrow for it draws one column and leaves the choice alone. */
   readonly split: boolean;
   /** A long line goes on in the next one; off, it runs on and the file scrolls sideways. */
   readonly wrap: boolean;
+  /** A file that can be drawn (Markdown, a picture) is drawn, before and after; off, its lines are shown as any file's. */
+  readonly drawn: boolean;
 }
 
-const USUAL: DiffView = { split: true, wrap: true };
+const USUAL: DiffView = { split: true, wrap: true, drawn: false };
 
-const StoredSchema = z.strictObject({ split: z.boolean().optional(), wrap: z.boolean().optional() });
+const StoredSchema = z.strictObject({
+  split: z.boolean().optional(),
+  wrap: z.boolean().optional(),
+  drawn: z.boolean().optional(),
+});
 
 function deviceStorage(): KeyValueStore | null {
   try {
@@ -33,7 +39,11 @@ class DiffViewState {
   readonly get = (): DiffView => {
     if (this.#view === undefined) {
       const kept = readRecord(deviceStorage(), APP_STORAGE.diffView, StoredSchema);
-      this.#view = { split: kept?.split ?? USUAL.split, wrap: kept?.wrap ?? USUAL.wrap };
+      this.#view = {
+        split: kept?.split ?? USUAL.split,
+        wrap: kept?.wrap ?? USUAL.wrap,
+        drawn: kept?.drawn ?? USUAL.drawn,
+      };
     }
     return this.#view;
   };

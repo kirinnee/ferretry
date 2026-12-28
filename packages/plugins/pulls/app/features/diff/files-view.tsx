@@ -1,9 +1,11 @@
+import { isPicturePath } from '@ferretry/std';
 import { Button, DiffViewBar, type LineExtras, Loading, useDiffView, useSplitRoom } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import type { ContentSide, PullFile, RepoRef } from '../../../contract/index.ts';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ContentSide, isMarkdownPath, type PullFile, type RepoRef } from '../../../contract/index.ts';
 import { DiffFile, type Reach } from './diff-file.tsx';
 import { FileTree } from './file-tree.tsx';
 import { type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
+import { readOnce } from './read-once.ts';
 import { usePullFiles } from './use-pull-files.ts';
 import { useViewedTicks } from './use-viewed.ts';
 import { useWide } from './use-wide.ts';
@@ -80,15 +82,19 @@ export function PullFilesView({
     [files],
   );
   const [treeOpen, setTreeOpen] = useState(false);
-  // A Markdown file's text at the PR's base or head commit, through the daemon (the account's token never reaches the app).
+  const drawable = useMemo(() => files.some(file => isMarkdownPath(file.path) || isPicturePath(file.path)), [files]);
+  // A file that can be drawn, at the PR's base or head commit, through the daemon (the account's token never reaches the app).
   // It changes with `refresh`, so a rendered file follows a push the way the diff does.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the trigger; the callback does not read it
-  const contentOf = useCallback(
-    async (side: ContentSide, path: string) =>
-      await pullsApi(client).content({
-        params: pullParams({ project, owner: repo.owner, name: repo.name, number }),
-        query: { side, path },
-      }),
+  const contentOf = useMemo(
+    () =>
+      readOnce(
+        async (side: ContentSide, path: string) =>
+          await pullsApi(client).content({
+            params: pullParams({ project, owner: repo.owner, name: repo.name, number }),
+            query: { side, path },
+          }),
+      ),
     [client, project, repo.owner, repo.name, number, refresh],
   );
 
@@ -163,7 +169,7 @@ export function PullFilesView({
         <span aria-live="polite">
           {files.filter(viewed).length} of {files.length} viewed
         </span>
-        <DiffViewBar room={room} />
+        <DiffViewBar drawable={drawable} room={room} />
         <span className="flex items-center gap-xs">
           {wide ? null : (
             <Button aria-expanded={treeOpen} onClick={() => setTreeOpen(value => !value)} size="sm">

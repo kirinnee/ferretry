@@ -47,7 +47,21 @@ export interface GithubLogResponse {
     readonly endMissing: boolean;
   };
 }
+/** One file at one commit, as raw bytes: `api.github.com` only, and no redirect is followed. */
+export interface GithubFileRequest {
+  readonly url: string;
+  readonly bearer: string;
+  readonly maxBytes: number;
+  /** As `GithubRequest.onApiStatus`: said the moment the headers arrive. */
+  readonly onApiStatus: (status: number) => void;
+}
+/** `bytes` is set only on a 200 whose body ended within `maxBytes`; a 200 without it was longer. */
+export interface GithubFileResponse {
+  readonly status: number;
+  readonly bytes?: Uint8Array;
+}
 export interface GithubHttp {
   request(request: GithubRequest): Promise<GithubResponse>;
+  fileBytes(request: GithubFileRequest): Promise<GithubFileResponse>;
   logText(request: GithubLogRequest): Promise<GithubLogResponse>;
 }

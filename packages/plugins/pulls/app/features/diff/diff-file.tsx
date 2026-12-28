@@ -1,7 +1,10 @@
 import { langFromPath } from '@ferretry/app';
+import { isPicturePath } from '@ferretry/std';
 import {
+  Button,
   DiffLines,
   type DiffSide,
+  diffView,
   ExternalLink,
   type LineExtras,
   parsePatch,
@@ -11,7 +14,7 @@ import {
 import { Fragment, useMemo, useState } from 'react';
 import { isMarkdownPath, type PullFile } from '../../../contract/index.ts';
 import { safeGithubUrl } from '../threads/place.ts';
-import { RenderedFile } from './rendered-file.tsx';
+import { RenderedFile, RenderedPicture } from './rendered-file.tsx';
 import type { ContentOf } from './use-pull-content.ts';
 import { useWide } from './use-wide.ts';
 
@@ -46,8 +49,18 @@ function GithubLink({ url, label }: { readonly url: string | undefined; readonly
 }
 
 /** What a file with no hunks to draw says, and why: GitHub sends no `patch` for a binary or a very large file. */
-function Hollow({ file }: { readonly file: PullFile }) {
+function Hollow({ file, picture }: { readonly file: PullFile; readonly picture: boolean }) {
   const renameOnly = file.status === 'renamed' && file.additions === 0 && file.deletions === 0;
+  if (picture && !renameOnly)
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-sm px-3 py-2 text-meta text-muted" data-diff-hollow="picture">
+        A picture has no lines to show.
+        <Button onClick={() => diffView.set({ drawn: true })} size="sm">
+          Show Rendered
+        </Button>
+        <GithubLink label="Open on GitHub" url={file.url} />
+      </p>
+    );
   return (
     <p className="m-0 px-3 py-2 text-meta leading-base text-muted" data-diff-hollow={file.status}>
       {renameOnly
@@ -99,40 +112,6 @@ function DiffBody({
   );
 }
 
-/** The two ways to read a changed Markdown file: its raw diff (first, always) or both versions drawn as Markdown. */
-function ViewToggle({
-  view,
-  onView,
-}: {
-  readonly view: 'raw' | 'rendered';
-  readonly onView: (view: 'raw' | 'rendered') => void;
-}) {
-  return (
-    <fieldset
-      aria-label="How to show this file"
-      className="m-0 flex min-w-0 items-center gap-1 border-0 p-0 text-meta"
-      data-diff-view-toggle=""
-    >
-      {(['raw', 'rendered'] as const).map(choice => (
-        <button
-          aria-pressed={view === choice}
-          className={
-            view === choice
-              ? 'rounded-sm bg-surface px-1.5 text-fg underline'
-              : 'rounded-sm bg-transparent px-1.5 text-muted hover:underline'
-          }
-          data-diff-view={choice}
-          key={choice}
-          onClick={() => onView(choice)}
-          type="button"
-        >
-          {choice === 'raw' ? 'Raw diff' : 'Rendered'}
-        </button>
-      ))}
-    </fieldset>
-  );
-}
-
 export function DiffFile({
   file,
   anchor,
@@ -152,12 +131,18 @@ export function DiffFile({
   readonly viewed: boolean;
   readonly onViewed: (viewed: boolean) => void;
   readonly extras?: LineExtras | undefined;
-  /** Reads a Markdown file's old and new text (P13). Absent: no rendered view is offered. */
+  /** Reads a file's old and new version where it can be drawn (P13). Absent: nothing is. */
   readonly contentOf?: ContentOf | undefined;
 }) {
-  const markdown = contentOf !== undefined && isMarkdownPath(file.path);
-  // Raw first, and per file: the choice is not kept anywhere.
-  const [view, setView] = useState<'raw' | 'rendered'>('raw');
+  const { drawn } = useDiffView();
+  const picture = contentOf !== undefined && isPicturePath(file.path);
+  // A line somebody is on their way to is a line of the code: this file shows it until the reader chooses again.
+  const [asCode, setAsCode] = useState(false);
+  const [chosen, setChosen] = useState(drawn);
+  if (chosen !== drawn) {
+    setChosen(drawn);
+    setAsCode(false);
+  }
   const large = (file.patch?.length ?? 0) > LARGE_PATCH_CHARS;
   const [open, setOpen] = useState(!viewed);
   const [showLarge, setShowLarge] = useState(false);
@@ -166,7 +151,7 @@ export function DiffFile({
     setReached(reach);
     if (reach !== undefined) {
       setOpen(true);
-      setView('raw');
+      setAsCode(true);
       setShowLarge(true);
     }
   }
@@ -200,7 +185,6 @@ export function DiffFile({
           </bdi>
         </button>
         <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
-        {markdown ? <ViewToggle onView={setView} view={view} /> : null}
         {file.additions === 0 && file.deletions === 0 ? null : (
           <>
             <span className="text-meta tabular-nums text-ok">+{file.additions}</span>
@@ -219,10 +203,17 @@ export function DiffFile({
           Viewed
         </label>
       </header>
-      {!open ? null : markdown && view === 'rendered' ? (
-        <RenderedFile contentOf={contentOf} file={file} />
+      {!open ? null : drawn && !asCode && contentOf !== undefined && picture ? (
+        <RenderedPicture
+          contentOf={contentOf}
+          file={file}
+          foot={<GithubLink label="Open on GitHub" url={file.url} />}
+          split={split}
+        />
+      ) : drawn && !asCode && contentOf !== undefined && isMarkdownPath(file.path) ? (
+        <RenderedFile contentOf={contentOf} file={file} split={split} />
       ) : file.patch === undefined || file.patch === '' ? (
-        <Hollow file={file} />
+        <Hollow file={file} picture={picture} />
       ) : large && !showLarge ? (
         <p className="m-0 px-3 py-2 text-meta text-muted">
           This is a large diff.{' '}

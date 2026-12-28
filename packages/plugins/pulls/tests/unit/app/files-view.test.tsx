@@ -155,10 +155,10 @@ describe('PullFilesView', () => {
     const phone = await mount(view(client(answer())));
     await ready(phone.container);
     expect(phone.container.querySelector('[data-diff-view="split"]')).toBeNull();
-    expect(phone.container.querySelector('[role="radio"]')).toBeNull();
+    expect(phone.container.querySelector('[data-segment="split"]')).toBeNull();
     expect(phone.container.querySelector('[data-diff-wrap="off"]')).not.toBeNull();
     await phone.unmount();
-    expect(diffView.get()).toEqual({ split: true, wrap: false });
+    expect(diffView.get()).toEqual({ split: true, wrap: false, drawn: false });
     viewport(1280);
     const wide = await mount(view(client(answer())));
     await ready(wide.container);
@@ -171,7 +171,7 @@ describe('PullFilesView', () => {
     const { container, unmount } = await mount(view(client(answer())));
     await ready(container);
     const logo = must(container.querySelector('[data-diff-file="img/logo.png"]'), 'logo card');
-    expect(logo.textContent).toContain('No text changes to show');
+    expect(logo.textContent).toContain('A picture has no lines to show.');
     const link = must(logo.querySelector('a'), 'the GitHub link');
     expect(link.getAttribute('href')).toBe('https://github.com/octo/widgets/blob/x/img/logo.png');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
@@ -181,11 +181,15 @@ describe('PullFilesView', () => {
     await unmount();
   });
 
-  it('a large file with additions but no patch reads "too large or binary"', async () => {
-    const files = [{ path: 'big.json', status: 'modified' as const, additions: 9000, deletions: 1 }];
+  it('a large file with additions but no patch reads "too large or binary", one with none that no text changed', async () => {
+    const files = [
+      { path: 'big.json', status: 'modified' as const, additions: 9000, deletions: 1 },
+      { path: 'tides.bin', status: 'modified' as const, additions: 0, deletions: 0 },
+    ];
     const { container, unmount } = await mount(view(client(answer({ files }))));
     await ready(container);
     expect(container.textContent).toContain('Too large or binary to show here.');
+    expect(container.textContent).toContain('No text changes to show');
     await unmount();
   });
 
