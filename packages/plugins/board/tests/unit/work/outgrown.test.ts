@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'bun:test';
-import type { Task, TaskId, TriageRecord } from '../../../contract/index.ts';
+import {
+  livePrs,
+  type PrLink,
+  requiredSections,
+  type Task,
+  type TaskId,
+  triageDepth,
+  type TriageRecord,
+} from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { quickRecord } from '../../../daemon/lib/work/quick-path.ts';
 import { DIRECTORY, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
-import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';
-import { triage } from './fixtures.ts';
+import { APPROVED_SPEC, TOPIC, workTask, workWorld } from '../../support/work.ts';
+import { clarity, triage } from './fixtures.ts';
 
 const LEAD: BoardCaller = { kind: 'ferret', ferret: 'lead' };
 const OWNER: BoardCaller = { kind: 'owner' };
@@ -111,6 +119,54 @@ describe('a tiny task at work that is triaged larger', () => {
 
     expect(task().work.stage).toBe('triage');
     expect(store.cards.get('F2' as TaskId)?.work.stage).toBe('work');
+  });
+
+  it('should keep its open pull request, and the owner says yes to the plan with it in sight', async () => {
+    const pull: PrLink = {
+      ...{ url: 'https://github.com/o/r/pull/2', number: 2, repo: 'o/r', state: 'open', draft: false },
+      ...{ checks: 'passing', checksRevision: 'a'.repeat(40), mergedAt: null, mergeSha: null, releasedIn: null },
+      polledAt: NOW,
+    } as PrLink;
+    const { work, spec, raised, store, task } = await atWork({}, { askedBy: 'person' });
+    const open = task();
+    store.cards.set(F1, {
+      ...open,
+      work: { ...open.work, topic: TOPIC },
+      links: { ...open.links, prs: [pull], commits: ['b'.repeat(40)] },
+    });
+
+    await work.triage(F1, { triage: LARGER }, LEAD);
+    await work.move(F1, { stage: 'spec', reason: 'the plan comes now' }, LEAD);
+    const markdown = requiredSections('make', triageDepth(LARGER))
+      .map(name => `## ${name}\n\n${name === 'Decisions' ? '- as it is [rule]' : 'said'}\n`)
+      .join('\n');
+    const answer = await spec.write(
+      F1,
+      { markdown: `${markdown}\n## Fits with the open work\n\n- nothing fits\n` },
+      LEAD,
+    );
+
+    expect(answer.approval.state).toBe('waiting-owner');
+    expect(livePrs(task())).toEqual([pull]);
+    expect(task().links.commits).toEqual(['b'.repeat(40)]);
+    expect(raised.approvals[0]?.pulls).toEqual([{ url: pull.url, number: 2 }]);
+  });
+
+  it('should answer something unknown with ONE way on that works: a larger task, the unknown in its plan', async () => {
+    const { work, task } = await atWork();
+    const unknown = triage({
+      size: 'tiny',
+      clarity: clarity({ noBlockingUnknowns: false }),
+      discovery: ['investigation'],
+    });
+    const way =
+      'run `fy task triage F1 --kind make --size small --risk low` and write what you do not know into its plan';
+    expect((await refusal(work.triage(F1, { triage: unknown }, LEAD))).message).toContain(way);
+    expect((await refusal(work.triage(F1, { triage: triage({ kind: 'find-out' }) }, LEAD))).message).toContain(way);
+    expect(task().work.stage).toBe('work');
+
+    await work.triage(F1, { triage: triage({ size: 'small' }) }, LEAD);
+    expect(task().work.stage).toBe('triage');
   });
 
   it('should drop a done that was kept for the tiny task: it is no word for the larger one', async () => {

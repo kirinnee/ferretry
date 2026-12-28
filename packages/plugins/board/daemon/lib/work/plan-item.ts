@@ -14,6 +14,7 @@ import {
   longerThanAny,
   newDecisionsIn,
   type OpenedCode,
+  type PrLink,
   type RiskTag,
   specSectionList,
   undecidedIn,
@@ -37,6 +38,8 @@ export interface PlanItemInput {
   readonly loop?: string | undefined;
   /** What became of a design the owner never said yes to: it stands first, because this plan is asked about for that reason. */
   readonly design?: string | undefined;
+  /** The pull requests of the task that are open already: the yes is said with them in sight. */
+  readonly pulls?: readonly Pick<PrLink, 'url' | 'number'>[] | undefined;
 }
 
 export interface PlanItemWords {
@@ -214,6 +217,16 @@ const planTabs = (markdown: string): PlanItemWords['tabs'] => {
   }));
 };
 
+/** The most pull requests that are named; the rest are counted. */
+const MAX_PULLS = 3;
+/** That work was done before this yes, and where it is. Nothing of it is merged. */
+const begunLine = (pulls: PlanItemInput['pulls'] = []): readonly string[] => {
+  if (pulls.length === 0) return [];
+  const links = pulls.slice(0, MAX_PULLS).map(pull => `[pull request ${String(pull.number)}](${pull.url})`);
+  const more = pulls.length > MAX_PULLS ? ` and ${String(pulls.length - MAX_PULLS)} more` : '';
+  return [`Work on it has begun already and is not merged: ${links.join(', ')}${more}.`];
+};
+
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {
   const name = `“${clipAtWord(input.name, NAME_LENGTH)}”`;
   const lead = `The spec for ${name}: `;
@@ -224,6 +237,7 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
     premise: goal === '' ? `The spec for ${name} waits for your yes.` : `${lead}${asWritten(goal)}`,
     whereWeAre: [
       ...(input.design === undefined ? [] : [asWritten(input.design)]),
+      ...begunLine(input.pulls),
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
       whatWillBeDone(input.markdown),
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),
