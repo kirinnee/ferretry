@@ -28,7 +28,7 @@ function rig(installs: Record<string, ProjectToolsFile>, programs: Record<string
     asks: () => asks,
     installs: () => new Map(Object.entries(installs)),
     guardedProgram: async tool => programs[tool],
-    projectName: async project => (project === 'p1' ? 'garden' : undefined),
+    projectName: async project => ({ p1: 'garden', p3: 'orchard', p4: 'meadow' })[project],
     warn: () => undefined,
   });
   return { notice, raised, told: () => told };
@@ -43,6 +43,7 @@ describe('the one notice of a project', () => {
     expect(raised[0]?.title).toBe('kubectl in garden: you are asked before a ferret changes things');
     expect(raised[0]?.why).toContain('Looking at things runs by itself');
     expect(raised[0]?.key).toBe('tools.acts-notice:p1');
+    expect(raised[0]?.why).toContain('in: garden.');
     expect(told()).toEqual(['p1']);
   });
 
@@ -52,6 +53,18 @@ describe('the one notice of a project', () => {
     expect(raised).toHaveLength(0);
   });
 
+  test('several projects are named in ONE notice, and a failed raise leaves them untold for the next pass', async () => {
+    const { notice, raised, told } = rig(
+      { p1: file('kubectl'), p3: file('kubectl'), p4: file('kubectl') },
+      { kubectl: 'kubectl' },
+    );
+    await notice.pass();
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.title).toBe('kubectl in 3 projects: you are asked before a ferret changes things');
+    expect(raised[0]?.why).toContain('garden, orchard, meadow');
+    expect(told().sort()).toEqual(['p1', 'p3', 'p4']);
+  });
+
   test('a notice dismissed stays dismissed: the project stays written down as told', async () => {
     const first = rig({ p1: file('kubectl') }, { kubectl: 'kubectl' });
     await first.notice.pass();
@@ -59,8 +72,13 @@ describe('the one notice of a project', () => {
   });
 
   test('the words name every program once, in order', () => {
-    expect(noticeWords(['argocd', 'kubectl'], 'garden').title).toBe(
+    expect(noticeWords(['argocd', 'kubectl'], ['garden']).title).toBe(
       'argocd, kubectl in garden: you are asked before a ferret changes things',
     );
+    const many = noticeWords(
+      ['kubectl'],
+      Array.from({ length: 10 }, (_, at) => `p${String(at)}`),
+    );
+    expect(many.why).toContain('and 2 more projects');
   });
 });
