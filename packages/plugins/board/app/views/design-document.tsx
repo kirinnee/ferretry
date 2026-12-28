@@ -292,12 +292,13 @@ function DesignReading({
     APPROVE_SETTLE_MS,
   );
   const whole = known && stands && still && missing.length === 0 && coming === 0;
+  const asks = now.agenda;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
     // After a read that failed the host is told anew once one works: `known` moves with it, though the version is the same.
-    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole } : null);
-  }, [task.id, version, now.version, canApprove, whole, known]);
+    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole, asks } : null);
+  }, [task.id, version, now.version, canApprove, whole, known, asks]);
   const readOther = (next: DesignView): void => {
     setFailed(null);
     setSettled(false);

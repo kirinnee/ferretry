@@ -739,6 +739,60 @@
     "work": {
       "additionalProperties": false,
       "properties": {
+        "answer": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            },
+            "by": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "later": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "type": "string"
+                  },
+                  "by": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "text": {
+                    "maxLength": 12000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": ["text", "at", "by"],
+                "type": "object"
+              },
+              "maxItems": 5,
+              "type": "array"
+            },
+            "text": {
+              "maxLength": 12000,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["text", "at", "by"],
+          "type": "object"
+        },
+        "asks": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
         "deadline": {
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
@@ -1032,16 +1086,48 @@
           },
           "type": "object"
         },
+        "next": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "origin": {
           "additionalProperties": false,
           "properties": {
+            "change": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
             "kind": {
-              "enum": ["mitigation", "scoping"],
+              "enum": ["mitigation", "scoping", "part", "discovery"],
               "type": "string"
             },
             "of": {
               "minLength": 1,
               "type": "string"
+            },
+            "risk": {
+              "additionalProperties": false,
+              "properties": {
+                "level": {
+                  "enum": ["low", "medium", "high"],
+                  "type": "string"
+                },
+                "tags": {
+                  "default": [],
+                  "items": {
+                    "enum": ["data", "security", "money", "prod", "contract", "hard-to-undo", "multi-repo"],
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["level"],
+              "type": "object"
             }
           },
           "required": ["kind", "of"],

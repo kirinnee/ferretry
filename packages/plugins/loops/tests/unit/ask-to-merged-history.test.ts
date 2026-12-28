@@ -35,7 +35,8 @@ const STAGES = ['parked', 'work', 'work', 'stalled', 'discovery', 'spec', 'built
 
 /** One world, one task, a clock the test moves (a step may leave it where it is: equal instants). */
 const boardRun = (ask: { readonly text: string; readonly source: string } = AGENT_ASK) => {
-  const world = workWorld([boardTask({ id: 'F1', owner: 'lead', ask })]);
+  // A task a ferret asked for is a part of a triaged one, so it begins when a ferret starts on it.
+  const world = workWorld([boardTask({ id: 'F1', owner: 'lead', ask })], { parts: true });
   let now = T0;
   (world.ports.clock as { now: () => string }).now = () => new Date(now).toISOString();
   const stored = (): Task => world.store.cards.get(ID) as Task;

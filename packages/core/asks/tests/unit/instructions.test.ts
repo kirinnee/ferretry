@@ -12,13 +12,15 @@ const textOf = (name: string): string =>
   readFileSync(new URL(`../../instructions/${name}.md`, import.meta.url), 'utf8');
 const CHAT = textOf('chat');
 const WRITING = textOf('writing');
+const WORK = textOf('work');
 
 describe('the Asks instructions', () => {
-  test('are for leads only, and each is given only where what it speaks of runs', () => {
+  test('are for leads only but for how work goes, and each is given only where what it speaks of runs', () => {
     expect(
       manifest.instructions?.map((entry): unknown => [entry.id, entry.text.slice('instructions/'.length), entry.when]),
     ).toEqual([
       ['asks', 'chat.md', { role: 'lead', withoutPlugin: 'agenda' }],
+      ['work', 'work.md', { withoutPlugin: 'board' }],
       ['writing', 'writing.md', { role: 'lead' }],
       ['notify', 'notify.md', { role: 'lead', background: false, withoutPlugin: 'agenda' }],
       ['background', 'background.md', { role: 'lead', background: true }],
@@ -30,8 +32,20 @@ describe('the Asks instructions', () => {
     expect(CHAT).not.toMatch(/agenda|\bitem|\bfy\b/iu);
   });
 
+  test('where nothing keeps tasks a lead and a helper read the short way of work, with no word of a task or a command', () => {
+    for (const word of [
+      '## How work goes here',
+      'Size up every piece of work first: what it is, how big, how risky, what is unknown. A plain question is just answered.',
+      'ask what only a person can say. Larger: say what you will do, and wait for the yes.',
+      'Never without a yes: sign-in, money, deleting, going live.',
+      'A helper stays inside what its lead gave it, and asks its lead.',
+    ])
+      expect(WORK).toContain(word);
+    expect(WORK).not.toMatch(/agenda|\bitem|\bfy\b|\btasks?\b|triage|\bspec\b/iu);
+  });
+
   test("none of them speaks of a topic: those words are the Topics plugin's", () => {
-    for (const text of [CHAT, WRITING]) expect(text).not.toMatch(/topic/iu);
+    for (const text of [CHAT, WRITING, WORK]) expect(text).not.toMatch(/topic/iu);
   });
 
   test('everything for the owner is rewritten from scratch, but for their own orders', () => {

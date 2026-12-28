@@ -90,7 +90,7 @@ describe('SpecController.spec', () => {
   it('should refuse a template kind that is not one, a missing task and a missing file', async () => {
     const { spec } = controller();
 
-    should(await refusal(spec.spec('', { template: 'poem' }))).containEql('find-out | make | act | watch');
+    should(await refusal(spec.spec('', { template: 'poem' }))).containEql('discovery | make | act | watch');
     should(await refusal(spec.spec('', {}))).containEql('name the task');
     should(await refusal(spec.spec('&f7', {}))).containEql('--file');
   });

@@ -579,10 +579,10 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     expect((await triaged({ kind: 'find-out', size: 'tiny', risk: low }, undefined, look)).refused).toBeUndefined();
   });
 
-  test('a brief one ferret wrote for another is not read, the title is', async () => {
+  test('a tiny one reads the brief one ferret wrote for another too: it goes to work with no yes', async () => {
     const ask = { text: 'Build the list. Never print a password.', source: 'session:lead' };
     const list = wish({ title: 'The list of birds', ask, askedBy: 'agent' });
-    expect((await triaged({ size: 'tiny', risk: low }, no, list)).refused).toBeUndefined();
+    expect((await triaged({ size: 'tiny', risk: low }, no, list)).refused?.message).toContain('("password")');
     const titled = wish({ title: 'Passkey once a day', ask, askedBy: 'agent' });
     expect((await triaged({ size: 'tiny', risk: low }, no, titled)).refused?.message).toContain('("Passkey")');
   });

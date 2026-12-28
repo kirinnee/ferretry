@@ -51,7 +51,10 @@ describe('going to the place a link names', () => {
     expect(goingOf(mounted.container)).toBe('there');
     expect(place.hasAttribute(HERE)).toBe(true);
     expect(place.closest('details')?.open).toBe(true);
-    expect(scrolled).toEqual([place]);
+    // Only what stands in this page: the window is shared, and something an earlier file left behind may scroll too.
+    const here = scrolled.filter(each => mounted.container.contains(each));
+    expect(here.map(each => each.getAttribute('data-gh-at') ?? each.tagName)).toEqual(['issuecomment-2']);
+    expect(here[0] === place).toBe(true);
     await mounted.unmount();
     putBack();
   });

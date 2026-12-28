@@ -21,8 +21,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { useDiffView, useDocumentVisible, useInputModality } from '@ferretry/app/ui';
 import { formatCodeReference, scrollToUpperThird, useHeadingLanding, useViewPlace } from '@ferretry/app';
-import { useDocumentVisible, useInputModality } from '@ferretry/app/ui';
 import { callFailure } from '../../lib/client.ts';
 import { useFerret } from '../../lib/ferret-read.ts';
 import type { DraftRegistry } from './file-drafts.ts';
@@ -35,10 +35,10 @@ import { useFsResource } from './files-resource.ts';
 import type { FileView, OpenFileTab } from './files-tab-model.ts';
 import { FileDraftOffer } from './file-draft-notice.tsx';
 import { FileQuote } from './file-quote.tsx';
-import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
+import { DrawnBar, DrawnChange } from './drawn-change.tsx';
+import { DiffBody, Failed, FileBody, isDrawable, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
 import { FOLLOW_RUNNING_MS, type FollowTimers, followPause, useFollowing, useOnScreen } from './use-follow.ts';
-import { langFromPath } from './seams.tsx';
 import { scopeKey } from './scope.ts';
 import type { FsFile } from './wire.ts';
 
@@ -166,6 +166,8 @@ export const useFileInstanceSurface = ({
       !diffActive,
   });
 
+  const drawable = tab !== null && diffActive && isDrawable(tab.path);
+  const { drawn } = useDiffView();
   const parsedDiff = useMemo(() => (diff.data === null ? null : parseUnifiedDiff(diff.data)), [diff.data]);
   // A diff that is nothing but plumbing headers has nothing to show — the emptiness test has to agree with what
   // DiffBody actually renders.
@@ -409,7 +411,9 @@ export const useFileInstanceSurface = ({
       ) : null}
       {/* Retained content is checked FIRST: the reader keeps the bytes and the scroll offset while a reload runs
               or after it fails. */}
-      {draft !== undefined ? null : diffActive ? (
+      {draft !== undefined ? null : drawable && drawn ? (
+        <DrawnChange path={tab.path} revision={diff.revision} scope={scope} />
+      ) : diffActive ? (
         // Two answers, not three: a settled successful diff read is never null (`fsApi.diff` resolves a string),
         // so there is no fourth state to describe.
         parsedDiff === null ? (
@@ -419,12 +423,17 @@ export const useFileInstanceSurface = ({
             <Failed what="the diff" error={diff.error} onRetry={diff.reload} />
           )
         ) : parsedDiff.binary ? (
-          <Note tone="warn" role="status">
-            git reports this pair as binary — there is no textual diff to show.
-          </Note>
+          <>
+            {drawable && <DrawnBar />}
+            <Note tone={drawable ? 'plain' : 'warn'} role="status">
+              {drawable
+                ? 'A picture has no lines to show. Choose Rendered to see it.'
+                : 'git reports this pair as binary — there is no textual diff to show.'}
+            </Note>
+          </>
         ) : diffHasBody ? (
           <>
-            <DiffBody parsed={parsedDiff} lang={langFromPath(tab.path)} />
+            <DiffBody parsed={parsedDiff} path={tab.path} />
             {parsedDiff.truncated && (
               <div className="kt-fs-note" role="status">
                 Showing the first {parsedDiff.lines.length.toLocaleString()} of {parsedDiff.total.toLocaleString()} diff

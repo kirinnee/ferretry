@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { PinnedFileKind } from '@ferretry/kernel/contract';
 import should from 'should';
 import {
   checkTreeIndexBounds,
@@ -8,12 +9,15 @@ import {
   MAX_INDEX_FILES,
   MAX_PROJECT_INDEX_CANDIDATES,
   MAX_PROJECT_INDEX_FILES,
+  MAX_PROJECT_INDEX_WALL_MS,
+  MAX_INDEX_WALL_MS,
   parseFileList,
   TreeRootDeniedError,
   type TreeGitExecution,
   type TreeGitInvocation,
   type TreeGitRunner,
   type TreePolicy,
+  type TreeRoot,
   treeGit,
 } from '../../contract/index.ts';
 import { FAKE_POLICY_CWD, FakeRootPinner, textFile, treeOf } from './daemon/session/filesystem/support.ts';
@@ -684,6 +688,8 @@ describe('checkTreeIndexBounds', () => {
     should(() => checkTreeIndexBounds({ scale: 'project', maxCandidates: MAX_PROJECT_INDEX_CANDIDATES })).not.throw();
     should(() => checkTreeIndexBounds({ scale: 'session', maxFiles: MAX_PROJECT_INDEX_FILES })).throw(RangeError);
     should(() => checkTreeIndexBounds({ maxFiles: MAX_PROJECT_INDEX_FILES })).throw(RangeError);
+    should(() => checkTreeIndexBounds({ scale: 'project', budgetMs: MAX_PROJECT_INDEX_WALL_MS })).not.throw();
+    should(() => checkTreeIndexBounds({ budgetMs: MAX_INDEX_WALL_MS + 1 })).throw(RangeError);
   });
 });
 
@@ -716,5 +722,75 @@ describe('the project scale keeps shallow files first when a ceiling bites', () 
 
     // Assert
     should(index.files.map(file => file.path)).eql(['README.md', 'a/b/c/deep.ts', 'a/mid.ts']);
+  });
+});
+
+describe('the names Git listed for a project are proved by a few probes at once', () => {
+  const names = Array.from({ length: 1_000 }, (_, at) => `f${String(at).padStart(4, '0')}.ts`);
+  const deps = {
+    git: { isInsideWorkTree: async () => true, listFiles: async () => ({ paths: names, truncated: false }) },
+    policy: { normalize: (rel: string) => rel, isDenied: () => false },
+    nowMs: () => 0,
+  };
+  /** A held root whose probes answer by hand: `answer` is told which probe is asked and what for. */
+  const rootOf = async (answer: (probe: number, rels: readonly string[]) => Promise<readonly PinnedFileKind[]>) => {
+    const pinned = await new FakeRootPinner({ tree: treeOf() }).pin('/ignored');
+    const seen = { made: 0, closed: 0 };
+    const root: TreeRoot = {
+      rootReal: pinned.rootReal,
+      policyCwd: pinned.policyCwd,
+      open: (rel, options) => pinned.open(rel, options),
+      probe: () => {
+        const probe = seen.made++;
+        return {
+          classify: async rels => await answer(probe, rels),
+          close: async () => {
+            seen.closed += 1;
+          },
+        };
+      },
+      close: () => pinned.close(),
+    };
+    return { root, seen };
+  };
+
+  it('should ask them together, keep Git’s order whoever answers first, and close every one', async () => {
+    // Arrange: the first probe answers only after the last one has been asked.
+    let release: () => void = () => undefined;
+    const lastAsked = new Promise<void>(done => {
+      release = done;
+    });
+    const { root, seen } = await rootOf(async (probe, rels) => {
+      if (probe === 3) release();
+      if (probe === 0) await lastAsked;
+      return rels.map(() => 'file' as const);
+    });
+
+    // Act
+    const index = await indexPinnedTree(root, deps, { scale: 'project' });
+
+    // Assert
+    should(index.files.map(file => file.path)).eql(names);
+    should(index.coverage).eql('complete');
+    should(seen).eql({ made: 4, closed: 4 });
+  });
+
+  it('should count only what a probe left unanswered when the time ran out, and what no probe was asked', async () => {
+    // Arrange: 256 names to each probe; the second stops after ten and the third cannot answer at all.
+    const { root, seen } = await rootOf(async (probe, rels) => {
+      if (probe === 2) throw new Error('no answer');
+      return rels.slice(0, probe === 1 ? 10 : rels.length).map(() => 'file' as const);
+    });
+
+    // Act
+    const index = await indexPinnedTree(root, deps, { scale: 'project' });
+
+    // Assert
+    should(index.files.length).eql(256 + 10 + (1_000 - 3 * 256));
+    should(index.skipped).eql([
+      { reason: 'unreadable', count: 256 },
+      { reason: 'truncated', count: 246 },
+    ]);
+    should(seen.closed).eql(4);
   });
 });

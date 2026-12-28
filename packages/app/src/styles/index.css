@@ -1,5 +1,6 @@
 @import './themes.css';
 @import './highlight.css';
+@import './diff.css';
 @import './shell.css';
 @import './overlay-screen.css';
 @import './drawer.css';

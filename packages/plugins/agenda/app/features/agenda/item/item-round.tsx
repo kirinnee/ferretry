@@ -167,7 +167,7 @@ function Parts({
       daemon={runtime.connection.daemonId}
       onActions={onActions}
       plan={plan}
-      renderAsked={asked => <AskedElsewhere onOpen={onItem} plan={asked} runtime={runtime} />}
+      renderAsked={(asked, asks) => <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />}
       task={taskOfItem(read, plan?.plan.task)}
       illustrations={illustrations}
       read={read}

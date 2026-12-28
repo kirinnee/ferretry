@@ -106,6 +106,8 @@ export interface SpecSeen {
   readonly canApprove: boolean;
   /** Whether every sign of that version stands on the page (`ShownWhole`): a yes waits for it. */
   readonly whole: boolean;
+  /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
+  readonly asks?: string | undefined;
 }
 
 export interface SpecDocumentProps {
@@ -191,12 +193,13 @@ export function SpecDocument({
   const whole = written && stands;
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
+  const asks = stateOf?.agenda;
   const seen = useRef(onSpec);
   seen.current = onSpec;
   useEffect(() => {
     if (written && version !== undefined && newest !== undefined)
-      seen.current?.({ task: task.id, version, newest, canApprove, whole });
-  }, [task.id, version, newest, canApprove, written, whole]);
+      seen.current?.({ task: task.id, version, newest, canApprove, whole, asks });
+  }, [task.id, version, newest, canApprove, written, whole, asks]);
   const hostPlace = useHostPlace(onActions);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.

@@ -162,29 +162,15 @@ tracking items. An older daemon without the route answers 404; the CLI says to r
 
 ## The Board rules
 
-Every agent runtime is told the rules, always on, in the appended system prompt after the Notify rule
-(`BOARD_INSTRUCTION` in `packages/fleet/src/lib/account/fixed-layer.ts`, the `board` launch section). A running
+Every ferret is told how work goes at its start, from the Board's own files in `packages/plugins/board/instructions/`; they are the one place of the words:
+
+- `board.md`, a lead: triage first, what is unknown is a Discovery, then Make, Act or Watch; never tiny; the commands of each step.
+- `board-helper.md`, a helper: its lead did the triage, it stays inside its part and tells its lead what is unknown.
+- `tasks-agenda.md`, `tasks-chat.md`, `tasks-topics.md`: a few lines for two plugins together. With the Board off a ferret reads the short `work.md` of Asks.
+
+How they are put together, and how long they may be, is [Texts stack](launch-settings.md#where-a-plugins-instruction-words-come-from). A running
 ferret launched with older words is told the new ones on the owner's next message
-([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)). Exactly this, with the binary's
-name for `fy`:
-
-```text
-## Board: the work behind the agenda
-
-- New work has a task: the project's board is on unless the owner turned it off (`fy board`). Off: only under your own task (`--parent`), or on the owner's yes (`--approval <item>`).
-- Public = what the owner asked for ("everything I asked?"): top-level, never `--private`. Private = your helper tasks.
-- One outcome per task, no umbrellas. Before a new one read the open ones: add to a related task.
-- The owner never works on the board. A task (&F<n>) asks nothing: questions, tests and Done go on its agenda item, and the owner's answer moves the task. Never move a task to stand in for an answer. Name a task on an item once at most ("For &F<n> Badge colour").
-- Title and summary say what it is doing now. Each step: `fy task show <id> --yaml`, rewrite the stale title, summary, progress (PRs in doneSoFar) and howToTest (where, do, see; before try), then `fy task patch <id> --file f`.
-- Stages: `fy task stage <id> <stage> --reason "<why>"`; planning is one. Waiting: `fy task depend`/`block`. PRs and merges move it by themselves; `fy signal done` records the result.
-
-## From a wish to work
-
-1. **Whose idea.** The owner's: its spec, or at least its intent, waits on an agenda item for their yes. Yours, or an experiment: write the spec and carry on. Discovery needs only an intent, a question and a bound. Ask once per topic, before work other than Discovery: run on its own, or ask for every experiment?
-2. **Triage** sets how much is needed. All clear: `fy task triage F12 --kind make --size small --risk low --title "<wish, 2-5 words>"`. For each question you answer no (doneCheckable, placeKnown, approachKnown, inputsReachable, noBlockingUnknowns, easyToUndo) add `--no <question> --discovery <inquiry>`; for noBlockingUnknowns also `--assume-blocking "<what is unknown>"`.
-3. **Spec.** `fy task stage F12 spec --reason "<why>"`, `fy task spec --template make > s.md`, fill it in, `fy task spec F12 --file s.md`. It starts with the intent: what it is for, why, what done looks like. Work you spin off traces to its parent's intent; if it says something new, ask on the topic first. The owner's exact words stay on the task. One yes for spec and plan.
-4. **Who holds the pen.** Goal stated, done defined, nothing open that changes the approach: yours. Write the whole spec, tune it inside the owner's bounds, run it to done. Anything open: theirs. Every change to the spec goes back to them on the item. Never guess from tone; if they name the mode, that wins. When nothing is open any more, offer once on the item to take the pen; never take it unasked.
-```
+([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 
 Tasks are `&F412` and agenda items are `^A48`; nothing prints the retired `#F412`
 ([reference-standard.md](reference-standard.md)). The task-writing part is the owner's (2026-10-31): a title of at
@@ -270,11 +256,7 @@ carries this line instead (`SUB_FERRET_INSTRUCTION`, the `sub-ferret` launch sec
 Sub-ferret: you were started by a lead ferret. Never raise agenda items or notify the owner; message your lead (`fy send <lead-callsign> "<message>"`) only for a result, a blocker or a decision it must make. End with `fy signal done "<result>"` when everything you were asked is done and your own helpers have ended: `fy wait` prints it to your lead. You may also `fy send <name>` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one. Label every send: `--kind blocker` (stuck until answered; at once), `--kind action` (default; to do; batched a minute), `--kind fyi` (rarely; no action; at the receiver's turn end). Only a password, code or approval the daemon asks for reaches the owner from you.
 ```
 
-Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch):
-
-```text
-With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.
-```
+Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch).
 
 Nudges about a sub-ferret's task — the turn that closes without a PR, a reopen, a go-ahead — go to its **lead** instead
 (`nudgeTarget`, `packages/daemon/src/lib/sub-ferret/index.ts`). The three **alerts** that ask a task's people to act —
@@ -357,7 +339,9 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
   true record and the origin `part`. While that task is not at work itself (it waits for its yes, or is a Discovery) the part is a Discovery too: it reads and
   changes nothing. Under a task nobody triaged a helper gets no task at all, silently. A helper never triages.
 - **Never a part:** the owner's own ask, anything under their untriaged ask, and a task that came out of a Discovery, wherever it stands, with what is under it.
-- **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it.
+- **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it. One that is done, or failed after it had begun, is
+  passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
+- **A wish that was put off** (parked or stalled before it began) goes back to New with its triage, in the same write.
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
 
 Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and
@@ -365,8 +349,7 @@ his ask can be put under an agent's task. While a task stands in New with no tri
 
 - a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is itself still
   in New under such an ask, is refused before anything is written or launched, with one sentence that names the command
-  (`fy task triage <id> --kind … --size … --risk …`; a helper asks its lead to run
-  it). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
+  (`fy task triage <id> --kind … --size … --risk …`; a helper reads "ask your lead to triage it"). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
   (`fy new --task <other task>`, or `fy task focus <other task>` first). The dependency is judged first, then this hold, so a start
   of his ask that waits on another task is still refused `blocked-by`;
 - the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is TOLD to triage it first
@@ -466,8 +449,12 @@ The `quick` mark can only be written by the Board's own start; a triage a ferret
 The daemon makes a task for the owner's first message to a ferret (its ask has the source `owner (first message)`). When the turn **only read** and gave an
 answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
 
-- **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, and ONE plain command of `ls cat head tail grep rg find wc pwd`, `git
-status|log|diff|show` and `fy … show|ls|search`, with pipes only between them; and the ferret's own small item (`fy agenda add`). Anything else, or in doubt, is work.
+- **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
+  events) does not reach back to it, it counts as work.
+- **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, plain commands (`ls cat head tail grep rg find wc pwd stat echo cd`, `sed -n '1,80p'`,
+  `git status|log|diff|show|ls-files`, `fy … show|ls|all|search`), and the ferret's own item (`fy agenda add|put|…` with its file under `/tmp`, or its
+  text on the command: `--file - <<'E'`). Several commands in one text count when EVERY one is on the list. The file may have a name (`f=/tmp/item.yaml`, then `$f`) or stand in the
+  folder the text moved to first (`cd /tmp/pad && …`). Any other redirect or variable, an end mark without quotes, a job left running, any other program, or a doubt, is work.
 - **It comes back** at the first write of it (a triage, a pull request), at a turn that did something, and when a turn or the ferret ended with no answer. Once
   anything was done with it, it never goes out of sight again. Tasks from before, and tasks somebody made, never do.
 - At its triage what the owner wrote since is **added** to its ask, never put in its place, and an older "just do it" is no word for the later work.
@@ -487,7 +474,7 @@ unknown that blocks it is refused at its triage with the command that makes it a
 - A plain `fy signal done "<words>"` of the ferret that holds it, or `fy task stage F12 done --reason`, ends it too: the words are the answer.
 - **It never looks done while work goes on:** `TaskView.goesOn` counts its next tasks that are open (done, dropped, failed and replaced ones are not).
 - `fy task unknown F12 "<question>"` (`POST …/unknown`): something unknown on the way. A Discovery under F12, triaged and at work, and F12 waits for it (`work.asks`, at most 8).
-  Its answer may show that a tiny F12 is one of the four: then it is not tiny any more and gets its plan.
+  Its answer may show that a tiny F12 is one of the four: then it goes back to its spec in the same moment, and its ferret is told.
 
 **Retired in 5.0** (owner rule 2026-12-20: no backward compatibility): there is no lane set to propose, edit or confirm,
 no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;

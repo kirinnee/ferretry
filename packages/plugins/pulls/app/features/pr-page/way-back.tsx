@@ -46,10 +46,17 @@ function PageBack({
 export const STAYS = 'sticky top-0 z-10 bg-bg py-1';
 const BAR = `${STAYS} flex items-center justify-between gap-md`;
 
-/** The first line of a whole page: Back, and what the page puts at its end. */
-export function PageBar({ children, ...way }: Parameters<typeof PageBack>[0] & { readonly children?: ReactNode }) {
+/** How wide a whole page is: 896 px, a line one can read; `wide` for what stands in two halves. */
+export const pageWidth = (wide: boolean): string => (wide ? 'max-w-[1600px]' : 'max-w-4xl');
+
+/** The first line of a whole page: Back, and what the page puts at its end. As wide as the page under it. */
+export function PageBar({
+  children,
+  wide = false,
+  ...way
+}: Parameters<typeof PageBack>[0] & { readonly children?: ReactNode; readonly wide?: boolean }) {
   return (
-    <div className={`mx-auto w-full max-w-4xl ${BAR}`}>
+    <div className={`mx-auto w-full ${pageWidth(wide)} ${BAR}`}>
       <PageBack {...way} />
       {children}
     </div>

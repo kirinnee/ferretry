@@ -61,7 +61,7 @@ export const evaluateRule = (rule: WatchRule, observation: Observation, previous
   }
 };
 
-/** The first hit in rule order, else `doubt` if any rule doubted, else `pass`. No rules at all is `doubt`. */
+/** Every hit, in rule order and each word once (the lead hears that the second limit is passed too), else `doubt` if any rule doubted, else `pass`. No rules at all is `doubt`. */
 export const evaluateRules = (
   rules: readonly WatchRule[],
   observation: Observation,
@@ -69,10 +69,12 @@ export const evaluateRules = (
 ): RuleVerdict => {
   if (rules.length === 0) return DOUBT;
   let doubted = false;
+  const hits = new Set<string>();
   for (const rule of rules) {
     const verdict = evaluateRule(rule, observation, previous);
-    if (verdict.kind === 'hit') return verdict;
+    if (verdict.kind === 'hit') hits.add(verdict.detail);
     if (verdict.kind === 'doubt') doubted = true;
   }
+  if (hits.size > 0) return hit([...hits].join(', '));
   return doubted ? DOUBT : PASS;
 };
