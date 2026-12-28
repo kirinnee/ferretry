@@ -18,9 +18,23 @@ export interface WholeSpend {
   readonly toEnd?: boolean;
   /** A floor made at a record that was not whole: the row is read again a few times, the last line may arrive a moment later. */
   readonly again?: boolean;
+  /** Every request was turned away before a model ran (a login that failed, a usage limit): a total of 0, known and no gap. */
+  readonly turnedAway?: true;
   /** The fold is a tool's usage report: it counts no prompts, so the turns are unknown (the ferret's own counter is used). */
   readonly toolReport?: boolean;
 }
+
+const NOTHING_SPENT = {
+  pricingModel: null,
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedInputTokens: 0,
+  cacheWriteInputTokens: 0,
+  cacheWrite5mInputTokens: null,
+  cacheWrite1hInputTokens: null,
+  reasoningTokens: null,
+  costUsdMicros: 0,
+} as const;
 
 /**
  * One Insights row's usage from the SAME fold the budget, Context and the live cost count: one rule for every number.
@@ -48,6 +62,11 @@ export function foldFromSpend(
   const floor = (spend.status === 'partial' && whole.toEnd === true) || (spend.status === 'read' && unpricedSome);
   if (spend.status !== 'read' && !(spend.status === 'partial' && whole.toEnd === true))
     return { usage: { kind: 'refused', reason: 'transcript_unreadable' }, activity: none };
+  if (spend.calls === 0 && whole.turnedAway === true && spend.status === 'read')
+    return {
+      usage: { kind: 'usage', usage: NOTHING_SPENT },
+      activity: { activeDurationMs: null, turns: spend.turns || null },
+    };
   if (spend.calls === 0) return { usage: { kind: 'refused', reason: 'no_usage_evidence' }, activity: none };
   const write = spend.cacheWriteInputTokens;
   const uncached = write === undefined ? undefined : spend.inputTokens - spend.cachedInputTokens - write;
