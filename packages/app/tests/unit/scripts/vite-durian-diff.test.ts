@@ -1,6 +1,6 @@
 /** D — the second Durian sheet lives under its own box and its own animation names, so it never redraws the chat's. */
 import { describe, expect, it } from 'bun:test';
-import { scopedStyles } from '../../../app/vite-durian-diff.ts';
+import { scopedStyles } from '../../../scripts/vite-durian-diff.ts';
 
 describe('scopedStyles', () => {
   const sheet = [
