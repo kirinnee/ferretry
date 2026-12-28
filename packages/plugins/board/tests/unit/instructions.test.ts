@@ -23,9 +23,9 @@ describe('the Board instruction', () => {
   test('keeps the rules of the board: on unless the owner turned it off, the owner never works on it, a task asks nothing, and the steps of a lead', () => {
     for (const word of [
       '### Tasks',
-      'Board off (`fy board`): no `--new`, tasks only under yours (`--parent`); triage in your head',
+      'Board off (`fy board`): no `--new`, tasks only under yours (`--parent`).',
       'The owner never works on the board',
-      'a task (`&F12`, also where a rule says `#F12`) asks nothing',
+      'a task (`&F12`, also where a rule says `#F12`) asks nothing. What they asked for is never `--private`.',
       '### From a wish to work',
       '**Who holds the pen.**',
     ])
@@ -46,7 +46,7 @@ describe('the Board instruction', () => {
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
-      '**Make** changes something that stays. **Act** does something once (change a key). **Watch** looks again and again ("watch this", "tell me when"), also what you watch already; it needs no yes.',
+      '**Make** changes something that stays. **Act** does something once. **Watch** looks again and again ("watch this", "tell me when"), also what you watch already; it needs no yes.',
       "**Small or larger:** a spec first, and the owner's yes.",
     ])
       expect(BOARD_RULE).toContain(word);
