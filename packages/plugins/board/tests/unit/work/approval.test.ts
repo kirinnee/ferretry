@@ -172,3 +172,22 @@ describe('ApprovalInputSchema', () => {
     expect(ApprovalInputSchema.safeParse({ ...input(), size: 'tiny' }).success).toBe(false);
   });
 });
+
+describe('a design', () => {
+  const design = (over: Partial<ApprovalInput> = {}) =>
+    whoApproves(input({ subject: 'design', idea: 'agent', autonomy: 'own', boundStated: false, ...over }));
+  test('follows the rules of a make spec, whatever its task is', () => {
+    expect(design().approver).toBe('none');
+    expect(design({ autonomy: 'ask' }).approver).toBe('owner');
+    expect(design({ idea: 'owner' }).approver).toBe('owner');
+    expect(design({ decisions: ['new'] }).reasons[0]?.code).toBe('new-decision');
+    expect(design({ riskTags: ['data'] }).approver).toBe('owner');
+  });
+  test('is not let through by a question’s bound, nor by a tiny plan’s loop, which let a spec run on', () => {
+    const question = { kind: 'find-out', boundStated: true, idea: 'owner' } as const;
+    expect(design(question).approver).toBe('owner');
+    expect(design({ ...question, subject: 'spec' }).approver).toBe('none');
+    expect(design({ tinyWithLoop: true, idea: 'owner' }).approver).toBe('owner');
+    expect(design({ tinyWithLoop: true, idea: 'owner', subject: 'spec' }).approver).toBe('none');
+  });
+});

@@ -72,7 +72,8 @@ const unique = (names: readonly string[]): boolean => new Set(names).size === na
 /** Every group stands in one piece: a group that comes a second time would show two headings of one name. */
 const groupsStandTogether = (pages: readonly DesignPage[]): boolean => {
   const seen = new Set<string>();
-  let last: string | undefined;
+  // `null` before the first page: a page without a group is a heading's place of its own too.
+  let last: string | undefined | null = null;
   for (const { group } of pages) {
     if (group === last) continue;
     if (seen.has(group ?? '')) return false;
