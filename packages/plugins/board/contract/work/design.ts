@@ -123,6 +123,14 @@ const ReasonsSchema = z.array(z.strictObject({ code: z.string().min(1), text: z.
 export const DesignWordsSchema = z.string().max(20_000);
 const VersionSchema = z.number().int().positive();
 
+/** A page the owner read to its end, as it was then. */
+export const DesignReadSchema = z.strictObject({
+  page: DesignPageIdSchema,
+  sha: DesignShaSchema,
+  at: BoardInstantSchema,
+});
+export type DesignRead = z.infer<typeof DesignReadSchema>;
+
 /** `GET /v1/board/tasks/:taskId/design`: ONE version (the one asked for, else the one that waits, else the one in force, else the newest). */
 export const DesignViewSchema = z.strictObject({
   task: CardIdSchema,
@@ -144,6 +152,8 @@ export const DesignViewSchema = z.strictObject({
   agenda: AskIdTextSchema.optional(),
   /** `changes`: what the owner wrote. `withdrawn`: why. */
   words: DesignWordsSchema.optional(),
+  /** Which text of each page the owner last read to its end, and when. Empty when nothing was read, and always for a ferret. */
+  reads: z.array(DesignReadSchema),
 });
 export type DesignView = z.infer<typeof DesignViewSchema>;
 
@@ -164,6 +174,10 @@ export type DesignWriteRequest = z.infer<typeof DesignWriteRequestSchema>;
 /** `POST …/design/approve`: a yes always names the version the person read. */
 export const DesignApproveRequestSchema = z.strictObject({ version: VersionSchema });
 export type DesignApproveRequest = z.infer<typeof DesignApproveRequestSchema>;
+
+/** `POST …/design/read`: the owner had the end of this text of this page on the screen. */
+export const DesignReadRequestSchema = z.strictObject({ page: DesignPageIdSchema, sha: DesignShaSchema });
+export type DesignReadRequest = z.infer<typeof DesignReadRequestSchema>;
 
 /** `POST …/design/withdraw`: its ferret takes back the version that waits, and says why. */
 export const DesignWithdrawRequestSchema = z.strictObject({ reason: WorkReasonSchema });
