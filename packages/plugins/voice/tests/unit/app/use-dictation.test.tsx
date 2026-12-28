@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { useDeviceBusy } from '@ferretry/app';
 import type { FyEvent } from '../../../app/shell-voice.ts';
 import type { ReactElement } from 'react';
 import {
@@ -95,6 +96,11 @@ const harness = async (initial: Partial<UseDictationOptions> = {}, carrier?: Dae
     unmount: () => view.unmount(),
   };
 };
+
+/** What a page that would open by itself reads. */
+function BusyProbe() {
+  return <span data-busy={String(useDeviceBusy())} />;
+}
 
 /** Reach `recording` the way the browser does: gesture, then a live engine. */
 const record = async (view: Harness, provider: FakeRecognitionProvider): Promise<void> => {
@@ -496,6 +502,42 @@ describe('useDictation', () => {
     await record(view, provider);
     await view.unmount();
     expect(provider.recognition.aborts).toBe(1);
+  });
+
+  it('holds the device busy from the press until the words are placed, dropped or refused, and frees it when the box goes', async () => {
+    const seen = await mount(<BusyProbe />);
+    const busy = (): string | null | undefined =>
+      seen.container.querySelector('[data-busy]')?.getAttribute('data-busy');
+    const provider = fakeRecognitionProvider();
+    const view = await harness({ recognition: provider });
+    expect(busy()).toBe('false');
+    await record(view, provider);
+    expect(busy()).toBe('true');
+    await interact(() => provider.speak('fix the header'));
+    await finishTake(view, provider);
+    // The words wait to be read: still the person's own act.
+    expect(view.handle().phase).toBe('review');
+    expect(busy()).toBe('true');
+    await interact(() => view.handle().insert('fix the header'));
+    expect(busy()).toBe('false');
+
+    await record(view, provider);
+    await interact(() => view.handle().cancel());
+    expect(busy()).toBe('false');
+
+    await record(view, provider);
+    expect(busy()).toBe('true');
+    await interact(() => provider.fail('not-allowed', 'Microphone access was blocked for this site.'));
+    expect(view.handle().phase).toBe('error');
+    expect(busy()).toBe('false');
+
+    await interact(() => view.handle().dismissError());
+    await record(view, provider);
+    expect(busy()).toBe('true');
+    await view.unmount();
+    await interact(() => undefined);
+    expect(busy()).toBe('false');
+    await seen.unmount();
   });
 
   it('detects the ambient browser when no provider is injected', async () => {
