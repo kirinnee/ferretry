@@ -37,11 +37,13 @@ function actOf(row: HeldDb): HungAct | undefined {
 export function actsRead(
   held: readonly HeldDb[],
   on: readonly { readonly id: number }[],
-): { readonly hung?: readonly HungAct[]; readonly hungMore?: true; readonly on?: AskId } {
+  rests: boolean,
+): { readonly hung?: readonly HungAct[]; readonly hungMore?: true; readonly on?: AskId; readonly rests?: true } {
   const acts = held.slice(0, HUNG_ACTS_READ).flatMap(row => actOf(row) ?? []);
   return {
     ...(acts.length === 0 ? {} : { hung: acts }),
     ...(held.length > HUNG_ACTS_READ ? { hungMore: true as const } : {}),
     ...(on[0] === undefined ? {} : { on: idText(on[0].id) }),
+    ...(rests ? { rests: true as const } : {}),
   };
 }

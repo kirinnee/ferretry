@@ -527,6 +527,11 @@ export interface AgendaRead {
   readonly hungMore?: true;
   /** It is an act itself, and this is the item it stands on. */
   readonly on?: AskId;
+  /**
+   * It is an act itself, and it rests, also where it stands alone now: a yes is refused until its button is shown (`POST /v1/agendas/:id/show-button`), so a page
+   * draws that in its place.
+   */
+  readonly rests?: true;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
   /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */

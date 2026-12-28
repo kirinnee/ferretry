@@ -126,6 +126,12 @@ export interface ItemPartsProps {
   readonly task?: string | undefined;
   /** Said over a spec or a design that waits for the yes and is only read here: which item asks for it. */
   readonly renderAsked?: ((plan: PlanAsk, asks: string | undefined) => ReactNode) | undefined;
+  /** What stands under a spec or a design that is shown here: the button of the act on it (`item-acts.tsx`). */
+  readonly renderAct?:
+    | ((tab: { readonly work: string; readonly task: string }, seen: SpecSeen | null) => ReactNode)
+    | undefined;
+  /** How many lines of "To do" still wait: its tab says so. */
+  readonly todoLeft?: number | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages where the item's answers may stand (`AgendaItemWorkSlotProps.onActions`). Absent: they stay in the item. */
@@ -251,11 +257,13 @@ function WorkTab({
   daemon,
   tab,
   renderAsked,
+  renderAct,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly tab: Extract<ItemTab, { kind: 'work' }>;
   readonly renderAsked: ItemPartsProps['renderAsked'];
+  readonly renderAct: ItemPartsProps['renderAct'];
 }) {
   const usable = useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT);
   const [seen, setSeen] = useState<SpecSeen | null>(null);
@@ -283,6 +291,7 @@ function WorkTab({
         slot={AGENDA_ITEM_WORK_SLOT}
         subject={read.id}
       />
+      {renderAct?.(tab, seen)}
     </Fragment>
   );
 }
@@ -399,6 +408,8 @@ export function ItemParts({
   topicComing = false,
   task,
   renderAsked,
+  renderAct,
+  todoLeft = 0,
   plan,
   onActions,
   illustrations = false,
@@ -453,7 +464,7 @@ export function ItemParts({
   /** The parts the page hands in, which stay mounted: what stands before the pages, and what stands after them. */
   const front = [
     { id: OVERVIEW_TAB, title: 'Overview', node: children },
-    { id: TODO_TAB, title: 'To do', node: todo },
+    { id: TODO_TAB, title: todoLeft === 0 ? 'To do' : `To do ${String(todoLeft)}`, node: todo },
   ].filter(each => has(each.node));
   const back = [{ id: MORE_TAB, title: 'More', node: more }].filter(each => has(each.node));
   const parts = [...front, ...back];
@@ -651,7 +662,7 @@ export function ItemParts({
           // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
           <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>
         ) : (
-          <WorkTab daemon={daemon} key={tab.id} read={read} renderAsked={renderAsked} tab={tab} />
+          <WorkTab daemon={daemon} key={tab.id} read={read} renderAct={renderAct} renderAsked={renderAsked} tab={tab} />
         )}
         {planFirst ? <PlanFirst kind={plan.plan.kind} onOpen={() => pick(planTab.id)} /> : null}
       </div>

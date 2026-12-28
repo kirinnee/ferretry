@@ -268,6 +268,16 @@ describe('the item goes, or shows it no longer: the question stands alone at onc
     ]);
     expect((await acts(host))[1]?.ended).toEqual({ said: 'other', words: '', at: now() });
   });
+  test('two versions wait at once, for the board fell between the two: the item has the newer, the older is not hidden behind it', async () => {
+    const host = await write(['F1']);
+    const first = await ask('F1');
+    const second = await ask('F1', 2);
+    expect(await states(host)).toEqual([['F1', 2, 'open']]);
+    expect((await inbox()).sort()).toEqual([first, host].sort());
+    expect((await topics.readAgenda(second, { existing: false }))?.on).toBe(host);
+    await rig.service().close('board', first, { reason: 'superseded' }, meta());
+    expect(await inbox()).toEqual([host]);
+  });
   test('what an older program did to the item is put right at the next look', async () => {
     const host = await write(['F1']);
     const question = await ask('F1');
@@ -344,6 +354,13 @@ describe('the person writes to the item instead of pressing', () => {
     expect((await inbox()).sort()).toEqual([asked[1] as AskId, host].sort());
     // What was taken off goes on resting where it stands now.
     expect(await refusal(approve(asked[1] as AskId))).toMatchObject({ code: 'act_rests' });
+    // Its own page is told so, and the person has the button back there: approved to the end.
+    const alone = async () => await topics.readAgenda(asked[1] as AskId, { existing: false });
+    expect([(await alone())?.on, (await alone())?.rests]).toEqual([undefined, true]);
+    await rig.service().showButton('asks', asked[1] as AskId, meta('device:phone'));
+    expect((await alone())?.rests).toBeUndefined();
+    await approve(asked[1] as AskId);
+    expect((await alone())?.state).toBe('answered');
     await approve(asked[0] as AskId);
   });
   test('the person asks for the button: it is pressed at once; a ferret cannot ask for it', async () => {
@@ -373,6 +390,10 @@ describe('the person writes to the item instead of pressing', () => {
     clock += 2_000;
     expect(await rig.service().sweepActs()).toBe(1);
     expect(await inbox()).toEqual([question]);
+    expect((await topics.readAgenda(question, { existing: false }))?.rests).toBe(true);
+    await rig.service().showButton('asks', question, meta('device:phone'));
+    await approve(question);
+    expect(await inbox()).toEqual([]);
   });
   test('the item is put into the archive: its question is not', async () => {
     const host = await write(['F1']);

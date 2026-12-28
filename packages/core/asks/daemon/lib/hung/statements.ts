@@ -110,6 +110,15 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
             ON CONFLICT (raiser, raise_key) DO NOTHING`,
       params: [id, list, overdue ? 1 : 0],
     },
+    // Two questions about one thing can wait for a moment (its raiser fell between asking for the new version and closing the old one): the item keeps the newer.
+    {
+      sql: `DELETE FROM raise_keys WHERE raiser = '${HOLDS}' AND raise_key IN (${ELDER('h.raise_key')})`,
+      params: [id],
+    },
+    {
+      sql: `DELETE FROM raise_keys WHERE raiser = '${ON}' AND raise_key IN (${ELDER('CAST(h.ask_id AS TEXT)')})`,
+      params: [id],
+    },
     // A question that comes onto an item wakes it, whether it sleeps or is on Later.
     {
       sql: `UPDATE asks SET waiting = 'owner', snoozed_until = NULL WHERE state = 'open' AND id IN (${FRESH('o.ask_id')})`,
@@ -137,6 +146,12 @@ export const offersIn = (
       ? [{ key: String(params[0]), id: Number(params[1]) }]
       : [],
   );
+
+/** The older open questions about the same thing, on the item that question ?1 stands on. */
+function ELDER(column: string): string {
+  return `SELECT ${column} FROM raise_keys o JOIN raise_keys f ON f.raiser = '${OFFERED}' AND f.ask_id = ?1 JOIN raise_keys h ON ${held('o.ask_id')} JOIN asks q ON q.id = h.ask_id
+    WHERE o.raiser = '${ON}' AND o.raise_key = CAST(?1 AS TEXT) AND q.state = 'open' AND q.id < ?1 AND ${offerOf('h.raise_key', 'o.ask_id')} = f.raise_key`;
+}
 
 /** The offers that were placed in this very transaction: on an item that does not hold them yet. */
 function FRESH(columns: string): string {

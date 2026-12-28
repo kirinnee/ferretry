@@ -1,0 +1,344 @@
+/**
+ * THE BUTTON OF AN ACT ON AN ITEM'S PAGE: one act at the bottom, several each in its own tab with a list that ticks itself. The press goes to the question itself
+ * under the version that was read, waits for the machine, and is never kept to be sent later.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  RouterProvider,
+  ShellContext,
+  WithViewPlace,
+} from '@ferretry/app/testing';
+import { useEffect } from 'react';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
+import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
+
+ensureDom();
+parkLongWaits();
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  globalThis.localStorage.clear();
+});
+
+const act = (thing: string, over: Record<string, unknown> = {}) => ({
+  id: `A${thing.slice(1)}0`,
+  kind: 'spec',
+  thing,
+  version: 1,
+  asked: 3,
+  title: `Approve the spec: The work of ${thing}`,
+  state: 'open',
+  ...over,
+});
+const ended = (said: string, words = 'Approve') => ({
+  state: 'ended',
+  ended: { said, words, at: '2026-12-09T10:00:00.000Z' },
+});
+const GOT_IT = { type: 'got-it' };
+const CHOICE = {
+  type: 'choice',
+  options: [
+    { id: 'red', label: 'Red' },
+    { id: 'blue', label: 'Blue' },
+  ],
+  recommended: 'red',
+  why: 'It is seen from far away.',
+};
+
+const open = async (
+  tasks: readonly string[],
+  hung: readonly unknown[],
+  options: {
+    readonly says?: Partial<SpecSeen>;
+    readonly action?: object;
+    readonly note?: 'fails';
+    readonly over?: object;
+  } = {},
+) => {
+  const world = askWorld();
+  const action = options.action ?? GOT_IT;
+  world.daemon.asks.A9 = full(9, { type: 'agenda', raiser: 'ferret-1' } as never);
+  const item = (acts: readonly unknown[]) => ({
+    id: 'A9',
+    etag: 'A9.v1',
+    state: 'open',
+    waiting: 'owner',
+    agenda: {
+      title: 'The shop page is slow',
+      premise: 'The page is slow.',
+      context: '',
+      whereWeAre: 'The cause is found.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [{ action, after: 'I build it.' }],
+    },
+    action,
+    page: {
+      v: 1,
+      type: action === GOT_IT ? 'got-it' : 'choice',
+      need: 'Read each spec.',
+      leftOut: [],
+      tabs: tasks.map(task => ({ id: task.toLowerCase(), fromWork: 'spec', task })),
+      ticks: { round: 1, done: {} },
+    },
+    hung: acts,
+    ...options.over,
+  });
+  world.daemon.agendas.A9 = item(hung);
+  const question = (id: string) => ({
+    id,
+    etag: `${id}.v3`,
+    state: 'open',
+    agenda: {
+      title: 'Approve the spec',
+      premise: '',
+      context: '',
+      whereWeAre: 'Look first: a grey box stands there.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [{ action: CHOICE, after: 'Work starts.' }],
+    },
+    action: CHOICE,
+  });
+  if (options.note !== 'fails')
+    for (const each of hung as readonly { id: string }[]) world.daemon.agendas[each.id] = question(each.id);
+  const pressed: { readonly id: string | undefined; readonly body: unknown; readonly route: string }[] = [];
+  let refuse: Error | undefined;
+  const hear = (route: string) => (init: { params?: Record<string, string> }) => {
+    pressed.push({ id: init.params?.id, body: (init as { body?: unknown }).body, route });
+    return refuse ?? { ok: true };
+  };
+  world.daemon.routes = {
+    'POST /v1/agendas/:id/answer': hear('answer'),
+    'POST /v1/agendas/:id/show-button': hear('show'),
+  };
+  const table = tableOf(world);
+  const Panel = (props: Record<string, unknown>) => {
+    const slot = isAgendaItemWorkSlotProps(props) ? props : undefined;
+    // biome-ignore lint/correctness/useExhaustiveDependencies: it says what it shows once, as it opens
+    useEffect(() => {
+      if (slot?.kind === 'spec')
+        slot.onSpec?.({
+          task: slot.task,
+          version: 1,
+          newest: 1,
+          canApprove: true,
+          whole: true,
+          asks: (hung as readonly { thing: string; id: string }[]).find(each => each.thing === slot.task)?.id,
+          ...options.says,
+        });
+    }, []);
+    return slot?.kind === 'documents' ? null : <div data-board-view="">The spec of {slot?.task}</div>;
+  };
+  const shell = {
+    runtime: {
+      surfaces: [],
+      appHook: () => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      pluginOff: () => false,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({ kind: 'ready', panels: { 'item-work': Panel } }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: {
+      named: () => undefined,
+      panels: (slot: string) => (slot === 'agenda.item-work' ? [{ plugin: 'board', id: 'item-work', order: 1 }] : []),
+    },
+  } as never;
+  const view = await mount(
+    <ShellContext.Provider value={shell}>
+      <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
+        <RouterProvider>
+          <AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </WithViewPlace>
+    </ShellContext.Provider>,
+  );
+  mounted = view;
+  await spin();
+  const root = view.container;
+  const find = (what: string) => root.querySelector<HTMLButtonElement>(what);
+  return {
+    root,
+    pressed,
+    find,
+    /** The half second in which a button that has just become the yes stays off. */
+    ripen: async () => {
+      await interact(async () => await new Promise(resolve => setTimeout(resolve, 560)));
+      await spin();
+    },
+    tab: async (name: string) => {
+      const found = [...root.querySelectorAll<HTMLElement>('[data-item-tab]')].find(each =>
+        each.textContent?.includes(name),
+      );
+      if (found === undefined) throw new Error(`no tab ${name}`);
+      await interact(() => found.click());
+      await spin();
+    },
+    refuseWith: (error: Error | undefined) => {
+      refuse = error;
+    },
+    /** The machine says the acts stand otherwise now. */
+    becomes: async (acts: readonly unknown[]) => {
+      world.daemon.agendas.A9 = item(acts);
+      await interact(() => world.changed());
+      await spin();
+    },
+  };
+};
+
+describe('one act: the bottom button', () => {
+  it('is the way to the spec first, then the yes, sent once with the version that was read', async () => {
+    const page = await open(['F1'], [act('F1')]);
+    expect(page.find('[data-answer="act:yes"]')).toBeNull();
+    expect(page.root.textContent).not.toContain('Got it');
+    await click(page.root, '[data-answer="act:read"]');
+    await spin();
+    // What the program says to look at first stands over the document.
+    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('a grey box stands there');
+    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('On a yes: Work starts.');
+    // A finger that was on its way to "Read the spec" approves nothing.
+    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
+    await page.ripen();
+    const yes = page.find('[data-answer="act:yes"]');
+    expect(yes?.disabled).toBe(false);
+    await interact(() => {
+      yes?.click();
+      yes?.click();
+    });
+    await spin();
+    expect(page.pressed).toEqual([
+      { id: 'A10', route: 'answer', body: { etag: 'A10.v3', reply: { type: 'choice', choice: 'approve' } } },
+    ]);
+    await page.becomes([act('F1', ended('yes'))]);
+    expect(page.find('[data-dock-act]')?.textContent).toContain('✓ Approved');
+    expect(page.find('[data-answer="act:yes"]')).toBeNull();
+  });
+  it('the yes stays off while what to look at first could not be read', async () => {
+    const page = await open(['F1'], [act('F1')], { note: 'fails' });
+    await click(page.root, '[data-answer="act:read"]');
+    await spin();
+    await page.ripen();
+    expect(page.find('[data-act-note-failed]')).not.toBeNull();
+    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
+  });
+  it('says no at once, without the spec', async () => {
+    const page = await open(['F1'], [act('F1')]);
+    await click(page.root, '[data-answer="act:no"]');
+    await spin();
+    expect(page.pressed.map(each => (each.body as { reply: { choice: string } }).reply.choice)).toEqual(['not-now']);
+  });
+  it('a refusal, and an answer nobody knows, are said beside the button; nothing is sent again by itself', async () => {
+    const page = await open(['F1'], [act('F1')]);
+    const line = () => page.find('[data-act-line="F1"]')?.textContent ?? '';
+    for (const [error, words] of [
+      [Object.assign(new Error('x'), { status: 409, code: 'ask_changed' }), 'It changed while you read it'],
+      [Object.assign(new Error('Only a paired device may.'), { status: 403, code: 'no' }), 'Only a paired device may.'],
+      [new Error('the line is down'), 'nobody knows whether it arrived'],
+    ] as const) {
+      page.refuseWith(error);
+      await click(page.root, '[data-answer="act:no"]');
+      await spin();
+      expect(line()).toContain(words);
+    }
+    expect(page.pressed).toHaveLength(3);
+  });
+  it('another version on the screen than the one asked about takes no yes', async () => {
+    const page = await open(['F1'], [act('F1')], { says: { newest: 2 } });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    expect(page.find('[data-answer="act:yes"]')).toBeNull();
+    expect(page.find('[data-act-line="F1"]')?.textContent).toContain('is being rewritten');
+  });
+  it('its owner takes no yes now: the button is off and says so', async () => {
+    const page = await open(['F1'], [act('F1')], { says: { canApprove: false } });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
+    expect(page.find('[data-act-line="F1"]')?.textContent).toContain('takes no yes');
+  });
+  it('rests while the ferret reads what was written; one press brings the button back', async () => {
+    const page = await open(['F1'], [act('F1', { state: 'resting' })]);
+    expect(page.find('[data-act-rests="F1"]')?.textContent).toContain('Your ferret reads it first');
+    expect(page.find('[data-answer="act:yes"]')).toBeNull();
+    await click(page.root, '[data-act-show]');
+    await spin();
+    expect(page.pressed).toEqual([{ id: 'A10', route: 'show', body: {} }]);
+  });
+});
+
+describe('several acts: each in its own tab', () => {
+  it('the list ticks itself and leads to each; the bottom has no button', async () => {
+    const page = await open(
+      ['F1', 'F2', 'F3'],
+      [act('F1', ended('yes')), act('F2'), act('F3', ended('other', 'Change it: smaller'))],
+    );
+    expect(page.find('[data-dock-act]')).toBeNull();
+    expect(page.find('[data-acts-to-list]')?.textContent).toContain('To do: 1 to read and approve');
+    await click(page.root, '[data-acts-to-list]');
+    await spin();
+    const rows = [...page.root.querySelectorAll('[data-act-row]')];
+    expect(rows.map(each => [each.getAttribute('data-act-row'), each.hasAttribute('data-done')])).toEqual([
+      ['F1', true],
+      ['F2', false],
+      ['F3', true],
+    ]);
+    // Only a yes has a tick.
+    expect(rows.map(each => each.querySelector('[data-on]') !== null)).toEqual([true, false, false]);
+    expect(rows[2]?.textContent).toContain('Change it: smaller');
+    await click(page.root, '[data-act-row="F2"] button');
+    await page.ripen();
+    await click(page.root, '[data-act="F2"] [data-act-yes]');
+    await spin();
+    expect(page.pressed.map(each => each.id)).toEqual(['A20']);
+    await page.tab('Spec of F1');
+    expect(page.find('[data-act="F1"]')?.textContent).toBe('✓ Approved');
+  });
+  it('No, and the button that rests, stand in the tab too', async () => {
+    const page = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })]);
+    await page.tab('Spec of F1');
+    await click(page.root, '[data-act="F1"] [data-act-no]');
+    await spin();
+    await page.tab('Spec of F2');
+    await click(page.root, '[data-act="F2"] [data-act-show]');
+    await spin();
+    expect(page.pressed.map(each => [each.id, each.route])).toEqual([
+      ['A10', 'answer'],
+      ['A20', 'show'],
+    ]);
+  });
+  it('an item with a question of its own keeps its answers at the bottom', async () => {
+    const page = await open(['F1'], [act('F1')], { action: CHOICE });
+    expect(page.find('[data-dock-act]')).toBeNull();
+    expect(page.find('[data-answer="red"]')).not.toBeNull();
+    expect(page.find('[data-acts-to-list]')).not.toBeNull();
+  });
+});
+
+it('a question that rests and stands alone has no Approve: its page says why and gives the button back', async () => {
+  const page = await open([], [], { action: CHOICE, over: { rests: true } });
+  expect(page.find('[data-answer="red"]')).toBeNull();
+  expect(page.find('[data-act-rests]')?.textContent).toContain('Your ferret reads it first');
+  await click(page.root, '[data-act-show]');
+  await spin();
+  expect(page.pressed).toEqual([{ id: 'A9', route: 'show', body: {} }]);
+});
+
+it('an item without an act is drawn as it was', async () => {
+  const page = await open([], []);
+  expect(page.find('[data-dock-act]')).toBeNull();
+  expect(page.find('[data-answer="got-it"]')).not.toBeNull();
+});

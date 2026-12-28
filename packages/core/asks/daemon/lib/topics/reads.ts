@@ -21,7 +21,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
 import { actsRead } from '../hung/reads.ts';
-import { type HeldDb, planHeld, planItemOf } from '../hung/statements.ts';
+import { type HeldDb, planHeld, planItemOf, planRests } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 import {
@@ -351,12 +351,13 @@ async function snapshotOf(
   | undefined
 > {
   // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-  const [rows, objects, stamps, held, on, ...pages] = (await ctx.deps.store.together([
+  const [rows, objects, stamps, held, on, rests, ...pages] = (await ctx.deps.store.together([
     planAskRow(id),
     planObject(id),
     planPreviousStamp(id),
     planHeld(id, HUNG_ACTS_READ + 1),
     planItemOf(id),
+    planRests(id),
     ...(listing ? listPlans(id) : []),
   ])) as [
     readonly AskDb[],
@@ -364,6 +365,7 @@ async function snapshotOf(
     readonly unknown[],
     readonly HeldDb[],
     readonly { id: number }[],
+    readonly unknown[],
     ...(readonly unknown[])[],
   ];
   const row = rows[0];
@@ -374,7 +376,7 @@ async function snapshotOf(
     row,
     object,
     previous: previousOf(idText(id), stamps),
-    acts: actsRead(held, on),
+    acts: actsRead(held, on, rests.length > 0),
     listing: listing ? pages : undefined,
   };
 }

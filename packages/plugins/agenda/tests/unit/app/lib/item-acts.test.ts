@@ -1,0 +1,98 @@
+/** Which things a person approves on an item, and what of it the page may offer: from what the machine says, never from a ferret's words. */
+import { describe, expect, it } from 'bun:test';
+import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
+import { actEnd, actName, actStands, actsWait, itemActsOf, itemActTab } from '../../../../app/lib/item-acts.ts';
+
+const act = (thing: string, over: Record<string, unknown> = {}) => ({
+  id: `A${thing.slice(1)}0`,
+  kind: 'spec',
+  thing,
+  version: 1,
+  asked: 1,
+  title: `Approve the spec: The work of ${thing}`,
+  state: 'open',
+  ...over,
+});
+const read = (tasks: readonly string[], hung: unknown, type = 'got-it'): AgendaRound =>
+  ({
+    id: 'A9',
+    etag: 'A9.v1',
+    state: 'open',
+    action: { type },
+    agenda: { premise: '', context: '', links: { tasks: [], artifacts: [] }, rounds: [{ action: { type } }] },
+    page: {
+      v: 1,
+      type: 'got-it',
+      leftOut: [],
+      tabs: tasks.map(task => ({ id: task.toLowerCase(), fromWork: 'spec', task })),
+      ticks: { round: 1, done: {} },
+    },
+    hung,
+  }) as never;
+const seen = { task: 'F1', version: 1, newest: 1, canApprove: true, whole: true };
+
+describe('the acts of an item', () => {
+  it('has none on an item without, on an older machine, and for a kind this app has no button for', () => {
+    for (const hung of [undefined, [], 'x', [act('F1', { kind: 'merge' })]])
+      expect(itemActsOf(read(['F1'], hung)).each).toEqual([]);
+    expect(itemActsOf(undefined).several).toBe(false);
+  });
+  it('stands in the order the item shows them, one for each thing: its newest version', () => {
+    const acts = itemActsOf(
+      read(
+        ['F2', 'F1'],
+        [
+          act('F1'),
+          act('F2', { version: 2, id: 'A22' }),
+          act('F2', { state: 'ended', ended: { said: 'other', words: '' } }),
+        ],
+      ),
+    );
+    expect(acts.each.map(each => [each.thing, each.version])).toEqual([
+      ['F2', 2],
+      ['F1', 1],
+    ]);
+  });
+  it('the same version asked again counts by the one that waits', () => {
+    const acts = itemActsOf(
+      read(['F1'], [act('F1', { id: 'A7', state: 'ended', ended: { said: 'no', words: 'Not now' } }), act('F1')]),
+    );
+    expect(acts.each.map(each => each.id)).toEqual(['A10']);
+  });
+  it('one act has the bottom; several do not, by what the item HAS and not by how many wait', () => {
+    const over = { state: 'ended', ended: { said: 'yes', words: 'Approve' } };
+    expect(itemActsOf(read(['F1'], [act('F1')])).several).toBe(false);
+    expect(itemActsOf(read(['F1', 'F2'], [act('F1', over), act('F2')])).several).toBe(true);
+    // The second spec is not written yet: the first button is in its tab from the start and never moves.
+    expect(itemActsOf(read(['F1', 'F2'], [act('F1')])).several).toBe(true);
+    // The item asks something of its own: that has the bottom.
+    expect(itemActsOf(read(['F1'], [act('F1')], 'choice')).several).toBe(true);
+  });
+  it('waits while one is open or rests', () => {
+    expect(actsWait(itemActsOf(read(['F1'], [act('F1', { state: 'resting' })])))).toBe(true);
+    expect(actsWait(itemActsOf(read(['F1'], [act('F1', { state: 'ended' })])))).toBe(false);
+  });
+  it('names the thing and its end in plain words', () => {
+    expect(actName(act('F1') as never)).toBe('The work of F1');
+    expect(actName({ title: 'Approve the spec: ', thing: 'F1' })).toBe('F1');
+    const end = (said: string, words: string) => actEnd(act('F1', { ended: { said, words } }) as never);
+    expect([end('yes', 'Approve'), end('no', 'Not now'), end('other', 'Change it: smaller'), end('other', '')]).toEqual(
+      ['Approved', 'Not now', 'Change it: smaller', 'Not asked any more'],
+    );
+    expect(actEnd(act('F1') as never)).toBeUndefined();
+  });
+  it('the yes needs this very version, whole, and its owner must take it', () => {
+    const one = act('F1') as never;
+    expect(actStands(one, undefined)).toBe('read');
+    expect(actStands(one, null)).toBe('read');
+    expect(actStands(one, { ...seen, whole: false })).toBe('read');
+    expect(actStands(one, { ...seen, newest: 2 })).toBe('changed');
+    expect(actStands(one, { ...seen, version: 2, newest: 2 })).toBe('changed');
+    expect(actStands(one, { ...seen, canApprove: false })).toBe('no');
+    expect(actStands(one, seen)).toBe('press');
+  });
+  it('leads to the tab that shows it', () => {
+    expect(itemActTab(read(['F1', 'F2'], []), act('F2') as never)).toBe('f2');
+    expect(itemActTab(read(['F1'], []), act('F2') as never)).toBeUndefined();
+  });
+});

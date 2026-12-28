@@ -1,0 +1,84 @@
+/* The buttons and the list of an item's acts (`item-acts.tsx`). Tokens only; every control at least 44px. */
+.fy-act {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-act__buttons {
+  display: flex;
+  gap: var(--gap-sm);
+}
+.fy-act__buttons > * {
+  min-height: 2.75rem;
+}
+.fy-act__buttons > :first-child {
+  flex: 1 1 auto;
+}
+.fy-act__line {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.fy-act__line[role='alert'] {
+  color: var(--err);
+}
+.fy-act__rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-act__todo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: var(--ask-measure, 75rem);
+}
+.fy-act__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--gap-md);
+  padding-inline-start: var(--gap-md);
+  background: var(--surface);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-panel);
+}
+.fy-act__tick {
+  display: grid;
+  place-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: var(--stroke-control) solid var(--border-strong);
+  border-radius: var(--radius-control);
+}
+.fy-act__tick[data-on] {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.fy-act__open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px var(--gap-md);
+  min-height: 2.75rem;
+  padding: var(--gap-sm) var(--gap-md) var(--gap-sm) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.fy-act__name {
+  overflow-wrap: anywhere;
+}
+.fy-act__state {
+  color: var(--accent);
+  font-size: var(--text-sm);
+}
+.fy-act__row[data-done] .fy-act__state {
+  color: var(--muted);
+}

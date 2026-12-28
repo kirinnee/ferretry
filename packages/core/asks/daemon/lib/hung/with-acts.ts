@@ -7,6 +7,8 @@ import { OFFERS, offersIn, planHeldOpen, planItemOf, planShowing, settleHung } f
 /** Several point reads of one moment ({@link AsksStorePort.together}). */
 type Together = (plans: readonly Plan[]) => Promise<readonly (readonly unknown[])[]>;
 
+const MOST_LOOKED_UP = 24;
+
 const ids = (rows: readonly unknown[] | undefined): readonly number[] =>
   ((rows ?? []) as readonly { readonly id: number }[]).map(row => row.id);
 
@@ -34,12 +36,18 @@ export async function withActs(
   ) as string[];
   const made = offersIn(mutation.statements);
   const moving = [...made, ...known.filter(each => freed.some(list => list.includes(each.id)))];
-  const homes = moving.length === 0 ? [] : (await together(moving.map(each => planShowing(each.key)))).flatMap(ids);
+  // A handful at most; past that one read would be too wide, and one mark too few costs no more than a later look.
+  const homes =
+    moving.length === 0
+      ? []
+      : (await together(moving.slice(0, MOST_LOOKED_UP).map(each => planShowing(each.key)))).flatMap(ids);
   const shownNow = known
     .filter(each => words.some(text => text.includes(`"${each.key.split('/').at(-1) ?? ''}"`)))
     .map(each => each.id);
+  // An older question about the same thing gives way.
+  const elder = known.filter(each => made.some(one => one.key === each.key && one.id !== each.id)).map(each => each.id);
   const marked = new Set((mutation.changes ?? []).map(each => `${each.entity} ${each.id}`));
-  const moved = [...new Set([...freed.flat(), ...hosts, ...homes, ...shownNow])]
+  const moved = [...new Set([...freed.flat(), ...hosts, ...homes, ...shownNow, ...elder])]
     .map(id => idText(id))
     .filter(id => !marked.has(`ask ${id}`));
   return {
