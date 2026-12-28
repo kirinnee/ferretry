@@ -42,7 +42,8 @@ import { type ProviderPreset, ProviderPresetFileSchema, presetFromFile } from '.
 
 /**
  * Every built-in preset's text, by id, in the order the Add a login flow lists them: Anthropic's own,
- * the clouds, the providers that serve both CLIs and the other Anthropic-compatible ones, the gateways —
+ * the clouds, the providers that serve both CLIs and the other Anthropic-compatible ones, the gateways and
+ * the makers each with its own key, the catch-all custom gateway LAST of them (one looks for one's maker first) —
  * then what serves Codex alone.
  */
 const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
@@ -61,7 +62,6 @@ const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   openrouter,
   'vercel-ai-gateway': vercelAiGateway,
   litellm,
-  'custom-gateway': customGateway,
   baseten,
   deepinfra,
   fireworks,
@@ -69,6 +69,7 @@ const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   novita,
   synthetic,
   together,
+  'custom-gateway': customGateway,
   'openai-api-key': openaiApiKey,
   'azure-openai': azureOpenai,
   mistral,
