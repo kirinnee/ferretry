@@ -4,11 +4,11 @@
  * FY_MINUTE_WALK_DIR keeps findings.json and small JPEGs. No product code or passkey guard is replaced.
  */
 import { expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { CDPSession, Page } from 'playwright-core';
-import { HOSTED_APP_ORIGIN, TRY_INSTANCE } from '../../../../core/kernel/contract/index.ts';
+import { HOSTED_APP_ORIGIN, TRY_INSTANCE } from '@ferretry/kernel/contract';
 import { sharedChromium, pageSettled } from '../support/browser/index.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 import { pageCallDone, pageCallResult, startPageCall } from './one-minute-browser.ts';
