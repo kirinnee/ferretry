@@ -765,6 +765,9 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql('plain text, never links');
     // In every prompt, so it is capped: 1,209 before r12 H6; the sigils and the check took it to 1,362 with one part, and teaching every part that draws (with Mermaid's own `%% @step`) to 1,542, under the integration cap of 1,550.
     should(teaching.length).be.below(1_550);
+    // The parts have a name, and a file that holds one has an ending of its own; names other programs read are kept.
+    should(teaching).containEql('Write Durian Markdown.');
+    should(teaching).containEql('A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.');
     // Mermaid's step marker is a comment line; a bare `@step` inside a mermaid fence is one frame, not a step.
     should(teaching).containEql('mermaid: `%% @step <caption>`');
   });

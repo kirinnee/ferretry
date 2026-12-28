@@ -14,7 +14,7 @@ const RENDER_GUIDE_HEADING = '## Guide for agents';
 
 /**
  * Every topic `fy render guide <topic>` answers, in the order the overview lists them: the parts the app draws, the
- * human/LLM text and the references first, then the `fy-render` types (charts, pictures, media, maps, live tasks).
+ * human/LLM text, the references and the parts in a file first, then the `fy-render` types (charts, pictures, media, maps, live tasks).
  * A part the app holds as code (Durian's `chart`, the `codewalk`) is not a topic: `chart` is the `fy-render` chart.
  */
 export const RENDER_GUIDE_TOPICS = [
@@ -29,6 +29,7 @@ export const RENDER_GUIDE_TOPICS = [
   'human',
   'chart',
   'references',
+  'files',
   'svg',
   'html',
   'map',
@@ -60,6 +61,7 @@ const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   human: 'human',
   chart: 'chart',
   references: 'references',
+  files: 'files',
   svg: 'svg',
   html: 'html',
   map: 'map',
