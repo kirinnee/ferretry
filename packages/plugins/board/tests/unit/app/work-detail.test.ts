@@ -88,7 +88,7 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
       [2, true],
       [1, false],
     ]);
-    expect(view?.versions[1]?.approval).toBe('approved by the owner, 1h ago');
+    expect(view?.versions[1]?.approval).toBe('approved by you, 1h ago');
     expect(view?.versions[1]?.notes).toEqual(['written 1h ago', 'replaced by version 2: cheaper please']);
     expect(view?.versions[0]?.approval).toBeNull();
   });
@@ -139,10 +139,10 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
       NOW,
     );
     expect(approved?.state).toBe('approved');
-    expect(approved?.stateText).toBe('approved by the owner');
+    expect(approved?.stateText).toBe('approved by you');
     expect(approved?.canApprove).toBe(false);
     expect(approved?.markdown).toBeNull();
-    expect(approved?.versions[0]?.approval).toBe('approved by the owner, 30m ago');
+    expect(approved?.versions[0]?.approval).toBe('approved by you, 30m ago');
     const none = specView(
       specTask(
         {},

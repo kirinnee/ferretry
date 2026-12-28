@@ -1128,7 +1128,8 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
 - **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
   `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
   plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The Board draws them
-  in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`).
+  in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`). It can also draw a task's `plans`,
+  `discovery` and `result`.
 - **The yes to a plan is given in its item.** The Board raises one item for one version of a plan (raise key `board.spec:F12:v4`; a design:
   `board.design:F12:v2`). The whole text stands as the item's **first tab**, drawn by the Board in that slot with `approve: 'host'` (no button of its
   own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. Where the Board's view
