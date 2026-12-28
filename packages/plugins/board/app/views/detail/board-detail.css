@@ -98,6 +98,13 @@
   margin-inline-start: var(--gap-xs);
   vertical-align: baseline;
 }
+/* What the task is (Discovery, Make, Act, Watch), as quiet as the number it stands beside. */
+.fy-board-detail__kind {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
 /* The summary: the one line under the title, in the page's ink, a step larger than the sections. */
 .fy-board-detail__summary {
   min-width: 0;

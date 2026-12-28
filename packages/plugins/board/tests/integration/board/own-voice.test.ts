@@ -95,11 +95,11 @@ describe('a message to a stopped ferret never starts it by itself', () => {
   test('the same words twice for a ferret that ended again (done, woken, done): ONE start, then one note, never a circle', async () => {
     const { ferrets, messages, notes } = world('stopped');
 
-    await messages.send('f1', 'F7 is still in New', 'still-new-F7-triage', { task: 'F7', start: true });
+    await messages.send('f1', 'F7 is still in Triage', 'still-new-F7-triage', { task: 'F7', start: true });
     expect(ferrets.resumes).toEqual([{ ferret: F1 }]);
     // It ended again (its second done), the stage of the task has not moved: the same words, the same key.
     ferrets.add({ id: F1, state: 'stopped', cause: { kind: 'agent_crashed', exitCode: 1 } } as never);
-    await messages.send('f1', 'F7 is still in New', 'still-new-F7-triage', { task: 'F7', start: true });
+    await messages.send('f1', 'F7 is still in Triage', 'still-new-F7-triage', { task: 'F7', start: true });
 
     expect(ferrets.resumes).toHaveLength(1);
     expect(notes).toHaveLength(1);

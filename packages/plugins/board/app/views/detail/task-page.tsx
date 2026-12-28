@@ -9,7 +9,13 @@ import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import { discoveriesOf, formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import {
+  discoveriesOf,
+  formatTaskRef,
+  kindWord,
+  type TaskView,
+  writtenProgressParts,
+} from '../../../contract/index.ts';
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
@@ -18,6 +24,7 @@ import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
 import { runningOn } from '../../lib/board-model.ts';
+import { WORK_KIND_HINT } from '../../lib/board-work-lanes.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { DaemonId } from '../../lib/machine.ts';
 import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
@@ -96,7 +103,10 @@ function TaskHead({
             facts={taskNumberFacts(task)}
             kind="task"
             text={formatTaskRef({ id: task.id })}
-          />
+          />{' '}
+          <span className="fy-board-detail__kind" data-kind={task.work.kind} title={WORK_KIND_HINT[task.work.kind]}>
+            {kindWord(task.work.kind)}
+          </span>
         </h2>
         <div className="fy-board-detail__tools">
           <button

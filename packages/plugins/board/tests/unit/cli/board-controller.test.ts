@@ -477,7 +477,7 @@ describe('fy task new', () => {
       assignee: null,
       brief: '',
     });
-    should(log).eql(['ok: &F2 created — New, denisha, idle']);
+    should(log).eql(['ok: &F2 created — Triage, denisha, idle']);
   });
 
   it("should warn once that a task with the owner's words under a --parent will be private", async () => {
@@ -515,7 +515,7 @@ describe('fy task new', () => {
 
     // Assert
     should(gateway.createCalls[0]?.request).containEql({ approval: 'A12' });
-    should(log).eql(['ok: &F2 created — New, denisha, idle']);
+    should(log).eql(['ok: &F2 created — Triage, denisha, idle']);
   });
 
   it('should send the thread a task carries out, and refuse one that is not an agenda item', async () => {
@@ -675,7 +675,7 @@ describe('fy task new', () => {
       { id: 'F2', request: { action: 'link', pr: PR_ONE } },
       { id: 'F2', request: { action: 'link', pr: PR_TWO } },
     ]);
-    should(log).eql(['ok: &F2 created — New, denisha, idle']);
+    should(log).eql(['ok: &F2 created — Triage, denisha, idle']);
   });
 
   it('should print the task, then say which PR link failed and how to retry, and refuse', async () => {

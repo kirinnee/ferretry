@@ -370,7 +370,7 @@ export class BoardService {
     return await this.reads.snapshotOf(ids);
   }
 
-  /** Whether the task is still in New (before work), why and what to do: {@link heldInNewIn}, read from the store. */
+  /** Whether the task is still in Triage (before work), why and what to do: {@link heldInNewIn}, read from the store. */
   async heldInNew(id: TaskId): Promise<NewHold | undefined> {
     const [task] = await this.ports.store.many([id]);
     return task === undefined ? undefined : await heldInNewIn(this.ports.store, task);
