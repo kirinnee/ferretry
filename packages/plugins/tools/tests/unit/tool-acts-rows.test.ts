@@ -74,5 +74,11 @@ describe('rows of a tool with a login', () => {
     expect(actsLoosens(file(), file({ change: 'on' }))).toHaveLength(1);
     expect(actsLoosens(file({ look: 'off' }), file())).toHaveLength(1);
     expect(actsLoosens(file({ change: 'on' }), file({ change: 'off' }))).toEqual([]);
+    // taking an install out (to put it back at the start values) loosens what the person had chosen tighter
+    expect(actsLoosens(file({ look: 'off' }), undefined)).toEqual([
+      '"Look at things" goes from Off to On for ferrets using kubectl · work',
+    ]);
+    expect(actsLoosens(file({ change: 'on' }), undefined)).toEqual([]);
+    expect(actsLoosens(file(), undefined)).toEqual([]);
   });
 });
