@@ -7,13 +7,14 @@ import { type ContentOf, type ContentState, usePullContent } from './use-pull-co
 import { useElementWidth } from './use-width.ts';
 
 /** Why a side has no text to draw, in the one plain sentence the person reads. A picture is no answer to a Markdown file's name. */
-const NOT_TEXT = 'This file is not plain text, so it is shown as code only.';
+const NOT_SHOWN =
+  'This file is not plain text, or a part of it had to be left out, so it cannot be rendered. Choose Code to read its changes.';
 const WHY: Readonly<Record<Exclude<PullContentAnswer['kind'], 'text'>, string>> = {
   too_large: 'Too large to render. Choose Code to read its changes.',
   absent: 'This file is not there to render. Choose Code to read its changes.',
-  unreadable: NOT_TEXT,
-  picture: NOT_TEXT,
-  too_large_to_draw: NOT_TEXT,
+  unreadable: NOT_SHOWN,
+  picture: NOT_SHOWN,
+  too_large_to_draw: NOT_SHOWN,
 };
 
 const wording = (state: ContentState): string | undefined => {

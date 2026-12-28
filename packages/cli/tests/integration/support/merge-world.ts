@@ -40,7 +40,7 @@ const asked = async (daemon: RealDaemon, method: string, path: string, body?: un
 };
 
 /** The lead's folder is a checkout of the repository, and a project that uses the made-up account. */
-export async function connectedProject(daemon: RealDaemon): Promise<void> {
+export async function connectedProject(daemon: RealDaemon): Promise<string> {
   const folder = checkoutOf(daemon);
   for (const args of [
     ['init', '-q', '-b', 'main'],
@@ -63,6 +63,7 @@ export async function connectedProject(daemon: RealDaemon): Promise<void> {
   // Finds the checkout and its remote.
   expect(await asked(daemon, 'GET', `/v1/projects/${id}/repos`)).toContain(REPO);
   await ran(daemon, 'owner', ['board', 'on', '--project', id]);
+  return id;
 }
 
 /**
