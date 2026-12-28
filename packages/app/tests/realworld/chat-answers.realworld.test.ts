@@ -33,7 +33,12 @@ const measure = (page: Page) =>
       screen: { width: window.innerWidth, height: window.innerHeight, scrolls: document.documentElement.scrollWidth },
     };
   });
-const field = (page: Page) => page.locator('.fy-composer textarea').first();
+// The box is the live editor, or the plain text field where that one is not drawn.
+const field = (page: Page) => page.locator('.fy-composer-input-layer :is(textarea, .fy-live-editor)').first();
+const words = (page: Page): Promise<string> =>
+  field(page).evaluate(each =>
+    (each instanceof HTMLTextAreaElement ? each.value : (each as HTMLElement).innerText).trim(),
+  );
 const open = async (page: Page, run: { goto: (path: string) => Promise<void> }, kind: string, scheme: string) => {
   await run.goto(
     `/d/ws/ferrets/zoe/chat?asks=1&cards=${kind}&theme=studio-${scheme}&style=paint&palette=watercolour&mode=${scheme}`,
@@ -71,8 +76,8 @@ describe('the answers on the chat’s message box', () => {
           expect(at.screen.scrolls, 'nothing runs out to the side').toBeLessThanOrEqual(at.screen.width);
           await page.locator('[data-answer="choice-0"]').click();
           await page.waitForSelector('[data-chat-answers]', { state: 'detached' });
-          expect(await field(page).inputValue(), 'the words stay').toBe(WORDS);
-          expect(await field(page).evaluate(each => each === document.activeElement), 'and the caret').toBe(true);
+          expect(await words(page), 'the words stay').toBe(WORDS);
+          expect(await field(page).evaluate(each => each.contains(document.activeElement)), 'and the caret').toBe(true);
           await settled(page, { within: 30_000 });
           await run.shot(page, `${name}-2-answered`);
           expect(new URL(page.url()).pathname, 'nothing was opened').toMatch(/\/ferrets\/zoe\/chat$/u);
@@ -97,7 +102,8 @@ describe('the answers on the chat’s message box', () => {
   it('390 px, refused: the buttons are back under the reason, and the words are where they were', () =>
     scene.open({ ...SIZES[0], scheme: 'light' }, async (page, run) => {
       await open(page, run, 'tonight-refused', 'light');
-      await field(page).fill(WORDS);
+      await field(page).click();
+      await page.keyboard.type(WORDS);
       await page.locator('[data-answer="choice-1"]').click();
       await page.waitForSelector('[data-chat-answers-refused]');
       await page.waitForSelector('[data-chat-answers] [data-answer]');
@@ -105,6 +111,16 @@ describe('the answers on the chat’s message box', () => {
       await run.shot(page, '390-light-4-refused');
       expect(await page.locator('[data-chat-answers-refused] span').innerText()).toContain('was not taken');
       expect(await page.locator('[data-chat-answers] [data-answer]:not(:disabled)').count()).toBe(2);
-      expect(await field(page).inputValue()).toBe(WORDS);
+      expect(await words(page)).toBe(WORDS);
+    }));
+
+  it('Agenda switched off while the page is open: the answers go, and the box stays', () =>
+    scene.open({ ...SIZES[0], scheme: 'dark' }, async (page, run) => {
+      await open(page, run, 'tonight', 'dark');
+      await page.evaluate(() => (window as unknown as { __switchAgenda: (on: boolean) => void }).__switchAgenda(false));
+      await page.waitForSelector('[data-chat-answers]', { state: 'detached' });
+      await settled(page, { within: 30_000 });
+      expect(await field(page).isVisible()).toBe(true);
+      expect(await page.locator('[data-dock-place="chat-answers"]').innerHTML(), 'its place is empty').toBe('');
     }));
 });
