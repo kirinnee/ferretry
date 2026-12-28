@@ -88,6 +88,10 @@ function ProjectDetailView({
   // A press was made on this visit (of this project): the block, with its rows, stays until the page is left.
   const [pressedFor, setPressedFor] = useState<string | null>(null);
   const noRepository = (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0;
+  // The question "Which repositories belong here?" is the same unfinished setup the banner names: one card for one thing.
+  const asking =
+    offered.selected !== 'settings' &&
+    (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone));
   const [prCount, setPrCount] = useState<{ readonly count: number; readonly more: boolean } | undefined>(undefined);
   const reportPrCount = useCallback((next: ProjectNeedReading) => {
     const told = next.state === 'ready' ? next.need : next.state === 'failed' ? next.last : undefined;
@@ -138,12 +142,12 @@ function ProjectDetailView({
           project={project}
           settings={settings}
           folder={folder}
+          questionShown={asking}
           onChanged={onAccountsSaved}
           onNavigate={onNavigate}
         />
         {/* A project with no repository opens on the question; Settings holds the same list for every other project. */}
-        {offered.selected !== 'settings' &&
-        (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone)) ? (
+        {asking ? (
           <EmptyProjectQuestion
             key={`question-${project.id}`}
             client={client}
