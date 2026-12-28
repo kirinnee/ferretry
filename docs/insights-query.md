@@ -532,8 +532,9 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   marked, never deleted and never 0. Only a read that succeeds replaces it.
 - Nothing is stored beside the signature, so no table, column or schema version moved. **Going back one build** is safe for the file
   and for every row whose transcript still exists: the older build does not know `r2:`, reads the row again and writes it its own way. A row
-  whose transcript is gone is replaced by the older build's refusal, as that build does after any price edit: take a copy of
-  `analytics.sqlite` before going back.
+  never counted again keeps its old stamp and its figures there, and so does an archived ferret's. One case loses figures: a row
+  counted the new way, still in the live list, whose transcript was removed since; the older build replaces it by its refusal, as it
+  does after any price edit. Take a copy of `analytics.sqlite` before going back.
 
 ## Declared gaps
 

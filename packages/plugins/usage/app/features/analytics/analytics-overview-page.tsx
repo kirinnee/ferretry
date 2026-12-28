@@ -127,15 +127,18 @@ export const overviewChartPoints = (
         ? TOKEN_KINDS.map(kind => bucket.totals.tokens[kind])
         : [metricReading(bucket.totals, metric).value];
     const total = values.reduce((sum, value) => sum + value, 0);
+    const sign = figureSign(bucket.totals, metric);
     return {
       key: bucket.key,
       label,
       values,
+      // The chart's own table says "at least" too, never the plain sum.
+      ...(sign === '' ? {} : { texts: values.map(value => `${sign}${formatMetric(metric, value)}`) }),
       flagged: unknown > 0 || bucket.partial,
       empty: bucket.countedSessions === 0,
       readout: [
         label,
-        `${figureSign(bucket.totals, metric)}${formatMetric(metric, total)}`,
+        `${sign}${formatMetric(metric, total)}`,
         plural(bucket.countedSessions, 'session'),
         ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
         ...(bucket.partial ? ['only partly listed'] : []),

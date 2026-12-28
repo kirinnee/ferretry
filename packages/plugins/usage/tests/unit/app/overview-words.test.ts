@@ -30,6 +30,28 @@ describe('the closed line of an Insights section', () => {
     expect(overTimeSummary(overview.totals, 'turns', 14)).toContain('Turns');
   });
 
+  it('says "at least" for a cost that is only a floor, whichever mark says so, and "~" while an older count is in the sum', () => {
+    const words = (over: Parameters<typeof rawRow>[0]): string =>
+      overTimeSummary(
+        analyticsOverview(
+          ['2026-12-21'],
+          [
+            overviewRow(
+              rawRow({ id: 'f', equivalentApiCostUsdMicros: 5_200_000, day: '2026-12-21', ...over }),
+              MACHINE,
+            ),
+          ],
+          [],
+        ).totals,
+        'cost',
+        14,
+      );
+    expect(words({ costFloor: 'long_prompt' })).toBe('Equivalent API cost ≥ $5.20 in 14 days');
+    expect(words({ atLeast: true })).toBe('Equivalent API cost ≥ $5.20 in 14 days');
+    expect(words({ countedOldWay: true })).toBe('Equivalent API cost ~$5.20 in 14 days');
+    expect(words({})).toBe('Equivalent API cost $5.20 in 14 days');
+  });
+
   it('never tells a figure no session carried as $0.00, or the period as empty when it has sessions', () => {
     const unpriced = analyticsOverview(
       ['2026-12-21'],

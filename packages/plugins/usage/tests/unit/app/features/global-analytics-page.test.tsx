@@ -330,9 +330,10 @@ describe('AnalyticsOverviewPage', () => {
     );
     await settle();
     const page = text(renderer);
-    expect(page).toContain('Equivalent API cost ≥ $5.20 in');
+    expect(page).toContain('14 Oct · ≥ $5.20 · 1 session');
+    expect(page).toContain('14 Oct≥ $5.20');
     expect(page).toContain('1 session may have cost more');
-    // The figure, Over time, the splits and the top sessions: not one of them says a plain $5.20.
+    // The figure, Over time and its table, the splits and the top sessions: not one of them says a plain $5.20.
     expect(page.split('$5.20').length - 1).toBeGreaterThan(3);
     expect(page.split('$5.20').length).toBe(page.split('≥ $5.20').length);
     const amounts = renderer.root
