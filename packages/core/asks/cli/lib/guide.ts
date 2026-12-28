@@ -80,7 +80,7 @@ A page shows only those two fences and \`tierlist\`, \`alignment\` and \`editor\
 ## Tabs and subtabs
 
 - The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
-- One tab, one purpose: "Costs", "How it works". A tab may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page.
+- One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
 
 ## Links
 

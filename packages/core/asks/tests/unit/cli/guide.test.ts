@@ -48,7 +48,8 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
     expect(WRITING_GUIDE).toContain(
       'title them `Plan`, `Plan / Costs`, `Plan / Risks` (a slash with a space on both sides)',
     );
-    expect(WRITING_GUIDE).toContain('never for one lone page');
+    expect(WRITING_GUIDE).toContain('A page of a topic may hold pages below it, one level: title them');
+    expect(WRITING_GUIDE).toContain("never for one lone page. An item's own tabs stay flat.");
   });
 
   test('keeps a link in its sentence, with words that say where it goes', () => {
