@@ -108,6 +108,19 @@ describe('links to GitHub in the chat', () => {
           expect((await tabs(page)).join('|'), name).toContain(tab);
           expect(await page.evaluate(() => location.pathname)).toBe(CHAT);
           await run.shot(page, `1280-${scheme}-${name}`);
+          if (name === 'pull') {
+            await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(1500);
+            for (const height of ['', '44px']) {
+              const seen = await page.evaluate(h => {
+                if (h !== '') document.documentElement.style.setProperty('--control-h', h);
+                const head = document.querySelector('[data-pull-compact] [data-pull-header]') as HTMLElement | null; if (head === null) return { drawn: false, tabs: [...document.querySelectorAll('[role="tab"]')].map(e => (e.textContent ?? '').trim()) };
+                const mid = (box: DOMRect) => box.top + box.height / 2; const range = document.createRange(); range.selectNodeContents(head.querySelector('h2') as Element); const line = range.getClientRects()[0]; const box = head.getBoundingClientRect();
+                return { drawn: box.width > 0, left: box.left, width: box.width, button: head.querySelector('[data-pull-back]')?.getBoundingClientRect().height, lower: line === undefined ? null : +(mid(line) - mid((head.querySelector('[data-pull-back] svg') as Element).getBoundingClientRect())).toFixed(1), over: document.documentElement.scrollWidth - window.innerWidth };
+              }, height);
+              console.log('MEASURE', scheme, height, JSON.stringify(seen)); await run.shot(page, `phone-${scheme}-${height === '' ? 'as-is' : height}`);
+            }
+            await page.evaluate(() => document.documentElement.style.removeProperty('--control-h')); return;
+          }
         }
         expect(run.errors).toEqual([]);
       }));
