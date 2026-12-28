@@ -88,7 +88,7 @@ describe('the top of a task', () => {
     const top = ['header', 'ask', 'premise', 'context'];
     expect(sections(root).slice(0, 4)).toEqual(top);
     expect([...root.querySelectorAll('.kt-seg-card__label')].map(label => label.textContent)).toEqual([
-      'Ask',
+      'From your ask',
       'Premise',
       'Context',
     ]);
@@ -103,6 +103,9 @@ describe('the top of a task', () => {
     const found = must(root.querySelector<HTMLElement>('[data-found-by="F7"]'), 'what the Discovery found');
     await interact(() => found.click());
     expect(tabsOf(root).open).toBe('from-discovery');
+    await view?.unmount();
+    const own = await open(boardTask('F1', { askedBy: 'agent' }));
+    expect(own.root.querySelector('.kt-seg-card__label')?.textContent).toBe('Ask');
   });
 
   it('leaves out the cards of what was never written', async () => {

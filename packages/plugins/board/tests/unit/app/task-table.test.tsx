@@ -27,6 +27,7 @@ const task = (id: string, title: string, lane: string, over: Record<string, unkn
     work: { kind: 'make', stage: 'work' },
     ...over,
   });
+const LISTED = [{ id: PROJECT, name: 'Garden', path: '/work/garden' }] as never;
 const step = { askedBy: 'agent', origin: 'agent', visibility: 'private', parent: { id: 'F1' } };
 const OPEN = [
   task('F1', 'Water the beds early', 'doing', { lastTouchedAt: '2026-08-01T10:00:00.000Z' }),
@@ -58,6 +59,7 @@ const draw = async (options: { phone?: boolean; open?: readonly TaskView[]; clos
         if (query.state === 'closed' && options.closed !== undefined) return await options.closed();
         return boardAnswer([...(query.state === 'closed' ? CLOSED : (options.open ?? OPEN))], { projectId: PROJECT });
       }),
+      projects: async () => LISTED,
     }),
     fakeEnvironment(),
   );
