@@ -21,8 +21,8 @@ const rig = (over: { setting?: string; project?: string; runs?: unknown; throwsR
   });
   return { reader, asked };
 };
-const read = async (r: ReturnType<typeof rig>) =>
-  await r.reader.read('acme/oak#12', new AbortController().signal, LEAD);
+const read = async (r: ReturnType<typeof rig>, asOwner = false) =>
+  await r.reader.read('acme/oak#12', new AbortController().signal, LEAD, asOwner);
 
 describe('the checks of a pull request, read through Pulls', () => {
   test('a target is owner/repo#number and nothing else', () => {
@@ -53,11 +53,28 @@ describe('the checks of a pull request, read through Pulls', () => {
   });
 
   for (const setting of ['ask', 'off', 'unknown'])
-    test(`the person’s setting "${setting}" reads nothing, read fresh each time`, async () => {
+    test(`the person’s setting "${setting}" reads nothing for a watch the ferret started alone, read fresh each time`, async () => {
       const r = rig({ setting });
       expect((await read(r)).ok).toBe(false);
       expect(r.asked).toEqual([]);
     });
+
+  test('an owner’s yes reads at "ask" too, and at "off" or "unknown" never', async () => {
+    expect((await read(rig({ setting: 'ask' }), true)).ok).toBe(true);
+    expect((await read(rig({ setting: 'off' }), true)).ok).toBe(false);
+    expect((await read(rig({ setting: 'unknown' }), true)).ok).toBe(false);
+  });
+
+  test('what can never be read is refused at the start with a sentence: not a target, no project, another repository; a repository that only could not be read right now is not refused', async () => {
+    const refusal = (r: ReturnType<typeof rig>, target = 'acme/oak#12') => r.reader.refusal?.(target, LEAD);
+    expect(await refusal(rig(), 'oak')).toContain('owner/repo#12');
+    expect(await refusal(rig({ project: 'unfiled' }))).toContain('no project');
+    expect(
+      await refusal(rig({ runs: { kind: 'unknown', why: 'that project, repository or account cannot be resolved' } })),
+    ).toContain('only the project');
+    expect(await refusal(rig({ runs: { kind: 'unknown', why: 'the read did not answer' } }))).toBeUndefined();
+    expect(await refusal(rig())).toBeUndefined();
+  });
 
   test('a read that is not whole (Pulls says unknown: another repository, no account, a cut list) is an error, never a change', async () => {
     expect((await read(rig({ runs: { kind: 'unknown', why: 'x' } }))).ok).toBe(false);

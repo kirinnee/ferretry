@@ -105,6 +105,11 @@ export class WatchService {
     const lead = await this.deps.resolveFerret(spec.wake);
     if (lead.kind === 'ambiguous') throw new ApiError(409, lead.message, 'ambiguous');
     if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${spec.wake}"`, 'not-found');
+    // A target that can NEVER be read is refused here, in one sentence, and nobody is asked: a yes to it would never work.
+    if (spec.probe.kind === 'github') {
+      const never = await this.deps.github?.refusal?.(spec.probe.target, lead.id).catch(() => undefined);
+      if (never !== undefined) throw new ApiError(409, never, 'unreadable');
+    }
     const now = this.deps.clock.now();
     const startedAt = this.deps.clock.nowMs();
     // This start's generation is the one the store will give it (the row is never deleted, so the counter only goes up). If another

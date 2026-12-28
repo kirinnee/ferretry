@@ -15,6 +15,8 @@ import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import type { GithubReader } from './probes.ts';
 
+/** What Pulls says when the project, repository or account of a read cannot be resolved (its `ciRuns` words): the repository is not the project's. */
+const CANNOT_RESOLVE = 'cannot be resolved';
 const TARGET = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,8})$/u;
 
 export const parseGithubTarget = (
@@ -42,7 +44,7 @@ export const checksText = (
   const state = checks.length === 0 ? 'not yet' : failed > 0 ? 'failed' : pending > 0 ? 'pending' : 'passed';
   return {
     state,
-    text: `checks of ${target} on head ${sha.slice(0, 7)}: ${String(passed)} passed, ${String(failed)} failed, ${String(pending)} not done\nstate: ${state}`,
+    text: `checks of ${target} on head ${sha.slice(0, 7)} (those seen so far; later ones may still start): ${String(passed)} passed, ${String(failed)} failed, ${String(pending)} not done\nstate: ${state}`,
   };
 };
 
@@ -58,14 +60,17 @@ export const githubReader = (deps: GithubReaderDeps): GithubReader => {
   const read = async (
     target: string,
     lead: FerretId,
+    asOwner: boolean,
   ): Promise<Result<{ readonly text: string; readonly state: string }, string>> => {
     const parsed = parseGithubTarget(target);
     if (parsed === undefined) return err('a github target is owner/repo#12 (a pull request)');
     const pulls = deps.pulls();
     if (pulls === undefined) return err('Pulls is not running');
-    // What the person chose, read now and never remembered: anything but "on" reads nothing.
-    if ((await pulls.lookSetting?.()) !== 'on')
-      return err('the GitHub settings do not let a ferret read without a question now');
+    // What the person chose, read now and never remembered. A watch the ferret started alone reads only on "on"; one a PERSON said yes to reads on "ask" too
+    // (that yes is the answer to the question); "off" and what cannot be read never read.
+    const setting = await pulls.lookSetting?.();
+    if (setting !== 'on' && !(setting === 'ask' && asOwner))
+      return err('the GitHub settings do not let a ferret read it now');
     const id = await project(lead);
     if (id === undefined) return err('the lead has no project to read through');
     const runs = await pulls.ciRuns(id, { owner: parsed.owner, name: parsed.name }, { pr: parsed.pr });
@@ -73,11 +78,24 @@ export const githubReader = (deps: GithubReaderDeps): GithubReader => {
     return ok(checksText(target, runs.sha, runs.checks));
   };
   return {
-    read: async (target, _signal, lead) => {
-      const answer = await read(target, lead);
+    read: async (target, _signal, lead, asOwner = false) => {
+      const answer = await read(target, lead, asOwner);
       return answer.ok ? ok({ text: answer.value.text }) : err(answer.error);
     },
     // Whether this start may begin at once: the setting says `on` and the repository is the project's own (a whole read of it answers).
-    own: async (target, lead) => (await read(target, lead)).ok,
+    own: async (target, lead) => (await read(target, lead, false)).ok,
+    // What can NEVER be read is refused at the start in one sentence, and nobody is asked: a yes to it would never work.
+    refusal: async (target, lead) => {
+      if (parseGithubTarget(target) === undefined)
+        return 'a github target is owner/repo#12 (a pull request of this project)';
+      const parsed = parseGithubTarget(target) as NonNullable<ReturnType<typeof parseGithubTarget>>;
+      if ((await project(lead)) === undefined)
+        return 'this ferret has no project, so there is no repository to read: start the watch from a ferret that works in a project';
+      const id = (await project(lead)) as string;
+      const runs = await deps.pulls()?.ciRuns(id, { owner: parsed.owner, name: parsed.name }, { pr: parsed.pr });
+      return runs?.kind === 'unknown' && runs.why.includes(CANNOT_RESOLVE)
+        ? `only the project's own repository can be watched, and ${parsed.owner}/${parsed.name} is not one of this ferret's project`
+        : undefined;
+    },
   };
 };

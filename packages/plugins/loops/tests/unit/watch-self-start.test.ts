@@ -288,9 +288,10 @@ describe('ten messages a day are the ferret’s, and a new start does not clear 
 });
 
 const PR = { kind: 'github', target: 'acme/oak#12', timeoutSec: 10 };
-const reader = (own: boolean): GithubReader => ({
+const reader = (own: boolean, refuse = false): GithubReader => ({
   read: async () => ({ ok: true, value: { text: 'state: passed' } }),
   own: async () => own,
+  refusal: async () => (refuse ? 'only the project’s own repository can be watched' : undefined),
 });
 
 describe('the checks of a pull request of the project start at once', () => {
@@ -323,5 +324,21 @@ describe('the checks of a pull request of the project start at once', () => {
     expect(row.note).toContain('--probe github --target owner/repo#12');
     const plain = await r.service.start(FERRET, 'q2', 'F2', { spec: within() });
     expect(plain.note).toBeUndefined();
+  });
+});
+
+describe('a github watch that can never be read is refused at the start, and nobody is asked', () => {
+  test('another repository: a sentence, nothing stored', async () => {
+    const r = await rig({ github: reader(false, true) });
+    let said = '';
+    try {
+      await r.service.start(FERRET, 'q1', 'F1', {
+        spec: spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } }),
+      });
+    } catch (error) {
+      said = (error as Error).message;
+    }
+    expect(said).toContain('only the project');
+    expect(await r.store.get('F1')).toBeUndefined();
   });
 });
