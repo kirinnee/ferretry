@@ -227,14 +227,26 @@ describe('buzz policy', () => {
       expect(`${words.title} ${words.body}`).not.toMatch(/build-bot|merge|acme|gh pr|kubectl/u);
       expect(words.url).toBe(`/?ask=${ask.id}`);
     }
-    // A signed-out account is a notice of the same raiser: it keeps its own words and its own place.
-    const notice = row('A9', {
-      title: 'GitHub @made-up needs signing in',
-      type: 'notice',
-      raiser: 'git-accounts',
-      request: 'own',
-    });
-    expect(stopBuzzWords('f1', 'build-bot', [notice], '1').kind).toBe('agenda');
+    // The three sign-ins are Requests too: a signed-out account, an ended login and an MCP server say only the plain words, never the name.
+    for (const [id, raiser, title] of [
+      ['A9', 'git-accounts', 'GitHub @made-up needs signing in'],
+      ['A11', 'logins', 'claude-4 needs signing in again'],
+      ['A12', 'mcp', 'Sign in again: made-up-server'],
+    ] as const) {
+      const signIn = row(id, { title, type: 'notice', raiser, request: 'own' });
+      const words = stopBuzzWords('f1', 'build-bot', [signIn], '1');
+      expect(words.kind).toBe('request');
+      expect(`${words.title} ${words.body}`).not.toMatch(/made-up|claude-4|GitHub/u);
+    }
+    // The same mark from an unrelated raiser is none.
+    expect(
+      stopBuzzWords(
+        'f1',
+        'build-bot',
+        [row('A13', { title: 'x', type: 'notice', raiser: 'usage', request: 'own' })],
+        '1',
+      ).kind,
+    ).toBe('agenda');
     // The same words from another raiser are none.
     const copied = row('A10', { title: 'build-bot wants to merge', type: 'yesno', raiser: 'board', request: 'own' });
     expect(stopBuzzWords('f1', 'build-bot', [copied], '1').kind).toBe('agenda');

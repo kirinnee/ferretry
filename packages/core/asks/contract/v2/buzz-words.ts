@@ -27,7 +27,17 @@ export const REQUEST_PUSH_KIND = 'request';
 export const AGENDA_PUSH_KIND = 'agenda';
 
 /** The raise-key prefixes a Request is raised under: the Vault's input cards and every Accounts approval card. */
-const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.'] as const;
+const REQUEST_KEY_PREFIXES = [
+  'vault.input:',
+  'accounts.',
+  // The three sign-ins the machine raises as Requests (28 Dec 2026): an MCP server to sign in again, an ended login, a signed-out GitHub account.
+  'mcp.sign-in:',
+  'logins.login-ended:',
+  'git-accounts.signed-out:',
+] as const;
+
+/** Who raises the sign-ins that are Requests: a list row carries the mark ("own") and no raise key, so the push knows them by the raiser and the mark. */
+const SIGN_IN_RAISERS = ['mcp', 'logins', 'git-accounts'] as const;
 
 /**
  * Whether an ask is a Request, the card the owner answers in the Requests modal: an `input` ask, or one raised under the
@@ -42,7 +52,9 @@ export const isRequestAsk = (ask: {
   ask.type === 'input' ||
   (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p))) ||
   // Every yes is a Request (28 Dec 2026): a merge, a push, a GitHub command and a tool a ferret asks for say what every Request says.
-  isRightQuestionRow(ask);
+  isRightQuestionRow(ask) ||
+  // The three sign-ins (28 Dec 2026: "its login AND perms -- all are requests"): the lock screen never says which server, login or account.
+  (ask.request === 'own' && ask.raiser !== undefined && (SIGN_IN_RAISERS as readonly string[]).includes(ask.raiser));
 
 /** Latin look-alikes an agent could spell the reserved alert title with, folded to the letter they mimic. */
 const CONFUSABLE_LETTERS: Readonly<Record<string, string>> = {
