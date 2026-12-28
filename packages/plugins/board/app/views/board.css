@@ -1503,8 +1503,11 @@
     inset: 0;
     content: '';
   }
+  /* A two-line row's height hangs on its words, so a guess for the rows out of sight makes the list too short for a place near its end: Back
+     then stood at the top for four seconds. A phone reads 25 tasks at a time, so every row is laid out. */
   .fy-board-list__row {
     position: relative;
+    content-visibility: visible;
   }
 }
 
