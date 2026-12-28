@@ -156,7 +156,7 @@ const slots = {
             {quota.fiveHourPercent >= quota.weeklyPercent ? (
               <span>5h {quota.fiveHourPercent}%</span>
             ) : (
-              <span>wk {quota.weeklyPercent}%</span>
+              <span>1w {quota.weeklyPercent}%</span>
             )}
           </span>
         );
