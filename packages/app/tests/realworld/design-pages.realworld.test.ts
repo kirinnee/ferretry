@@ -15,6 +15,7 @@ import { mkdir } from 'node:fs/promises';
 import { deflateSync } from 'node:zlib';
 import type { BrowserContext, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
+import { LEAD_FERRET } from './bad-network/seed.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
@@ -85,7 +86,7 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
       kind: 'picture',
       base64: Buffer.from(bytes).toString('base64'),
     });
-  await call('PUT', at, {
+  const handed = (await call('PUT', at, {
     content: {
       pages: pages.map((text, index) => ({
         id: `bed-${index + 1}`,
@@ -101,7 +102,10 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
         type: 'png',
       })),
     },
-  });
+  })) as { design: { state: string; version: number; pages: unknown[] }; next?: string };
+  say(`handed over: version ${handed.design.version}, ${handed.design.pages.length} pages, ${handed.design.state}`);
+  say(handed.next ?? 'nothing to do next');
+  expect(handed.design.state).toBe('waits');
 };
 
 /** One more window of the owner's, paired with the machine. */
@@ -134,12 +138,14 @@ const shot = async (page: Page, name: string): Promise<void> => {
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 27, relay: true, board: false });
-  task = (
-    (await call('POST', '/v1/board/tasks', {
-      title: 'Water the garden',
-      kind: 'feature',
-    })) as { id: string }
-  ).id;
+  const made = (await call('POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Water the garden',
+    assignee: LEAD_FERRET,
+    ask: { text: 'How shall the garden be watered?', source: 'owner' },
+  })) as { task?: { id: string }; card?: { id: string } };
+  task = (made.task ?? made.card)?.id ?? '';
+  expect(task).toMatch(/^[A-Z][0-9]+$/u);
   await call('POST', `/v1/board/tasks/${task}/triage`, {
     triage: {
       kind: 'make',
@@ -225,9 +231,12 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
   }
   await shot(phone, 'approved-390');
   await shot(desk, 'approved-1280');
-  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as {
-    card: { history: { type: string; text?: string }[] };
-  };
-  const yes = answered.card.history.filter(event => event.text?.includes('approved design version'));
+  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
+    'card' | 'task',
+    { history?: { type: string; text?: string }[] } | undefined
+  >;
+  const yes = ((answered.card ?? answered.task)?.history ?? []).filter(event =>
+    event.text?.includes('approved design version'),
+  );
   expect(yes).toHaveLength(1);
 });
