@@ -4,6 +4,7 @@
  * the choices: SOLE OWNER of the `fy-board-table-v1` browser-storage key, this device's own and kept until they are changed.
  */
 import {
+  type CardStage,
   type TaskView,
   UNBUILT_ENDS,
   WORK_KINDS,
@@ -62,12 +63,15 @@ const needsYou = ({ card: { task }, category }: BoardListRow): boolean =>
 const laneOf = ({ card, laneId }: BoardListRow): string =>
   laneId === 'discovery' && card.task.work.kind === 'find-out' ? 'doing' : laneId;
 
+/** "Failed", "Superseded": how a task ended that was not built, written as the other statuses are. */
+const ended = (stage: CardStage): string => STAGE_LABEL[stage].replace(/^./u, first => first.toUpperCase());
+
 const tableRow = (row: BoardListRow): TableRow => {
   const { task } = row.card;
   const { kind, stage } = task.work;
   if (needsYou(row)) return { row, kind, status: NEEDS_YOU, words: NEEDS_YOU };
   const status = workLaneName(laneOf(row));
-  return { row, kind, status, words: UNBUILT_ENDS.has(stage) ? STAGE_LABEL[stage] : (goesOnWords(task) ?? status) };
+  return { row, kind, status, words: UNBUILT_ENDS.has(stage) ? ended(stage) : (goesOnWords(task) ?? status) };
 };
 
 export interface TableChoices {
