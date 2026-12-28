@@ -13,6 +13,11 @@ import type { ScriptedHarness } from './scripted-harness.ts';
 
 const DAY_MS = 86_400_000;
 
+/** One whole look of the tracker (2 s after a send) and of the queue, and as much again: a second copy after the proof is typed by then. */
+const ONE_LOOK_MS = 6_000;
+const WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const AFTER_THE_STOP = 'after-the-stop';
+
 /** A model that only counts: how often each word is in the conversation it was shown, over every run of the harness. */
 class CountingModel extends ScriptedModel {
   readonly #runs: string[][] = [];
@@ -125,12 +130,23 @@ export function eachMessageRows({
       open = mine.filter(row => row.fate !== 'delivered');
       return open.length;
     };
-    const proved = async (): Promise<void> =>
-      await eventually(
-        'every message is proved',
-        async () => (await unproved()) === 0,
-        () => `${JSON.stringify(open)}\n${why()}`,
-      );
+    /** Every one of `words` arrived, is proved, and is still there ONCE a whole look later. */
+    const eachOnce = async (words: readonly string[]): Promise<void> => {
+      const proved = async (): Promise<void> =>
+        await eventually(
+          'every message is proved',
+          async () => (await unproved()) === 0,
+          () => `${JSON.stringify(open)}\n${why()}`,
+        );
+      await proved();
+      await Bun.sleep(ONE_LOOK_MS);
+      await idle();
+      await proved();
+      countedOnce(words);
+    };
+    const countedOnce = (words: readonly string[]): void => {
+      expect(words.map(word => [word, model.times(`Note ${word}.`)])).toEqual(words.map(word => [word, 1]));
+    };
 
     beforeAll(async () => {
       harness = script(model);
@@ -145,8 +161,7 @@ export function eachMessageRows({
     });
 
     it('ten in a row, two at once, over a busy turn and a restart of the daemon: each arrives once', async () => {
-      const words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-      for (const word of words.slice(0, 3)) {
+      for (const word of WORDS.slice(0, 3)) {
         await send(word);
         await arrived([word]);
         await idle();
@@ -162,11 +177,10 @@ export function eachMessageRows({
       await arrived(['six', 'seven']);
       model.thinkMs = 200;
       await idle();
-      for (const word of words.slice(7)) await send(word);
-      await arrived(words);
+      for (const word of WORDS.slice(7)) await send(word);
+      await arrived(WORDS);
       await idle();
-      await proved();
-      expect(words.map(word => [word, model.times(`Note ${word}.`)])).toEqual(words.map(word => [word, 1]));
+      await eachOnce(WORDS);
     });
 
     it('a stopped ferret is started again by the message, which arrives once', async () => {
@@ -176,11 +190,10 @@ export function eachMessageRows({
         async () => (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).json?.state === 'stopped',
         why,
       );
-      await send('after-the-stop');
-      await arrived(['after-the-stop']);
+      await send(AFTER_THE_STOP);
+      await arrived([AFTER_THE_STOP]);
       await idle();
-      await proved();
-      expect(model.times('Note after-the-stop.')).toBe(1);
+      await eachOnce([AFTER_THE_STOP]);
     });
 
     it('an archived ferret is deleted by `fy purge`, which says what stays; a live one is untouched', async () => {
@@ -198,6 +211,8 @@ export function eachMessageRows({
         why,
         240_000,
       );
+      // The restart above looked at every message again: none was typed a second time.
+      countedOnce([...WORDS, AFTER_THE_STOP]);
       const dry = await world.fy('purge', '--kind', 'ferret').done(30_000);
       expect(dry.out).toContain("What was said stays on this computer in the agent's own files.");
       const purged = await world.fy('purge', '--kind', 'ferret', '--yes').done(60_000);
