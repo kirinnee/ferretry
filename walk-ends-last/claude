@@ -1,0 +1,19 @@
+#!/bin/sh
+# A made-up claude: the repository's own stand-in screen, with a program beside it that eats memory while /tmp/eat is there.
+case " $* " in *" --session-id "* | *" --resume "*)
+  echo "$(date +%s) $*" | cut -c1-80 >>/tmp/claude-starts
+  (while :; do
+    if [ -e /tmp/eat ]; then
+      perl -e 'my @k; while(-e "/tmp/eat"){ my $p=fork; if(!$p){ my $x="d"x(70<<20); while(-e "/tmp/eat"){ select undef,undef,undef,0.5 } exit } push @k,$p; select undef,undef,undef,0.15; while((my $w=waitpid(-1,1))>0){} }'
+    fi
+    sleep 1
+  done) </dev/null >/dev/null 2>&1 &
+  if [ -d /tmp/notes ]; then
+    P=$$; G=$(sed 's#.*/##' /proc/$P/cgroup)
+    (N=/tmp/notes/$P; echo "pane at first: $G;" >$N; for t in 0 0.3 0.7 1 1 2 5; do sleep $t; echo "+$t me $(sed 's#.*/##' /proc/self/cgroup | cut -c1-34) pane $(sed 's#.*/##' /proc/$P/cgroup | cut -c1-34);" >>$N; done
+     perl -e 'my @x; for(1..20){ push @x,"d"x(64<<20); select undef,undef,undef,0.05 }' >/dev/null 2>&1; echo "ended $? by $(tr '\0' ' ' </proc/$P/cmdline | cut -c1-60)" >>$N) &
+  fi
+  if [ -e /tmp/eat-one ]; then rm -f /tmp/eat-one; (sleep 6; perl -e 'my @x; for(1..32){ push @x,"d"x(64<<20); select undef,undef,undef,0.05 }' >/dev/null 2>&1; echo "its test ended with $?, I go on" >/tmp/one-said) & fi
+  if [ -e /tmp/eat-self ]; then rm -f /tmp/eat-self; sleep 8; exec perl -e 'my @x; while(1){ push @x,"d"x(64<<20); select undef,undef,undef,0.05 }'; fi ;;
+esac
+exec /tmp/walk/fake-claude-tui.sh "$@"
