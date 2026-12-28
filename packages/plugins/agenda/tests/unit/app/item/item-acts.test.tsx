@@ -35,6 +35,27 @@ const settle = async (): Promise<void> => {
   await spin();
 };
 
+/** The half second in which a button that has just become the yes stays off, ended by a test instead of by the clock. */
+const halves = new Map<unknown, () => void>();
+beforeEach(() => {
+  const { setTimeout: later, clearTimeout: drop } = globalThis;
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+    const handle = later(run, ms, ...(rest as []));
+    if (ms === 500) halves.set(handle, run);
+    return handle;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
+    halves.delete(handle);
+    drop(handle);
+  }) as typeof clearTimeout;
+  giveBack = () => {
+    globalThis.clearTimeout = drop;
+    halves.clear();
+  };
+});
+let giveBack = (): void => undefined;
+afterEach(() => giveBack());
+
 /** The end of a text comes into sight when a test says so; `far` holds it below the edge. */
 const Real = globalThis.IntersectionObserver;
 const watched = new Set<() => void>();
@@ -210,7 +231,11 @@ const open = async (
     find,
     /** The half second in which a button that has just become the yes stays off. */
     ripen: async () => {
-      await interact(async () => await new Promise(resolve => setTimeout(resolve, 560)));
+      await settle();
+      await interact(() => {
+        for (const run of [...halves.values()]) run();
+        halves.clear();
+      });
       await settle();
     },
     tab: async (name: string) => {
@@ -267,12 +292,23 @@ describe('one act: the bottom button', () => {
     await page.ripen();
     const yes = () => page.find('[data-answer="act:yes"]');
     expect([yes()?.textContent, yes()?.disabled]).toEqual(['Read to the end first', true]);
+    // A mere re-read of the item leaves him where he reads.
+    const sheet = page.root.querySelector<HTMLElement>('.fy-ask-sheet');
+    if (sheet === null) throw new Error('no sheet');
+    sheet.scrollTop = 40;
+    await page.becomes([act('F1')]);
+    expect(sheet.scrollTop).toBe(40);
     far = false;
     await interact(() => {
       for (const tell of [...watched]) tell();
     });
     await page.ripen();
     expect([yes()?.textContent, yes()?.disabled]).toEqual(['Approve the spec', false]);
+    // Another question, for another text: it begins at its top, and asks for its own end.
+    far = true;
+    await page.becomes([act('F1', { id: 'A11', asked: 1 })]);
+    await page.ripen();
+    expect([yes()?.textContent, yes()?.disabled, sheet.scrollTop]).toEqual(['Read to the end first', true, 0]);
   });
   it('the yes stays off while what to look at first could not be read', async () => {
     const page = await open(['F1'], [act('F1')], { note: 'fails' });
