@@ -10,12 +10,20 @@ They read it cold, often on a phone, days later, with other work in their head. 
 
 Each field stands by itself, in its own colour, in this order and with this name:
 
-- \`need\`, "What I need from you": the one thing they do now. It is always there.
+- \`need\`, "What I need from you": the one thing they do now, in one sentence that the title does not already say. \`null\` when you ask nothing (a Got it): then there is no card.
 - \`about\`, "What this is about": their wish, in one short line.
 - \`basis\`, "Based on": what your answer or your pick rests on.
 - \`context\`, "Context": what somebody has to know first who knows nothing of it.
 - \`where\`, "Where we are": the answer, or how far it is.
 - \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
+
+Every field may be left out when it does not apply: write \`null\` (or the word not-needed). Never repeat the title in a field, never invent words to fill one: a left-out field is not drawn.
+
+## Short cards, and where the questions go
+
+Each card is ONE sentence, two at most. The page shows two lines at 1280 and three at 390 and folds the rest behind "More". Details go into a tab.
+Never put a form, a list of questions, the options or the steps into \`need\` or any other card: they are the item's own fields (\`options\`, \`fields\`, \`sections\`, \`steps\`) and stand
+UNDER the cards in the whole width. \`need\` says what is asked ("Pick the colour of the gate"), and the card then says "3 questions below" by itself.
 
 The first tab stands open under these fields, without a press: put the one they need most there. No tab says again what a field says.
 

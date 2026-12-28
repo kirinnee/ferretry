@@ -62,7 +62,10 @@ export function AskSection({
   const ownIdea = wanted && (idea || NOT_ASKED.test(text));
   const words = wanted ? text.replace(ASKED, '') : text;
   const shut = allows ? false : shutAsked;
-  const brief = allows ? false : briefAsked;
+  // THE TOP CARDS ARE SHORT (owner, 27 Dec 2026): a part with a name shows two lines at 1280 and three at 390; more opens with "More", nothing is cut without it.
+  // A part that ALLOWS something is never folded.
+  const top = segment !== undefined && part !== 'links' && !allows;
+  const brief = allows ? false : top || briefAsked;
   const name =
     segment === undefined || ownName
       ? label
@@ -74,7 +77,7 @@ export function AskSection({
   const body = useId();
   const [open, setOpen] = useState(!shut);
   const [whole, setWhole] = useState(false);
-  const cut = brief && isLong(words) && !whole;
+  const cut = brief && (top || isLong(words)) && !whole;
   const box = useRef<HTMLDivElement>(null);
   // On a wide page a "long" text may stand in the room it has: then there is nothing more to show.
   const [fits, setFits] = useState(false);
@@ -120,7 +123,7 @@ export function AskSection({
     <WorkProse docKey={docKey} text={words} {...(postProcessing === undefined ? {} : { postProcessing })} />
   );
   const more =
-    open && brief && isLong(words) && !(cut && fits) ? (
+    open && brief && (top || isLong(words)) && !(cut && fits) ? (
       <button
         aria-controls={body}
         aria-expanded={whole}
@@ -147,6 +150,7 @@ export function AskSection({
             <div
               className="fy-ask-part__text"
               data-brief={cut ? (fits ? 'fits' : 'cut') : undefined}
+              data-top={top ? '' : undefined}
               id={body}
               ref={box}
             >
@@ -166,6 +170,7 @@ export function AskSection({
             <div
               className="fy-ask-part__text"
               data-brief={cut ? (fits ? 'fits' : 'cut') : undefined}
+              data-top={top ? '' : undefined}
               id={body}
               ref={box}
             >

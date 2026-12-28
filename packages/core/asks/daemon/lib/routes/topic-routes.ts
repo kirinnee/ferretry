@@ -35,6 +35,7 @@ import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
 import { contextProblem } from '../topics/context-needed.ts';
+import { NEED_IS_TITLE, NeedSentBack, needRepeatsTitle } from '../topics/need-title.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -99,6 +100,16 @@ export function topicRoutes(
     if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
   };
 
+  const needSentBack = new NeedSentBack();
+  /**
+   * A ferret's ask that only says the title again: back once with a sentence, the second time it goes through WITHOUT that part (`not-needed`).
+   * Returns the item to write.
+   */
+  const needHeld = <Item extends { readonly title: string; readonly need: string }>(by: string, item: Item): Item => {
+    if (!checks || isOwner(by) || !needRepeatsTitle(item.title, item.need)) return item;
+    if (needSentBack.first(`${by}|${item.title}`)) throw new NoEffectError(400, NEED_IS_TITLE, 'invalid');
+    return { ...item, need: 'not-needed' };
+  };
   /** An item that asks says what it is about, held for a FERRET's own write as the headers are. */
   const contextHeld = (by: string, item: ItemCreate['item']): void => {
     if (!checks || isOwner(by)) return;
@@ -118,6 +129,7 @@ export function topicRoutes(
     }
     headersHeld(by, { about: body.item.about });
     contextHeld(by, body.item);
+    body = { ...body, item: needHeld(by, body.item) };
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     return await service.createItem(
@@ -263,8 +275,9 @@ export function topicRoutes(
       if (either.door === 'item') {
         headersHeld(meta.by, { about: either.body.item.about });
         contextHeld(meta.by, either.body.item);
+        const held = { ...either.body, item: needHeld(meta.by, either.body.item) };
         return jsonResponse(
-          await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
+          await service.replaceItem('asks', pathId(call) as never, held, meta, {
             ferret: checks && !isOwner(meta.by),
           }),
         );
