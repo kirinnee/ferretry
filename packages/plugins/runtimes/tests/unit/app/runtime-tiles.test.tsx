@@ -487,9 +487,9 @@ describe('the runtime tiles', () => {
         unavailableReason: 'Claude is not installed',
       }),
     );
-    // Nothing is quota-blocked here: it waits for a person, so the line says what to do and one button goes to the sign-in.
+    // Nothing is quota-blocked here: it waits for a person (a program that is not installed), so the line says what to do and one button goes to the setup.
     expect(none.view.container.querySelector('[data-runtime-none-can-start]')?.textContent).toBe(
-      'No runtime is ready yet. Sign in to one to start a ferret.Sign in',
+      'No runtime is ready yet. Set one up to start a ferret.Set up',
     );
     expect(none.view.container.querySelectorAll('[data-runtime-none-can-start] button')).toHaveLength(1);
     window.history.pushState({}, '', '/');

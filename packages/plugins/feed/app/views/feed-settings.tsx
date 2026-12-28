@@ -1,5 +1,5 @@
 /**
- * Settings › This machine › Updates & models: whether the signed model feed is followed, when it was last read, how old it
+ * Settings › This machine › Model list: whether the signed model feed is followed, when it was last read, how old it
  * is, why a read was refused, and the Refresh button. The words are the daemon's (`status.sentence`), so a terminal's
  * `fy feed status` and this page cannot disagree.
  */
@@ -63,7 +63,7 @@ export function FeedPanel({ view, busy, note, nowMs, onRefresh }: FeedPanelProps
   const read = status.readAt;
   return (
     <section
-      aria-label="Updates and models"
+      aria-label="Model list"
       className="flex min-w-0 flex-col [&_[data-setting-hint]]:overflow-visible [&_[data-setting-hint]]:whitespace-normal [&_[data-setting-hint]]:[text-overflow:clip]"
     >
       <SettingGroup label="Model list">
