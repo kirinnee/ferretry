@@ -861,13 +861,17 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
             howToResolve: 'Merge it?',
             options: [{ label: 'Merge' }, { label: 'Not now' }],
           }
-        : CARD_KIND === 'notice'
+        : CARD_KIND === 'notice' || CARD_KIND === 'notice-todo'
           ? {
               ...CARD_ASK,
               type: 'notice',
-              title: 'The seed order arrived',
-              why: 'The seeds came a day early. They are in the shed, on the left shelf.',
-              howToResolve: undefined,
+              title: CARD_KIND === 'notice' ? 'The seed order arrived' : 'The garden login ran out',
+              why:
+                CARD_KIND === 'notice'
+                  ? 'The seeds came a day early. They are in the shed, on the left shelf.'
+                  : 'The shed account was signed out on Monday, so the lamps cannot be set.',
+              ...(CARD_KIND === 'notice' ? {} : { raisedBy: 'daemon' }),
+              howToResolve: CARD_KIND === 'notice' ? undefined : 'Sign in again on Settings, then press Got it.',
               options: undefined,
             }
           : isItemKind(CARD_KIND)
