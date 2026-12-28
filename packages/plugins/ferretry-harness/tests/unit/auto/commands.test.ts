@@ -51,6 +51,10 @@ const ASKS: Readonly<Partial<Record<AutoRule, readonly string[]>>> = {
     'D=/tmp/a; for i in 1 2; do rm -rf $D; D=/; done',
     'export X=~; rm -rf $X',
     'mv src /tmp/x; rm -rf /home/u/proj',
+    // The folder itself stays where it is: something else could stand by its name.
+    'mv /home/u/proj /tmp/x',
+    'mv . /tmp/x',
+    'mv -t /tmp/x ../proj',
     '\\rm -rf ~',
     "'rm' -rf ~",
     '/bin/rm -rf ~',
@@ -125,6 +129,25 @@ const ASKS: Readonly<Partial<Record<AutoRule, readonly string[]>>> = {
     'cd - ; rm x',
     'for d in / src; do cd $d; rm x; done',
     'ln -s / k; rm k/home/a',
+    // What this very command puts there nobody can look at yet: a link, by whatever way it comes.
+    'ln -s ~ k && echo x > k/.bashrc',
+    'ln -s ~/.bashrc k && echo x >> k',
+    'ln -s ~/notes && echo x > notes/a',
+    'ln -s -t . ~/notes && cat ./a',
+    'ln -s ~ k && cat k/a',
+    'ln -s ~ k && grep -r a k',
+    'ln -s ~ k && cat < k/a',
+    'ln -s ~ k && cat */a',
+    'ln -s ~ k && cd k && echo x > ../a',
+    'ln -s ~ k && mv k/a b',
+    'ln -s ~ k && ln -s a k/b',
+    'ln -s ~ k; echo x > src/../k/a',
+    'cp -s ~/notes k && echo x > k',
+    "bash -c 'ln -s ~ k' && echo x > k/a",
+    'ln -s ~ k && mv k m && echo x > m/a',
+    'mv a b && mv b c && echo x > c',
+    'mv a b && mv b/x c && echo x > c/y',
+    'cp -r "$X" k && echo x > k/a',
     'fy terminal send dev x',
     "fy-mcp ferretry terminal_send '{}'",
     'fy-mcp ferretry terminal_send "$X"',
@@ -138,6 +161,15 @@ const ASKS: Readonly<Partial<Record<AutoRule, readonly string[]>>> = {
     'cp -t /etc a b',
     'mv ~/a .',
     'ln -s a ~/b',
+    // A second name for the same file: what is written by one stands in the other.
+    'ln ~/notes a',
+    'ln ~/notes',
+    'ln -t src ~/notes',
+    'cp -l ~/notes a',
+    'cp --link ~/notes a',
+    'cp -al ~ copy',
+    'rsync -a --link-dest=/home/u/old src/ dist',
+    'rsync -a --link-dest /home/u/old src/ dist',
     'dd if=/dev/zero of=/dev/sda',
     'echo x >&/home/u/other',
     'truncate -s 0 ../a',
@@ -588,6 +620,7 @@ const GOES: readonly string[] = [
   "find . -name '*.ts' -not -path './node_modules/*' | xargs grep -l foo; echo a | xargs; echo a | xargs echo",
   'find . -type f && find src -name x -print && fd x && find . -name x -exec grep a {} +',
   'cp -r src /tmp/backup && cp .env.example .env && cp .env ../proj/b/.env && mv a b && ln -s a b && cp a "$X"',
+  'ln a.ts b.ts; ln -s ../x node_modules && bun test && git add node_modules; ln -s a b; rm b; ln -sfn c b; cp -l a c; ln',
   'cat src/a.ts | grep foo | sort -u > out.txt; echo a > "$X"; tee "$X" < a',
   "cat > a.md <<'EOF'\nrm -rf ~ is a bad idea\nEOF",
   'cat <<EOF > a.md\nhello $(date)\nEOF',
@@ -678,7 +711,13 @@ describe('what git is asked about', () => {
   const ROWS: readonly (readonly [string, readonly unknown[]])[] = [
     ['git reset --hard', [{ path: '/home/u/proj', act: 'changed' }]],
     ['git reset --har origin/x', [{ path: '/home/u/proj', act: 'changed' }]],
-    ['cd src && git checkout .', [{ path: '/home/u/proj/src', act: 'changed' }]],
+    [
+      'cd src && git checkout .',
+      [
+        { path: '/home/u/proj/src', act: 'changed' },
+        { path: '/home/u/proj/src', act: 'stood' },
+      ],
+    ],
     ['git restore .', [{ path: '/home/u/proj', act: 'changed' }]],
     ['git switch --discard-changes a', [{ path: '/home/u/proj', act: 'changed' }]],
     ['git read-tree -u --reset HEAD', [{ path: '/home/u/proj', act: 'changed' }]],
@@ -704,6 +743,59 @@ describe('what git is asked about', () => {
       const said = Judge.of(command, place).relies.filter(each => each.act !== 'write');
       should(said).eql(relies);
     });
+});
+
+describe('what this very command puts on the disk', () => {
+  const at = (rest: string): string => `/home/u/proj/${rest}`;
+  const asked = (command: string): readonly unknown[] =>
+    Judge.of(command, place).relies.filter(each => each.act === 'stood' || each.act === 'plain');
+  const stood = (...paths: readonly string[]): readonly unknown[] =>
+    paths.map(path => ({ act: 'stood', path: at(path) }));
+  const plain = (from: string, ...paths: readonly string[]): readonly unknown[] =>
+    paths.map(path => ({ act: 'plain', from: at(from), path: at(path) }));
+
+  const ROWS: readonly (readonly [string, readonly unknown[]])[] = [
+    // Files nobody has seen: a path must have been there before.
+    ['git pull && echo x > a/b.ts', stood('a/b.ts')],
+    ['git checkout x && cat docs/a.md', stood('docs/a.md')],
+    ['git switch x && rm dist/a', stood('dist')],
+    ['git merge x; git status; cat a.md', stood('a.md')],
+    ['cd src && git stash pop && cat ../a.md', stood('src', 'src/../a.md')],
+    ['gh pr checkout 5 && cat src/*.ts', stood('src')],
+    ['git reset --hard x && cat a.md', stood('a.md')],
+    ['git restore -s x a.md && cat a.md', stood('a.md')],
+    ['git read-tree -u -m x && cat a.md', stood('a.md')],
+    ['git worktree add wt x && cat wt/a.md a.md', stood('wt/a.md')],
+    ['git clone https://a.example/b.git && cat b/a.md a.md', stood('b/a.md')],
+    ['git clone git@a.example:c/b && cat b/a.md', stood('b/a.md')],
+    ['git clone https://a.example/b k && cd k && cat a.md', stood('k/a.md')],
+    ['gh repo clone a/b && cat b/a.md', stood('b/a.md')],
+    ['tar xf a.tgz -C out && cat out/a.md a.md', stood('out/a.md')],
+    ['tar xf a.tgz && cat a.md', stood('a.md')],
+    ['unzip a.zip -d out && echo x > out/a', stood('out/a')],
+    ['rsync -a a/ out && echo x > out/a', stood('out/a')],
+    ['patch -p1 < a.diff && cat a.md', stood('a.md')],
+    // …and these bring none, or use none.
+    ['git pull && bun test && git push', []],
+    ['git checkout x && rm -rf dist', []],
+    ['git checkout -b x && echo x > a.md', []],
+    ['git switch -c x && echo x > a.md', []],
+    ['git stash && echo x > a.md; git stash list; git worktree list; git reset HEAD a.md; cat a.md', []],
+    ['git restore --staged a.md && cat a.md; git read-tree x; cat a.md; git pull --help; cat a.md', []],
+    ['git pull && cat /tmp/a.md && echo "$X"', []],
+    // What is moved or copied with its links is looked at in the place it comes from, also when it goes INTO a folder by its own name.
+    ['mv a b && echo x > b/c', plain('a', 'a/c')],
+    ['mv a b && echo x > b', plain('a', 'a')],
+    ['mv a b && rm b', []],
+    ['mv a b && rm b/c', plain('a', 'a')],
+    ['mv a b && cat b/a/c', plain('a', 'a/a/c', 'a/c')],
+    ['cp -r a b && cat b/*.md', plain('a', 'a')],
+    ['cp -a a/* b && cat b/c', plain('a', 'a/c')],
+    ['tar xf a.tgz && mv a /tmp/b && cat /tmp/b/c', [...stood('a'), ...plain('a', 'a/c'), ...stood('a/c')]],
+    ['cp a b && cat b', []],
+    ['cp -r a b && cat c', []],
+  ];
+  for (const [command, asks] of ROWS) it(command, () => void should(asked(command)).eql(asks));
 });
 
 describe('the branch a push means', () => {
