@@ -30,6 +30,7 @@ import { SpecDocument } from '../spec-document.tsx';
 import { documentText, WrittenDocument } from '../task-document.tsx';
 import type { BoardDetailProps } from './board-detail.tsx';
 import {
+  AskOrigin,
   AskSection,
   AsksList,
   Avatar,
@@ -354,14 +355,20 @@ export function TaskPage({
           </div>
         ) : null}
         <div data-section="ask">
-          <SegmentCard label="Ask" short segment="wanted">
-            <AskSection
-              names={names}
-              now={now}
-              onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
-              renderProse={draw}
-              task={task}
-            />
+          <SegmentCard
+            label="Ask"
+            note={
+              <AskOrigin
+                names={names}
+                now={now}
+                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
+                task={task}
+              />
+            }
+            short
+            segment="wanted"
+          >
+            <AskSection names={names} renderProse={draw} task={task} />
           </SegmentCard>
         </div>
       </div>
