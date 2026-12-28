@@ -69,15 +69,17 @@ export class BrowserFrameGovernor<TFrame> {
 
   /**
    * Offers the newest frame. It replaces any frame still waiting: frames are disposable state, and a
-   * viewer that fell behind wants the current pixels, not a replay of the ones it missed.
+   * viewer that fell behind wants the current pixels, not a replay of the ones it missed. A frame is never refused for the window being
+   * full: the oldest acknowledgement goes instead.
    */
   capture(session: string, frame: TFrame, acknowledge: FrameAcknowledgement): void {
     if (session !== this.activeSession) return;
     if (this.heldAcknowledgements.length >= this.acknowledgementLimit) {
-      // kteam retained the frame here and then dropped its acknowledgement, so those bytes stayed in
-      // memory unreferenced by any ack. Refuse the frame and let the adapter rebind the session.
-      this.reportAcknowledgementFailure(session);
-      return;
+      // The window is full, so the OLDEST acknowledgement is released: the frame it belonged to was replaced by a newer one long ago, and the
+      // newest frame is the page as it is now. Refusing the new frame and starting over (as this once did) threw away the very picture a page
+      // that then stood still would never send again. The window stays at its ceiling and nothing is retained without an acknowledgement.
+      const oldest = this.heldAcknowledgements.shift();
+      if (oldest !== undefined && oldest.session === session) this.acknowledge(oldest);
     }
     this.pending = { session, frame };
     this.heldAcknowledgements.push({ session, acknowledge });
