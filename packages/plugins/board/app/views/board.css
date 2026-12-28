@@ -563,6 +563,17 @@
     text-decoration: underline;
   }
 }
+/* The title and its small number side by side: the number keeps its place, the title gives way. */
+.fy-board-card__head {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-board-card__head .fy-board-card__title {
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .fy-board-card__title {
   display: -webkit-box;
   overflow: hidden;
@@ -1191,11 +1202,6 @@
 .fy-board-table__title:hover {
   text-decoration: underline;
 }
-.fy-board-table__ref {
-  color: var(--faint);
-  font-size: var(--text-xs);
-  font-weight: 400;
-}
 .fy-board-table__extras {
   display: flex;
   flex-wrap: wrap;
@@ -1400,14 +1406,18 @@
   background: var(--ok);
 }
 .fy-board-list__link {
-  display: block;
+  display: flex;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
   color: var(--fg);
   font-size: var(--text-md);
   text-decoration: none;
 }
 .fy-board-list__title {
   display: block;
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

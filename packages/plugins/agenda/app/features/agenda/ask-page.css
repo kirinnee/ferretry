@@ -59,17 +59,28 @@
   display: none;
 }
 .fy-ask-page__title {
+  display: flex;
   flex: 1 1 0;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
   margin: 0;
   font-size: calc(var(--text-lg) * 1.1);
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
 /* One line, or two for a longer title, cut at the end of the second; a press shows it whole. */
+/* The heading and the small number side by side (the number is no part of the heading); the title gives way. */
+.fy-ask-head__heading {
+  min-width: 0;
+  flex: 0 1 auto;
+  margin: 0;
+  font: inherit;
+}
 .fy-ask-head__title {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
   min-height: 2.75rem;
   padding: 0;

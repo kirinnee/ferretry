@@ -6,10 +6,11 @@
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
-import { PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
+import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { discoveriesOf, formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
 import { useDesignAsked } from '../../hooks/use-doc-place.ts';
@@ -89,7 +90,13 @@ function TaskHead({
     <header className="fy-board-detail__head" data-section="header">
       <div className="fy-board-detail__headline">
         <h2 className="fy-board-detail__title">
-          <span className="fy-board-detail__id">{formatTaskRef({ id: task.id })}</span> {task.title}
+          {task.title}{' '}
+          <ItemNumber
+            className="fy-board-detail__id"
+            facts={taskNumberFacts(task)}
+            kind="task"
+            text={formatTaskRef({ id: task.id })}
+          />
         </h2>
         <div className="fy-board-detail__tools">
           <button
