@@ -6,6 +6,7 @@
  */
 import type { GroupableTab, TabGroup } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isTopEscapeLayer, pushEscapeLayer } from './hooks/use-dialog-focus.ts';
 import { scrollerOf } from './lib/scroller-of.ts';
 
 type Group<T extends GroupableTab> = Extract<TabGroup<T>, { readonly kind: 'group' }>;
@@ -49,6 +50,9 @@ export function PageGroupList<T extends GroupableTab>({
   readonly onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  // The list is one layer of Escape, like the other small windows: only the top layer answers the key.
+  const layer = useRef<object>({});
+  useEffect(() => pushEscapeLayer(layer.current), []);
   const [place, setPlace] = useState<Place>({ left: 0, top: 0 });
   // Under the tab, its left edge, pushed in when it would leave the page. The tab is looked up HERE: while the page is drawn a tab that
   // stands behind "More" is not in it yet, so it is asked for again on the next frames until it is.
@@ -82,8 +86,12 @@ export function PageGroupList<T extends GroupableTab>({
     return () => cancelAnimationFrame(frame);
   }, [anchorId]);
   useEffect(() => {
+    // Heard in the CAPTURE phase and kept: the page the list stands on (an item) closes itself on Escape, so a key that went on would close
+    // the item with the list. The first Escape closes the list and puts the focus back on the tab; the second one is the page's.
     const keys = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || !isTopEscapeLayer(layer.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
       onClose();
       // The focus goes back to the tab it came from, not lost with the list.
       if (anchorId !== undefined) document.getElementById(anchorId)?.focus();
@@ -94,11 +102,11 @@ export function PageGroupList<T extends GroupableTab>({
       if (event.target instanceof Node && box.current?.contains(event.target)) return;
       onClose();
     };
-    document.addEventListener('keydown', keys);
+    document.addEventListener('keydown', keys, true);
     window.addEventListener('scroll', away, { passive: true, capture: true });
     window.addEventListener('touchmove', away, { passive: true });
     return () => {
-      document.removeEventListener('keydown', keys);
+      document.removeEventListener('keydown', keys, true);
       window.removeEventListener('scroll', away, { capture: true });
       window.removeEventListener('touchmove', away);
     };

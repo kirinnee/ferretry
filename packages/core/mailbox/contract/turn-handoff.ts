@@ -122,6 +122,60 @@ export function cannotLookDirectly(mime: string): boolean {
   return SURELY_UNREADABLE.test(mime.toLowerCase());
 }
 
+/**
+ * THE SECTION A START APPENDS to its opening message when it carries files (`start -f`, the New ferret page's box): a heading of
+ * Ferretry's, one sentence, and a line per file. It is Ferretry's words, never the person's, so every reader of a first message
+ * (the title, the chat's first bubble, the hand-off the app is shown) takes it off by the shape written here. Written here, beside
+ * its parser, as the attachment list above is.
+ */
+export const OPENING_ATTACHMENTS_HEADING = '## Attachments';
+export const OPENING_ATTACHMENTS_LEAD_HEAD = 'This assignment came with ';
+export const OPENING_ATTACHMENTS_LEAD_TAIL = ', stored beside this document. Open them by path.';
+
+/** One file of that section: its stored name, kind, size and the absolute path of its copy. */
+export interface OpeningFile {
+  readonly filename: string;
+  readonly mime: string;
+  readonly bytes: number;
+  readonly file: string;
+}
+
+/** The line that names one file in the section (what {@link parseOpeningAttachments} reads back). */
+export const openingFileLine = (file: OpeningFile): string =>
+  `- \`${file.filename}\` — ${file.mime}, ${file.bytes} bytes — ${file.file}`;
+const OPENING_FILE_LINE = /^- `(.+?)` — ([^,\s]+), (\d+) bytes — (.+)$/u;
+/** What a file's extracted text or a refusal to extract it adds under its line: indented, never a file of its own. */
+const OPENING_SUB_LINE = /^ {2}- /u;
+
+/**
+ * A start's opening message split into the person's words and the files its attachment section names, or `undefined` when the text has
+ * no such section at its end. Only a section whose every line has the written shape is taken off.
+ */
+export function parseOpeningAttachments(
+  text: string,
+): { readonly message: string; readonly files: readonly DeliveredAttachment[] } | undefined {
+  const lead = `\n${OPENING_ATTACHMENTS_HEADING}\n\n${OPENING_ATTACHMENTS_LEAD_HEAD}`;
+  for (let at = text.lastIndexOf(lead); at >= 0; at = text.lastIndexOf(lead, at - 1)) {
+    const rest = text
+      .slice(at + lead.length)
+      .replace(/\n+$/u, '')
+      .split('\n');
+    const sentence = rest[0] ?? '';
+    if (/^(?:one file|\d+ files)/u.test(sentence) && sentence.endsWith(OPENING_ATTACHMENTS_LEAD_TAIL)) {
+      const files: DeliveredAttachment[] = [];
+      let readable = rest[1] === '';
+      for (const line of rest.slice(2)) {
+        const match = OPENING_FILE_LINE.exec(line);
+        if (match !== null) files.push({ path: match[4] as string, mime: match[2] as string });
+        else if (!OPENING_SUB_LINE.test(line)) readable = false;
+      }
+      if (readable && files.length > 0) return { message: text.slice(0, at).trimEnd(), files };
+    }
+    if (at === 0) break;
+  }
+  return undefined;
+}
+
 /** The person's message, followed by the files the agent should open. */
 export function messageWithAttachments(message: string, files: readonly DeliveredAttachment[]): string {
   if (files.length === 0) return message;
@@ -143,7 +197,7 @@ export function parseMessageAttachments(delivered: string): {
 } {
   const text = withoutCarriedNotes(delivered);
   const at = text.lastIndexOf(ATTACHED_FILES);
-  if (at === -1) return { message: text, files: [] };
+  if (at === -1) return parseOpeningAttachments(text) ?? { message: text, files: [] };
   const lines = text
     .slice(at + ATTACHED_FILES.length)
     .replace(/\n+$/u, '')

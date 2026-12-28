@@ -44,4 +44,28 @@ describe('fewAtOnce', () => {
     expect([first.status, second.status, third.status]).toEqual(['rejected', 'rejected', 'fulfilled']);
     expect(third.status === 'fulfilled' && third.value).toBe(7);
   });
+
+  it('a work whose signal ends while it waits is never started; one that already ended is refused at once; one that runs is let finish', async () => {
+    const run = fewAtOnce(1);
+    const started: string[] = [];
+    let finish: (() => void) | undefined;
+    const left = new AbortController();
+    const first = run(() => {
+      started.push('first');
+      return new Promise<string>(resolve => {
+        finish = () => resolve('done');
+      });
+    }, left.signal);
+    const second = run(async () => void started.push('second'), left.signal);
+    const third = run(async () => void started.push('third'));
+    left.abort(new Error('left'));
+    expect(await second.catch((cause: Error) => cause.message)).toBe('left');
+    expect(await run(async () => void started.push('fourth'), left.signal).catch((cause: Error) => cause.message)).toBe(
+      'left',
+    );
+    finish?.();
+    expect(await first).toBe('done');
+    await third;
+    expect(started).toEqual(['first', 'third']);
+  });
 });

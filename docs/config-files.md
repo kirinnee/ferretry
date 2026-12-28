@@ -1464,6 +1464,18 @@ the file.
 - A login's status that moves on its own — a token refreshed or expired by the harness, with no route
   or sign-in in between — is not announced; it shows at the next read or Check now.
 
+## The GitHub page (`acts` in `git-accounts.yaml`)
+
+Settings › the computer › **GitHub** shows what ferrets may do on GitHub, row by row, in four groups (Changes others can see ·
+Cannot be undone · Everyday · Only looking). It reads `GET /v1/git-accounts/gh-acts` (fleet.use) and saves ONE row at a time
+with `PATCH /v1/git-accounts/gh-acts` (a person's only, fleet.configure, body `{row, setting, etag, from}`), which sends only
+`acts.<row>` to the one writer (merged one level into `acts`, as Usage's budget save does). What the page draws is what a ferret
+meets, from the same function the run uses: the file over the start values, the TIGHTER of the last good version and the start
+value while the file does not check, and every row that writes closed when nothing of it is in effect. A looser press asks for the
+passkey BEFORE it writes (rule 3), so a held answer only means something else already waited in the file; the page then shows ALL
+that waits above Confirm, and Discard drops all of it. Merge has no choice here yet (its own gate decides), a look has Off and On,
+deleting has Off and Ask me. Where nothing a ferret does is allowed yet (repository, gists, GitHub projects) the page offers no choice and says so; for a secret it says that On works only for a `gh api` request. Ask me is a real question for releases, workflows, variables and deleting ([secrets.md](secrets.md)); on the other rows the ferret is refused and told to ask. These settings are for Ferretry's own `gh`; see [secrets.md](secrets.md#ferretrys-gh-the-connected-account-used-never-read-b9-git-accounts).
+
 ## Device reminder time zone
 
 Usage keeps two distinct zone facts, in two places. The owner-approved `timeZone` in `usage.yaml` defines budget

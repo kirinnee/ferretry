@@ -611,7 +611,7 @@ It never lies over another page.
 
 **The top is short and always there** (`app/views/detail/task-page.tsx`): the title with the **summary** as one line under it, the stage, who works on
 it and its open pull request; a question that waits for the owner's answer; then the **premise**, the **context** and the owner's **ask** (verbatim, with its
-clarifications) as small cards. A repeated `--premise` / `--context` is one bullet each. A card shows two lines where it is wide and three where it is narrow, the rest behind "More"; one that was never
+clarifications) as small boxes. A repeated `--premise` / `--context` is one bullet each. A box shows two lines where it is wide and three where it is narrow, the rest behind "More"; one that was never
 written is not there.
 
 **Under it, one tab for each thing the task has** (`app/lib/task-tabs.ts`), in this order:
@@ -1496,6 +1496,11 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   its plan is asked as "Approve the plan: <title>" (while the title is still "New work", the first words of the plan's goal).
   The item shows the plan of exactly the version the yes is for: its first screen says the goals under "Done when" (five, then how many more), which decisions are new in the words of the plan (three, then how many more; a row that says `owner:` or `rule:` at its FRONT is only counted, and it still asks: only a mark at the end counts for who says yes),
   and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
+  **What is approved is shown whole**: every text with a yes beside it (that tab, the plan on the task's page and in an item, a design's page) goes through ONE function
+  (`letterForLetter`, `contract/work/plan-letters.ts`; on the board's side `ApprovedProse`). It still reads as a page (headings, lists, tables, bold), everything else stands by
+  its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
+  The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
+  there in its order and every link shows its address. If not, the whole text stands as plain code, and that is what is approved.
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
   under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency

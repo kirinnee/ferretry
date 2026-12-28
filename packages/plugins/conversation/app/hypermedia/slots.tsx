@@ -7,7 +7,7 @@ import {
   revalidateReference,
   useHighlight,
 } from '@ferretry/app';
-import { ExternalLink } from '@ferretry/app/ui';
+import { TextLink } from '@ferretry/app/ui';
 import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import type { MouseEvent, ReactNode } from 'react';
 import { type ReferenceProof, referenceClick, useReferenceProof } from './reference-proof.tsx';
@@ -81,9 +81,9 @@ function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
   const proof = useReferenceProof();
   if (external)
     return (
-      <ExternalLink href={href} title={title}>
+      <TextLink href={href} title={title}>
         {children}
-      </ExternalLink>
+      </TextLink>
     );
   // A page of the document this text is a page of: only that document can say so (`ReferenceSurface.pageLink`).
   const page = href.startsWith('#') ? null : (proof?.pageLink?.(href) ?? null);

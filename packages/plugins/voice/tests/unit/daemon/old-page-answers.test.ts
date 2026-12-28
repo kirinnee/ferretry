@@ -67,6 +67,7 @@ const ENGINE_VIEWS: readonly [string, unknown][] = [
   ],
 ];
 const REPLY_VIEWS: readonly [string, unknown][] = [
+  ['ready, and held to the speed it keeps up with', { ...base, state: 'ready', keepsUpTo: 2.1 }],
   [
     'ready on a fallback, with its reason',
     {

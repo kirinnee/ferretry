@@ -483,13 +483,27 @@ Kept in this browser under its own key, `fy-live-voice-v1` (`lib/voice-chat/live
 capped (a voice id is at most 200 characters), a bad field falls back by itself, a payload from another version is discarded, and
 refused storage keeps the choice in memory and says so. Nothing in it is a secret and no reply text is stored.
 
-| Setting           | Choices                                              | Default                  |
-| ----------------- | ---------------------------------------------------- | ------------------------ |
-| Auto-read replies | On / Off                                             | **Off**                  |
-| Voice             | the device's voices, or "Best voice for this device" | Best voice               |
-| Speed             | 0.8× – 2.0×                                          | 1.1×                     |
-| Longest reading   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
-| What to read      | Last message of the turn · Every message             | Last message of the turn |
+| Setting                           | Choices                                              | Default                  |
+| --------------------------------- | ---------------------------------------------------- | ------------------------ |
+| Auto-read replies                 | On / Off                                             | **Off**                  |
+| Voice                             | the device's voices, or "Best voice for this device" | Best voice               |
+| This device's voice (was "Speed") | 0.8× – 4.0×; above 2.0× it says not every voice can  | 1.1×                     |
+| Longest reading                   | 30 seconds · 1 · 2 · 5 minutes · No limit            | 1 minute                 |
+| What to read                      | Last message of the turn · Every message             | Last message of the turn |
+
+**The computer's voice has its own speed** (Settings › Voice › Voice mode › "Computer's voice", `replyVoice.speed` in `voice.yaml`: 0.8 to 4.0 in steps of 0.1, absent = 1.0 =
+the voice exactly as before). The two lines never share a value: "This device's voice" (the table above, kept in this browser, its saved value unchanged by the rename) is the
+device's own voice; "Computer's voice" is Kokoro on the machine. The daemon reads it at each line (`ReplyEngineParts.speed`), so a change is heard from the next sentence in a
+call that is open, a sentence already made finishes at its old speed, and nothing is cut. **Slower** than normal is Kokoro's own `speed` input (sherpa-onnx `generate({ speed })`: the
+predicted sound lengths are divided by it, so the pitch stays). **Faster** is the finished sound made shorter at the same pitch (`reply/stretch.ts`), because the model asked to
+hurry leaves words out: measured with the real recogniser on 20 lines, slowed back down before it is read, the model lost 22.6 % of the words at 2× and 80.5 % at 4×, the shortened
+sound 2.4 % and 7.4 % (1.3 % at normal speed). **A computer never speaks faster than it keeps up with** (`reply/keep-up.ts`): the work is the same at every speed and the time to do
+it is not, so the highest speed without holes is measured over the latest four pieces. One that needs 0.34 s of work for a second of speech holds about 2.5×. When that is less than
+what was asked for, the voice speaks at it and the row says so ("This computer keeps up to 2.1× without holes, so it speaks at that", `keepsUpTo` of the reply voice view, only
+with `?detail=1`). The first line after a start is spoken as asked: nothing is measured yet. The install's own proof line is always spoken at 1.0 (its "× the time it lasts" is the voice's, not
+the setting's). **ElevenLabs is not covered** (its voice is spoken at its own pace; the row says so while it is the voice in use). **Downgrade**: a `voice.yaml` that carries
+`replyVoice.speed` is refused by a daemon from before this key (the file is strict), which then keeps its last good version; set the speed back to Normal (the key is deleted) before
+going back to an older build.
 
 The voice is chosen from a **picker** (`features/settings/voice-picker.tsx`), not a native `<select>`: a closed select shows one line and cuts what
 does not fit, and the words that matter most are the voice's name and who gets the text. The button shows the voice in use — its name, then a

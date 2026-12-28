@@ -1,5 +1,11 @@
 import { basename, join } from 'node:path';
 import {
+  OPENING_ATTACHMENTS_HEADING,
+  OPENING_ATTACHMENTS_LEAD_HEAD,
+  OPENING_ATTACHMENTS_LEAD_TAIL,
+  openingFileLine,
+} from '@ferretry/core-mailbox/contract';
+import {
   DocumentExtractionError,
   extractDocxText,
   type ExtractedDocumentText,
@@ -224,7 +230,7 @@ export interface StoredInitialAttachment {
 }
 
 function attachmentLines(attachment: StoredInitialAttachment): readonly string[] {
-  const head = `- \`${attachment.filename}\` — ${attachment.mime}, ${attachment.bytes} bytes — ${attachment.file}`;
+  const head = openingFileLine(attachment);
   if (attachment.extraction !== undefined) {
     const truncation = attachment.extraction.truncated ? ', truncated at the extraction limit' : '';
     return [
@@ -310,9 +316,9 @@ function extractText(bytes: Uint8Array, deflater: RawDeflatePort): ExtractedDocu
 }
 
 /** The words of the section's opening, written once: {@link renderInitialAttachmentSection} writes them, {@link withoutAttachmentSection} finds them. */
-const ATTACHMENTS_HEADING = '## Attachments';
-const ATTACHMENTS_LEAD_HEAD = 'This assignment came with ';
-const ATTACHMENTS_LEAD_TAIL = ', stored beside this document. Open them by path.';
+const ATTACHMENTS_HEADING = OPENING_ATTACHMENTS_HEADING;
+const ATTACHMENTS_LEAD_HEAD = OPENING_ATTACHMENTS_LEAD_HEAD;
+const ATTACHMENTS_LEAD_TAIL = OPENING_ATTACHMENTS_LEAD_TAIL;
 
 /**
  * The opening message of a start WITHOUT the section {@link renderInitialAttachmentSection} appended: Ferretry's words, not the owner's.
