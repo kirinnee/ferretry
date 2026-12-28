@@ -57,6 +57,7 @@ function LogPage({
   total,
   label,
   goal,
+  here,
   words,
 }: {
   readonly lines: readonly string[];
@@ -64,6 +65,8 @@ function LogPage({
   readonly total: number;
   readonly label: string;
   readonly goal: LogGoal | null;
+  /** The line the search stands at now, the only one marked as such: the box may still stand where an earlier one was. */
+  readonly here: LogGoal['line'] | undefined;
   /** What is searched for: marked where a line holds it. */
   readonly words: string;
 }) {
@@ -110,10 +113,10 @@ function LogPage({
             return (
               <div
                 key={index}
-                className={`flex${goal?.line === index ? ' bg-accent-bg' : ''}`}
+                className={`flex${here === index ? ' bg-accent-bg' : ''}`}
                 style={{ height: `${ROW_REM}rem`, lineHeight: `${ROW_REM}rem` }}
                 data-ci-log-line={index + 1}
-                data-ci-log-here={goal?.line === index ? '' : undefined}
+                data-ci-log-here={here === index ? '' : undefined}
               >
                 <span
                   aria-hidden="true"
@@ -182,7 +185,16 @@ function LogLines({
   };
   return (
     <div className="grid gap-0.5">
-      <LogPage key={current} lines={shown} first={first} total={lines.length} label={label} goal={goal} words={words} />
+      <LogPage
+        key={current}
+        lines={shown}
+        first={first}
+        total={lines.length}
+        label={label}
+        goal={goal}
+        here={asked?.line}
+        words={words}
+      />
       <div
         className="flex flex-wrap items-center gap-x-sm gap-y-0.5 text-meta"
         data-ci-log-pager={pages > 1 ? '' : undefined}
