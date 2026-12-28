@@ -206,7 +206,7 @@ const RISKY = {
     rounds: [{ action: RISKY_ACTION, request: RISKY_REQUEST, after: 'I draw it on the plan.' }],
   },
 };
-/** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+/** `?item=3`: the same item as a ferret wrote it with the page of before: its long wish, what it was based on and its context all stand in "Now". */
 const PAGED_ACTION = { ...ITEM_ACTION, recommended: 'wall' };
 const PAGED = {
   ...ITEM,
@@ -227,8 +227,76 @@ const PAGED = {
     rounds: [{ action: PAGED_ACTION, after: 'I draw it on the plan.' }],
   },
 };
+/** `?item=4`: an item as a ferret writes it today: lines over the tabs, "Now", a page of its own and one of its task, and its talk under History. */
+const SHOP_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'later', label: 'Load it later', detail: 'It comes when somebody scrolls to it.' },
+    { id: 'picture', label: 'Show a picture', detail: 'A press opens the real map.' },
+  ],
+  recommended: 'later',
+  why: 'Nobody has to press twice.',
+};
+const SHOP_REPLY = { type: 'words', text: 'the shop page is slow, fix it' };
+const SHOP = {
+  ...ITEM,
+  action: SHOP_ACTION,
+  talk: 3,
+  page: {
+    type: 'choice',
+    overview: [
+      { label: 'You wanted', text: 'The shop page opens in two seconds on a phone' },
+      { label: 'Now', text: 'Three seconds, only the map is left' },
+    ],
+    leftOut: [],
+    tabs: [
+      {
+        id: 'numbers',
+        title: 'The numbers',
+        body: '| Part | Before | Now |\n| --- | --- | --- |\n| Pictures | 3.1 s | 0.4 s |\n| Map | 2.2 s | 2.2 s |\n| The rest | 0.7 s | 0.4 s |',
+      },
+      { id: 'spec', fromWork: 'spec', task: 'F12' },
+    ],
+  },
+  agenda: {
+    ...ITEM.agenda,
+    title: 'What happens to the map on the shop page?',
+    premise: 'The shop page opens in two seconds on a phone',
+    whereWeAre:
+      'Your shop page shows a map. On phones it took six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left.\n\nPick what happens to the map.',
+    context: '',
+    links: {
+      tasks: ['F12', 'F13'],
+      artifacts: [{ kind: 'page', title: 'The shop page', ref: 'https://example.com/shop' }],
+    },
+    rounds: [
+      {
+        action: { type: 'got-it' },
+        after: 'I look for the cause.',
+        reply: { at: ago(300), by: 'host', answer: SHOP_REPLY },
+      },
+      { action: SHOP_ACTION, after: 'I build it and show you the new time.' },
+    ],
+  },
+};
+const SHOP_TALK = {
+  entries: [
+    { kind: 'answer', round: 0, at: ago(400), by: 'ferret-1', words: 'The shop page takes six seconds to open.' },
+    { kind: 'reply', round: 1 },
+    {
+      kind: 'answer',
+      round: 1,
+      at: ago(120),
+      by: 'ferret-1',
+      words: 'The pictures are smaller now: three seconds. The map is left.',
+    },
+  ],
+  left: 0,
+  older: false,
+};
 const itemOf = (): typeof ITEM => {
   const which = new URLSearchParams(location.search).get('item');
+  if (which === '4') return SHOP as unknown as typeof ITEM;
   return which === '2' ? (RISKY as unknown as typeof ITEM) : which === '3' ? (PAGED as unknown as typeof ITEM) : ITEM;
 };
 
@@ -334,6 +402,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
   if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
+  if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')
     return answered || notices
       ? [
@@ -454,7 +523,10 @@ if (root !== null)
           </div>
         </div>
       </RouterProvider>
-    ) : params.get('item') === '1' || params.get('item') === '2' || params.get('item') === '3' ? (
+    ) : params.get('item') === '1' ||
+      params.get('item') === '2' ||
+      params.get('item') === '3' ||
+      params.get('item') === '4' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />

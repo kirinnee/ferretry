@@ -165,21 +165,29 @@ export const showPullHere = (at: { readonly daemon: string; readonly target: str
   offered({ daemon: at.daemon, panel: panelKey(PROJECT_PANEL), page: at.target, action: 'show-pull' });
 
 /** A task's page of its own. */
-const taskPageAddress = (daemon: string, task: string): string =>
-  `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}`;
+export const taskPageAddress = (daemon: string, task: string, tab?: string): string =>
+  `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}${tabQuery('?', tab)}`;
 
 /** Where a task is, for a wide page that is not a chat (the Board): the chat of its ferret with the task open beside it. */
 export const taskBesideAddress = (at: {
   readonly daemon: string;
   readonly ferret: string;
   readonly task: string;
+  /** The tab of the task it opens on (`spec`); absent: the task's own choice. */
+  readonly tab?: string | undefined;
 }): string =>
-  `${daemonHomeHref(at.daemon)}/ferrets/${encodeURIComponent(at.ferret)}/chat?task=${encodeURIComponent(at.task)}`;
+  `${daemonHomeHref(at.daemon)}/ferrets/${encodeURIComponent(at.ferret)}/chat?task=${encodeURIComponent(at.task)}${tabQuery('&', at.tab)}`;
 
-/** What an address asks for beside a ferret's chat: `?task=F12`. */
-const taskOfAddress = (search: string): string | undefined => {
-  const task = new URLSearchParams(search).get('task') ?? '';
-  return /^[BFIC][0-9]{1,9}$/u.test(task) ? task : undefined;
+const tabQuery = (sign: '&' | '?', tab: string | undefined): string =>
+  tab === undefined ? '' : `${sign}tab=${encodeURIComponent(tab)}`;
+
+/** What an address asks for beside a ferret's chat: `?task=F12`, with `&tab=spec` that tab of it. */
+const taskOfAddress = (search: string): { readonly task: string; readonly tab?: string } | undefined => {
+  const asked = new URLSearchParams(search);
+  const task = asked.get('task') ?? '';
+  const tab = asked.get('tab') ?? '';
+  if (!/^[BFIC][0-9]{1,9}$/u.test(task)) return undefined;
+  return /^[a-z][a-z0-9-]{0,39}$/u.test(tab) ? { task, tab } : { task };
 };
 
 /** What an address asks for beside a ferret's chat: `?topic=A12`, with `&page=plan` that page of it. */
@@ -296,13 +304,14 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
   // An address that names a task opens it beside this chat, once for each visit; where it cannot stand beside a chat it is the task's own page.
   const boardOff = usePluginOff(daemon, TASKS_PANEL.plugin);
   useEffect(() => {
-    const task = taskOfAddress(globalThis.location?.search ?? '');
-    if (!enabled || task === undefined) return;
+    const asked = taskOfAddress(globalThis.location?.search ?? '');
+    if (!enabled || asked === undefined) return;
+    const { task, tab } = asked;
     const visit = `${entry}\n${subject}\n${task}`;
     if (taskShownFor === visit) return;
     const panel = panels.find(candidate => panelKey(candidate) === panelKey(TASKS_PANEL));
-    if (phone || boardOff) go.current?.(taskPageAddress(daemon, task), { replace: true });
-    else if (panel !== undefined) act.current(panel, { action: 'show-task', target: task });
+    if (phone || boardOff) go.current?.(taskPageAddress(daemon, task, tab), { replace: true });
+    else if (panel !== undefined) act.current(panel, { action: 'show-task', target: onPage(task, tab) });
     else return;
     taskShownFor = visit;
   }, [enabled, entry, daemon, subject, panels, phone, boardOff]);

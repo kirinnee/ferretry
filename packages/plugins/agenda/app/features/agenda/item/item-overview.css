@@ -1,0 +1,25 @@
+/* THE LINES OVER THE TABS (item-overview.tsx): a label and one short line each, the labels in one column. Tokens only. */
+.fy-item-overview {
+  display: grid;
+  grid-template-columns: fit-content(8.5rem) minmax(0, 1fr);
+  gap: 2px var(--gap-md);
+  margin: 0;
+  font-size: max(14px, var(--text-sm));
+  line-height: 1.5;
+  max-width: var(--ask-measure, 75rem);
+}
+.fy-item-overview__line {
+  display: contents;
+}
+.fy-item-overview dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.fy-item-overview dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-item-overview dd p {
+  margin: 0;
+}

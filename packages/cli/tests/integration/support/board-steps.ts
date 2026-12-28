@@ -93,7 +93,9 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   const spec = await fy('owner', ['task', 'spec', id, '--file', file]);
   expect(spec.code, spec.err).toBe(0);
 
-  // The first command of all: a wish gets its task and its triage in one step, and its line names the task.
+  // The first command of all: a wish gets its task and its triage in one step, and its line names the task. The board is on, as the text says.
+  const on = await fy('owner', ['board', 'on', '--project', 'unfiled']);
+  expect(on.code, on.err).toBe(0);
   const born = await fy('fx-lead', [
     ...['task', 'triage', '--new', '--kind', 'discovery', '--size', 'small', '--risk', 'low'],
     ...['--title', 'Slow Badge', '--ask', 'why is the badge so slow'],

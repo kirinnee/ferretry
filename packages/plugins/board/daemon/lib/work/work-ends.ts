@@ -22,7 +22,7 @@ import { stagedWork } from './stage-rules.ts';
 const REASON = 'every pull request is merged, and the plan asks for no proof after it';
 
 /** Whether a built task has nothing left to prove, by what stands on it. */
-export const mayEnd = (task: Task): boolean => {
+const mayEnd = (task: Task): boolean => {
   const { work } = task;
   if (task.dropped !== null || work.kind !== 'make' || work.stage !== 'built' || isQuick(task)) return false;
   if (work.ownerHold !== undefined || work.proof !== undefined || hasProvenCheck(work.spec?.markdown)) return false;
@@ -94,7 +94,7 @@ export class WorkEnds {
       const built = (await this.ports.tasks()).filter(worthReading);
       const open = new Set(built.map(task => task.id));
       for (const id of this.stays.keys()) if (!open.has(id)) this.stays.delete(id);
-      // One read for the whole look, and none where nothing gets that far.
+      // One read holds all that wait, and none is made where nothing gets that far.
       let read: ReturnType<WorkEndsPorts['asked']> | undefined;
       const asked = () => (read ??= this.ports.asked());
       for (const listed of built) {
@@ -113,6 +113,8 @@ export class WorkEnds {
     if (!mayEnd(task)) return void this.stays.set(id, as);
     if (!looked(await this.ports.standing(task)) || (await asked()).has(id)) return;
     const waiting = await this.ports.waiting(task);
+    // Asked anew for the few that are written: the look takes its time, and a question may have come up meanwhile.
+    if ((await this.ports.asked()).has(id)) return;
     await this.ports.write(id, held => ended(held, { now: this.ports.now(), actor: { kind: 'daemon' } }, waiting));
   }
 

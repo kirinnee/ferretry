@@ -7,15 +7,14 @@ import { contextTooPoor } from '../../../daemon/lib/topics/context-cold.ts';
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/core/asks/tests/perf/rules/context-cold.perf.test.ts
  */
-const ITEM = {
-  type: 'choice',
+const itemOf = (context: string) => ({
+  type: 'choice' as const,
   title: 'The colour of the gate',
-  about: 'A new gate in a calm colour.',
-  need: 'Pick the colour of the gate.',
+  overview: [{ label: 'You wanted', text: 'A new gate in a calm colour.' }],
+  now: `${context}\n\nPick the colour of the gate.`,
   options: [{ label: 'Green' }, { label: 'Grey' }],
   urgency: 0,
-  where: 'The gate is bare wood.',
-} as const;
+});
 
 const seconds = (run: () => void): number => {
   const start = performance.now();
@@ -30,7 +29,7 @@ describe('a long context never holds the daemon', () => {
     let sentence: string | undefined;
     expect(
       seconds(() => {
-        sentence = contextTooPoor({ ...ITEM, context } as never);
+        sentence = contextTooPoor(itemOf(context));
       }),
     ).toBeLessThan(1);
     expect(sentence).toContain('only by number');
@@ -38,6 +37,6 @@ describe('a long context never holds the daemon', () => {
 
   test('a context of 200,000 signs is judged in well under a second', () => {
     const context = `The garden gate is being painted and the painter comes on Monday. ${'F1234 and a gate. '.repeat(11_000)}`;
-    expect(seconds(() => void contextTooPoor({ ...ITEM, context } as never))).toBeLessThan(1);
+    expect(seconds(() => void contextTooPoor(itemOf(context)))).toBeLessThan(1);
   });
 });

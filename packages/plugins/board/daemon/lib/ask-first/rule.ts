@@ -34,7 +34,7 @@ const command = (binary: string, target: string, kind: string): string =>
   `\`${binary} task triage ${target} --kind ${kind} --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words>"\``;
 
 /** What stands beside a message of the owner's. Short on purpose: it is read with every one. */
-export const wishNote = (binary: string, open: readonly Task[]): string => {
+const wishNote = (binary: string, open: readonly Task[]): string => {
   const named = open
     .slice(0, NAMED)
     .map(task => `${formatTaskRef(task)} ${task.title}`)
@@ -49,7 +49,7 @@ export const wishNote = (binary: string, open: readonly Task[]): string => {
 };
 
 /** Why a commit waits, with the one command after which it goes. */
-export const handOverRefusal = (binary: string, untriaged: Task | undefined): string =>
+const handOverRefusal = (binary: string, untriaged: Task | undefined): string =>
   `No open task of yours is triaged, so this waits. Run ${command(binary, untriaged?.id ?? '--new', '<make|act|discovery|watch>')}, then the same command again. Nothing is lost.`;
 
 /** When a task was last moved, as its story says it: for one that is over, when it ended. */

@@ -33,10 +33,14 @@ afterAll(async () => {
 const FILE = `newTopic: Garden shed
 title: Three jobs on the frame
 type: todo
-about: The frame needs three jobs.
-context: The shed in the garden is being built. Its base stands, the frame comes next.
-where: The base is level.
-need: Tick them as you finish.
+overview:
+  - {label: You wanted, text: "The frame needs three jobs."}
+now: |
+  The shed in the garden is being built. Its base stands, the frame comes next.
+
+  The base is level.
+
+  Tick them as you finish.
 tabs: not-needed
 steps:
   - id: level
@@ -77,8 +81,8 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
       { ...as, 'x-fy-request-id': crypto.randomUUID() },
     );
     expect(sent.status, sent.text).toBe(400);
-    expect(sent.text).toContain('type');
-    expect(sent.text).toMatch(/kind|premise/u);
+    expect(sent.text).toContain('context is gone');
+    expect(sent.text).toContain('an item has `overview` and `now` instead');
     const after = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
     const items = (text: string): unknown => (JSON.parse(text) as { items: unknown }).items;
     expect(items(after)).toEqual(items(before));
@@ -117,13 +121,14 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
   });
 
   it('put changed: the still-true check is on (the ferret names what it left as it was), and the tick stays', async () => {
-    const edited = shown.replace('where: The base is level.', 'where: The braces are next.');
+    const edited = shown.replace('The base is level.', 'The braces are next.');
+    expect(edited).not.toBe(shown);
     const refused = await daemon.fy('g1', ['agenda', 'put', id, '--file', await write('edited.yaml', edited)]);
     expect(refused.code).toBe(1);
-    expect(refused.err).toMatch(/about|need/u);
+    expect(refused.err).toContain('steps');
     // the sentence says the names to write (for a to-do the list of steps is `steps`, never the form field it projects to)
     const named = /--still-true ([\w,:-]+)/u.exec(refused.err)?.[1] ?? '';
-    expect(named.split(',')).toEqual(expect.arrayContaining(['about', 'need', 'steps']));
+    expect(named.split(',')).toEqual(['steps']);
     const written = await daemon.fy('g1', [
       'agenda',
       'put',

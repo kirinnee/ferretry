@@ -49,9 +49,8 @@ const replied = (action: object, answer: object) => ({
 const FIELDS: readonly (readonly [name: string, words: string, item: () => WholeAgenda])[] = [
   ['the title', 'Title words', () => read({ title: `T ${SECRET}` })],
   ['the need', 'Need words', () => read({ need: with_('Need words') })],
-  ['what it is about', 'About words', () => read({ about: with_('About words') })],
-  ['what it rests on', 'Basis words', () => read({ basis: with_('Basis words') })],
-  ['the context', 'Context words', () => read({ context: with_('Context words') })],
+  ['a line over the tabs', 'Line words', () => read({ about: with_('Line words') })],
+  ['what this is', 'Context words', () => read({ context: with_('Context words') })],
   ['where we are', 'Where words', () => read({ where: with_('Where words') })],
   ['what happens after', 'After words', () => read({ after: with_('After words') })],
   [
@@ -182,11 +181,11 @@ describe('every text of an item is masked by itself', () => {
   });
 
   it('a text the door cannot clean is withheld, and the others still come', async () => {
-    const text = await printed(read({ basis: 'Bad words' }), async each =>
+    const text = await printed(read({ about: 'Bad words' }), async each =>
       each === 'Bad words' ? '[output withheld]' : await clean(each),
     );
-    should(text).containEql('Based on: [output withheld]');
-    should(text).containEql('The relay needs a home.');
+    should(text).containEql('You wanted: [output withheld]');
+    should(text).containEql('The relay is built.');
   });
 });
 
@@ -195,21 +194,19 @@ describe('the item as sections', () => {
     const sections = await sectionsOf(
       read({
         ...REGION,
-        basis: 'The plan of Friday.',
         context: 'The relay lets a phone reach this computer.',
         tabs: [{ id: 'costs', title: 'Costs', body: '| a | b |\n| - | - |\n| 1 | 2 |' }],
         links: { tasks: ['F12'], artifacts: [{ kind: 'plan', title: 'The plan', ref: 'docs/plan.md' }] },
       }),
     );
-    should(sections.map(section => section.name)).eql(['Overview', 'Context', 'Where we are now', 'Costs']);
+    should(sections.map(section => section.name)).eql(['Overview', 'Now', 'Costs']);
     should(sections[0]?.text.split('\n')).eql([
       'Title: Region choice',
       'Raised by: Lizzette',
       'State: open, waiting for you. Kind: choice.',
       'Waiting since: 2026-11-24T11:00:00.000Z (1 h ago).',
       'The question: Which region should the relay use?',
-      'What it is about: The relay needs a home.',
-      'Based on: The plan of Friday.',
+      'You wanted: The relay needs a home.',
       'Options:',
       '- eu-west — Near the owner.',
       '- us-east',
@@ -220,8 +217,7 @@ describe('the item as sections', () => {
       '- The plan: docs/plan.md',
     ]);
     should(sections.slice(1).map(section => section.text)).eql([
-      'The relay lets a phone reach this computer.',
-      'The relay is built.',
+      'The relay lets a phone reach this computer.\n\nThe relay is built.\n\nWhich region should the relay use?',
       '| a | b |\n| - | - |\n| 1 | 2 |',
     ]);
   });
@@ -269,17 +265,16 @@ describe('the item as sections', () => {
         tabs: [
           { id: 'plan', 'from-topic': 'plan' },
           { id: 'spec', 'from-work': 'spec', task: 'F12' },
-          { id: 'mine', title: 'Context', body: 'Mine' },
+          { id: 'mine', title: 'Now', body: 'Mine' },
         ],
       }),
     );
     should(sections.map(section => [section.name, section.text])).eql([
       ['Overview', sections[0]?.text],
-      ['Context (item)', 'C'],
-      ['Where we are now', 'The relay is built.'],
+      ['Now (item)', 'C\n\nThe relay is built.\n\nWhich region should the relay use?'],
       ['plan', 'This tab shows a page of the topic #T3. Read it in the Ferretry app.'],
       ['spec', 'This tab shows the spec of &F12. Read it in the Ferretry app.'],
-      ['Context', 'Mine'],
+      ['Now', 'Mine'],
     ]);
   });
 
@@ -314,16 +309,29 @@ describe('the item as sections', () => {
     ]);
   });
 
-  it('parts that were left out are not said, and an idea of its own is called one', async () => {
+  it('an item from before: what was left out is not said, every other word stands in Now, and an idea of its own is called one', async () => {
+    const { page, agenda, ...item } = wholeItem({}, { etag: 'A12.v4', answeredInChat: false });
+    const { overview: _overview, ...before } = page as Record<string, unknown>;
     const sections = await sectionsOf(
-      read({ about: 'not-needed', where: 'not-needed', idea: true }, { etag: 'A12.v4', answeredInChat: false }),
+      WholeAgendaSchema.parse({
+        ...item,
+        agenda: { ...agenda, premise: 'A home for it.', whereWeAre: 'Which region?' },
+        page: {
+          ...before,
+          leftOut: ['where', 'tabs'],
+          need: 'Which region?',
+          basis: 'The plan of Friday.',
+          idea: true,
+        },
+      }),
     );
-    should(sections.map(section => section.name)).eql(['Overview']);
+    should(sections.map(section => section.name)).eql(['Overview', 'Now']);
     const text = sections[0]?.text ?? '';
     should(text).containEql('Raised by: Lizzette (its own idea)');
     should(text).containEql('Kind: got-it. Revised: version 4.');
     should(text).containEql('Only the Ferretry app can answer this one.');
-    should(text).not.containEql('What it is about');
+    should(text).containEql('My idea: A home for it.');
+    should(sections[1]?.text).equal('Based on: The plan of Friday.\n\nWhich region?');
   });
 
   it('an item of a part of the program has no page: what it is about is the question, and its context comes whole', async () => {
@@ -335,8 +343,10 @@ describe('the item as sections', () => {
     });
     const sections = await sectionsOf(whole);
     should(sections[0]?.text).containEql('The question: The relay needs a home.');
-    should(sections[0]?.text).not.containEql('What it is about');
-    should(sections[1]).eql({ id: 'context', name: 'Context', text: 'All of it.' });
+    // It is the question already, so it does not stand there again as a line.
+    should(sections[0]?.text).not.containEql('About: ');
+    should(sections[1]?.name).equal('Now');
+    should(sections[1]?.text).containEql('All of it.');
     // No word of the daemon on it reads as: the app.
     should(whole.answeredInChat).be.false();
     should(wholeLine(await maskWhole(whole, clean))).equal(
@@ -344,8 +354,8 @@ describe('the item as sections', () => {
     );
   });
 
-  it('with neither a need nor an about, its title is what the line asks', async () => {
-    const whole = read({ about: 'not-needed', need: 'not-needed' });
-    should(wholeLine(await maskWhole(whole, clean))).equal('Region choice — Region choice');
+  it('one that asks nothing in words: the first line over its tabs is what the list says', async () => {
+    const whole = read({ context: 'The relay is built:', need: '- it runs\n- it is cheap' });
+    should(wholeLine(await maskWhole(whole, clean))).equal('Region choice — The relay needs a home.');
   });
 });

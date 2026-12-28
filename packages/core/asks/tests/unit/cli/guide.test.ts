@@ -1,28 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 import { WRITING_GUIDE } from '../../../cli/lib/guide.ts';
-import { wordsRead } from '../../../daemon/lib/topics/first-tab-words.ts';
+import { needOf } from '../../../contract/v2/index.ts';
+import { contextTooPoor } from '../../../daemon/lib/topics/context-cold.ts';
+import { firstTabProblem } from '../../../daemon/lib/topics/first-tab-words.ts';
 
 describe('the guide to writing for the owner', () => {
-  test('says what a context tells, with a bad example and a good one that would be taken', () => {
-    const [bad, good] = [...WRITING_GUIDE.matchAll(/ {2}context: "([^"]+)"/gu)].map(match => match[1] as string);
+  test('says what `now` tells, with a bad example and a good one that would be taken', () => {
+    const [bad, good] = [...WRITING_GUIDE.matchAll(/ {2}now: "([^"]+)"/gu)].map(match =>
+      (match[1] as string).replaceAll('\\n', '\n'),
+    );
     expect(bad).toContain('P95');
-    const sentences = (good as string).split(/(?<=\.)\s/u);
-    expect(sentences.length).toBeGreaterThanOrEqual(2);
-    expect(sentences.length).toBeLessThanOrEqual(4);
-    expect(WRITING_GUIDE).toContain('2 to 3 short sentences, about 35 words');
-    expect(wordsRead(good as string)).toBeLessThanOrEqual(40);
+    const overview = [{ label: 'Now', text: 'Three seconds, only the map is left' }];
+    const item = { type: 'choice' as const, title: 'What happens to the map?', overview };
+    expect(contextTooPoor({ ...item, now: `${bad}\n\nPick one.` })).toBeDefined();
+    expect(contextTooPoor({ ...item, now: good as string })).toBeUndefined();
+    expect(firstTabProblem({ now: good as string })).toBeUndefined();
+    expect(needOf(good as string)).toBe('Pick what happens to the map.');
   });
 
-  test('names each field of an item as the owner sees it', () => {
-    for (const [field, name] of [
-      ['need', 'What I need from you'],
-      ['about', 'What you wanted'],
-      ['basis', 'Based on'],
-      ['context', 'Context'],
-      ['where', 'Where we are'],
-      ['after', 'What happens after your answer'],
-    ])
-      expect(WRITING_GUIDE).toContain(`- \`${field}\`, "${name}": `);
+  test('names the two fields of an item, and none that is gone', () => {
+    expect(WRITING_GUIDE).toContain('- `overview`: 1 to 3 short lines that stand over the tabs');
+    expect(WRITING_GUIDE).toContain('- `now`: the first tab');
+    for (const gone of ['`about`', '`where`', '`need`', '`basis`', '`around`'])
+      expect(WRITING_GUIDE).not.toContain(gone);
   });
 
   test('says how a page is laid out and what goes where', () => {

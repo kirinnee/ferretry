@@ -209,20 +209,34 @@ describe('it stays at built', () => {
     expect(w.stage()).toBe('done');
   });
 
-  it('and the open questions are read once for all of them, and never where none gets that far', async () => {
+  it('and the open questions are read once for all that wait, and never where none gets that far', async () => {
     let reads = 0;
+    const ids = Array.from({ length: 300 }, (_, at) => `F${String(1000 + at)}` as TaskId);
     const asked = async () => {
       reads += 1;
-      return new Set<TaskId>();
+      return new Set<TaskId>(ids);
     };
-    const ids = Array.from({ length: 300 }, (_, at) => `F${String(1000 + at)}` as TaskId);
     const many = new Map(ids.map(id => [id, built({ task: { id } })]));
     const written: string[] = [];
     const ports = { tasks: async () => [...many.values()], get: async (id: TaskId) => many.get(id), asked };
     await world(built(), { ...ports, write: async id => void written.push(id) }).ends.tick();
-    expect([reads, written.length]).toEqual([1, 300]);
+    expect([reads, written.length]).toEqual([1, 0]);
     await world(built({ prs: [] }), { asked }).ends.tick();
     expect(reads).toBe(1);
+  });
+
+  it('when a question about it comes up while the look is on its way', async () => {
+    const open = new Set<TaskId>();
+    const w = world(built(), {
+      asked: async () => new Set(open),
+      waiting: async task => {
+        open.add(task.id);
+        return [];
+      },
+    });
+    await w.ends.tick();
+    expect(w.stage()).toBe('built');
+    expect(w.said).toEqual([]);
   });
 
   it('every one of them, where the open questions cannot be read', async () => {
