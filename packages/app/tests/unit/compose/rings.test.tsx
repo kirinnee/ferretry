@@ -9,7 +9,7 @@ import {
   useComposerRings,
 } from '../../../src/compose/rings.tsx';
 
-const context = { usedTokens: 100_000, windowTokens: 200_000, percent: 50, at: '2026-12-26T20:00:00.000Z' };
+const ctxUsage = { usedTokens: 100_000, windowTokens: 200_000, percent: 50, at: '2026-12-26T20:00:00.000Z' };
 
 function Claimer() {
   useComposerRings();
@@ -28,13 +28,13 @@ describe('rings', () => {
 
   test('the composer draws its own context ring until a panel claims the place', () => {
     const alone = render(
-      <ComposerRingsProvider context={context}>
+      <ComposerRingsProvider context={ctxUsage}>
         <ContextRingFallback />
       </ComposerRingsProvider>,
     );
     expect(alone.root.findAllByProps({ 'data-context-ring': '' }).length).toBeGreaterThan(0);
     const claimed = render(
-      <ComposerRingsProvider context={context}>
+      <ComposerRingsProvider context={ctxUsage}>
         <Claimer />
         <ContextRingFallback />
       </ComposerRingsProvider>,
@@ -47,8 +47,8 @@ describe('rings', () => {
       <RingsGroup
         note="work login · read 2 min ago"
         rings={[
-          { key: '5h', word: '5 h', short: '5h', percent: 34 },
-          { key: 'week', word: 'week', short: 'wk' },
+          { key: '5h', word: '5h', short: '5h', percent: 34 },
+          { key: 'week', word: '1w', short: '1w' },
         ]}
       />,
     );
@@ -65,13 +65,30 @@ describe('rings', () => {
 });
 
 describe('rings: compacting', () => {
+  test('no context ring is drawn while the context has no live number; one arrives, it stands', () => {
+    const seen = (context: typeof ctxUsage | undefined): boolean => {
+      function Row() {
+        const { context: spec } = useComposerRings();
+        return <RingsGroup rings={spec === undefined ? [] : [spec]} />;
+      }
+      const tree = render(
+        <ComposerRingsProvider {...(context === undefined ? {} : { context })}>
+          <Row />
+        </ComposerRingsProvider>,
+      );
+      return tree.root.findAllByProps({ 'data-ring': 'context' }).length > 0;
+    };
+    expect(seen(undefined)).toBe(false);
+    expect(seen(ctxUsage)).toBe(true);
+  });
+
   test('the context ring turns and says so while the harness compacts', () => {
     function Probe() {
       const { context } = useComposerRings();
       return <RingsGroup rings={context === undefined ? [] : [context]} />;
     }
     const tree = render(
-      <ComposerRingsProvider compacting context={context}>
+      <ComposerRingsProvider compacting context={ctxUsage}>
         <Probe />
       </ComposerRingsProvider>,
     );
@@ -86,8 +103,8 @@ describe('rings: the sheet’s middle column', () => {
     const mounted = await mount(
       <RingsGroup
         rings={[
-          { key: '5h', word: '5 h', short: '5h' },
-          { key: 'week', word: 'week', short: 'wk', percent: 40 },
+          { key: '5h', word: '5h', short: '5h' },
+          { key: 'week', word: '1w', short: '1w', percent: 40 },
         ]}
       />,
     );
