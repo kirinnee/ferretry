@@ -221,7 +221,8 @@ export function UpdatesView({
           hint={headlineSentence(view)}
           control={() => <Badge tone={badge.tone}>{badge.text}</Badge>}
         />
-        {preview ? null : (
+        {/* Never checked: the badge and the sentence above already say so; "Unknown" and "Last checked: Not checked yet" would say it twice more. */}
+        {preview || view.check.state === 'never' ? null : (
           <SettingRow
             name="Newest release"
             hint={`Last checked: ${lastCheckedWords(view)}`}

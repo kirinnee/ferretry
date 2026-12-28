@@ -4,7 +4,7 @@ import path from 'node:path';
 import { GitRepoWorktreeRows } from '../../../../daemon/adapters/worktrees/repo-git.ts';
 import { KernelGitRunner } from '../../../../daemon/adapters/git/runner.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
-import { cleanupTempDirectories, tempDirectory } from '../support/repository.ts';
+import { cleanupTempDirectories, setupGit, tempDirectory } from '../support/repository.ts';
 
 const REFUSED = { name: 'WorktreeError', code: 'invalid_common_directory' };
 
@@ -69,6 +69,26 @@ describe('the held repository and checkout access over the real roots', () => {
       'cancelled while opening',
     );
     expect(closed).toBe(1);
+  });
+
+  it('says of a linked checkout what it is only to a caller who may read that folder; to others it is like one that is not there', async () => {
+    const world = await worktreeRouteWorld('repo-access-two-folders');
+    const at = (folder: string, ...rest: readonly string[]) => path.join(world.repository.root, folder, ...rest);
+    // The daemon reaches both folders; this caller's only project is the first.
+    for (const folder of ['mine', 'theirs'])
+      await setupGit(world.repository.root, 'worktree', 'add', '-b', `feature/${folder}`, at(folder));
+    const authorize = async (folder: string) => {
+      if (folder !== at('mine') && !folder.startsWith(`${at('mine')}/`)) throw new Error('not one of your projects');
+    };
+    const answer = async (folder: string) =>
+      await world.io.repoAccess.repository(at(folder, '.git'), authorize).then(
+        () => undefined,
+        ({ name, code, message }: Error & { code?: string }) => ({ name, code, message }),
+      );
+    expect((await answer('mine'))?.code).toBe('linked_checkout');
+    const theirs = await answer('theirs');
+    expect(theirs).toMatchObject(REFUSED);
+    expect(theirs).toEqual(await answer('not-there'));
   });
 
   it('releases its pin when the authorization is withdrawn between holding the repository and proving it', async () => {

@@ -2,13 +2,14 @@ import { describeGrantRefusal, ferretOf, grantRefusalCode, STEP_UP_REQUIRED_CODE
 import { jsonResponse } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import { GIT_ACCOUNT_CAPS, GitGhEndpoints } from '../../../contract/index.ts';
+import { type GhActsConfig, ghActsRoutes } from '../../lib/gh-acts-page.ts';
 import { ghHelpArgs } from '../../lib/gh-format.ts';
 import { actorOf } from '../../routes.ts';
 import { mergeActOf } from '../merge-consent/target.ts';
 import type { GhRunner } from './gh-runner.ts';
 
 /** `POST /v1/git-accounts/gh/run`: Ferretry's `gh`. A refusal is a 200 `{refused}`: a sentence for the caller to print. */
-export function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
+function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
   return serveEndpoints(GitGhEndpoints, {
     run: async ({ call, body: request }) => {
       const ferret = ferretOf(call);
@@ -54,3 +55,9 @@ export function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
     },
   });
 }
+
+/** Every route about `gh`: Ferretry's own `gh` run, and the page "GitHub" that says what ferrets may do with it. */
+export const ghRoutes = (runner: Pick<GhRunner, 'run'>, config: GhActsConfig) => ({
+  ...ghRunRoutes(runner),
+  ...ghActsRoutes(config),
+});

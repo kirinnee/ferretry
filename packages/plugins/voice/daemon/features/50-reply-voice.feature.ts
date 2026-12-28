@@ -29,6 +29,8 @@ export default {
       ),
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
+      // Read at each line: a change in Settings is heard from the next sentence, and the file's absence or the key's is 1.0.
+      speed: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).replyVoice.speed ?? 1,
       native: { ...native, threads: () => replyNativeThreads(kernel.hostFacts.cpus) },
       start: () => host.channel('reply', 'reply voice') as ReplyThread,
       log: {

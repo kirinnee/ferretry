@@ -3,7 +3,7 @@
  * then only says what each answer means; the buttons stand at one place, whatever the item's length, so nobody scrolls to answer.
  *
  * ONE ROW exactly as wide as the box, equal parts, every answer filled alike (the badge alone says which one is recommended), 44 px high,
- * a label up to two lines, else all stand under each other.
+ * a label up to two lines, else all stand under each other. One exception: a yes that cannot be taken back is drawn as a danger, its no calm.
  *
  * Never here: what ALLOWS something (a permission, a Request's yes, a yes with a word to type), more than three, and anything that needs
  * more than one press. Those stay in the item, beside the words they are about.
@@ -11,9 +11,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../../shell.ts';
 import type { AskChoice } from './ask-need.tsx';
-
-/** How many answers still stand side by side over the box. */
-export const MOST_IN_DOCK = 3;
 
 export interface DockAnswersProps {
   readonly choices: readonly AskChoice[];
@@ -60,11 +57,12 @@ export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
           className="fy-dock-answer"
           data-answer={choice.key}
           data-recommended={choice.recommended === true ? '' : undefined}
+          data-tone={choice.tone}
           disabled={disabled}
           key={choice.key}
           onClick={choice.onPress}
           type="button"
-          variant="primary"
+          variant={choice.tone === 'danger' ? 'destructive' : choice.tone === 'calm' ? 'secondary' : 'primary'}
         >
           <span className="fy-dock-answer__label">{choice.label}</span>
           {/* Every answer is filled alike; the recommended one carries "My pick" on its upper edge (never when it is the only answer). */}
