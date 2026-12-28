@@ -2,7 +2,7 @@
  * NOT NEEDED CLOSES AT THE PRESS (owner, 27 Dec 2026: "not needed == dismissed"), and one line over whatever comes next says so, with an Undo that
  * leaves no trace with the ferret: on the item's page, in Answer quickly, and back in the chat.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   ensureDom,
   forgetPageLines,
@@ -29,9 +29,14 @@ ensureDom();
 parkLongWaits();
 
 let mounted: Mounted | null = null;
-afterEach(async () => {
+/** The page's lines live as long as the page: one that another file said is no line of these rows. */
+const forgetSaid = (): void => {
   forgetPageLines();
   answeredNotice.clear();
+};
+beforeEach(forgetSaid);
+afterEach(async () => {
+  forgetSaid();
   await mounted?.unmount();
   mounted = null;
 });
