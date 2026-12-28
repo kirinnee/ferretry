@@ -18,7 +18,7 @@ export interface FolderFile {
   readonly bytes: number;
 }
 
-export interface FolderPage {
+interface FolderPage {
   readonly id: string;
   readonly file: string;
   readonly title: string;
