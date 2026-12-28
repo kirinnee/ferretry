@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type ChosenFerretAccount, NEW_FERRET_ACCOUNT_SLOT } from '@ferretry/core-ferrets/contract';
+import { ARRIVING, arrived } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, useState } from 'react';
 import half from '../../../app/index.ts';
@@ -88,11 +89,12 @@ const draw = async (routes: Record<string, unknown>, calls: Call[], page: Page) 
     noAccounts: null,
   };
   const view = await mount(
-    <Suspense fallback={null}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props} />
     </Suspense>,
   );
   mounted.push(view);
+  await arrived(view, 'the new-ferret panel');
   await settle();
   return view;
 };
@@ -117,7 +119,7 @@ const drawInStatefulPage = async (routes: Record<string, unknown>, calls: Call[]
     seen.renders += 1;
     seen.last = chosen;
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={ARRIVING}>
         <Panel
           fallbackId="agent-fallback"
           fallbackPlaceholder="runtime"
@@ -135,6 +137,7 @@ const drawInStatefulPage = async (routes: Record<string, unknown>, calls: Call[]
   }
   const view = await mount(<Page />);
   mounted.push(view);
+  await arrived(view, 'the new-ferret panel');
   await settle();
   return seen;
 };

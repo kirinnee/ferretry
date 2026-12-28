@@ -3,7 +3,7 @@ import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
-import { WithViewPlace } from '@ferretry/app/testing';
+import { settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import { PlainEditor, useDiscardAsk } from '../../../../app/features/files/file-edit-panel.tsx';
 import { DraftRegistry, draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
@@ -53,14 +53,17 @@ afterEach(() => {
   }
 });
 
-/** Real turns of the loop (the editor is its own chunk), until `ready` says what the test is waiting for (at most 3 s). */
+/** The editor and the conflict view are chunks of their own: the page says so, in this line, until the first draw of one has its chunk. */
+const onItsWay = (): string | undefined =>
+  document.body.querySelector('[data-loading="page"]')?.textContent ?? undefined;
+/** Three real turns of the loop, then until no chunk is on its way any more and `ready` says what the test is waiting for. */
 const settle = async (ready?: () => boolean): Promise<void> => {
-  await interact(async () => {
-    for (let turn = 0; turn < 300; turn += 1) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-      if (turn >= 2 && (ready === undefined || ready())) return;
-    }
-  });
+  for (let turn = 0; turn < 3; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+  await settleUntil(
+    () => onItsWay() === undefined && (ready === undefined || ready()),
+    () => onItsWay() ?? 'what the press brings up',
+    interact,
+  );
 };
 const byLabel = (container: HTMLElement, label: string): HTMLElement =>
   must(container.querySelector<HTMLElement>(`[aria-label="${label}"]`), `an element labelled ${label}`);
@@ -152,7 +155,8 @@ describe('the Edit button', () => {
       const button = must(mounted.container.querySelector<HTMLElement>('[data-fs-edit]'), 'the Edit button');
       expect(button.getAttribute('aria-disabled')).toBe('true');
       expect(button.getAttribute('title')).toContain('too large');
-      await press(mounted.container, '[data-fs-edit]');
+      await interact(() => button.click());
+      await settle();
       expect(mounted.container.textContent).toContain('too large to edit');
       expect(mounted.container.querySelector('.cm-content')).toBeNull();
     } finally {
