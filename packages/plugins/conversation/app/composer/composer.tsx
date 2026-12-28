@@ -396,7 +396,7 @@ function ComposerReferenceStrip({
               </span>
             )}
             <button
-              aria-label={`Remove ${reference.raw} from this message`}
+              aria-label={`Remove ${reference.raw}${words === '' ? '' : ` (${words})`} from this message`}
               // A REAL 44px box, not an overflowing pseudo-element. The first
               // version expanded the hit area with `-inset-[11px]`, which reached
               // 11px into the neighbouring chip: two adjacent removals then

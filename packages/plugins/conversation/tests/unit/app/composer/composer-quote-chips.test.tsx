@@ -36,10 +36,11 @@ it('says the first words of each quote, and nothing beside a reference that head
   const chips = [...container.querySelectorAll('[data-composer-reference]')].map(chip => [
     chip.getAttribute('data-composer-reference'),
     chip.querySelector('[data-composer-reference-words]')?.textContent,
+    chip.querySelector('button')?.getAttribute('aria-label'),
   ]);
   expect(chips).toEqual([
-    ['^A1', 'the bench is short'],
-    ['^A1', 'a gate'],
-    ['^A1', undefined],
+    ['^A1', 'the bench is short', 'Remove ^A1 (the bench is short) from this message'],
+    ['^A1', 'a gate', 'Remove ^A1 (a gate) from this message'],
+    ['^A1', undefined, 'Remove ^A1 from this message'],
   ]);
 });
