@@ -118,7 +118,8 @@ describe('the tabs of a task', () => {
   });
 
   it('never opens on Task when nothing is written there: the spec that was approved is open, and Task still has its tab', async () => {
-    const one = { version: 1, bytes: 9, markdown: '# Kettle\n\n## Goal\n\nHot water.\n' };
+    const markdown = '# Kettle\n\n## Goal\n\nHot water.\n';
+    const one = { version: 1, bytes: new TextEncoder().encode(markdown).length, markdown };
     const bare = await open(specTask({}, { stage: 'work', spec: one }));
     expect(tabsOf(bare.root).open).toBe('spec');
     expect(bare.root.querySelector('[data-task-page]')?.textContent).toContain('Hot water.');
