@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   ANSWER_IN_APP,
+  answerEnd,
   GH_FINAL_QUESTION_KEY,
+  GH_FOR_HOUR,
+  GH_LEAVE_QUESTION_KEY,
   GH_QUESTION_KEY,
   isRightQuestion,
   MERGE_QUESTION_KEY,
@@ -451,4 +454,13 @@ describe('a question for a right keeps its words', () => {
     expect((await byOlder(device(), await mergeQuestion(), 'No', null)).status).toBe(200);
     expect((await byOlder(device(), await mergeQuestion('git-accounts', 'other:'), 'Yes', null)).status).toBe(200);
   });
+});
+
+test('the end of a yes that lasts an hour counts from now, on that button of that question alone', () => {
+  const leave = { raiser: 'git-accounts', raiseKey: `${GH_LEAVE_QUESTION_KEY}1` };
+  expect(answerEnd(leave, GH_FOR_HOUR, 1_000)).toBe(3_601_000);
+  for (const choice of ['Allow once', 'For today', 'No']) expect(answerEnd(leave, choice, 1_000)).toBeUndefined();
+  expect(answerEnd({ ...leave, raiser: 'board' }, GH_FOR_HOUR, 1_000)).toBeUndefined();
+  expect(answerEnd({ ...leave, raiseKey: `${GH_FINAL_QUESTION_KEY}1` }, GH_FOR_HOUR, 1_000)).toBeUndefined();
+  expect(answerEnd({ raiser: 'git-accounts' }, GH_FOR_HOUR, 1_000)).toBeUndefined();
 });

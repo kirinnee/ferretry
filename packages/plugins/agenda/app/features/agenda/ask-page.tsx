@@ -31,7 +31,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
+import { useRequestComing, useRequestHeld, useRequestOnScreenTitle, viewerClock } from '@ferretry/app';
+import { useNow } from '@ferretry/app/ui';
 import { flushSync } from 'react-dom';
 import {
   AGENDA_CONVERSATION_SLOT,
@@ -68,7 +69,7 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
-import { answerTone } from '@ferretry/core-asks/contract/v2';
+import { answerEnd, answerTone } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -318,6 +319,7 @@ export function AskPage({
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
+  const now = useNow();
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
@@ -842,7 +844,13 @@ export function AskPage({
     shown?.recommendation,
     answers.map(answer => answer.label),
   );
-  const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
+  const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
+  /** A yes that lasts from the press says its end as of now, not as of the question, before what it opens. */
+  const detailOf = ({ label, description }: { readonly label: string; readonly description?: string | undefined }) => {
+    const end = answerEnd(right, label, now);
+    return end === undefined ? description : [`Until ${viewerClock(end)}.`, description].filter(Boolean).join(' ');
+  };
+  const details = new Map((shown?.options ?? []).map(option => [option.label, detailOf(option)]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
   /** Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. */
   const wordsAnswer = open && readyRound !== undefined && takesWords(subject.raisedBy, readyRound);
@@ -892,7 +900,7 @@ export function AskPage({
             label: answer.label,
             detail: details.get(answer.label),
             recommended: answer.label === recommended.label,
-            tone: answerTone({ raiser: subject.raiser, raiseKey: shown?.raiseKey }, answer.label),
+            tone: answerTone(right, answer.label),
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);
