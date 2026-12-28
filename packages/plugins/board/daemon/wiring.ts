@@ -33,7 +33,7 @@ import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import { entryOfKey, AsksTaskAskReader, AsksOptIn, AsksThreads, isBoardKey } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
-import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
+import { assembleTopics, type BoardTopics, namedTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { KernelLoopDecisions } from './adapters/store/loop-decisions.ts';
@@ -455,6 +455,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     rounds,
     loops,
     threads,
+    olderTopics: namedTopics(cardsDb, store, {
+      asks,
+      ownerOn: async (ferret, task) => await builtFirst.ledger.ownerOn(ferret, task),
+      projectOf: async ferret => await projectBoards.projectOf(ferret),
+    }),
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     note: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
     warn: (message: string) => diagnostics.warn(message),

@@ -12,6 +12,7 @@
  * | `claimWaits`       | a SHIP wait the daemon wrote, no override        | `card_links` `depends` rows, `state` |
  * | `askedAt`          | the Board's line {@link askedAtNote}             | `card_links` `asked-at` row, `state_at` |
  * | `topicAt`          | its {@link putOnNote} or {@link movedOnNote}     | `card_links` `topic-at` row, `state_at` |
+ * | `topicNamed`       | {@link namedOnNote}; any other such line ends it | the same row, `state`                  |
  *
  * A fact new since a release stands in `card_links`, never in the body: {@link CardFactsSchema} is strict, so the program before would refuse the
  * whole task, and it reads only the kinds of rows it knows.
@@ -23,6 +24,8 @@ import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } f
 import type { TaskEvent } from './wire.ts';
 import { isShipWait } from './work-blocks.ts';
 
+/** The `card_links.state` of a `topic-at` row whose topic the owner named. */
+export const TOPIC_NAMED_STATE = 'named';
 /** The `card_links.state` of a `depends` row the daemon wrote when a claim queued the card. */
 export const CLAIM_WAIT_STATE = 'claim';
 
@@ -32,6 +35,9 @@ export const askedAtNote = (at: string): string => `${ASKED_AT}${at}`;
 const PUT_ON = 'put on the topic ';
 /** The Board's line in the story of a task that was put on a topic at its triage. `topic`: as people read it (`#T12`). */
 export const putOnNote = (topic: string): string => `${PUT_ON}${topic} at its triage`;
+const NAMED = ', which the owner named';
+/** The same line where the topic is one its ferret did not raise: the owner's own message named it. */
+export const namedOnNote = (topic: string): string => `${putOnNote(topic)}${NAMED}`;
 /** The same line for a task that was moved there from another topic. */
 export const movedOnNote = (topic: string): string => `${PUT_ON}${topic} by a move`;
 
@@ -48,6 +54,8 @@ export const CardFactsSchema = z.strictObject({
   askedAt: BoardInstantSchema.optional(),
   /** When it was put on its topic, by its triage or by a move; absent: it was made there. */
   topicAt: BoardInstantSchema.optional(),
+  /** It was put there because the owner named the topic, which its ferret did not raise. */
+  topicNamed: z.literal(true).optional(),
 });
 export type CardFacts = z.infer<typeof CardFactsSchema>;
 
@@ -113,7 +121,10 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
     case 'note': {
       // Only the Board's own line sets a moment: a ferret's note with the same words is a note.
       if (event.actor.kind !== 'daemon') return facts;
-      if (event.text.startsWith(PUT_ON)) return { ...facts, topicAt: event.at };
+      if (event.text.startsWith(PUT_ON)) {
+        const { topicNamed: _before, ...rest } = facts;
+        return { ...rest, topicAt: event.at, ...(event.text.endsWith(NAMED) ? { topicNamed: true as const } : {}) };
+      }
       const asked = event.text.startsWith(ASKED_AT)
         ? BoardInstantSchema.safeParse(event.text.slice(ASKED_AT.length))
         : undefined;
