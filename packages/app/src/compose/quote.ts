@@ -167,6 +167,24 @@ export const sourcedQuote = (selection: string, from: QuoteFrom = {}): string =>
   return head === '' ? quote : `${head}\n${quote}`;
 };
 
+/** As much of a quote's first line as a small label has room for. */
+const FIRST_WORDS_CHARS = 60;
+
+/**
+ * The first words of the quote that stands under a reference as {@link sourcedQuote} writes it, for a label that tells two quotes of one
+ * thing apart. `start` and `end` are the reference's place in `text`; '' where it does not head a quote.
+ */
+export const quotedFirstWords = (text: string, start: number, end: number): string => {
+  if (/\S/u.test(text.slice(text.lastIndexOf('\n', start - 1) + 1, start))) return '';
+  const [, quote = ''] = /^[^\n]*\n((?:>[^\n]*(?:\n|$))+)/u.exec(text.slice(end)) ?? [];
+  const line = quote
+    .split('\n')
+    .map(each => each.slice(1).replace(/\s+/gu, ' ').trim())
+    .find(each => each !== '');
+  const signs = [...(line ?? '')];
+  return signs.length > FIRST_WORDS_CHARS ? `${signs.slice(0, FIRST_WORDS_CHARS).join('').trimEnd()}…` : signs.join('');
+};
+
 /**
  * The new composer value with a finished quote in it.
  *
