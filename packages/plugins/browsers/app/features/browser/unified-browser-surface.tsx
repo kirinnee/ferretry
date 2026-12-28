@@ -69,7 +69,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentType, type Reac
 import type { BrowserLoginSnapshot } from '../../lib/browser-login.ts';
 import { type BrowserDaemon, browserSessionKey, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
 import { pageQuote } from '../../lib/page-quote.ts';
-import { deliverQuote } from '@ferretry/app';
+import { composerQuoteTarget, deliverQuote, quoteBoxInFront } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 /** Full screen for the whole surface: the frame owns the state and hands the bar the toggle. */
 interface SurfaceFullscreen {
@@ -525,10 +525,16 @@ export function UnifiedBrowserSurface({
             title: activePage.title,
           });
   /** The page's words cannot be marked, so its picture goes with the quote: what the person sees, looked up at the press. */
+  const pictureNow = (): Blob | undefined =>
+    engine === 'remote' && activePage !== undefined ? remoteRef.current?.picture(activePage.id) : undefined;
+  /** Whether a press brings the picture along: the button says so before it is pressed. */
+  const quotesPicture = (): boolean => {
+    const box = quoteBoxInFront(daemon.daemonId);
+    return box !== null && composerQuoteTarget(box)?.addFiles !== undefined && pictureNow() !== undefined;
+  };
   const quotePage = (): void => {
     if (quoted === undefined) return;
-    const picture =
-      engine === 'remote' && activePage !== undefined ? remoteRef.current?.picture(activePage.id) : undefined;
+    const picture = pictureNow();
     deliverQuote(
       quoted.text,
       { daemon: daemon.daemonId, ...quoted.from },
@@ -717,7 +723,7 @@ export function UnifiedBrowserSurface({
         {quoted === undefined ? null : (
           <Button type="button" variant="ghost" onClick={quotePage} className={item}>
             <MessageSquareQuote size={16} aria-hidden="true" className="shrink-0" />
-            Quote this page
+            {quotesPicture() ? 'Quote this page and its picture' : 'Quote this page'}
           </Button>
         )}
         <Button
