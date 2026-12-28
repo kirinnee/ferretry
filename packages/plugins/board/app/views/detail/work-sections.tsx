@@ -10,6 +10,7 @@ import { Check } from 'lucide-react';
 import { useState } from 'react';
 import type { BoardResult } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
+import { STILL_SAVING, useStillSaving } from '../../hooks/use-still-saving.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
 import { DetailSection } from './board-detail-sections.tsx';
@@ -97,6 +98,7 @@ export function ApproveSpec({
     pending: false,
     refusal: null,
   });
+  const still = useStillSaving(state.pending);
   const press = (): void => {
     setState({ pending: true, refusal: null });
     const refused = (sentence: string | null): void => setState({ pending: false, refusal: sentence });
@@ -108,7 +110,8 @@ export function ApproveSpec({
   return (
     <div className="fy-work-approve">
       <button className="kt-btn" data-variant="primary" disabled={state.pending || waits} onClick={press} type="button">
-        <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
+        <Check aria-hidden="true" size={12} />{' '}
+        {state.pending ? (still ? STILL_SAVING : 'Saving…') : `Approve version ${String(version)}`}
       </button>
       {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
       {state.refusal === null ? null : (

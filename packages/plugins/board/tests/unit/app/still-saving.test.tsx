@@ -1,0 +1,78 @@
+/** A save that takes long: the button cannot be pressed twice, and after two seconds it says that it is still at it. Every name is invented. */
+import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { boardErr, type BoardResult } from '../../../contract/index.ts';
+import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
+import type { CommentOutcome } from '../../../app/hooks/use-design-comments.ts';
+import { STILL_SAVING, STILL_SAVING_MS } from '../../../app/hooks/use-still-saving.ts';
+import type { BoardWriteError } from '../../../app/lib/board-client.ts';
+import { CommentBox } from '../../../app/views/detail/comment-thread.tsx';
+import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
+
+ensureDom();
+let view: Mounted | null = null;
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+});
+const pass = async (ms: number): Promise<void> => await interact(async () => void jest.advanceTimersByTime(ms));
+
+describe('a save that takes long', () => {
+  it('the yes says so after two seconds, takes one press, and then what the machine said', async () => {
+    jest.useFakeTimers();
+    try {
+      const end = Promise.withResolvers<BoardResult<unknown, BoardWriteError>>();
+      let presses = 0;
+      const approve = () => {
+        presses += 1;
+        return end.promise;
+      };
+      view = await mount(<ApproveSpec onApprove={approve} version={2} waits={false} />);
+      const root = view.container;
+      const button = must(root.querySelector('button'), 'the yes');
+      await interact(() => button.click());
+      expect(button.textContent).toContain('Saving…');
+      await pass(STILL_SAVING_MS - 1);
+      expect(button.textContent).toContain('Saving…');
+      await pass(1);
+      expect(button.textContent).toContain(STILL_SAVING);
+      await interact(() => button.click());
+      expect(presses).toBe(1);
+      await interact(async () =>
+        end.resolve(boardErr({ status: 503, message: BOARD_UNSURE_MESSAGE, boardCode: null })),
+      );
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe(BOARD_UNSURE_MESSAGE);
+      expect(button.textContent).toContain('Approve version 2');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('the box of a comment says so beside the words, and why it was not kept', async () => {
+    jest.useFakeTimers();
+    try {
+      const end = Promise.withResolvers<CommentOutcome>();
+      view = await mount(
+        <CommentBox
+          done="Keep"
+          first="water it"
+          label="Your comment"
+          onClose={() => undefined}
+          onSay={() => end.promise}
+        />,
+      );
+      const root = view.container;
+      await interact(() => must(root.querySelector<HTMLButtonElement>('button[type="submit"]'), 'Keep').click());
+      await pass(STILL_SAVING_MS - 1);
+      expect(root.querySelector('[role="status"]')).toBeNull();
+      await pass(1);
+      expect(root.querySelector('[role="status"]')?.textContent).toBe(STILL_SAVING);
+      await interact(async () => end.resolve({ kind: 'failed', why: BOARD_UNSURE_MESSAGE }));
+      expect(root.querySelector('[role="status"]')).toBeNull();
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe(BOARD_UNSURE_MESSAGE);
+      expect(root.querySelector('textarea')?.value).toBe('water it');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

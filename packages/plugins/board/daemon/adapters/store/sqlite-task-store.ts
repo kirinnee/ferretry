@@ -35,6 +35,7 @@ import {
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { readClosedCount } from './closed-count.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
@@ -207,7 +208,7 @@ export class SqliteTaskStore implements BoardStore {
       load: id => this.load(id, DEFAULT_TAIL),
       nextOf: prefix => this.nextOf(prefix),
       cardStatements: (task, loaded) => this.cardStatements(task, loaded),
-      unwrap: result => this.unwrap(result),
+      unwrap: result => this.saved(result),
       wrote: async (task, before) => await this.topicWake.written(task, before),
     };
   }
@@ -225,7 +226,7 @@ export class SqliteTaskStore implements BoardStore {
     const prefix = TASK_KIND_PREFIX[kind];
     return await this.options.serial.run('board:counters', async () => {
       const next = await this.nextOf(prefix);
-      this.unwrap(
+      this.saved(
         await this.db.mutate({
           request: self(`counter:${prefix}:${next}`),
           statements: [counterStatement(prefix, next)],
@@ -273,7 +274,7 @@ export class SqliteTaskStore implements BoardStore {
         changes: [{ entity: 'card', id, tombstone: false }],
       });
       await this.tree.refuse(sent, task, tree.depthAt);
-      if (this.unwrap(sent).replayed) throw staleError();
+      if (this.saved(sent).replayed) throw staleError();
       await this.topicWake.written(task, undefined);
       return { id, replayed: false, result: decision.result };
     });
@@ -835,6 +836,11 @@ export class SqliteTaskStore implements BoardStore {
     if (result.ok) return result.value;
     throw refusalOf(result.error);
   }
+
+  private saved<V>(result: DbResult<V>): V {
+    if (result.ok) return result.value;
+    throw writeRefusalOf(result.error);
+  }
 }
 
 const parseEvent = (data: string): TaskEvent | undefined => {
@@ -845,6 +851,12 @@ const parseEvent = (data: string): TaskEvent | undefined => {
     return undefined;
   }
 };
+
+/** What a WRITE is refused with: as a read, but for the one that got no answer, which nobody can call unsaved. */
+export const writeRefusalOf = (failure: DbFailure): Error =>
+  failure.kind === 'timeout'
+    ? new BoardUnavailableError('the board database did not answer a write in time', BOARD_UNSURE_MESSAGE)
+    : refusalOf(failure);
 
 export function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {

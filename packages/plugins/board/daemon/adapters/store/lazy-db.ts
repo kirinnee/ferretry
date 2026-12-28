@@ -6,7 +6,17 @@
  * a worker that never started.
  */
 import type { Clock, StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
-import { type DbResult, type WorkerDb, openWorkerDb, StoreDamagedError } from '@ferretry/kernel/worker-db';
+import {
+  type CallOptions,
+  DB_LIMITS,
+  type DbFailure,
+  type DbResult,
+  type Mutation,
+  type MutationAnswer,
+  openWorkerDb,
+  StoreDamagedError,
+  type WorkerDb,
+} from '@ferretry/kernel/worker-db';
 import { err, milliseconds } from '@ferretry/std';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 
@@ -31,6 +41,16 @@ const OPEN_AGAIN_MS = [100, 400] as const;
 const TOLD_AGAIN_MS = 60_000;
 /** No new try after this long: the call answers. */
 const OPEN_CALL_MS = 2_000;
+/**
+ * How long a write may take in all while the thread is silent, counted from the first call that got no answer, and shared by every write: they stand
+ * in a row behind one lock, so a wait of its own for each would add up. A silent thread is replaced after 10 s, and after 17 s when it is stuck
+ * fast: that one does not fit. It must stay under the 20 s after which the app itself gives a machine up.
+ */
+export const SILENT_WRITE_MS = 15_000;
+/** The rest between two tries of one write. */
+const WRITE_AGAIN_MS = 500;
+/** What a write is refused with when it certainly was not made. Anything else, after a try without an answer, leaves it open. */
+const NOT_MADE: ReadonlySet<DbFailure['kind']> = new Set(['stale', 'conflict', 'caller-full', 'too-large', 'damaged']);
 
 export function lazyBoardDb(ports: {
   readonly workers: WorkersPort;
@@ -92,14 +112,51 @@ export function lazyBoardDb(ports: {
       return result;
     }
   };
+  /** Since when the thread has given no answer; absent while it answers. */
+  let silentSince: number | undefined;
+  /** The thread answered (a value, or a refusal that it alone can give): the silence is over. */
+  const heard = <T>(answer: DbResult<T>): DbResult<T> => {
+    if (answer.ok || NOT_MADE.has(answer.error.kind)) silentSince = undefined;
+    return answer;
+  };
+  /**
+   * A write whose wait ran out may have been made: its answer is what is missing. So the very same write is sent again: its request id stands in the
+   * file's own transaction, so it is made once. Found there after OUR try without an answer, it is ours and told as made; found there by a first
+   * try it is somebody else's, and told as found. (An answer found there names no statements: the design store then takes no loose file away, and
+   * retention counts none moved; both do it at their next pass.) Still open when the time is over: `timeout`, which says that nobody knows.
+   */
+  const written = async (mutation: Mutation, options?: CallOptions): Promise<DbResult<MutationAnswer>> => {
+    const once = async (within?: number): Promise<DbResult<MutationAnswer>> => {
+      const db = await open();
+      if (!db.ok) return db;
+      return heard(
+        await db.value.mutate(mutation, within === undefined ? options : { ...options, deadlineMs: within }),
+      );
+    };
+    const began = ports.clock.nowMs();
+    const first = await once();
+    if (first.ok || first.error.kind !== 'timeout') return first;
+    silentSince = Math.min(silentSince ?? began, began);
+    for (;;) {
+      const now = ports.clock.nowMs();
+      // The computer's clock was set back: the silence begins now rather than lasting for that step.
+      if (silentSince !== undefined && silentSince > now) silentSince = now;
+      const left = (silentSince ?? began) + SILENT_WRITE_MS - now;
+      if (left <= WRITE_AGAIN_MS) return first;
+      await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
+      const again = await once(Math.min(DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS));
+      if (again.ok) return again.value.replayed ? { ok: true, value: { ...again.value, replayed: false } } : again;
+      if (NOT_MADE.has(again.error.kind)) return again;
+    }
+  };
   return {
     read: async (sql, params, options) => {
       const db = await open();
-      return db.ok ? await db.value.read(sql, params, options) : db;
+      return db.ok ? heard(await db.value.read(sql, params, options)) : db;
     },
     page: async (sql, params, options) => {
       const db = await open();
-      return db.ok ? await db.value.page(sql, params, options) : db;
+      return db.ok ? heard(await db.value.page(sql, params, options)) : db;
     },
     claim: async (limit, leaseMs, options) => {
       const db = await open();
@@ -117,10 +174,7 @@ export function lazyBoardDb(ports: {
       const db = await open();
       return db.ok ? await db.value.changesSince(since, limit, options) : db;
     },
-    mutate: async (mutation, options) => {
-      const db = await open();
-      return db.ok ? await db.value.mutate(mutation, options) : db;
-    },
+    mutate: written,
     close: async () => {
       const current = opening;
       opening = undefined;

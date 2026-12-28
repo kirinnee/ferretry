@@ -29,6 +29,7 @@ import {
   findParams,
   PHONE_PAGE,
 } from './board-model.ts';
+import { BOARD_UNSURE_MESSAGE } from '../../contract/unsure.ts';
 import type { DaemonConnection } from './machine.ts';
 import {
   type BoardErrorCode,
@@ -276,22 +277,42 @@ const writeError = (status: number, message: string, code: unknown): BoardWriteE
   return { status, message, boardCode: named.success ? named.data : null };
 };
 
-/** One write: sent with the action key, its refusal returned as a value. */
+/**
+ * The ids of the writes nobody answered yet, by WHAT was written: pressed again with the same words it is the same request, so the machine makes it
+ * once, also when the first one was saved and only its answer was lost. Other words are another request.
+ */
+const unanswered = new WeakMap<object, Map<string, string>>();
+const idsOf = (client: object): Map<string, string> => {
+  const held = unanswered.get(client) ?? new Map<string, string>();
+  unanswered.set(client, held);
+  return held;
+};
+/** The machine said what became of it: done, or refused (then nothing changed). A failure of its own, or none at all, leaves that open. */
+const answered = (status: number): boolean => status >= 400 && status < 500;
+
+/** One write: sent with the caller's own action key, else with the id of what it writes; its refusal returned as a value. */
 const write = async <Answer, Error>(
   client: Pick<PluginClient, 'call'>,
   route: string,
-  init: Parameters<PluginClient['call']>[1] & { readonly headers: Readonly<Record<string, string>> },
+  init: Parameters<PluginClient['call']>[1],
   parse: (answer: unknown) => Answer | undefined,
   failed: (status: number, message: string, code: unknown) => Error,
   unreadable: string,
 ): Promise<BoardResult<Answer, Error>> => {
+  const ids = idsOf(client);
+  const what = JSON.stringify([route, init?.params, init?.body]);
+  const own = init?.headers?.[REQUEST_ID_HEADER];
+  const id = own ?? ids.get(what) ?? crypto.randomUUID();
+  if (own === undefined) ids.set(what, id);
   let answer: unknown;
   try {
-    answer = await client.call(route, init as Parameters<PluginClient['call']>[1]);
+    answer = await client.call(route, { ...init, headers: { [REQUEST_ID_HEADER]: id } });
   } catch (reason) {
     const refusal = refusalOf(reason);
+    if (answered(refusal.status)) ids.delete(what);
     return boardErr(failed(refusal.status, refusal.message, refusal.code));
   }
+  ids.delete(what);
   const parsed = parse(answer);
   return parsed === undefined ? boardErr(failed(0, unreadable, undefined)) : boardOk(parsed);
 };
@@ -420,7 +441,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     return await write(
       client,
       'POST /v1/board/tasks/:taskId',
-      { params: { taskId: id }, body: checked.data, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
+      { params: { taskId: id }, body: checked.data },
       answer => {
         const parsed = safeReadTask(answer);
         return parsed.success ? parsed.data : undefined;
@@ -479,7 +500,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     await write(
       client,
       'POST /v1/board/tasks/:taskId/design/approve',
-      { params: { taskId: id }, body: { version }, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
+      { params: { taskId: id }, body: { version } },
       answer => {
         const parsed = DesignWriteAnswerSchema.safeParse(answer);
         return parsed.success ? parsed.data : undefined;
@@ -501,7 +522,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     return await write(
       client,
       route,
-      { params: { taskId: id, ...params }, body, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
+      { params: { taskId: id, ...params }, body },
       answer => {
         if (act.kind === 'send') {
           const sent = DesignCommentsSentSchema.safeParse(answer);
@@ -523,7 +544,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     return await write(
       client,
       'POST /v1/board/tasks',
-      { body: checked.data, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
+      { body: checked.data },
       answer => {
         const parsed = safeReadTask(answer);
         return parsed.success ? parsed.data : undefined;
@@ -543,7 +564,7 @@ export const approveSpec = async (
   client: BoardClient,
   id: TaskId,
   version?: number,
-  key: string = crypto.randomUUID(),
+  key?: string,
 ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> =>
   await write(
     client,
@@ -551,7 +572,7 @@ export const approveSpec = async (
     {
       params: { taskId: id },
       body: version === undefined ? {} : { version },
-      headers: { [REQUEST_ID_HEADER]: key },
+      ...(key === undefined ? {} : { headers: { [REQUEST_ID_HEADER]: key } }),
     },
     answer => {
       try {
@@ -566,6 +587,7 @@ export const approveSpec = async (
 
 /** What a button says when the yes was refused: the daemon's own sentence for a refusal it named, a plain one for the rest. */
 export const specApprovalRefusal = (error: BoardWriteError): string => {
+  if (error.message === BOARD_UNSURE_MESSAGE) return error.message;
   if (error.status === 0) return `Could not reach the daemon: ${error.message}`;
   if (error.status === 403) return `Only the owner can say yes here: ${error.message}`;
   if (error.status === 409 || error.status === 400 || error.status === 422) return error.message;
