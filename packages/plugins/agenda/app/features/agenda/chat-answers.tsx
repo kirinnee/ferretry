@@ -8,12 +8,15 @@
  *   the machine and stands here anew; nothing is sent a second time by itself.
  * - THE BOX IS NOT PART OF IT: words, files and a place in it are a message to the ferret. They never go with an answer, and stay where they are.
  *   The buttons take neither the focus nor the caret from it, and there is no key and no swipe that answers.
+ * - THE BOX COMES FIRST: where the box and the answers do not both fit (a low screen, long answers, a file in the box), the answers fold away until
+ *   they do (`useFootFull`), and the question's line leads to them.
  */
 
 import { ChevronRight, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
+import { useFootFull } from '../../hooks/use-foot-room.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -152,7 +155,7 @@ function Answers({
           onPress: () => press(() => act(answer.key, answer.body(''), {}, choiceSent(answer.label))),
         }))
       : roundChoices(ready, picked => press(() => reply(ready, picked, {})));
-  if (
+  const hidden =
     shown === undefined ||
     shown.state !== 'open' ||
     phase.kind === 'sent' ||
@@ -166,9 +169,10 @@ function Answers({
       round: ready,
       choices,
       wordy: answers.some(answer => answer.needsText),
-    })
-  )
-    return null;
+    });
+  const content = useRef<HTMLDivElement | null>(null);
+  const full = useFootFull(content, !hidden);
+  if (hidden) return null;
   return (
     <section aria-label="A question for you" className="fy-chat-answers" data-chat-answers={row.id} ref={at}>
       <button
@@ -183,21 +187,26 @@ function Answers({
       >
         <span className="fy-chat-answers__title">{title}</span>
         {/* What an answer means is written in the item only: whoever presses here knows that there is more to read. */}
-        {choices.some(choice => (choice.detail ?? '').trim() !== '') ? (
+        {full || choices.some(choice => (choice.detail ?? '').trim() !== '') ? (
           <>
             {' '}
             <span className="fy-chat-answers__details" data-chat-answers-details="">
-              Details
+              {full ? 'Answer' : 'Details'}
             </span>
           </>
         ) : null}
         <ChevronRight aria-hidden="true" size={16} />
         <span className="sr-only">, open it</span>
       </button>
-      <Stays at={at} daemon={runtime.connection.daemonId} ferret={ferret} />
-      <Rested key={`${shown.version}:${ready?.etag ?? ''}`}>
-        <DockAnswers choices={choices} disabled={sending} pressed={sending ? pressed : null} />
-      </Rested>
+      <div className="fy-chat-answers__part" data-folded={full ? '' : undefined}>
+        <div className="fy-chat-answers__content" ref={content}>
+          <Stays at={at} daemon={runtime.connection.daemonId} ferret={ferret} />
+          {/* Back from being folded they are new again: the finger that made the room is still on the screen. */}
+          <Rested key={`${shown.version}:${ready?.etag ?? ''}:${full}`}>
+            <DockAnswers choices={choices} disabled={sending} pressed={sending ? pressed : null} />
+          </Rested>
+        </div>
+      </div>
     </section>
   );
 }
