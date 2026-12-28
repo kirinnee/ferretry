@@ -14,7 +14,13 @@
 
 import { MessageSquareQuote } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { quoteBoxInFront, type QuoteFrom, quoteSelectionIntoComposer, sourcedQuote } from '../compose/quote.ts';
+import {
+  composerQuoteTarget,
+  quoteBoxInFront,
+  type QuoteFrom,
+  quoteSelectionIntoComposer,
+  sourcedQuote,
+} from '../compose/quote.ts';
 import { browserClipboardWriter, type ClipboardWriter } from '../ui/copy-button.tsx';
 import { pageLines } from '../ui/page-line-store.ts';
 import { Button } from '../ui/primitives.tsx';
@@ -130,12 +136,20 @@ const boxIsSeen = (): boolean => {
 export const deliverQuote = (
   text: string,
   source: QuoteSourceOf,
-  write: ClipboardWriter = browserClipboardWriter(),
+  {
+    write = browserClipboardWriter(),
+    files = [],
+  }: {
+    readonly write?: ClipboardWriter;
+    /** Pictures that go into the box beside the words. A box that takes none, and a copy, leave them out. */
+    readonly files?: readonly File[];
+  } = {},
 ): void => {
   const about = { daemon: source.daemon, act: 'quote' };
   const box = quoteBoxInFront(source.daemon);
   if (box !== null) {
     quoteSelectionIntoComposer(text, box, source);
+    if (files.length > 0) composerQuoteTarget(box)?.addFiles?.(files);
     requestAnimationFrame(() => {
       if (boxIsSeen()) pageLines.drop(about);
       else
@@ -215,7 +229,7 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     clear();
     setMarked(undefined);
     // Looked up again at the press: the box may have gone, or come, since the button was drawn.
-    deliverQuote(text, source, write);
+    deliverQuote(text, source, { write });
   };
 
   return (

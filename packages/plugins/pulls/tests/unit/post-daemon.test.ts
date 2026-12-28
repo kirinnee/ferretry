@@ -81,6 +81,33 @@ const posted = (w: { github: FakeGithub }) => w.github.seen.filter(call => call.
 const lines = (w: { gate: FakeGate | null }, event: 'pulls.comment.intent' | 'pulls.comment.posted') =>
   (w.gate?.audits ?? []).filter(line => (line.event as string) === event);
 
+describe('POST …/issues/:number/comment', () => {
+  const at = `/v1/pulls/${P1}/octo~demo/issues/7/comment`;
+  const send = (w: Awaited<ReturnType<typeof boot>>, body: object = comment()) =>
+    w.host.request('POST', at, { body, headers: { 'x-fy-request-id': ID } });
+
+  test('posts the words once as the account that was shown, and records names and ids only', async () => {
+    const w = await boot();
+    expect((await send(w)).status).toBe(201);
+    expect((await send(w)).json()).toMatchObject({ kind: 'posted', replayed: true });
+    expect(posted(w).map(call => [call.path, call.body, call.account])).toEqual([
+      ['/repos/octo/demo/issues/7/comments', { body: 'Looks good to me.' }, 'github-4242'],
+    ]);
+    expect(lines(w, 'pulls.comment.posted')).toHaveLength(1);
+    expect(JSON.stringify(w.gate?.audits)).not.toContain('Looks good');
+  });
+
+  test('a ferret is refused, another account is refused, and neither reaches GitHub', async () => {
+    const w = await boot();
+    const other = await send(w, comment({ account: { id: 'github-4242', login: 'someone-else' } }));
+    expect(other.status).toBe(409);
+    expect(other.json()).toMatchObject({ code: POST_CODES.accountChanged });
+    w.as(ferretStanding('lead' as never));
+    expect((await send(w)).json()).toMatchObject({ code: 'owner_only' });
+    expect(posted(w)).toHaveLength(0);
+  });
+});
+
 describe('POST …/comment', () => {
   test('posts to the issue-comments endpoint with the body alone, and answers the id and address', async () => {
     const w = await boot();

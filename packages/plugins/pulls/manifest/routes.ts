@@ -2,6 +2,7 @@ import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
 import {
   FERRET_PROJECT_ROUTE,
+  LINK_NAMES_ROUTE,
   FERRET_PULL_ROUTE,
   FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
@@ -37,6 +38,15 @@ export const PULLS_ROUTES = [
   route('GET /v1/pulls/watch', {
     minimum: 'operator',
     caller: 'any',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: PULLS_GUARD,
+  }),
+  // Titles strangers wrote, for the person's own screen: no ferret asks for them here.
+  route(LINK_NAMES_ROUTE, {
+    minimum: 'operator',
+    caller: 'person',
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: PULLS_AUDIT_SKIP.read,
@@ -131,6 +141,11 @@ export const PULLS_ROUTES = [
     capability: cap('fleet', 'use'),
     audit: { skip: 'records its own audit line through Gate, with ids only and never the issue text' },
     guard: { none: 'the id of a Board task and the callsign of the ferret holding it; no issue text and no token' },
+    idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/issues/:number' },
+  }),
+  // A comment on an issue, AS THE PERSON: every rule of a comment on a pull request; an unsure one is looked up on the issue.
+  route('POST /v1/pulls/:project/:repo/issues/:number/comment', {
+    ...POST_ROUTE,
     idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/issues/:number' },
   }),
   // E6 · review threads of one PR (GraphQL; read when a PR page opens). Private code and strangers' text: not stored.

@@ -23,6 +23,7 @@ import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { askFromSearch } from '../lib/ask-link.ts';
+import type { AskRow } from '../../contract/index.ts';
 import { type Place, placeHref } from '../lib/places.ts';
 import { QuoteSource, useRouter } from '../shell.ts';
 
@@ -44,9 +45,10 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
       [navigate, links, itemOpened],
     );
     const next = useNextItem(runtime, asked ?? '');
-    const steps = useItemSteps(runtime, asked ?? '', undefined, row =>
-      navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true }),
-    );
+    /** Another item in place of this one. */
+    const goTo = (row: AskRow): void =>
+      navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true });
+    const steps = useItemSteps(runtime, asked ?? '', undefined, goTo);
     const onAnswering = useCallback(() => {
       const row = next();
       return () => {
@@ -87,6 +89,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
                 ofRequest={ofRequest}
                 onAnswering={onAnswering}
                 onBack={back}
+                onItem={goTo}
                 runtime={runtime}
               />
             </AskStepsContext.Provider>

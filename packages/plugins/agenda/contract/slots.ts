@@ -152,6 +152,8 @@ export interface SpecSeen {
   readonly version: number;
   readonly newest: number;
   readonly canApprove: boolean;
+  /** Whether every sign of the version on screen stands there: the item's Approve waits for it. */
+  readonly whole: boolean;
 }
 
 const ITEM_WORK_KINDS: readonly unknown[] = ['design', 'spec', 'plans', 'discovery', 'result', 'cards'];

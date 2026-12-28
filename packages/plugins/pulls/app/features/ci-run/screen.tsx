@@ -25,7 +25,7 @@ export const createCiRunScreen = (client: PullsClient): AppComponent<ScreenProps
         </p>
       );
     return (
-      <div className="m-panel">
+      <div className="h-full min-h-0 overflow-y-auto p-panel pt-0">
         <PageBar daemon={route.daemon} onNavigate={navigate} project={params.project} />
         <CiRunPage
           client={client}
