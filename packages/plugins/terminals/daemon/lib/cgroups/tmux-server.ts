@@ -1,7 +1,7 @@
 import { ownCgroupPath } from './ceiling.ts';
-import type { CgroupCommandPort, CgroupPlacementPort } from './ports.ts';
+import type { CgroupCommandPort, CgroupCommandResult, CgroupPlacementPort } from './ports.ts';
 import { productName } from './product.ts';
-import { safeUnitPart } from './scope.ts';
+import { GOES_ON_WITHOUT_ONE, safeUnitPart } from './scope.ts';
 
 /**
  * THE TERMINAL SERVER GETS A SCOPE OF ITS OWN, so stopping the daemon's unit stops no pane.
@@ -61,6 +61,7 @@ import { safeUnitPart } from './scope.ts';
  *   `PartOf=` that unit until the next tick moves the server (the doctor row keeps warning meanwhile).
  * - No bus (a container: neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR): nothing can be moved, so the empty server
  *   is not started and the doctor does not claim a daemon stop would stop the panes.
+ * - A server that already ran before an update keeps the scope it has, with systemd's own `OOMPolicy=stop`, until it is born anew.
  * - The server now outlives its last pane (`exit-empty off`): an idle empty server is the price of never having a
  *   pane born before the move.
  * - No systemd (macOS, a system without a user manager): nothing to do, and nothing is attempted.
@@ -83,8 +84,12 @@ export function adoptIntoScopeCommand(input: {
   readonly pid: number;
   /** The user manager's bus ({@link busAddressOf}); `--user` would need environment a child is not given. */
   readonly busAddress: string;
+  /** Without {@link GOES_ON_WITHOUT_ONE}: only for a systemd before 253, which refuses it on a scope. */
+  readonly older?: boolean;
 }): readonly string[] {
   const pids = [input.pid];
+  const [name = '', value = ''] = GOES_ON_WITHOUT_ONE.split('=');
+  const goesOn = input.older === true ? [] : [name, 's', value];
   return [
     'busctl',
     `--address=${input.busAddress}`,
@@ -96,7 +101,7 @@ export function adoptIntoScopeCommand(input: {
     'ssa(sv)a(sa(sv))',
     input.scope,
     'fail',
-    '3',
+    String(3 + goesOn.length / 3),
     'PIDs',
     'au',
     String(pids.length),
@@ -107,8 +112,25 @@ export function adoptIntoScopeCommand(input: {
     'Slice',
     's',
     input.slice,
+    ...goesOn,
     '0',
   ];
+}
+
+/**
+ * Runs {@link adoptIntoScopeCommand}, once more without {@link GOES_ON_WITHOUT_ONE} where the manager refuses exactly that.
+ * WHY THE WORD: systemd's own rule for a scope is `stop`. A program a ferret started before tmux moved its pane stays in the
+ * SERVER's scope; when it was ended for lack of memory, systemd stopped that whole scope, the server of every ferret with it
+ * (measured 2026-12-28: seven of seven ferrets gone, the daemon untouched).
+ */
+export async function adoptIntoScope(
+  execute: CgroupCommandPort['execute'],
+  input: Omit<Parameters<typeof adoptIntoScopeCommand>[0], 'older'>,
+): Promise<CgroupCommandResult> {
+  const result = await execute(adoptIntoScopeCommand(input));
+  return result.code !== 0 && result.stderr.includes('OOMPolicy')
+    ? await execute(adoptIntoScopeCommand({ ...input, older: true }))
+    : result;
 }
 
 /**
@@ -304,7 +326,7 @@ export class TmuxServerPlacement {
     const busAddress = this.ports.busAddress();
     if (busAddress === undefined) return { kind: 'no-bus' };
     try {
-      const result = await this.ports.commands.execute(adoptIntoScopeCommand({ scope, slice, pid, busAddress }));
+      const result = await adoptIntoScope(argv => this.ports.commands.execute(argv), { scope, slice, pid, busAddress });
       if (result.code !== 0)
         return { kind: 'failed', reason: result.stderr.trim() || `busctl exited with status ${String(result.code)}` };
     } catch (error) {
