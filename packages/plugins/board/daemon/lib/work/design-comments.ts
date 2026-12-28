@@ -5,6 +5,7 @@
  * Every act but a draft writes a line into the task's story: that moves the task, and a page that shows it reads the comments again.
  */
 import { createHash } from 'node:crypto';
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import {
   type DesignComment,
   type DesignCommentRequest,
@@ -66,7 +67,7 @@ export class DesignComments {
         );
       const version = await this.versionWith(task, request.page, request.sha);
       const number = Math.max(0, ...all.map(each => each.number)) + 1;
-      const comment = rules.newComment(number, version, request, this.now());
+      const comment = this.fitting(all, rules.newComment(number, version, request, this.now()));
       await this.ports.designs.putComments(id, [{ number, comment }], this.now(), stamp);
       return { comment };
     });
@@ -75,7 +76,9 @@ export class DesignComments {
   async write(id: TaskId, number: number, words: string, caller: BoardCaller): Promise<{ comment: DesignComment }> {
     return await this.inTurn(id, async task => {
       this.requireOwner(caller);
-      const comment = rules.writeBack(await this.one(task, number), { words, at: this.now() });
+      const all = await this.ports.designs.comments(id);
+      const held = this.among(all, task, number);
+      const comment = this.fitting(all, rules.writeBack(held, { words, at: this.now() }));
       await this.ports.designs.putComments(id, [{ number, comment }], this.now());
       return { comment };
     });
@@ -131,7 +134,8 @@ export class DesignComments {
   async answer(id: TaskId, number: number, words: string, caller: BoardCaller): Promise<{ comment: DesignComment }> {
     return await this.inTurn(id, async task => {
       requireStanding('move', await this.ports.host.standing(caller, task), task);
-      const held = await this.one(task, number);
+      const all = await this.ports.designs.comments(id);
+      const held = this.among(all, task, number);
       if (caller.kind === 'owner')
         throw new BoardError('forbidden', 'the task’s ferret answers a comment: the owner writes back to it');
       if (rules.forFerret(held) === undefined) throw this.none(task, number);
@@ -141,7 +145,7 @@ export class DesignComments {
       // The same words again are a command that was sent twice.
       if (last?.by === 'ferret' && last.words === words) return { comment: rules.forFerret(held) ?? held };
       const version = designStanding(await this.ports.designs.rows(id))?.newest ?? held.version;
-      const comment = rules.answer(held, { words, at: this.now() }, version);
+      const comment = this.fitting(all, rules.answer(held, { words, at: this.now() }, version));
       await this.ports.designs.putComments(id, [{ number, comment }], this.now());
       await this.say(id, caller, `answered comment ${String(number)} on the design: ${words}`);
       return { comment: rules.forFerret(comment) ?? comment };
@@ -203,9 +207,19 @@ export class DesignComments {
   }
 
   private async one(task: Task, number: number): Promise<DesignComment> {
-    const found = (await this.ports.designs.comments(task.id)).find(each => each.number === number);
+    return this.among(await this.ports.designs.comments(task.id), task, number);
+  }
+
+  private among(all: readonly DesignComment[], task: Task, number: number): DesignComment {
+    const found = all.find(each => each.number === number);
     if (found === undefined) throw this.none(task, number);
     return found;
+  }
+
+  private fitting(all: readonly DesignComment[], comment: DesignComment): DesignComment {
+    const refused = rules.tooMuch(all, comment);
+    if (refused !== undefined) throw new BoardError('invalid', refused);
+    return comment;
   }
 
   private none(task: Task, number: number): BoardError {
@@ -229,7 +243,7 @@ export class DesignComments {
     const actor = await this.ports.work.actorOf(caller);
     const task = await this.ports.host.write(id, async current => {
       if (current === undefined) throw new BoardError('not-found', `there is no task &${id} on this board`);
-      const next = withEvent(current, { type: 'note', text: text.slice(0, NOTE_LENGTH) }, { now: this.now(), actor });
+      const next = withEvent(current, { type: 'note', text: clipAtWord(text, NOTE_LENGTH) }, { now: this.now(), actor });
       return { task: next, result: next };
     });
     await this.ports.host.afterWrite(caller, task, [task.projectId]);

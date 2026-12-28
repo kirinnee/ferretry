@@ -8,7 +8,16 @@ import { DesignPageIdSchema, DesignShaSchema } from './design.ts';
 
 /** The most comments one design can have: every look at them reads them all. */
 export const MAX_DESIGN_COMMENTS = 500;
-export const DESIGN_COMMENT_LIMITS = { words: 20_000, quote: 2_000, heading: 200 } as const;
+export const DESIGN_COMMENT_LIMITS = {
+  words: 20_000,
+  quote: 2_000,
+  heading: 200,
+  /** One comment with everything that was said to it: how often, and its size as it is stored. */
+  says: 100,
+  bytes: 256 * 1024,
+  /** All comments of one design together. */
+  allBytes: 4 * 1024 * 1024,
+} as const;
 const WordsSchema = z.string().trim().min(1).max(DESIGN_COMMENT_LIMITS.words);
 
 export const DesignCommentSaySchema = z.strictObject({

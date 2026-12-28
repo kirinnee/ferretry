@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { DesignComment } from '../../../contract/index.ts';
-import { DesignCommentController, type DesignCommentFlags } from '../../../cli/lib/design-comment-commands.ts';
+import {
+  ClientDesignCommentGateway,
+  DesignCommentController,
+  type DesignCommentFlags,
+} from '../../../cli/lib/design-comment-commands.ts';
 
 const comment = (number: number, state: DesignComment['state']): DesignComment => ({
   number,
@@ -56,4 +61,21 @@ test('says what is missing', async () => {
   await expect(run([], { answer: 'x' }, 'done')).rejects.toThrow('the number of a comment');
   await expect(run([], { answer: '3' })).rejects.toThrow('say what you did');
   await expect(run([], {}, 'done')).rejects.toThrow('--answer <number>');
+});
+
+test('the gateway asks for the task and the comment that are named', async () => {
+  const calls: unknown[] = [];
+  const client = {
+    call: async (route: string, init: unknown) => {
+      calls.push([route.split(' ')[0], init]);
+      return route.startsWith('GET') ? { comments: [comment(3, 'open')] } : { comment: comment(3, 'answered') };
+    },
+  } as unknown as PluginClient;
+  const gateway = new ClientDesignCommentGateway(client);
+  expect(await gateway.list('C12')).toEqual([comment(3, 'open')]);
+  expect(await gateway.answer('C12', 3, 'done')).toEqual(comment(3, 'answered'));
+  expect(calls).toEqual([
+    ['GET', { params: { taskId: 'C12' } }],
+    ['POST', { params: { taskId: 'C12', number: '3' }, body: { words: 'done' } }],
+  ]);
 });

@@ -40,6 +40,8 @@ const VERSIONS_READ = 500;
 const READS_READ = 1000;
 /** How many shas one statement names. */
 const IN_CHUNK = 100;
+/** What one read of comments asks for at most, well under what a read may answer; a comment that is larger by itself is read alone. */
+const COMMENTS_READ_BYTES = 256 * 1024;
 const PARTS = 'board:design-parts';
 /** What a task may have sent that no version names: three of the largest versions. The oldest beyond it go at once, the rest after a day. */
 const LOOSE_BYTES = 3 * DESIGN_LIMITS.versionBytes;
@@ -56,6 +58,10 @@ interface Row {
   readonly state: string;
   readonly approver: string | null;
   readonly at: string;
+}
+interface CommentSize {
+  readonly number: number;
+  readonly size: number;
 }
 interface PartRow {
   readonly sha: string;
@@ -197,12 +203,23 @@ export class SqliteDesignStore implements DesignStore {
   }
 
   async comments(task: TaskId): Promise<readonly DesignComment[]> {
-    const rows = this.unwrap(
-      await this.ports.db.page<{ readonly number: number; readonly state: string; readonly body: string }>(
-        `SELECT number, state, body FROM design_comments WHERE task = ? ORDER BY number LIMIT ${String(MAX_DESIGN_COMMENTS)}`,
+    // First how large each one is in an answer, then their words in reads that no answer is too small for.
+    const sizes = this.unwrap(
+      await this.ports.db.page<CommentSize>(
+        `SELECT number, length(CAST(json_quote(body) AS BLOB)) AS size FROM design_comments WHERE task = ? ORDER BY number LIMIT ${String(MAX_DESIGN_COMMENTS)}`,
         [task],
       ),
     );
+    const rows: { readonly number: number; readonly state: string; readonly body: string }[] = [];
+    for (const numbers of commentReads(sizes))
+      rows.push(
+        ...this.unwrap(
+          await this.ports.db.read<(typeof rows)[number]>(
+            `SELECT number, state, body FROM design_comments WHERE task = ? AND number IN (${numbers.map(() => '?').join(', ')}) ORDER BY number`,
+            [task, ...numbers],
+          ),
+        ),
+      );
     return rows.map(({ number, state, body }) => {
       const stored = StoredDesignCommentSchema.safeParse(parsed(body));
       const known = DesignCommentStateSchema.safeParse(state);
@@ -374,6 +391,23 @@ const parsed = (text: string): unknown => {
 
 const chunks = (shas: readonly string[]): readonly (readonly string[])[] =>
   Array.from({ length: Math.ceil(shas.length / IN_CHUNK) }, (_, at) => shas.slice(at * IN_CHUNK, (at + 1) * IN_CHUNK));
+
+/** The numbers of the comments, in groups that one read can answer. */
+const commentReads = (sizes: readonly CommentSize[]): readonly (readonly number[])[] => {
+  const reads: number[][] = [];
+  let room = 0;
+  for (const { number, size } of sizes) {
+    const last = reads.at(-1);
+    if (last === undefined || size > room || last.length >= IN_CHUNK) {
+      reads.push([number]);
+      room = COMMENTS_READ_BYTES - size;
+    } else {
+      last.push(number);
+      room -= size;
+    }
+  }
+  return reads;
+};
 
 /** One version from one state to another, or nothing at all when it is not in that state any more. */
 /** The body keeps what is said with a change: the owner's words, and since when a version counts. */
