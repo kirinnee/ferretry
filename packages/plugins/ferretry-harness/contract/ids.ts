@@ -104,21 +104,49 @@ export const PROVIDER_PLAN_FILE = 'provider-plan.json';
 
 // ─── the plugin's one settings file ───────────────────────────────────────────────────────────────────────────────
 
+/** How a ferret's questions are met: a person is asked every time, only for what looks risky (`auto`), or never (`allow-once`). */
+const ASK_MODES = ['ask', 'auto', 'allow-once'] as const;
+export type AskMode = (typeof ASK_MODES)[number];
+
 export const HarnessConfigSchema = z.strictObject({
   /** After a daemon restart cut a turn, send one fixed "continue from where you were cut off" prompt. */
   resumeCutTurn: z.enum(['auto', 'always', 'never']).default('auto'),
-  /** `allow-once` runs every tool without asking (free's default: Freehand has no permission layer); `ask` asks per the runtime. */
-  permissions: z.enum(['default', 'ask', 'allow-once']).default('default'),
+  /**
+   * One word for both, or a word for each: `{ free: allow-once, strict: auto }`. `ask` asks a person every time, `auto` only for what looks
+   * risky (`contract/auto.ts`), `allow-once` never. Nothing said, or `default`: strict is on `auto`, free never asks (Freehand has no
+   * permission layer).
+   */
+  permissions: z
+    .union([
+      z.enum(['default', ...ASK_MODES]),
+      z.strictObject({ free: z.enum(ASK_MODES).optional(), strict: z.enum(ASK_MODES).optional() }),
+    ])
+    .default('default'),
   /** Whether a tool result's MCP App is drawn in the chat (Settings › MCP: "Show interactive apps"). Off shows the text only. */
   showApps: z.boolean().default(true),
 });
 export type HarnessConfig = z.output<typeof HarnessConfigSchema>;
 
-const loosens: Loosens<HarnessConfig> = (before, after) => [
-  ...((before?.permissions ?? 'default') !== 'allow-once' && (after?.permissions ?? 'default') === 'allow-once'
-    ? ['agents now run every tool without asking']
-    : []),
-];
+const UNSAID: Readonly<Record<AgentMode, AskMode>> = { free: 'allow-once', strict: 'auto' };
+/** What a settings file means for one of the two, whichever way it is written. */
+export function askModeOf(config: Pick<Partial<HarnessConfig>, 'permissions'> | undefined, mode: AgentMode): AskMode {
+  const said = config?.permissions ?? 'default';
+  if (typeof said === 'object') return said[mode] ?? UNSAID[mode];
+  return said === 'default' ? UNSAID[mode] : said;
+}
+
+const NAMES: Readonly<Record<AgentMode, string>> = { free: 'Ferretry Free', strict: 'Ferretry Strict' };
+/** Counted by what the file means for each of the two, never by how it is written. */
+const loosens: Loosens<HarnessConfig> = (before, after) =>
+  AGENT_MODES.flatMap(mode => {
+    const now = askModeOf(after, mode);
+    if (ASK_MODES.indexOf(now) <= ASK_MODES.indexOf(askModeOf(before, mode))) return [];
+    return [
+      now === 'auto'
+        ? `${NAMES[mode]} ferrets now ask only for what looks risky`
+        : `${NAMES[mode]} ferrets now run every tool without asking`,
+    ];
+  });
 export const FERRETRY_HARNESS_CONFIG = defineConfig({
   file: 'harness-ferretry.yaml',
   schema: HarnessConfigSchema,

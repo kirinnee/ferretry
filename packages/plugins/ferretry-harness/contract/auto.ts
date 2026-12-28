@@ -27,6 +27,9 @@ export const AUTO_RULES = {
   unread: 'Auto cannot read this command to its end.',
 } as const satisfies Readonly<Record<string, string>>;
 
+/** Said when the agent sent no word of its look: it was started before Auto was there. */
+export const AUTO_NOT_LOOKED = 'This ferret started before Auto was there: after a restart it goes on by itself.';
+
 export type AutoRule = keyof typeof AUTO_RULES;
 
 const RuleSchema = z.enum(Object.keys(AUTO_RULES) as [AutoRule, ...AutoRule[]]);

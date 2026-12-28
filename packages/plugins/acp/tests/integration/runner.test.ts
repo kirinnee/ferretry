@@ -316,6 +316,34 @@ describe('permission requests', () => {
   });
 });
 
+describe('a harness that says how each question is met now', () => {
+  test('is read at every question of an agent this daemon launched, and Auto answers or asks with its sentence', async () => {
+    const w = await open();
+    const handle = await started(w, {
+      prompts: [
+        [permission(FULL), { end: 'end_turn' }],
+        [permission(FULL), { end: 'end_turn' }],
+      ],
+    });
+    const { harness } = await w.spec({});
+    let mode: 'ask' | 'auto' | 'allow-once' = 'auto';
+    let says: { goes: true } | { asks: string } = { goes: true };
+    w.runner.permissionsFor(
+      harness,
+      () => mode,
+      () => says,
+    );
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    expect(await Bun.file(w.logPath).text()).toContain('"optionId":"yo"');
+    says = { asks: 'It ends a program.' };
+    await w.runner.deliver(handle, { text: 'again' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    mode = 'ask';
+    await w.runner.stop(handle, 'now');
+  });
+});
+
 describe('resume', () => {
   test('session/resume is asked for the stored session, and no replay is invented', async () => {
     const w = await open();

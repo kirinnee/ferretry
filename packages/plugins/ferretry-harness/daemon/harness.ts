@@ -55,8 +55,8 @@ export interface HarnessDeps {
   readonly fy: () => Promise<string | undefined>;
   /** The release this build carries: what `fy` is. */
   readonly version: () => string;
-  /** The owner's choice of `ask` or `allow-once` for this harness; `undefined` takes the mode's own default. */
-  readonly permissions: () => 'ask' | 'allow-once' | undefined;
+  /** How this harness's questions are met by the settings file of now (`askModeOf`). */
+  readonly permissions: () => AskMode;
   /** Whether the harness is offered to a person: `FERRETRY_HARNESS_OFFERED` unless a test injects the other value. */
   readonly offered?: boolean;
 }
@@ -85,9 +85,6 @@ const asyncMask =
   (scope: RedactionScope) =>
   async (text: string): Promise<string> =>
     scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
-
-/** What a mode asks of a person when nothing says otherwise: strict asks, free (which has no permission layer upstream) allows once. */
-const defaultPermissions = (mode: AgentMode): 'ask' | 'allow-once' => (mode === 'strict' ? 'ask' : 'allow-once');
 
 export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
   const { kernel, mode, acp } = deps;
@@ -139,7 +136,8 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
         mcpServers: mcpServers(spec.parts),
         // The agent rebuilds a session from its own journal; it has no `session/load`.
         resume: 'session/resume',
-        permissions: deps.permissions() ?? defaultPermissions(mode),
+        // The runner asks for the setting of now at each question; what the launch says is only what holds without that answer.
+        permissions: deps.permissions() === 'allow-once' ? 'allow-once' : 'ask',
         ...(model === undefined && spec.effort === undefined
           ? {}
           : {

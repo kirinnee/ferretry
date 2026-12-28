@@ -37,6 +37,8 @@ import {
   type AcpRecord,
   type AcpSendOutcome,
   type AcpSetOutcome,
+  type AskMode,
+  type AutoLook,
   CLOSE_GRACE_MS,
   MAX_QUEUED_PROMPTS,
   NewSessionResultSchema,
@@ -91,7 +93,7 @@ import {
 } from './lib/extension.ts';
 import { mcpRefusal, wireServers } from './lib/mcp.ts';
 import { metaOf, resumeMeta } from './lib/meta.ts';
-import { AskDesk, type AskDeskPorts } from './lib/ask-desk.ts';
+import { AUTO_CANNOT_SAY, AskDesk, type AskDeskPorts } from './lib/ask-desk.ts';
 import { holdRequest } from './lib/permission.ts';
 import {
   FRESH_VIEW,
@@ -253,8 +255,11 @@ export class AcpRunner implements Runner, AcpApi {
   readonly #leftovers = new Set<FerretId>();
   #closing = false;
   #reaped: Promise<void> | undefined;
-  /** The harnesses' own answer to "ask or allow once", read at the moment a question comes, for an agent that was joined again. */
-  readonly #modes = new Map<string, (ferret: string) => 'ask' | 'allow-once'>();
+  /** What `permissionsFor` was told: how a harness's questions are met, read at the moment a question comes. */
+  readonly #modes = new Map<
+    string,
+    { readonly resolve: (ferret: string) => AskMode; readonly auto: AutoLook | undefined }
+  >();
 
   readonly #held: HeldJoins;
   /** How far each held agent's output has been given back to the disk. */
@@ -283,12 +288,15 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   /** A harness says how its ferrets' questions are met (a function read NOW, so a changed setting counts); none said, they are asked. */
-  permissionsFor(harness: string, resolve: (ferret: string) => 'ask' | 'allow-once'): void {
-    this.#modes.set(harness, resolve);
+  permissionsFor(harness: string, resolve: (ferret: string) => AskMode, auto?: AutoLook): void {
+    this.#modes.set(harness, { resolve, auto });
   }
 
-  #modeOf(live: Live): 'ask' | 'allow-once' {
-    return live.fromRun ? (this.#modes.get(live.harness)?.(live.ferret) ?? 'ask') : live.permissions;
+  #modeOf(live: Live): AskMode {
+    const said = this.#modes.get(live.harness);
+    if (!live.fromRun && said?.auto === undefined) return live.permissions;
+    const mode = said?.resolve(live.ferret) ?? 'ask';
+    return mode === 'auto' && said?.auto === undefined ? 'ask' : mode;
   }
 
   harnesses(): AcpHarnessDirectory | undefined {
@@ -834,7 +842,8 @@ export class AcpRunner implements Runner, AcpApi {
       },
       respond: (rpcId, result) => live().child?.respond(rpcId, result) ?? false,
       respondError: (rpcId, code, message) => live().child?.respondError(rpcId, code, message) ?? false,
-      hold: async (rpcId, params) =>
+      auto: toolCall => this.#modes.get(live().harness)?.auto?.(live().ferret, toolCall) ?? { asks: AUTO_CANNOT_SAY },
+      hold: async (rpcId, params, because) =>
         await this.deps.redaction.read(scope =>
           holdRequest(
             rpcId,
@@ -843,6 +852,7 @@ export class AcpRunner implements Runner, AcpApi {
             live().harness,
             text => scope.text(live().scrub.text(text)),
             live().correlateTool(params.toolCall.toolCallId),
+            because,
           ),
         ),
       now: () => ({

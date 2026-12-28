@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { Log } from '@ferretry/kernel/contract';
-import type { PermissionParams } from '../../contract/index.ts';
+import type { AskMode, AutoSays, PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
 import {
   AnswerNotWritten,
   AskDesk,
+  AUTO_CANNOT_SAY,
   type AskDeskPorts,
   NOT_SURE_ARRIVED,
   WENT_ON_WITHOUT_YES,
@@ -40,10 +41,12 @@ interface Rig {
     starting: boolean;
     exited: boolean;
     sessionId: string | undefined;
-    permissions: 'ask' | 'allow-once';
+    permissions: AskMode;
     extensionsInFlight: number;
   };
   readonly fail: { step: boolean; hold: boolean };
+  /** What Auto says of the next call, and which calls it was asked about. */
+  readonly auto: { says: () => AutoSays | Promise<AutoSays>; readonly asked: string[] };
   /** How many times the step port was CALLED (before it waits for anything). */
   readonly calls: { step: number };
   /** While `on` is false the port writes nothing (a detach is letting go) and says so. */
@@ -64,6 +67,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     extensionsInFlight: 0,
   };
   const fail = { step: false, hold: false };
+  const auto: Rig['auto'] = { says: () => ({ goes: true }), asked: [] };
   const calls = { step: 0 };
   const written = { on: true };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
@@ -95,16 +99,28 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
       log.push(`${written.on ? 'error' : 'unwritten error'} ${rpcId} ${code}`);
       return written.on;
     },
-    hold: async (rpcId, asked) => {
+    auto: toolCall => {
+      auto.asked.push(toolCall.toolCallId);
+      return auto.says();
+    },
+    hold: async (rpcId, asked, because) => {
       await gate.hold;
       if (fail.hold) throw new Error('masker');
-      return holdRequest(rpcId, `card-${rpcId}`, asked, 'fake-acp', text => text, `key-${asked.toolCall.toolCallId}`);
+      return holdRequest(
+        rpcId,
+        `card-${rpcId}`,
+        asked,
+        'fake-acp',
+        text => text,
+        `key-${asked.toolCall.toolCallId}`,
+        because,
+      );
     },
     now: () => ({ at: '2026-12-26T00:00:00.000Z', ...state }),
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, calls, written, gate };
+  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, auto, calls, written, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -263,6 +279,86 @@ describe('a question comes in', () => {
       ],
     } as Partial<PermissionParams>);
     expect(r.desk.head?.requestId).toBe('card-1');
+  });
+});
+
+describe('under Auto', () => {
+  const YES = 'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}';
+  const onAuto = (says: Rig['auto']['says']): Rig => {
+    const r = rig();
+    r.state.permissions = 'auto';
+    r.auto.says = says;
+    return r;
+  };
+
+  test('what goes is answered at once, in the same breath as the question, and written down', async () => {
+    const r = onAuto(() => ({ goes: true }));
+    const asked = r.desk.request(1, 'session/request_permission', params('t1'));
+    expect(r.log[0]).toBe(YES);
+    await asked;
+    expect(r.steps[0]?.event).toMatchObject({ t: 'chose', auto: true, label: 'Allow' });
+    expect(r.desk.head).toBeUndefined();
+  });
+
+  test('what asks is a card that says why; a look that fails asks too', async () => {
+    const why = 'It ends a program.';
+    for (const [says, words] of [
+      [() => ({ asks: why }), why],
+      [async () => ({ asks: why }), why],
+      [
+        () => {
+          throw new Error('x');
+        },
+        AUTO_CANNOT_SAY,
+      ],
+      [() => Promise.reject(new Error('x')), AUTO_CANNOT_SAY],
+    ] as const) {
+      const r = onAuto(says);
+      await ask(r, 1);
+      expect(r.desk.head?.view).toHaveProperty('detail', `\n\n${words}`);
+      expect(r.log).toEqual(['step asked card-1']);
+    }
+  });
+
+  test('a yes that took its time is not said after a Stop, nor to an agent that is gone', async () => {
+    const slow = onAuto(async () => ({ goes: true }));
+    await ask(slow, 1);
+    expect(slow.log).toEqual([YES, 'step chose ']);
+    const stopped = onAuto(async () => ({ goes: true }));
+    const first = stopped.desk.request(1, 'session/request_permission', params('t1'));
+    stopped.desk.cancelAll();
+    await first;
+    expect(stopped.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
+    const gone = onAuto(async () => ({ goes: true }));
+    const second = gone.desk.request(1, 'session/request_permission', params('t1'));
+    gone.state.exited = true;
+    await second;
+    expect(gone.log).toEqual([]);
+  });
+
+  test('an app call is never answered by it, and with no one-time allow offered a person is asked', async () => {
+    const r = onAuto(() => ({ goes: true }));
+    r.state.extensionsInFlight = 1;
+    await ask(r, 1, 'app_call_1');
+    expect(r.auto.asked).toEqual([]);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    const always = onAuto(() => ({ goes: true }));
+    await ask(always, 1, 't1', {
+      options: [
+        { optionId: 'a', name: 'Always', kind: 'allow_always' },
+        { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+      ],
+    } as Partial<PermissionParams>);
+    expect(always.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('the other two ways never ask it', async () => {
+    for (const permissions of ['ask', 'allow-once'] as const) {
+      const r = rig();
+      r.state.permissions = permissions;
+      await ask(r, 1);
+      expect(r.auto.asked).toEqual([]);
+    }
   });
 });
 

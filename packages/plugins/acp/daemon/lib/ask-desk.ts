@@ -2,7 +2,7 @@ import type { RunnerRequestAnswer, RunnerRequestOutcome } from '@ferretry/core-f
 import type { Log } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 import { EXTENSION_ASK_PREFIX } from './extension.ts';
-import { PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
+import { type AskMode, type AutoSays, PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
 import { type AskLine, askLine, fitsRun } from './ask-line.ts';
 import { allowOnce, choiceOf, type HeldRequest, outcomeOf } from './permission.ts';
@@ -36,14 +36,16 @@ export interface AskDeskPorts {
   readonly respond: (rpcId: string | number, result: JsonValue) => boolean;
   readonly respondError: (rpcId: string | number, code: number, message: string) => boolean;
   /** The held request as the card shows it, masked: the runner's `holdRequest` inside its masker. */
-  readonly hold: (rpcId: string | number, params: PermissionParams) => Promise<HeldRequest>;
+  readonly hold: (rpcId: string | number, params: PermissionParams, because?: string) => Promise<HeldRequest>;
+  /** Under `auto`: whether this call goes, or the sentence that says why it asks. At once when it can be. */
+  readonly auto: (toolCall: PermissionParams['toolCall']) => AutoSays | Promise<AutoSays>;
   /** What the runner knows of this agent now. */
   readonly now: () => {
     readonly at: string;
     readonly starting: boolean;
     readonly exited: boolean;
     readonly sessionId: string | undefined;
-    readonly permissions: 'ask' | 'allow-once';
+    readonly permissions: AskMode;
     /** How many extension requests (an MCP App's call) wait for the agent now. */
     readonly extensionsInFlight: number;
   };
@@ -62,6 +64,9 @@ export class AnswerNotWritten extends Error {
     this.name = 'AnswerNotWritten';
   }
 }
+
+/** Said when the harness's own look at a call failed. */
+export const AUTO_CANNOT_SAY = 'Auto could not look at this call.';
 
 /** The sentence said in the chat when the agent goes on with a question nobody answered. */
 export const WENT_ON_WITHOUT_YES = 'The agent went on without a yes from Ferretry.';
@@ -195,14 +200,25 @@ export class AskDesk {
     const arrived = this.#clock;
     const { at, permissions } = this.ports.now();
     const toolTitle = params.toolCall.title ?? params.toolCall.kind ?? 'tool call';
-    const chosen = permissions === 'allow-once' ? allowOnce(params) : undefined;
+    // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id: the person said
+    // yes to a sheet, not the ferret, so Auto has no word in it.
+    const forExtension = params.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
+    const looked = permissions === 'auto' && !forExtension ? this.#look(params) : undefined;
+    const says = looked instanceof Promise ? await looked : looked;
+    const goes = permissions === 'allow-once' || (says !== undefined && 'goes' in says);
+    if (looked instanceof Promise && goes && (await this.#over(id, epoch))) return;
+    const chosen = goes ? allowOnce(params) : undefined;
     if (chosen !== undefined) {
       // The agent's one-time allow, taken because the launch said so: never an `always`, and written down that it was.
       const option = params.options.find(candidate => candidate.optionId === chosen);
       // The answer goes first and at once (nothing can come between the request and it: no Stop), and only a WRITTEN answer is recorded:
       // not written (a restart is letting go) = no commit, so the line is read again after the join and allowed then.
       this.#written(this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } }));
-      this.ports.log.info('an ACP request was allowed once by the launch mode');
+      this.ports.log.info(
+        permissions === 'auto'
+          ? 'an ACP request was allowed once by Auto'
+          : 'an ACP request was allowed once by the launch mode',
+      );
       await this.#commit(
         { t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true },
         this.#line,
@@ -210,9 +226,7 @@ export class AskDesk {
       );
       return;
     }
-    // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
-    const forExtension = params.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
-    const held = await this.ports.hold(id, params);
+    const held = await this.ports.hold(id, params, says !== undefined && 'asks' in says ? says.asks : undefined);
     const now = this.ports.now();
     if (now.exited) return;
     if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {
@@ -256,6 +270,27 @@ export class AskDesk {
       next,
       true,
     );
+  }
+
+  /** What Auto says of the call; a look that fails asks. */
+  #look(params: PermissionParams): AutoSays | Promise<AutoSays> {
+    const failed = (): AutoSays => ({ asks: AUTO_CANNOT_SAY });
+    try {
+      const says = this.ports.auto(params.toolCall);
+      return says instanceof Promise ? says.catch(failed) : says;
+    } catch {
+      return failed();
+    }
+  }
+
+  /** Whether the question is over since it came (the agent is gone, or a Stop came): then nobody says yes to it any more. */
+  async #over(id: string | number, epoch: number): Promise<boolean> {
+    const now = this.ports.now();
+    if (now.exited) return true;
+    if (this.#epoch === epoch) return false;
+    this.#written(this.ports.respond(id, CANCELLED));
+    await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
+    return true;
   }
 
   /**

@@ -292,6 +292,18 @@ function otherShown(
   return shown.what === undefined && shown.why === undefined ? { ...shown, why: 'unsaid' } : shown;
 }
 
+/**
+ * The sentence that says why Auto asks, before what else is said beside the request. A run's stands where the harness speaks (the second slot, see
+ * `otherShown`). What the program sent is never cut for it: with no room for both, that stays and the sentence goes.
+ */
+function withReason(because: string | undefined, detail: string, run: boolean): string {
+  if (because === undefined) return detail;
+  const lead = run ? `\n\n${because}` : because;
+  const rest = detail.trim();
+  const both = rest === '' ? lead : `${lead} ${rest}`;
+  return both.length <= DETAIL_MAX ? both : detail;
+}
+
 export function holdRequest(
   rpcId: string | number,
   /** A value never used before by any request: the caller's own (16 random hex digits, the card id's format). The id a person's answer must carry. */
@@ -301,6 +313,8 @@ export function holdRequest(
   mask: (text: string) => string,
   /** The ferret's opaque id of this request's tool call: the runner's `correlateTool` of the agent's id. */
   toolKey: string,
+  /** Why Auto asks for this one: a fixed sentence of the harness, said first beside the request. */
+  because?: string,
 ): HeldRequest {
   const { toolCall, options } = params;
   const offered = options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once');
@@ -345,6 +359,8 @@ export function holdRequest(
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
   const tool = denyOnly ? escaped(flatTitle) : flatTitle;
+  const own = shown.detail === undefined ? '' : denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail;
+  const detail = withReason(because, own, readAs === 'run' && !denyOnly);
   const view: JsonValue = {
     id: requestId,
     harness,
@@ -354,9 +370,7 @@ export function holdRequest(
     action: denyOnly ? 'other' : readAs,
     ...(shown.what === undefined ? {} : { what: shown.what }),
     // On a deny-only card the detail stays: the reason for a refusal may stand there (escaped, like everything else shown).
-    ...(shown.detail === undefined
-      ? {}
-      : { detail: denyOnly ? bounded(escaped(shown.detail), DETAIL_MAX) : shown.detail }),
+    ...(detail === '' ? {} : { detail }),
     question: why === undefined ? bounded(`Allow ${flatTitle}?`, 300) : WHY[why],
     options: choices.map((choice, index) => ({
       number: index + 1,
