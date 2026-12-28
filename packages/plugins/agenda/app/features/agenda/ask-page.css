@@ -310,6 +310,19 @@
 .fy-ask-page__answers[data-listed] {
   flex-direction: column;
 }
+/* The answers at the foot of a design's pages, with what a press did right over them. A box to write in never takes the whole screen from the page. */
+.fy-ask-at-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-ask-at-foot__note {
+  overflow-y: auto;
+  max-height: 40vh;
+}
+.fy-ask-at-foot__note:empty {
+  display: none;
+}
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
   height: auto;

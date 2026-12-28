@@ -129,7 +129,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   const asked = await fy('owner', ['task', 'show', wishId, '--json']);
   const { topic } = (asked.json as { task: { work: { topic: { id: string } } } }).task.work;
   expect((await daemon.call('GET', `/v1/agendas?topic=${topic.id}`)).text).toContain(
-    'Approve the plan: Search finds counts',
+    'Approve the spec: Search finds counts',
   );
 
   // The rest of the words the text gives a lead (`## Board: the work behind the agenda`): read the board, read the task whole, rewrite its
@@ -315,7 +315,7 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
     };
     const list = await daemon.call('GET', `/v1/agendas?topic=${shown.task.work.topic.id}`);
     const rows = (JSON.parse(list.text) as { agendas: { id: string; title: string }[] }).agendas;
-    const row = rows.find(each => each.title === `Approve the plan: ${title}`);
+    const row = rows.find(each => each.title === `Approve the spec: ${title}`);
     expect(row, JSON.stringify(rows.map(each => each.title))).toBeDefined();
     const read = await daemon.call('GET', `/v1/agendas/${row?.id ?? ''}`);
     return read.text.replaceAll(/"rounds?":/gu, '"turns":');

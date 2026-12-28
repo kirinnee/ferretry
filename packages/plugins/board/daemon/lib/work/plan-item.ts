@@ -1,6 +1,6 @@
 /**
- * THE WORDS OF "APPROVE THE PLAN" (pure). The owner says yes to one stored version of one plan, so the item shows THAT text: what will be
- * done and what is hard to undo on its first screen, and the whole plan, word for word, in the tab Plan.
+ * THE WORDS OF "APPROVE THE SPEC" (pure). The owner says yes to one stored version of one plan, so the item shows THAT text: what will be
+ * done and what is hard to undo on its first screen, and the whole plan, word for word, in the tab Spec.
  *
  * The plan is a ferret's text and the rest is the program's: every ferret word stands behind "The plan says", and is written as the board shows
  * every text that is approved (`contract/work/plan-letters.ts`).
@@ -94,7 +94,7 @@ const listed = (text: string): string =>
   `- ${asWritten(clipAtWord(text, GOAL_LENGTH)).replace(/^(\d*)([-+>#.)])/u, '$1\\$2')}`;
 
 /** What the item says when the plan calls every decision the owner's own or a rule's. */
-const CLAIMED = 'The plan says its decisions are yours already, or follow a rule: check them in the tab Plan.';
+const CLAIMED = 'The spec says its decisions are yours already, or follow a rule: check them in the tab Spec.';
 
 /** Why to look before the yes, and WHICH decisions are new, in the plan's own words: "a decision you have not made" alone says nothing. */
 const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
@@ -114,8 +114,8 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
       ? []
       : [
           decided.length === 1
-            ? 'The plan makes a decision you have not made yet, in its own words:'
-            : `The plan makes ${String(decided.length)} decisions you have not made yet, in its own words:`,
+            ? 'The spec makes a decision you have not made yet, in its own words:'
+            : `The spec makes ${String(decided.length)} decisions you have not made yet, in its own words:`,
         ];
   return [
     `**Before you say yes:** ${[...reasons, ...which].join(' ')}`,
@@ -124,10 +124,10 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
       : [
           [
             ...decided.slice(0, DECISIONS_SHOWN).map(listed),
-            ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
+            ...(more > 0 ? [`- and ${String(more)} more, in the tab Spec`] : []),
             ...(claimed > 0
               ? [
-                  `- and ${String(claimed)} that the plan calls yours already, or a rule: check ${claimed === 1 ? 'it' : 'them'} in the tab Plan`,
+                  `- and ${String(claimed)} that the spec calls yours already, or a rule: check ${claimed === 1 ? 'it' : 'them'} in the tab Spec`,
                 ]
               : []),
           ].join('\n'),
@@ -138,13 +138,13 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
 const whatWillBeDone = (markdown: string): string => {
   const goals = goalsOf(markdown);
   if (goals.length === 0)
-    return 'The plan names no goals: nothing in it says when the work is done. Read the tab Plan.';
+    return 'The spec names no goals: nothing in it says when the work is done. Read the tab Spec.';
   const more = goals.length - GOALS_SHOWN;
   return [
-    'The plan says this will be done:',
+    'The spec says this will be done:',
     '',
     ...goals.slice(0, GOALS_SHOWN).map(listed),
-    ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
+    ...(more > 0 ? [`- and ${String(more)} more, in the tab Spec`] : []),
   ].join('\n');
 };
 
@@ -197,17 +197,17 @@ const asCode = (text: string): string => {
 };
 
 const planTabs = (markdown: string): PlanItemWords['tabs'] => {
-  const text = markdown.trim() === '' ? 'The plan is empty.' : cutLines(markdown);
+  const text = markdown.trim() === '' ? 'The spec is empty.' : cutLines(markdown);
   const written = pagesOf(writtenLines(text));
   // A plan made almost only of marks doubles when each is shown. A code block shows them all without that.
   const pages =
     written.reduce((sum, page) => sum + page.length, 0) > PAGES_ROOM ? pagesOf(writtenLines(asCode(text))) : written;
-  const title = (at: number): string => (at === 0 ? 'Plan' : `Plan, part ${String(at + 1)}`);
+  const title = (at: number): string => (at === 0 ? 'Spec' : `Spec, part ${String(at + 1)}`);
   return pages.map((page, at) => ({
     id: at === 0 ? 'plan' : `plan-${String(at + 1)}`,
     title: title(at),
     body: [
-      at === 0 ? 'The whole plan. Your yes is for this text.\n\n---\n\n' : '',
+      at === 0 ? 'The whole spec. Your yes is for this text.\n\n---\n\n' : '',
       page,
       at + 1 < pages.length ? `\n\n---\n\nIt goes on in the tab “${title(at + 1)}”.` : '',
     ].join(''),
@@ -216,12 +216,12 @@ const planTabs = (markdown: string): PlanItemWords['tabs'] => {
 
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {
   const name = `“${clipAtWord(input.name, NAME_LENGTH)}”`;
-  const lead = `The plan for ${name}: `;
+  const lead = `The spec for ${name}: `;
   const goal = clipAtWord(input.goal, PREMISE_LENGTH - lead.length);
   const tabs = planTabs(input.markdown);
-  const where = tabs.length === 1 ? 'the tab Plan' : `the tabs ${tabs.map(tab => tab.title).join(' and ')}`;
+  const where = tabs.length === 1 ? 'the tab Spec' : `the tabs ${tabs.map(tab => tab.title).join(' and ')}`;
   return {
-    premise: goal === '' ? `The plan for ${name} waits for your yes.` : `${lead}${asWritten(goal)}`,
+    premise: goal === '' ? `The spec for ${name} waits for your yes.` : `${lead}${asWritten(goal)}`,
     whereWeAre: [
       ...(input.design === undefined ? [] : [asWritten(input.design)]),
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
@@ -229,7 +229,7 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),
       ...beforeYouSayYes(input),
     ].join('\n\n'),
-    context: `Say whether this is what you want. The whole plan is in ${where}.`,
+    context: `Say whether this is what you want. The whole spec is in ${where}.`,
     tabs,
   };
 };

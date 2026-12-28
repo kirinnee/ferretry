@@ -87,10 +87,12 @@ const OwnTabSchema = z.strictObject({
 });
 /** A page of the topic shown here: the words stay in the topic and go stale nowhere. */
 const TopicTabRefSchema = z.strictObject({ id: TabIdSchema, 'from-topic': TabIdSchema });
-/** The spec or the cards of a task, by reference only: the words stay on the board and go stale nowhere. */
+/** What of a task a tab can show. The build before the documents stood here reads an item with one it does not know, and says so on that tab alone. */
+export const ITEM_WORK_SHOWN = ['spec', 'cards', 'design', 'discovery', 'plans', 'result'] as const;
+/** A document or the cards of a task, by reference only: the words stay on the board and go stale nowhere. */
 const WorkTabRefSchema = z.strictObject({
   id: TabIdSchema,
-  'from-work': z.enum(['spec', 'cards']),
+  'from-work': z.enum(ITEM_WORK_SHOWN),
   task: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u, 'a task is named like F12'),
 });
 export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRefSchema]);
@@ -315,7 +317,7 @@ export type ItemDocument = ItemBase;
 const StoredTabSchema = z.union([
   z.strictObject({ id: TabIdSchema, title: z.string(), body: z.string() }),
   z.strictObject({ id: TabIdSchema, fromTopic: TabIdSchema }),
-  z.strictObject({ id: TabIdSchema, fromWork: z.enum(['spec', 'cards']), task: z.string() }),
+  z.strictObject({ id: TabIdSchema, fromWork: z.enum(ITEM_WORK_SHOWN), task: z.string() }),
 ]);
 
 export const PageTicksSchema = z.strictObject({
