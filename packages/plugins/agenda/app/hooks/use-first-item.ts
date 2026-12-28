@@ -58,6 +58,7 @@ export function useFirstItem(options: {
       item: now.item,
       waitedMs: performance.now() - born.current,
     });
+    console.error('FIRSTITEM-DEBUG', JSON.stringify({ word, done: done.current, settled: now.settled, bare: now.bare(), busy: now.busy, touched: touched.current, editing: typing(), item: now.item?.id, ferret: now.ferret, path: window.location.pathname }));
     if (word === 'wait') return;
     done.current = true;
     markSpoken(now.ferret);
