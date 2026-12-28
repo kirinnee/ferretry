@@ -290,6 +290,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal looks into the folder the person named for a made site and makes the one folder level it needs: it lists without following a link, reads only plain files, deletes nothing, and writes no file (the files go through export-file.ts, which refuses a link); a path outside every declared root',
     },
     {
+      pkg: 'board',
+      folder: 'cli/adapters/design-disk.ts',
+      reason:
+        "fy at a terminal reads the design's folder that was named (its pages and pictures, a path outside every declared root) to send it to the daemon, and writes a design into a new or empty folder: a link is never followed, a folder too deep or with too many files is refused, each file is made new and nothing that exists is written over or deleted (same owner-ruled gap as the Registry export: the CLI half has no folder port)",
+    },
+    {
       pkg: 'tools',
       folder: 'cli/adapters/disk-package-folder.ts',
       reason:

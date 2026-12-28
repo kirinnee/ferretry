@@ -1,8 +1,8 @@
 # The project board
 
-The contract for the board: where a ferret's work is tracked when the owner wants it tracked. One board per project,
+The contract for the board: where a ferret's work is tracked. One board per project,
 one task per piece of work, lanes the owner can rename, and a daemon that moves a task when a pull request or a
-release does. **The board is opt-in** ([below](#the-board-is-opt-in)): most work needs no task. This page owns the
+release does. **A project's board is on unless you turn it off** ([below](#a-projects-board-is-on-unless-you-turn-it-off)). This page owns the
 subject; the pages it links own their own facts.
 
 | Subject                         | Owner                                          |
@@ -18,18 +18,37 @@ Where the board is on, most of it is automatic: a start makes the task, a PR and
 below are the whole contract; the last ones are the part a ferret must do itself, and the backstop that catches it
 when it does not.
 
-## The board is opt-in
+## A project's board is on unless you turn it off
 
-The owner's decision (2026-11-01): "board is overkill — most ferrets should not use tasks or boards — ask before
-doing that". So each project's board has a switch, **off in a home from before until the owner turns it on, and on in a home made new** (its first start writes `work: on`; owner, 26 Dec 2026: "All three on"), and a ferret makes a task
-only when
+The owner's decision (27 Dec 2026): "can you turn on board by default?". Before it (1 Nov 2026) every board was off until
+the owner turned it on. So:
+
+| The board of …                     | Nobody touched its switch | The owner turned it on or off |
+| ---------------------------------- | ------------------------- | ----------------------------- |
+| a project                          | **on**                    | what the owner chose          |
+| Unfiled (work outside any project) | off                       | what the owner chose          |
+| a switch that cannot be read       | counts as off             | counts as off                 |
+
+This holds in a home from before and in a new one, **where the Board plugin runs**: `work: on` in `config/plugins.yaml`. A new home
+is given that line by its first start ("All three on", 26 Dec 2026); a home from before without the line has no Board at all, and that is
+not changed ([config-files.md](config-files.md#a-new-homes-pluginsyaml)).
+
+**Work from before is not told off.** The first start that knows this default writes its moment to `<home>/state/board/default-on.json`,
+once. On a board that is on only by default, the [turn-end check](#the-turn-end-check) and the check for work built before its plan speak
+only of a ferret started since then, or of a task made since then. So an update sends no wave of messages to the ferrets that already run,
+and a restart makes them no tasks. A board the owner switched on speaks to everybody, as before. A file that cannot be read or written
+counts as "since this start". An archived project's board takes no task: a start there makes none, and nobody is told to make one.
+
+A writer or a reviewer that a round starts gets no task of its own: it works on the round's task.
+
+A ferret makes a task when one of these holds
 
 1. the project's board is on (`fy board status`),
 2. the task goes under a live task on that board it holds (`--parent`: its own, or one its lead handed it with
    `fy new`), or
 3. the owner said **Yes** to its agenda question "Track this on the board?" (`--approval ^A<n>`).
 
-Otherwise it asks first: one agenda yes/no, "Track this on the board?". A task a ferret holds works as it always did,
+Otherwise (the board is off) it asks first: one agenda yes/no, "Track this on the board?". A task a ferret holds works as it always did,
 whatever the switch says. **The daemon enforces this** ([below](#the-daemon-refuses-a-task-nobody-asked-for)): words
 alone did not hold, because a person's own instructions that say "record every task" outvoted the Board rule.
 
@@ -89,7 +108,7 @@ it runs in rides on every call. The switch lives in `<home>/board/switch.json`
 (`packages/daemon/src/lib/board-projects/board-switch.ts`); a damaged one is refused and never overwritten, and a
 board whose switch cannot be read is treated as off.
 
-**A board starts off.** A board nobody switched on is off, and Unfiled is always off.
+**A project's board starts on; Unfiled starts off** until the owner turns it on.
 
 **GAP: a ferret without its own credential has the owner's authority.** A call on the admin token with no session
 (an older `fy` or harness without `FY_SESSION_ID`, a tool outside Ferretry) cannot be told from the owner at the
@@ -115,11 +134,11 @@ applies the plan with the same task drop and agenda "done" the ferret could type
 change keeps its history and its authority check, and it names each failure without stopping. A failure makes
 the command exit non-zero.
 
-| It **drops** a task when …                                         | It **never** drops …                                   |
-| ------------------------------------------------------------------ | ------------------------------------------------------ |
-| the caller owns or is assigned it, and it is not closed or dropped | a task the owner asked for (`askedBy: person`)         |
-| its project's board is **off** ([switch](#the-board-is-opt-in))    | a task on a board that is on                           |
-| `askedBy` is `agent`: it is the ferret's own work                  | a task assigned to another live session (a sub-ferret) |
+| It **drops** a task when …                                                                | It **never** drops …                                   |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| the caller owns or is assigned it, and it is not closed or dropped                        | a task the owner asked for (`askedBy: person`)         |
+| its project's board is **off** ([switch](#a-projects-board-is-on-unless-you-turn-it-off)) | a task on a board that is on                           |
+| `askedBy` is `agent`: it is the ferret's own work                                         | a task assigned to another live session (a sub-ferret) |
 
 | It **closes** an item when … (any open state: active, snoozed, replied, in discussion)       | It **never** closes …                                                                                                                       |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,7 +171,7 @@ name for `fy`:
 ```text
 ## Board: the work behind the agenda
 
-- Opt-in, enforced; this overrides other task rules. Make a task only if the project's board is on (`fy board`), under your own task (`--parent`), or on the owner's yes (`--approval <item>`).
+- New work has a task: the project's board is on unless the owner turned it off (`fy board`). Off: only under your own task (`--parent`), or on the owner's yes (`--approval <item>`).
 - Public = what the owner asked for ("everything I asked?"): top-level, never `--private`. Private = your helper tasks.
 - One outcome per task, no umbrellas. Before a new one read the open ones: add to a related task.
 - The owner never works on the board. A task (&F<n>) asks nothing: questions, tests and Done go on its agenda item, and the owner's answer moves the task. Never move a task to stand in for an answer. Name a task on an item once at most ("For &F<n> Badge colour").
@@ -616,23 +635,34 @@ written is not there.
 
 **Under it, one tab for each thing the task has** (`app/lib/task-tabs.ts`), in this order:
 
-| Tab        | What stands in it                                                                                                                                                   |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms** |
-| Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                   |
-| Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                              |
-| Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                    |
-| Result     | what the ferret finished with (its `fy signal done`), what was done, **How to test**                                                                                |
-| Triage     | what triage decided, and the assumptions                                                                                                                            |
-| Related    | the parent, the sub-tasks, dependencies, pull requests and links, questions already answered                                                                        |
-| History    | everything that happened to it, newest first                                                                                                                        |
-| All fields | the rest: number, project, type, priority, dates, files                                                                                                             |
+| Tab        | What stands in it                                                                                                                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms**                                                      |
+| Design     | only when its Discovery put one out: what was found, then its pages (it opens on the first of them), one version at a time, with the button for the yes to exactly that version. It takes the place of the Discovery tab |
+| Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                                                                        |
+| Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                                                                                   |
+| Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                                                                         |
+| Result     | what the ferret finished with (its `fy signal done`), what was done, **How to test**                                                                                                                                     |
+| Triage     | what triage decided, and the assumptions                                                                                                                                                                                 |
+| Related    | the parent, the sub-tasks, dependencies, pull requests and links, questions already answered                                                                                                                             |
+| History    | everything that happened to it, newest first                                                                                                                                                                             |
+| All fields | the rest: number, project, type, priority, dates, files                                                                                                                                                                  |
 
-It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (for work in one piece Task, or Spec while nothing is written in Task), Result once built. A task that moves on
+It opens on the tab that matters at its stage: Discovery (its Design when it has one), Spec, Plans at work (for work in one piece Task, or Spec while nothing is written in Task), Result once built. A task that moves on
 while it is read never changes the tab under the reader.
 
-Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
+Design, Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
 ([agenda.md](agenda.md)). They are made from what the task already holds: nothing is stored twice.
+
+**A document of several pages** (a design) shows one page at a time, with Previous and Next. Where the view is narrow, a phone or the column beside a
+chat, a menu button beside the page's name opens the list of pages as a panel from the left; where it is wide the list is a column. The search above the
+list looks through every page and opens the place it found. A link from one page to another ([reference-standard.md](reference-standard.md)) opens it at
+its heading. On the task's own page the open page stands in the address (`?tab=design&page=rain`), so a link, a reload and Back keep it.
+
+**What is new for the reader.** A page counts as read when its end stood on the screen for a second; the computer keeps that, so the phone knows what was
+read at the desk. The list marks a page that was read with another text **changed**, and one the version before did not have **new**; no page of a first
+version is new. A changed page has a line beside each part that changed, and "What changed since" under it shows before and after. Before the first page
+is read nothing is marked. On a phone how much was read, the next page and Approve stay in sight at the foot while the page is read.
 
 **How to test**: a list is drawn as numbered steps, each with a box the owner ticks as they go (on that screen only — a tick is a reminder, never a
 verdict). Steps keep the number they were written with (a list that starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a
@@ -1373,6 +1403,58 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   commits linked to the task only those count. It cannot tell who made a commit in a folder several share, so the item says "in its folder since the task began". Declared gaps: commits a
   ferret made in another worktree and never merged or linked; parts that committed into the lead's own folder without a link leave its part "not empty"; once left open, a task whose reason goes
   away is not said again until its ferret tries.
+
+### A design: what a Discovery can end with
+
+A Discovery **can** end with a design, never must. It is written when the owner asks for one, or when the lead judges that the matter needs it.
+Nothing demands it: no size, no rule and no check. Without one a Discovery ends as it always did, whatever the size of the task, with no Design
+tab and no extra yes.
+
+A **design** says how something shall be and why, on up to 100 pages in groups (`contract/work/design.ts`). **It has no pictures yet**: `fy`
+and the route refuse a design with one, because the app does not draw them (`contract/work/design-pictures.ts`); a mermaid block stands there as its source. A **spec** is one precise page. The design
+comes first, the spec is written from it and names the pages it stands on (`&C12/rain`).
+
+| Act                         | CLI                                                           | Route                                                  |
+| --------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
+| hand over a new version     | `fy task design C12 --from watering/` (`--draft` asks nobody) | `PUT /v1/board/tasks/:taskId/design`                   |
+| look a folder over          | `fy task design --check watering/`                            | none                                                   |
+| read it, or get it as files | `fy task design C12`, `--get new-folder/`, `--version n`      | `GET /v1/board/tasks/:taskId/design`                   |
+| say yes                     | the owner, in the app                                         | `POST /v1/board/tasks/:taskId/design/approve`          |
+| take it back                | `fy task design C12 --withdraw "why"`                         | `POST /v1/board/tasks/:taskId/design/withdraw`         |
+| one page or picture         | none                                                          | `GET`, `PUT /v1/board/tasks/:taskId/design/parts/:sha` |
+| the owner read a page       | none, the app                                                 | `POST /v1/board/tasks/:taskId/design/read`             |
+| the owner's comments        | `fy task comments C12`, `--answer 3 "what you did"`           | `GET`, `POST /v1/board/tasks/:taskId/design/comments…` |
+| which parts to send         | none                                                          | `POST /v1/board/tasks/:taskId/design/missing`          |
+
+The folder holds one `<name>.md` for each page (its first line is `# Its title`), `pages.yaml` (order and groups, may be left out) and `pictures/`:
+
+```yaml
+pages:
+  - overview
+  - group: Water
+    pages: [rain, tank]
+```
+
+- **Where it can be handed over.** While a task stands in Discovery, or a find-out stands at work. Later only as the next version of an approved design.
+- **Who says yes.** The rules of a spec (`whoApproves`, subject `design`): whose idea, the topic's word, what is hard to undo, and a new decision in the `Decisions` part of
+  **any** page. A topic the owner lets run by itself is not asked. A find-out's bound and a tiny plan's loop let a spec run on, not a design.
+- **The yes names its version.** A version is written once and never changed. A new version closes the item of the one before, and a yes to an older one is refused.
+- **Approve** ends the Discovery `clear` and moves the task to its spec; a find-out is done, and the design is its result. The yes is written first: when the move is refused (a blocking
+  question was opened meanwhile) the yes stays and the task waits.
+- **Change it** leaves the task in Discovery, and its ferret gets the words. The next version always comes back to the owner, whatever the topic says.
+- **A design that waits, or was sent back, holds its task**: no ferret moves it past Discovery (a find-out: to done), by no jump either. The owner's own hand does.
+- **Taking it back** frees the Discovery, but not from the owner: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.
+- **A later version of an approved design** is a proposal: the approved one counts until the yes, the task keeps its stage and nobody stops. A spec written before it that names a page which changed
+  since (`&C12/rain`) is said to stand on an older design, on its page and in `fy task show`. That holds nothing up.
+- **Comments.** The owner writes on marked words of a page, or on a whole page. All of it goes to the task's ferret together, with one press or with Approve or Change it, as one
+  message. The ferret reads them with `fy task comments C12` and answers each: `fy task comments C12 --answer 3 "twice a day in summer now"`. Only the owner settles one; their
+  Approve settles those that were answered, and a page that is gone takes its own with it. A comment is no agenda item: it is what the ferret has to do. One comment holds up to
+  100 messages or 256 KB, a design up to 500 comments or 4 MB (`DESIGN_COMMENT_LIMITS`): past that a write is refused with a sentence, and everything there is still read.
+  Two open windows do not know of each other's drafts: a write or a drop names the unsent words its window shows, and where others stand nothing is changed and both are shown.
+- **Where it is kept.** `state/board/designs.sqlite` and one file for each page and picture under `state/board/designs/`, named by its sha-256 (`contract/designs-db.ts`). Not in
+  `board.sqlite`: an older Ferretry refuses a database with a table it does not know. Stepping back to one leaves the designs where they are, unseen. A page or a picture is given
+  only to a reader of a task whose version names it, always as JSON.
+- **GAP.** On a step back to an older Ferretry a task whose design waits is not held by it, and shows an open block "the owner's yes to design version n" until it is freed by hand.
 
 ### The spec and its yes
 
@@ -2199,7 +2281,7 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
 ## The turn-end check
 
 When a turn ends, the daemon reads it (`packages/daemon/src/lib/board/turn-check.ts`) — **only on a board that is
-on** ([The board is opt-in](#the-board-is-opt-in)). If the turn did **mutating work** while the session had **no focus
+on** ([which](#a-projects-board-is-on-unless-you-turn-it-off)), and never of a ferret from before a board was on by default. If the turn did **mutating work** while the session had **no focus
 task in an open lane**, the ferret gets one queued message:
 
 ```text
@@ -2262,7 +2344,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy topic move <topic> <task>...`                 | move top tasks to `--to <topic>`: the owner, or the lead with the owner's yes (`--agenda`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy board decisions`                              | the owner's open decisions ranked by what they free; `--topic`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `fy board history`                                | what happened to tasks across a project, newest first, one line each; `--project`, `--topic`, `--before`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([The board is opt-in](#the-board-is-opt-in)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([which boards are on](#a-projects-board-is-on-unless-you-turn-it-off)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy project add <path>` / `ls`                    | register a folder as a project; list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The routes behind them, all needing the `fleet` capability at operator minimum for a caller off this host

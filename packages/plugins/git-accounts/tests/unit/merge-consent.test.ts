@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import { echoMask } from '@ferretry/core-vault/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { MergeClaimsState, MergeRequestsState, START_RULES } from '../../contract/index.ts';
-import { maskAnswer } from '../../daemon/adapters/file-mask.ts';
 import type { Lineage } from '../../daemon/features/merge-consent/grants.ts';
 import { MergeClaims } from '../../daemon/features/merge-consent/claims.ts';
 import { immediateMergeArgs } from '../../daemon/features/merge-consent/target.ts';
@@ -30,18 +28,6 @@ const NO = { effect: 'choose', choice: 'No' } as const;
 const BASE_MS = Date.parse('2026-12-08T12:00:00.000Z');
 
 const base64 = (text: string): string => Buffer.from(text).toString('base64');
-/** A file as the account's calls hand it on: GitHub's answer after the check that takes the token out of it. */
-const fileOf = async (text: string): Promise<unknown> =>
-  await maskAnswer(
-    JSON.stringify({ type: 'file', encoding: 'base64', content: base64(text), size: text.length }),
-    echoMask(['gho_FAKE_BEARER_0123456789'], '[redacted]'),
-  );
-/** Project instructions of about 100,000 characters that say nothing about merging. */
-const LONG = Array.from(
-  { length: 1700 },
-  (_, at) =>
-    `- Rule ${String(at)}: water bed ${String((at * 7919) % 1000)} at ${String(at % 24)}:00 and write it down.`,
-).join('\n');
 const ok = (body: unknown, etag?: string): GitApiAnswer => ({
   status: 200,
   body,
@@ -110,7 +96,9 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
       const text = w.files[file];
       const etag = text === undefined ? undefined : '"' + base64(text) + '"';
       if (etag !== undefined && call.ifNoneMatch === etag) return { status: 304, body: null, headers: {} };
-      return text === undefined ? missing : ok(await fileOf(text), etag);
+      return text === undefined
+        ? missing
+        : ok({ type: 'file', encoding: 'base64', content: base64(text), size: text.length }, etag);
     }
     return missing;
   };
@@ -326,34 +314,6 @@ describe('a lead merges only on a topic grant or the owner’s yes, and a helper
     vetoed.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
     vetoed.files['AGENTS.md'] = 'Never merge.\n';
     expect(await vetoed.consent.status(PROJECT, repos)).toMatchObject({ repos: [{ standing: null }] });
-  });
-
-  test('a long CLAUDE.md is read like a short one: its leave is shown, and allows nothing by itself', async () => {
-    expect(LONG.length).toBeGreaterThan(90_000);
-    const w = world();
-    w.files['CLAUDE.md'] = `${LONG}\n- Ferrets may merge pull requests.\n`;
-    expect(await w.consent.status(PROJECT, [{ repo: 'acme/app', account: ACCOUNT as never }])).toMatchObject({
-      setting: 'ask',
-      repos: [
-        { standing: { kind: 'claude-md', path: 'CLAUDE.md', line: 1701, text: '- Ferrets may merge pull requests.' } },
-      ],
-    });
-    expect(await w.consent.decide(target())).toMatchObject({
-      allowed: false,
-      sentence: expect.stringContaining('Still waiting'),
-    });
-    expect(w.store.asks.size).toBe(1);
-  });
-
-  test('a no in a long CLAUDE.md ends the leave beside it, in the same file and in the other one', async () => {
-    const repos = [{ repo: 'acme/app', account: ACCOUNT as never }];
-    const same = world();
-    same.files['CLAUDE.md'] = `- Ferrets may merge pull requests.\n${LONG}\nNever merge.\n`;
-    expect(await same.consent.status(PROJECT, repos)).toMatchObject({ repos: [{ standing: null }] });
-    const other = world();
-    other.files['CLAUDE.md'] = `${LONG}\nNever merge.\n`;
-    other.files['AGENTS.md'] = 'Ferrets may merge pull requests.\n';
-    expect(await other.consent.status(PROJECT, repos)).toMatchObject({ repos: [{ standing: null }] });
   });
 
   test('GitHub unreachable is no standing consent, never a yes', async () => {

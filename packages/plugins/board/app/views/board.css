@@ -1782,6 +1782,15 @@
   gap: var(--gap-xs) var(--gap-sm);
   color: inherit;
 }
+/* One line stays at the foot. Where the yes does (`work-detail.css`), a draft that is newer is said after the text. */
+.fy-item-work[data-foot] {
+  container-type: inline-size;
+}
+@container (max-width: 639.98px) {
+  .fy-item-work[data-foot] .fy-item-work__newer {
+    position: static;
+  }
+}
 .fy-item-work__approve-wait {
   min-height: 44px;
 }

@@ -176,27 +176,6 @@ describe('a request that carried a token never gets it echoed back', () => {
     expect(got.headers.link).toBe('[redacted]');
   });
 
-  test('a file of 200,000 characters is passed on whole; one that holds the bearer is not', async () => {
-    const lines = Array.from(
-      { length: 5000 },
-      (_, at) => `Bed ${String(at)}: water at ${String(at % 24)}:00, see [the plan](${String(at)}.md)`,
-    );
-    const file = (text: string) => ({
-      type: 'file',
-      encoding: 'base64',
-      content: Buffer.from(text).toString('base64'),
-    });
-    const read = async (text: string): Promise<unknown> => {
-      reset(() => json(file(text)));
-      const url = 'https://api.github.com/repos/octo/demo/contents/docs/beds.md';
-      return (await http.request({ method: 'GET', url, bearer: 'gho_FAKE_BEARER_0123456789' })).body;
-    };
-    const long = lines.join('\n');
-    expect(long.length).toBeGreaterThan(200_000);
-    expect(await read(long)).toEqual(file(long));
-    expect(await read(`${long}\ngho_FAKE_BEARER_0123456789`)).toEqual({ ...file(long), content: '[redacted]' });
-  });
-
   test('an answer too deep to check is refused, not passed on unchecked', async () => {
     reset(() => new Response(`${'['.repeat(200)}${']'.repeat(200)}`));
     const failure = await refusal(

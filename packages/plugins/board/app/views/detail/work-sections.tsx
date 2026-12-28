@@ -8,7 +8,7 @@
 
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import type { BoardResult, WorkSpecResponse } from '../../../contract/index.ts';
+import type { BoardResult } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
@@ -91,7 +91,7 @@ export function ApproveSpec({
   readonly waits: boolean;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  readonly onApprove: (version: number) => Promise<BoardResult<unknown, BoardWriteError>>;
 }) {
   const [state, setState] = useState<{ readonly pending: boolean; readonly refusal: string | null }>({
     pending: false,

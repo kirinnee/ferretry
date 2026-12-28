@@ -9,6 +9,7 @@ import { useMemo, useRef } from 'react';
 import { attachmentToken } from './attachment-plus.tsx';
 import type { SharedComposerItems } from './composer-shared-items.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
+import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file another of the owner's devices attached: its chip's id is this and the file's own id (`composer-shared-items.ts`). */
 const SHARED = 'shared:';
@@ -17,7 +18,8 @@ const tokenOf = (entry: PendingAttachment): string | null => {
   const id = entry.view?.id ?? (entry.localId.startsWith(SHARED) ? entry.localId.slice(SHARED.length) : undefined);
   return id === undefined
     ? null
-    : attachmentToken({ attachmentId: id, filename: entry.view?.filename ?? entry.file.name });
+    : // The box's own name for it (its number), not the store's first name of the same content: the words say [Picture 4], the token must too.
+      attachmentToken({ attachmentId: id, filename: entry.file.name });
 };
 
 /** What stands in the box beside the words, as words of an answer; or the one sentence why it cannot go now. */
@@ -32,7 +34,7 @@ export const extrasOf = (entries: readonly PendingAttachment[], location: Locati
   const unnamed = entries[tokens.indexOf(null)];
   if (unnamed !== undefined)
     return {
-      wait: `“${unnamed.file.name}” cannot go with an answer: give the file a plain name, or send it in the chat.`,
+      wait: `“${plainName(unnamed.file.name)}” cannot go with an answer: give the file a plain name, or send it in the chat.`,
     };
   return {
     words: [

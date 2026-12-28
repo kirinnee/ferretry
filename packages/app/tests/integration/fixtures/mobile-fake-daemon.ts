@@ -829,6 +829,27 @@ const tonightRoutes = (): Record<string, (request: TransportRequest) => unknown>
         },
       }),
 });
+/** `?cards=gh-while`: the longest question about a ferret's GitHub command, whose yes can last: four answers, the words git-accounts writes. */
+const GH_WHILE = {
+  type: 'choice',
+  title: 'Willow wants to comment on pull request 41',
+  raisedBy: 'daemon',
+  raiser: 'git-accounts',
+  raiseKey: 'gh-ask:leave:1',
+  urgency: 2,
+  howToResolve: undefined,
+  why: '**Seen by everybody, at once.**\n\n- Pull request 41: `A bench by the pond`, `open`\n- In `acme/app`, as `@octo`\n\n```\ngh pr comment\n  -R acme/app 41\n  --body "The bench is painted. The build is green again."\n```',
+  options: [
+    { label: 'Allow once' },
+    { label: 'No' },
+    {
+      label: 'For 1 hour',
+      description:
+        'Also what comes later in Pull requests, issues and CI in acme/app. Never approving, asking for changes, another base, deleting a branch or running again. Everybody can read what it writes at once, before you do.',
+    },
+    { label: 'For today', description: 'The same, until midnight on its computer.' },
+  ],
+};
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return {};
   if (CARD_KIND.startsWith('tonight')) return tonightRoutes();
@@ -895,7 +916,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
                 }
               : CARD_ASK;
   return {
-    'GET /v1/agenda/asks/A1': () => ask,
+    'GET /v1/agenda/asks/A1': () => (CARD_KIND === 'gh-while' ? { ...CARD_ASK, ...GH_WHILE } : ask),
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
     ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
       ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }

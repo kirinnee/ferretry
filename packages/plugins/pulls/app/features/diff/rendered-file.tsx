@@ -10,8 +10,7 @@ import { useElementWidth } from './use-width.ts';
 const WHY: Readonly<Record<Exclude<PullContentAnswer['kind'], 'text'>, string>> = {
   too_large: 'Too large to render — raw diff only.',
   absent: 'This file is not there to render — raw diff only.',
-  unreadable:
-    'This file is not plain text, or a part of it had to be left out, so it cannot be rendered — raw diff only.',
+  unreadable: 'This file is not plain text, so it cannot be rendered — raw diff only.',
 };
 
 const wording = (state: ContentState): string | undefined => {

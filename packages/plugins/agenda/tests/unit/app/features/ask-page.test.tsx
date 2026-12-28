@@ -1013,6 +1013,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
             );
           expect(root.querySelectorAll('[data-got-it]'), 'one Got it').toHaveLength(1);
           expect(root.querySelector('[data-ask-part] [data-got-it]'), 'never inside a box').toBeNull();
+          expect(root.querySelector('[data-ask-know]'), 'no line "For you to know" over nothing').toBeNull();
         });
   });
 

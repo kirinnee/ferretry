@@ -9,6 +9,7 @@ import { bunWorkers, systemClock, workersFor, state } from '@ferretry/kernel/hos
 import type { StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
 import type { CallOptions } from '@ferretry/kernel/worker-db';
 import { BoardDbFile } from '../../contract/board-db.ts';
+import { DesignPartsState, DesignsDbFile } from '../../contract/designs-db.ts';
 import { type BoardDb, type LazyBoardDb, lazyBoardDb } from '../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../daemon/adapters/store/sqlite-task-store.ts';
 import { KeyedSerial } from '../../daemon/lib/projects/index.ts';
@@ -40,7 +41,7 @@ export async function boardDbRig(
     home,
     pluginId: 'board',
     fs: state.createMemoryHostFs(),
-    files: [BoardDbFile as unknown as StateFileDef],
+    files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
   const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
   const calls: string[] = [];
@@ -119,7 +120,7 @@ export function boardTestDb(): {
     home,
     pluginId: 'board',
     fs: state.createMemoryHostFs(),
-    files: [BoardDbFile as unknown as StateFileDef],
+    files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
   const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
   const db = lazyBoardDb({ workers, clock: systemClock() });

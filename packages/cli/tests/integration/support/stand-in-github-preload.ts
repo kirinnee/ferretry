@@ -5,24 +5,10 @@
  */
 import { basename } from 'node:path';
 import { GITHUB_TOKEN_SCOPES } from '../../../../plugins/git-accounts/contract/token.ts';
-import { HEAD, LONG_FILE, longText, MAIN, NUMBER, REPO, TOKEN_FILE } from './merge-names.ts';
+import { HEAD, MAIN, NUMBER, REPO } from './merge-names.ts';
 
 const real = globalThis.fetch;
-/** A file as GitHub sends it: base64 in lines of 60. */
-const file = (text: string) => ({
-  type: 'file',
-  encoding: 'base64',
-  size: Buffer.byteLength(text),
-  sha: 'c'.repeat(40),
-  content: `${(
-    Buffer.from(text)
-      .toString('base64')
-      .match(/.{1,60}/gu) ?? []
-  ).join('\n')}\n`,
-});
 const ANSWERS: Readonly<Record<string, unknown>> = {
-  [`GET /repos/${REPO}/contents/${LONG_FILE}`]: file(longText()),
-  [`GET /repos/${REPO}/contents/${TOKEN_FILE}`]: file(`${longText()}\nghp_${'x'.repeat(36)}\n`),
   'GET /user': { id: 4242, login: 'orchard-owner' },
   [`GET /repos/${REPO}/pulls/${String(NUMBER)}`]: {
     number: NUMBER,
@@ -30,7 +16,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
     title: 'Sort the apples',
     draft: false,
     head: { sha: HEAD, ref: 'apples' },
-    base: { ref: 'main', sha: MAIN },
+    base: { ref: 'main' },
   },
   // Its default branch: one commit, and CI of it failed.
   [`GET /repos/${REPO}`]: { default_branch: 'main' },
