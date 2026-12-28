@@ -1549,6 +1549,11 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
   there in its order and every link shows its address. If not, the whole text stands as plain code, and that is what is approved.
+  **A page of a design also draws** (`app/lib/page-parts.ts`, `app/views/detail/page-body.tsx`): a closed block at the edge of the page whose word is `mermaid` or
+  `fy-render`, through the narrow door of a page ([fy-render.md](fy-render.md)), and a picture of this very version on a line of its own, only ever as an `<img>`,
+  with its words and its path under it. While the version waits for the yes the source of every drawing stands open under it, letter for letter, and so does the text
+  of an SVG file that holds more than shapes; afterwards it is folded. Approve waits for each of them, and for the pictures of the page on the screen. Everything
+  else stays text.
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
   under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency
