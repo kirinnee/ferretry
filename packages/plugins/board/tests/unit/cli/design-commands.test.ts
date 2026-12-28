@@ -199,7 +199,7 @@ test('--withdraw says why', async () => {
 });
 
 test('with no flag it lists the pages; --json is the answer itself', async () => {
-  const w = world({ views: { shown: view({ state: 'changes', words: 'less water' }) } });
+  const w = world({ views: { shown: view({ state: 'changes', words: 'less water' }) }, picturesShown: true });
   await w.run({});
   expect(w.said[0]).toContain('&C12/rain  Rain  (Water)');
   expect(w.said[0]).toContain('The words: less water');

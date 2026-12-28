@@ -619,7 +619,6 @@ export class DesignService {
     return specOnOlder(task.id, { markdown: spec.markdown, writtenAt }, counted);
   }
 
-  /** Every part of the version was sent, and is what the list says. */
   /** The yes is to what the person sees, and the app does not draw pictures yet. */
   private async requireNoPictures(id: TaskId, { pages, pictures }: DesignWriteRequest['content']): Promise<void> {
     const places = pictures.map(picture => picture.path);
@@ -630,6 +629,7 @@ export class DesignService {
     throw new BoardError('invalid', `${NO_PICTURES_YET} It is here: ${places.slice(0, 10).join('; ')}${more}`);
   }
 
+  /** Every part of the version was sent, and is what the list says. */
   private async requireParts(task: Task, { content }: DesignWriteRequest): Promise<void> {
     const named = [
       ...content.pages.map(page => ({ ...page, name: page.id, kind: 'page' as const, type: undefined })),
