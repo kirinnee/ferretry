@@ -59,7 +59,9 @@ const checksum = (places: unknown, closed: unknown): string =>
  * `state/kernel/fence-departed.json`, the checkpoint: the departed history's immutable base. A field beside these four is
  * ignored; the checksum must hold over the rows and the closed devices exactly as written. The reader takes the file by this
  * schema, then turns each row into a place. The shard files and the dirty marker beside it are other forms, each guarded by
- * its own checksum in this file, and are NOT in this record. The record is `kernel:fence-departed.json` in config/store-schemas.tsv.
+ * its own checksum in this file, and are NOT in this record. The record's hash sees the FORM only: the rules inside a refine (the digits and
+ * the path of a row, the checksum) are not in it, so a change there does not turn the record red. tests/unit/host/stored-forms.test.ts holds those
+ * rules against the old checks and must never go. The record is `kernel:fence-departed.json` in config/store-schemas.tsv.
  */
 export const DepartedCheckpointSchema = z
   .object({
