@@ -13,8 +13,9 @@ import { ROUNDS_STOPS, specBytes, type TaskView } from '../../../contract/index.
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
-import { APPROVE_SETTLE_MS, isItemWorkProps, itemWork } from '../../../app/views/item-work.tsx';
+import { isItemWorkProps, itemWork } from '../../../app/views/item-work.tsx';
 import type { BoardRuntime } from '../../../app/views/runtime.ts';
+import { APPROVE_SETTLE_MS } from '../../../app/views/spec-document.tsx';
 import manifest from '../../../manifest.ts';
 import { boardAnswer, boardTask, fakeEnvironment, fakePort, flush, PROJECT, servedBoard } from './board-support.ts';
 import { specState, specTask } from './work-detail-support.ts';
@@ -319,10 +320,108 @@ describe('the spec tab', () => {
     expect(root.querySelector('[data-first]')).not.toBeNull();
   });
 
+  it('leaves the yes to a host that says it itself: the version and the text, no button and no word about a yes', async () => {
+    const root = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', approve: 'host' });
+    expect(root.querySelector('.fy-work-state')?.textContent).toBe('version 2 of &F1');
+    expect(root.textContent).toContain('A round lid.');
+    expect(root.querySelector('.fy-work-approve, .fy-item-work__approve-wait')).toBeNull();
+    expect(root.textContent).not.toMatch(/approve|yes/iu);
+    const doc = root.querySelector('.fy-work-doc');
+    expect([
+      doc?.getAttribute('data-doc-task'),
+      doc?.getAttribute('data-doc-page'),
+      doc?.getAttribute('data-doc-version'),
+    ]).toEqual(['F1', 'spec', '2']);
+  });
+
+  it('tells its host which version is on screen, the newest one, and whether a yes to the one on screen would be taken', async () => {
+    const seen: unknown[] = [];
+    const w = world([withSpec(2, V2)]);
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onSpec: (at: unknown) => seen.push(at) });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true });
+    w.tasks.set('F1', withSpec(3, V3));
+    w.state.current = specState({ version: 3 });
+    await changed(w, 'F1');
+    // The text the reader has is still version 2, which the board has left: nothing can be approved until version 3 is read.
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false });
+    jest.useFakeTimers();
+    try {
+      await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
+      await interact(() => flush());
+      // A moment after the text changed under the reader a press is still not taken, here as in the panel's own button.
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false });
+      await interact(async () => {
+        jest.advanceTimersByTime(APPROVE_SETTLE_MS);
+      });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('tells its host that there is no spec to show, for a task without one and for a task it cannot read', async () => {
+    for (const tasks of [[boardTask('F1')], []]) {
+      const seen: unknown[] = [];
+      await show(world(tasks), { task: 'F1', kind: 'spec', approve: 'host', onSpec: (at: unknown) => seen.push(at) });
+      expect(seen).toEqual([null]);
+      await view?.unmount();
+    }
+  });
+
   it('says a task with no spec has none, in one sentence', async () => {
     const w = world([boardTask('F1')]);
     const root = await show(w, { task: 'F1', kind: 'spec' });
     expect(root.querySelector('[data-item-work-note="F1"]')?.textContent).toBe('&F1 has no spec yet.');
+  });
+});
+
+describe('the other documents of a task', () => {
+  const PLANS = '# Kettle\n\n## Plans\n\n- the lid\n- the handle\n';
+  const work = {
+    stage: 'done',
+    spec: { version: 1, bytes: specBytes(PLANS), markdown: PLANS },
+    discovery: {
+      outcome: { outcome: 'clear' },
+      assumptions: [{ text: 'water is there', blocking: true, status: 'settled' }],
+    },
+  };
+  const kettle = specTask(
+    { id: 'F1', progress: { now: '', doneSoFar: 'It boils.', next: '' }, howToTest: '1. Press the button\n2. Wait' },
+    work,
+  );
+  const lid = boardTask('F2', { title: 'Lid', parent: { id: 'F1' }, laneId: 'built', lane: 'built' });
+
+  it('draws the plans with the tasks made from them, what discovery settled, and the result with how to test it', async () => {
+    const w = world([kettle, lid]);
+    const plans = await show(w, { task: 'F1', kind: 'plans' });
+    await settleUntil(
+      () => plans.textContent?.includes('&F2 Lid') === true,
+      () => plans.textContent ?? '',
+      interact,
+    );
+    expect(plans.textContent).toContain('the handle');
+    expect(plans.querySelector('.fy-work-doc')?.getAttribute('data-doc-page')).toBe('plans');
+    await view?.unmount();
+    expect((await show(w, { task: 'F1', kind: 'discovery' })).textContent).toContain('water is there');
+    await view?.unmount();
+    const result = await show(w, { task: 'F1', kind: 'result' });
+    expect(result.textContent).toContain('It boils.');
+    expect(result.querySelector('[data-test-steps="2"]')).not.toBeNull();
+  });
+
+  it('is one sentence where the task has no such document', async () => {
+    const w = world([boardTask('F1')]);
+    for (const [kind, words] of [
+      ['plans', '&F1 is done in one piece: it has no plans.'],
+      ['discovery', '&F1 has no discovery yet.'],
+      ['design', '&F1 has no design yet.'],
+      ['result', '&F1 has no result yet.'],
+    ] as const) {
+      expect((await show(w, { task: 'F1', kind })).querySelector('[data-item-work-note="F1"]')?.textContent).toBe(
+        words,
+      );
+      await view?.unmount();
+    }
   });
 });
 
@@ -352,7 +451,10 @@ describe('no task to show', () => {
 
   it('reads the Agenda’s props and nothing else', () => {
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'spec', stamp: 's' })).toBe(true);
+    expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'result', stamp: 's', approve: 'host' })).toBe(true);
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'notes', stamp: 's' })).toBe(false);
+    expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'spec', stamp: 's', approve: 'me' })).toBe(false);
+    expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'spec', stamp: 's', onSpec: 'x' })).toBe(false);
     expect(isItemWorkProps(null)).toBe(false);
   });
 });
