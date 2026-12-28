@@ -44,8 +44,9 @@ class CountingModel extends ScriptedModel {
     return { say: 'noted' };
   }
 
+  /** How often the word itself reached the model: two copies inside one message are two. */
   times(word: string): number {
-    return this.#runs.flat().filter(text => text.includes(word)).length;
+    return this.#runs.flat().reduce((sum, text) => sum + text.split(word).length - 1, 0);
   }
 }
 
