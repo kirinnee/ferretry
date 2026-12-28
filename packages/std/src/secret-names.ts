@@ -212,6 +212,11 @@ const segmentSays = (name: string): SegmentSays => {
 const MAX_FOLDERS_REMEMBERED = 4_096;
 const folders = new Map<string, SegmentSays>();
 
+const written = new TextEncoder();
+const read = new TextDecoder('utf-8', { ignoreBOM: true });
+/** The same name as a text of its own: one cut out of a long text can keep the whole of that text in memory. */
+const ownCopy = (name: string): string => read.decode(written.encode(name));
+
 /**
  * {@link segmentSays} for a name that is a FOLDER on the way: remembered, because the same few folders stand above every
  * file of a list. What a name says never changes, so a remembered answer is the answer.
@@ -221,7 +226,9 @@ const folderSays = (name: string): SegmentSays => {
   if (known !== undefined) return known;
   const fresh = segmentSays(name);
   if (folders.size >= MAX_FOLDERS_REMEMBERED) folders.clear();
-  folders.set(name, fresh);
+  const copy = ownCopy(name);
+  // A name no text can be written as (half a character) does not come back the same, and is judged each time.
+  if (copy === name) folders.set(copy, fresh);
   return fresh;
 };
 

@@ -598,3 +598,77 @@ describe('a long list gives the daemon its turn', () => {
     expect((await run(10)).turns).toBe(0);
   });
 });
+
+describe('a file is not looked at a second time when its folder has been', () => {
+  /** The looks of the real pins: what is in the folder, by name, when all of it was seen. */
+  const seen = (world: Disk): Partial<FolderPins> => ({
+    below: async (_root, rel) => {
+      const node = world.nodes.get(rel);
+      if (node?.type !== 'dir') return { refusal: 'unreadable' };
+      const device = String(node.dev ?? 1n);
+      if (world.capped.has(rel)) return { device };
+      const inside = [...world.nodes.entries()].filter(([path]) => path !== '' && parentOf(path) === rel);
+      return {
+        device,
+        entries: new Map(inside.map(([path, child]) => [path.slice(rel.length + 1), child.type])),
+      };
+    },
+  });
+  const git = (paths: readonly string[]): ProjectIndexDeps['git'] => ({
+    isInsideWorkTree: async () => true,
+    listFiles: async () => ({ paths, truncated: false }),
+  });
+
+  test('only what the looks did not settle is asked of the disk; what is no plain file there now is left out', async () => {
+    const world = disk({
+      'top.ts': file(),
+      src: dir(),
+      'src/a.ts': file(),
+      'src/deep': dir(),
+      'src/deep/b.ts': file(),
+      'src/was-a-file': dir(),
+      wide: dir(),
+      'wide/c.ts': file(),
+    });
+    world.capped.set('wide', []);
+    const asked: string[] = [];
+    const root = heldRoot(world);
+    const probe: HeldRoot['probe'] = () => {
+      const inner = root.probe();
+      return {
+        classify: async (rels, budget) => {
+          asked.push(...rels);
+          return await inner.classify(rels, budget);
+        },
+        close: () => inner.close(),
+      };
+    };
+    const tracked = ['top.ts', 'src/a.ts', 'src/gone.ts', 'src/was-a-file', 'src/deep/b.ts', 'wide/c.ts', 'gone/d.ts'];
+
+    const index = await build(world, {
+      git: git(tracked),
+      pins: { ...seen(world), project: async () => ({ ok: true, root: { ...root, probe } }) },
+    });
+
+    expect(paths(index)).toEqual(['top.ts', 'src/a.ts', 'wide/c.ts', 'src/deep/b.ts']);
+    expect(skip(index, 'unsupported')).toBe(3);
+    expect(asked.sort()).toEqual(['gone/d.ts', 'top.ts', 'wide/c.ts']);
+  });
+
+  test('a folder the policy refuses keeps its own reason, and its files are not asked of the disk', async () => {
+    const world = disk({ keys: dir(), 'keys/a.ts': file(), ok: dir(), 'ok/b.ts': file() });
+    const looks = seen(world);
+
+    const index = await build(world, {
+      git: git(['keys/a.ts', 'ok/b.ts']),
+      pins: {
+        below: async (root, rel) =>
+          rel === 'keys' ? { refusal: 'private' } : ((await looks.below?.(root, rel)) ?? { refusal: 'unreadable' }),
+      },
+    });
+
+    expect(paths(index)).toEqual(['ok/b.ts']);
+    expect(skip(index, 'denied')).toBe(1);
+    expect(skip(index, 'unsupported')).toBe(0);
+  });
+});

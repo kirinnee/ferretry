@@ -279,6 +279,9 @@ describe('isSecretPath: every odd path has the answer of its parts', () => {
     'ＩＤ_ＲＳＡ',
     '...',
     '.git',
+    '.ssh\ud800',
+    '\ufeff.ssh',
+    '.secrets\ud800',
   ];
   const FILES = ['', 'x', 'read me.md ', '.claude', 'gh', 'keyrings', 'server.KEY', 'config.json', 'e\u0301.ts'];
   const RUNS = [

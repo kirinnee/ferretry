@@ -1,6 +1,7 @@
 import {
   type FencedPath,
   FsError,
+  type FsEntryType,
   type HeldRoot,
   type KernelPorts,
   type PinnedTarget,
@@ -132,7 +133,12 @@ type PinResult = { readonly ok: true; readonly root: HeldRoot } | { readonly ok:
 /** What one look at a folder below a held one said: why it is not entered, or the device it is on. */
 type BelowLook =
   | { readonly refusal: 'private' | 'unreadable' | 'partial' | 'spent' }
-  | { readonly refusal?: undefined; readonly device: string };
+  | {
+      readonly refusal?: undefined;
+      readonly device: string;
+      /** Every entry of the folder by name, with its own kind; absent when the look did not see all of them. */
+      readonly entries?: ReadonlyMap<string, FsEntryType>;
+    };
 
 /** The two ways the indexer holds a folder, both judged by the one privacy policy (`folders/policy.ts`). */
 export interface FolderPins {
@@ -190,6 +196,7 @@ async function lookBelow(
     if (budget.expired()) throw new BudgetSpent();
   };
   let target: PinnedTarget | undefined;
+  let entries: ReadonlyMap<string, FsEntryType> | undefined;
   const opened = async (): Promise<PinnedTarget> => {
     spend();
     target ??= await root.open(rel, { wantDirectory: true });
@@ -201,7 +208,10 @@ async function lookBelow(
       spend();
       const listing = await folder.list(SIGN_IN_READ_LIMIT, budget, 'names');
       if (holdsSignIn(listing.entries.map(entry => entry.name))) return true;
-      if (!listing.truncated && listing.omitted !== true) return false;
+      if (!listing.truncated && listing.omitted !== true) {
+        entries = new Map(listing.entries.map(entry => [entry.name, entry.type]));
+        return false;
+      }
     } catch (error) {
       if (error instanceof BudgetSpent) throw error;
       // Nothing there to hold a sign-in (the open below says so); what is there and cannot be read is not proved free of one.
@@ -217,7 +227,8 @@ async function lookBelow(
     if (verdict !== undefined) return { refusal: verdict === 'private' ? 'private' : 'unreadable' };
     if (!complete) return { refusal: 'partial' };
     const device = (await opened()).identities.at(-1)?.dev.toString();
-    return device === undefined ? { refusal: 'unreadable' } : { device };
+    if (device === undefined) return { refusal: 'unreadable' };
+    return entries === undefined ? { device } : { device, entries };
   } catch (error) {
     if (error instanceof BudgetSpent) throw error;
     return { refusal: 'unreadable' };

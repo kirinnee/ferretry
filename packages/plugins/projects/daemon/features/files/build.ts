@@ -29,6 +29,7 @@ import {
 import type { SecretPathBase } from '@ferretry/std';
 import { isSecretPath } from '../folders/fence.ts';
 import { GitTimedOut, type FolderPins, type PinRefusal } from './pins.ts';
+import { answeredByLooks, below, Judge, parentOf, type Verdict } from './judge.ts';
 import { type Breathe, inSlices, sortedInSlices } from './slices.ts';
 
 /**
@@ -55,9 +56,6 @@ import { type Breathe, inSlices, sortedInSlices } from './slices.ts';
 
 /** How many folders below the project folder the non-repository walk opens (the project folder is 0). */
 const MAX_PROJECT_DEPTH = 5;
-
-/** How many folders are looked at together: each look is a few short disk calls, so several fill the wait of one another. */
-const LOOKS_AT_ONCE = 16;
 
 /** How many repositories the walk indexes together: most of a small one's time is spent waiting for Git and the disk. */
 const REPOSITORIES_AT_ONCE = 4;
@@ -180,8 +178,6 @@ interface Run {
 const breatheOf = (deps: ProjectIndexDeps): Breathe => deps.breathe ?? (async () => undefined);
 const depthOf = (rel: string): number => (rel === '' ? 0 : rel.split('/').length);
 const join = (parent: string, name: string): string => (parent === '' ? name : `${parent}/${name}`);
-const below = (real: string, rel: string): string => `${real === '/' ? '' : real}/${rel}`;
-const parentOf = (rel: string): string => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
 
 /**
  * The device (`st_dev`) of the folder `rel` inside a held root (`''` is the held folder itself), read from the DESCRIPTOR the
@@ -201,12 +197,6 @@ async function deviceOf(root: HeldRoot, rel: string): Promise<string | undefined
   }
 }
 
-/**
- * Why a folder below the project was not entered: the policy said private, it is on another disk, nothing was proved, or
- * its sign-in look saw only part of its names (`partial`: not proved safe, so skipped and the answer is not whole).
- */
-type Verdict = 'ok' | 'private' | 'device' | 'unreadable' | 'partial' | 'spent';
-
 /** Counts what a refused folder (or each file below one) costs the answer, in the words the skip list already has. */
 function refuse(state: State, verdict: Exclude<Verdict, 'ok'>, count = 1): void {
   tally(
@@ -220,50 +210,6 @@ function refuse(state: State, verdict: Exclude<Verdict, 'ok'>, count = 1): void 
           : 'unreadable',
     count,
   );
-}
-
-/**
- * The ONE judgment of an ordinary folder below the project folder, shared by the walk and by the folders a Git list names:
- * the shared folder policy (`pins.descendant`: a key store by name or by where it REALLY is, a folder holding a sign-in
- * file) AND the same disk as the project folder (`find -xdev`), read from the held descriptor. Every folder from the held
- * root down is judged, ancestors first, so a private folder closes everything beneath it; each verdict is remembered, so a
- * folder is asked once however many files it holds.
- */
-class Judge {
-  /** Kept as promises: folders are looked at several at once, and two that share an ancestor share its one look. */
-  private readonly memo = new Map<string, Promise<Verdict>>();
-  constructor(
-    private readonly pins: FolderPins,
-    private readonly device: string,
-    private readonly deadline: Deadline,
-  ) {}
-
-  async dir(root: HeldRoot, rel: string): Promise<Verdict> {
-    if (rel === '') return 'ok';
-    const above = await this.dir(root, parentOf(rel));
-    if (above !== 'ok') return above;
-    const real = below(root.rootReal, rel);
-    const known = this.memo.get(real);
-    if (known !== undefined) return known;
-    if (this.deadline.expired()) return 'spent';
-    const verdict = this.judge(root, rel);
-    this.memo.set(real, verdict);
-    return await verdict;
-  }
-
-  /** Judges every folder of `rels`, {@link LOOKS_AT_ONCE} at a time, so that {@link dir} then answers each from memory. */
-  async all(root: HeldRoot, rels: readonly string[]): Promise<void> {
-    let next = 0;
-    const look = async (): Promise<void> => {
-      while (next < rels.length && !this.deadline.expired()) await this.dir(root, rels[next++] ?? '');
-    };
-    await Promise.all(Array.from({ length: Math.min(LOOKS_AT_ONCE, rels.length) }, look));
-  }
-
-  private async judge(root: HeldRoot, rel: string): Promise<Verdict> {
-    const look = await this.pins.below(root, rel);
-    return look.refusal ?? (look.device === this.device ? 'ok' : 'device');
-  }
 }
 
 /** What `<rel>/.git` is, asked of the held root before any listing: a folder, a file, nothing there, or not established. */
@@ -418,7 +364,7 @@ async function indexRepository(pinned: HeldRoot, prefix: string, run: Run): Prom
   };
   try {
     const result = await indexPinnedTree(
-      pinned,
+      answeredByLooks(pinned, run.judge),
       { git, policy: POLICY, nowMs: deps.nowMs, ...(run.pins.home === undefined ? {} : { home: run.pins.home }) },
       bounds,
     );
@@ -456,10 +402,14 @@ async function admitted(
     for (const file of files.slice(from, to)) if (!isSecretPath(join(prefix, file.path), run.base)) named.push(file);
   });
   tally(run.state.skips, 'denied', files.length - named.length);
-  await run.judge.all(pinned, [...new Set(named.map(file => parentOf(file.path)))]);
+  const folders = [...new Set(named.map(file => parentOf(file.path)))];
+  await run.judge.all(pinned, folders);
+  // One answer for a folder, not one for each of its files: a list has five times as many files as folders.
+  const verdicts = new Map<string, Verdict>();
+  for (const folder of folders) verdicts.set(folder, await run.judge.dir(pinned, folder));
   const kept: SessionFileIndexEntry[] = [];
   for (const file of named) {
-    const verdict = await run.judge.dir(pinned, parentOf(file.path));
+    const verdict = verdicts.get(parentOf(file.path)) ?? 'unreadable';
     if (verdict === 'ok') kept.push(prefix === '' ? file : { path: join(prefix, file.path), name: file.name });
     else refuse(run.state, verdict);
   }
@@ -648,7 +598,8 @@ async function finish(
   base?: SecretPathBase,
 ): Promise<ProjectIndex> {
   const breathe = breatheOf(deps);
-  // At most twice the cap is held (`accept`), so this sort is bounded work however many repositories fed it.
+  // At most twice the cap is held (`accept`), so this sort is bounded work however many repositories fed it. Nothing adds to
+  // the rows any more: every repository and the walk have ended before this is called.
   const sorted = await sortedInSlices(state.files, NAMES_IN_ONE_GO, breathe, (left, right) =>
     compareShallowFirst(left.path, right.path),
   );
