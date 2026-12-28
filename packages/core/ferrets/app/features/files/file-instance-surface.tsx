@@ -34,6 +34,7 @@ import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
 import type { FileView, OpenFileTab } from './files-tab-model.ts';
 import { FileDraftOffer } from './file-draft-notice.tsx';
+import { FileQuote } from './file-quote.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
 import { FOLLOW_RUNNING_MS, type FollowTimers, followPause, useFollowing, useOnScreen } from './use-follow.ts';
@@ -394,7 +395,7 @@ export const useFileInstanceSurface = ({
     );
 
   const body = (
-    <>
+    <FileQuote path={tab.path}>
       {draft !== undefined ? (
         // Keyed by the file: two files in edit must never share one editor (its text is read once, when it mounts).
         <EditBody
@@ -448,7 +449,7 @@ export const useFileInstanceSurface = ({
       ) : (
         <Loading what={baseName(tab.path)} kind="panel" />
       )}
-    </>
+    </FileQuote>
   );
 
   return { bar, notice, body, paneRef };

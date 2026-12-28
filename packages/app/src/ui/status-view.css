@@ -289,6 +289,22 @@
   background: transparent;
   border: 1px dashed var(--border-soft);
 }
+.fy-status__bars:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* Drawn INSIDE the bar, so the first and the last bar are never cut at the edge of the row or of its card. */
+.fy-status__bar[data-picked] {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
+}
+.fy-status__burn-pick {
+  min-height: 1.3em;
+  margin: 0;
+  font-size: max(13px, var(--text-sm));
+  font-weight: 600;
+}
 .fy-status__burn-axis {
   display: flex;
   justify-content: space-between;

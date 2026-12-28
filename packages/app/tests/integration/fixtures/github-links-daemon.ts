@@ -181,6 +181,30 @@ const RUN = {
     },
   ],
 };
+/** A long log: the pump gives up in its last lines. */
+const LOG = {
+  jobId: 5,
+  steps: [
+    { number: 1, name: 'Install', status: 'passed', failed: false, text: 'Reading the parts list\nAll parts are here' },
+    {
+      number: 2,
+      name: 'Run the pump',
+      status: 'failed',
+      failed: true,
+      text: [
+        ...Array.from(
+          { length: 400 },
+          (_, index) => `bed ${String((index % 24) + 1)}: watered, ${String(index + 3)} litres`,
+        ),
+        'bed 9: no water after 30 seconds',
+        '##[error]The pump test ended with exit code 1.',
+      ].join('\n'),
+    },
+  ],
+  truncated: false,
+  endMissing: false,
+  totalBytes: 14_000,
+};
 const ISSUE_PAGE = {
   kind: 'page',
   issue: {
@@ -229,7 +253,14 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   [`${REPO_AT}/42/threads`]: THREADS,
   [`${REPO_AT}/runs`]: [RUN],
   [`${REPO_AT}/runs/1002`]: RUN,
+  [`${REPO_AT}/jobs/5/log`]: LOG,
   [`${REPO_AT}/issues/12`]: ISSUE_PAGE,
+};
+
+/** What the machine's own list says of the project: a link in the pull request's own words is looked up here. */
+const ON_GITHUB = {
+  accounts: ['github-1'],
+  repos: [{ path: '.', remote: `${HOME}.git`, provider: 'github' }],
 };
 
 const linked = (words: string): string => `${words} ${LINKS.pull}`;
@@ -240,6 +271,8 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
     if (answer !== undefined) return json(answer);
     const under = base(request);
     const body = under?.body as Record<string, Record<string, unknown>> | undefined;
+    if (request.path === '/v1/projects' && Array.isArray(under?.body))
+      return json(under.body.map((row: { id?: unknown }) => (row.id === PROJECT ? { ...row, ...ON_GITHUB } : row)));
     if (request.path === '/v1/topics/A40' && body !== undefined)
       return json({ ...body, topic: { ...body.topic, premise: linked('The topic’s change:') } });
     if (request.path === '/v1/agendas/A60' && body !== undefined)

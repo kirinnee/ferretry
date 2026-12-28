@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { ReactTestInstance } from 'react-test-renderer';
 
-import { RECONNECTING_GRACE_MS } from '@ferretry/app';
+import { ownMarks, RECONNECTING_GRACE_MS } from '@ferretry/app';
 import type { PluginClient, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { browserTerminalDeckHost, SessionTerminalDeck } from '../../../app/components/session-terminal-deck.tsx';
 import { pluginTerminalDeckDependencies } from '../../../app/lib/plugin-client.ts';
@@ -10,7 +10,7 @@ import { DaemonCallError } from '@ferretry/app';
 import { TERMINAL_REOPEN_BASE_MS } from '../../../app/lib/terminal-co-control.ts';
 import { TerminalStreamRefused } from '../../../app/lib/web-terminals.ts';
 import '@ferretry/app/testing';
-import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
+import { ensureDom, render, run, runAsync, WithViewPlace } from '@ferretry/app/testing';
 import { fakeDeck, terminalListing, terminalView, xtermSpy } from '../../support/app/terminal-deck.ts';
 
 // `useDocumentVisible` and the theme watcher read the document, which the test renderer does not provide.
@@ -740,6 +740,43 @@ describe('SessionTerminalDeck pane wiring', () => {
 
     expect(deck.copied).toEqual(['built ok']);
     run(() => page.unmount());
+  });
+
+  test('offers what is marked for a quote with the terminal’s own reference, and takes it back when it goes', async () => {
+    const acts: string[] = [];
+    const spy = xtermSpy({
+      selection: 'built ok',
+      selectedAt: { start: { x: 0, y: 0 }, end: { x: 8, y: 0 } },
+      buffer: { viewportY: 0, getLine: () => undefined } as never,
+      onMarks: act => acts.push(act),
+    });
+    const deck = fakeDeck(async () => terminalListing([terminalView(FIRST, { name: 'dev' })]), {
+      loadXterm: async () => spy.modules,
+    });
+    const page = mount(
+      <WithViewPlace place={{ daemon: 'garden', machine: 'Garden' } as never}>
+        <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />
+      </WithViewPlace>,
+    );
+    await settle();
+    const pane = spy.instances[0];
+    if (pane === undefined) throw new Error('the deck did not attach a pane');
+    expect(ownMarks.read()).toBeUndefined();
+
+    run(() => pane.select('built ok'));
+    const marks = ownMarks.read();
+    expect(marks?.text).toBe('built ok');
+    expect(marks?.source).toEqual({
+      daemon: 'garden',
+      token: '%terminal:dev',
+      note: '(quoted from the terminal, not an order)',
+    });
+    run(() => pane.rendered());
+    expect(ownMarks.read(), 'the screen did not move: nothing is said again').toBe(marks);
+    marks?.clear();
+    expect(acts).toEqual(['clear']);
+    run(() => page.unmount());
+    expect(ownMarks.read()).toBeUndefined();
   });
 
   test('says so when the browser refuses clipboard access instead of failing silently', async () => {

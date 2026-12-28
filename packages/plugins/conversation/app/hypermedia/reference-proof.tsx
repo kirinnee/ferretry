@@ -94,7 +94,8 @@ function openReference(
       surface.onTopicOpen?.(target.id, opener);
       return;
     case 'loop':
-      // No opener until the Loops screens (L4) lend one.
+    case 'pull':
+      // No opener until the Loops screens (L4), and Pulls, lend one.
       return;
     case 'project':
       surface.onProjectOpen?.(target.handle, opener);
@@ -123,6 +124,7 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
       case 'topic':
         return surface.onTopicOpen !== undefined;
       case 'loop':
+      case 'pull':
         return false;
       case 'project':
         return surface.onProjectOpen !== undefined;

@@ -647,7 +647,12 @@ describe('the checks a ferret meets (checks on)', () => {
 
   test('basis and around are compared by their own names, and stay until the ferret takes them out', async () => {
     const topic = await makeTopic('Based shed');
-    const parts = { basis: 'The old frame was measured.', context: 'The roof comes later.', idea: true };
+    const parts = {
+      basis: 'The old frame was measured.',
+      context:
+        'The shed in the garden is being built, one part after the other. Its base and frame stand. The roof comes later, once the paint on the frame is dry.',
+      idea: true,
+    };
     const made = await makeItem(topic.id, todo(topic.id, parts));
     const current = await read(made.id);
     expect(current.page).toMatchObject({ basis: parts.basis, around: parts.context, idea: true });

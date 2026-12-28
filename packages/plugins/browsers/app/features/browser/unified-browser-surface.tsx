@@ -57,6 +57,7 @@ import {
   Network,
   Power,
   PowerOff,
+  MessageSquareQuote,
   RefreshCw,
   Scan,
   ShieldAlert,
@@ -67,6 +68,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentType, type Reac
 
 import type { BrowserLoginSnapshot } from '../../lib/browser-login.ts';
 import { type BrowserDaemon, browserSessionKey, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
+import { pageQuote } from '../../lib/page-quote.ts';
+import { deliverQuote } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 /** Full screen for the whole surface: the frame owns the state and hands the bar the toggle. */
 interface SurfaceFullscreen {
@@ -511,6 +514,16 @@ export function UnifiedBrowserSurface({
   const barName = host?.name ?? (activePage === undefined ? 'Browser' : browserPageLabel(activePage));
   const status = engine === 'remote' ? (remote?.status ?? null) : null;
   const running = status?.state === 'running';
+  const quoted =
+    engine === 'preview'
+      ? pageQuote({ url: currentUrl })
+      : activePage === undefined
+        ? undefined
+        : pageQuote({
+            key: ('name' in activePage ? activePage.name : undefined) ?? activePage.id,
+            url: activePage.url,
+            title: activePage.title,
+          });
   const menuTitle = firstNonEmpty(remoteLocation?.title, currentUrl, 'Browser controls');
   const canTakeOver =
     host?.control !== undefined && !control.takenOver && (control.driver !== null || control.ask !== null);
@@ -690,6 +703,17 @@ export function UnifiedBrowserSurface({
       </div>
 
       <div className="mt-2 grid gap-1 border-t border-border-soft pt-2">
+        {quoted === undefined ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => deliverQuote(quoted.text, { daemon: daemon.daemonId, ...quoted.from })}
+            className={item}
+          >
+            <MessageSquareQuote size={16} aria-hidden="true" className="shrink-0" />
+            Quote this page
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"
