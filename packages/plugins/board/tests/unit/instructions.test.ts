@@ -69,6 +69,10 @@ describe('the Board instruction', () => {
 
   test('tiny is what the ferret says is tiny: no yes and no plan; the four kinds keep their spec and their yes', () => {
     expect(BOARD_RULE).toContain('do it, check it, tell the result. No yes, no plan.');
+    // A real ferret called a wish tiny, and five minutes later it was rebuilding the server.
+    expect(BOARD_RULE).toContain(
+      'It turns out larger (more than a file or two, or another way than you meant): triage it again before you go on.',
+    );
     expect(BOARD_RULE).toContain(
       "Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours",
     );
