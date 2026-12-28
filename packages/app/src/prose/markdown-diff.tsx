@@ -52,7 +52,7 @@ class ViewerBoundary extends Component<
   },
   { readonly failed: boolean; readonly oldText: string | undefined; readonly newText: string | undefined }
 > {
-  state = { failed: false, oldText: this.props.oldText, newText: this.props.newText };
+  override state = { failed: false, oldText: this.props.oldText, newText: this.props.newText };
 
   static getDerivedStateFromError(): { failed: true } {
     return { failed: true };
@@ -68,7 +68,7 @@ class ViewerBoundary extends Component<
       : { failed: false, oldText: props.oldText, newText: props.newText };
   }
 
-  componentDidCatch(error: unknown, info: ErrorInfo): void {
+  override componentDidCatch(error: unknown, info: ErrorInfo): void {
     console.warn(
       'ferretry: the Markdown diff viewer stopped; the plain view stands instead',
       error,
@@ -76,7 +76,7 @@ class ViewerBoundary extends Component<
     );
   }
 
-  render(): ReactNode {
+  override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
       <div data-md-diff-failed="">
