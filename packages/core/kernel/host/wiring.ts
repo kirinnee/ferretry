@@ -34,7 +34,9 @@ import {
   acquireHomeLock,
   type HostFs as StateFs,
   openPluginState,
+  pluginStateRoot,
 } from './state/index.ts';
+import { removeLeftoverScratch } from './state/leftover-scratch.ts';
 import { UpgradeTracker } from './state/upgrade.ts';
 import type { SlowJsonRead } from './state/readers.ts';
 import type { PrivatePin } from './state/state-port.ts';
@@ -57,6 +59,8 @@ export function stateOpener(
   clock: Clock,
   log: Log,
 ): (manifest: Manifest, pin?: PrivatePin, upgrade?: StateUpgradeRuntime) => PluginStateHandle {
+  // This start: what is older was written by a daemon that is gone (the home's lock is held by this one).
+  const startedAtMs = clock.now();
   return (manifest, pin, runtime) => {
     const files = manifest.data?.state ?? [];
     // One tracker for both ports this handle holds: an upgrade the first one starts is the second one's too.
@@ -99,6 +103,15 @@ export function stateOpener(
         return port;
       },
       open: async () => {
+        // A leftover that cannot be looked at or removed is no reason not to start.
+        const leftovers = await removeLeftoverScratch({
+          root: pluginStateRoot(home, manifest.id),
+          files,
+          fs,
+          startedAtMs,
+        }).catch(() => []);
+        if (leftovers.length > 0)
+          log.info('removed what a hard stop left of a write', { plugin: manifest.id, files: leftovers });
         // A core piece does not serve until its saved data is at this release's format (Gate and Vault fail closed
         // meanwhile); a plugin answers from the first second, and only the journal being upgraded answers `upgrading`.
         const failed = await port.upgradeAtOpen({ wait: manifest.core === true });
