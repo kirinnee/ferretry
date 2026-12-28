@@ -88,6 +88,24 @@ export const noneCanStartLine = (
     : `No runtime can start now. The first one is back at ${timeOf(back)}.`;
 };
 
+/** Whether this blocked runtime waits for a person (a sign-in, an install), not for a quota to come back. */
+export const needsSetup = (option: AccountPickerOption): boolean =>
+  !option.available && !(option.quota?.atLimit === true && option.quota.authOk !== false);
+
+/**
+ * The one sentence above the tiles when none can be chosen. When EVERY blocked runtime waits for a person (the first day: nothing
+ * is signed in), it says what to do, because "No runtime can start now" alone leaves a new person nowhere to go; the button beside
+ * it goes to the sign-in. Otherwise it is `noneCanStartLine`.
+ */
+export const noneCanStartWords = (
+  blocked: readonly AccountPickerOption[],
+  now: number,
+  timeOf: (instant: number) => string,
+): string =>
+  blocked.length > 0 && blocked.every(needsSetup)
+    ? 'No runtime is ready yet. Sign in to one to start a ferret.'
+    : noneCanStartLine(blocked, now, timeOf);
+
 /** What a tile says in place of its figures when the reading behind them is too old to trust. */
 export const OLD_READING = 'Quota reading is old';
 

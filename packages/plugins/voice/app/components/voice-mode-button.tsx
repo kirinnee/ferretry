@@ -7,9 +7,10 @@
  *     (a level bar under reduced motion; flat when the microphone is muted) — and NO words about listening or speaking;
  *   - MUTE MIC: the stream stays open and every unit that leaves is silence (zero samples, never the room);
  *   - MUTE REPLY VOICE: the reply text still arrives, and nothing is spoken (not the machine's voice, not this device's);
+ *   - REPLY SPEED ("1.5×"): one press makes the reply faster (`features/reply-speed/`);
  *   - STOP: ends voice mode, listening and speaking both.
  *
- * Each of the three is a 44 px button with its own accessible name; the two toggles say on/off with `aria-pressed` AND a
+ * Each of the four is a 44 px button with its own accessible name; the two toggles say on/off with `aria-pressed` AND a
  * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn at the end of the composer's row (while the mode is on the group is the WHOLE of that side: no Send, no Interrupt & send, no dictation mic; see voice-mode.css and send-files-at-once.ts) (Conversation's `composer-status-panels.ts` places it
  * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
  * carries ONE more cue: a small bubble "Talk to this ferret" over it, drawn in a narrow phone row (voice-mode.css) ONLY while the
@@ -32,6 +33,7 @@ import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { TalkWaveform } from './talk-waveform.tsx';
 import { hintSeen, rememberHint } from '../lib/voice-mode/talk-hint.ts';
 import type { CallBoard } from '../features/call/call-board.ts';
+import { ReplySpeedButton } from '../features/reply-speed/reply-speed-control.tsx';
 import { LockMark } from '../features/speaker-lock/lock-mark.tsx';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
@@ -143,6 +145,7 @@ export function VoiceModeButton({
         >
           {state.replyMuted ? <VolumeX aria-hidden="true" size={18} /> : <Volume2 aria-hidden="true" size={18} />}
         </Button>
+        <ReplySpeedButton client={client} />
         <Button
           aria-label="Stop voice mode"
           className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"

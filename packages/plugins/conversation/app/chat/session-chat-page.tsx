@@ -23,6 +23,7 @@ import {
   PanelSlot,
 } from '@ferretry/app';
 import {
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   SidePaneToggle,
   TERMINAL_STATUSES,
@@ -753,42 +754,45 @@ export function SessionChatPage({
   return (
     // Every Markdown reader inside the conversation reads references through this one surface.
     <ReferenceSurfaceProvider surface={references}>
-      <HandoffSourceProvider source={handoffs}>
-        {/* One blob cache for every picture on the page, so the full-screen viewer reuses what the thumbnails hold. */}
-        <AttachmentGalleryProvider>
-          <RowSlotProvider daemon={daemonId} ferret={ferretId}>
-            {/* `overflow-clip`, not `-hidden`: a hidden box is still a scroll container. Under an ask the box is the composer alone, and its
+      {/* A link to GitHub in this chat's words opens our own page, for a repository of this ferret's project. */}
+      <LinkPlaceProvider ferret={ferretId}>
+        <HandoffSourceProvider source={handoffs}>
+          {/* One blob cache for every picture on the page, so the full-screen viewer reuses what the thumbnails hold. */}
+          <AttachmentGalleryProvider>
+            <RowSlotProvider daemon={daemonId} ferret={ferretId}>
+              {/* `overflow-clip`, not `-hidden`: a hidden box is still a scroll container. Under an ask the box is the composer alone, and its
                 menus open above it, so nothing is clipped. */}
-            <main
-              className={cn('flex min-h-0 min-w-0 flex-col', askId === undefined && 'h-full overflow-clip')}
-              data-daemon={daemonId}
-              {...(embedded ? { 'data-embedded': '' } : {})}
-              data-session={ferretId}
-            >
-              {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
-              {askId === undefined ? header : null}
-              {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
-              {embedded || session.movedTo !== undefined ? (
-                chat
-              ) : (
-                <FerretWorkspace
-                  {...(paneless ? { paneless: true } : {})}
-                  {...(agentProcess === undefined ? {} : { agentProcess })}
-                  canControl={canControl}
-                  chat={
-                    <>
-                      <FilesPanelBridge ferretId={ferretId} target={showFiles} />
-                      {chat}
-                    </>
-                  }
-                  daemon={daemonId}
-                  subject={ferretId}
-                />
-              )}
-            </main>
-          </RowSlotProvider>
-        </AttachmentGalleryProvider>
-      </HandoffSourceProvider>
+              <main
+                className={cn('flex min-h-0 min-w-0 flex-col', askId === undefined && 'h-full overflow-clip')}
+                data-daemon={daemonId}
+                {...(embedded ? { 'data-embedded': '' } : {})}
+                data-session={ferretId}
+              >
+                {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
+                {askId === undefined ? header : null}
+                {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
+                {embedded || session.movedTo !== undefined ? (
+                  chat
+                ) : (
+                  <FerretWorkspace
+                    {...(paneless ? { paneless: true } : {})}
+                    {...(agentProcess === undefined ? {} : { agentProcess })}
+                    canControl={canControl}
+                    chat={
+                      <>
+                        <FilesPanelBridge ferretId={ferretId} target={showFiles} />
+                        {chat}
+                      </>
+                    }
+                    daemon={daemonId}
+                    subject={ferretId}
+                  />
+                )}
+              </main>
+            </RowSlotProvider>
+          </AttachmentGalleryProvider>
+        </HandoffSourceProvider>
+      </LinkPlaceProvider>
     </ReferenceSurfaceProvider>
   );
 }

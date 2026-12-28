@@ -154,7 +154,10 @@ function askedCommand(
   argv: readonly string[],
   rows: readonly GhRow[],
 ): AskedCommand | { readonly refused: string } {
-  const named = [...new Set((commandTargets(argv, repo) ?? []).map(each => each.toLowerCase()))];
+  // An update of a branch is the daemon's own API call by now, and its path names the repository.
+  const path = argv[0] === 'api' ? /^repos\/([^/]+\/[^/]+)\//u.exec(argv[3] ?? '')?.[1] : undefined;
+  const targets = path === undefined ? (commandTargets(argv, repo) ?? []) : [path];
+  const named = [...new Set(targets.map(each => each.toLowerCase()))];
   const [only] = named;
   return only === undefined || named.length > 1
     ? { refused: 'Refused: this command names more than one repository. Name one.' }
