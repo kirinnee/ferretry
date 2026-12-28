@@ -85,8 +85,9 @@ export class ToolActsNotice {
       [...programs].sort(),
       found.map(project => project.name),
     );
-    // The key stands for these projects: a pass that finds the same ones again (a crash before they were written down) raises the same notice.
-    const key = `${KEY_PREFIX}${found.map(project => project.id).join(',')}`.slice(0, 200);
+    // ONE key for the whole computer (a key takes only letters, digits and : _ . / - and 192 characters, so a list of ids cannot be one): a pass
+    // that runs again after a crash before the projects were written down raises the same notice, which Asks answers with the open one.
+    const key = `${KEY_PREFIX}computer`;
     try {
       await asks.raise(
         {
@@ -99,7 +100,7 @@ export class ToolActsNotice {
           raisedBy: 'daemon',
         },
         {
-          requestId: `${KEY_PREFIX}raise:${found.length}:${found[0]?.id ?? ''}`.slice(0, 200),
+          requestId: `${KEY_PREFIX}raise:computer`,
           raiseKey: RaiseKeySchema.parse(key),
           mode: 'standing',
         },

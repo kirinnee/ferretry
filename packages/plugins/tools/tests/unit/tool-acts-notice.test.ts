@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { ProjectToolsFile } from '../../contract/index.ts';
 import { noticeWords, ToolActsNotice } from '../../daemon/lib/tool-acts/notice.ts';
@@ -7,7 +7,11 @@ import { noticeWords, ToolActsNotice } from '../../daemon/lib/tool-acts/notice.t
 const file = (...tools: string[]): ProjectToolsFile =>
   ({ tools: Object.fromEntries(tools.map(tool => [tool, { default: 'work', installs: { work: {} } }])) }) as never;
 
-function rig(installs: Record<string, ProjectToolsFile>, programs: Record<string, string | undefined>) {
+function rig(
+  installs: Record<string, ProjectToolsFile>,
+  programs: Record<string, string | undefined>,
+  names: Record<string, string> = { p1: 'garden', p3: 'orchard', p4: 'meadow' },
+) {
   const raised: { title: string; why: string; key: string }[] = [];
   let told: string[] = [];
   const state = {
@@ -19,6 +23,7 @@ function rig(installs: Record<string, ProjectToolsFile>, programs: Record<string
   } as unknown as StatePort;
   const asks = {
     raise: async (input: { title: string; why: string }, options: { raiseKey: string }) => {
+      RaiseKeySchema.parse(options.raiseKey);
       raised.push({ title: input.title, why: input.why, key: options.raiseKey });
       return {};
     },
@@ -28,7 +33,7 @@ function rig(installs: Record<string, ProjectToolsFile>, programs: Record<string
     asks: () => asks,
     installs: () => new Map(Object.entries(installs)),
     guardedProgram: async tool => programs[tool],
-    projectName: async project => ({ p1: 'garden', p3: 'orchard', p4: 'meadow' })[project],
+    projectName: async project => names[project],
     warn: () => undefined,
   });
   return { notice, raised, told: () => told };
@@ -72,6 +77,20 @@ describe('the one notice of a project', () => {
     installs.p3 = file('kubectl');
     await notice.pass();
     expect(raised).toHaveLength(1);
+  });
+
+  test('two projects and thirty projects both come, through the real key schema, in ONE raise', async () => {
+    for (const count of [2, 30]) {
+      const installs: Record<string, ProjectToolsFile> = {};
+      for (let at = 0; at < count; at += 1)
+        installs[`0191f8a0-aaaa-4bbb-8ccc-${String(at).padStart(12, '0')}`] = file('kubectl');
+      const names = Object.fromEntries(Object.keys(installs).map((id, at) => [id, `project-${String(at)}`]));
+      const { notice, raised, told } = rig(installs, { kubectl: 'kubectl' }, names);
+      await notice.pass();
+      expect(raised, String(count)).toHaveLength(1);
+      expect(raised[0]?.key).toBe('tools.acts-notice:computer');
+      expect(told()).toHaveLength(count);
+    }
   });
 
   test('a notice dismissed stays dismissed: the project stays written down as told', async () => {
