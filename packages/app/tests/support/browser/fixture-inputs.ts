@@ -45,6 +45,8 @@ export const sceneInputPatterns: readonly string[] = [
   'packages/plugins/*/tests/{perf,realworld}/**',
   'packages/plugins/*/tests/support/**',
   'packages/app/tests/integration/fixtures/**',
+  // The shell's own build helper for Durian's diff viewer: its shim is read by a scene (`build-scene.ts`).
+  'packages/app/scripts/durian-diff-shims/**',
   'package.json',
   'bun.lock',
   'bunfig*.toml',
