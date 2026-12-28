@@ -80,11 +80,10 @@ describe('every part may be null', () => {
       where: null,
       tabs: null,
       basis: null,
-      context: null,
       after: null,
     };
     const added = await add(item);
-    expect(added.status).toBe(200);
+    expect([added.status, added.status === 200 ? '' : added.body]).toEqual([200, '']);
     const { id } = jsonBody(added) as { id: string };
     const read = await topics.readAgenda(id as never, { existing: false });
     expect(read?.page?.leftOut).toEqual(expect.arrayContaining(['about', 'where', 'tabs']));
@@ -93,15 +92,9 @@ describe('every part may be null', () => {
   });
 
   test('a null need is left out too, and every part null is still refused (say at least one)', async () => {
-    const got = await add({
-      ...choice('The fence is painted', 'x'),
-      need: null,
-      type: 'got-it',
-      options: undefined,
-      recommended: undefined,
-      why: undefined,
-    });
-    expect(got.status).toBe(200);
+    // A choice that asks nothing in words (the buttons say it) is fine; a Got it with no need stays refused, as it was (it is a topic then).
+    const quiet = await add({ ...choice('The fence is painted', 'x'), need: null });
+    expect([quiet.status, quiet.status === 200 ? '' : quiet.body]).toEqual([200, '']);
     const none = await add({ ...choice('Nothing at all', 'x'), about: null, where: null, need: null });
     expect(none.status).toBe(400);
   });

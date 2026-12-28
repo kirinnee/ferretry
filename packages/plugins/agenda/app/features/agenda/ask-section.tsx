@@ -39,6 +39,8 @@ export interface AskSectionProps {
   readonly program?: boolean | undefined;
   /** What stands at the END of the card, under its words (a notice's Got it): inside the card, never above the words. */
   readonly children?: ReactNode;
+  /** Never folded, whatever its length: what a task's result says (a warning is read before the press). */
+  readonly whole?: boolean;
 }
 // Every part that is one of the cards (what I need, about, based on, context, where we are) is drawn as a named card in every item, old form or new: no item is
 // "plain" any more (Kirin, Dec 26 10:06 PM: "where are all the agenda fields?"). A part that is no card (links, a tab's words) keeps its label.
@@ -53,6 +55,7 @@ export function AskSection({
   postProcessing,
   idea = false,
   allows = false,
+  whole: wholeAlways = false,
   ownName = false,
   program = false,
   children,
@@ -64,7 +67,9 @@ export function AskSection({
   const shut = allows ? false : shutAsked;
   // THE TOP CARDS ARE SHORT (owner, 27 Dec 2026): a part with a name shows two lines at 1280 and three at 390; more opens with "More", nothing is cut without it.
   // A part that ALLOWS something is never folded.
-  const top = segment !== undefined && part !== 'links' && !allows;
+  // Only words that can run past the lines (about 110 characters, or a break) are folded: a short card never has a More.
+  const top =
+    segment !== undefined && part !== 'links' && !allows && !wholeAlways && (text.length > 110 || text.includes('\n'));
   const brief = allows ? false : top || briefAsked;
   const name =
     segment === undefined || ownName

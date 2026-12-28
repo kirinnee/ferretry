@@ -99,6 +99,33 @@ describe('the cards of an agenda item', () => {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);
               expect(facts.labels, 'a program asks: never "What you wanted"').not.toContain('What you wanted');
             }
+            if (kind.startsWith('item-')) {
+              // Kirin, 27 Dec 3:52 PM: no ask, no card; never a form or a button inside a top card; the first answer on the first screen.
+              const found = await page.evaluate(() => {
+                const first = document.querySelector<HTMLElement>(
+                  '.fy-ask-answers input, .fy-ask-answers textarea, .fy-ask-answers [data-answer], .fy-ask-answers button',
+                );
+                const box = first?.getBoundingClientRect();
+                return {
+                  there: first !== null,
+                  inCard: first?.closest('[data-seg]') !== null && first !== null,
+                  top: box?.top ?? null,
+                  view: window.innerHeight,
+                  needCard: document.querySelector('[data-seg="need"]') !== null,
+                  cardWords: [...document.querySelectorAll<HTMLElement>('[data-seg]')].map(
+                    each => each.innerText.length,
+                  ),
+                };
+              });
+              // A form stands in its own part; a choice's buttons and a Got it stand on the message box or in their own small frame.
+              if (kind === 'item-form') expect(found.there, 'the questions are there, under the cards').toBe(true);
+              expect(found.inCard, 'no field and no button inside a top card').toBe(false);
+              if (kind === 'item-got-it')
+                expect(found.needCard, 'an item that asks nothing has no need card').toBe(false);
+              else expect(found.needCard, 'an item that asks has its card').toBe(true);
+              if (kind === 'item-form' || kind === 'item-choice')
+                expect(found.top ?? 9999, 'the first answer is on the first screen').toBeLessThan(found.view);
+            }
             if (kind === 'closed' || kind === 'closed-permission') {
               const order = await page.evaluate(() => {
                 const mine = document.querySelector('[data-ask-part="yours"]');

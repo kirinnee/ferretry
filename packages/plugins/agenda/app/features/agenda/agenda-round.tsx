@@ -7,7 +7,7 @@
 
 import { ferretSaysOf, linksText } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import type { FerretName } from '../../lib/ferret-names.ts';
@@ -166,7 +166,10 @@ export function AgendaRoundRest({
   words,
   allows = false,
   names,
+  answers = null,
 }: {
+  /** The answers (options, buttons, a form), drawn under the last top card and before the links and tasks. */
+  readonly answers?: ReactNode;
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
   readonly daemon: string;
@@ -194,6 +197,7 @@ export function AgendaRoundRest({
           label={says === undefined ? 'Context' : `What ${displayCallsign(says.name)} says`}
           ownName={says !== undefined}
           part="background"
+          whole
           text={words.background}
         />
       </div>
@@ -208,6 +212,7 @@ export function AgendaRoundRest({
       {around}
       {background}
       {where}
+      {answers}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
       {papers === '' ? null : <AskSection docKey={`agenda:${id}:links`} label="Links" part="links" text={papers} />}
       {agenda.links.tasks.length === 0 ? null : (
