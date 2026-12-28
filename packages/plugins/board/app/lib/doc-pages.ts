@@ -34,6 +34,7 @@ export const readingOrder = <Page extends DocPage>(pages: readonly Page[]): read
 
 // ─── a link from one page to another ───────────────────────────────────────────────────────────────────────────────────
 
+const LINE_ENDS = /\r\n|\r|\n/u;
 /** `rain.md`, `./rain.md`, `rain.dh.md`, each with a heading or none. A folder, a scheme, `..` or a leading slash is none of these. */
 const PAGE_LINK = /^(?:\.\/)?([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)(?:\.dh)?\.md(?:#(.{0,200}))?$/su;
 
@@ -54,6 +55,26 @@ export const pageOfLink = (href: string, pages: readonly DocPage[]): PageTarget 
     // Written with a stray percent sign: the heading is read as it stands.
     return { page, heading: fragment.trim() };
   }
+};
+
+/** What the address of a heading is written with; any other sign in it would be seen by nobody. */
+const HEADING_ADDRESS = /^[\p{L}\p{M}\p{N}_ -]+$/u;
+
+/**
+ * Whether a link may stay a link in a text that is approved: every character of its address has to be known, because a link shows only its words. So
+ * the page is one of this document, and the heading, when it names one, stands on that page. A page not read yet is not known.
+ */
+export const knownLink = (href: string, pages: readonly DocPage[]): boolean => {
+  const target = pageOfLink(href, pages);
+  if (target === null) return false;
+  if (target.heading === undefined) return true;
+  const asked = headingWords(target.heading);
+  if (asked === '' || !HEADING_ADDRESS.test(target.heading)) return false;
+  const text = pages.find(page => page.id === target.page)?.markdown ?? '';
+  return text.split(LINE_ENDS).some(line => {
+    const heading = headingLine(line);
+    return heading !== null && headingWords(plainLine(heading.words)) === asked;
+  });
 };
 
 // ─── what changed since a page was read ───────────────────────────────────────────────────────────────────────────────
@@ -103,7 +124,6 @@ export interface PageHit {
 
 /** The most places shown: past this a reader types another word instead of scrolling. */
 export const MOST_HITS = 60;
-const LINE_ENDS = /\r\n|\r|\n/u;
 const FENCE = /^\s*(`{3,}|~{3,})/u;
 const BEFORE = 40;
 const AFTER = 100;

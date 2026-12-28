@@ -17,17 +17,18 @@ import {
   type HeadingRequest,
   type ProseTerm,
   ReferenceSurfaceProvider,
+  ShownWhole,
   useHeadingLanding,
   useReferenceSurface,
   WorkProse,
 } from '@ferretry/app';
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
-import { type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { formatTaskRef } from '../../../contract/index.ts';
+import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { everySignSeen, formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
-import { pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
+import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import { Prose } from './board-detail-sections.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
@@ -41,10 +42,22 @@ export interface WorkDocumentPage {
   readonly mark?: 'new' | 'changed';
   /** The page's text; absent while it is still being read. */
   readonly markdown?: string;
+  /**
+   * The text is one a person says yes to: it is drawn whole, letter for letter (`letterForLetter`), and the only thing that stays live in it is a
+   * link to another of these pages (`knownLink`).
+   */
+  readonly approved?: boolean;
   /** The text the reader read last, when it was another one: a line stands beside each part that changed. */
   readonly was?: string;
   /** Drawn in place of the plain text, by a host that marks something in it (what changed since the last version read). */
   readonly body?: ReactNode;
+}
+
+/** What stands on the screen of one version, and whether it is all of that page. */
+export interface PageShown {
+  readonly page: string;
+  readonly version: number | null;
+  readonly whole: boolean;
 }
 
 export interface WorkDocumentProps {
@@ -70,6 +83,8 @@ export interface WorkDocumentProps {
   readonly pageHref?: (id: string) => string;
   /** Told when the end of a page's text was on the screen. */
   readonly onEnd?: (page: string) => void;
+  /** Told whether every sign of the open page stands there: `false` while it is read or drawn. A yes waits for it. */
+  readonly onShown?: (shown: PageShown) => void;
   readonly terms?: readonly ProseTerm[];
   /** The host's own buttons. */
   readonly actions?: ReactNode | ((open: (page: string) => void) => ReactNode);
@@ -105,6 +120,7 @@ export function WorkDocument({
   before,
   pageHref,
   onEnd,
+  onShown,
   terms,
   actions,
   headRef,
@@ -187,10 +203,45 @@ export function WorkDocument({
           },
     [surface, names, pageHref],
   );
+  // The one place where a page's text goes to the prose, so it is said once: a second pass would show its own signs.
+  const written = useMemo(
+    () =>
+      shown?.markdown === undefined || shown.approved !== true
+        ? shown?.markdown
+        : letterForLetter(shown.markdown, { link: href => pageHref !== undefined && knownLink(href, pages) }),
+    [shown?.markdown, shown?.approved, pages, pageHref],
+  );
   const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;
+  // An approved text is looked at once it stands there. The answer belongs to one page of one version: after a step to another it is asked anew.
+  const [stands, setStands] = useState<string | null>(null);
+  const whole = written !== undefined && (shown?.approved !== true || stands === docKey);
+  const tellShown = useRef(onShown);
+  tellShown.current = onShown;
+  useEffect(() => {
+    if (open !== undefined) tellShown.current?.({ page: open, version, whole });
+  }, [open, version, whole]);
+  /** Our own addresses on the page: a link to one of these pages shows its words only, and `knownLink` has read the rest of it. */
+  const live = useMemo(
+    () => ({ link: (address: string) => pageHref !== undefined && pages.some(each => pageHref(each.id) === address) }),
+    [pages, pageHref],
+  );
+  const looked = (prose: ReactNode): ReactNode =>
+    shown?.approved !== true || shown.markdown === undefined || written === undefined ? (
+      prose
+    ) : (
+      <ShownWhole
+        live={live}
+        onShown={now => setStands(now ? docKey : null)}
+        plain={everySignSeen(shown.markdown)}
+        written={written}
+      >
+        {prose}
+      </ShownWhole>
+    );
   useEndSeen(
     end,
-    shown?.markdown === undefined ? undefined : docKey,
+    // A page counts as read only when all of it stood there.
+    whole ? docKey : undefined,
     onEnd === undefined || open === undefined ? undefined : () => onEnd(open),
   );
   const step = (to: WorkDocumentPage | undefined, words: string, Arrow: typeof ArrowLeft): ReactNode =>
@@ -276,23 +327,25 @@ export function WorkDocument({
             {shown === undefined
               ? null
               : (shown.body ??
-                (shown.markdown === undefined ? (
+                (written === undefined ? (
                   <p className="fy-board-detail__quiet" role="status">
                     Reading {shown.title}…
                   </p>
                 ) : pageHref === undefined ? (
-                  <Prose docKey={docKey} text={shown.markdown} {...(terms === undefined ? {} : { terms })} />
+                  looked(<Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />)
                 ) : (
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
                     <div className="fy-board-detail__prose">
-                      <WorkProse
-                        className="fy-seg"
-                        docKey={docKey}
-                        fileKey={`page:${docKey}`}
-                        text={shown.markdown}
-                        {...(terms === undefined ? {} : { terms })}
-                      />
+                      {looked(
+                        <WorkProse
+                          className="fy-seg"
+                          docKey={docKey}
+                          fileKey={`page:${docKey}`}
+                          text={written}
+                          {...(terms === undefined ? {} : { terms })}
+                        />,
+                      )}
                     </div>
                   </ReferenceSurfaceProvider>
                 )))}
