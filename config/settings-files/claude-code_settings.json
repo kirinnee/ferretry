@@ -1,0 +1,30 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "description": {
+        "type": "string"
+      },
+      "flags": {
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "settings": {
+        "additionalProperties": {},
+        "default": {},
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "claude-code/settings",
+  "x-kind": "collection",
+  "x-name": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+}

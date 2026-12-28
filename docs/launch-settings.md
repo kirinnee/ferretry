@@ -215,7 +215,7 @@ ferret is bound to — as if only the process had restarted:
 - When the conversation **cannot** go with it — nothing records one, Codex has not yet proved which rollout
   is this ferret's, or the target login declares no harness home — the daemon refuses with
   `409 conversation_unresumable` and changes nothing. It never quietly starts a new conversation.
-  **Start fresh** (`conversation: "fresh"`, `fy migrate … --conversation fresh`) is the person's explicit way
+  **Start fresh** (`conversation: "fresh"`, `fy ferret move … --conversation fresh`) is the person's explicit way
   past.
 - A relaunch on the **same login** (resume, Restart CLI, a queued restart) whose conversation the harness
   **proves is not in the ferret's home** (`Harness.hasConversation` answers `false`: Claude finds `<id>.jsonl` in NO

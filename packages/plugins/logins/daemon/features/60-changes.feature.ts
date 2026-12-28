@@ -36,6 +36,8 @@ export default {
         },
         takeBack: async name => (await needs.vault.takeBackNew?.(SecretNameSchema.parse(name))) === true,
       },
+      savedKey: async name =>
+        (await needs.vault.names()).some(secret => secret.scope === undefined && String(secret.name) === name),
       runtimesAfter: async change => {
         const users = hooks.provider(LoginsUsedBy, 'runtimes');
         return users === 'unavailable' ? undefined : await users.after?.(change);

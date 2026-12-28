@@ -225,7 +225,7 @@ request in flight: each check judges what the check before it asked to be read. 
 | ------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `fy new`, `fy start`, resume, revive, auto-resume | Refused: the login is published unavailable, with the reason         | Same                                                                        |
 | `fy recommend`, Pack routing                      | Skipped; a Pack start that names it is refused with `over_budget`    | Same                                                                        |
-| Warden autoMigrate, `fy fleet recommend`          | Skip it                                                              | Same                                                                        |
+| Warden autoMigrate, `fy recommend`                | Skip it                                                              | Same                                                                        |
 | Ferrets already running on it                     | Keep running                                                         | Interrupted, then stopped with their turn saved                             |
 | The owner                                         | Sees the state on the login (app, `fy login check`)                  | One notification with a ping, naming the ferrets stopped                    |
 | The leads of the ferrets stopped                  | Nothing                                                              | One line per lead per login per period; none for a ferret with no live lead |
@@ -344,11 +344,11 @@ back at boot, so a fleet published before the first count of the week finishes c
 
 ## Where to see it
 
-- `fy login ls`, `fy login check <id>` and `fy credentials` print each budget: spent today and this week on this machine
+- `fy login ls` and `fy login check <id>` print each budget: spent today and this week on this machine
   against the limits, the zone, any unpriced requests, and what holds the login and until when.
 - The app's Settings › Machines › Sign-ins shows the same, with an editor — on a machine that keeps budgets
   (its `/v1/health` lists `login.budget.1`). A machine older than budgets refuses `budget` and `timeZone` as
-  unknown keys, so there the app offers no editor and says the machine needs `fy daemon update`.
+  unknown keys, so there the app offers no editor and says the machine needs `fy update`.
 - `GET /v1/fleet/credentials`: each login's `budget` (`FleetCredentialBudgetSchema`).
 
 ## Code

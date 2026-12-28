@@ -15,7 +15,7 @@ export function AddressRow({ mcpUrl }: { readonly mcpUrl: string }) {
         >
           {mcpUrl}
         </code>
-        <CopyButton text={mcpUrl} label="Copy the connector address" write={write} touch />
+        <CopyButton text={mcpUrl} label="Copy the MCP server address" write={write} touch />
       </div>
     </li>
   );

@@ -1,0 +1,38 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "scratch": {
+        "additionalProperties": false,
+        "default": {
+          "enabled": false,
+          "perSweep": 20,
+          "ttlHours": 24
+        },
+        "properties": {
+          "enabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "perSweep": {
+            "default": 20,
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ttlHours": {
+            "default": 24,
+            "maximum": 8760,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "tidy.yaml",
+  "x-kind": "file"
+}

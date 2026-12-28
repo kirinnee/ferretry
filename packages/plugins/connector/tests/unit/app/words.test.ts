@@ -78,7 +78,7 @@ describe('the connector tab’s words', () => {
       'That sign-in was already answered.',
     );
     expect(actFailureSentence(refusal(409, 'connector_disabled', 'x'))).toBe(
-      'The connector is off. Switch it on first.',
+      'The MCP server is off. Switch it on first.',
     );
     expect(actFailureSentence(refusal(403, 'grant_step_up_required', 'x'))).toContain('passkey wasn’t confirmed');
     expect(actFailureSentence(refusal(409, 'connector_cannot_switch', 'Port 7461 is taken by another program.'))).toBe(

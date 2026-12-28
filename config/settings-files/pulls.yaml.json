@@ -1,0 +1,56 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "projects": {
+        "additionalProperties": {
+          "additionalProperties": false,
+          "properties": {
+            "notify": {
+              "additionalProperties": false,
+              "default": {},
+              "properties": {
+                "approved": {
+                  "type": "boolean"
+                },
+                "changesRequested": {
+                  "type": "boolean"
+                },
+                "ciFailed": {
+                  "type": "boolean"
+                },
+                "ciPassed": {
+                  "type": "boolean"
+                },
+                "closed": {
+                  "type": "boolean"
+                },
+                "comment": {
+                  "type": "boolean"
+                },
+                "reviewRequested": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "watch": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "default": {},
+        "propertyNames": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$",
+          "type": "string"
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "pulls.yaml",
+  "x-kind": "file"
+}

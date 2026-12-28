@@ -63,7 +63,7 @@ export function page(title: string, content: string, options: PageOptions = {}):
 }
 
 /**
- * The Ferretry app's Settings › Claude connector tab for this machine (`/d/<daemon>/settings/connector`, the 5.0 settings
+ * The Ferretry app's Settings › MCP server tab for this machine (`/d/<daemon>/settings/connector`, the 5.0 settings
  * route). The waiting page adds the sign-in's PUBLIC id (`?request=cr_…`, never its handle or code) so the tab can put
  * that card first.
  */
@@ -132,7 +132,7 @@ function reconnectShell(
   const steps = copy.steps.map(step => `<li>${escapeHtml(step)}</li>`).join('');
   return page(
     copy.headline,
-    `<p>${escapeHtml(copy.what)}</p><p><a class="button" href="${escapeHtml(CLAUDE_CONNECTORS_URL)}">Open Claude connector settings</a></p><h2>How to connect again</h2><ol>${steps}</ol><p><a href="${escapeHtml(appPanelUrl(endpoints))}">Open Ferretry's Claude connector panel</a></p><p class="small">Reference: ${escapeHtml(reference)}</p>`,
+    `<p>${escapeHtml(copy.what)}</p><p><a class="button" href="${escapeHtml(CLAUDE_CONNECTORS_URL)}">Open Claude's connector settings</a></p><h2>How to connect again</h2><ol>${steps}</ol><p><a href="${escapeHtml(appPanelUrl(endpoints))}">Open MCP server in Ferretry's settings</a></p><p class="small">Reference: ${escapeHtml(reference)}</p>`,
     { status, headers },
   );
 }

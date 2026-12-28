@@ -21,7 +21,7 @@ import {
 } from '../../contract/wire/stream.ts';
 import { type PictureLayout, readPictureLayout } from '../../contract/wire/picture-layout.ts';
 import { BrowserStreamPictureWishKnownSchema } from '../../contract/wire/picture-wish.ts';
-import { defaultPictureWishSource } from './picture-wish-live.ts';
+import { pictureWishSourceFor } from './picture-wish-live.ts';
 import type { PictureWishSource } from './picture-wish-source.ts';
 import { browsersApi } from './clients.ts';
 import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, canOpenSocket } from './scope.ts';
@@ -386,7 +386,7 @@ export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (
   daemon,
   scope,
   options,
-  wish: PictureWishSource = defaultPictureWishSource(),
+  wish: PictureWishSource = pictureWishSourceFor(daemon.daemonId),
 ) => {
   assertScopeDaemon(daemon, scope);
   const socket = new RemoteBrowserStreamSocket(scope.viewer, wish);

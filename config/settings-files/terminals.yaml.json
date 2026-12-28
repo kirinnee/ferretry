@@ -1,0 +1,32 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "environment": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "global": {
+        "default": 24,
+        "maximum": 24,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "perFerret": {
+        "default": 6,
+        "maximum": 6,
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "terminals.yaml",
+  "x-kind": "file"
+}

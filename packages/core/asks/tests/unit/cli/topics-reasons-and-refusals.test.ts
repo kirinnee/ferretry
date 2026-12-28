@@ -49,7 +49,7 @@ function rig(file: string, reply: (route: string) => unknown = () => ({ id: 'A13
 describe('--new and --reason, on the two verbs that make an agenda or an item', () => {
   const CASES = [
     { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },
-    { verb: 'agenda add [ask...]', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
+    { verb: 'agenda add', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
   ];
   for (const { verb, args, file, what, route } of CASES) {
     test(`${verb}: --new without a reason is refused by name, and nothing is sent`, async () => {
@@ -118,7 +118,7 @@ describe('agenda put, when the daemon refuses', () => {
   test('a daemon with no ticks route says to update it, in one plain sentence', async () => {
     const t = rig(`etag: A13.v1\n${ITEM_FILE}`, () => new Error('404 route not found: /v1/agendas/A13/ticks'));
     expect(await t.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(1);
-    expect(t.err.join('')).toContain('has no ticks yet: update the daemon (`fy daemon update`)');
+    expect(t.err.join('')).toContain('has no ticks yet: update the daemon (`fy update`)');
   });
 });
 

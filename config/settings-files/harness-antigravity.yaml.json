@@ -1,0 +1,20 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "binary": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "permissionMode": {
+        "default": "skip",
+        "enum": ["auto", "skip"],
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "harness-antigravity.yaml",
+  "x-kind": "file"
+}

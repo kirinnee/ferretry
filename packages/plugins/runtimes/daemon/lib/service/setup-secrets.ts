@@ -18,7 +18,7 @@ export interface FiledSecret {
  */
 function secretsRefusal(governance: CallerGovernance | undefined, stage: 'describe' | 'apply'): string | undefined {
   if (governance === undefined)
-    return 'this daemon could not check whether this caller may add secrets, which is a daemon bug (update it: fy daemon update)';
+    return 'this daemon could not check whether this caller may add secrets, which is a daemon bug (update it: fy update)';
   const decision = governance.decide(cap('secrets', 'configure'));
   if (decision.allowed) return undefined;
   if (decision.refusal === 'step-up-required')

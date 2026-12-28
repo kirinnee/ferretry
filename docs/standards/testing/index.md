@@ -908,6 +908,10 @@ Pass a promise, not a function. `scripts/validate/settle-before-match.sh` refuse
 file, naming `path:line`; `settle-before-match.allow` lists a file another change is making serial. Bun 1.5.0 fixes the
 loop, and the helper and the gate go with that bump.
 
+**Beside a real worker thread the same holds in a serial file, and no gate sees it.** While Bun waits inside the matcher it may
+hear no answer of the thread until a timer wakes it: a database call then ends as "did not answer in time" after 2 s, and a
+matcher that takes any error is green for the wrong reason. Await the refusal plainly and look at its cause.
+
 ## Quick Checklist
 
 **Unit tests:**

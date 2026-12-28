@@ -1,0 +1,386 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "allowAutoMove": {
+        "type": "boolean"
+      },
+      "budget": {
+        "additionalProperties": false,
+        "properties": {
+          "daily": {
+            "additionalProperties": false,
+            "properties": {
+              "hard": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "trigger": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "weekly": {
+            "additionalProperties": false,
+            "properties": {
+              "hard": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "trigger": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "claude": {
+        "additionalProperties": false,
+        "properties": {
+          "codexProvider": {
+            "additionalProperties": false,
+            "properties": {
+              "baseUrl": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              "keyVariable": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "model": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              "queryParams": {
+                "additionalProperties": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "clonedFrom": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "clonedFromDaemon": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "clonedFromKey": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "cloudCredential": {
+        "pattern": "^(aws-profile:.+|gcloud-adc(:.+)?|azure-cli)$",
+        "type": "string"
+      },
+      "codex": {
+        "additionalProperties": false,
+        "properties": {
+          "codexProvider": {
+            "additionalProperties": false,
+            "properties": {
+              "baseUrl": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              "keyVariable": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "model": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              "queryParams": {
+                "additionalProperties": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "codexProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$",
+            "type": "string"
+          },
+          "keyVariable": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "queryParams": {
+            "additionalProperties": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": ["id"],
+        "type": "object"
+      },
+      "copilot": {
+        "additionalProperties": false,
+        "properties": {
+          "codexProvider": {
+            "additionalProperties": false,
+            "properties": {
+              "baseUrl": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              "keyVariable": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "model": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              "queryParams": {
+                "additionalProperties": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "disabled": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "until": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "env": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "harness": {},
+      "label": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "opencode": {
+        "additionalProperties": false,
+        "properties": {
+          "codexProvider": {
+            "additionalProperties": false,
+            "properties": {
+              "baseUrl": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              "keyVariable": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "model": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              "queryParams": {
+                "additionalProperties": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": ["id"],
+            "type": "object"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "pool": {},
+      "preset": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "provider": {
+        "enum": ["anthropic", "openai"],
+        "type": "string"
+      },
+      "store": {
+        "default": "ferretry",
+        "enum": ["host", "ferretry", "environment"],
+        "type": "string"
+      },
+      "token": {
+        "type": "string"
+      },
+      "tokenIssuedAt": {
+        "format": "date-time",
+        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+        "type": "string"
+      }
+    },
+    "required": ["harness"],
+    "type": "object"
+  },
+  "x-id": "logins",
+  "x-kind": "collection",
+  "x-name": "^[a-z0-9][a-z0-9-]*$"
+}

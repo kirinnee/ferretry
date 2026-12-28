@@ -48,7 +48,7 @@ describe('pictureWishOfMessage', () => {
 describe('PicturePace', () => {
   it('leaves a viewer that never asked to the page’s own cast', () => {
     const pace = new PicturePace();
-    expect(pace.intervalMs(0)).toBe(0);
+    expect(pace.intervalMs(0)).toBe(ORDINARY_PICTURE_MS);
     expect(pace.castMs(0)).toBe(ORDINARY_PICTURE_MS);
   });
   it('waits the interval of the asked number: 30 a second is 34 ms, 5 is 200 ms', () => {

@@ -1,0 +1,67 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "acts": {
+        "additionalProperties": {
+          "enum": ["off", "ask", "on"],
+          "type": "string"
+        },
+        "default": {},
+        "propertyNames": {
+          "enum": [
+            "work",
+            "merge",
+            "workflow",
+            "release",
+            "repository",
+            "variable",
+            "secret",
+            "delete",
+            "gist",
+            "project",
+            "draft",
+            "branch",
+            "label",
+            "read",
+            "lists",
+            "settings",
+            "variables",
+            "secrets"
+          ],
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "providers": {
+        "additionalProperties": false,
+        "default": {
+          "github": {
+            "clientId": "Ov23liHZjkFulWlicHXd"
+          }
+        },
+        "properties": {
+          "github": {
+            "additionalProperties": false,
+            "default": {
+              "clientId": "Ov23liHZjkFulWlicHXd"
+            },
+            "properties": {
+              "clientId": {
+                "default": "Ov23liHZjkFulWlicHXd",
+                "pattern": "^[A-Za-z0-9._-]{0,64}$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "git-accounts.yaml",
+  "x-kind": "file"
+}

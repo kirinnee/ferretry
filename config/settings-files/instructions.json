@@ -1,0 +1,37 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "clonedFrom": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "clonedFromDaemon": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "clonedFromKey": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "harness": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "text": {
+        "maxLength": 200000,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": ["text"],
+    "type": "object"
+  },
+  "x-id": "instructions",
+  "x-kind": "collection",
+  "x-name": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+}

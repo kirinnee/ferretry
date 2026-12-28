@@ -117,12 +117,19 @@ export const WatchRowSchema = z.strictObject({
     state: z.enum(['running', 'passed-quiet', 'passed-with-wakes', 'stopped']),
     canProve: z.boolean(),
   }),
+  /** The messages it sent its lead in the last 24 hours; at {@link MAX_WATCH_MESSAGES} it is silent until the oldest is a day old. Absent: a daemon without that limit. */
+  messagesToday: z.number().int().min(0).optional(),
   /** The newest checks first: the Log, bounded. */
   recent: z.array(WatchCheckRowSchema).max(20),
 });
 export type WatchRow = z.infer<typeof WatchRowSchema>;
 
-/** The most checks a watch's Log keeps; older ones are dropped in the write of a newer one. */
+/**
+ * The most messages one watch sends its lead in 24 hours, so that a yes on the agenda opens no cost without an end (owner decision, 23 Dec 2026). What the
+ * checks find beyond them is kept in the Log. Only a new start, which needs the owner's yes, begins at none again.
+ */
+export const MAX_WATCH_MESSAGES = 10;
+/** The most checks a watch's Log keeps; older ones are dropped in the write of a newer one, but never one that sent a message in the last 24 hours. */
 export const MAX_WATCH_LOG = 500;
 /** Watches (active or waiting for approval) one machine holds. */
 export const MAX_WATCHES = 200;

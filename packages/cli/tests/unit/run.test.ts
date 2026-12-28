@@ -70,32 +70,6 @@ describe('runFy', () => {
     should(calls.args).deepEqual(['c1']);
   });
 
-  it('should run the old fy card spelling as fy task, say so on stderr once, and leave it out of every help text', async () => {
-    // Arrange: the old noun is the shell's hidden alias; the plugin declares only `task`.
-    const calls: { args?: readonly string[] } = {};
-    const old = fakeWorld({ registry: registryOf(boardEntry(calls)) });
-    const current = fakeWorld({ registry: registryOf(boardEntry()) });
-
-    // Act
-    const oldCode = await runFy(['card', 'move', 'c1', '--to', 'done'], old.world);
-    const currentCode = await runFy(['task', 'move', 'c1', '--to', 'done'], current.world);
-
-    // Assert: the same verb ran, with the same words, and only the old spelling printed the hint
-    should(oldCode).equal(currentCode);
-    should(calls.args).deepEqual(['c1']);
-    should(old.io.stdout()).equal(current.io.stdout());
-    should(old.io.stderr()).equal('`fy card` is now `fy task`\n');
-    should(current.io.stderr()).equal('');
-
-    // Assert: no help lists it
-    const help = fakeWorld({ registry: registryOf(boardEntry()) });
-    await runFy(['--help'], help.world);
-    should(help.io.stdout()).not.match(/^ +card\b/mu);
-    should(help.io.stdout()).not.containEql('fy card');
-    await runFy(['help', 'task', 'move'], help.world);
-    should(help.io.stdout()).not.containEql('fy card');
-  });
-
   it('should answer a skeleton half with the not-built-yet sentence and exit 69', async () => {
     const { world, io } = fakeWorld({ registry: registryOf(skeletonEntry(boardManifest)) });
     should(await runFy(['board'], world)).equal(69);

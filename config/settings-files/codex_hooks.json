@@ -1,0 +1,26 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "description": {
+        "type": "string"
+      },
+      "hooks": {
+        "additionalProperties": {
+          "items": {},
+          "type": "array"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      }
+    },
+    "required": ["hooks"],
+    "type": "object"
+  },
+  "x-id": "codex/hooks",
+  "x-kind": "collection",
+  "x-name": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+}

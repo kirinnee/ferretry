@@ -16,6 +16,9 @@ describe('the host of an address', () => {
   it.each([
     ['https://API.Maker.example/v1', 'api.maker.example'],
     ['http://localhost:4000', 'localhost:4000'],
+    ['https://api.maker.example./v1', 'api.maker.example'],
+    ['https://api.maker.example.:8443/v1', 'api.maker.example:8443'],
+    ['https://api.maker.example.evil.example/v1', 'api.maker.example.evil.example'],
     ['https://{RESOURCE}.maker.example/v1', 'acme.maker.example'],
     ['https://{NOBODY}.maker.example/v1', undefined],
     ['https://{TEXT}.maker.example/v1', undefined],

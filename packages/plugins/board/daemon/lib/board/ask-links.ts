@@ -3,7 +3,7 @@
  * DERIVES from it (its `openAsks`, and that it is never stale while its ask is open), so the task store holds no copy
  * and answering the ask clears it with no write to the task.
  *
- * A task links the asks a ferret RAISED about it (`fy agenda add --task F9`): "what is waiting on the owner for this
+ * A task links the asks a ferret RAISED about it (`links: {tasks: [F9]}` in its file): "what is waiting on the owner for this
  * task". They are read from the agenda items that name the task (`task`, or `relatedTasks` after a merge). An answered
  * ask is resolved, so it is not read. A notice is context, never an ask, so it is not counted.
  *

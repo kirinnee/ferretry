@@ -111,7 +111,7 @@ const isHistory = (job: KeptJob, cutOverMs: number): boolean => {
 
 /**
  * THE FLOOD GUARD is the keeper's persisted one-time cut-over ({@link JobKeeperSource.backstopCutOver}): a job that ended BEFORE the
- * backstop first ever ran is history (the hand-over and `fy job list` already show it) and is marked told without a message, so
+ * backstop first ever ran is history (the hand-over and `fy job ls` already show it) and is marked told without a message, so
  * the first pass does not message every old job. It is written once and never moved, so a daemon restart or update does not turn
  * a job that ended during the downtime into history. With no cut-over the pass does nothing.
  *

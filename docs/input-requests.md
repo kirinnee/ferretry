@@ -1257,7 +1257,7 @@ place by `--domain`/`--for`, or `--tool`/`--host`/`--dest`; the method by `--met
 `factor ls|add|rm` the 2FA keys (`add --totp` stages a seed and waits for the passkey in the app; `--authenticator`,
 `--sms`, `--email`, `--push`, `--security-key` hold no value). Values are typed into a masked field or read from the TTY with
 echo off; never a flag. **Every write is a person route**: a ferret's call is answered `403 owner_only`, `fy` says so and tries
-no other credential. A daemon without the `/v1/accounts*` routes answers `404 unknown_route` and `fy` says to run `fy daemon update`.
+no other credential. A daemon without the `/v1/accounts*` routes answers `404 unknown_route` and `fy` says to run `fy update`.
 `fy account factor add --totp` makes the same owner-only read (`GET /v1/accounts`) before it shows the warning or asks for the key, so a refused caller never gets a seed prompt, and the typed key is dropped as soon as the stage request is answered, not held through the passkey wait.
 At the machine, `fy input answer <^A7> --account <ACCOUNT>` answers a waiting input with an account (only its name is
 sent, and the daemon types it), and
@@ -1431,7 +1431,7 @@ The daemon builds the order from **what it knows about the asking session, never
   session was created), and only for a session on the **Unfiled** board. It counts only while it is still its own real
   path: a folder a ferret has since swapped for a symlink to another folder earns no folder default (a filed session answers to its project). A `~/…` folder line expands against the real home.
 - **Honest limit:** the project is the board's stamp, and an Unfiled ferret can influence it (a `.git` it writes in
-  its folder lets `fy task create` adopt a registered project), so the label is only as trustworthy as that stamp.
+  its folder lets `fy task new` adopt a registered project), so the label is only as trustworthy as that stamp.
   It still only orders sign-ins the daemon matched, and the owner's tap is still the permission. Closing it is a follow-up.
 - **Anything unreadable is left out**, and the input falls to the next rule. A line that names an account with no
   sign-in matched here promotes nothing.

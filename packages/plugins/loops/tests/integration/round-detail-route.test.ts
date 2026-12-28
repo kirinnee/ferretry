@@ -38,8 +38,8 @@ test('GET round detail reads current verdicts and never writes while both cursor
   }
 });
 
-/** The step back is a row beside the rounds, written by the design reviewer's own verb and read back by the same detail route. */
-test('a design reviewer answers over the real route and the detail shows the step back; an owner cannot answer', async () => {
+/** The step back an earlier build recorded is a row beside the rounds, read back by the detail route. */
+test('nobody can answer a design review over the route any more, and the detail still shows the step back an earlier build recorded', async () => {
   const w = await world();
   try {
     w.db.exec(
@@ -57,20 +57,17 @@ test('a design reviewer answers over the real route and the detail shows the ste
       "INSERT INTO round_designs (task, generation, round, head_sha, visit, started_at) VALUES ('F12', 1, 3, ?, 1, 1)",
       [HEAD_A],
     );
+    // The route is gone with the step: nobody can answer a design review, whoever asks (an app or a tool from before the update gets the same plain not-found).
     const answer = { decision: 'redesign', invariant: 'one owner per row', why: 'three rounds, three doors' };
-    w.as(w.other);
-    expect((await w.call('POST', '/v1/rounds/F12/design', answer)).status).toBe(403);
-    w.as(ownerStanding());
-    expect((await w.call('POST', '/v1/rounds/F12/design', answer)).status).toBe(403);
-    expect((await w.call('POST', '/v1/rounds/F12/design', { ...answer, decision: 'maybe' })).status).toBe(400);
+    for (const who of [w.other, w.helper, ownerStanding()]) {
+      w.as(who);
+      expect((await w.call('POST', '/v1/rounds/F12/design', answer)).status).toBe(404);
+    }
     expect(w.db.rows('SELECT decision FROM round_designs')).toEqual([{ decision: null }]);
-    w.as(w.helper);
-    expect((await w.call('POST', '/v1/rounds/F12/design', answer)).status).toBe(200);
-    expect(w.db.rows('SELECT decision, invariant, ferret FROM round_designs')).toEqual([
-      { decision: 'redesign', invariant: 'one owner per row', ferret: 'fy-helper' },
-    ]);
-    // the first answer is final
-    expect((await w.call('POST', '/v1/rounds/F12/design', { ...answer, decision: 'patch' })).status).toBe(409);
+    // What an earlier build recorded stays readable: the row is written by hand, as that build wrote it.
+    w.db.exec(
+      "UPDATE round_designs SET ferret = 'fy-helper', decision = 'redesign', invariant = 'one owner per row', why = 'three rounds, three doors', answered_at = 2",
+    );
     w.as(ownerStanding());
     // The card's panel reads it through the detail service over the same rows (the route itself needs the Board running).
     const store = new LoopsStore(w.db);

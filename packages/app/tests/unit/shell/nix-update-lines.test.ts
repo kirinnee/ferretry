@@ -30,7 +30,7 @@ const ALLOWED: readonly { readonly file: string; readonly contains: string; read
     file: 'packages/plugins/updates/contract/install.ts',
     contains: 'steps: [{ command: nixLine(`profile upgrade ${method.element}`) }, restart]',
     reason:
-      'the nix-profile plan is `kind: self` data: never run (the updater runs its own upgrade) and no screen lists its steps, but `fy update check --json` and `fy daemon update --check --json` print it',
+      'the nix-profile plan is `kind: self` data: never run (the updater runs its own upgrade) and no screen lists its steps, but `fy update --check --json` prints it',
   },
   {
     file: 'packages/cli/src/lib/update/updater.ts',
@@ -41,7 +41,7 @@ const ALLOWED: readonly { readonly file: string; readonly contains: string; read
   {
     file: 'INSTALLATION.md',
     contains: 'or `nix profile upgrade`, restarts the daemon',
-    reason: 'prose naming what `fy daemon update` runs for a Nix install, not a line to paste',
+    reason: 'prose naming what `fy update` runs for a Nix install, not a line to paste',
   },
 ];
 
@@ -140,7 +140,7 @@ test('the check turns red on the bad forms: every entry, a variable, --all, a re
  * THE NAMED EXCEPTION IN THE UPDATE PLAN: `packages/plugins/updates/contract/install.ts`, the `nix-profile` plan's step
  * `nix profile upgrade <element>`. It is data of a `kind: 'self'` plan, which no screen lists (the CLI and the app print `fy update`
  * for a self plan and list steps only for a plan that is not self) and nobody runs (the updater runs its own upgrade) — but the JSON
- * of `fy update check --json` and `fy daemon update --check --json` prints it. This test goes red the day that plan stops being
+ * of `fy update --check --json` prints it. This test goes red the day that plan stops being
  * `self`, or a second such line appears there, because then a screen could show it without the copy.
  */
 test('the nix-profile step of the update plan stays the one exception, in a self plan', () => {

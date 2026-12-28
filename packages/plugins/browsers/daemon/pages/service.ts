@@ -281,6 +281,8 @@ export interface BrowserSubsystem {
     caller: string,
     onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
+  /** The time between pictures one live display wishes its page's cast to keep; nobody but the caller that holds the display may say it. */
+  setViewerPace?(sessionId: string, viewer: ViewerRef, castMs: number): void;
   /** A person's input goes to the page the NAMED live display is showing, and nowhere else. */
   dispatchHumanInput(
     sessionId: string,
@@ -818,6 +820,14 @@ export class BrowserSessionService implements BrowserSubsystem {
     };
   }
 
+  /** One live display's wish for the time between pictures: kept on the screen, and told to the page's cast it is on (and the next it moves to). */
+  setViewerPace(sessionId: string, viewer: ViewerRef, castMs: number): void {
+    const screen = this.screenOf(this.run, sessionId, viewer);
+    if (screen === undefined) return;
+    screen.castMs = castMs;
+    this.run?.driver.setScreencastPace?.(screen.pageId, screen.frame, castMs);
+  }
+
   /**
    * A person's input goes to the page the NAMED live display is showing — the very page its screencast is on, read from the
    * attachment itself and never worked out again from what the session or a newer page says — and nowhere else.
@@ -1148,6 +1158,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     await run.driver.startScreencast(pageId, run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT, viewer.frame, () =>
       viewer.pictureStopped?.(pageId),
     );
+    // A screen that moved here brings its wish.
+    if (viewer.castMs !== undefined) run.driver.setScreencastPace?.(pageId, viewer.frame, viewer.castMs);
   }
 
   private async onPage(

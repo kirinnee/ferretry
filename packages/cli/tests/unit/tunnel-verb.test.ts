@@ -1,6 +1,6 @@
 /**
  * The connections plugin's tunnel group, resolved by the shell's REAL verb table over the generated registry:
- * today's `fy daemon tunnel` shows the status (`isDefault: true`), and after the noun move `fy tunnel` must too.
+ * version 4's `fy daemon tunnel` showed the status (`isDefault: true`), and after the noun move `fy tunnel` must too.
  */
 import { expect, it } from 'bun:test';
 import { registry } from '../../src/generated/commands.ts';

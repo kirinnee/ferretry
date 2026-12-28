@@ -294,11 +294,12 @@ const ICON = `data:image/png;base64,${Buffer.from([
   0, 0, 0, 0, 0, 0, 0,
 ]).toString('base64')}`;
 
-/** Every start and stop of a screencast this worker was sent, in order. */
+/** Every start and stop of a screencast this worker was sent, in order, and every pace it was told (`pace:<page>:<ms>`). */
 const castLog = [];
 
 function handle({ id, method, params }) {
   if (method === 'startScreencast' || method === 'stopScreencast') castLog.push(method);
+  if (method === 'screencastPace') castLog.push(`pace:${params.pageId}:${params.castMs}`);
   if (endpoint === 'icons' && method === 'location') {
     // The first page of an origin arrives with an icon (or not, as asked); a later page of it arrives with a reason only.
     const first = params?.pageId === undefined;

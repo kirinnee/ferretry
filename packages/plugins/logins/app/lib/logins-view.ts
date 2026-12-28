@@ -261,15 +261,12 @@ export const testNote = (act: {
 export const TEST_CONSENT =
   'This provider has no free check, so the Test sends one message capped at one token — a fraction of a cent. Send it?';
 
-/** One Test answer, as the line under the button. */
-export const testResultLine = (result: {
-  readonly ok: boolean;
-  readonly spent: string;
-  readonly message: string;
-}): string =>
-  result.ok
-    ? `Test passed${result.spent === 'one-token' ? ' — one token spent' : ' — nothing spent'}.`
-    : result.message;
+/** What a passed Test cost, as the words after its badge. */
+export const testSpentLine = (result: { readonly spent: string }): string =>
+  result.spent === 'one-token' ? 'One token spent.' : 'Nothing spent.';
+
+/** A Test that did not pass, as the line under the button. */
+export const testResultLine = (result: { readonly message: string }): string => result.message;
 
 const LOGIN_ID_LIMIT = 64;
 

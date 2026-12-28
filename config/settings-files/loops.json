@@ -1,0 +1,211 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "brief": {
+        "maxLength": 16384,
+        "minLength": 1,
+        "type": "string"
+      },
+      "budget": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "concurrent": {
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "minutes": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "runsPerDay": {
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "usdPerDay": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "type": "number"
+          },
+          "usdPerRun": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "card": {
+        "type": "string"
+      },
+      "enabled": {
+        "default": false,
+        "type": "boolean"
+      },
+      "goal": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string"
+      },
+      "on": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "every": {
+                "pattern": "^[0-9*,/\\-A-Za-z?]+(?: [0-9*,/\\-A-Za-z?]+){4}$",
+                "type": "string"
+              }
+            },
+            "required": ["every"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$",
+                "type": "string"
+              },
+              "filter": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "maxLength": 256,
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "propertyNames": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": ["event"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})[smhd]$",
+                "type": "string"
+              }
+            },
+            "required": ["after"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "manual": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "required": ["manual"],
+            "type": "object"
+          }
+        ],
+        "default": {
+          "manual": true
+        }
+      },
+      "project": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          {
+            "const": "unfiled",
+            "type": "string"
+          }
+        ]
+      },
+      "report": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "ask": {
+            "default": "on-trouble",
+            "enum": ["on-trouble", "every-run", "never"],
+            "type": "string"
+          },
+          "card": {
+            "default": "note",
+            "enum": ["note", "none"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "runtime": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        "type": "string"
+      },
+      "stop": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "haltAfter": {
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxRuns": {
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "pattern": "^card\\.(backlog|active|shipped|verify|closed)$",
+                "type": "string"
+              },
+              {
+                "const": "outcome.done",
+                "type": "string"
+              },
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "title": {
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "tz": {
+        "type": "string"
+      }
+    },
+    "required": ["project", "title", "goal", "runtime", "brief"],
+    "type": "object"
+  },
+  "x-id": "loops",
+  "x-kind": "collection",
+  "x-name": "^[a-z0-9][a-z0-9-]{0,63}$"
+}

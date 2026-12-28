@@ -117,6 +117,13 @@ describe('the reading verbs', () => {
     expect(out.join('')).toContain('Showing 41-42 of 9; the next page is --cursor 42.abc');
   });
 
+  test('search refuses the old kind `card` with the new one, and asks the daemon nothing', async () => {
+    const h = harness({});
+    expect(await run(h.verbs.search, ['backend'], { kind: 'card' })).toBe(2);
+    expect(h.err.join('')).toContain('`--kind card` is gone. Type the same search with --kind task');
+    expect(h.calls).toEqual([]);
+  });
+
   test('search says when a store ran out of time, and an empty answer then is "not found yet", never "nothing there"', async () => {
     const some = harness({
       'GET /v1/search': { hits: [hit('F1')], total: 1, more: true, partial: true, indexed: { cards: 1, asks: 0 } },
@@ -247,11 +254,10 @@ describe('the reading verbs', () => {
     expect(out.join('')).toBe(task);
   });
 
-  test('search takes task and the former card for --kind, and refuses anything else', async () => {
+  test('search takes task for --kind', async () => {
     const { verbs, calls } = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
     expect(await run(verbs.search, ['x'], { kind: 'task' })).toBe(0);
-    expect(await run(verbs.search, ['x'], { kind: 'card' })).toBe(0);
-    expect(calls.map(call => (call.init as { query: { kind: string } }).query.kind)).toEqual(['task', 'card']);
+    expect(calls.map(call => (call.init as { query: { kind: string } }).query.kind)).toEqual(['task']);
   });
 
   test('Q19 link keep sends the conversations as links and exits 1 when any is refused', async () => {

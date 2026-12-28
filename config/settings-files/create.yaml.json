@@ -1,0 +1,69 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "elevenlabs": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "key": {
+            "const": "${secret:ELEVENLABS_API_KEY}",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fal": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "key": {
+            "const": "${secret:FAL_KEY}",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "heygen": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "key": {
+            "const": "${secret:HEYGEN_API_KEY}",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "limits": {
+        "additionalProperties": false,
+        "default": {
+          "askAboveUsd": 1,
+          "dailyUsd": 5
+        },
+        "properties": {
+          "askAboveUsd": {
+            "default": 1,
+            "exclusiveMinimum": 0,
+            "maximum": 1000,
+            "type": "number"
+          },
+          "dailyUsd": {
+            "default": 5,
+            "exclusiveMinimum": 0,
+            "maximum": 1000,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "timeZone": {
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "create.yaml",
+  "x-kind": "file"
+}
