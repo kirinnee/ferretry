@@ -11,7 +11,7 @@ import type {
   TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { SendRecord } from '@ferretry/core-mailbox/contract';
+import type { LedgerRecord } from '@ferretry/core-mailbox/contract';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
@@ -239,7 +239,7 @@ test('a send an older release had given to the Tail host, and the one behind it,
 /** Sends a stopped ferret can still have open when it is archived, and what each must read once the looks are over. */
 const WATCHED: readonly {
   readonly what: string;
-  readonly row: Partial<SendRecord>;
+  readonly row: Partial<LedgerRecord>;
   readonly said?: string;
   readonly ends: readonly unknown[];
 }[] = [
@@ -285,7 +285,7 @@ for (const { what, row, said, ends } of WATCHED)
       fate: 'accepted',
       path: 'native-inline',
       ...row,
-    } as SendRecord);
+    } as LedgerRecord);
     if (said !== undefined) w.ferrets.talkOf(HERE).push({ id: 'u-late', role: 'user', text: said, at: START });
     // The archive says it, somebody reads where the message is, and the clock's own looks go on for ten minutes.
     await w.changed({ ferret: HERE, state: 'stopped', change: 'archived' });
@@ -295,7 +295,8 @@ for (const { what, row, said, ends } of WATCHED)
       expect([look, w.ferrets.archivedIds()]).toEqual([look, [HERE]]);
     }
     const [after] = await ledger.list(parseSessionId('here'));
-    expect([after?.fate, after?.unaccountedReason, after?.noticesOwed]).toEqual([...ends]);
+    const end: readonly unknown[] = [after?.fate, after?.unaccountedReason, after?.noticesOwed];
+    expect(end).toEqual(ends);
     // Nothing is typed to the archived one; only a sender that was owed the news hears it, once.
     expect(w.ferrets.typed).toHaveLength(row.noticesOwed === undefined ? 0 : 1);
     await w.host.stop();
