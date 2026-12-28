@@ -211,7 +211,10 @@ function Parts({
         return act === undefined ? undefined : actTabName(act);
       }}
       renderAsked={(asked, asks) => {
-        const act = acts?.each.find(each => each.id === asks);
+        // By the thing and the version on the screen: the Board may hear a moment later which question asks for it (`asks`).
+        const act = acts?.each.find(
+          each => each.kind === asked.kind && each.thing === asked.task && each.version === asked.version,
+        );
         // The yes is pressed on this very item: nothing leads elsewhere, and what to look at before it stands here.
         if (act !== undefined && acts !== undefined) return <ActNote act={act} acts={acts} runtime={runtime} />;
         return <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />;

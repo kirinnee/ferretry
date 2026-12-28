@@ -311,6 +311,16 @@ describe('one act: the bottom button', () => {
     await page.ripen();
     expect([yes()?.textContent, yes()?.disabled, sheet.scrollTop]).toEqual(['Read to the end first', true, 0]);
   });
+  it('the Board has not heard yet which question asks: the yes stands here all the same, and nothing leads away', async () => {
+    const page = await open(['F1'], [act('F1')], { says: { asks: undefined } });
+    await click(page.root, '[data-answer="act:read"]');
+    await page.ripen();
+    expect(page.root.textContent).toContain('Look first: a grey box stands there.');
+    expect(page.root.textContent).not.toContain('on the page of');
+    await click(page.root, '[data-answer="act:yes"]');
+    await settle();
+    expect(page.pressed.map(each => each.id)).toEqual(['A10']);
+  });
   it('the yes stays off while what to look at first could not be read', async () => {
     const page = await open(['F1'], [act('F1')], { note: 'fails' });
     await click(page.root, '[data-answer="act:read"]');
