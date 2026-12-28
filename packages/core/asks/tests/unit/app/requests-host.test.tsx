@@ -294,6 +294,41 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('holds the window for a mouse over it, but never for a finger (touch leaves :hover stuck)', async () => {
+    setSystemTime(new Date(NOW));
+    const realMatches = Element.prototype.matches;
+    const realMatchMedia = globalThis.matchMedia;
+    try {
+      for (const [fine, leaves] of [
+        [true, false],
+        [false, true],
+      ] as const) {
+        // The page says :hover is on the window (a mouse is over it, or a finger's last touch left it there).
+        Element.prototype.matches = function (this: Element, selector: string): boolean {
+          return selector === ':hover' ? this.hasAttribute('data-requests-modal') : realMatches.call(this, selector);
+        };
+        globalThis.matchMedia = ((query: string) => ({ matches: fine && query.includes('hover: hover') })) as never;
+        const world = rig([card('a', { leaveAfterMs: 3_000 })]);
+        const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+        try {
+          await settle();
+          await openBar();
+          await click(document.body.querySelector('[data-fake-done]'));
+          world.drop('a');
+          await settle();
+          await interact(() => clock.advance(10_000));
+          await settle();
+          expect(document.body.querySelector('[data-requests-modal]') === null).toBe(leaves);
+        } finally {
+          await mounted.unmount();
+        }
+      }
+    } finally {
+      Element.prototype.matches = realMatches;
+      globalThis.matchMedia = realMatchMedia;
+    }
+  });
+
   it('counts only what still waits: one Request says no count, also after Later and when it is opened again', async () => {
     setSystemTime(new Date(NOW));
     POPUP.pauseMs = 0;

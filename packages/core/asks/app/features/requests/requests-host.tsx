@@ -85,7 +85,8 @@ function personIsOn(modal: Element): boolean {
     }
   };
   return (
-    test(() => modal.matches(':hover')) ||
+    // A finger leaves :hover stuck on what it touched last: the pointer counts only where there is a real one that can move away.
+    test(() => matchMedia('(hover: hover) and (pointer: fine)').matches && modal.matches(':hover')) ||
     test(() => modal.querySelector(':focus-visible') !== null) ||
     modal.querySelector('details[open]') !== null
   );
