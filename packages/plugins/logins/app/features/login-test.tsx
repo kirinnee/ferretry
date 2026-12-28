@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AddressedHalf, LoginTestAct, LoginTestResult } from '../../contract/index.ts';
 import { refusalSentence, type LoginsClient } from '../lib/client.ts';
 import { testLogin } from '../lib/logins-api.ts';
-import { TEST_CONSENT, testNote, testResultLine } from '../lib/logins-view.ts';
+import { TEST_CONSENT, testNote, testResultLine, testSpentLine } from '../lib/logins-view.ts';
 import { Badge, Button } from '../ui.ts';
 
 export interface LoginTestProps {
@@ -91,9 +91,12 @@ export function LoginTest({ loginId, act, client, disabled = false, half, now = 
             {result.message}
           </span>
         ) : result.ok ? (
-          <Badge tone="ok" role="status" data-login-test-result="ok">
-            {testResultLine(result)}
-          </Badge>
+          // A badge shortens its text with an ellipsis, and the whole answer ("Test passed — nothing spent.") is longer than a
+          // phone's line: the verdict is the badge, what it cost is a line that wraps beside it.
+          <span className="flex min-w-0 flex-wrap items-center gap-2" role="status" data-login-test-result="ok">
+            <Badge tone="ok">Test passed</Badge>
+            <span className="min-w-0 text-meta leading-base text-muted">{testSpentLine(result)}</span>
+          </span>
         ) : (
           <span role="alert" className="min-w-0 text-meta leading-base text-err" data-login-test-result={result.code}>
             {testResultLine(result)}

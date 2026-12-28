@@ -33,6 +33,37 @@ function VariableValue({ variable }: { readonly variable: LoginEnvironmentVariab
   );
 }
 
+const HALF_LABEL: Readonly<Record<string, string>> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  copilot: 'Copilot',
+  opencode: 'opencode',
+};
+
+/**
+ * One row per variable AS IT READS: a variable two halves both carry with the same value (a preset puts its key in the
+ * Codex half and in opencode's) is one row naming both halves, not the same line twice.
+ */
+export function variableRows(variables: readonly LoginEnvironmentVariable[]): readonly {
+  readonly key: string;
+  readonly variable: LoginEnvironmentVariable;
+  readonly halves: readonly string[];
+}[] {
+  const rows = new Map<string, { variable: LoginEnvironmentVariable; halves: string[] }>();
+  for (const variable of variables) {
+    const reading = JSON.stringify([
+      variable.name,
+      variable.kind,
+      variable.kind === 'plain' ? variable.value : variable.kind === 'secret' ? variable.secrets : null,
+    ]);
+    const half = variable.tool ?? variable.harness;
+    const row = rows.get(reading) ?? { variable, halves: [] };
+    if (half !== undefined) row.halves.push(HALF_LABEL[half] ?? half);
+    rows.set(reading, row);
+  }
+  return [...rows].map(([key, row]) => ({ key, ...row }));
+}
+
 export interface LoginEnvironmentSectionProps {
   readonly loginId: string;
   readonly environment: LoginEnvironment;
@@ -84,13 +115,14 @@ export function LoginEnvironmentSection({
         />
       ) : (
         <ul className="fy-lg-pairs">
-          {environment.variables.map(variable => (
+          {variableRows(environment.variables).map(({ key, variable, halves }) => (
             <li
-              key={variable.name}
+              key={key}
               className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-cell"
               data-login-variable={variable.name}
             >
               <span className="break-all font-mono font-semibold text-fg">{variable.name}</span>
+              {halves.length === 0 ? null : <span className="text-faint">· {halves.join(', ')}</span>}
               <VariableValue variable={variable} />
             </li>
           ))}
