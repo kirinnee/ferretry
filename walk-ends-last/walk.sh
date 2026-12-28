@@ -1,0 +1,60 @@
+#!/bin/bash
+# One try on a throwaway GitHub computer: a real daemon, made-up ferrets that eat memory. No account, no key.
+set +e
+say() { echo "WALK $*"; }
+now() { cut -d' ' -f1 /proc/uptime; }
+num() { cat "/proc/$1/oom_score_adj" 2>/dev/null || echo gone; }
+main() { systemctl --user show -p MainPID --value fyd; }
+starts() { systemctl --user show -p NRestarts --value fyd; }
+token() { cat "$(find ~/.ferretry -maxdepth 4 -name 'admin-token*' | head -1)"; }
+ask() { curl -sS --max-time 60 -X "$1" -H "Authorization: Bearer $(token)" -H 'content-type: application/json' ${3:+-d "$3"} "http://127.0.0.1:7457$2" 2>&1; }
+server() { pgrep -x 'tmux: server' | head -1; }
+
+unit() {
+  say "unit $1: $(grep -E '^(OOMPolicy|ManagedOOM|Restart)=' ~/.config/systemd/user/fyd.service | tr '\n' ' ') | in effect: $(systemctl --user show fyd -p OOMPolicy -p ManagedOOMPreference | tr '\n' ' ')"
+  say "unit $1: my own line in the unit: $(grep -c 'made-by-hand' ~/.config/systemd/user/fyd.service), my drop-in in effect: $(systemctl --user show fyd -p Nice --value)"
+}
+numbers() {
+  local s; s=$(server); s=${s:-999999999}
+  say "numbers $1: daemon $(num "$(main)") ($(awk '/VmRSS/{print int($2/1024)}' /proc/$(main)/status) MB), terminal server $(num "$s"), panes: $(pgrep -P "$s" | while read -r p; do echo -n "$(cat /proc/$p/comm):$(num $p) "; done)"
+  say "numbers $1: other children of the daemon: $(pgrep -P "$(main)" | while read -r p; do echo -n "$(tr '\0' ' ' </proc/$p/cmdline | cut -c1-40):$(num $p) | "; done)"
+}
+# Asks the daemon ten times a second for as long as the file is there; the longest silence is what a person feels.
+beats() { rm -f /tmp/beats; while [ -e /tmp/beating ]; do curl -s -o /dev/null --max-time 1 http://127.0.0.1:7457/ && now >>/tmp/beats; sleep 0.1; done; }
+begin() { touch /tmp/beating; (beats) & sleep 1; T0=$(date '+%Y-%m-%d %H:%M:%S'); P0=$(main); R0=$(starts); S0=$(server); sleep 2; }
+end() {
+  sleep 6; rm -f /tmp/beating; sleep 1.5
+  local kills; kills=$(sudo journalctl -k --since "$T0" --no-pager | grep -E 'Killed process')
+  say "RESULT $1: daemon $([ "$P0" = "$(main)" ] && echo 'THE SAME' || echo 'ANOTHER ONE'), started again $(( $(starts) - R0 )) times, longest silence $(awk 'NR>1&&$1-p>m{m=$1-p}{p=$1}END{printf "%.1f",m}' /tmp/beats) s, terminal server $([ "$S0" = "$(server)" ] && echo 'the same' || echo "ANOTHER ($S0 -> $(server))"), unit $(systemctl --user is-active fyd)"
+  say "RESULT $1: ended by the kernel: $(echo "$kills" | sed -E 's/.*process [0-9]+ \(([^)]*)\).*oom_score_adj:(-?[0-9]+).*/\1 at \2/' | sort | uniq -c | tr '\n' ',')"
+  journalctl --user -u fyd --since "$T0" --no-pager -o cat | grep -iE 'oom|out of memory|result|Failed|restart' | head -4 | sed 's/^/WALK   journal: /'
+}
+
+cases() {
+  numbers "$1"
+  # 1. A helper in the daemon's own group (as the agents' Chrome and speech are) eats all memory.
+  begin
+  cp "$(command -v perl)" /tmp/helper
+  ( G=$(systemctl --user show -p ControlGroup --value fyd); echo $BASHPID | sudo tee "/sys/fs/cgroup$G/cgroup.procs" >/dev/null; grep -q fyd.service /proc/$BASHPID/cgroup || { say "WRONG: the helper is not in the daemon group"; exit 1; }; echo 1000 >/proc/$BASHPID/oom_score_adj; exec /tmp/helper -e '$|=1; my @x; while(1){ push @x, "d" x (64<<20); select undef,undef,undef,0.05 }' ) &
+  H=$!; for i in $(seq 1 60); do kill -0 $H 2>/dev/null || break; sleep 1; done
+  end "$1, a helper of the daemon eats the memory"
+  # 2. Six ferrets start many small programs, each smaller than the daemon, limits switched off.
+  begin
+  touch /tmp/eat; sleep 45; rm -f /tmp/eat
+  end "$1, six ferrets with many small programs"
+  numbers "$1 after"
+}
+
+ferrets() {
+  mkdir -p ~/work && cd ~/work && git init -q . && git -c user.email=a@example.test -c user.name=a commit -q --allow-empty -m init
+  printf 'enabled: false\n' >~/.ferretry/config/limits.yaml; sleep 5
+  ask GET /v1/config/status | jq -c '.pending[]? | {path,etag}' | while read -r c; do ask POST /v1/config/confirm "$c" >/dev/null; done
+  fy runtime link claude 2>&1 | tail -2; sleep 3
+  R=$(ask GET /v1/runtimes | jq -r '.runtimes[0].name'); say "runtime $R, limits: $(fy daemon status 2>&1 | grep -i limits)"
+  for i in 1 2 3 4 5 6; do
+    ask POST /v1/ferrets "$(jq -nc --arg f "$HOME/work" --arg r "$R" '{folder:$f,harness:"claude-code",mode:"interactive",runtime:$r,prompt:"hello"}')" | jq -r '.id // .' | head -c 300 >>/tmp/ids; echo >>/tmp/ids; sleep 2
+  done
+  sleep 15; say "started: $(sort -u /tmp/ids | tr '\n' ' ' | cut -c1-900)"; say "ferrets: $(ask GET /v1/ferrets | jq -r '[(if type=="array" then .[] else (.ferrets//.items//[])[] end)|.state]|join(" ")')"
+}
+
+"$@"
