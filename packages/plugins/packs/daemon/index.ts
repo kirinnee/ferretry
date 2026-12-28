@@ -1,5 +1,10 @@
 import { tmpdir } from 'node:os';
-import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import {
+  DONE_WITHOUT_WORDS,
+  type FerretId,
+  type FerretsApi,
+  type FerretSummary,
+} from '@ferretry/core-ferrets/contract';
 import type { MailboxApi } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -56,9 +61,6 @@ const BIN = 'fy';
 
 /** The temporary folders this machine has: the common ones, and its own `TMPDIR` (`os.tmpdir()`). */
 const SCRATCH_ROOTS: readonly string[] = [...COMMON_SCRATCH_ROOTS, tmpdir()];
-
-/** The summary a `signal done` with no message writes: not a result, so it reads as none. */
-const DEFAULT_COMPLETION_SUMMARY = 'Task completed; inspect chat and repository diff.\n';
 
 /** How long the routing line may take at a launch: past it the line is left out and the rest of Pack mode starts. */
 const ROUTING_DEADLINE_MS = 5000;
@@ -132,7 +134,7 @@ export default implementDaemon(manifest, {
       const found = await readFerretResult(
         summary,
         async () => await ferrets().summary(ferret as FerretId),
-        DEFAULT_COMPLETION_SUMMARY,
+        DONE_WITHOUT_WORDS,
       );
       if (found.summary === undefined) return found;
       const text = found.summary;

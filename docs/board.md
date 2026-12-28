@@ -465,6 +465,26 @@ The quick path, of a part and of a tiny task:
    removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
    the watcher's next tick after the dependency clears.
 
+### A done the Board missed
+
+The signal is answered first and the Board hears it a moment later, from memory only. A daemon that stops in between, or a write that fails, would leave the
+task at work for good (`daemon/lib/board/missed-done.ts`).
+
+- **A write that failed** because the Board could not be reached is tried again after 1, 5 and 30 seconds; a refusal is an answer and is not. Each try asks
+  again whether the done is still missing, so one that landed is not written twice. After the last one the log says it, and the next start makes it up.
+- **At a start** the Board looks once for ferrets that ended on their own word (`finishedAt`, or the end cause `completed`) and whose task has no done of theirs
+  since. Such a done goes the way a live one goes, with the words the ferret left. The planner and the sweep wait for this look, at most a minute, so no task
+  is given to another ferret whose done was only missed.
+- **It starts no ferret.** What there is to say stands in the chat or on the task; an ended ferret reads it at its next turn.
+- **In doubt the task stays as it is**: assigned or dropped since, by anybody and by the daemon too; moved since by a person or a ferret; held by another ferret;
+  its story cannot be read back to the finish; its ferret was asked meanwhile whether the task is still tiny. "Since" goes by the order of the story where the
+  clock cannot be trusted. A done that wrote nothing on purpose (a plain answer, an archived board) is left alone at every start, quietly; a conversation that
+  cannot be read yet is looked at again after 1, 5 and 15 minutes.
+- **How far back**: 24 hours before the Board's last sweep (`sweptAt`), so a computer that was off for days loses nothing and old tasks stay quiet. With no such
+  sign it is 24 hours before now.
+- **Not covered**: a daemon that ends before the ferret's terminal is stopped. Ferrets itself does not know then that the ferret said done.
+  And a missed done whose task was asked meanwhile whether it is still tiny: it waits for its ferret or a person.
+
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
 
