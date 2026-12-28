@@ -140,7 +140,7 @@ describe('a rotated queue log', () => {
 
     // The live file is the header alone; the open messages are in the carry file the header's base names.
     const lines = liveLines(fs).map(line => JSON.parse(line) as Record<string, unknown>);
-    should(lines).eql([{ format: 2, v: 1, kind: 'segment', base: 6, accepted: 3, carried: 2 }]);
+    should(lines).eql([{ format: 1, v: 1, kind: 'segment', base: 6, accepted: 3, carried: 2 }]);
     should(carryFiles(fs)).eql([`${HOME}/state/conversation/queue-carry/f1~000000000006.json`]);
     const carry = JSON.parse(fs.snapshot().get(carryFiles(fs)[0] as string) as string) as {
       base: number;
@@ -360,11 +360,11 @@ describe('reading the live file and the shards', () => {
       },
     };
     await port.append<unknown>(QUEUE_STATE, { v: 1, kind: 'segment', base: 100, accepted: 5, carried: 1 }, F1);
-    await port.write(QUEUE_CARRY_STATE, { format: 2, base: 100, messages: [carried] } as never, 'f1~000000000100');
+    await port.write(QUEUE_CARRY_STATE, { format: 1, base: 100, messages: [carried] } as never, 'f1~000000000100');
     // A carry file of another base is not this segment's and changes nothing.
     await port.write(
       QUEUE_CARRY_STATE,
-      { format: 2, base: 300, messages: [{ ...carried, order: 9 }] } as never,
+      { format: 1, base: 300, messages: [{ ...carried, order: 9 }] } as never,
       'f1~000000000300',
     );
     await port.append<unknown>(QUEUE_STATE, enqueued('new'), F1);
@@ -387,7 +387,7 @@ describe('reading the live file and the shards', () => {
       order: 4,
       message: { ...(enqueued('old') as Extract<QueueEvent, { kind: 'enqueued' }>).message, version: 77 },
     };
-    await port.write(QUEUE_CARRY_STATE, { format: 2, base: 100, messages: [carried] } as never, 'f1~000000000100');
+    await port.write(QUEUE_CARRY_STATE, { format: 1, base: 100, messages: [carried] } as never, 'f1~000000000100');
     await should(new StateQueueStore(port).messages(F1)).be.rejectedWith(/should hold 2 messages and holds 1/);
 
     fs.seed(carryFiles(fs)[0] as string, 'not json');
@@ -441,7 +441,7 @@ describe('reading the live file and the shards', () => {
 });
 
 describe('a live file changed by somebody else', () => {
-  const line = (event: QueueEvent): string => JSON.stringify({ format: 2, ...event });
+  const line = (event: QueueEvent): string => JSON.stringify({ format: 1, ...event });
   const text = (...events: QueueEvent[]): string => events.map(event => `${line(event)}\n`).join('');
   const states = async (store: StateQueueStore) => (await store.messages(F1)).map(entry => [entry.id, entry.state]);
 
@@ -542,7 +542,7 @@ describe('messages too long for one record', () => {
     const event = enqueued(id) as Extract<QueueEvent, { kind: 'enqueued' }>;
     return { ...event, message: { ...event.message, text: 'x'.repeat(bytes) } };
   };
-  const line = (event: QueueEvent): string => JSON.stringify({ format: 2, ...event });
+  const line = (event: QueueEvent): string => JSON.stringify({ format: 1, ...event });
   const waiting = (id: string, behind?: string): QueueEvent => ({
     v: 1,
     kind: 'waiting',

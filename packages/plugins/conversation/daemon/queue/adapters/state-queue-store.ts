@@ -422,14 +422,14 @@ export class StateQueueStore implements SessionQueueStore {
       if ((shardThrough(id, name) as number) > held.fold.header.base) await this.state.remove(QUEUE_SHARD_STATE, name);
     const name = shardName(id, through);
     if (sealed.length > 0)
-      await this.state.write(QUEUE_SHARD_STATE, { format: 2, through, messages: [...sealed] }, name);
+      await this.state.write(QUEUE_SHARD_STATE, { format: 1, through, messages: [...sealed] }, name);
     // An open message's big text stays where it is: the carry file holds the reference, not the text.
     const carriedWithBlobs: Carried[] = carried.map(entry => {
       const blob = held.blobs.get(entry.message.id);
       return blob === undefined ? entry : { ...entry, blob };
     });
     if (carried.length > 0)
-      await this.state.write(QUEUE_CARRY_STATE, { format: 2, base: through, messages: carriedWithBlobs }, name);
+      await this.state.write(QUEUE_CARRY_STATE, { format: 1, base: through, messages: carriedWithBlobs }, name);
     await this.state.write(QUEUE_STATE, [header] as never, id);
     if (sealed.length > 0) this.parsed.set(name, sealed);
     if (carried.length > 0) this.carries.set(name, carriedWithBlobs);
