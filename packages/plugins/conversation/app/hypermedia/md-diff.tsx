@@ -4,6 +4,7 @@ import { renderDiff } from 'durian-diff/diff/view';
 import 'durian-diff/styles.css';
 import { useMemo } from 'react';
 import { diffOptions, viewOptions } from './md-diff-options.ts';
+import { unseenLines, unseenSentence } from './md-diff-unseen.ts';
 
 /**
  * DURIAN'S OWN DIFF VIEWER (`durian-diff`, v0.12.0), for the changed Markdown / Durian Markdown file of a pull request and of a
@@ -12,13 +13,38 @@ import { diffOptions, viewOptions } from './md-diff-options.ts';
  *
  * What it draws is a REACT TREE (`renderDiff`), never an HTML string: nothing is set as markup. What it may ask and run is
  * said in `md-diff-options.ts`.
+ *
+ * TWO THINGS IT SAYS INSTEAD OF DRAWING WRONG. OVER ITS LIMIT (the package's untrusted caps: too many blocks, too many changed lines) the
+ * package would draw only its own line diff, so the caller's own view stands, with the reason. And a change the picture does not show
+ * (an address behind the same words, a comment, a link definition, white space) is said in one line above it, with where it is
+ * (`md-diff-unseen.ts`).
  */
 export default function MarkdownDiff(props: MarkdownDiffProps) {
-  const { oldText, newText, trust, mode } = props;
+  const { oldText, newText, trust, mode, fallback } = props;
   const model = useMemo(() => diffDocuments(oldText ?? '', newText ?? '', diffOptions()), [oldText, newText]);
-  const drawn = useMemo(() => renderDiff(model, viewOptions({ trust, mode })), [model, trust, mode]);
+  const capped = model.capped ?? model.raw.capped;
+  const unseen = useMemo(() => (capped === undefined ? unseenLines(model) : []), [model, capped]);
+  const drawn = useMemo(
+    () => (capped === undefined ? renderDiff(model, viewOptions({ trust, mode })) : null),
+    [model, capped, trust, mode],
+  );
+  if (capped !== undefined)
+    return (
+      <div data-md-diff-capped="">
+        <p className="m-0 px-3 py-1 text-meta text-muted" role="status">
+          This file is too large to compare here ({capped}). Open Code to see what changed.
+        </p>
+        {fallback}
+      </div>
+    );
   return (
-    <div className="fy-dh12 min-w-0 overflow-x-auto" data-md-diff={trust}>
+    // `mode` is read once by the package's view: a new mode is a new view.
+    <div className="fy-dh12 min-w-0 overflow-x-auto" data-md-diff={trust} key={mode}>
+      {unseen.length > 0 && (
+        <p className="m-0 px-3 py-1 text-meta text-warn" data-md-diff-unseen="" role="status">
+          {unseenSentence(unseen)}
+        </p>
+      )}
       {drawn}
     </div>
   );

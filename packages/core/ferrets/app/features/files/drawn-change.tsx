@@ -1,6 +1,5 @@
 import {
   DiffViewBar,
-  MarkdownDiffView,
   type PictureAnswer,
   type PictureSide,
   PictureSides,
@@ -16,7 +15,7 @@ import { useFsResource } from './files-resource.ts';
 import { fileRefusal } from './files-tab-model.ts';
 import { Failed, Loading, Note } from './files-views.tsx';
 import { type FilesScope, scopeKey } from './scope.ts';
-import { WorkProse } from './seams.tsx';
+import { MarkdownDiffView, WorkProse } from './seams.tsx';
 import type { FsFile } from './wire.ts';
 
 /** Code or Rendered, over a change that shows no lines. */
