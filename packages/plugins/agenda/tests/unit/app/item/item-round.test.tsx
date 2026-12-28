@@ -688,6 +688,8 @@ describe('Escape beside the list of pages under a group tab, on the real item pa
     { id: 'plan', title: 'Plan', type: 'status', body: 'The plan.' },
     { id: 'costs', title: 'Plan / Costs', type: 'summary', body: 'Forty a night.' },
     { id: 'dates', title: 'Plan / Dates', type: 'summary', body: 'First boat 3 June.' },
+    // A page outside the group: a topic whose pages all lie in one group draws them flat, with no list to press.
+    { id: 'other', title: 'Other', type: 'summary', body: 'Elsewhere.' },
   ];
   const press = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
 
