@@ -28,6 +28,7 @@ import {
   isShipWait,
   isStoredUntil,
   kindOfUntil,
+  openNonCardBlocks,
   applyEvent,
   factsFromHistory,
   factsOf,
@@ -687,7 +688,15 @@ const applyOne = (
     case 'unblock':
       requireStanding('unblock', context.standing, task);
       if (action.kind !== undefined) return unblockOfKind(task, { ...action, kind: action.kind }, context);
-      if (!waitsOnExternal(task)) throw new BoardError('invalid', `${ref} is not blocked`);
+      if (!waitsOnExternal(task)) {
+        const kinds = [...new Set(openNonCardBlocks(task).map(block => `--kind ${block.kind}`))];
+        throw new BoardError(
+          'invalid',
+          kinds.length === 0
+            ? `${ref} is not blocked`
+            : `${ref} is blocked by something else: say which (${kinds.join(' or ')})`,
+        );
+      }
       return {
         task: {
           ...withEvent(task, { type: 'unblocked', reason: action.reason ?? null }, context),

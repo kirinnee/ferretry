@@ -40,6 +40,7 @@ import {
   type WorkStageRequest,
   type WorkTriageRequest,
   formatTaskRef,
+  namedOnNote,
   putOnNote,
   isTerminalStage,
   kindOfUntil,
@@ -92,7 +93,7 @@ import { withAnswer } from './answer-rules.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo } from './owner-go.ts';
 import { backToTriage, GREW_REASON, isTinyAtWork } from './outgrown.ts';
-import { requireTopic, topicTaken } from './threads.ts';
+import { type NamedTopics, requireTopic, topicTaken } from './threads.ts';
 import { builtByMerge } from './github-moves.ts';
 import {
   type LoopDecisions,
@@ -172,6 +173,8 @@ export type WorkPorts = Pick<
   readonly laterWords?: (task: Task) => Promise<readonly HisMessage[]>;
   /** The caller's own open topics, for `--topic`. Absent: a triage that names one is refused. */
   readonly threads?: BoardThreads;
+  /** The open topics a ferret did not raise, for `--topic` when the owner's own message names one. Absent: only its own can be named. */
+  readonly olderTopics?: NamedTopics;
   /** What the owner wrote beside a "Build it" that may be about this task (`besideWarning`), from `since` on. Absent: nobody looks. A read that fails throws. */
   readonly beside?: (task: Task, since?: string) => Promise<string | undefined>;
 };
@@ -335,7 +338,7 @@ export class WorkService {
             `the wish ${formatTaskRef(task)} came out of was triaged with ${less}: keep that, or say why it is less here: --less-risk "<why>"`,
           );
       }
-      const topic = await requireTopic(this.ports.threads, caller, task, request.topic);
+      const topic = await requireTopic(this.ports.threads, caller, task, request.topic, this.ports.olderTopics);
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
       return {
         record,
@@ -367,10 +370,10 @@ export class WorkService {
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
           await this.requireMayMove(caller, held);
           // Another write may have put it on a topic, or under a task, since it was read above.
-          const taken = topic === undefined ? undefined : topicTaken(held, topic.id);
+          const taken = topic === undefined ? undefined : topicTaken(held, topic.ref.id);
           if (taken !== undefined) throw new BoardError('invalid', taken);
           const decided = await this.triagedOf(
-            topic === undefined ? held : { ...held, topic },
+            topic === undefined ? held : { ...held, topic: topic.ref },
             record,
             caller,
             back !== undefined,
@@ -455,7 +458,7 @@ export class WorkService {
           if (topic !== undefined)
             written = withEvent(
               written,
-              { type: 'note', text: putOnNote(topicReference(topic.id)) },
+              { type: 'note', text: (topic.named ? namedOnNote : putOnNote)(topicReference(topic.ref.id)) },
               { now, actor: { kind: 'daemon' } },
             );
           if (request.lessRisk !== undefined && lessThanTheWish(held, record) !== undefined)
