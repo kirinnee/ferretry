@@ -14,7 +14,9 @@ import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useDocPlace } from '../../../../app/hooks/use-doc-place.ts';
+import { ReadCount } from '../../../../app/views/detail/read-count.tsx';
 import { WorkDocument } from '../../../../app/views/detail/work-document.tsx';
+import { ApproveSpec } from '../../../../app/views/detail/work-sections.tsx';
 import { GARDEN, manyPages, WHEN_BEFORE } from '../../../support/app/garden-pages.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -55,16 +57,18 @@ function Scene() {
     : all.map(each => (each.id === first ? each : { ...each, markdown: undefined as unknown as string }));
   return (
     <WorkDocument
-      actions={
-        <>
-          <button className="kt-btn" type="button">
-            Change it
-          </button>
-          <button className="kt-btn" data-variant="primary" type="button">
-            Approve
-          </button>
-        </>
-      }
+      actions={(go, next) => (
+        <div className="fy-work-doc__yes">
+          <ReadCount onOpen={go} total={pages.length} unread={pages.slice(1)} />
+          {next === undefined ? null : (
+            <button className="kt-btn fy-work-doc__next" onClick={() => go(next.id)} type="button">
+              Next page
+            </button>
+          )}
+          <ApproveSpec onApprove={async () => ({ ok: true, value: null })} version={3} waits={false} />
+        </div>
+      )}
+      foot
       {...(place.before === undefined ? {} : { before: { ...place.before, page: place.before.page ?? first } })}
       onPage={place.open}
       page={page}

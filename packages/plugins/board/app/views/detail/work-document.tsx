@@ -91,8 +91,10 @@ export interface WorkDocumentProps {
   /** Told whether every sign of the open page stands there: `false` while it is read or drawn. A yes waits for it. */
   readonly onShown?: (shown: PageShown) => void;
   readonly terms?: readonly ProseTerm[];
-  /** The host's own buttons. */
-  readonly actions?: ReactNode | ((open: (page: string) => void) => ReactNode);
+  /** The host's own buttons. A function is given the way to a page, and the page that follows the open one. */
+  readonly actions?: ReactNode | ((open: (page: string) => void, next: WorkDocumentPage | undefined) => ReactNode);
+  /** Where the view is narrow, the host's buttons stay in sight at the foot while the page is read. */
+  readonly foot?: boolean;
   /** The version line, for a host that moves the focus to it. */
   readonly headRef?: Ref<HTMLParagraphElement>;
   /** Drawn between the head and the text. */
@@ -128,6 +130,7 @@ export function WorkDocument({
   onShown,
   terms,
   actions,
+  foot = false,
   headRef,
   note,
   first,
@@ -184,7 +187,18 @@ export function WorkDocument({
     onSettled: () => setLanding(null),
     scroll: (_pane, target) => bring(target, false),
   });
+  /** What stays in sight is placed from INSIDE the padding of the box that scrolls: it is paid back, or the text would show above and below it. */
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = frame.current;
+    const scroller = scrollerOf(box);
+    if (box === null || scroller === null) return;
+    const { paddingTop, paddingBottom } = getComputedStyle(scroller);
+    box.style.setProperty('--fy-doc-over', paddingTop === '' ? '0px' : paddingTop);
+    box.style.setProperty('--fy-doc-under', paddingBottom === '' ? '0px' : paddingBottom);
+  }, []);
   const end = useRef<HTMLSpanElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
   const surface = useReferenceSurface();
   const opening = useRef(go);
   opening.current = go;
@@ -254,6 +268,8 @@ export function WorkDocument({
     // A page counts as read only when all of it stood there.
     whole ? docKey : undefined,
     onEnd === undefined || open === undefined ? undefined : () => onEnd(open),
+    // Words under the foot are not in sight yet.
+    foot ? buttons : undefined,
   );
   const step = (to: WorkDocumentPage | undefined, words: string, Arrow: typeof ArrowLeft): ReactNode =>
     to === undefined ? (
@@ -272,7 +288,9 @@ export function WorkDocument({
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
+      data-foot={foot ? '' : undefined}
       data-pages={several ? '' : undefined}
+      ref={frame}
     >
       <div className="fy-work-doc__grid">
         {version === null ? null : (
@@ -376,7 +394,9 @@ export function WorkDocument({
           ) : null}
         </div>
         {actions === undefined ? null : (
-          <div className="fy-work-doc__actions">{typeof actions === 'function' ? actions(go) : actions}</div>
+          <div className="fy-work-doc__actions" ref={buttons}>
+            {typeof actions === 'function' ? actions(go, ordered[at + 1]) : actions}
+          </div>
         )}
       </div>
     </div>

@@ -11,6 +11,7 @@
  */
 import { type ChangeReads, ChangesSince } from '@ferretry/app';
 import { diffBlocks } from '@ferretry/core-asks/contract/v2';
+import { ArrowRight } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BoardResult,
@@ -312,13 +313,15 @@ function DesignReading({
         {coming === 0 ? null : <PagesComing />}
       </>
     );
+  // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
+  const foot = mine && now.version === version && (button !== null || counted || unsure !== null);
   return (
-    <div className="fy-item-work" data-design={design.state} data-task={task.id}>
+    <div className="fy-item-work" data-design={design.state} data-foot={foot ? '' : undefined} data-task={task.id}>
       <WorkDocument
         actions={
           button === null && !counted && unsure === null
             ? undefined
-            : go => (
+            : (go, next) => (
                 <div className="fy-work-doc__yes">
                   {unsure === null ? (
                     count(go)
@@ -330,11 +333,22 @@ function DesignReading({
                       </button>
                     </p>
                   )}
+                  {!foot || next === undefined ? null : (
+                    <button
+                      aria-label={`Next page: ${next.title}`}
+                      className="kt-btn fy-work-doc__next"
+                      onClick={() => go(next.id)}
+                      type="button"
+                    >
+                      Next page <ArrowRight aria-hidden="true" size={14} />
+                    </button>
+                  )}
                   {button}
                 </div>
               )
         }
         before={place.before}
+        foot={foot}
         headRef={line}
         note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}

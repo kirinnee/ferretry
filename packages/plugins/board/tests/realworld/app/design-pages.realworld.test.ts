@@ -19,6 +19,29 @@ describe('a document of several pages', () => {
           await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
           await settled(page);
           await run.shot(page, `page-${view.name}-${mode}`);
+          if (narrow) {
+            // The garden's page is short: a window as low as this one has a middle to stand in.
+            await page.setViewportSize({ width: view.width, height: 480 });
+            // In the middle of the text the row with the page's name stands at the top, and the count, the next page and the yes at the foot.
+            const reading = page.locator('[data-reading]');
+            await reading.evaluate(box => box.scrollTo({ top: (box.scrollHeight - box.clientHeight) / 2 }));
+            await settled(page);
+            const [bar, foot, room] = await Promise.all(
+              ['.fy-work-doc__bar', '.fy-work-doc__actions', '[data-reading]'].map(async each =>
+                page.locator(each).boundingBox(),
+              ),
+            );
+            expect(Math.abs((bar?.y ?? -99) - (room?.y ?? 0)), 'the row stays at the top').toBeLessThan(2);
+            const under = (room?.y ?? 0) + (room?.height ?? 0) - ((foot?.y ?? 0) + (foot?.height ?? 0));
+            expect(Math.abs(under), 'the yes stays at the foot').toBeLessThan(2);
+            for (const each of ['Approve version 3', 'Next page', /^You have read/u])
+              expect(await page.locator('.fy-work-doc__actions').getByRole('button', { name: each }).isVisible()).toBe(
+                true,
+              );
+            await run.shot(page, `middle-${view.name}-${mode}`);
+            await reading.evaluate(box => box.scrollTo({ top: 0 }));
+            await page.setViewportSize({ width: view.width, height: 844 });
+          }
           // The reader's own drawing holds every sign of an approved text, with its links to other pages as links.
           await page.waitForSelector('[data-shown-whole="page"]');
           expect(await page.locator('[data-doc-page="when"] a.fy-page-link').count()).toBe(2);
