@@ -151,8 +151,8 @@ describe('a verb that got another name', () => {
   it('should print the task commands for `fy task --help`, which `fy card` is answered with', async () => {
     const { world, io, transport } = fakeWorld({ registry });
     should(await runFy(['task', '--help'], world)).equal(0);
-    should(io.stdout()).match(/task note/u);
-    should(io.stdout()).match(/task show/u);
+    should(io.stdout()).startWith('Usage: fy task <verb>');
+    for (const verb of ['new', 'show', 'note']) should(io.stdout()).match(new RegExp(`^ +${verb} `, 'mu'));
     should(transport.sent.filter(request => !request.path.startsWith('/v1/plugins'))).be.empty();
   });
 
