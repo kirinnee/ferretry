@@ -88,15 +88,16 @@ export async function nameDoomed(
   const named = new Map<number, DoomedProcess>();
   for (const root of roots) {
     if (!Number.isSafeInteger(root) || root <= 1 || protectedPids.has(root)) continue;
-    const start = await host.startOf(root).catch(() => undefined);
-    if (start === undefined) {
-      // Gone, or not read? A root that could not be read throws here: a stop that cannot name its programs must not go on as if none ran.
-      await host.processOf?.(root);
-      continue;
-    }
+    // Gone, or not read? A root that could not be read throws: a stop that cannot name its programs must not go on as if none ran.
+    const start = await rootStart(host, root);
+    if (start === undefined) continue;
     named.set(root, { pid: root, start, root });
-    const tree = await host.tree(root).catch(() => undefined);
-    if (tree !== undefined && tree.kind === 'read') {
+    const tree = await host.tree(root);
+    if (tree.kind !== 'read') {
+      // A root that ended meanwhile has no tree. One that still runs has, and what it started would not be named.
+      if ((await rootStart(host, root)) === start)
+        throw new Error(`could not read what process ${String(root)} started, so it was not stopped (${tree.reason})`);
+    } else {
       const below = protectedRows(root, tree.rows, protectedChain);
       for (const row of tree.rows) {
         if (below.has(row.pid)) pruned.add(row.pid);
@@ -127,6 +128,11 @@ export async function nameDoomed(
   const targets = new Map(swept.map(row => [row.pid, row]));
   for (const row of descendants) targets.set(row.pid, row);
   return [...targets.values()].map(ofThisStop);
+}
+
+/** The start of a pane's own process, or `undefined` when it is gone. One quiet read is asked a second time, in the way that can fail loudly. */
+async function rootStart(host: PaneProcessHost, root: number): Promise<number | undefined> {
+  return (await host.startOf(root)) ?? (await host.processOf?.(root))?.start;
 }
 
 /** The target as it stands now: the same number AND start, in the group it was named in or in one proved to be its ferret's. */

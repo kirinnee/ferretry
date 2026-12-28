@@ -29,6 +29,8 @@ function world(rows: Row[], children: number[] = []) {
     signal: (pid: number, signal: string) => {
       signals.push(`${signal}:${pid}`);
       live.delete(pid);
+      // As the kernel does it: the children of a process that ended have init for a parent.
+      for (const child of [...live.values()]) if (child.ppid === pid) live.set(child.pid, { ...child, ppid: 1 });
     },
   } as unknown as PaneProcessHost;
   const name = () => nameDoomed(host, [10], owned);
@@ -181,16 +183,15 @@ test('R3-1: losing manager ownership prevents escalation and refuses to report a
  */
 const parentEnding = (looks: number) => {
   const w = world([row(10, 1), row(12), row(11, 12)], [12, 11]);
+  // For this many looks the helper is still read with the parent that has just ended.
   let missing = looks;
   const processOf = w.host.processOf?.bind(w.host);
   if (processOf === undefined) throw new Error('fixture has no process reader');
   w.host.processOf = async pid => {
-    if (pid === 12 && !w.live.has(12) && missing > 0) {
-      missing -= 1;
-      // By now the kernel has given the helper a new parent.
-      if (missing === 0) w.live.set(11, row(11, 1));
-    }
-    return await processOf(pid);
+    const now = await processOf(pid);
+    if (w.live.has(12) || missing <= 0) return now;
+    if (pid === 12) missing -= 1;
+    return pid === 11 && now !== undefined ? { ...now, ppid: 12 } : now;
   };
   return w;
 };
@@ -303,4 +304,11 @@ test('A STOP MUST STOP: where only the start is known (no procfs), a read that f
   };
   const end = endDoomed(host as never, [{ pid: 10, start: 10 }], 'fy-own', async () => {}, { stepMs: 2, pollMs: 1 });
   await expect(end).rejects.toThrow('pid 10 still runs');
+});
+
+test('A STOP MUST STOP: a root whose start could not be read once is named by the second read, with its whole tree', async () => {
+  const w = world([row(10, 1), row(11)], [11]);
+  w.host.startOf = async () => undefined;
+  await w.end(await nameDoomed(w.host, [10], undefined, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
 });
