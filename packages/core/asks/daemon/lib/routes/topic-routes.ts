@@ -91,6 +91,8 @@ export function topicRoutes(
       }
     };
   const existing = (call: Call): boolean => isOwner(actorId(call));
+  /** Whether the call comes from an app over the MCP server: by what it IS (its credential), never by its name. */
+  const inChat = (call: Call): boolean => call.credential?.tokenClass === 'connector';
 
   /**
    * The limit of a header, held for a FERRET's own write only (`checks` on, never the owner; a daemon part raising through the service never
@@ -270,7 +272,9 @@ export function topicRoutes(
       );
     }),
     'GET /v1/agendas/:id': guarded(async call => {
-      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) });
+      const chat = inChat(call);
+      // An old ask has no whole read over the MCP server: it is read there from its ferret's list, which leaves out what it must not say.
+      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) && !chat, inChat: chat });
       return read === undefined ? notThere() : jsonResponse(read);
     }),
     'GET /v1/agendas/:id/previous': guarded(async call => {
@@ -317,8 +321,7 @@ export function topicRoutes(
         pathId(call) as never,
         body,
         { requestId: requestIdOf(call), by: actorId(call) },
-        // By what the call IS, never by its name.
-        { inChat: call.credential?.tokenClass === 'connector' },
+        { inChat: inChat(call) },
       );
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),

@@ -418,19 +418,19 @@ mean lizzette (Build MCP Connector)?` More than one match lists them and asks wh
 - Results are SHORT PLAIN TEXT, because they are often read aloud. No JSON blobs. The one exception is
   `get_attention`, which exists to hand Claude a whole agenda item to work from: see below.
 
-| tool                | scope | annotations  | does                                                                                          |
-| ------------------- | ----- | ------------ | --------------------------------------------------------------------------------------------- |
-| `list_ferrets`      | read  | readOnly     | live ferrets: call sign, task name, state, last activity                                      |
-| `get_ferret`        | read  | readOnly     | one ferret: state, current task, recent-activity summary, last error                          |
-| `get_ferret_output` | read  | readOnly     | tail of recent output; `lines` default 40, hard cap 200 lines / 8 000 chars                   |
-| `list_attention`    | read  | readOnly     | open agenda items (`^A12`): who asks, title, question; `snoozed: true` adds the sleeping ones |
-| `get_attention`     | read  | readOnly     | ONE agenda item in full: options, context, every tab; 24 000 chars, see below                 |
-| `send_to_ferret`    | write | not readOnly | send a message to a ferret, exactly as the app's composer does                                |
-| `answer_attention`  | write | not readOnly | answer one open agenda item                                                                   |
-| `snooze_attention`  | write | not readOnly | hide one open agenda item until a time (Pacific by default), as Snooze does                   |
-| `restart_ferret`    | write | destructive  | restart a ferret, as the app's Restart does                                                   |
-| `stop_ferret`       | write | destructive  | stop a ferret, as `fy stop` does                                                              |
-| `spawn_ferret`      | write | not readOnly | start a new ferret with a task description, as `fy new` does                                  |
+| tool                | scope | annotations  | does                                                                                               |
+| ------------------- | ----- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `list_ferrets`      | read  | readOnly     | live ferrets: call sign, task name, state, last activity                                           |
+| `get_ferret`        | read  | readOnly     | one ferret: state, current task, recent-activity summary, last error                               |
+| `get_ferret_output` | read  | readOnly     | tail of recent output; `lines` default 40, hard cap 200 lines / 8 000 chars                        |
+| `list_attention`    | read  | readOnly     | open agenda items (`^A12`): who asks, title, question, options; `snoozed: true` adds sleeping ones |
+| `get_attention`     | read  | readOnly     | ONE agenda item in full: options, context, every tab; 24 000 chars, see below                      |
+| `send_to_ferret`    | write | not readOnly | send a message to a ferret, exactly as the app's composer does                                     |
+| `answer_attention`  | write | not readOnly | answer one open agenda item                                                                        |
+| `snooze_attention`  | write | not readOnly | hide one open agenda item until a time (Pacific by default), as Snooze does                        |
+| `restart_ferret`    | write | destructive  | restart a ferret, as the app's Restart does                                                        |
+| `stop_ferret`       | write | destructive  | stop a ferret, as `fy stop` does                                                                   |
+| `spawn_ferret`      | write | not readOnly | start a new ferret with a task description, as `fy new` does                                       |
 
 ### `get_attention` — one agenda item, in full
 
@@ -441,8 +441,18 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   item has it (a part of a title is enough for READING; `snooze_attention` wants the whole title). `ferret` — when two
   ferrets have an item with the same id (the same rule, and the same sentence, as `answer_attention`); a `ferret` that
   is named narrows a title match FIRST too, so the title is looked for among that ferret's items only. `tab` — one section by name in any case or by id. `from` — with `tab`, the character to start at.
+- **An item of the new form is read whole**, by `GET /v1/agendas/:id`: **Overview** (title, who raised it, state, kind, its version when it was
+  revised, whether only the app can answer it, the question — which is the item's `need` —, what it is about, what it rests on, the options
+  with what each means and the recommended one with its reason, form fields, steps with their ticks, what happens after the answer, the tasks
+  and links), **Replies** (what the owner said in the rounds before), **Context**, **Where we are now**, then each section of a long form and
+  **every tab**. A tab that shows a page of the topic or of a task says where that page stands. The `need` is the question in `list_attention`
+  too, which reads each item it lists the same way, a few at a time; one that cannot be read keeps its line and says so. A line gives the
+  options' labels alone, so where what is written about one says money, something deleted or public (`saysHeavy` in Asks, the rule the app's
+  chat goes by) it ends with "Read it whole first: an answer has a consequence." and names no version. The
+  whole read gives a **mark** behind the options (made of the version and of the options' words as they were read out, never kept);
+  `answer_attention` refuses such an item without the mark of the item as it is now, names neither, and sends nothing. A snooze needs none.
 - **Output** (Markdown-ish text, an item's own Markdown kept exactly as written, so a table stays a table): a heading
-  `^A12 — Title — from Lizzette`, the list of sections, then each section under `## Name`:
+  `^A12 — Title — from Lizzette`, the list of sections, then each section under `## Name`. For an item from before:
   **Overview** (title, summary, who raised it and on whose agenda, state, kind, waiting since, whether only the app can
   answer it, the question, the options with their one-line description and longer explanation, the recommendation,
   numbered questions, form fields, premise, impact, urgency, steps with their ticks, links with their meaning, terms,
@@ -454,7 +464,9 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   taken too), so a name and an id never mean two sections.
 - **Read, not answer.** Parked (snoozed or resting) items can be read though `list_attention` hides them; an
   `input` item (a value only the owner types) is never shown, as it is never listed. Scope `fleet:read`; it makes
-  only the two reads `list_attention` makes (`GET /v1/agenda/open`, `GET /v1/sessions`), through the same gateway.
+  only the reads `list_attention` makes (`GET /v1/agenda/open`, `GET /v1/ferrets` and the item itself), through the same gateway. Of
+  a Request nothing is read here: one a ferret made is listed by its title with "Answer this one in the Ferretry app.", and that is all
+  this tool says of it too; the program's own are not listed, and read as an id that is not there.
 - **The cap**: the whole answer is at most **24 000 characters**. That is room for a typical item whole (a few
   thousand characters of overview, a few tabs) while staying well inside what a model can take in one tool result
   next to the conversation; items run to 560 000, so it is a cap, not a promise. The room is shared by
@@ -466,6 +478,8 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
   names alone do not fit, is a hard cut at the cap.
 - **Nothing is out of reach**: `tab` returns that one section, capped the same way; when it is longer than the cap the
   answer ends with the `from` offset that continues it, so a 200 000-character tab is read in a few calls.
+- **Secrets, in an item of the new form**: every text of it (each option, step, tab, field, reply) is masked by itself and in full
+  (`agenda-whole.ts`) before it is put into a section or a line, and only then is anything cut; the sections take no other text.
 - **Secrets**: every section — and each section's NAME and the heading — goes through the connector's one redaction
   door BEFORE it is cut (the same holds for every short line a tool makes of an item's title, summary or question: the
   whole text is cleaned, then cut) (stored-secret values, live host tokens, credential shapes), so a credential is never cut in
@@ -479,7 +493,9 @@ reads ONE item completely, so Claude can work from what the ferret wrote.
 
 Hides one open agenda item until a time and lists it again afterwards — the daemon's OWN snooze, not a second one.
 
-- **Mechanism**: `POST /v1/sessions/:id/agenda` (or `/v1/machine/agenda` for a machine notice) with `{ action: 'snooze', id, until }`,
+- **An item of the new form** is put off by its own reply: `POST /v1/agendas/:id/answer` with `{ type: 'later', until }` and the etag of what was
+  just read. What only the app answers is not put off here either.
+- **Mechanism, for an item from before**: `POST /v1/ferrets/:id/agenda` (or `/v1/machine/agenda` for a machine notice) with `{ action: 'snooze', id, until }`,
   exactly what the app's Snooze sends. The item gets `parked: { reason: 'snoozed', until }`; `list_attention` stops listing
   it, and the daemon's minute timer (`agenda/waker.ts`) wakes it at `until`, fresh (`waitingSince` = then), so it reads as new.
   `list_attention` also lists a snoozed item whose time has come before the timer has run, so it is never late by the
@@ -538,6 +554,12 @@ Hides one open agenda item until a time and lists it again afterwards — the da
 - **A voice never says a yes that gives a right.** May this ferret merge, may it push to the default branch: `answer_attention` takes a no
   and refuses a yes with "Answer this one in the Ferretry app.", and `list_attention` says so before. The daemon refuses it first: such a yes
   is a paired device's alone ([agenda.md](agenda.md#topic-autonomy-and-pinned-suggestions)).
+- **An item of the new form is answered by its own reply** (`POST /v1/agendas/:id/answer`), with the etag of the version that was read out: a
+  choice by its option (words that name none of them are asked again, never sent as a note), a note by "got it", a to-do by "done" (every
+  step), anything else in the owner's words. A form is filled in in the app. **What is answered only in the app stays so**: over the MCP
+  server an item takes a reply, a snooze included, only where a ferret asks for itself. A Request, a question whose yes gives a right, a held
+  setting and whatever a part of the program asks are refused with "Answer this one in the Ferretry app.", by the daemon, and by the tool
+  before it sends anything (one rule, `answeredInChat` in Asks' `right-questions.ts`). A typed confirmation is never sent. The answer to a choice says back what was picked and what is written about it.
 - **An answer is for the question that was read out.** `list_attention` and `get_attention` mark a question a ferret has
   revised ("revised: say version N"), and `answer_attention` takes that `version`: an answer that names none, or an older one,
   for a revised question is refused with the question as it is now, and nothing is sent. A spoken choice never matches a

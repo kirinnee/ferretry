@@ -14,7 +14,7 @@
 
 import { ChevronRight, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { answeredInChat } from '@ferretry/core-asks/contract/v2';
+import { answeredInChat, saysHeavy } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
@@ -24,7 +24,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
-import { plainAnswers, saysHeavy } from '../../lib/plain-answers.ts';
+import { plainAnswers } from '../../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
 import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import type { AskChoice } from './ask-need.tsx';

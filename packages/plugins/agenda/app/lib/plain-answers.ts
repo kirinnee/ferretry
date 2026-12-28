@@ -65,18 +65,3 @@ export const onlyWaiting = (rows: readonly AskRow[]): AskRow | undefined => {
   const waiting = groupAsks(rows).find(group => group.id === 'needs-you')?.rows ?? [];
   return waiting.length === 1 ? waiting[0] : undefined;
 };
-
-/** Money, something deleted, or something everybody sees. */
-const HEAVY: readonly RegExp[] = [
-  /[$€£¥]\s?\d|\d\s?[$€£¥]|\b(?:usd|eur|dollars?|euros?|cents?|costs?|charges?|charged|paid|pays?|payments?|buy|buys|purchases?|bills?|billed|billing|spends?|fees?)\b/iu,
-  /\b(?:deletes?|deleted|deleting|deletion|removes?|removed|removing|erases?|erased|wipes?|wiped|destroys?|destroyed|drops?|dropped|lost|irreversibl[ey]|cannot be undone|can’t be undone|can't be undone)\b/iu,
-  /\b(?:public|publicly|publish(?:es|ed|ing)?|everybody|everyone|releases?|released|releasing|goes live|go live)\b/iu,
-];
-
-/**
- * Whether what is written about an answer says that it costs money, deletes something or goes public: the chat shows only the
- * label, so such a question is answered in its item, where that is read. IT READS WORDS, so it can only take answers off a chat, never put one there,
- * and a consequence in other words is missed; what gives a right is never left to it (`answeredInChat` in Asks).
- */
-export const saysHeavy = (details: readonly (string | undefined)[]): boolean =>
-  details.some(detail => detail !== undefined && HEAVY.some(words => words.test(detail)));

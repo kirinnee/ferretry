@@ -1,10 +1,13 @@
 /**
  * The agenda tools: `list_attention`, `get_attention`, `snooze_attention` and `answer_attention`. Reading is the
- * connector's own (a whole item, sectioned and capped); the two acts are the daemon's own `resolve` and `snooze`, sent
- * through the agenda route the app uses — never `dismiss`, never `unsnooze`, never an edit.
+ * connector's own (a whole item, sectioned and capped); the two acts are the daemon's own, sent through the routes the app uses: the reply to
+ * an item of the new form (a snooze is its `later`), `resolve` and `snooze` for one from before. Never `dismiss`, never `unsnooze`,
+ * never an edit.
  */
 import { agendaState, agendaWakeAt, isMachineAgendaId, type AgendaListSnapshot } from '@ferretry/core-asks/contract';
+import { ANSWER_IN_APP } from '@ferretry/core-asks/contract/v2';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
+import { instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import {
   ATTENTION_READ_CAP,
@@ -13,9 +16,11 @@ import {
   findSection,
   renderSection,
   renderWhole,
+  stateWords,
 } from '../agenda-read.ts';
+import { markOf, maskWhole, READ_FIRST, versionOf, type WholeAgenda, wholeSections } from '../agenda-whole.ts';
 import { oneLine } from '../format.ts';
-import { type OpenAgendaItem, ToolFailure } from '../gateway.ts';
+import { type OpenAgendaItem, ToolFailure, type WholeRead } from '../gateway.ts';
 import { matchExact, matchName } from '../names.ts';
 import {
   inWords,
@@ -36,18 +41,29 @@ import {
   openForOwner,
   parseAttentionRef,
   shapeAnswer,
+  shapeReply,
+  wholeAttentionLine,
 } from './attention-core.ts';
 import { callsignOf, resolveFerret } from './ferrets.ts';
-import { type ConnectorToolSpec, READ, type ToolEnvironment, WRITE } from './spec.ts';
+import { type ConnectorToolSpec, READ, type ToolEnvironment, type ToolOutput, WRITE } from './spec.ts';
 
 const ATTENTION_CAP = 30;
+/** How many items of a list are read whole at once: one may hold 100 000 characters. */
+const AT_ONCE = 8;
 const MESSAGE_MAX_CHARS = 8000;
+
+async function inBatches<T>(entries: readonly T[], line: (entry: T) => Promise<string>): Promise<string[]> {
+  const lines: string[] = [];
+  for (let at = 0; at < entries.length; at += AT_ONCE)
+    lines.push(...(await Promise.all(entries.slice(at, at + AT_ONCE).map(line))));
+  return lines;
+}
 
 const listAttention: ConnectorToolSpec<{ snoozed: z.ZodOptional<z.ZodBoolean> }> = {
   name: 'list_attention',
   title: 'List open questions',
   description:
-    'List the open agenda items, the questions and approvals ferrets are waiting on the owner for: id (like A12), who asks, title and the question. This is only the summary line of each: to read one in full (its options, its context and every tab, tables included), call get_attention with its id. An item the owner snoozed (snooze_attention) is hidden until its time and listed again after; pass snoozed: true to see the ones still asleep too. Use before answering one.',
+    'List the open agenda items, the questions and approvals ferrets are waiting on the owner for: id (like A12), who asks, title, the question and the options to pick from. This is only the summary line of each: to read one in full (what each option means, its context and every tab, tables included), call get_attention with its id. An item the owner snoozed (snooze_attention) is hidden until its time and listed again after; pass snoozed: true to see the ones still asleep too. Use before answering one.',
   scope: 'fleet:read',
   annotations: READ,
   input: {
@@ -65,14 +81,12 @@ const listAttention: ConnectorToolSpec<{ snoozed: z.ZodOptional<z.ZodBoolean> }>
     const asleep = snoozed === true ? listable.filter(({ item }) => isAsleep(item, now)) : [];
     if (open.length === 0 && asleep.length === 0) return { text: 'Nothing is waiting on you.' };
     const shown = open.slice(0, ATTENTION_CAP);
-    const lines = await Promise.all(shown.map(async ({ item }) => await attentionLine(env, item, byId)));
+    const lines = await inBatches(shown, async ({ item }) => await attentionLine(env, item, byId));
     const more = open.length > shown.length ? [`…and ${open.length - shown.length} more.`] : [];
-    const sleeping = await Promise.all(
-      asleep.slice(0, ATTENTION_CAP).map(async ({ item }) => {
-        const wake = agendaWakeAt(item);
-        return `${await attentionLine(env, item, byId)} (snoozed until ${wake === null ? 'later' : pacificWords(Date.parse(wake))})`;
-      }),
-    );
+    const sleeping = await inBatches(asleep.slice(0, ATTENTION_CAP), async ({ item }) => {
+      const wake = agendaWakeAt(item);
+      return `${await attentionLine(env, item, byId)} (snoozed until ${wake === null ? 'later' : pacificWords(Date.parse(wake))})`;
+    });
     return {
       text: [
         open.length === 0 ? 'Nothing is waiting on you right now.' : `${open.length} waiting on you:`,
@@ -216,12 +230,24 @@ const getAttention: ConnectorToolSpec<{
     const target = await pickAttention(env, items, byId, item, ferret, 'fuzzy');
     const owner = byId.get(target.sessionId);
     const asker = askerOf(target.item, byId);
-    const raw = attentionSections(target.item, {
-      asker,
-      ferret: owner === undefined ? undefined : callsignOf(owner),
-      appOnly: needsTheApp(target.item),
-      now: env.now(),
-    });
+    const now = env.now();
+    const whole = await env.gateway.wholeAgenda(target.item.id);
+    const heading = await env.clean(`^${target.item.id} — ${await itemName(env, target.item, 120)} — from ${asker}`);
+    if (whole === 'in-app') return { text: `${heading}\n${ANSWER_IN_APP}` };
+    const raw =
+      whole === undefined
+        ? attentionSections(target.item, {
+            asker,
+            ferret: owner === undefined ? undefined : callsignOf(owner),
+            appOnly: needsTheApp(target.item),
+            now,
+          })
+        : wholeSections(await maskWhole(whole, env.clean), {
+            asker,
+            state: stateWords(target.item),
+            waitingSince: target.item.waitingSince,
+            now,
+          });
     // Cleaned BEFORE anything is cut, so a credential is never cut in half and left half-visible.
     const sections: AttentionSection[] = await Promise.all(
       raw.map(async section => ({
@@ -230,7 +256,6 @@ const getAttention: ConnectorToolSpec<{
         text: await env.clean(section.text),
       })),
     );
-    const heading = await env.clean(`^${target.item.id} — ${await itemName(env, target.item, 120)} — from ${asker}`);
     if (tab === undefined) return { text: renderWhole(heading, sections).text };
     const section = findSection(sections, tab);
     if (section === undefined)
@@ -305,13 +330,25 @@ const snoozeAttention: ConnectorToolSpec<{
       });
     const wasAsleep = isAsleep(target.item, now) ? agendaWakeAt(target.item) : null;
     const wake = new Date(parsed.at).toISOString();
+    const whole = await env.gateway.wholeAgenda(id);
+    /** When it comes back, as the daemon recorded it. */
+    let back: string | undefined;
+    if (whole === 'in-app' || whole?.answeredInChat === false)
+      throw new ToolFailure(ANSWER_IN_APP, { refused: true, sessionId: target.sessionId });
     try {
-      const outcome = await env.gateway.snoozeAgenda(target.sessionId, id, wake);
+      const outcome =
+        whole === undefined
+          ? await env.gateway.snoozeAgenda(target.sessionId, id, wake)
+          : await env.gateway.answerWhole(id, versionOf(whole), {
+              type: 'later',
+              until: instantFromEpochMs(parsed.at),
+            });
       if (outcome.kind === 'may-have-applied')
         return {
-          text: `I could not confirm that ${named} was snoozed: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.board, id)} Nothing was sent twice.`,
+          text: `I could not confirm that ${named} was snoozed: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.read, id)} Nothing was sent twice.`,
           sessionId: target.sessionId,
         };
+      back = outcome.answer;
     } catch (error) {
       throw error instanceof ToolFailure ? error.aimedAt(target.sessionId) : error;
     }
@@ -320,10 +357,12 @@ const snoozeAttention: ConnectorToolSpec<{
         ? ''
         : ` It was snoozed until ${pacificWords(Date.parse(wasAsleep))}; this replaces that.`;
     // The daemon wakes a snoozed item at its `neededBy` when that comes first: say THAT time, not the one asked for.
-    const effective = agendaWakeAt({
-      parked: { reason: 'snoozed', at: new Date(now).toISOString(), until: wake },
-      neededBy: target.item.neededBy,
-    });
+    const effective =
+      back ??
+      agendaWakeAt({
+        parked: { reason: 'snoozed', at: new Date(now).toISOString(), until: wake },
+        neededBy: target.item.neededBy,
+      });
     const wakes = Date.parse(effective ?? wake);
     if (wakes <= now)
       return {
@@ -346,6 +385,7 @@ const answerAttention: ConnectorToolSpec<{
   answer: z.ZodString;
   ferret: z.ZodOptional<z.ZodString>;
   version: z.ZodOptional<z.ZodNumber>;
+  mark: z.ZodOptional<z.ZodString>;
 }> = {
   name: 'answer_attention',
   title: 'Answer an open question',
@@ -372,8 +412,17 @@ const answerAttention: ConnectorToolSpec<{
       .describe(
         'Only for an item marked "revised": the version number it names, so the answer is for the question that was read out.',
       ),
+    mark: z
+      .string()
+      .trim()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe(
+        'Only for an item that says "Read it whole first": the mark get_attention gives behind its options. Tell the owner what the picked option does before you answer.',
+      ),
   },
-  run: async ({ item, answer, ferret, version }, env) => {
+  run: async ({ item, answer, ferret, version, mark }, env) => {
     const id = parseAttentionRef(item);
     if (id === undefined) throw new ToolFailure(`"${oneLine(item)}" is not an item id. Ids look like A12.`);
     const [items, sessions] = await Promise.all([env.gateway.openAgenda(), env.gateway.ferrets()]);
@@ -386,6 +435,9 @@ const answerAttention: ConnectorToolSpec<{
       throw new ToolFailure(`Item ${id} is open for more than one ferret (${askers}). Which ferret asked?`);
     }
     const target = found[0] as (typeof found)[number];
+    const whole = await env.gateway.wholeAgenda(id);
+    if (whole === 'in-app') throw new ToolFailure(ANSWER_IN_APP, { refused: true, sessionId: target.sessionId });
+    if (whole !== undefined) return await answerWhole(env, target, byId, whole, answer, { version, mark });
     // The answer is for the question the owner heard. A question a ferret has revised since it was first asked can only be
     // answered by naming its version, which list_attention and get_attention say when they read it out: a stale reading
     // (no version, or an older one) is refused with the question as it is now, and nothing is sent.
@@ -416,7 +468,7 @@ const answerAttention: ConnectorToolSpec<{
       );
       if (outcome.kind === 'may-have-applied')
         return {
-          text: `I could not confirm that ${id} was answered: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.board, id)} Nothing was sent twice.`,
+          text: `I could not confirm that ${id} was answered: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.read, id)} Nothing was sent twice.`,
           sessionId: target.sessionId,
         };
     } catch (error) {
@@ -427,10 +479,72 @@ const answerAttention: ConnectorToolSpec<{
   },
 };
 
-/** What the board the daemon named shows of an act that may have gone through: the item's own state. */
-function mayHaveApplied(board: AgendaListSnapshot, id: string): string {
-  const held = board.items.find(entry => entry.id === id);
-  return held === undefined
+/**
+ * An answer to an item of the new form: by the version the owner heard, as one before (a stale reading is refused with the item as it is now),
+ * and sent with it, so an item that changes on the way is refused too.
+ */
+async function answerWhole(
+  env: ToolEnvironment,
+  target: OpenAgendaItem,
+  byId: ReadonlyMap<string, FerretSummary>,
+  whole: WholeAgenda,
+  answer: string,
+  heard: { readonly version: number | undefined; readonly mark: string | undefined },
+): Promise<ToolOutput> {
+  const { sessionId, item } = target;
+  const shaped = shapeReply(whole, answer);
+  if (shaped.kind === 'refuse' && shaped.refused) throw new ToolFailure(shaped.sentence, { refused: true, sessionId });
+  // An answer with a consequence, given without the mark of the item as it is now, was given from the labels or from older words. The refusal names
+  // neither the mark nor the version.
+  const read = await maskWhole(whole, env.clean);
+  if (read.heavy && heard.mark !== markOf(read)) throw new ToolFailure(READ_FIRST, { refused: true, sessionId });
+  const version = read.heavy ? read.version : (heard.version ?? 1);
+  if (version !== versionOf(whole)) throw await changedWhole(env, target, byId, whole);
+  if (shaped.kind === 'refuse') throw new ToolFailure(shaped.sentence, { sessionId });
+  try {
+    const outcome = await env.gateway.answerWhole(item.id, version, shaped.reply);
+    if (outcome.kind === 'may-have-applied')
+      return {
+        text: `I could not confirm that ${item.id} was answered: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.read, item.id)} Nothing was sent twice.`,
+        sessionId,
+      };
+  } catch (error) {
+    if (error instanceof ToolFailure && error.code === 'ask_changed')
+      throw await changedWhole(env, target, byId, await env.gateway.wholeAgenda(item.id));
+    throw error instanceof ToolFailure ? error.aimedAt(sessionId) : error;
+  }
+  // What was picked is said with what it means: whoever answered from the list heard its label alone.
+  const picked = shaped.picked === undefined ? undefined : read.options[shaped.picked];
+  const said =
+    picked === undefined
+      ? '.'
+      : `: ${oneLine(picked.label)}${picked.detail === undefined ? '' : ` — ${oneLine(picked.detail)}`}`;
+  return { text: `Answered ${item.id} from ${askerOf(item, byId)}${said}`, sessionId };
+}
+
+/** The refusal of an answer to words that do not stand any more, with the item as it is now. */
+async function changedWhole(
+  env: ToolEnvironment,
+  target: OpenAgendaItem,
+  byId: ReadonlyMap<string, FerretSummary>,
+  now: WholeRead,
+): Promise<ToolFailure> {
+  const { sessionId, item } = target;
+  if (now === 'in-app') return new ToolFailure(ANSWER_IN_APP, { refused: true, sessionId });
+  if (now?.state !== 'open')
+    return new ToolFailure(`That question changed and ${item.id} is not open any more. Nothing was sent.`, {
+      sessionId,
+    });
+  const line = wholeAttentionLine(await maskWhole(now, env.clean), item, byId);
+  return new ToolFailure(`That question changed, so nothing was sent; here it is now: ${line}`, { sessionId });
+}
+
+/** What the daemon named shows of an act that may have gone through: the item on its board, or the item itself. */
+function mayHaveApplied(read: AgendaListSnapshot | WholeRead, id: string): string {
+  const held =
+    read === 'in-app' ||
+    (read !== undefined && ('items' in read ? read.items.some(entry => entry.id === id) : read.state === 'open'));
+  return !held
     ? `The board no longer lists ${id}, so it most likely did.`
     : `The board still lists ${id} as open, so it most likely did not; read it and answer again only if it still needs you.`;
 }
