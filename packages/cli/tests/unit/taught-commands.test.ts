@@ -43,6 +43,8 @@ const LIVING = [
 const WRITTEN = /(?<![\w/.@-])(?:fy|\$\{[\w.]*(?:bin|binary|BIN|BINARY)\}) ((?:[^\s`"'“”)(,;]+ ?)+)/gu;
 /** A sentence about version 4 may name what version 4 had. */
 const OF_VERSION_4 = /\bv4\b|[Vv]ersion 4|@4\b/u;
+/** So may a sentence that says the command is gone: a page that tells what went names it. */
+const SAYS_GONE = /\b(?:is|are) gone\b|\bno longer exists?\b/u;
 
 const commandsIn = (line: string): readonly (readonly string[])[] =>
   [...line.matchAll(WRITTEN)].map(match =>
@@ -78,13 +80,14 @@ describe('the commands we teach', () => {
 
   it('should name no command that is gone, in any living page or text of the program', () => {
     should(LIVING.length).be.above(1_500);
-    const found = LIVING.flatMap(linesOf)
-      .filter(({ line }) => !OF_VERSION_4.test(line))
-      .flatMap(({ at, line }) =>
-        commandsIn(line)
-          .filter(words => goneWord('fy', words, declared) !== undefined)
-          .map(words => `${at} fy ${words.slice(0, 4).join(' ')}`),
-      );
+    // One file after the other, and only what is found is kept: all lines at once would fill the memory.
+    const found: string[] = [];
+    for (const file of LIVING)
+      for (const { at, line } of linesOf(file)) {
+        if (OF_VERSION_4.test(line) || SAYS_GONE.test(line)) continue;
+        for (const words of commandsIn(line))
+          if (goneWord('fy', words, declared) !== undefined) found.push(`${at} fy ${words.slice(0, 4).join(' ')}`);
+      }
     should(found).eql([]);
   });
 
