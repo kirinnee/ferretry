@@ -42,9 +42,6 @@ const DAEMON_TOKEN = 'fy-daemon-token-7f3c9a';
 // A real browser, a compile in a child process and watchdogs measured in seconds: Bun's 5 s default is too short.
 setDefaultTimeout(60_000);
 
-const frameHits = (): readonly LedgerHit[] =>
-  ledger.filter(hit => hit.path.startsWith('/beacon') && (hit.site === 'cross-site' || hit.origin === 'null'));
-
 /**
  * The app side of the protocol, as the official `App` + `PostMessageTransport` speak it: JSON-RPC to `window.parent`,
  * answers accepted only when `event.source === window.parent`. It initialises itself, so a probe only needs a body.

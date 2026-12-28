@@ -407,7 +407,7 @@ describe('fy-render html — ordinary requests are refused', () => {
       for (const key of ['fetch', 'xhr', 'websocket', 'eventsource', 'image'])
         should(report[key] ?? '').startWith('REFUSED');
       // `sendBeacon` answers `true` once QUEUED, before policy refuses the send — so its
-      // return value proves nothing, and the site.ledger below is the evidence.
+      // return value proves nothing, and the ledger below is the evidence.
       should(report.eval ?? '').not.equal('42');
       should(report.popup ?? '').equal('null');
       // The easy WebRTC spelling is gone before author code runs — a speed bump, not a boundary.

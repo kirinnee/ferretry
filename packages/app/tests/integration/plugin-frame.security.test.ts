@@ -35,9 +35,6 @@ const ledger: LedgerHit[] = [];
 
 setDefaultTimeout(60_000);
 
-const frameHits = (): readonly LedgerHit[] =>
-  ledger.filter(hit => hit.path.startsWith('/beacon') && hit.site === 'cross-site');
-
 /** A font stack the way a theme writes one: a quoted family first, then generic ones. */
 const PAGE_FONT = '"Fake Sans", system-ui, sans-serif';
 
