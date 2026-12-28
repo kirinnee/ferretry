@@ -1,0 +1,32 @@
+name: A gh of the computer, one try
+on:
+  push:
+    branches: ['try/with-gh-*']
+permissions:
+  contents: read
+jobs:
+  try:
+    name: With gh on ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    env:
+      FY_MODEL_CATALOG: 'off'
+      FY_LOCAL_MODELS: 'off'
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      FY_UPDATE_CHECK: 'off'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: A computer with gh
+        run: ls -l /usr/bin/gh && /usr/bin/gh --version
+      - uses: ./.github/actions/install-nix
+      - run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - name: The journey, SIT
+        if: always()
+        run: ./scripts/ci/in-devshell.sh bun test --config=bunfig.sit.toml --timeout 240000 packages/plugins/git-accounts/tests/sit
