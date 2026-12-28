@@ -6,6 +6,7 @@ import { BrowserPanel } from './features/browser/browser-panel.tsx';
 import { PageOpenedListener } from './features/browser/page-opened-listener.tsx';
 import { PageOpenedMark } from './features/browser/page-opened-mark.tsx';
 import { BrowserTab } from './features/settings/browser-tab.tsx';
+import { BrowserPicturePanel } from './features/settings/browser-picture-panel.tsx';
 import { OpenLinksInPanel } from './features/settings/open-links-in-panel.tsx';
 import { browserLoginPort, DaemonBrowserLoginStore } from './lib/browser-login.ts';
 import { referenceProofHooks } from './reference-proof-hooks.ts';
@@ -64,7 +65,10 @@ export default provideToShell(
     hooks: referenceProofHooks,
     // S7: where a tap on an external link opens, built per machine over Browsers' own client there.
     links: linkProvisionFor,
-    // Settings › This device (S4): "Open links in". No machine, no client.
-    deviceSettings: { 'open-links-in': OpenLinksInPanel as NonNullable<ShellProvides['deviceSettings']>[string] },
+    // Settings › This device (S4): "Open links in" and "Picture in Browser". No machine, no client.
+    deviceSettings: {
+      'open-links-in': OpenLinksInPanel as NonNullable<ShellProvides['deviceSettings']>[string],
+      'browser-picture': BrowserPicturePanel as NonNullable<ShellProvides['deviceSettings']>[string],
+    },
   },
 );

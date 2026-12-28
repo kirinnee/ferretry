@@ -20,6 +20,9 @@ import {
   EMPTY_BROWSER_STREAM_ASSEMBLY,
 } from '../../contract/wire/stream.ts';
 import { type PictureLayout, readPictureLayout } from '../../contract/wire/picture-layout.ts';
+import { BrowserStreamPictureWishKnownSchema } from '../../contract/wire/picture-wish.ts';
+import { defaultPictureWishSource } from './picture-wish-live.ts';
+import type { PictureWishSource } from './picture-wish-source.ts';
 import { browsersApi } from './clients.ts';
 import { type BrowserDaemon, type BrowserSessionScope, type BrowserViewerSlot, canOpenSocket } from './scope.ts';
 
@@ -220,9 +223,13 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
   /** The slot this stream's screen keeps its id in, and the id this stream was given (cleared only if it is still that). */
   readonly #slot: BrowserViewerSlot | undefined;
   #viewer: string | undefined;
+  /** What this device asks of its picture, and what stops listening for a change of it: only once the daemon has said it understands. */
+  readonly #wish: PictureWishSource | undefined;
+  #stopWish: (() => void) | undefined;
 
-  constructor(slot?: BrowserViewerSlot) {
+  constructor(slot?: BrowserViewerSlot, wish?: PictureWishSource) {
     this.#slot = slot;
+    this.#wish = wish;
   }
 
   addEventListener(type: 'open' | 'message' | 'close' | 'error', listener: (event: Event) => void): void {
@@ -266,6 +273,7 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
     // The display is server-to-client bytes, but for two text frames: the daemon saying which screen this stream is, and that the page's
     // picture stopped, which is the viewer's to show. Anything else in text is a shape this stream does not have.
     if (typeof frame === 'string') {
+      if (this.#wishKnown(frame)) return;
       if (stoppedRemotePicture(frame) === undefined) {
         this.#hello(frame);
         return;
@@ -321,6 +329,24 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
     this.#emit('close', new CloseEvent('close', { code, reason }));
   }
 
+  /**
+   * The daemon said it understands "Picture in Browser" (right behind its hello): from now on the message goes with this stream, now and
+   * whenever the choice or the way changes. A daemon that never says it is never sent it: it would end the stream on a message it does not know.
+   */
+  #wishKnown(text: string): boolean {
+    let parsed: ReturnType<typeof BrowserStreamPictureWishKnownSchema.safeParse>;
+    try {
+      parsed = BrowserStreamPictureWishKnownSchema.safeParse(JSON.parse(text));
+    } catch {
+      return false;
+    }
+    if (!parsed.success) return false;
+    if (this.#wish === undefined || this.#stopWish !== undefined) return true;
+    this.send(this.#wish.message());
+    this.#stopWish = this.#wish.subscribe(() => this.send((this.#wish as PictureWishSource).message()));
+    return true;
+  }
+
   /** The daemon named this stream's screen: its calls carry that id for as long as this stream is up. */
   #hello(text: string): void {
     let parsed: ReturnType<typeof BrowserStreamHelloSchema.safeParse>;
@@ -338,6 +364,8 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
 
   /** The stream is over, and so is the daemon's selection for it: a call must not name an id that is gone. */
   #forget(): void {
+    this.#stopWish?.();
+    this.#stopWish = undefined;
     if (this.#viewer !== undefined && this.#slot?.current() === this.#viewer) this.#slot.set(undefined);
     this.#viewer = undefined;
   }
@@ -353,9 +381,14 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
  * The live display as one guarded socket on the shell's client: the contract-hash guard runs before it opens, and
  * the credential is the device's, never this module's.
  */
-export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (daemon, scope, options) => {
+export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (
+  daemon,
+  scope,
+  options,
+  wish: PictureWishSource = defaultPictureWishSource(),
+) => {
   assertScopeDaemon(daemon, scope);
-  const socket = new RemoteBrowserStreamSocket(scope.viewer);
+  const socket = new RemoteBrowserStreamSocket(scope.viewer, wish);
   if (!canOpenSocket(daemon.client)) {
     socket.failed('this client cannot open the browser display');
     return socket;

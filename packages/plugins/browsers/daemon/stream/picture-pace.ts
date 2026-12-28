@@ -7,14 +7,14 @@
  *
  * A viewer that never sent the message is paced by the page's own cast alone (15 a second), as before.
  */
-export const PICTURE_MODES = ['automatic', 'sharp', 'smooth', 'save'] as const;
-export type PictureMode = (typeof PICTURE_MODES)[number];
+import {
+  isPictureMode,
+  MAX_PICTURES_A_SECOND,
+  MIN_PICTURES_A_SECOND,
+  ORDINARY_PICTURES_A_SECOND,
+  type PictureMode,
+} from '../../contract/wire/picture-wish.ts';
 
-export const isPictureMode = (value: unknown): value is PictureMode =>
-  typeof value === 'string' && (PICTURE_MODES as readonly string[]).includes(value);
-
-export const MIN_PICTURES_A_SECOND = 5;
-export const MAX_PICTURES_A_SECOND = 30;
 /** The page's own cast when nobody asks for more: 15 a second. */
 export const ORDINARY_PICTURE_MS = 66;
 /** Milliseconds between two pictures of a viewer that fell behind: 5 a second. */
@@ -45,7 +45,8 @@ export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | 'dropped'
   }
   if (value === null || typeof value !== 'object' || !('picture' in value)) return undefined;
   if (!isPictureMode(value.picture)) return 'dropped';
-  const asked = typeof value.fps === 'number' && Number.isFinite(value.fps) ? Math.round(value.fps) : 15;
+  const asked =
+    typeof value.fps === 'number' && Number.isFinite(value.fps) ? Math.round(value.fps) : ORDINARY_PICTURES_A_SECOND;
   return {
     mode: value.picture,
     fps: Math.min(MAX_PICTURES_A_SECOND, Math.max(MIN_PICTURES_A_SECOND, asked)),

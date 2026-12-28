@@ -1,10 +1,8 @@
 /** One viewer's picture pace: what the client message may ask (bounded), and how a viewer that fell behind slows down and recovers. */
 import { describe, expect, it } from 'bun:test';
+import { isPictureMode, MAX_PICTURES_A_SECOND, MIN_PICTURES_A_SECOND } from '../../../contract/wire/picture-wish.ts';
 import {
   BEHIND_HOLD_MS,
-  isPictureMode,
-  MAX_PICTURES_A_SECOND,
-  MIN_PICTURES_A_SECOND,
   ORDINARY_PICTURE_MS,
   PicturePace,
   pictureWishOfMessage,
