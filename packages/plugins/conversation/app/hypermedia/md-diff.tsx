@@ -2,8 +2,8 @@ import type { MarkdownDiffProps } from '@ferretry/app';
 import { diffDocuments } from 'durian-diff/diff';
 import { renderDiff } from 'durian-diff/diff/view';
 import 'durian-diff/styles.css';
-import { useMemo } from 'react';
-import { diffOptions, viewOptions } from './md-diff-options.ts';
+import { useId, useMemo } from 'react';
+import { diffOptions, namesOf, viewOptions } from './md-diff-options.ts';
 import { unseenLines, unseenSentence } from './md-diff-unseen.ts';
 
 /**
@@ -21,12 +21,17 @@ import { unseenLines, unseenSentence } from './md-diff-unseen.ts';
  */
 export default function MarkdownDiff(props: MarkdownDiffProps) {
   const { oldText, newText, trust, mode, fallback } = props;
-  const model = useMemo(() => diffDocuments(oldText ?? '', newText ?? '', diffOptions()), [oldText, newText]);
+  // Each view has its own names: two changed files on one page must share no id.
+  const names = namesOf(useId());
+  const model = useMemo(
+    () => diffDocuments(oldText ?? '', newText ?? '', diffOptions(names)),
+    [oldText, newText, names],
+  );
   const capped = model.capped ?? model.raw.capped;
   const unseen = useMemo(() => (capped === undefined ? unseenLines(model) : []), [model, capped]);
   const drawn = useMemo(
-    () => (capped === undefined ? renderDiff(model, viewOptions({ trust, mode })) : null),
-    [model, capped, trust, mode],
+    () => (capped === undefined ? renderDiff(model, viewOptions({ trust, mode }, names)) : null),
+    [model, capped, trust, mode, names],
   );
   if (capped !== undefined)
     return (
