@@ -6508,7 +6508,7 @@ int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
 int	13.2	packages/app/tests/integration/phone-list-scroll.visual.test.ts
-int	6.9	packages/app/tests/integration/plugin-frame.security.test.ts
+int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
 int	1.1	packages/app/tests/integration/public-testing-entry.test.ts
@@ -7401,7 +7401,7 @@ int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
-int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
+int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
 int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
@@ -7409,7 +7409,7 @@ int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
 int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
-int	15.3	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
+int	14.0	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts
 int	0.3	packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts
 int	1.2	packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts
