@@ -64,12 +64,17 @@ describe('an item raised with the flags that are gone, still open after the upda
       const shown = await daemon.fy('f4', ['agenda', 'show', item.id]);
       expect(shown.code, shown.err).toBe(0);
       should(shown.out).containEql('East');
-      const answered = await daemon.call('POST', '/v1/ferrets/f4/agenda', {
-        action: 'resolve',
-        id: item.id,
-        ...(item.askVersion === undefined ? {} : { askVersion: item.askVersion }),
-        response,
-      });
+      const answered = await daemon.call(
+        'POST',
+        '/v1/ferrets/f4/agenda',
+        {
+          action: 'resolve',
+          id: item.id,
+          ...(item.askVersion === undefined ? {} : { askVersion: item.askVersion }),
+          response,
+        },
+        { 'x-fy-request-id': crypto.randomUUID() },
+      );
       expect(answered.status, answered.text).toBe(200);
       const read = await daemon.fy('f4', ['agenda', 'show', item.id, '--json']);
       expect(read.code, read.err).toBe(0);

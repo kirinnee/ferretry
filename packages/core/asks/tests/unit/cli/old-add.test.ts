@@ -219,7 +219,7 @@ describe('fy agenda add with the flags it had before', () => {
     ]);
     const step = 'Turn the key slowly to the left. '.repeat(6).trim();
     const todo = answered('Open it', '--step', step).item;
-    expect(todo.steps).toEqual([{ id: 's1', text: `${step.slice(0, 119)}…` }]);
+    expect(todo.steps).toEqual([{ id: 's1', text: `${step.slice(0, 119).trimEnd()}…` }]);
     expect(todo.tabs).toEqual([{ id: 'more', title: 'More', body: `Step: ${step}` }]);
   });
 
@@ -309,8 +309,11 @@ describe('fy agenda add with the flags it had before', () => {
       for (const text of texts) expect(all.join('\n')).toContain(text.replaceAll(/\s+/gu, ' '));
       if (said.item.tabs !== 'not-needed')
         expect(said.after).toStartWith('The tab "More" holds whole what had no short place');
-      // It is still an item, and what is cut or missing is marked: such a file is refused by `add` until the ferret wrote it.
-      expect(ItemCreateSchema.safeParse({ item: said.item }).error).toBeUndefined();
+      // It is still an item once the pick is named ("FILL IN" is no option, and `add` refuses that file before anything is sent).
+      const picked = String(said.item.recommended ?? '').startsWith(FILL_IN)
+        ? { recommended: (said.item.options as { label: string }[])[0]?.label }
+        : {};
+      expect(ItemCreateSchema.safeParse({ item: { ...said.item, ...picked } }).error).toBeUndefined();
     });
 
   test('a long ask is never sent cut: the item waits for a short one, also one that only tells', () => {

@@ -81,7 +81,7 @@ describe('the raise verbs, with the Agenda plugin off', () => {
     expect(t.calls).toEqual([]);
   });
 
-  test('fy agenda add answers its old flags, and none at all, with the whole new command, exit 1, and calls nothing', async () => {
+  test('fy agenda add answers its old flags, and none at all, with the whole new command, exit 2, and calls nothing', async () => {
     for (const [args, flags] of [
       [
         ['Which', 'region?'],
@@ -91,7 +91,7 @@ describe('the raise verbs, with the Agenda plugin off', () => {
       [[], {}],
     ] as const) {
       const t = run();
-      expect(await t.verb('agenda add', [...args], flags as never)).toBe(1);
+      expect(await t.verb('agenda add', [...args], flags as never)).toBe(2);
       expect(t.err.join('')).toContain("\nfy agenda add --file - <<'E'\ntype: ");
       expect(t.err.join('')).toContain('nothing was written');
       expect(t.calls).toEqual([]);

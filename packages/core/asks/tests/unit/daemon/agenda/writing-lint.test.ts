@@ -22,7 +22,7 @@ describe('attention writing lint', () => {
     const actual = lintAgendaWriting({ ...clean, subject: 'word '.repeat(20).trim() });
 
     should(actual).have.length(1);
-    should(actual[0]).match(/^ask is 99 characters; keep it to about 80: .*--body/u);
+    should(actual[0]).match(/^ask is 99 characters; keep it to about 80: .*move the detail to a tab/u);
   });
 
   it('should accept an ask of exactly the target length', () => {

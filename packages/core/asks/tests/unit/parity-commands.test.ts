@@ -56,7 +56,7 @@ function run(options: { readonly env?: Record<string, string>; readonly files?: 
 describe('the verbs Agenda owns for the items on a board', () => {
   test('V-0031 fy agenda add takes the item as a file: the words and flags of v4 are answered with that command before it calls anything', async () => {
     const t = run({ env: { FY_SESSION_ID: 'f1' } });
-    await expect(t.verb('agenda add', ['Which relay?'], { title: 'Relay choice' })).resolves.toBe(1);
+    await expect(t.verb('agenda add', ['Which relay?'], { title: 'Relay choice' })).resolves.toBe(2);
     expect(t.err.join('')).toContain('title: "Relay choice"');
     expect(t.calls).toEqual([]);
   });
