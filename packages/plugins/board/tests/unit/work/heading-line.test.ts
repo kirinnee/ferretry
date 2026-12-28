@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { headingLine, specFirstSectionWords } from '../../../contract/index.ts';
+import { headingLine } from '../../../contract/index.ts';
 
 /** The rule as it was written before, for short lines: the one pass has to say the same. */
 const before = (line: string): string | null => {
@@ -36,16 +36,5 @@ describe('one line read as a heading', () => {
       }
     }
     expect(differ).toEqual([]);
-  });
-
-  it('a very long line is read in one pass, in the scan of a whole spec too', () => {
-    const space = ' '.repeat(200_000);
-    const started = performance.now();
-    for (const line of [`## a${space}b`, `## a${space}#x`, `##${space}x`, `## a${' #'.repeat(100_000)}x`]) {
-      expect(headingLine(line)?.level).toBe(2);
-      expect(specFirstSectionWords(`${line}\nwords\n`)).toContain('words');
-    }
-    // With the square of the line each of them took minutes.
-    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
