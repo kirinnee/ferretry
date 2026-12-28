@@ -564,6 +564,30 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     attachment.detach();
   });
 
+  it('should carry the wish of a screen to another page of the same Chrome, so a person who changes page keeps the pace they chose', async () => {
+    // Arrange — two pages of one identity, the screen on the first, with its wish told
+    const { pages, tabsOf } = world();
+    const first = await pages.openPage('s1', 'first', { identity: 'agent' });
+    const second = await pages.openPage('s1', 'second', { identity: 'agent' });
+    const attachment = await pages.attachViewer(
+      's1',
+      () => undefined,
+      () => undefined,
+      'admin',
+    );
+    const viewer = { id: attachment.viewerId, caller: 'admin' };
+    await pages.act('s1', { action: 'activate-page', pageId: first.id }, { viewer });
+    pages.setViewerPace('s1', viewer, 34);
+    const before = tabsOf('agent').paces.length;
+
+    // Act — it moves to the other page of the same Chrome
+    await pages.act('s1', { action: 'activate-page', pageId: second.id }, { viewer });
+
+    // Assert — the page it moved to hears the same wish, once, and not the one it left
+    should(tabsOf('agent').paces.slice(before)).deepEqual([{ pageId: second.id, castMs: 34 }]);
+    attachment.detach();
+  });
+
   it('should hear no wish from a screen whose Chrome is gone', async () => {
     // Arrange
     const { pages, tabsOf } = world();
