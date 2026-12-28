@@ -117,7 +117,6 @@ const homeUnder = (over: OverlayRoute): HeldPage => ({
 
 /** Told by a page under an overlay that the machine has nothing at its address. */
 const NothingHere = createContext<(() => void) | undefined>(undefined);
-export const NothingHereProvider = NothingHere.Provider;
 /**
  * For a page whose machine answers that there is no such thing (a chat of no ferret). Under a link opened cold, where nobody asked for this page, the
  * machine's home page takes its place; a page the person opened stays and says it itself.

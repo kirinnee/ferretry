@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom, forgetDeviceBusy, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { holdDeviceBusy } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useSeenPage } from '../../../app/hooks/use-seen-notices.ts';
 import { forgetOpenedByItself, markOpenedByItself, openedByItself, resetSpoken } from '../../../app/lib/first-item.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
@@ -27,6 +27,11 @@ beforeEach(() => {
   resetSpoken();
   goTo(CHAT);
 });
+/** The chat's page goes. */
+const takeDown = async (): Promise<void> => {
+  await mounted?.unmount();
+  mounted = null;
+};
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
@@ -78,7 +83,7 @@ describe('opening a ferret', () => {
 
   it('stays the chat while nothing needs the person: a new answer, a notice for information, Later, a wait on a ferret', async () => {
     await draw([
-      mine(1, { type: 'notice', noticeAs: 'info' }),
+      mine(1, { type: 'notice', noticeAs: 'told' }),
       mine(2, { waiting: 'snoozed' }),
       mine(3, { type: 'agenda', waiting: 'ferret' }),
     ]);
@@ -162,14 +167,12 @@ describe('opening a ferret', () => {
     await spin();
     expect(here()).toBe(CHAT);
     // The chat's page is drawn anew at once (the item stood over it): it is the same opening, and the chat stays.
-    await mounted?.unmount();
-    mounted = null;
+    await takeDown();
     await draw([mine(1)]);
     expect(here(), 'Back must stay the chat, not open the item again').toBe(CHAT);
     // The person leaves this ferret (another page) and comes again: a fresh page, a fresh word.
     goTo('/');
-    await mounted?.unmount();
-    mounted = null;
+    await takeDown();
     goTo(CHAT);
     await draw([mine(1)]);
     expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
