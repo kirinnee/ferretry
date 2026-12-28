@@ -60,6 +60,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStor
 import { listKind } from './kind-reads.ts';
 import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
+import { useLiveAfter, useTypingPause } from './popup-guards.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
@@ -122,6 +123,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     leftKey: undefined as string | undefined,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
+    // How many cards of this batch the owner has already passed (answered or Next): "2 of 3". Back to 0 when nothing waits.
+    passed: 0,
   });
 
   /** Remembers what the owner put off in this tab (ids only), so a reload or a page change opens nothing again. */
@@ -364,8 +367,13 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const settled = card !== undefined && settledKey === card.key;
   // A tap on a locked machine has no card to show yet: the notice alone is drawn, so the tap is never met by nothing.
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
-  // A page draws a request: no other ask opens a window by itself (see the head of this file).
-  const mayOpen = card === undefined || card.key === askedKey || card.key === live.current.shownKey;
+  // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing; one the person put off (Later) never again.
+  const paused = useTypingPause(card !== undefined && card.pending);
+  const mayOpen =
+    card === undefined ||
+    card.key === askedKey ||
+    card.key === live.current.shownKey ||
+    (paused && card.pending && !live.current.dismissed.has(card.key));
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
@@ -399,6 +407,14 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       .then(() => relist());
   }, [shownKey, relist]);
 
+  // A card that has just been drawn takes no press for half a second: its content is inert until then.
+  const cardLive = useLiveAfter(open ? card?.key : undefined);
+  const guard = useCallback(
+    (node: HTMLDivElement | null) => {
+      node?.toggleAttribute('inert', !cardLive);
+    },
+    [cardLive],
+  );
   const waiting =
     card === undefined
       ? []
@@ -407,6 +423,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const now = live.current;
     if (card !== undefined) {
       now.dismissed.add(card.key);
+      now.passed += 1;
       remember();
     }
     now.ownerStep = true;
@@ -501,31 +518,43 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       )}
       <Dialog
         ariaLabel="A ferret needs you"
-        closeLabel="Not now"
+        closeLabel="Later"
         footer={
-          card === undefined || (waiting.length === 0 && !settled) ? undefined : (
+          card === undefined ? undefined : (
             <div className="flex w-full items-center justify-between gap-3">
               <p className="m-0 text-meta text-muted" data-requests-more="">
-                {waiting.length === 0 ? '' : `${waiting.length} more waiting`}
+                {waiting.length === 0 && live.current.passed === 0
+                  ? ''
+                  : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
               </p>
               {settled ? (
                 <button className="kt-btn" data-requests-next="" data-variant="primary" onClick={next} type="button">
                   {waiting.length === 0 ? 'Close' : 'Next'}
                 </button>
-              ) : null}
+              ) : (
+                <button className="kt-btn" data-requests-later="" onClick={later} type="button">
+                  Later
+                </button>
+              )}
             </div>
           )
         }
+        modal={false}
         onClose={later}
         open={open}
         title={card === undefined ? 'This machine is locked' : card.title}
         width="34rem"
       >
-        <div data-requests-modal="" data-requests-modal-card={card?.key}>
+        <div
+          data-requests-live={live.current.alive && cardLive ? '' : undefined}
+          data-requests-modal=""
+          data-requests-modal-card={card?.key}
+          ref={guard}
+        >
           {locked ? (
             <p className="m-0 mb-3 text-ui leading-base text-warn" data-requests-locked="" role="status">
               This machine is locked, so what you see here may be out of date
-              {card === undefined ? ' and cannot be read yet' : ''}. Choose “Not now”, then press Unlock at the top of
+              {card === undefined ? ' and cannot be read yet' : ''}. Choose “Later”, then press Unlock at the top of
               this machine’s page.
             </p>
           ) : null}
