@@ -40,8 +40,8 @@ export type MarkdownDiffProvision = ComponentType<MarkdownDiffProps>;
 /**
  * A VIEWER THAT FAILS DRAWS THE SURFACE'S OWN VIEW, NEVER AN EMPTY PAGE. Its file may not load (no network, an app from before an update:
  * `lazyComponent` throws), and the comparing of a stranger's text may throw. The nearest boundary above is the whole page's, which would
- * say "stopped working on this screen" instead of the pull request. This one draws `fallback`, says why in one line, and tries again
- * when the text is another.
+ * say "stopped working on this screen" instead of the pull request. This one draws `fallback`, says why in one line, and for a throw of the comparing tries again
+ * when the text is another. A viewer FILE that did not load stays failed until the app is loaded again (`lazyComponent` keeps the failed load), so the line says that.
  */
 class ViewerBoundary extends Component<
   {
@@ -81,7 +81,8 @@ class ViewerBoundary extends Component<
     return (
       <div data-md-diff-failed="">
         <p className="m-0 px-3 py-1 text-meta text-muted" role="status">
-          The rendered diff could not be drawn here. Each side is shown as it is; open Code to see what changed.
+          The rendered diff could not be drawn here (if the app was updated meanwhile, load it again). Each side is
+          shown as it is; open Code to see what changed.
         </p>
         {this.props.fallback}
       </div>
