@@ -263,7 +263,7 @@ describe('WorkController.triage', () => {
   it('should tell how a Watch starts and never to finish it, and who can switch watches on where they are off', async () => {
     const said = async (stage: 'work' | 'triage', loopsOff = false, agendaOff = false) => {
       const { gateway, output, work } = controller({}, loopsOff, agendaOff);
-      gateway.answer = moveOf({ kind: 'watch', stage }, { route: 'spec' });
+      gateway.reply = moveOf({ kind: 'watch', stage }, { route: 'spec' });
       await work.triage('F7', { ...FLAGS, kind: 'watch' });
       return output.lines[0] ?? '';
     };
@@ -278,6 +278,20 @@ describe('WorkController.triage', () => {
     );
     should(off).not.containEql('watch start');
     should(await said('triage', true, true)).containEql('Ask the owner in your last message');
+  });
+
+  it('should say how a Discovery ends, and of a task that has to wait only what the daemon says: no plan and no start', async () => {
+    const { gateway, output, work } = controller();
+    gateway.reply = moveOf({ kind: 'find-out', stage: 'work' }, { route: 'discovery' });
+    await work.triage('F7', { ...FLAGS, kind: 'discovery' });
+    should(output.lines[0]).startWith('&F7 is a Discovery and at work: find it out, change nothing.');
+    should(output.lines[0]).containEql('fy task answer F7 --text "<what you found>"');
+
+    for (const kind of ['watch', 'make'] as const) {
+      gateway.reply = moveOf({ kind, stage: 'triage' }, { route: 'spec', next: '&F7 is tiny and waits in New.' });
+      await work.triage('F7', { ...FLAGS, kind, size: 'tiny' });
+      should(output.lines.at(-1)).equal('&F7 triaged. &F7 is tiny and waits in New.');
+    }
   });
 
   it('should say no word of a loop there while Loops is off', async () => {

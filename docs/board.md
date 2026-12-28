@@ -339,7 +339,9 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
   true record and the origin `part`. While that task is not at work itself (it waits for its yes, or is a Discovery) the part is a Discovery too: it reads and
   changes nothing. Under a task nobody triaged a helper gets no task at all, silently. A helper never triages.
 - **Never a part:** the owner's own ask, anything under their untriaged ask, and a task that came out of a Discovery, wherever it stands, with what is under it.
-- **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it.
+- **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it. One that is done, or failed after it had begun, is
+  passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
+- **A wish that was put off** (parked or stalled before it began) goes back to New with its triage, in the same write.
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
 
 Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and
@@ -347,8 +349,7 @@ his ask can be put under an agent's task. While a task stands in New with no tri
 
 - a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is itself still
   in New under such an ask, is refused before anything is written or launched, with one sentence that names the command
-  (`fy task triage <id> --kind … --size … --risk …`; a helper asks its lead to run
-  it). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
+  (`fy task triage <id> --kind … --size … --risk …`; a helper reads "ask your lead to triage it"). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
   (`fy new --task <other task>`, or `fy task focus <other task>` first). The dependency is judged first, then this hold, so a start
   of his ask that waits on another task is still refused `blocked-by`;
 - the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is TOLD to triage it first
@@ -448,8 +449,12 @@ The `quick` mark can only be written by the Board's own start; a triage a ferret
 The daemon makes a task for the owner's first message to a ferret (its ask has the source `owner (first message)`). When the turn **only read** and gave an
 answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
 
-- **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, and ONE plain command of `ls cat head tail grep rg find wc pwd`, `git
-status|log|diff|show` and `fy … show|ls|search`, with pipes only between them; and the ferret's own small item (`fy agenda add`). Anything else, or in doubt, is work.
+- **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
+  events) does not reach back to it, it counts as work.
+- **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, plain commands (`ls cat head tail grep rg find wc pwd stat echo cd`, `sed -n '1,80p'`,
+  `git status|log|diff|show|ls-files`, `fy … show|ls|all|search`), and the ferret's own item (`fy agenda add|put|…` with its file under `/tmp`, or its
+  text on the command: `--file - <<'E'`). Several commands in one text count when EVERY one is on the list. The file may have a name (`f=/tmp/item.yaml`, then `$f`) or stand in the
+  folder the text moved to first (`cd /tmp/pad && …`). Any other redirect or variable, an end mark without quotes, a job left running, any other program, or a doubt, is work.
 - **It comes back** at the first write of it (a triage, a pull request), at a turn that did something, and when a turn or the ferret ended with no answer. Once
   anything was done with it, it never goes out of sight again. Tasks from before, and tasks somebody made, never do.
 - At its triage what the owner wrote since is **added** to its ask, never put in its place, and an older "just do it" is no word for the later work.
@@ -469,7 +474,7 @@ unknown that blocks it is refused at its triage with the command that makes it a
 - A plain `fy signal done "<words>"` of the ferret that holds it, or `fy task stage F12 done --reason`, ends it too: the words are the answer.
 - **It never looks done while work goes on:** `TaskView.goesOn` counts its next tasks that are open (done, dropped, failed and replaced ones are not).
 - `fy task unknown F12 "<question>"` (`POST …/unknown`): something unknown on the way. A Discovery under F12, triaged and at work, and F12 waits for it (`work.asks`, at most 8).
-  Its answer may show that a tiny F12 is one of the four: then it is not tiny any more and gets its plan.
+  Its answer may show that a tiny F12 is one of the four: then it goes back to its spec in the same moment, and its ferret is told.
 
 **Retired in 5.0** (owner rule 2026-12-20: no backward compatibility): there is no lane set to propose, edit or confirm,
 no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;
