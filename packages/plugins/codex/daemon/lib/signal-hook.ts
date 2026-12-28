@@ -39,7 +39,7 @@ export const codexSignalCommand = (kind: FerretSignalKind): string =>
 const report = (kind: FerretSignalKind) =>
   ({ hooks: [{ type: 'command', command: codexSignalCommand(kind) }] }) as const;
 
-/** Only native events: PermissionRequest observes the prompt and prints no approval decision. */
+/** Native state events remain observations; task asks add context or relay the daemon's refusal, never an approval. */
 export const CODEX_SIGNAL_HOOKS = {
   Stop: [report('turn-done')],
   PermissionRequest: [report('waiting-permission')],

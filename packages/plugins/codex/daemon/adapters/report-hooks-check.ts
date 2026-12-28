@@ -7,7 +7,7 @@ import { probeEnvironment } from './probe.ts';
 /** How long the whole exchange gets. Measured: about a second. */
 const DEADLINE = milliseconds(10_000);
 
-/** The most an answer may be. Five hooks are a few kilobytes. */
+/** The most an answer may be. The six owned hooks and one stranger fit well below it. */
 const MOST_CHARACTERS = 1_000_000;
 
 export interface ReportHooksCheckPorts {

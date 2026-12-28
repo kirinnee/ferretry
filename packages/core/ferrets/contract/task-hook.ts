@@ -195,7 +195,9 @@ export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: strin
   ...(systemPath === undefined ? [] : [`PATH=${quote(systemPath)}`]),
   'exec 2>/dev/null',
   ...(event === 'prompt'
-    ? ['( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; cat <&3 3<&- >/dev/null & }']
+    ? [
+        '( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; { if command -v cat >/dev/null 2>&1; then cat; else while IFS= read -r line || [ -n "$line" ]; do :; done; fi; } <&3 3<&- >/dev/null & }',
+      ]
     : [
         'input=; while IFS= read -r line || [ -n "$line" ]; do input="$input$line\n"; done',
         '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',

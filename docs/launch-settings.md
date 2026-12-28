@@ -771,8 +771,8 @@ including a plain `-C` or `cd` before the commit. If it cannot establish that fo
 reminder at recognised hand-overs, not a shell interpreter: aliases, scripts, `sh -c "git commit"`, and unrecognised
 runners or Git directory overrides can pass without asking. The two harnesses use one shared shell text in
 `packages/core/ferrets/contract/task-hook.ts`.
-Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
-are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
+Declared gaps: no `toolUseId` in a state report (Claude's `Notification` hook carries none), no state-report payload is
+stored, and the Warden's detectors do not yet read the report as proof (it only brings the
 sweep forward). **Codex sends `turn-done`, `waiting-permission` and both compaction kinds** from four hooks that
 Ferretry approves in the launch command, on Codex 0.170 or newer once that executable has passed a check, so not in a
 launch in the daemon's first seconds or the first one after a Codex update ([harness-dialogs.md](harness-dialogs.md)); it has no idle hook. The route,

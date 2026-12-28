@@ -42,6 +42,7 @@ const passes = [
   'echo "git commit"', "rg 'git commit'", 'fy task new --title "git push fails"',
   'fy git commit', 'echo git commit', 'echo xgit commit', 'git status git push',
   'echo "x; git commit"', "echo 'x\ngit push'", 'echo "\\\"; git commit"',
+  'echo "x; git commit -m hello"', "echo 'x; git push origin main'", 'fy task new --title "x; git push origin main"',
   'cat <<EOF\ngit commit\nEOF', "cat <<'EOF'\ngit push\nEOF", 'cat <<-EOF\n\tgit commit\n\tEOF',
   'cat <<ONE <<TWO\ngit push\nONE\ngit commit\nTWO', '# git commit', 'echo ok # x; git push',
   'echo "description says git commit"', 'git push --delete "$(touch x)"', 'command -v git commit',
@@ -49,7 +50,7 @@ const passes = [
 ];
 
 // Both harnesses run the same shell contract; the Codex twin also moves PATH to the fixed system folders.
-export function taskHookCases(make: typeof taskAskCommand) {
+function taskHookCases(make: typeof taskAskCommand) {
   describe('a task ask through the real shell and Unix socket', () => {
     test.each(handsOver)('asks only the event word for %s', async command => {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-'));
@@ -160,6 +161,18 @@ export function taskHookCases(make: typeof taskAskCommand) {
       expect(command).not.toMatch(/:all;/u);
       expect(command).toContain(':all\n');
       expect(command).toContain('b all\n}');
+      expect(command).toContain('--connect-timeout 1 --max-time 2');
+      expect(command).toContain('curl --disable --config -');
+    });
+    test('the prompt producer writes a megabyte without a broken pipe on every early exit', async () => {
+      for (const env of [{}, { CLAUDE_JOB_DIR: '/synthetic-job' }, { PATH: '/nonexistent' }]) {
+        const child = Bun.spawn(['/bin/bash', '-c', '/usr/bin/head -c 1048576 /dev/zero | /bin/sh -c "$HOOK"; printf "%s %s" "${PIPESTATUS[0]}" "${PIPESTATUS[1]}"'], {
+          env: { PATH: '/usr/bin:/bin', HOOK: make('prompt'), ...env }, stdout: 'pipe', stderr: 'pipe',
+        });
+        const out = await new Response(child.stdout).text();
+        expect(out).toBe('0 0');
+        expect(await child.exited).toBe(0);
+      }
     });
     test('handles a megabyte command without argv, evaluation or truncation', async () => {
       const result = await runHook(make('hand-over'), awayEnv, { stdin: JSON.stringify({ tool_input: { command: `echo ${'x'.repeat(1_048_576)}; git commit` } }) });
