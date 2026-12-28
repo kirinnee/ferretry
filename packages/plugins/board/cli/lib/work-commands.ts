@@ -426,11 +426,11 @@ export class WorkController {
 
   /** `fy task unknown F12 "<question>"`: a Discovery for something nobody knows, which the task waits for. */
   async unknown(idText: string, question: string, flags: UnknownFlags): Promise<void> {
-    const ref = requireTaskRef(idText);
+    const { id } = requireTaskRef(idText);
     if (question.trim() === '')
-      refuse(`ask the question: ${this.deps.binary} task unknown ${ref.id} "<what nobody knows yet>"`);
+      refuse(`ask the question: ${this.deps.binary} task unknown ${id} "<what nobody knows yet>"`);
     const request = { question, ...(flags.size === undefined ? {} : { size: flags.size }) } as WorkUnknownRequestInput;
-    const response = await explainingRefusals(async () => await this.deps.gateway.unknown(ref.id, request));
+    const response = await explainingRefusals(async () => await this.deps.gateway.unknown(id, request));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(response.next ?? `${formatTaskRef(response.card)} waits for its Discovery.`);
   }
