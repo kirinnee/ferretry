@@ -629,7 +629,7 @@ export const RuntimeViewSchema = z.strictObject({
    * every device sees it. Absent when nothing was skipped.
    */
   skipped: z.array(NonEmptyStringSchema).readonly().optional(),
-  /** What does not count beside this runtime's login, by name and never by value. Absent when there is nothing to say. */
+  /** What does not count beside this runtime's login, by name and never by value. Absent when there is nothing to say; an unclear login is said. */
   beside: z
     .strictObject({
       /** Where the login sends its key by itself. */

@@ -91,7 +91,7 @@ import {
   kindOfLogin,
   waitingMarkOf,
 } from './one-pair.ts';
-import { leftKeySentence } from '../../../contract/left-key.ts';
+import { notUsedSentence } from '../../../contract/left-key.ts';
 import { pinGoneSentence } from './derived-runtimes.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
 import {
@@ -618,7 +618,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
                 fy: input.fyProgram ?? input.fyCommand,
               },
             }),
-        notice: leftKeySentence(runtime.profile, beside?.leftOut ?? []),
+        notice: notUsedSentence({ profile: runtime.profile, login: runtime.credential, beside }),
         refusal: wrapperBlocked,
       }),
       mode: EXECUTABLE_MODE,

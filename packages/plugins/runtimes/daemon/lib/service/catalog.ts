@@ -1137,7 +1137,9 @@ function besideView(beside: BesideLogin | undefined, lines: HomeLines | undefine
   if (beside === undefined) return {};
   const { place, leftOut } = beside;
   const { takenOut, kept, copy, waits } = lines ?? { takenOut: [], kept: [] };
-  if (leftOut.length + takenOut.length + kept.length === 0 && waits !== 'window') return {};
+  const silent = leftOut.length + takenOut.length + kept.length === 0 && waits !== 'window';
+  // That nobody can tell is said even so: who asks whether anything is left out must not take it for a no.
+  if (silent && place !== 'unclear') return {};
   const more = { ...(copy === undefined ? {} : { copy }), ...(waits === 'window' ? { waits: true as const } : {}) };
   return { beside: { place, leftOut, takenOut, kept, ...more } };
 }

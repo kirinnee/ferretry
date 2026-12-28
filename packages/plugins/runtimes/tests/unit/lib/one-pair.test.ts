@@ -91,6 +91,9 @@ describe('what a runtime’s page says', () => {
 
   it('should be no runtime to start where nobody can tell and it matters, and one like any other where it does not', () => {
     for (const kinds of [{ mine: 'unclear' }, {}] as Record<string, 'unclear'>[]) {
+      const unclear = viewOf({ store: 'host' }, { openai_base_url: GATE }, undefined, kinds, 'codex');
+      expect(unclear.beside).toEqual({ place: 'unclear', leftOut: [], takenOut: [], kept: [] });
+      expect(besideSentences(unclear)).toEqual([]);
       expect(viewOf({ store: 'host' }, { openai_base_url: GATE }, undefined, kinds, 'codex').launch).toMatchObject({
         available: false,
         reason:
