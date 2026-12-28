@@ -10,6 +10,9 @@ export const GIT_ACCOUNT_CAPS = {
   configure: cap('secrets', 'configure'),
   /** Turning the project-settings backup on or off, and restoring from it: a person's act on the machine's fleet. */
   backup: cap('fleet', 'configure'),
+  /** The page "GitHub": reading what ferrets may do on GitHub, and a person's own press on one row (the same grant `PUT /v1/config/file` asks of this file). */
+  actsRead: cap('fleet', 'use'),
+  acts: cap('fleet', 'configure'),
 } as const satisfies Readonly<Record<string, CapabilityDemand>>;
 
 /** Ids only: the account id, never a login's token or a code. */

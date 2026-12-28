@@ -431,8 +431,14 @@ export class ManagedWorktreeAdapter {
    * NOTHING HERE IS CACHED, deliberately. Every field is re-read on every call, so a checkout that
    * somebody dirtied, locked, moved off its branch or deleted by hand between two refreshes reads
    * differently on the second one.
+   *
+   * `wanted: 'live'` is a list that shows the checkout and never removes it: what only the price of deleting the BRANCH needs (who else
+   * has it checked out) is not asked, and the answer carries no `branchEvidence`. A removal always asks for everything.
    */
-  async examine(input: CheckManagedWorktreeRemovalInput): Promise<ManagedWorktreeInspection> {
+  async examine(
+    input: CheckManagedWorktreeRemovalInput,
+    wanted: 'removal' | 'live' = 'removal',
+  ): Promise<ManagedWorktreeInspection> {
     const gitErrors: string[] = [];
     const undetermined: string[] = [];
     let resolvedManagedRoot = path.resolve(input.managedRoot);
@@ -513,10 +519,13 @@ export class ManagedWorktreeAdapter {
           } catch (error) {
             gitErrors.push(`default-branch inspection failed: ${message(error)}`);
           }
-          const entries = await this.gateway.list(here).catch((error: unknown) => {
-            gitErrors.push(`checkout enumeration failed: ${message(error)}`);
-            return [] as readonly WorktreeListEntry[];
-          });
+          const entries =
+            wanted === 'live'
+              ? undefined
+              : await this.gateway.list(here).catch((error: unknown) => {
+                  gitErrors.push(`checkout enumeration failed: ${message(error)}`);
+                  return [] as readonly WorktreeListEntry[];
+                });
           if (defaultBranch === undefined) {
             undetermined.push('no integration target could be resolved, so integration is unproven');
           } else {
@@ -530,15 +539,16 @@ export class ManagedWorktreeAdapter {
               gitErrors.push(`integration inspection failed: ${message(error)}`);
             }
           }
-          branchEvidence = {
-            protectedBranch: branch === entries[0]?.branch || branch === branchOfTrackingName(defaultBranch),
-            checkedOut: checkedOutElsewhere(entries, branch, here),
-            activeCheckout: input.ownerActive,
-            liveTerminals: input.liveTerminals ?? 0,
-            branchPreexisted: input.managed.branchPreexisted,
-            commitsPushed: pushState.kind === 'pushed',
-            integrated: integrated === true,
-          };
+          if (entries !== undefined)
+            branchEvidence = {
+              protectedBranch: branch === entries[0]?.branch || branch === branchOfTrackingName(defaultBranch),
+              checkedOut: checkedOutElsewhere(entries, branch, here),
+              activeCheckout: input.ownerActive,
+              liveTerminals: input.liveTerminals ?? 0,
+              branchPreexisted: input.managed.branchPreexisted,
+              commitsPushed: pushState.kind === 'pushed',
+              integrated: integrated === true,
+            };
         }
         if (status === undefined) undetermined.push('the working tree status could not be read');
       }
