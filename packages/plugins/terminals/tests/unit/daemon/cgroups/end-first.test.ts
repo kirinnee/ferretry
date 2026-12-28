@@ -1,0 +1,167 @@
+import { expect, test } from 'bun:test';
+import {
+  CgroupLaunchPlanner,
+  type CgroupLaunchPorts,
+  EndOrder,
+  EnforcementRuntime,
+  type EnforcementState,
+  raiseRunningFerrets,
+  WARDEN_LABEL,
+} from '../../../../daemon/lib/cgroups/index.ts';
+import { GIBIBYTE, type LimitsConfig } from '../../../../daemon/lib/protocol/limits.ts';
+
+const FERRET = ['choom', '-n', '800', '--'];
+const PERSON = ['choom', '-n', '500', '--'];
+const CLAUDE = ['claude', '--model', 'x'];
+
+/** A computer whose `choom` answers `codes` in turn (the last one for ever); `throw` is a program that could not be started. */
+function computer(codes: readonly (number | 'throw')[], platform = 'linux') {
+  const asked: (readonly string[])[] = [];
+  let now = 1_000;
+  const order = new EndOrder({
+    platform,
+    now: () => now,
+    commands: {
+      execute: async argv => {
+        asked.push(argv);
+        const code = codes[Math.min(asked.length, codes.length) - 1] ?? 0;
+        if (code === 'throw') throw new Error('ENOENT');
+        return { code, stdout: '', stderr: '' };
+      },
+    },
+  });
+  const later = (ms: number): void => {
+    now += ms;
+  };
+  return { order, asked, later };
+}
+
+test('the wrapper is proven around `true` once, by one question for starts that come together', async () => {
+  const { order, asked } = computer([0]);
+  expect(await Promise.all([order.ferret(), order.ferret(), order.person()])).toEqual([FERRET, FERRET, PERSON]);
+  expect(await order.ferret()).toEqual(FERRET);
+  expect(asked).toEqual([[...FERRET, 'true']]);
+});
+
+test('without a `choom` that works nothing is put before a ferret, and it is asked again half a minute later', async () => {
+  const { order, asked, later } = computer(['throw', 1, 0]);
+  expect(await order.ferret()).toEqual([]);
+  later(29_999);
+  expect(await order.person()).toEqual([]);
+  expect(asked).toHaveLength(1);
+  later(1);
+  expect(await order.ferret()).toEqual([]);
+  later(30_000);
+  expect(await order.ferret()).toEqual(FERRET);
+  expect(asked).toHaveLength(3);
+});
+
+test('another system is not asked', async () => {
+  const { order, asked } = computer([0], 'darwin');
+  expect(await order.ferret()).toEqual([]);
+  expect(await order.person()).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
+const planner = (config: LimitsConfig, state: EnforcementState, more: Partial<CgroupLaunchPorts> = {}) =>
+  new CgroupLaunchPlanner({
+    limits: async () => config,
+    host: {
+      platform: 'linux',
+      unifiedHierarchy: true,
+      cpus: 4,
+      physicalBytes: 4 * GIBIBYTE,
+      memoryCeilingBytes: 4 * GIBIBYTE,
+      ceilingSource: 'the machine’s memory',
+      swapBytes: 0,
+    },
+    commands: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) },
+    sessions: { facts: async id => (id === 'warden' ? { label: WARDEN_LABEL } : {}) },
+    enforcement: new EnforcementRuntime(
+      async () => state,
+      () => 1,
+    ),
+    nonce: () => 'n1',
+    endOrder: { ferret: async () => FERRET, person: async () => PERSON },
+    ...more,
+  });
+const FENCED: EnforcementState = { kind: 'cgroups', ionice: true };
+const UNFENCED: EnforcementState = { kind: 'direct', reason: 'no user manager', ionice: true };
+
+test('a ferret goes before the daemon with a fence, without one, when its scope fails, and with limits switched off', async () => {
+  const wrapped = ['ionice', '-c2', '-n7', '--', ...FERRET, ...CLAUDE];
+  const fenced = await planner({}, FENCED).command('f1', CLAUDE);
+  expect(fenced[0]).toBe('systemd-run');
+  expect(fenced.slice(fenced.indexOf('--') + 1)).toEqual(wrapped);
+  expect(await planner({}, UNFENCED).command('f1', CLAUDE)).toEqual(wrapped);
+  const refused = planner({}, FENCED, {
+    commands: { execute: async () => ({ code: 1, stdout: '', stderr: 'no bus' }) },
+  });
+  expect(await refused.command('f1', CLAUDE)).toEqual(wrapped);
+  // Not a limit, so `enabled: false` keeps it; nothing else is put there.
+  expect(await planner({ enabled: false }, FENCED).command('f1', CLAUDE)).toEqual([...FERRET, ...CLAUDE]);
+  expect(await planner({ enabled: false }, FENCED).browserCommand(CLAUDE)).toEqual([...FERRET, ...CLAUDE]);
+});
+
+test('supervision is left alone; a person’s own shell stands between the ferrets and the daemon and gets no limit', async () => {
+  expect(await planner({}, FENCED).command('warden', CLAUDE)).toEqual(CLAUDE);
+  expect(await planner({ enabled: false }, FENCED).command('warden', CLAUDE)).toEqual(CLAUDE);
+  expect(await planner({}, FENCED).personCommand(['zsh', '-l'])).toEqual([...PERSON, 'zsh', '-l']);
+});
+
+test('a planner without the order starts everything as it was', async () => {
+  const plain = new CgroupLaunchPlanner({
+    limits: async () => ({ enabled: false }),
+    host: {
+      platform: 'linux',
+      unifiedHierarchy: true,
+      cpus: 4,
+      physicalBytes: 1,
+      memoryCeilingBytes: 1,
+      ceilingSource: 'x',
+      swapBytes: 0,
+    },
+    commands: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) },
+    sessions: { facts: async () => ({}) },
+    enforcement: new EnforcementRuntime(
+      async () => FENCED,
+      () => 1,
+    ),
+    nonce: () => 'n1',
+  });
+  expect(await plain.command('f1', CLAUDE)).toEqual(CLAUDE);
+  expect(await plain.personCommand(['zsh'])).toEqual(['zsh']);
+});
+
+test('ferrets that ran before this daemon get the number from outside: the pane first, then what is under it, never supervision', async () => {
+  const raised: [number, number][] = [];
+  const whole = await raiseRunningFerrets({
+    panes: async () => ({
+      panes: [
+        { sessionId: 'f1', pid: 10 },
+        { sessionId: 'warden', pid: 20 },
+        { sessionId: 'f2', pid: 30 },
+      ],
+    }),
+    exempt: async ferret => ferret === 'warden',
+    under: async pid => (pid === 10 ? [11, 12] : []),
+    raise: async (pid, number) => void raised.push([pid, number]),
+  });
+  expect(whole).toBe(true);
+  expect(raised).toEqual([
+    [10, 800],
+    [11, 800],
+    [12, 800],
+    [30, 800],
+  ]);
+});
+
+test('panes that could not be read are looked at again later', async () => {
+  const raise = async (): Promise<void> => {
+    throw new Error('not reached');
+  };
+  const ports = { exempt: async () => false, under: async () => [], raise };
+  expect(await raiseRunningFerrets({ ...ports, panes: async () => ({ panes: [], incomplete: 'no list' }) })).toBe(
+    false,
+  );
+});

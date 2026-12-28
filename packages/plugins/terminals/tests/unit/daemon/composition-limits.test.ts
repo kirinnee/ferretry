@@ -6,6 +6,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import * as hostFacts from '../../../daemon/adapters/cgroups/host-facts.ts';
 import { ProcCgroupPlacements } from '../../../daemon/adapters/cgroups/proc-placements.ts';
+import { RunnerCgroupPaneLedger } from '../../../daemon/adapters/cgroups/runner-pane-ledger.ts';
 import { SpawnCgroupCommands } from '../../../daemon/adapters/cgroups/spawn-cgroup-commands.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
 import { CgroupLaunchPlanner, EnforcementRuntime, FleetMemoryWatcher } from '../../../daemon/lib/cgroups/index.ts';
@@ -137,8 +138,11 @@ describe('production Terminals resource composition', () => {
 
     expect(result.status).toBe(201);
     expect(command).not.toHaveBeenCalled();
-    expect(launched(tmux.calls)).toHaveLength(2);
-    expect(launched(tmux.calls).at(-1)).toBe('-l');
+    // No limit and no scope: only its place in the end order, after the ferrets and before the daemon.
+    const shell = launched(tmux.calls);
+    expect(shell.slice(0, 4)).toEqual(['choom', '-n', '500', '--']);
+    expect(shell).toHaveLength(6);
+    expect(shell.at(-1)).toBe('-l');
     await host.stop();
   });
 
@@ -187,7 +191,9 @@ describe('production Terminals resource composition', () => {
     asFerret();
     const limitedCommands = execute.mock.calls.length;
     expect((await host.tool('terminal_open', { name: 'disabled' })).isError).not.toBe(true);
-    expect(launched(tmux.calls)).toHaveLength(2);
+    // Limits off: no scope and no command to the user manager; the ferret keeps its place in the end order.
+    expect(launched(tmux.calls).slice(0, 4)).toEqual(['choom', '-n', '800', '--']);
+    expect(launched(tmux.calls)).toHaveLength(6);
     expect(execute.mock.calls.length).toBe(limitedCommands);
     await host.stop();
   });
@@ -210,6 +216,28 @@ describe('production Terminals resource composition', () => {
     expect(execute.mock.calls.some(([args]) => args.includes(`MemoryMax=${GIBIBYTE / 4}`))).toBe(true);
     await host.stop();
   });
+
+  it.skipIf(process.platform !== 'linux')(
+    'gives ferrets that ran before this daemon their place in the end order, once',
+    async () => {
+      const running = Bun.spawn(['sleep', '60']);
+      const live = spyOn(RunnerCgroupPaneLedger.prototype, 'live')
+        .mockResolvedValueOnce({ panes: [], unproven: [], incomplete: 'the list could not be read' })
+        .mockResolvedValue({ panes: [{ sessionId: FERRET, pid: running.pid }], unproven: [] });
+      const { host } = await subject();
+      try {
+        for (let look = 0; look < 4; look += 1) await host.runJob('ferret-end-order');
+
+        expect((await Bun.file(`/proc/${running.pid}/oom_score_adj`).text()).trim()).toBe('800');
+        // One look that could not be made, one that was: then never again.
+        expect(live).toHaveBeenCalledTimes(2);
+      } finally {
+        running.kill('SIGKILL');
+        await running.exited;
+        await host.stop();
+      }
+    },
+  );
 
   it('moves the terminal server into a scope of its own on its tick, once, whatever the limits say', async () => {
     const daemon = '/user.slice/user-1000.slice/user@1000.service/app.slice/fyd.service';

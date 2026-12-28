@@ -703,7 +703,7 @@ export default definePlugin({
 
   permissions: {
     /**
-     * tmux (the server and its control client); systemd-run, systemctl, busctl, ionice, taskpolicy, nice (ferret limits; busctl moves the
+     * tmux (the server and its control client); systemd-run, systemctl, busctl, ionice, choom, taskpolicy, nice (ferret limits and the end order; busctl moves the
      * terminal server into its own scope so a daemon stop stops no pane); ps (process trees and
      * incarnations on macOS); stty (a terminal's echo and line mode, for an input card); getent (the login shell).
      */
@@ -713,6 +713,7 @@ export default definePlugin({
       'systemctl',
       'busctl',
       'ionice',
+      'choom',
       'taskpolicy',
       'nice',
       'ps',

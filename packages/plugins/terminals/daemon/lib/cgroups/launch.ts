@@ -5,7 +5,8 @@
  * the machine. When the machine cannot enforce them (no user manager, not cgroup v2) the command comes
  * back unchanged and the status says why; when the OWNER wrote `enabled: true` themselves the launch
  * FAILS instead, because they asked for a guarantee and a silent unlimited ferret is the thing they
- * asked not to have. `enabled: false` is byte-for-byte direct execution.
+ * asked not to have. `enabled: false` is direct execution, with one thing kept: the ferret's place in the end order (`end-first.ts`),
+ * which is not a limit.
  *
  * READ PER LAUNCH. The configuration in effect is asked for on every launch, so a cap the owner just
  * tightened reaches the next ferret with no restart; the launch itself prepares the fleet slice
@@ -23,6 +24,7 @@
 import { type LimitsConfig, type ResolvedLimits, resolveLimits } from '../protocol/limits.ts';
 import { WARDEN_LABEL } from './product.ts';
 import { CgroupError, failureText, runCgroupCommand } from './apply.ts';
+import type { EndOrder } from './end-first.ts';
 import type { EnforcementState } from './enforcement.ts';
 import { launchIsExempt, resolveFleetExemption } from './exemption.ts';
 import { ferretScopeProperties, fleetSliceProperties } from './limits.ts';
@@ -66,6 +68,8 @@ export interface CgroupLaunchPorts {
    */
   readonly locks?: FerretLocks;
   readonly now?: () => number;
+  /** Who is ended first when memory runs out: a ferret before this daemon, with limits on or off. */
+  readonly endOrder?: Pick<EndOrder, 'ferret' | 'person'>;
 }
 
 /** What kind of process a launch is, so the scope it gets says so. */
@@ -97,7 +101,6 @@ export class CgroupLaunchPlanner {
   async command(sessionId: string, command: readonly string[], kind: LaunchKind = {}): Promise<readonly string[]> {
     const config = await this.ports.limits();
     const resolved = resolveLimits(config, { memoryCeilingBytes: this.ports.host.memoryCeilingBytes });
-    if (!resolved.enabled) return command;
     const own = await this.ports.sessions.facts(sessionId).catch(() => undefined);
     // Terminal exemptions require evidence that the trusted opener IS the Warden. An unreadable opener or
     // a lineage helper must not silently receive an unlimited shell, whichever target session holds it.
@@ -106,6 +109,7 @@ export class CgroupLaunchPlanner {
         ? own?.label?.trim() === WARDEN_LABEL
         : launchIsExempt(await resolveFleetExemption(sessionId, this.ports.sessions));
     if (exempt) return command;
+    if (!resolved.enabled) return [...(await this.endsFirst()), ...command];
     const interactive = own?.interactive === true;
     return await this.limitedCommand(sessionId, command, config, resolved, interactive, kind);
   }
@@ -114,8 +118,17 @@ export class CgroupLaunchPlanner {
   async browserCommand(command: readonly string[]): Promise<readonly string[]> {
     const config = await this.ports.limits();
     const resolved = resolveLimits(config, { memoryCeilingBytes: this.ports.host.memoryCeilingBytes });
-    if (!resolved.enabled) return command;
+    if (!resolved.enabled) return [...(await this.endsFirst()), ...command];
     return await this.limitedCommand('agent browser', command, config, resolved, false, undefined);
+  }
+
+  /** A shell a person opened: no limit at all, only its place in the end order. */
+  async personCommand(command: readonly string[]): Promise<readonly string[]> {
+    return [...((await this.ports.endOrder?.person()) ?? []), ...command];
+  }
+
+  private async endsFirst(): Promise<readonly string[]> {
+    return (await this.ports.endOrder?.ferret()) ?? [];
   }
 
   private async limitedCommand(
@@ -146,14 +159,14 @@ export class CgroupLaunchPlanner {
     const explicit = config.enabled === true;
     const state = await this.ports.enforcement.current();
     if (state.kind === 'priority') return await this.onMac(state, command);
-    const ionice = resolved.ionice && state.ionice ? IONICE_PREFIX : [];
+    const wrap = [...(resolved.ionice && state.ionice ? IONICE_PREFIX : []), ...(await this.endsFirst())];
     if (state.kind === 'direct') {
       if (explicit)
         throw new CgroupError(
           'unsupported',
           `limits are switched on in limits.yaml but cannot be applied: ${state.reason}`,
         );
-      return [...ionice, ...command];
+      return [...wrap, ...command];
     }
     const slice = this.ports.slice ?? FLEET_SLICE;
     const allowance = ferretSliceName(kind === undefined ? 'browser' : sessionId, slice);
@@ -182,7 +195,7 @@ export class CgroupLaunchPlanner {
       await this.ports.enforcement.afterFailure();
       if (explicit) throw error instanceof CgroupError ? error : new CgroupError('failed', reason);
       this.ports.warn?.(`starting ${sessionId} without ferret limits: ${reason}`);
-      return [...ionice, ...command];
+      return [...wrap, ...command];
     }
     this.ports.enforcement.recordLaunchSuccess();
     return agentScopeCommand({
@@ -194,7 +207,7 @@ export class CgroupLaunchPlanner {
           : agentScopeName(sessionId, kind.terminal === true ? `t${nonce}` : nonce),
       slice: allowance,
       properties: [],
-      command: [...ionice, ...command],
+      command: [...wrap, ...command],
       ...(this.ports.managerEnvironment === undefined ? {} : { environment: this.ports.managerEnvironment() }),
     });
   }

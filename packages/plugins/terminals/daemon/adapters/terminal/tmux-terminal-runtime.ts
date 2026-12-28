@@ -61,6 +61,8 @@ function isRecordId(value: string): boolean {
  */
 export interface TerminalLimiter {
   command(sessionId: string, command: readonly string[], kind: { readonly terminal: true }): Promise<readonly string[]>;
+  /** A person's own shell: no limit, only its place in the end order (after the ferrets, before the daemon). */
+  personCommand?(command: readonly string[]): Promise<readonly string[]>;
 }
 
 /**
@@ -261,7 +263,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     const argv =
       input.openedBy?.by === 'agent' && this.limits !== undefined
         ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
-        : [shell, '-l'];
+        : ((await this.limits?.personCommand?.([shell, '-l'])) ?? [shell, '-l']);
     // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
     // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
     const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
