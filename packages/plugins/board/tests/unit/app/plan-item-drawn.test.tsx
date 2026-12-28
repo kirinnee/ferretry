@@ -88,9 +88,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
       now={Date.parse('2026-08-01T10:00:00.000Z')}
       onClose={() => undefined}
       onNavigate={() => undefined}
-      phone
       projectName={id => id}
-      siblings={[]}
       store={store}
       taskId="F1"
     />,
@@ -149,9 +147,7 @@ it('should hold the yes to a plan whose text is not on this read', async () => {
       now={Date.parse('2026-08-01T10:00:00.000Z')}
       onClose={() => undefined}
       onNavigate={() => undefined}
-      phone
       projectName={id => id}
-      siblings={[]}
       store={store}
       taskId="F1"
     />,
