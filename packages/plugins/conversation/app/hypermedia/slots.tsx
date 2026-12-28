@@ -1,5 +1,4 @@
 import {
-  CodeCopy,
   type CodeNode,
   decoratedCodeNodes,
   REFERENCE_ARCHIVED_ATTRIBUTE,
@@ -195,14 +194,13 @@ export function HypermediaCode({ lang, text }: CodeSlotProps) {
   const html = useHighlight(language)(text, language);
   const nodes = decorated(proof, text, html) ?? (html === null ? null : nodesOfMarkup(html, text));
   return (
-    <div className="code-block fy-code">
+    <div className="code-block">
       {lang === '' ? null : <span className="code-lang">{lang}</span>}
       <pre className="ch-pre">
         <code className={html === null ? undefined : `hljs language-${language}`}>
           {nodes === null ? text : <CodeNodes nodes={nodes} path="code" proof={proof} />}
         </code>
       </pre>
-      <CodeCopy text={text} />
     </div>
   );
 }
