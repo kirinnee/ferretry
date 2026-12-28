@@ -91,6 +91,14 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
       await refused(directory => edit(directory, app, from, to), message);
   });
 
+  test('the build download is cut at two minutes and tried once more, never left to hang', async () => {
+    const message = 'token job publish-build has an unreviewed execution surface';
+    // The limit, the hand-over to the second try, and the sentence that makes the job red when both fail.
+    await refused(directory => edit(directory, app, '        timeout-minutes: 2\n', ''), message);
+    await refused(directory => edit(directory, app, '        continue-on-error: true\n', ''), message);
+    await refused(directory => edit(directory, app, "&& steps.download-again.outcome != 'success'", ''), message);
+  });
+
   test('without a build it publishes only the release that is live now', async () => {
     const skipped = "needs.public-build.result == 'skipped' && needs.verify.outputs.serves == github.sha";
     for (const to of ["needs.public-build.result == 'skipped'", 'needs.verify.outputs.serves == github.sha'])
