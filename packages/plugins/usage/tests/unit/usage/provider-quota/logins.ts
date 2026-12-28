@@ -4,6 +4,7 @@
  * read, which variable carries the key and what the preset suggests that secret be called.
  */
 import type { ProviderQuotaSource } from '../../../../contract/index.ts';
+import { type LoginEnvironmentVariable, loginAddressHosts } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaLogin } from '../../../../daemon/lib/usage/provider-quota/plan.ts';
 
 export interface TestPreset {
@@ -112,6 +113,12 @@ export interface LoginInput extends HalfInput {
   readonly codex?: HalfInput;
 }
 
+/** The rows Logins publishes for one half: a value with a secret in it is never shown. */
+const rowsOf = (env: Readonly<Record<string, string>> | undefined): readonly LoginEnvironmentVariable[] =>
+  Object.entries(env ?? {}).map(([name, value]) =>
+    value.includes('${') ? { name, kind: 'secret', secrets: ['A'], set: true } : { name, kind: 'plain', value },
+  );
+
 /** A login as the reader gets it: its variables merged across halves, its Codex provider's address, and its preset's facts. */
 export function login(id: string, input: LoginInput, from: TestPreset | undefined): ProviderQuotaLogin {
   const variables = { ...input.env, ...input.claude?.env, ...input.codex?.env };
@@ -126,6 +133,7 @@ export function login(id: string, input: LoginInput, from: TestPreset | undefine
     ...(codexBaseUrl === undefined ? {} : { codexBaseUrl }),
     builtIn: from?.origin === 'built-in',
     makerHosts: from?.makerHosts ?? [],
+    addresses: loginAddressHosts([input.env, input.claude?.env, input.codex?.env].flatMap(rowsOf), codexBaseUrl),
     unverified: from?.unverified ?? false,
     agent: `${id}-agent`,
   };

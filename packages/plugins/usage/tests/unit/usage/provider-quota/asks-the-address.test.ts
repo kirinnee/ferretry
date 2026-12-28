@@ -59,4 +59,32 @@ describe('the traps: a wrong "no" is as bad as a wrong "yes"', () => {
       hostOf(asked('deepseek', { ANTHROPIC_BASE_URL: '${secret:WHERE}', ANTHROPIC_AUTH_TOKEN: KEY })),
     ).toBeUndefined();
   });
+  it('one address of several elsewhere is enough: the Codex half at a gateway, the Claude half at the maker', () => {
+    const plan = asked(
+      'zai-glm',
+      { ANTHROPIC_BASE_URL: OWN['zai-glm'], ANTHROPIC_AUTH_TOKEN: KEY },
+      'https://gateway.example.com/v1',
+    );
+    expect(hostOf(plan)).toBeUndefined();
+  });
+  it('the other way round, and as Add login makes it: Claude Code at a gateway, the Codex half left at the maker', () => {
+    const codexAt = {
+      'zai-glm': 'https://api.z.ai/api/v1',
+      deepseek: 'https://api.deepseek.com/',
+      kimi: 'https://api.moonshot.ai/v1',
+      minimax: 'https://api.minimax.io/v1',
+      openrouter: 'https://openrouter.ai/api/v1',
+    } as const;
+    for (const [id, codex] of Object.entries(codexAt)) {
+      const keyName = preset(id).keyVariable as string;
+      for (const address of [OTHER, '${secret:WHERE}', 'https://${secret:A}.${secret:B}/x']) {
+        const plan = asked(id, { ANTHROPIC_BASE_URL: address, [keyName]: KEY }, codex);
+        expect('reason' in plan && plan.reason, `${id} at ${address}`).toContain('more than one address');
+      }
+      expect(
+        hostOf(asked(id, { ANTHROPIC_BASE_URL: OWN[id as keyof typeof OWN], [keyName]: KEY }, codex)),
+        id,
+      ).toBeDefined();
+    }
+  });
 });
