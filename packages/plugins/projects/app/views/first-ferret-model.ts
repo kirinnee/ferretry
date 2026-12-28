@@ -158,7 +158,7 @@ export const attemptFor = (body: object, held: Attempt | undefined, newId: () =>
 };
 
 /** SHA-256 of a text, as lower-case hex; `undefined` where this browser has no WebCrypto. */
-export const sha256Hex = async (text: string): Promise<string | undefined> => {
+const sha256Hex = async (text: string): Promise<string | undefined> => {
   if (globalThis.crypto?.subtle === undefined) return undefined;
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');

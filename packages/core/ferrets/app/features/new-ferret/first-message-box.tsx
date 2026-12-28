@@ -13,7 +13,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-export { FIRST_MESSAGE_FILES, toInitialAttachments };
+export { toInitialAttachments };
 
 export interface FirstMessageBoxProps {
   readonly daemon: string;

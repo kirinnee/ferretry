@@ -11,6 +11,7 @@ import { ensureDom, forgetPageLines, interact, type Mounted, pageSays } from '@f
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -26,6 +27,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // A page that opens right after an answer takes no press and no focus for half a second: no row may leave that to the next one.
+  answeredNotice.clear();
 });
 
 const STEPS = [
