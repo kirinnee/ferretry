@@ -1111,6 +1111,16 @@
   color: var(--fg);
   font-size: inherit;
 }
+/* What follows the answer of an item with a page: one small line under the answers. */
+.fy-ask-after {
+  margin: var(--gap-sm) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-ask-after__name {
+  font-weight: var(--weight-strong);
+}
 /* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
 .fy-your-answer__text[data-note] {
   font-size: 16px;

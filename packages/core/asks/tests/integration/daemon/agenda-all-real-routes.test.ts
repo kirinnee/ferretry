@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -270,7 +271,7 @@ describe('fy agenda all over the real routes', () => {
     ) as { id: string };
     const item = json(
       await call('POST', '/v1/agendas', lead, {
-        item: {
+        item: itemFile({
           topic: made.id,
           title: 'Three jobs on the frame',
           type: 'todo',
@@ -285,7 +286,7 @@ describe('fy agenda all over the real routes', () => {
             { id: 'brace', text: 'Fit the braces' },
           ],
           after: 'Then the roof is ordered.',
-        },
+        }),
       }),
     ) as { id: string };
     const page = await agendaAll(clientFor(lead), {
@@ -309,7 +310,7 @@ describe('fy agenda all over the real routes', () => {
         id: string;
       }
     ).id;
-    const choice = {
+    const choice = itemFile({
       type: 'choice',
       topic,
       title: 'Pick the post wood',
@@ -325,8 +326,8 @@ describe('fy agenda all over the real routes', () => {
       recommended: 'Cedar',
       why: 'It outlasts pine.',
       after: 'I order the posts.',
-    };
-    const todo = {
+    });
+    const todo = itemFile({
       type: 'todo',
       topic,
       title: 'Three jobs on the fence',
@@ -341,7 +342,7 @@ describe('fy agenda all over the real routes', () => {
         { id: 'boards', text: 'Nail the boards' },
       ],
       after: 'Then I paint it.',
-    };
+    });
     const ids: string[] = [];
     for (const body of [choice, todo]) {
       const made = await call('POST', '/v1/agendas', lead, { item: body });
@@ -380,7 +381,7 @@ describe('fy agenda all over the real routes', () => {
     const answered = json(await call('GET', `/v1/agendas/${ids[0]}`, lead)) as { etag: string };
     const next = await call('PUT', `/v1/agendas/${ids[0]}`, lead, {
       etag: answered.etag,
-      item: {
+      item: itemFile({
         type: 'got-it',
         topic,
         title: 'Posts are cedar',
@@ -389,7 +390,7 @@ describe('fy agenda all over the real routes', () => {
         need: 'Press Got it.',
         tabs: 'not-needed',
         after: 'Nothing is asked of you.',
-      },
+      }),
     });
     expect([next.status, next.status === 200 ? '' : next.body]).toEqual([200, '']);
     // The list keeps his ticks through a whole rewrite.

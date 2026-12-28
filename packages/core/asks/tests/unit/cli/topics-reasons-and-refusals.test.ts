@@ -7,9 +7,12 @@ const AGENDA_FILE = `agenda:\n  title: A\n  topic: T1\n  premise: P\n  whereWeAr
 const ITEM_FILE = `topic: T12
 title: Three jobs on the frame
 type: got-it
-about: The frame needs three jobs.
-where: The base is level.
-need: not-needed
+overview:
+  - {label: You wanted, text: Three jobs on the frame}
+now: |
+  The frame needs three jobs. The base is level.
+
+  Tick them as you finish.
 tabs: not-needed
 after: Then the roof is ordered.
 `;

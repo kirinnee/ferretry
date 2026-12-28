@@ -4,6 +4,7 @@
  * topic read gives it, a topic that cannot be read named without taking the others with it, a list cut at a cap, and a ferret that
  * reads only its own. With the Topics plugin off the topics are left out and the answer says why.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
@@ -109,7 +110,7 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
     on = false;
     const alone = good(
       await send('POST', '/v1/agendas', agentIn(LEAD), {
-        item: {
+        item: itemFile({
           title: 'Is the roof on?',
           type: 'todo',
           about: 'The roof.',
@@ -118,7 +119,7 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
           tabs: 'not-needed',
           steps: [{ id: 'roof', text: 'Check the roof' }],
           after: 'Then paint.',
-        },
+        }),
       }),
     ) as { id: string };
     on = true;

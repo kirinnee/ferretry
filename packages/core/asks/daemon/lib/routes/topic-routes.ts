@@ -35,7 +35,6 @@ import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
 import { contextTooPoor, SentBack } from '../topics/context-cold.ts';
-import { contextProblem } from '../topics/context-needed.ts';
 import { firstTabProblem } from '../topics/first-tab-words.ts';
 import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
 import { headerProblem } from '../topics/header-limit.ts';
@@ -106,11 +105,9 @@ export function topicRoutes(
 
   const sentBack = new SentBack();
   const hinted = new SentBack();
-  /** An item that asks says what it is about, and the first tab of every item is short: held for a FERRET's own write as the headers are. */
+  /** The first tab of every item is short, and one that asks can be read by somebody with no clue: held for a FERRET's own write as the headers are. */
   const contextHeld = (by: string, item: ItemCreate['item']): void => {
     if (!checks || isOwner(by)) return;
-    const problem = contextProblem(item);
-    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
     const long = firstTabProblem(item);
     if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
     // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
@@ -128,7 +125,6 @@ export function topicRoutes(
       await refuseRaise(by, () => wordsOfItem(body.item));
       await refuseWhileOff(agendaOn, by);
     }
-    headersHeld(by, { about: body.item.about });
     contextHeld(by, body.item);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
@@ -281,11 +277,15 @@ export function topicRoutes(
       const read = await service.previousAgenda(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    'GET /v1/agendas/:id/talk': guarded(async call => {
+      // An app over the MCP server reads the item as it stands now, and not what was said before.
+      const read = inChat(call) ? undefined : await service.talk(pathId(call) as never);
+      return read === undefined ? notThere() : jsonResponse(read);
+    }),
     'PUT /v1/agendas/:id': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
-        headersHeld(meta.by, { about: either.body.item.about });
         contextHeld(meta.by, either.body.item);
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {

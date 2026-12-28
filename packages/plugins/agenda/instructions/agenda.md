@@ -22,23 +22,21 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   fy agenda add --file - <<'E'
   type: got-it
   title: "The bus to the museum"
-  about: "How the bus goes to the museum."
-  where: "> how does the bus go?\n\nBus 12, every 20 minutes."
-  need: "Press Got it."
+  overview: [{label: "You wanted", text: "How the bus goes to the museum"}]
+  now: "> how does the bus go?\n\nBus 12, every 20 minutes."
   tabs: not-needed
   after: "Nothing more."
   E
   ```
-- There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Unchanged, still true: `--still-true about,need`.
-- The file: every field above (`about`, `where`, `need`, `tabs`: or `not-needed`), `tabs: [{id, title, body}]`, `after` (what follows their reply), and by its type:
-  - `got-it`: nothing; it never asks ("shall I?"), its `need` is never `not-needed`. `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
+- There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Unchanged, still true: `--still-true now`.
+- The file: every field above, `tabs: [{id, title, body}]` or `not-needed`, `after` (what follows their reply), and by its type:
+  - `got-it`: nothing; it never asks ("shall I?"). `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
   - `choice`: `options: [{label, detail}]` (2 or 3, label: 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
-- `about`: their wish, one short line; your own idea: also `idea: true`. Only what THEY wrote counts, never a ferret, the Warden or a job.
-- `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): with `about` and `context` about 80 words together, more in `tabs`. `basis` (what it rests on): when of use.
-- `context`, in every item that asks: for somebody who knows NOTHING of it, 2 to 3 short sentences: what this is, what happened until now, why it comes up now. No unexplained name or number, no repeat of the question.
+- `overview`: 1 to 3 lines over the tabs, you pick which count: "You wanted" (only what THEY wrote, never a ferret, the Warden or a job; your own idea: "My idea"), "Now", "What it is". Label up to 16 characters, text up to 90.
+- `now`, the first tab, about 80 words, more in `tabs`: for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now. In an item that asks, the LAST paragraph says what they do now, in one sentence (first 45 characters count most). No unexplained name or number, nothing twice.
   - Bad: "P95 in r3 is still over the gate."
-  - Good: "Your shop page shows a map. On phones it took six seconds to open, you wanted two; smaller pictures brought three. Only the map is left."
+  - Good: "Your shop page shows a map. On phones it took six seconds to open, you wanted two; smaller pictures brought three. Only the map is left.\n\nPick what happens to the map."
 - Before you write a page or `tabs`: `fy agenda guide`.
 - An answered item sleeps. Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.
 - A `got-it` on an answered item says if they must press:

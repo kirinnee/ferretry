@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { contextTooPoor } from '../../../daemon/lib/topics/context-cold.ts';
 
@@ -7,7 +8,7 @@ import { contextTooPoor } from '../../../daemon/lib/topics/context-cold.ts';
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/core/asks/tests/perf/rules/context-cold.perf.test.ts
  */
-const ITEM = {
+const ITEM = itemFile({
   type: 'choice',
   title: 'The colour of the gate',
   about: 'A new gate in a calm colour.',
@@ -15,7 +16,7 @@ const ITEM = {
   options: [{ label: 'Green' }, { label: 'Grey' }],
   urgency: 0,
   where: 'The gate is bare wood.',
-} as const;
+}) as const;
 
 const seconds = (run: () => void): number => {
   const start = performance.now();
