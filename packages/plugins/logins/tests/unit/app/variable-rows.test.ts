@@ -14,7 +14,7 @@ describe('variableRows', () => {
   it('should show a variable two halves both carry once, naming both halves', () => {
     const rows = variableRows([key({ harness: 'codex' }), key({ tool: 'opencode' })]);
 
-    expect(rows.map(row => [row.variable.name, row.halves])).toEqual([['FIREWORKS_API_KEY', ['Codex', 'opencode']]]);
+    expect(rows.map(row => [row.variable.name, row.halves])).toEqual([['FIREWORKS_API_KEY', ['Codex', 'OpenCode']]]);
   });
 
   it('should keep two variables of one name apart when their values differ, and an untagged one unlabelled', () => {
@@ -27,7 +27,7 @@ describe('variableRows', () => {
     expect(rows.map(row => [row.variable.name, row.halves])).toEqual([
       ['ANTHROPIC_BASE_URL', []],
       ['MODEL', ['Codex']],
-      ['MODEL', ['opencode']],
+      ['MODEL', ['OpenCode']],
     ]);
   });
 });

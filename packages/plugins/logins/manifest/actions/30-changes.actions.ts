@@ -28,8 +28,10 @@ export default fragment({
     }),
     route('DELETE /v1/logins/changes/:changeId', {
       minimum: 'operator',
-      caller: 'any',
-      capability: cap('fleet', 'configure'),
+      caller: 'person',
+      // A NARROWING: giving a change back only closes it, so the grant and the device are asked but no passkey is: a
+      // cancelled passkey window must not open the next one.
+      capability: { ...cap('fleet', 'configure'), narrowing: true },
       noStore: true,
       audit: audit(LOGINS_AUDIT.changeDiscard),
       guard: { none: 'the answer says only that the change is no longer held; it carries no login and no key' },

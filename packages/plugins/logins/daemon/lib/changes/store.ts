@@ -36,7 +36,7 @@ export interface HeldChange<Payload> {
   /** A fingerprint of the logins this change was derived from. */
   readonly revision: string;
   readonly payload: Payload;
-  /** The paired device that staged it, when a device did: only that device (or the machine itself) gives it back over the route. */
+  /** The paired device that staged it, when a device did. A device other than this one cannot give it back over the route; the machine itself, and a change nobody's request staged, can be given back by any. */
   readonly by?: string | undefined;
   state: 'pending' | 'consumed';
 }

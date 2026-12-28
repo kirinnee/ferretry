@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import type { LoginEnvironment, LoginEnvironmentVariable } from '../../contract/index.ts';
 import type { LoginsClient } from '../lib/client.ts';
+import { halfName } from '../lib/environment-edit.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button } from '../ui.ts';
 import { EnvironmentEditor } from './environment-editor.tsx';
@@ -33,13 +34,6 @@ function VariableValue({ variable }: { readonly variable: LoginEnvironmentVariab
   );
 }
 
-const HALF_LABEL: Readonly<Record<string, string>> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  copilot: 'Copilot',
-  opencode: 'opencode',
-};
-
 /**
  * One row per variable AS IT READS: a variable two halves both carry with the same value (a preset puts its key in the
  * Codex half and in opencode's) is one row naming both halves, not the same line twice.
@@ -56,9 +50,9 @@ export function variableRows(variables: readonly LoginEnvironmentVariable[]): re
       variable.kind,
       variable.kind === 'plain' ? variable.value : variable.kind === 'secret' ? variable.secrets : null,
     ]);
-    const half = variable.tool ?? variable.harness;
+    const half = halfName(variable);
     const row = rows.get(reading) ?? { variable, halves: [] };
-    if (half !== undefined) row.halves.push(HALF_LABEL[half] ?? half);
+    if (half !== undefined) row.halves.push(half);
     rows.set(reading, row);
   }
   return [...rows].map(([key, row]) => ({ key, ...row }));

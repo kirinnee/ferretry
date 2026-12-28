@@ -27,6 +27,9 @@ const STAGE_ROUTE = 'POST /v1/logins/changes' as const;
 const APPLY_ROUTE = 'POST /v1/logins/changes/:changeId/apply' as const;
 const DISCARD_ROUTE = 'DELETE /v1/logins/changes/:changeId' as const;
 
+/** What a person reads when the change they pressed is no longer held (expired, or given back). */
+export const CHANGE_GONE_SENTENCE = 'That change is no longer waiting. Press it again.';
+
 /** Give a staged change back (closed passkey window, closed card). Best effort: it expires by itself when this cannot be said. */
 const discardLoginChange = async (client: LoginsClient, changeId: string): Promise<void> => {
   try {
@@ -123,7 +126,7 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
           code === 'grant_step_up_required'
             ? 'Waiting for your confirmation. Try again and confirm with your passkey. If this device cannot confirm, finish from a device with a passkey for this machine, or at the machine with fy login.'
             : code === 'login_change_unknown' || code === 'login_change_expired'
-              ? 'That change is no longer waiting. Press it again.'
+              ? CHANGE_GONE_SENTENCE
               : refusalSentence(error);
         setRefusal(sentence);
         return { kind: 'refused', sentence };

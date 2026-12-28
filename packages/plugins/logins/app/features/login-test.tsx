@@ -94,7 +94,7 @@ export function LoginTest({ loginId, act, client, disabled = false, half, now = 
           // A badge shortens its text with an ellipsis, and the whole answer ("Test passed — nothing spent.") is longer than a
           // phone's line: the verdict is the badge, what it cost is a line that wraps beside it.
           <span className="flex min-w-0 flex-wrap items-center gap-2" role="status" data-login-test-result="ok">
-            <Badge tone="ok">Test passed</Badge>
+            <Badge tone="ok">Test passed</Badge>{' '}
             <span className="min-w-0 text-meta leading-base text-muted">{testSpentLine(result)}</span>
           </span>
         ) : (

@@ -421,6 +421,36 @@ describe('changing a login from its card on the list', () => {
     await view.unmount();
   });
 
+  it('stages a removal anew when the held one is gone, instead of applying the same dead id again', async () => {
+    const calls: Call[] = [];
+    let stages = 0;
+    const gone = Object.assign(new Error('no login change with id chg1'), {
+      status: 404,
+      code: 'login_change_unknown',
+    });
+    const view = await openList(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [STAGE]: () => {
+          stages += 1;
+          return staged({ kind: 'login.remove', id: 'claude-you' }, { id: `chg${String(stages)}` });
+        },
+        [APPLY]: (call: Call) => (call.params?.changeId === 'chg1' ? gone : { outcome: 'applied' }),
+        'DELETE /v1/logins/changes/:changeId': { discarded: true },
+      },
+      calls,
+    );
+    await click(view.container.querySelector('[data-login-card-remove]'), 'Remove');
+    await until(() => view.container.querySelector('[data-login-remove]') !== null, 'the confirm card');
+    await click(view.container.querySelector('[data-login-remove] [data-change-submit]'), 'Remove');
+    await until(() => stages === 2, 'the removal staged anew');
+    await until(() => view.container.querySelector('[data-login-remove]') !== null, 'the new confirm card');
+    await click(view.container.querySelector('[data-login-remove] [data-change-submit]'), 'Remove again');
+    await until(() => calls.some(call => call.route === APPLY && call.params?.changeId === 'chg2'), 'the new apply');
+    await view.unmount();
+  });
+
   it('keeps the staged removal through a declined passkey, so Remove can be pressed again, and gives back nothing then', async () => {
     const calls: Call[] = [];
     const declined = Object.assign(new Error('confirm with a passkey'), {

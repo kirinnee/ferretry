@@ -8,7 +8,7 @@ import { Loading } from '@ferretry/app/ui';
 import { useEffect, useRef, useState } from 'react';
 import { changeRefusalExplanation, cn } from '../ui.ts';
 import { type LoginChangeView, type LoginView, REMOVE_IN_USE_SLOT } from '../../contract/index.ts';
-import type { LoginChanges } from '../lib/login-changes.ts';
+import { CHANGE_GONE_SENTENCE, type LoginChanges } from '../lib/login-changes.ts';
 import { Button, ChangeApplyPanel, Segmented } from '../ui.ts';
 import { harnessName } from '../../contract/harness-words.ts';
 
@@ -370,6 +370,12 @@ export function RemoveZone({
     if (result.kind === 'applied') {
       setStaged(null);
       onRemoved();
+      return;
+    }
+    // The held change is gone (it expired): pressing Remove again would apply the same dead id for ever, so ask anew.
+    if (result.sentence === CHANGE_GONE_SENTENCE) {
+      setStaged(null);
+      await ask();
     }
   };
   if (handedOver && daemon !== undefined)
