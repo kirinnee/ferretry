@@ -331,56 +331,85 @@ const PALETTES = [
 /** Where the palette's own page already read under 4.5:1 on train 23n (before the paper), the bar is that number: the paper may not take more. Measured on the same list, same scene. */
 const TODAY_FLOOR: Readonly<Record<string, number>> = { 'afterglow light': 4.2, 'mesh light': 3.99 };
 
+/**
+ * The palettes are dealt into runs of neighbours, each run its own page, and the runs overlap: a page measured 13 palettes one after
+ * another (10 s), three pages measure about four each. Every palette is still measured once, in each mode, on a page with a lead-in:
+ * a run after the first starts by SETTING the palette before it (not measured) so the check "each palette draws its own ground, not its
+ * neighbour's" compares the very same pairs as one page of thirteen did.
+ */
+const RUNS = [
+  [0, 5],
+  [5, 9],
+  [9, PALETTES.length],
+] as const;
+
 describe('Paint keeps small text readable in every palette', () => {
   for (const mode of ['light', 'dark'] as const)
-    it.concurrent(`all 13 palettes, ${mode}, the ferret list on a phone`, async () => {
-      const { context, tab } = await openPage('/d/ws/ferrets', '[data-sbar-session]', 390, mode);
-      try {
-        if (mode === 'light')
-          expect(await statusShapes(), 'working is a circle, waiting a diamond, finished a square').toEqual({
-            working: ['circle'],
-            waiting: ['diamond'],
-            finished: ['square'],
+    for (const [from, to] of RUNS)
+      it.concurrent(`palettes ${String(from + 1)} to ${String(to)} of ${String(PALETTES.length)}, ${mode}, the ferret list on a phone`, async () => {
+        const { context, tab } = await openPage('/d/ws/ferrets', '[data-sbar-session]', 390, mode);
+        try {
+          if (mode === 'light' && from === 0)
+            expect(await statusShapes(), 'working is a circle, waiting a diamond, finished a square').toEqual({
+              working: ['circle'],
+              waiting: ['diamond'],
+              finished: ['square'],
+            });
+          const misses: string[] = [];
+          const grounds: string[] = [];
+          // The lead-in: the palette before this run, set and its ground read, nothing measured.
+          const lead = PALETTES[from - 1];
+          if (lead !== undefined) {
+            await tab.evaluate(name => {
+              document.documentElement.dataset.palette = name;
+            }, lead);
+            await frames(tab);
+            grounds.push(
+              await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()),
+            );
+          }
+          for (const palette of PALETTES.slice(from, to)) {
+            await hideText(tab, false);
+            await tab.evaluate(name => {
+              document.documentElement.dataset.palette = name;
+            }, palette);
+            await frames(tab);
+            grounds.push(
+              await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()),
+            );
+            const items = await tab.evaluate(collect);
+            expect(items.length, `${palette}: the page has text to measure`).toBeGreaterThan(5);
+            await hideText(tab, true);
+            await frames(tab);
+            const stats = await tab.evaluate(measure, { png: await photograph(tab), items });
+            const tightest = items
+              .map((item, i) => ({ item, s: stats[i] as Stat }))
+              .sort((p, q) => p.s.mean - q.s.mean)[0];
+            console.log(
+              `PALETTE ${palette} ${mode}: tightest ${tightest?.item.tag} "${tightest?.item.text}" mean ${tightest?.s.mean.toFixed(2)} worst ${tightest?.s.worst.toFixed(2)}`,
+            );
+            items.forEach((item, i) => {
+              const s = stats[i] as Stat;
+              const large = item.size >= 24 || (item.size >= 18.66 && item.weight >= 700);
+              const bar = Math.min(large ? 3 : 4.5, TODAY_FLOOR[`${palette} ${mode}`] ?? 99);
+              if (s.mean < bar)
+                misses.push(`${palette} ${mode}: ${item.tag} "${item.text}": mean ${s.mean.toFixed(2)}, wants ${bar}`);
+              if (s.worst < 3)
+                misses.push(
+                  `${palette} ${mode}: ${item.tag} "${item.text}": worst pixel ${s.worst.toFixed(2)}, wants 3`,
+                );
+            });
+          }
+          grounds.forEach((bg, i) => {
+            const at = from - (lead === undefined ? 0 : 1) + i;
+            if (i > 0)
+              expect(bg, `${PALETTES[at]} must draw its own ground, not ${PALETTES[at - 1]}'s`).not.toBe(
+                grounds[i - 1],
+              );
           });
-        const misses: string[] = [];
-        const grounds: string[] = [];
-        for (const palette of PALETTES) {
-          await hideText(tab, false);
-          await tab.evaluate(name => {
-            document.documentElement.dataset.palette = name;
-          }, palette);
-          await frames(tab);
-          grounds.push(
-            await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()),
-          );
-          const items = await tab.evaluate(collect);
-          expect(items.length, `${palette}: the page has text to measure`).toBeGreaterThan(5);
-          await hideText(tab, true);
-          await frames(tab);
-          const stats = await tab.evaluate(measure, { png: await photograph(tab), items });
-          const tightest = items
-            .map((item, i) => ({ item, s: stats[i] as Stat }))
-            .sort((p, q) => p.s.mean - q.s.mean)[0];
-          console.log(
-            `PALETTE ${palette} ${mode}: tightest ${tightest?.item.tag} "${tightest?.item.text}" mean ${tightest?.s.mean.toFixed(2)} worst ${tightest?.s.worst.toFixed(2)}`,
-          );
-          items.forEach((item, i) => {
-            const s = stats[i] as Stat;
-            const large = item.size >= 24 || (item.size >= 18.66 && item.weight >= 700);
-            const bar = Math.min(large ? 3 : 4.5, TODAY_FLOOR[`${palette} ${mode}`] ?? 99);
-            if (s.mean < bar)
-              misses.push(`${palette} ${mode}: ${item.tag} "${item.text}": mean ${s.mean.toFixed(2)}, wants ${bar}`);
-            if (s.worst < 3)
-              misses.push(`${palette} ${mode}: ${item.tag} "${item.text}": worst pixel ${s.worst.toFixed(2)}, wants 3`);
-          });
+          expect(misses).toEqual([]);
+        } finally {
+          await context.close();
         }
-        grounds.forEach((bg, i) => {
-          if (i > 0)
-            expect(bg, `${PALETTES[i]} must draw its own ground, not ${PALETTES[i - 1]}'s`).not.toBe(grounds[i - 1]);
-        });
-        expect(misses).toEqual([]);
-      } finally {
-        await context.close();
-      }
-    });
+      });
 });
