@@ -128,7 +128,7 @@ const FILES = {
       status: 'modified',
       additions: 1,
       deletions: 1,
-      patch: '@@ -1,1 +1,1 @@\n-# The beds\n+# The beds and their hours',
+      patch: '@@ -1,1 +1,1 @@\n-# The old beds\n+# The beds and their hours',
     },
   ],
   truncated: false,
@@ -285,6 +285,12 @@ const BEDS = [
   '```',
 ].join('\n');
 
+/** The same page BEFORE the pull request: an older heading, and a link that led to another address behind the same words (a change a picture cannot show). */
+const BEDS_BEFORE = BEDS.replace('# The beds and their hours', '# The old beds').replace(
+  'https://example.com/pump-book',
+  'https://example.com/old-pump-book',
+);
+
 const REPO_AT = `/v1/pulls/${PROJECT}/octo-fake~garden`;
 const ANSWERS: Readonly<Record<string, unknown>> = {
   '/v1/pulls/for-ferret/zoe/project': {
@@ -322,7 +328,11 @@ const linked = (words: string): string => `${words} ${LINKS.pull}`;
 export const githubAnswer = (request: TransportRequest): TransportAnswer | undefined => {
   if (request.method === 'GET') {
     if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
-      return json({ kind: 'text', text: BEDS, sha: 'c'.repeat(40) });
+      return json({
+        kind: 'text',
+        text: request.query?.side === 'base' ? BEDS_BEFORE : BEDS,
+        sha: 'c'.repeat(40),
+      });
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);

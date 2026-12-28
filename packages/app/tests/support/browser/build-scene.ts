@@ -106,6 +106,34 @@ const durianSource: Bun.BunPlugin = {
 };
 
 /**
+ * `durian-diff` (Durian's diff viewer, a second name of the same repository at the release that has it) arrives as SOURCE too, for the same
+ * reason as the package above: each import is resolved to the file its `exports` map names under the `bun` condition. The view is taken from its own
+ * file (as `vite-durian-diff.ts` does: no HTML-string route), its `react/index` import (every part) is the empty set, and the stylesheet is not part of a
+ * scene (the scene's test lays the real one under the page, as the app's build does).
+ */
+const durianDiffSource: Bun.BunPlugin = {
+  name: 'durian-diff-source',
+  setup(build) {
+    const root = (): string =>
+      dirname(Bun.resolveSync('durian-diff/package.json', resolve(workspace, 'packages/plugins/conversation')));
+    build.onResolve({ filter: /^durian-diff\/diff$/u }, () => ({ path: resolve(root(), 'src/diff/index.ts') }));
+    build.onResolve({ filter: /^durian-diff\/diff\/view$/u }, () => ({ path: resolve(root(), 'src/diff/view.tsx') }));
+    build.onResolve({ filter: /^\.\.\/react\/index$/u }, args =>
+      args.importer === resolve(root(), 'src/diff/view.tsx')
+        ? {
+            path: resolve(workspace, 'packages/plugins/conversation/app/hypermedia/durian-diff-shims/no-parts.ts'),
+          }
+        : undefined,
+    );
+    build.onResolve({ filter: /^durian-diff\/styles\.css$/u }, () => ({
+      path: 'durian-diff-styles',
+      namespace: 'durian-diff-empty',
+    }));
+    build.onLoad({ filter: /.*/u, namespace: 'durian-diff-empty' }, () => ({ contents: '', loader: 'js' }));
+  },
+};
+
+/**
  * THE DURIAN WORKER, FOR A SCENE (r12 H11). A message is read by a worker (`plugins/conversation/app/hypermedia/durian-worker.ts`),
  * which the real build emits as a hashed chunk and `durian-spawn.ts` starts under the page's Trusted Types policy. A scene has no
  * Vite and no policy, so `durian-spawn.ts` is replaced by a module that starts the SAME worker module, bundled here, from a blob URL.
@@ -219,7 +247,14 @@ const bundleOf = async (
     entrypoints: [entry],
     target: 'browser',
     throw: false,
-    plugins: [viteAssetUrls, viteDynamicImports, durianSource, durianWorkerForScenes(workerCode), ...privateThemePacks],
+    plugins: [
+      viteAssetUrls,
+      viteDynamicImports,
+      durianSource,
+      durianDiffSource,
+      durianWorkerForScenes(workerCode),
+      ...privateThemePacks,
+    ],
     banner: legacyThemeBanner,
     metafile: true,
   });

@@ -16,6 +16,7 @@ import type { OwnerPayload, PrivateKeyHandle, RelayCrypto } from '../session/wir
 import type { ShellPluginClient } from '../client/daemon-client.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
+import type { MarkdownDiffProvision } from '../prose/markdown-diff.tsx';
 import type { ProseProvision } from '../prose/prose-view.tsx';
 import { PASSKEY_TAKERS, type PasskeyPorts, type PasskeyProvision } from '../passkey/passkey.ts';
 
@@ -382,6 +383,11 @@ export interface ShellProvides {
    * may suspend while it loads (the shell shows its Markdown meanwhile). Any other provider is ignored.
    */
   readonly prose?: ProseProvision;
+  /**
+   * Conversation only (`PROSE_TAKERS`): how a changed Markdown file is drawn as a diff (Durian's own diff viewer). Loaded at the press of
+   * Rendered, never on a first load; the surface draws its own Before and After until it arrives. Any other provider is ignored.
+   */
+  readonly markdownDiff?: MarkdownDiffProvision;
   /** Access only. */
   readonly claims?: (ports: ConnectPorts) => DeviceClaims;
   /** Connections only. */
@@ -836,4 +842,18 @@ export function registeredProseProvider(
 /** The prose view Conversation gave (any other plugin's is ignored), or `undefined`. */
 export function registeredProse(surfaces: readonly SurfaceEntry[]): ProseProvision | undefined {
   return registeredProseProvider(surfaces)?.prose;
+}
+
+/**
+ * The Markdown diff view Conversation gave (any other plugin's is ignored) and the plugin that gave it, or `undefined`.
+ * The plugin is named for the same reason as the prose view's: registered is not allowed.
+ */
+export function registeredMarkdownDiffProvider(
+  surfaces: readonly SurfaceEntry[],
+): { readonly plugin: string; readonly markdownDiff: MarkdownDiffProvision } | undefined {
+  for (const entry of surfaces) {
+    const markdownDiff = shellProvidesOf(entry)?.markdownDiff;
+    if (markdownDiff !== undefined && PROSE_TAKERS.includes(entry.id)) return { plugin: entry.id, markdownDiff };
+  }
+  return undefined;
 }

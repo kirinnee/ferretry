@@ -9,10 +9,10 @@
  * GAP(app: ExternalLink): today's `features/browser/external-link.tsx` (the "Open links in" setting) is not exported yet;
  * a preview's Open is a plain new-tab anchor.
  */
-import { langFromPath, useHighlight, WorkProse } from '@ferretry/app';
+import { langFromPath, MarkdownDiffView, useHighlight, WorkProse } from '@ferretry/app';
 import type { AnchorHTMLAttributes } from 'react';
 
-export { langFromPath, useHighlight, WorkProse };
+export { langFromPath, MarkdownDiffView, useHighlight, WorkProse };
 
 /** An outward link: a real anchor that opens a new tab and hands the opened page nothing of this one. */
 export const ExternalLink = (props: AnchorHTMLAttributes<HTMLAnchorElement>) => (
