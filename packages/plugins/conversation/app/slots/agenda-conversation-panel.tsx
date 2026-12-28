@@ -9,7 +9,7 @@
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatScreen } from '../chat/chat-screen.tsx';
 import { beforePlaceGoes, itemBoxKey, nameItemBox, setBoxTo, takeItemBox, useItemBox } from '../chat/item-box.ts';
@@ -100,6 +100,14 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
     return element;
   });
   const under = useRef<HTMLDivElement | null>(null);
+  // On the page from the first drawing on: what is drawn in it measures itself before the effect below runs (a plain box with five kept lines).
+  const stand = useCallback(
+    (element: HTMLDivElement | null): void => {
+      under.current = element;
+      if (element !== null && !own.isConnected) element.append(own);
+    },
+    [own],
+  );
   const place = shared?.place;
   const key = shared?.key;
   useLayoutEffect(() => {
@@ -148,7 +156,7 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
   );
   return (
     <>
-      <div className="fy-item-box__own" ref={under} />
+      <div className="fy-item-box__own" ref={stand} />
       {createPortal(screen, own)}
     </>
   );

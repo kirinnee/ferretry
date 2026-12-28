@@ -3,10 +3,11 @@
  * ferret's chat is drawn at the foot of that chat; one of the two is on the screen, a line says which, and nothing typed for one can go to the other.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { composerQuoteTarget, daemonFerretScope, getForegroundPinScope } from '@ferretry/app';
+import { composerQuoteTarget, daemonFerretScope, getForegroundPinScope, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, type Mounted, must } from '@ferretry/app/testing';
 import { CloseOverlayProvider, OverlayOwnChatProvider, PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { AgendaConversationPanel } from '../../../../app/slots/agenda-conversation-panel.tsx';
@@ -235,6 +236,27 @@ describe('one message box', () => {
       expect(tray()).toBe(true);
       expect(document.activeElement === field, `the caret, the chat is there: ${chat}`).toBe(true);
     }
+  });
+
+  test('the box is on the page before anything in it measures itself, so a plain one with kept lines opens as high as they are', async () => {
+    writeMdComposePref('off');
+    const measured: boolean[] = [];
+    const height = rememberOwn(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this instanceof HTMLTextAreaElement) measured.push(this.isConnected);
+        return 0;
+      },
+    });
+    try {
+      await open({ item: {} });
+    } finally {
+      height();
+      writeMdComposePref('on');
+    }
+    expect(measured.length).toBeGreaterThan(0);
+    expect(measured).not.toContain(false);
   });
 
   test('over another page (the Inbox, another ferret’s chat) the item keeps a box of its own', async () => {

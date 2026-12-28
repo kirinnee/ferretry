@@ -2,7 +2,8 @@
 import { expect } from 'bun:test';
 import type { Page } from 'playwright-core';
 
-export const BOX = '.fy-composer-input-layer :is(textarea, .fy-live-editor)';
+/** The message box on the screen: a ferret and its open item keep one each, and one of them is out of sight. */
+export const BOX = '.fy-composer-input-layer :is(textarea, .fy-live-editor):not([data-chat-foot="away"] *)';
 export const BUTTON = '[data-quote-button]';
 
 /** The place of the words `text` on the screen, scrolled into view first. */

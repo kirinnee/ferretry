@@ -2663,6 +2663,14 @@ button.fy-context-ring::after {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* ON A PHONE the line takes the room of the row under the box (model, thinking, limits) while an item is open: the foot is as high as without it, so the
+   item keeps its height and its answers stay in sight. What a person switches in that row (Vim, New line) keeps it. */
+@media (max-width: 767.98px) {
+  .kt-chat-surface:has(> .fy-item-box[data-ask-reply])
+    .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip)) {
+    display: none;
+  }
+}
 .fy-box-to__who {
   min-width: 0;
   overflow: hidden;
