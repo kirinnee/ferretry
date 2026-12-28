@@ -87,15 +87,14 @@ const PLANS: Readonly<Record<string, Make>> = {
     const [name = ''] = command.words;
     const { branch } = await github.repository();
     const flow = await workflow(name, github);
-    const { sha, ref } = await github.named(command.value('--ref') ?? branch);
-    if (SHA.test(ref)) return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
+    const { sha, ref, sent } = await github.startsOn(command.value('--ref') ?? branch);
     const versions = await Promise.all(
       [sha, branch].map(async at =>
         text((await github.find(`/contents/${enc(flow.path)}?ref=${encodeURIComponent(at)}`))?.['sha']),
       ),
     );
     return {
-      argv: withFlag(command, '--ref', ref),
+      argv: withFlag(command, '--ref', sent),
       deed: `start workflow ${name}`,
       first: AT_ONCE,
       facts: [
@@ -105,7 +104,7 @@ const PLANS: Readonly<Record<string, Make>> = {
           ? []
           : [`- **This branch has another version of the workflow than ${code(branch)}.**`]),
       ],
-      seen: [flow.seen, sha, versions],
+      seen: [flow.seen, ref, sha, versions],
     };
   },
   'workflow enable': async (command, github) => {
@@ -183,6 +182,8 @@ const PLANS: Readonly<Record<string, Make>> = {
   'variable set': async (command, github) => {
     const name = variableName(command.words[0] ?? '');
     const value = command.value('--body') ?? refuse('Give the value with --body, so the person can be shown it.');
+    // What `gh` sends for an empty value is not known, so nobody is told that it becomes empty.
+    if (value === '') return refuse('An empty value cannot be asked for. Give a value, or delete the variable.');
     const now = await github.find(`/actions/variables/${name}`);
     return {
       deed: `set variable ${name}`,
@@ -190,7 +191,6 @@ const PLANS: Readonly<Record<string, Make>> = {
         now === undefined
           ? `- New variable: ${code(name)}`
           : `- Variable ${code(name)} is now ${short(text(now['value']))}`,
-        ...(value === '' ? ['- It becomes empty'] : []),
       ],
       seen: now === undefined ? null : [now['value'], now['updated_at']],
     };
@@ -219,7 +219,10 @@ const PLANS: Readonly<Record<string, Make>> = {
     const [name = ''] = command.words;
     const now =
       (await github.find(`/labels/${encodeURIComponent(name)}`)) ?? refuse(`There is no label "${name}" here.`);
+    // Without it `gh` refuses to delete a label, and the person's yes would be used up for nothing.
+    if (command.value('--yes') === 'false') return refuse('Leave out --yes=false: gh deletes no label with it.');
     return {
+      argv: command.has('--yes') ? command.argv : [...command.argv, '--yes'],
       deed: `delete label ${name}`,
       ...GONE,
       facts: [

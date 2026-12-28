@@ -97,6 +97,19 @@ export class Reader {
     const sha = branch ?? tag ?? refuse(`GitHub has no branch or tag "${name}" in this repository.`);
     return { sha, ref: `refs/${branch === undefined ? 'tags' : 'heads'}/${name}` };
   }
+
+  /** The branch or tag a workflow starts on. GitHub takes its short name, so that one must mean this branch or tag and no other. */
+  async startsOn(name: string): Promise<{ readonly sha: string; readonly ref: string; readonly sent: string }> {
+    const { sha, ref } = await this.named(name);
+    const [, kind, sent = ''] = /^refs\/(heads|tags)\/(.+)$/su.exec(ref) ?? [];
+    if (kind === undefined) return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
+    const other = kind === 'heads' ? 'tags' : 'heads';
+    if (/^(?:refs|heads|tags)\//u.test(sent) || (await this.commit(`${other}/${sent}`)) !== undefined)
+      return refuse(
+        `GitHub starts a workflow by the short name of its branch or tag, and "${sent}" can mean two things here.`,
+      );
+    return { sha, ref, sent };
+  }
 }
 
 /** The command taken apart: its words, and the one value of each flag. */
