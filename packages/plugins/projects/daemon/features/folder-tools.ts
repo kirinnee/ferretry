@@ -16,7 +16,7 @@ export const PROJECT_FOLDER_DIRENV_WORDS = `This folder is a project, not a repo
 export const WORKTREE_DIRENV_WORDS = `A worktree is a new folder: if it has an .envrc, direnv needs the person's yes once for it. If a command says the .envrc is blocked, ask the person; do not run direnv allow yourself. ${FOOT}`;
 
 /** What the instruction says, from three facts. `undefined` = nothing to say (a repository alone, or a folder no project holds). */
-export function folderToolsWords(facts: {
+function folderToolsWords(facts: {
   readonly place: 'project-folder' | 'worktree' | 'other';
   readonly direnv: boolean;
 }): string | undefined {
