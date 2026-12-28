@@ -4,6 +4,7 @@
  * brings the item again; an item that stands beside the chat already leaves the chat where it is.
  */
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { topicReference } from '@ferretry/core-asks/contract/v2';
 import { isItemTopicPageSlotProps } from '../../contract/index.ts';
 import { TopicTabBody } from '../features/topic-tab-body.tsx';
 import {
@@ -13,6 +14,7 @@ import {
   topicAddress,
   TopicMark,
   useOverlayOwnChat,
+  useQuoteSource,
   useRouter,
 } from '../shell.ts';
 
@@ -21,6 +23,11 @@ export function createItemTopicPage(client: PluginClient) {
   return function ItemTopicPage(props: PanelProps) {
     const { navigate } = useRouter();
     const covers = useOverlayOwnChat() !== undefined;
+    const shown = isItemTopicPageSlotProps(props) ? props.subject : undefined;
+    // Words marked on this page are the topic's, not the item's it stands in.
+    const quoted = useQuoteSource(
+      daemon === undefined || shown === undefined ? undefined : { daemon, token: topicReference(shown) },
+    );
     if (!isItemTopicPageSlotProps(props)) return null;
     const { subject: topic, lead } = props;
     const page = props.tab.id;
@@ -30,7 +37,7 @@ export function createItemTopicPage(client: PluginClient) {
       navigate(topicAddress({ daemon, ferret: lead, topic, page }));
     };
     return (
-      <div className="fy-topic-part">
+      <div className="fy-topic-part" ref={quoted}>
         {daemon === undefined || topic === undefined ? null : (
           <Button className="fy-topic__open" data-open-topic={topic} onClick={open} type="button" variant="quiet">
             <TopicMark /> Open topic

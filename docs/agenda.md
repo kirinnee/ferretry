@@ -232,7 +232,7 @@ Declared gaps: the push itself and the two notification groups are the Surfaces 
 
 The owner sets a topic's autonomy with `fy topic autonomy T12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
-The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the Claude connector's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. What this does not close is in [security.md](security.md#what-this-does-not-protect).
+The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the Claude connector's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. One line of the list says `who: 'owner'`: the yes to a task's design, which lets nothing run or merge by itself, is taken from the owner's `fy` too, and keeps its words and its version all the same. What this does not close is in [security.md](security.md#what-this-does-not-protect).
 
 ## One channel per topic
 
@@ -1248,8 +1248,16 @@ line) and keeps `idea`.
 here"). A choice, a form, a long form or a to-do that a FERRET writes, new or anew, without `context` (or with `not-needed`) is refused in one
 sentence that says what to write (`context-needed.ts`). A Got it may go without, and so may the question "Commit it". It is never held against the
 owner, nor against a part of the daemon that raises through the service (Board, Warden, Loops), and an item stored before still reads and is answered.
-The program sees only that context is missing. What a good one is, is taught: in the start text in short, and with pages and tabs in `fy agenda guide`
+**A context that is too thin goes back once** (point 112: it must be readable by somebody with no clue). A plain program, no model and no cost
+(`context-cold.ts`), judges a context a ferret writes: one short line, "as discussed" and "see above", only numbers and codes, short forms nobody told,
+a repeat of the question, or a first word "it" that names nothing. The ferret gets ONE sentence that says what is missing and the same item sent again
+goes through, so a wrong rule costs one more try, never a lost item. Never held at all: an item with urgency 2 or more, one that is about a sign-in, a
+password, a key or a code, a Got it and "Commit it". The memory of "sent back once" is the daemon's own and a restart forgets it.
+The program otherwise sees only that context is missing. What a good one is, is taught: in the start text in short, and with pages and tabs in `fy agenda guide`
 (`packages/core/asks/cli/lib/guide.ts`), which a ferret reads when it writes one and never at its start.
+
+**A topic is a living report** (point 119). A ferret's `fy topic put` that only adds words or pages after what stood (every old page unchanged, nothing out)
+still goes through, and its answer carries one hint, once per ferret and topic: read all pages, write the whole anew (`append-only.ts`).
 
 What `about` says is also fixed by the start text, not by the program: one short line, **the owner's wish** as it is (nothing before it: "You
 asked: …" is no longer taught, 26 December 2026). When it is the ferret's own idea the item says `idea: true`, a fact and never a way to begin a

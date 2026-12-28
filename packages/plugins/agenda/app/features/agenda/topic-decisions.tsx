@@ -59,6 +59,12 @@ const withOutcome = (
   return sentence === null ? rest : [...rest, { agenda, task, sentence }];
 };
 
+/**
+ * A refusal that lands below the fold on a phone is brought into view ONCE, when it appears: the button then reads as refused. One function
+ * for every drawing: a new one each time is called again at each drawing, and pulled a page the person had scrolled back to the refusal.
+ */
+const intoView = (node: HTMLElement | null): void => node?.scrollIntoView?.({ block: 'nearest' });
+
 function Outcomes({ outcomes }: { readonly outcomes: readonly Outcome[] }) {
   return (
     <>
@@ -67,9 +73,9 @@ function Outcomes({ outcomes }: { readonly outcomes: readonly Outcome[] }) {
           className="fy-topic__error"
           data-decision-outcome={each.agenda}
           data-task={each.task}
-          key={`${each.agenda} ${each.task}`}
-          // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
-          ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
+          // Another sentence is another refusal: a new line, brought into view for itself.
+          key={`${each.agenda} ${each.task} ${each.sentence}`}
+          ref={intoView}
           role="alert"
         >
           {each.sentence}
@@ -493,7 +499,7 @@ export function TopicDecisions({
       <ol className="fy-topic__list" data-decisions="">
         {waiting.map(summary => {
           const itemTo = {
-            to: lead === undefined ? links.agenda(daemon) : links.ask(daemon, lead, summary.id),
+            to: hrefOf(summary.id),
             go: (to: string) => router?.navigate(to),
           };
           return (

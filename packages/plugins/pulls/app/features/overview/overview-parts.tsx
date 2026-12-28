@@ -8,7 +8,7 @@
 import { useScreenHref } from '@ferretry/app';
 import { Loading, RouteLink, useNow } from '@ferretry/app/ui';
 import { GitCommitHorizontal, Tag } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { WatchedPull, WatchedRepo } from '../../../contract/index.ts';
 import { NO_COMMITS_WORD, NO_RELEASE_WORD } from '../../../contract/repo-facts.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
@@ -34,6 +34,7 @@ import {
   repoShape,
   totalWord,
 } from './overview-model.ts';
+import { useOpenedList } from './use-opened-list.ts';
 
 export interface OverviewPartProps {
   readonly client: PullsClient;
@@ -272,13 +273,13 @@ function LocalRepositories({
   readonly linkAccount: boolean;
   readonly onNavigate: (to: string) => void;
 }) {
-  const [all, setAll] = useState(false);
+  const [all, openAll] = useOpenedList(project);
   const shown = all ? local : local.slice(0, LOCAL_SHOWN);
   return (
     <Part
       action={
         local.length > shown.length ? (
-          <button className={QUIET} data-overview-all="local" onClick={() => setAll(true)} type="button">
+          <button className={QUIET} data-overview-all="local" onClick={openAll} type="button">
             All {local.length}
           </button>
         ) : undefined
@@ -323,7 +324,7 @@ const LOCAL_SHOWN = 8;
 export function OverviewRepositories({ client, daemon, project, layout, onNavigate, nowMs }: OverviewPartProps) {
   const read = useProjectView(client, project, true);
   const now = useNow(nowMs);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, expand] = useOpenedList(project);
   if ('sentence' in read) return <>{read.sentence}</>;
   const models = orderedRepos(read.view.repos);
   const shape = repoShape(models.length, layout, expanded);
@@ -363,7 +364,7 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
   );
   const more =
     shape.hidden > 0 ? (
-      <button className={QUIET} data-overview-all="repositories" onClick={() => setExpanded(true)} type="button">
+      <button className={QUIET} data-overview-all="repositories" onClick={expand} type="button">
         All {models.length}
       </button>
     ) : null;

@@ -89,6 +89,19 @@ describe('an item that asks needs its context', () => {
     expect((await put({ ...rest, context: `${CONTEXT} The paint is dry.` })).status).toBe(200);
   });
 
+  test('a poor context goes back once with what is missing, the same item again goes through; an urgent one is never held', async () => {
+    const thin = 'P95 on r3 still over the gate, B did not help.';
+    const poor = choice({ context: thin, newTopic: 'Poor context shed' });
+    const back = await add(poor);
+    expect(back.status).toBe(400);
+    expect(sentence(back)).toStartWith('context is too thin for somebody who knows nothing of it');
+    expect((await add(poor)).status).toBe(200);
+    const urgent = choice({ context: thin, urgency: 2, newTopic: 'Urgent shed' });
+    expect((await add(urgent)).status).toBe(200);
+    const owner = choice({ context: thin, newTopic: 'Owner shed' });
+    expect((await add(owner, human)).status).toBe(200);
+  });
+
   test('never held against the owner, nor a part of the daemon that raises through the service', async () => {
     expect((await add(choice(), human)).status).toBe(200);
     const own = await topics.createItem(

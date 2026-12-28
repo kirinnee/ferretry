@@ -418,6 +418,7 @@ describe('a page the wire allows at its limit is drawn in a bounded few nodes', 
     const root = rich.container;
     for (const tag of ['code', 'strong', 'em', 's', 'ul', 'ol', 'blockquote', 'pre', 'hr'])
       expect(root.querySelector(tag)).not.toBeNull();
+    expect(root.querySelectorAll('.fy-code > pre + .fy-code-copy')).toHaveLength(1);
     await rich.unmount();
     const run = 'r'.repeat(COLLAPSED_CHARS + 50);
     for (const lead of ['- ', '> ', '```\n', '---\n\n']) {

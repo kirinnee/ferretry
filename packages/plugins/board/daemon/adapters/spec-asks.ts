@@ -47,6 +47,8 @@ const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
 
 /** What the title takes of the task's own: "Approve the plan: " is 18 of the 50. */
 const APPROVAL_TITLE_TASK = 32;
+/** What the topic's question takes of the topic's name. */
+const AUTONOMY_TOPIC = 80;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -125,8 +127,10 @@ export class AsksSpecAsks implements SpecAsks {
       agenda: {
         title: 'How should this topic run?',
         topic: AskIdSchema.parse(draft.topic.id),
-        premise:
-          'Work on this topic needs one answer, once: should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+        premise: [
+          `Work on ${draft.title === undefined ? 'this topic' : `the topic “${clipAtWord(draft.title, AUTONOMY_TOPIC)}”`} needs one answer, once.`,
+          'Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+        ].join('\n'),
         context:
           'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
         whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
