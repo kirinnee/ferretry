@@ -138,9 +138,9 @@ export function HeldChangeCard({
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
       <p className="m-0 break-words text-ui leading-base text-fg">
-        {pending.removal === true ? 'The removal of ' : 'A change to '}
-        <strong>{pending.path}</strong> loosens what this machine allows, so it is held. The earlier version stays in
-        effect until you decide.
+        {pending.removal === true ? 'Removing ' : 'This change to '}
+        <strong>{pending.path}</strong> loosens what ferrets and this machine may do. Nothing changes until you allow
+        it. Allow it?
       </p>
       <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6">
         {pending.changes.map(change => (
@@ -185,7 +185,11 @@ export function HeldChangeCard({
           I have looked at the change as it is now
         </Button>
       ) : null}
-      <span className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
+      <span
+        className="sticky bottom-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-soft bg-surface py-2"
+        data-held-change-actions=""
+      >
         {noAllow ? null : (
           <Button
             type="button"
