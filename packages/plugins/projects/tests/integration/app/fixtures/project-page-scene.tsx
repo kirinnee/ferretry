@@ -34,7 +34,7 @@ const plugins = params.get('plugins') ?? 'all';
 const ID = '00000000-0000-4000-8000-000000000001';
 const PROJECT = ProjectInfoSchema.parse({
   id: ID,
-  name: 'lantern',
+  name: params.get('name') ?? 'lantern',
   path: '/fake/lantern',
   source: 'existing-folder',
   createdAt: '2026-08-01T10:00:00.000Z',
