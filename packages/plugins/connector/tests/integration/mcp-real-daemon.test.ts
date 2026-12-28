@@ -241,15 +241,16 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(whole.isError, whole.text).toBe(false);
     // The raw board DOES hold them (the owner's own read is the daemon's, unmasked), so the masking below is the connector's work.
     const raw = (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${region}`)).text;
-    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST]) expect(raw).toContain(secret);
+    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) expect(raw).toContain(secret);
     // The e2e that matters: no credential shape, digest or Vault value reaches Claude, whichever door it leaves by.
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) {
       expect(whole.text, secret.slice(0, 6)).not.toContain(secret);
       expect(list.text).not.toContain(secret);
     }
-    // Each of the four stood in a field this answer gives out: the words around it are there, only the value is not.
-    for (const around of [/The token \S.* was printed by mistake/u, /^device \S/mu, /^digest \S/mu, /^value \S/mu])
-      expect(whole.text).toMatch(around);
+    // The masked places themselves are given out, each with the words around it: no field that held one was left out.
+    expect(whole.text).toContain('The token [redacted] was printed by mistake.');
+    for (const line of [/^device \[redacted\]$/mu, /^digest \[redacted\]$/mu, /^value \[redacted[^\]]*\]$/mu])
+      expect(whole.text).toMatch(line);
     expect(whole.text).toContain(REGION_ASK);
 
     const snoozed = await call('snooze_attention', { item: region, duration: '2h' });
