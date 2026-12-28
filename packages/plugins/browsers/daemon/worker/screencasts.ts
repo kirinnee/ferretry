@@ -187,13 +187,21 @@ export class Screencasts {
     this.casts.set(id, cast);
     session.on('Page.screencastFrame', listener);
     try {
-      await session.send('Page.startScreencast', {
-        format: 'jpeg',
+      const start = {
+        format: 'jpeg' as const,
         quality: 50,
         maxWidth: viewport.width,
         maxHeight: viewport.height,
         everyNthFrame: 1,
-      });
+      };
+      // Chrome keeps at most a few pictures on the way and sends nothing by itself after a late acknowledgement, so a page that stands still would be
+      // left on an older picture when the acknowledgements are held to a pace. `sendLastFrame` makes Chrome keep the newest and send it with the next
+      // acknowledgement. A Chrome that does not know the option refuses the start or ignores it: refused, the cast starts again without it.
+      try {
+        await session.send('Page.startScreencast', Object.assign({}, start, { sendLastFrame: true }));
+      } catch {
+        await session.send('Page.startScreencast', start);
+      }
     } catch (error) {
       if (this.casts.get(id) === cast) await this.end(id, false);
       throw error;

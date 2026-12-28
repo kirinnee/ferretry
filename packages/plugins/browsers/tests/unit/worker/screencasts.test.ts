@@ -4,15 +4,23 @@ import type { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
-function rig(options: { refuseStart?: boolean } = {}) {
+function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean } = {}) {
   const tab = { closed: false, broken: false, instant: false, shown: false, resizes: 0 };
   const clock = { now: 0 };
   const sent: string[] = [];
+  const starts: Record<string, unknown>[] = [];
   const events: Array<{ readonly type: string; readonly pageId?: unknown }> = [];
   const listeners = new Set<unknown>();
   const session = {
-    send: async (method: string) => {
+    send: async (method: string, params?: Record<string, unknown>) => {
       sent.push(method);
+      if (method === 'Page.startScreencast') starts.push(params ?? {});
+      if (
+        method === 'Page.startScreencast' &&
+        options.refuseLastFrameOption === true &&
+        params?.['sendLastFrame'] !== undefined
+      )
+        throw new Error('Invalid parameters');
       if (method === 'Page.startScreencast' && options.refuseStart === true) throw new Error('Target closed');
     },
     on: (_: string, listener: unknown) => void listeners.add(listener),
@@ -96,6 +104,7 @@ function rig(options: { refuseStart?: boolean } = {}) {
       .filter(event => event.type === 'screencast-frame')
       .map(event => (event as unknown as { dataBase64: string }).dataBase64);
   return {
+    starts,
     picture,
     pictures,
     casts,
@@ -124,6 +133,32 @@ function rig(options: { refuseStart?: boolean } = {}) {
 }
 
 const VIEWPORT = { width: 390, height: 700 };
+
+describe('Screencasts — the start of a cast', () => {
+  it('asks Chrome to keep its newest picture for the next acknowledgement', async () => {
+    const r = rig();
+    await r.watch();
+    expect(r.starts).toHaveLength(1);
+    expect(r.starts[0]?.['sendLastFrame']).toBe(true);
+    expect(r.starts[0]?.['format']).toBe('jpeg');
+  });
+
+  it('starts again without the option when Chrome does not know it, and the cast works', async () => {
+    const r = rig({ refuseLastFrameOption: true });
+    await r.watch();
+    expect(r.starts).toHaveLength(2);
+    expect(r.starts[1]?.['sendLastFrame']).toBeUndefined();
+    expect(r.casts.has('page-1')).toBe(true);
+  });
+
+  it('fails the start when Chrome refuses it with and without the option, as it always did', async () => {
+    const r = rig({ refuseStart: true });
+    r.tab.instant = true;
+    await expect(r.casts.start(r.page, VIEWPORT)).rejects.toThrow('Target closed');
+    expect(r.starts).toHaveLength(2);
+    expect(r.casts.has('page-1')).toBe(false);
+  });
+});
 
 describe('Screencasts — a picture that Chrome hands over late', () => {
   it('ends on the newer picture when an older one overtakes inside Chrome, and acknowledges both', async () => {
