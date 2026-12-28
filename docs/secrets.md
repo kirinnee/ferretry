@@ -4079,6 +4079,7 @@ the launch refuses too. A successful repair supplies:
   shared kernel identity-bound removal work (K1); the separate managed scopes alone do not close them.
 - **One instruction**: `gh` here is Ferretry's; it acts as the linked account; it refuses `auth`, `config`, extensions,
   aliases, codespaces and commands that check out or clone; use `git`.
+- **A computer without `gh` gets Ferretry's own** ("Ferretry's own `gh`", below): nobody is asked, and nobody installs anything.
 
 **The pane never holds a token.** The part sets no `GH_TOKEN`, `GITHUB_TOKEN` or `GH_ENTERPRISE_TOKEN`, and the launch
 refuses any `pane-env` part that names one (or `PATH`, `HOME`, a harness home, any `FY_*`, a `${secret…}` value). The
@@ -4114,7 +4115,8 @@ after the first `--` is passed byte for byte. It waits for the daemon's own budg
 `pr checks --watch`, plus a margin), not the CLI's default 60 s.
 
 **Which `gh` gets a token.** The daemon never starts `gh` by bare name. Both `gh` and `git` are selected in fixed order:
-`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, the owner's `~/.nix-profile/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, Ferretry's own Nix profile
+`~/.local/share/ferretry/nix/now/bin` (only for the daemon of the default home), the owner's `~/.nix-profile/bin`,
 `/etc/profiles/per-user/<OS username>/bin`, `/nix/var/nix/profiles/default/bin`, `/run/current-system/sw/bin`, then
 `/usr/bin` and `/bin`. Arbitrary pane/daemon PATH entries do not enter that list. Canonical Homebrew/Linuxbrew targets
 must stay in the fixed prefix's bin or the matching gh/git Cellar package; Nix profile links must resolve into the store.
@@ -4129,6 +4131,19 @@ environment. The `gh` child gets only the canonical bound `git` and `gh` directo
 The bound git directory comes first so a different git beside gh cannot shadow it. This supports separate Nix-store
 packages and user-owned Homebrew locations without inheriting pane/profile directories. User-owned programs outside the
 fixed package-manager locations are refused. The service-unit filtering and execution-time binding cover different starts.
+
+**Ferretry's own `gh`.** Where the computer has no trusted `gh` of its own, Ferretry brings GitHub's release: one version, pinned per system
+by size and SHA-256 (`daemon/lib/gh-release.ts`, never "latest"), from github.com and its two file hosts alone, with no token in the request.
+It is fetched without a question (about 15 MB) once a project is linked to an account: at the daemon's start, when a project is linked, when a
+ferret starts in one and when its `gh` finds none; that call waits up to a minute. One download at a time; after a failure the next try
+waits 1, 5, 15, then 60 minutes, and the project's GitHub settings say why, with "Try again". It lies in this plugin's own folder, which is on
+nobody's search path and is **not** put into the `PATH` of the `gh` child: a `git` planted beside it is never found.
+A ferret can write in that folder, so the place proves nothing: the whole file is compared with the SHA-256 compiled into the daemon right
+before EVERY start, never remembered by time or size, and one that differs is thrown away and fetched again. **What this claims is only that the
+program is the right one, never that the token is safe from a ferret:** between the look and the start a process of the same user could change
+the file, and such a process can read the token from the `gh` child's own environment anyway. A sealed copy in memory (Linux) would close that
+moment and is worth it only once the token leaves the environment. A trusted `gh` of the computer comes first however old it is. A new version
+of ours, its security fixes included, comes with a Ferretry release; a nightly row reminds us when the pin is older than 60 days.
 
 **`fy gh-doctor`** (run in a pane) warns when `command -v gh` is not the shim (the first `gh` on `PATH` is somewhere
 else: a shell rc moved `PATH`), when the pane was not started with the shim, or when a GitHub token variable is set in

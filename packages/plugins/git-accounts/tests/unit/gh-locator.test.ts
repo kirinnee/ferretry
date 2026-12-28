@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { ghLocator } from '../../daemon/lib/gh-locator.ts';
+import { ghLocator as locatorOf } from '../../daemon/lib/gh-locator.ts';
 import { testClient } from './run-folder.ts';
 import { userInfo } from 'node:os';
+
+/** The locator where Ferretry has no `gh` of its own to give: what these rows ask is only which program of the COMPUTER is taken. */
+const ghLocator = (
+  ports: Parameters<typeof locatorOf>[0],
+  own: Parameters<typeof locatorOf>[1] = {
+    program: async () => {
+      throw new Error('no gh of the computer');
+    },
+  },
+) => locatorOf(ports, own);
 
 const HOME = '/h/.fy';
 
@@ -57,6 +67,100 @@ describe('which gh runs with a token', () => {
       expect((await run()).program).toBe('/nix/store/fixed-profile/bin/gh');
     }
   });
+  test('Ferretry’s own Nix folder counts for the daemon of the default home, and for no other', async () => {
+    const own = '/home/synthetic/.local/share/ferretry/nix/now/bin';
+    const at = (home: string | undefined) =>
+      ghLocator({
+        home: () => '/home/synthetic',
+        daemonPath: () => '/usr/bin',
+        which: async (name, options) => (options.directories.includes(own) ? `${own}/${name}` : undefined),
+        stateHomeHolding: async path => (path === '/home/synthetic/.ferretry' ? home : undefined),
+        bindProgram: async named => testClient(`/nix/store/setup/bin/${named.split('/').at(-1)}`),
+      })();
+    expect((await at('/home/synthetic/.ferretry')).program).toBe('/nix/store/setup/bin/gh');
+    await expect(at(undefined)).rejects.toThrow('no gh program was found');
+  });
+
+  test('gh --jq takes a jq of the Nix store once the kernel has bound it, and refuses one it has not', async () => {
+    const formatter = async (bound: boolean, program = '/nix/store/made-up-jq/bin/jq') => {
+      const launch = await ghLocator({
+        home: () => '/home/synthetic',
+        daemonPath: () => '/usr/bin',
+        which: async name => (name === 'gojq' ? undefined : `/home/synthetic/.nix-profile/bin/${name}`),
+        stateHomeHolding: async () => undefined,
+        bindProgram: async named =>
+          named.endsWith('/jq')
+            ? bound
+              ? testClient(program)
+              : undefined
+            : testClient(`/nix/store/made-up/bin/${named.split('/').at(-1)}`),
+      })();
+      return await launch.formatter();
+    };
+    expect((await formatter(true)).program).toBe('/nix/store/made-up-jq/bin/jq');
+    await expect(formatter(false)).rejects.toThrow('Leave --jq out');
+    // A link in the profile that leads out of the store, and a file of another name in it.
+    await expect(formatter(true, '/home/synthetic/bin/jq')).rejects.toThrow('Leave --jq out');
+    await expect(formatter(true, '/nix/store/made-up-jq/bin/other')).rejects.toThrow('Leave --jq out');
+  });
+
+  test('no gh of the computer’s own: ours runs, and its folder is NOT in the PATH its git is found by', async () => {
+    const own = `${HOME}/state/git-accounts/downloads/gh/1.2.3/gh`;
+    let checked = 0;
+    const launch = await ghLocator(
+      {
+        home: () => '/home/synthetic',
+        daemonPath: () => '/usr/bin',
+        which: async name => (name === 'git' ? '/usr/bin/git' : undefined),
+        stateHomeHolding: inHome,
+        bindProgram: async program => testClient(program),
+      },
+      {
+        program: async () => ({
+          program: own,
+          verify: async () => {
+            checked += 1;
+            return true;
+          },
+        }),
+      },
+    )();
+    expect(launch.program).toBe(own);
+    // A ferret can write into that folder: a planted git beside our gh would be handed the token.
+    expect(launch.path).toBe('/usr/bin:/bin');
+    expect(await launch.verify()).toBe(true);
+    expect(checked).toBe(1);
+  });
+
+  test('a gh of the computer’s own comes first; a look that could not be made is a refusal, never a download', async () => {
+    let asked = 0;
+    const own = {
+      program: async () => {
+        asked += 1;
+        return testClient('/never');
+      },
+    };
+    const at = (stateHomeHolding: (path: string) => Promise<string | undefined>) =>
+      ghLocator(
+        {
+          home: () => '/home/synthetic',
+          daemonPath: () => '/usr/bin',
+          which: async name => `/usr/bin/${name}`,
+          stateHomeHolding,
+          bindProgram: async program => testClient(program),
+        },
+        own,
+      )();
+    expect((await at(async () => undefined)).program).toBe('/usr/bin/gh');
+    await expect(
+      at(async path => {
+        if (path === '/usr/bin/gh') throw new Error('fence');
+        return undefined;
+      }),
+    ).rejects.toThrow('could not check where the gh program is');
+    expect(asked).toBe(0);
+  });
+
   test('S3: a Nix profile must resolve into the Nix store', async () => {
     const run = ghLocator({
       home: () => '/home/synthetic',
