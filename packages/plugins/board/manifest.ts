@@ -934,6 +934,10 @@ export default definePlugin({
             help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
           },
           {
+            flag: '--topic <topic>',
+            help: 'the topic of yours the task belongs to (T12), when the wish names one or continues one; only while the task stands on none',
+          },
+          {
             flag: '--less-risk <why>',
             help: 'a next task of a Discovery only: why it risks less than the triage of the wish it came out of said',
           },

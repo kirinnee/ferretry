@@ -316,6 +316,14 @@ describe('WorkController.triage', () => {
     ]);
   });
 
+  it('should send the topic as people write it, and refuse a word that is none', async () => {
+    const { gateway, work } = controller();
+    await work.triage('F7', { ...FLAGS, topic: '#T12' });
+    await work.triage('F7', { ...FLAGS, topic: 'T12' });
+    should(gateway.triages.map(each => each.request.topic)).eql(['A12', 'A12']);
+    await should(work.triage('F7', { ...FLAGS, topic: 'Shop engine' })).be.rejectedWith(/--topic: "Shop engine"/);
+  });
+
   it('should leave the loop out of the request when no flag names it', async () => {
     const { gateway, work } = controller();
 
