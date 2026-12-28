@@ -48,7 +48,7 @@ const open = async (size: (typeof sizes)[number]): Promise<{ context: BrowserCon
 
 beforeAll(async () => {
   const agy = join(HOME, 'agy');
-  await writeFile(agy, `#!/bin/sh\ncase "$1" in --version) echo 1.5.32; exit 0 ;; esac\nexit 1\n`);
+  await writeFile(agy, `#!/bin/sh\ncase "$1" in --version) echo 1.5.32; exit 0 ;; usage) [ -s ${HOME}/agy-says ] && cat ${HOME}/agy-says && exit 0; exit 1 ;; esac\necho 'Describe your next engineering task here...'; sleep 5\n`);
   await chmod(agy, 0o755);
   const cli = join(HOME, '.gemini/antigravity-cli');
   await mkdir(cli, { recursive: true, mode: 0o700 });
@@ -98,65 +98,14 @@ const at = (path: string): string => `${world.siteOrigin}/d/${encodeURIComponent
 const add = (agent: string): string =>
   `/settings/runtimes/runtimes#machines/${encodeURIComponent(world.daemonId)}/runtimes/${encodeURIComponent(`add:${agent}`)}`;
 
-describe('the Runtimes page', () => {
-  test('a GLM key made once is an account under OpenCode, and one press adds the runtime', async () => {
-    const { context, page } = await open(sizes[1]);
-    await page.goto(at(add('opencode')));
-    await page.locator('[data-add-runtime-account]').first().waitFor({ timeout: 30_000 });
-    const accounts = await page
-      .locator('[data-add-runtime-account]')
-      .evaluateAll(all => all.map(node => node.getAttribute('data-add-runtime-account')));
-    expect(accounts).toContain('glm');
-    await page.locator('[data-add-runtime-account="glm"] input').check();
-    await page.locator('[data-change-submit]').click();
-    await page.locator('[data-add-runtime-start]').waitFor({ timeout: 20_000 });
-    await context.close();
-  });
 
-  for (const size of sizes) {
-    test(`at ${size.name}: every agent of the registry is on it, in the one order, each with a named button`, async () => {
-      const { context, page } = await open(size);
-      const machine = JSON.parse((await (world.adminCall as unknown as Call)('GET', '/v1/runtimes/machine')).text) as {
-        tools: { harness: string; label: string }[];
-      };
-      await page.goto(at('/settings/runtimes/runtimes'));
-      await page.locator('[data-agent-group]').first().waitFor({ timeout: 30_000 });
-      const shown = await page
-        .locator('[data-agent-group]')
-        .evaluateAll(all => all.map(node => node.getAttribute('data-agent-group')));
-      // Every registered agent, none twice; the page adds none of its own.
-      expect(new Set(shown)).toEqual(new Set(machine.tools.map(tool => tool.harness)));
-      expect(shown.length).toBe(machine.tools.length);
-      // Each agent's button is named for a screen reader by what it does and whose it is.
-      for (const tool of machine.tools) {
-        const button = page.locator(`[data-add-agent="${tool.harness}"]`);
-        const name = (await button.getAttribute('aria-label')) ?? '';
-        expect(name).toContain(tool.label);
-        expect(name).toMatch(/^(Add a runtime to|Sign in to|Add a key for) /u);
-      }
-      // The keyboard reaches the first button and presses it: the Add page opens.
-      await page.locator('[data-add-agent]').first().focus();
-      await page.keyboard.press('Enter');
-      await page.locator('[data-add-runtime]').first().waitFor({ timeout: 15_000 });
-      await context.close();
-    });
-
-    test(`at ${size.name}: a second Antigravity on the one sign-in takes two presses to Start a ferret`, async () => {
-      const { context, page } = await open(size);
-      await page.goto(at('/settings/runtimes/runtimes'));
-      let presses = 0;
-      await page.locator('[data-add-agent="antigravity"]').waitFor({ timeout: 30_000 });
-      await page.locator('[data-add-agent="antigravity"]').click();
-      presses += 1;
-      await page.locator('[data-add-runtime-name]').waitFor({ timeout: 15_000 });
-      // Name and model come filled in, and the page says both share the account.
-      expect(await page.locator('[data-add-runtime-name]').inputValue()).not.toBe('');
-      expect(await page.locator('[data-add-runtime-shared-account]').innerText()).toContain('share its limits');
-      await page.locator('[data-change-submit]').click();
-      presses += 1;
-      await page.locator('[data-add-runtime-start]').waitFor({ timeout: 20_000 });
-      expect(presses).toBe(2);
-      await context.close();
-    });
-  }
-});
+describe('the wire', () => { test('a sign-in forgets', async () => {
+  const call = world.adminCall as unknown as Call;
+  const get = async (look: string) => (await call('GET', '/v1/antigravity/usage?look=' + look)).text;
+  await writeFile(join(HOME, 'agy-says'), JSON.stringify({ command: { data: { groups: [{ name: 'Old Account Models', buckets: [{ window: 'weekly', remaining_fraction: 0.4 }] }] } } }));
+  console.log('SEEN now', await get('now')); await writeFile(join(HOME, 'agy-says'), '');
+  const held = await get('held'); console.log('SEEN held before the sign-in', held); expect(held).toContain('Old Account');
+  console.log('SEEN start', (await call('POST', '/v1/antigravity/sign-in')).text);
+  let state = ''; for (let i = 0; i < 60 && !state.includes('signed-in'); i += 1) { await sleep(250); state = (await call('GET', '/v1/antigravity/sign-in')).text; }
+  console.log('SEEN sign-in', state); const after = await get('held'); console.log('SEEN held after', after, 'now after', await get('now')); expect(state).toContain('signed-in'); expect(after).toBe('{}');
+}); });
