@@ -619,7 +619,7 @@ written is not there.
 | Tab        | What stands in it                                                                                                                                                                        |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms**                      |
-| Design     | only when its Discovery put one out: what was found, then its pages, one version at a time, with the button for the yes to exactly that version. It takes the place of the Discovery tab |
+| Design     | only when its Discovery put one out: what was found, then its pages (it opens on the first of them), one version at a time, with the button for the yes to exactly that version. It takes the place of the Discovery tab |
 | Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                                        |
 | Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                                                   |
 | Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                                         |

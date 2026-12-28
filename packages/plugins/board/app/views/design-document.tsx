@@ -187,7 +187,10 @@ function DesignReading({
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
   const found = useMemo(() => discoveryText(task), [task]);
-  const open = place.page ?? (found === null ? pages[0]?.id : FOUND_PAGE);
+  // It opens on the first page of the design: what was found stands before it in the list. An address that names no page of it opens there too.
+  const first = pages[0]?.id ?? FOUND_PAGE;
+  const asked = place.page === FOUND_PAGE ? found !== null : pages.some(page => page.id === place.page);
+  const open = asked && place.page !== undefined ? place.page : first;
   const { markOf, was, unread, onEnd } = usePageReads(store, machine, design, open);
   const words = useMemo(() => pages.find(page => page.id === open), [pages, open]);
   const changes = useMemo<ChangeReads | null>(() => {
@@ -247,8 +250,7 @@ function DesignReading({
   const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
   // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
   const [looked, setLooked] = useState<PageShown | null>(null);
-  const onScreen = (all.find(page => page.id === open) ?? all[0])?.id;
-  const stands = looked?.whole === true && looked.page === onScreen && looked.version === version;
+  const stands = looked?.whole === true && looked.page === open && looked.version === version;
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, and every page is here and could be read.
   const whole = stands && missing.length === 0 && coming === 0;
   const tell = useRef(onDesign);
@@ -317,6 +319,7 @@ function DesignReading({
         headRef={line}
         note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}
+        first={first}
         page={place.page}
         onEnd={onEnd}
         onShown={setLooked}
