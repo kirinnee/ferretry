@@ -235,7 +235,7 @@ export function Frame() {
               </div>
               <div className="fy-columns">
                 <main className="fy-main" data-machine-offline={away ? '' : undefined} data-slot="main" ref={setMainEl}>
-                  {chat ? <ChatMenu /> : null}
+                  {chat ? <ChatMenu covered={over !== undefined} /> : null}
                   <PageScrollRegion entryKey={entryKey} memory={scroll}>
                     {stop === undefined ? (
                       <PluginLayoutHost route={route} daemon={daemon}>

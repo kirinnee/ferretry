@@ -191,6 +191,13 @@ const leaveTheItemThatOpened = async (): Promise<void> => {
   expect(new URL(page.url()).pathname, 'the chat of the ferret').toMatch(/\/ferrets\/[^/]+\/chat$/u);
 };
 
+/** ONE MESSAGE BOX: the item's own box stands at the foot of its ferret's chat, under the sheet, never in it. */
+const ITEM_BOX = '[data-chat-foot="here"][data-ask-reply]';
+const itemBox = () =>
+  page.locator(`${ITEM_BOX} textarea, ${ITEM_BOX} [contenteditable="true"], ${ITEM_BOX} [role="textbox"]`).first();
+const typedIn = async (): Promise<string> =>
+  (await itemBox().evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '')).trim();
+
 /** Closes the first-run banners ("Connected", "Notifications are off") so a picture shows the deck, not them. */
 const closeBanners = async (): Promise<void> => {
   // The machine-name card shows the server host name: it is closed with "Not now" before any picture.
@@ -1115,16 +1122,9 @@ test('An item over the chat stands over the chat column only; its unsent words s
   expect(before.sideReachable, "the middle of the side panel is the panel's own").toBe(true);
   expect(before.modal, 'not modal beside a side panel').toBeNull();
   // Unsent words in the item's own box.
-  const words = page
-    .locator(
-      '[data-ask-page] [data-ask-reply] textarea, [data-ask-page] [data-ask-reply] [contenteditable="true"], [data-ask-page] [data-ask-reply] [role="textbox"]',
-    )
-    .first();
-  await words.click();
+  await itemBox().click();
   await page.keyboard.type(OWN_WORDS);
-  const typed = async () =>
-    (await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '')).trim();
-  expect(await typed(), 'the words are in the box').toContain(OWN_WORDS);
+  expect(await typedIn(), 'the words are in the box').toContain(OWN_WORDS);
   // A press inside the side panel does not close the item.
   const side = before.side;
   if (side !== null) await page.mouse.click(side.x + side.w / 2, 400);
@@ -1144,12 +1144,13 @@ test('An item over the chat stands over the chat column only; its unsent words s
   console.log('OVL item back to size:', JSON.stringify(back));
   expect(back.sheet, 'back to size shows it again').toBe('visible');
   expect(Math.abs((back.panel?.r ?? 0) - (back.chat?.r ?? 1)), 'in the chat column again').toBeLessThanOrEqual(1);
-  expect(await typed(), 'the unsent words are still in the item box').toContain(OWN_WORDS);
+  expect(await typedIn(), 'the unsent words are still in the item box').toContain(OWN_WORDS);
 });
 
-// PHONE: an item opened over a ferret's chat covers the whole page and is modal, as before (no side panel on a phone, so no chat column to stand over).
+// PHONE: over its own ferret's chat the item leaves two things in sight: the chat's head, where a press only closes it, and the ONE message box, which is
+// in use. So it is not modal; Tab goes through the item and that box, never into the head. With no chat of its ferret under it, it is the whole page, modal.
 // The way a finger goes: the agenda number under the box opens the LIST that grows out of the box's foot; a press on an item opens the sheet.
-test('On a phone an item opened over the chat covers the whole page and is modal, as before', async () => {
+test('On a phone an item over its own chat leaves only itself and the message box in reach; with no such chat under it, it is modal', async () => {
   await raise(
     'ph',
     'Which road for the Friday delivery van',
@@ -1169,15 +1170,46 @@ test('On a phone an item opened over the chat covers the whole page and is modal
   if (await row.isVisible()) await row.click();
   await page.locator('[data-overlay-screen]').first().waitFor({ timeout: 30_000 });
   await sleep(800);
-  const o = await page.evaluate(() => {
-    const b = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
-    return {
-      w: Math.round(b?.width ?? 0),
-      modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
-      vw: window.innerWidth,
-    };
-  });
+  const look = () =>
+    page.evaluate(() => {
+      const b = document.querySelector('.fy-overlay__panel')?.getBoundingClientRect();
+      return {
+        w: Math.round(b?.width ?? 0),
+        modal: document.querySelector('.fy-overlay__panel')?.getAttribute('aria-modal') ?? null,
+        vw: window.innerWidth,
+      };
+    });
+  const o = await look();
   console.log('OVL phone item:', JSON.stringify(o));
-  expect(o.modal, 'modal on a phone').toBe('true');
+  expect(o.modal, 'the box under it is in use, so nothing says that the rest cannot be reached').toBeNull();
   expect(o.w, 'the sheet takes the whole width').toBeGreaterThanOrEqual(o.vw - 1);
+  const been = new Set<string>();
+  for (let step = 0; step < 80; step += 1) {
+    await page.keyboard.press('Tab');
+    been.add(
+      await page.evaluate(() => {
+        const at = document.activeElement;
+        if (at === null || at === document.body) return 'nothing';
+        if (at.closest('.fy-overlay__panel') !== null) return 'item';
+        if (at.closest('[data-chat-foot="here"]') !== null) return 'box';
+        return at.closest('[data-chat-menu], [data-ferret-header], [data-phone-tab-row], .fy-chat-log') === null
+          ? 'elsewhere'
+          : 'chat behind';
+      }),
+    );
+  }
+  console.log('OVL phone Tab:', JSON.stringify([...been]));
+  expect(been.has('item'), 'Tab goes through the item').toBe(true);
+  expect(been.has('box'), 'and through its message box').toBe(true);
+  expect(been.has('chat behind'), 'never into the chat behind them').toBe(false);
+  await itemBox().click();
+  await page.keyboard.type(OWN_WORDS);
+  expect(await typedIn(), 'the box takes words').toContain(OWN_WORDS);
+  // The same item from the Agenda, opened cold: no chat of its ferret lies under it.
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`);
+  await row.waitFor({ timeout: 60_000 });
+  await row.click();
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 30_000 });
+  await sleep(800);
+  expect((await look()).modal, 'the whole page is the item: modal').toBe('true');
 });

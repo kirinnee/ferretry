@@ -27,6 +27,7 @@ import { daemonHomeHref } from '../router/routes.ts';
 import type { Route, RouteTable } from '../router/routes.ts';
 import { HeldRoute, useRouter } from '../router/router.tsx';
 import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
+import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DeadComputerBar } from './dead-computer.tsx';
 import { stopOf } from './machine-stop.ts';
@@ -160,6 +161,16 @@ export const OverlayOwnChatProvider = OwnChat.Provider;
  * call's controls move to the call bar then, as they do on every other page.
  */
 export const usePageCovered = (): boolean => useContext(PageCovered);
+/**
+ * A PHONE'S HEAD OF THE CHAT UNDER AN ITEM (the Menu button, the ferret's own row, its tabs) is in sight above the sheet, but a press there only closes
+ * the item. The sheet claims nothing about the rest of the page there (the message box under it is in use), so the head itself is `inert`: Tab and a
+ * screen reader have the item and the box, nothing else. It reads the address alone, so it ends in the very step that takes the item away.
+ */
+export const useHeadCovered = (): boolean => {
+  const covered = usePageCovered();
+  const phone = useLayoutMode() === 'drawer';
+  return covered && phone;
+};
 
 /**
  * What the frame draws as its page: with an overlay on the address, the held page under it (read by everything in it as the route),

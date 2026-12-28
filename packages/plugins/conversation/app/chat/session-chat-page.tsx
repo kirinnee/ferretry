@@ -32,6 +32,7 @@ import {
   useReferenceProofs,
   useLiveActivity,
   PageCoveredProvider,
+  useHeadCovered,
   usePageCovered,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
@@ -368,6 +369,7 @@ export function SessionChatPage({
     daemonFerretKey(daemonFerretScope(daemonConnection(daemonId), ferretId, overItem?.id)),
   );
   const covered = usePageCovered() && (overItem === undefined || itemInBox);
+  const headCovered = useHeadCovered();
   const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
   const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
@@ -855,7 +857,11 @@ export function SessionChatPage({
                 data-session={ferretId}
               >
                 {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
-                {askId === undefined ? header : null}
+                {askId === undefined ? (
+                  <div className="contents" inert={headCovered}>
+                    {header}
+                  </div>
+                ) : null}
                 {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
                 {embedded || session.movedTo !== undefined ? (
                   chat
