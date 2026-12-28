@@ -15,7 +15,7 @@ import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
-import type { InputRequest } from '../../../contract/index.ts';
+import { type InputRequest, InputsChanged } from '../../../contract/index.ts';
 import { listAllInputRequests, observeInput } from '../../lib/input-api.ts';
 import { asksCode, titleWords } from '../../lib/input-card.ts';
 import type { VaultClient } from '../../shell.tsx';
@@ -62,7 +62,14 @@ export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient
         each.kind === 'open' ? [inputCard(client, each.request, names.get(each.request.sessionId))] : [],
       );
     },
-    subscribe: changed => client.subscribe?.(AsksChangedV2, changed) ?? (() => undefined),
+    // Both wake-ups: the ask is announced a moment BEFORE the machine holds the request it stands for, so Vault's own
+    // `InputsChanged` (sent when the list really holds the new state) is the one that cannot be missed.
+    subscribe: changed => {
+      const stops = [client.subscribe?.(AsksChangedV2, changed), client.subscribe?.(InputsChanged, changed)];
+      return () => {
+        for (const stop of stops) stop?.();
+      };
+    },
   };
 }
 

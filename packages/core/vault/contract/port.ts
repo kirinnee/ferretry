@@ -344,6 +344,13 @@ export const VaultPort = definePort<VaultApi>('vault');
 /** The set of secret names changed (never a value). A wake-up. */
 export const SecretsChanged = defineEvent('vault.secrets-changed', z.strictObject({ generation: z.number().int() }));
 
+/**
+ * The list of open input requests moved: one was raised (and is now held), or one ended. An empty wake-up: no id, no ferret,
+ * no words. The ask is announced a moment BEFORE the request is held, so a reader that hears only the ask can read a list
+ * without it; this one is sent when the list really holds the new state.
+ */
+export const InputsChanged = defineEvent('vault.inputs-changed', z.strictObject({}));
+
 /** A hold began or ended on a target; the guard generation moved. A wake-up; the truth is `OutputGuard`. */
 export const HoldsChanged = defineEvent(
   'vault.holds-changed',

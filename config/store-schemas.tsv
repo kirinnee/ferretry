@@ -153,6 +153,7 @@ logins:model-lists/*.json	json	1	0	bdcfff0c63f527f713a016c086811cae909914555dc8c
 logins:models.json	json	1	0	b77490e5cefd8d643ece9feb459c7019c057b7138b6eb64f27b72bf5a91e813d	initial
 logins:notices.json	json	1	0	c16a8e484be11a1c194bb2e371bead643008efe66fccf6f57ab75e49de722d2b	initial
 logins:passive-assignments.json	json	1	0	feed8d6d7749e96cb51aa3142bfc01a6b9f19dec26ea1c815df2721109e0fc6b	initial
+logins:quota-history.json	json	1	0	cf8b10c50d2f8ff1904baa44911fe8e6a815887b740c67efd3bbcfa2e2e0f512	initial
 loops:loops.sqlite	sqlite	1	56	8b8e911aaf9666045474b34210635f4d83cb0de5fd512f4e3cacc986a3466179	earlier
 loops:loops.sqlite#findings.json	column	1	0	fdc164559fc9b2d4e241d6c0224d7d42367aa0d98c1f57f08eb685736bb1f6db	initial
 loops:loops.sqlite#round_judged.needs	uncovered	0	0	-	NeedMarks, an interface only: no schema on either side
