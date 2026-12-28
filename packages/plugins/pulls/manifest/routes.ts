@@ -2,6 +2,7 @@ import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
 import {
   FERRET_PROJECT_ROUTE,
+  LINK_NAMES_ROUTE,
   FERRET_PULL_ROUTE,
   FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
@@ -37,6 +38,15 @@ export const PULLS_ROUTES = [
   route('GET /v1/pulls/watch', {
     minimum: 'operator',
     caller: 'any',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: PULLS_GUARD,
+  }),
+  // Titles strangers wrote, for the person's own screen: no ferret asks for them here.
+  route(LINK_NAMES_ROUTE, {
+    minimum: 'operator',
+    caller: 'person',
     capability: PULLS_CAPS.read,
     noStore: true,
     audit: PULLS_AUDIT_SKIP.read,

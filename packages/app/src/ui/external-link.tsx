@@ -16,9 +16,10 @@
  */
 
 import type { AnchorHTMLAttributes, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
+import { useLinkLabel } from '../links/link-label.ts';
 import { type OwnPage, useOwnPage, useOwnPagePress } from '../links/own-pages.tsx';
 
 /** One click, as the handler reads it. */
@@ -107,6 +108,10 @@ export function ExternalLink(props: ExternalLinkProps) {
   return <OutsideAnchor {...props} />;
 }
 
+/** Whether a link's words are its address and nothing more: nobody gave it a name. */
+const isBare = (href: string | undefined, children: ReactNode): boolean =>
+  href !== undefined && [children].flat().join('') === href;
+
 /**
  * A link in somebody's words (a chat, an item, a topic, a task, a pull request): the external link, except that a plain press on an
  * address Ferretry has a page of its own for opens that page (`links/own-pages.tsx`). A control that says it goes outside ("Open on
@@ -114,18 +119,21 @@ export function ExternalLink(props: ExternalLinkProps) {
  */
 export function TextLink(props: ExternalLinkProps) {
   const page = useOwnPage(props.download === undefined ? props.href : undefined);
-  return page === undefined ? <OutsideAnchor {...props} /> : <OwnPageAnchor {...props} page={page} />;
+  const [first] = useState(page !== undefined);
+  return page === undefined ? <OutsideAnchor {...props} /> : <OwnPageAnchor {...props} first={first} page={page} />;
 }
 
 function OwnPageAnchor({
   page,
+  first,
   href,
   onClick,
   title,
   children,
   ...rest
-}: ExternalLinkProps & { readonly page: OwnPage }) {
+}: ExternalLinkProps & { readonly page: OwnPage; readonly first: boolean }) {
   const press = useOwnPagePress(page);
+  const { label, ref } = useLinkLabel(isBare(href, children) ? page.label : undefined, first);
   const where = `${page.name}. Opens here; with Ctrl or Cmd at its own address`;
   return (
     <a
@@ -133,6 +141,7 @@ function OwnPageAnchor({
       aria-description={where}
       data-own-page=""
       href={href}
+      ref={ref}
       onClick={event => {
         onClick?.(event);
         press(event);
@@ -141,7 +150,7 @@ function OwnPageAnchor({
       target="_blank"
       title={title ?? where}
     >
-      {children}
+      {label ?? children}
     </a>
   );
 }

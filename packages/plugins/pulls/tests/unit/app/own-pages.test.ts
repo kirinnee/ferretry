@@ -63,8 +63,8 @@ describe('where a link to GitHub leads', () => {
     const page = pages.find(link, FERRET);
     expect(page?.name).toBe('Pull request Octo/demo#9');
     expect(page?.to).toBe(`/d/studio/pulls/${PROJECT}/Octo~demo/9?comment=issuecomment-4&from=link`);
-    // The same object each time: a drawn link does not draw again for nothing.
-    expect(pages.find(link, FERRET)).toBe(page);
+    // What a drawn link watches is a value that stands still, however often it is looked at.
+    expect(pages.version(FERRET)).toBe(pages.version(FERRET));
     for (const other of [
       'https://github.com/someone/else/pull/9',
       'https://github.com/octo/locked/pull/9',

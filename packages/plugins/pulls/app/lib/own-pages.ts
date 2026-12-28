@@ -6,12 +6,10 @@
 import type { LinkPlace, OwnPage, OwnPages } from '@ferretry/app';
 import type { PullsClient } from './client.ts';
 import { type GithubLink, githubLink } from './github-link.ts';
+import { linkNamesOf } from './link-names.ts';
 import { pageOfThing } from './open-thing.ts';
 import { projectReposOf, repoKey } from './project-repos.ts';
 import type { Thing } from './thing.ts';
-
-/** The most answers kept made; a chat of more links makes them again. */
-const MAX_MADE = 2_000;
 
 /** The thing a link names, in the project it was found in and as that project spells the repository. */
 export function thingOfLink(
@@ -45,25 +43,39 @@ export function thingOfLink(
 
 export function ownPagesFor({ client, daemon }: { readonly client: PullsClient; readonly daemon: string }): OwnPages {
   const places = projectReposOf(client);
-  const made = new Map<string, OwnPage | undefined>();
+  const names = linkNamesOf(client);
   const make = (href: string, place: LinkPlace): OwnPage | undefined => {
     const link = githubLink(href);
     const { answer } = places.known(place);
     const repo = link === undefined ? undefined : answer?.repos.get(repoKey(link));
     return link === undefined || answer === undefined || repo === undefined
       ? undefined
-      : pageOfThing(daemon, thingOfLink(link, answer.project, repo));
+      : pageOfThing(daemon, thingOfLink(link, answer.project, repo), names);
   };
   return {
     claims: href => githubLink(href) !== undefined,
-    find: (href, place) => {
-      const key = JSON.stringify([place, places.known(place).version, href]);
-      if (made.has(key)) return made.get(key);
-      if (made.size >= MAX_MADE) made.clear();
-      const page = make(href, place);
-      made.set(key, page);
-      return page;
+    version: place => `${String(places.known(place).version)}.${String(names.version)}`,
+    find: make,
+    watch: (place, listener) => {
+      let project: string | undefined;
+      let stopNames: (() => void) | undefined;
+      // The names of the project the place turned out to be in.
+      const name = (): void => {
+        const found = places.known(place).answer?.project;
+        if (found === project) return;
+        stopNames?.();
+        project = found;
+        stopNames = found === undefined ? undefined : names.watch(found, listener);
+      };
+      const stop = places.watch(place, () => {
+        name();
+        listener();
+      });
+      name();
+      return () => {
+        stop();
+        stopNames?.();
+      };
     },
-    watch: (place, listener) => places.watch(place, listener),
   };
 }
