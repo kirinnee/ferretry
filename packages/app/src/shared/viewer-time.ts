@@ -20,12 +20,17 @@ type Instant = string | number | Date;
 
 const toDate = (instant: Instant): Date => (instant instanceof Date ? instant : new Date(instant));
 
-const formatted = (instant: Instant, clock: ViewerClock, options: Intl.DateTimeFormatOptions): string | undefined => {
+const formatted = (
+  instant: Instant,
+  clock: ViewerClock,
+  options: Intl.DateTimeFormatOptions,
+  zone = true,
+): string | undefined => {
   const date = toDate(instant);
   if (!Number.isFinite(date.getTime())) return undefined;
   return new Intl.DateTimeFormat(clock.locale, {
     ...options,
-    timeZoneName: 'short',
+    ...(zone ? { timeZoneName: 'short' } : {}),
     ...(clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }),
   }).format(date);
 };
@@ -46,6 +51,11 @@ export function viewerTime(instant: Instant, clock: ViewerClock = {}): string {
 /** "12:00 AM PST": the time of an instant in the viewer's zone, the zone named. */
 export function viewerClock(instant: Instant, clock: ViewerClock = {}): string {
   return formatted(instant, clock, { hour: 'numeric', minute: '2-digit' }) ?? String(instant);
+}
+
+/** "12:00 AM": the same without its zone, for a moment within a day on this very device. Never cut from {@link viewerClock}: some languages put the zone first. */
+export function viewerHour(instant: Instant, clock: ViewerClock = {}): string {
+  return formatted(instant, clock, { hour: 'numeric', minute: '2-digit' }, false) ?? String(instant);
 }
 
 /** The viewer's zone as the short label a time carries ("PST", "GMT+8"), as of `at` (daylight saving moves it). */

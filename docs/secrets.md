@@ -3833,7 +3833,8 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
   command. A question with the long buttons also keeps the row, the repository, the account, the project and who can see the repository. A yes counts only
   through it. A file that cannot be read is no question: the person is asked anew.
 - **"For 1 hour" and "For today"** stand under `Allow once` and `No` where a later command can do little harm. They let the shown command through, and until
-  they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock
+  they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock,
+  told on the page as the hour of the device that reads it when the two stand in different zones
   (not offered in the last hour before it). Only the commands of a closed list have them (`LEAVABLE`, `gh-ask/leave.ts`): the everyday ones, without
   `pr review --approve` and `--request-changes`, `pr close --delete-branch`, `pr edit --base` and `run rerun`; a command of two rows at Ask me is asked too. In a
   repository everybody can see, the question says that everybody reads what is written before the person does.
