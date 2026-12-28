@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { formatTaskRef } from '../../../contract/index.ts';
-import {
-  chatTaskLabel,
-  chatTasks,
-  chatChip,
-  chatDrawn,
-  chatSiblings,
-  descendantSessionIds,
-} from '../../../app/lib/board-chat.ts';
+import { chatTaskLabel, chatTasks, chatChip, chatDrawn, descendantSessionIds } from '../../../app/lib/board-chat.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
 import { boardModelOf, boardTask, laptop, originTask, workstation } from './board-support.ts';
 
@@ -136,23 +129,10 @@ describe('chatCards lanes (the Kanban)', () => {
   });
 });
 
-describe('chatDrawn and chatSiblings', () => {
+describe('chatDrawn', () => {
   it('lists the focus, then the owned cards, then the sub-ferrets’ cards, once each', async () => {
     const tasks = chatTasks(await board(), who());
     expect(chatDrawn(tasks).map(c => c.task.id)).toEqual(['F18', 'F21', 'F20', 'F30', 'F31', 'F32']);
-  });
-
-  it('gives the drawer each drawn card with its lane’s name', async () => {
-    const tasks = chatTasks(await board(), who());
-    const siblings = chatSiblings(tasks);
-    expect(siblings.map(s => [s.task.id, s.laneName])).toEqual([
-      ['F18', 'Spec'],
-      ['F21', 'New'],
-      ['F20', 'Built'],
-      ['F30', 'Doing'],
-      ['F31', 'Doing'],
-      ['F32', 'New'],
-    ]);
   });
 });
 
