@@ -59,7 +59,9 @@ describe('creditsOf', () => {
   });
   it('counts a login whose size is not known apart: named, in no total, never 0', () => {
     expect(one?.notKnown.map(each => each.name)).toHaveLength(1);
-    expect(notKnownWords(one?.notKnown.map(each => each.name) ?? [])).toBe('Size not known for cal: counted apart');
+    expect(notKnownWords(one?.notKnown.map(each => each.name) ?? [])).toBe(
+      'Size not known for Claude · cal: counted apart',
+    );
     expect(notKnownWords(['a', 'b'])).toBe('Size not known for a, b: counted apart');
     expect(notKnownWords([])).toBeUndefined();
   });
@@ -73,7 +75,7 @@ describe('creditsOf', () => {
     expect(second?.id).toBe('chatgpt');
     expect(second?.unit).toBe('1 credit = a week of Plus');
     expect([second?.total, second?.left, second?.percent]).toEqual([1, 0.5, 50]);
-    expect(second?.line).toBe('0.5 of 1 credit left, 50 %');
+    expect(second?.line).toBe('0.5 of 1 credit left');
     expect(second?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +0.5 (50 %)']);
     expect(second?.notKnown).toHaveLength(1);
   });

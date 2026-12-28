@@ -27,7 +27,7 @@ const burn: StatusBurnView = {
   dayFrom: 0,
   unit: '1 credit = a week of Pro',
   words: credits => `${String(credits)} credits`,
-  unknown: [],
+  sized: true,
 };
 const draw = (): ReactTestRenderer =>
   render(<StatusMakers burn={new Map([['claude', burn]])} kinds={[kind]} rows={[row]} />);
